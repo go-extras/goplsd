@@ -578,8 +578,13 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
         packages = oracle_test_scope.graph(go, roots["checkout"], oracle_env, patterns, spec["tags"], args.timeout,
                                            tests=spec["indexTests"])
         files = scope.selected_sources(packages, spec["indexTests"])
+        measured_env = dict(oracle_env, GOCACHE=str(work / "measured-build"))
+        calibration = {}
+        if getattr(args, "calibrate", False):
+            system = acceptance_runtime.observed_system(go, repository, reference=True)
+            calibration = {"system": system, "cacheStates": acceptance_runtime.CACHE_STATES, "loadBefore": os.getloadavg()}
         with (acceptance_runtime.Trace() as trace,
-              scale.lsp(args, oracle_env, roots["checkout"], "independent", work, trace.tree, profile_env={}) as peer):
+              scale.lsp(args, measured_env, roots["checkout"], "independent", work, trace.tree, profile_env={}) as peer):
             trace.call("initialize", peer.initialize, roots["checkout"], options=build_options)
 
             def navigation():
@@ -589,11 +594,13 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
             answers = navigation()
             acceptance_navigation.verify_definition_files(spec.get("definitionFiles", {}), answers)
             acceptance_navigation.repeat_navigation(spec.get("warmRepeats", 0), trace, answers, navigation)
+        if calibration:
+            calibration["loadAfter"] = os.getloadavg()
     runtime = trace.record()
     return {"status": "PASS", "tools": tools, "analysisTarget": spec["target"], "indexTests": spec["indexTests"],
             "testExcludedProof": proof, "checkouts": observed, "packages": len(packages),
             "selectedGoFiles": len(files), "answers": answers, "nativeToolCatalog": native_catalog,
-            "runtime": runtime, "metrics": acceptance_runtime.metrics(runtime, answers)}
+            "runtime": runtime, "metrics": acceptance_runtime.metrics(runtime, answers), "calibration": calibration or None}
 
 
 def read_campaign_queries(prepared, names):
@@ -621,6 +628,7 @@ def campaign_oracle(argv):
     parser.add_argument("--go", default="go")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--calibrate", action="store_true", help="record reference host and cache observations for a frozen budget")
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")

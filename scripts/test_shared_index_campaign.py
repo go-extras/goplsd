@@ -522,6 +522,15 @@ class CampaignVerdictTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "raw replay .*cell"):
                             verify()
                 pack(replay)
+                runtime = {"memoryKind": None, "operations": [{"operation": "definition", "probe": "definition", "status": "returned",
+                                                                "round": 0, "startMs": 25, "elapsedMs": 75}]}
+                performance = dict(cell, performanceRequired=True, budget={"baselineSHA256": scale.digest(oracle_path)})
+                timed = dict(replay, runtime=runtime)
+                timed_record = dict(record, metrics={"firstCorrectAnswerMs": 100})
+                acceptance_suite.verify_passing_replay(timed, native, performance, timed_record)
+                with self.assertRaisesRegex(ValueError, "raw replay timing differs"):
+                    acceptance_suite.verify_passing_replay(timed, native, performance,
+                                                           dict(timed_record, metrics={"firstCorrectAnswerMs": 1}))
                 substitute = "fixture/other/indexed"
                 cell["id"] = record["cell"] = substitute
                 scale.dump(plan_path, plan)
@@ -541,6 +550,15 @@ class CampaignVerdictTests(unittest.TestCase):
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
         self.case["budget"] = {"baselineSHA256": self.digest, "max": {"warmP50Ms": 110}}
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
+        self.evidence["metrics"] = []
+        self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
+        self.evidence["metrics"] = {"warmP50Ms": 110}
+        unverified = self.verdict(self.evidence)["cells"][self.case["id"]]
+        self.assertEqual(unverified["status"], "BLOCKED")
+        self.assertIn("did not verify the frozen baseline", unverified["reason"])
+        self.evidence["baselineSHA256"] = self.digest
+        self.assertIn("missing reference host load", self.verdict(self.evidence)["cells"][self.case["id"]]["reason"])
+        self.evidence.update(referenceLoadBefore=[0.1, 0.1, 0.1], referenceLoadAfter=[1.0, 0.8, 0.5])
         self.evidence["metrics"] = []
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
         self.evidence["metrics"] = {"warmP50Ms": 111}
@@ -777,24 +795,57 @@ class PackagedCellTests(unittest.TestCase):
                           "sampledCPUSeconds": 2, "peakSampledMemoryBytes": 40})
 
     def test_performance_baseline_matches_profile_and_predates_the_plan(self):
+        system = {"target": "darwin/arm64", "filesystem": "apfs", "scratchFilesystem": "apfs", "processor": "Apple"}
+        calibration = {"system": system, "cacheStates": acceptance_runtime.CACHE_STATES,
+                       "loadBefore": [0.1, 0.1, 0.1], "loadAfter": [0.6, 0.3, 0.1]}
+        runtime = {"memoryKind": None, "operations": [{"operation": "definition", "probe": "definition", "status": "returned",
+                                                        "round": 0, "startMs": 25, "elapsedMs": 75}]}
         baseline = {"status": "PASS", "corpus": "tailscale", "sourceRevision": "a" * 40, "scopeSHA256": "b" * 64,
                     "analysisTarget": "linux/amd64", "recordedAt": "2026-01-01T10:00:00Z",
                     "tools": {"sdkSHA256": "c" * 64, "backendSHA256": "d" * 64},
-                    "metrics": {"firstCorrectAnswerMs": 100}}
+                    "metrics": {"firstCorrectAnswerMs": 100}, "runtime": runtime,
+                    "calibration": calibration, "queries": ["definition"]}
         plan = {"frozenAt": "2026-01-01T11:00:00Z"}
         cell = {"identity": {"corpus": "tailscale", "fixtureRevision": "a" * 40, "scopeSHA256": "b" * 64,
-                             "target": "linux/amd64", **baseline["tools"]},
+                             "target": "linux/amd64", "cacheStates": acceptance_runtime.CACHE_STATES, **baseline["tools"]},
+                "probes": {"definition": {"outcome": "ACCEPT"}},
                 "budget": {"max": {"firstCorrectAnswerMs": 150}}}
         with tempfile.TemporaryDirectory(prefix="acceptance-baseline-") as directory:
             path = Path(directory) / "baseline.json"
-            scale.dump(path, baseline)
-            cell["budget"]["baselineSHA256"] = scale.digest(path)
-            acceptance_cell.verify_baseline(path, plan, cell)
+
+            def write(data):
+                scale.dump(path, data)
+                cell["budget"]["baselineSHA256"] = scale.digest(path)
+
+            write(baseline)
+            self.assertEqual(acceptance_cell.verify_baseline(path, plan, cell, system, path), scale.digest(path))
+            for frozen in ("2026-01-01T09:00:00Z", baseline["recordedAt"]):
+                with self.subTest(frozen=frozen), self.assertRaisesRegex(ValueError, "calibration did not qualify"):
+                    acceptance_cell.verify_baseline(path, {"frozenAt": frozen}, cell, system, path)
+            other_oracle = path.with_name("other.json")
+            scale.dump(other_oracle, dict(baseline, recordedAt="2026-01-01T09:00:00Z"))
+            with self.assertRaisesRegex(ValueError, "must use the frozen calibration oracle"):
+                acceptance_cell.verify_baseline(path, plan, cell, system, other_oracle)
+            for field, altered in (("target", "linux/amd64"), ("scratchFilesystem", "overlay"), ("processor", "another CPU")):
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "same reference host configuration"):
+                    acceptance_cell.verify_baseline(path, plan, cell, dict(system, **{field: altered}), path)
+            for other in (None, dict(calibration, cacheStates={"sqlite": "filled"})):
+                write(dict(baseline, calibration=other))
+                with self.assertRaisesRegex(ValueError, "same reference host configuration and cache states"):
+                    acceptance_cell.verify_baseline(path, plan, cell, system, path)
+            write(dict(baseline, calibration=dict(calibration, loadBefore=None)))
+            with self.assertRaisesRegex(ValueError, "missing reference host load"):
+                acceptance_cell.verify_baseline(path, plan, cell, system, path)
+            write(dict(baseline, queries=["definition", "another-probe"]))
             with self.assertRaisesRegex(ValueError, "calibration did not qualify"):
-                acceptance_cell.verify_baseline(path, {"frozenAt": "2026-01-01T09:00:00Z"}, cell)
+                acceptance_cell.verify_baseline(path, plan, cell, system, path)
+            write(dict(baseline, metrics={"firstCorrectAnswerMs": 1}))
+            with self.assertRaisesRegex(ValueError, "summary differs from its raw timing evidence"):
+                acceptance_cell.verify_baseline(path, plan, cell, system, path)
+            write(baseline)
             cell["budget"]["max"]["warmDefinitionP95Ms"] = 20
             with self.assertRaisesRegex(ValueError, "every frozen performance metric"):
-                acceptance_cell.verify_baseline(path, plan, cell)
+                acceptance_cell.verify_baseline(path, plan, cell, system, path)
 
 
 if __name__ == "__main__":

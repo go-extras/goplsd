@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -14,25 +15,8 @@ import scale
 import shared_index_oracle as oracle
 
 
-CACHE_STATES = {"module": "prepared", "goBuild": "empty", "memoryIndex": "empty", "sqlite": "off"}
-
-
 def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def observed_system(go, repository):
-    import scale_indexed_binary_ab
-
-    host = scale.host_info()
-    architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(host["architecture"], host["architecture"])
-    actual = host["system"].lower() + "/" + architecture
-    target = "/".join(scale.run(go, "env", "GOHOSTOS", "GOHOSTARCH").splitlines())
-    filesystem = scale_indexed_binary_ab.filesystem_type(repository)
-    if target != actual or filesystem == "unknown" or not host["memoryBytes"]:
-        raise ValueError("missing native host identity, filesystem, or memory evidence")
-    return {"target": target, "filesystem": filesystem, "logicalCPUs": host["logicalCPUs"],
-            "memoryBytes": host["memoryBytes"], "processor": host["processor"]}
 
 
 def package_identity(args, plan, identity, go):
@@ -61,22 +45,37 @@ def observed_probes(result, expected):
     return probes | result.get("refusals", {})
 
 
-def verify_baseline(path, plan, cell):
+def verify_baseline(path, plan, cell, system, reference):
     budget = cell.get("budget", {})
-    if path is None or not budget.get("max") or scale.digest(path) != budget.get("baselineSHA256"):
+    digest = budget.get("baselineSHA256")
+    if path is None or not budget.get("max") or scale.digest(path) != digest:
         raise ValueError("the performance cell needs its frozen calibration evidence and limits")
+    if scale.digest(reference) != digest:
+        raise ValueError("the performance replay must use the frozen calibration oracle")
     if not all(acceptance_verdict.metric(value) for value in budget["max"].values()):
         raise ValueError("the frozen performance limits must be nonnegative and finite")
     expected = cell["identity"]
     baseline = load(path)
+    calibration = baseline.get("calibration")
+    if (not isinstance(calibration, dict) or calibration.get("system") != system
+            or calibration.get("cacheStates") != expected["cacheStates"]):
+        raise ValueError("the calibration and candidate must use the same reference host configuration and cache states")
+    if not all(acceptance_verdict.load_observation(calibration.get(key)) for key in ("loadBefore", "loadAfter")):
+        raise ValueError("missing reference host load observations in calibration")
+    positive = {name for name, row in cell["probes"].items() if row["outcome"] != "REFUSE"}
     if (baseline["status"] != "PASS" or baseline["corpus"] != expected["corpus"]
             or baseline["sourceRevision"] != expected["fixtureRevision"] or baseline["scopeSHA256"] != expected["scopeSHA256"]
             or baseline["analysisTarget"] != expected["target"] or baseline["tools"]["sdkSHA256"] != expected["sdkSHA256"]
             or baseline["tools"]["backendSHA256"] != expected["backendSHA256"]
-            or acceptance_verdict.parse_timestamp(baseline["recordedAt"]) > acceptance_verdict.parse_timestamp(plan["frozenAt"])):
+            or not positive or set(baseline["queries"]) != positive
+            or acceptance_verdict.parse_timestamp(baseline["recordedAt"]) >= acceptance_verdict.parse_timestamp(plan["frozenAt"])):
         raise ValueError("the calibration did not qualify the frozen performance profile")
-    if any(not acceptance_verdict.metric(baseline["metrics"].get(key)) for key in budget["max"]):
+    metrics = acceptance_runtime.metrics(baseline["runtime"], positive)
+    if metrics != baseline["metrics"]:
+        raise ValueError("the calibration summary differs from its raw timing evidence")
+    if any(not acceptance_verdict.metric(metrics.get(key)) for key in budget["max"]):
         raise ValueError("the calibration does not contain every frozen performance metric")
+    return digest
 
 
 def record(args, plan, cell):
@@ -89,7 +88,9 @@ def record(args, plan, cell):
     record = {"cell": cell["id"], "planSHA256": scale.digest(args.plan), "candidateRevision": plan["candidateRevision"],
               "identity": identity, "startedAt": started.isoformat(), "frontend": args.frontend}
     try:
-        if acceptance_verdict.parse_timestamp(plan["frozenAt"]) > started:
+        performance = cell.get("performanceRequired", False)
+        frozen = acceptance_verdict.parse_timestamp(plan["frozenAt"])
+        if frozen > started or performance and frozen == started:
             raise ValueError("the frozen plan starts after this attempt")
         go = scale.resolve_go(scale.absolute_program(args.go))
         source = load(source_path)
@@ -105,21 +106,24 @@ def record(args, plan, cell):
             expected_probes.update(spec.get("hybridRefusals", {}))
         if expected_probes != cell["probes"].keys():
             raise ValueError("the independent oracle does not cover the frozen cell's probes")
-        system = observed_system(go, (args.prepared / "repository").resolve(strict=True))
+        system = acceptance_runtime.observed_system(go, (args.prepared / "repository").resolve(strict=True), reference=performance)
         actual = dict(identity, host=system["target"], target=spec["target"], corpus=source["corpus"],
                       fixtureRevision=source["revision"], sourceManifestSHA256=source["sourceManifestSHA256"],
                       fixtureSHA256=scale.digest(source_path), scopeSHA256=scale.digest(args.scope),
-                      cacheStates=CACHE_STATES, patches=[], **package_identity(args, plan, identity, go))
+                      cacheStates=acceptance_runtime.CACHE_STATES, patches=[], **package_identity(args, plan, identity, go))
         if actual != identity:
             mismatched = sorted(key for key in actual if actual[key] != identity[key])
             raise ValueError(f"observed cell differs from the frozen plan: {mismatched}")
-        if cell.get("performanceRequired"):
-            verify_baseline(getattr(args, "baseline", None), plan, cell)
+        if performance:
+            baseline = verify_baseline(getattr(args, "baseline", None), plan, cell, system, args.oracle)
+            record.update(baselineSHA256=baseline, referenceLoadBefore=os.getloadavg())
         invocation = ["campaign-replay", "--frontend", args.frontend, "--prepared", str(args.prepared), "--scope", str(args.scope),
                       "--oracle", str(args.oracle), "--broker", str(args.broker), "--backend", str(args.backend),
                       "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
                       "--output", str(args.raw)]
         oracle.main(invocation)
+        if performance:
+            record["referenceLoadAfter"] = os.getloadavg()
         result = load(args.raw)
         record.update(system=system, seed=cell["seed"], command=["python3", "scripts/shared_index_oracle.py", *invocation],
                       rawSHA256=scale.digest(args.raw), status=result["status"])

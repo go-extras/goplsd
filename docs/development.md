@@ -363,13 +363,17 @@ tree. Use `--calibrate` to run only the independent private gopls oracle with
 five additional identical navigation rounds. Its report records baseline
 digests and timing and resource metrics. `--warm-repeats` sets the number of
 additional rounds. The suite also calibrates the pinned recovery controls
-with direct gopls. Freeze each performance plan against the calibration
-before timing its candidate. For a performance cell, retain the prepared
-profile across both runs and pass the raw `campaign-oracle` result to
-`campaign-cell --baseline`. The cell checks the baseline digest, profile,
-toolchain, sample coverage, and time against the frozen plan before running
-the candidate. The semantic sweep carries no default performance or
-recovery limits.
+with direct gopls. Its prepared trees are temporary. To run a frozen
+performance cell, retain the prepared profile and its caches in an owned
+directory. Run `campaign-oracle
+--calibrate` with that profile's scope and every positive query planned for
+the cell. Freeze the plan before timing the candidate. Use the same raw result
+as both `campaign-cell --oracle` and `--baseline`. The cell checks its digest,
+workload, toolchain, cache states,
+host configuration, and capture time before running the candidate. Both
+arms record host load around the observation and start with separate empty
+Go build caches after preflight. The semantic sweep carries no default
+performance or recovery limits.
 
 [Acceptance campaign](../.github/workflows/acceptance-campaign.yml) runs
 the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a

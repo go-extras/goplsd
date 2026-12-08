@@ -14,6 +14,7 @@ import acceptance_control
 import acceptance_guard
 import acceptance_navigation
 import acceptance_profiles
+import acceptance_runtime
 import acceptance_verdict
 import release
 import scale
@@ -56,6 +57,8 @@ def prepare_oracle(args, go, prepared, profile, work, evidence, *, native_prefli
     command = ["campaign-oracle", "--prepared", str(prepared), "--scope", str(scope), "--go", str(go),
                "--backend", str(args.backend), "--backend-manifest", str(args.backend_manifest),
                "--timeout", str(args.timeout), "--output", str(native)]
+    if args.calibrate:
+        command.append("--calibrate")
     for query in preparation["queries"]:
         command.extend(("--query", query))
     if oracle.main(command):
@@ -85,7 +88,7 @@ def freeze_case(archive, prepared, scope, profile, frontend, key, seed, probes):
     identity = dict(archive, corpus=source["corpus"], profile=profile, target=spec["target"],
                     fixtureRevision=source["revision"], sourceManifestSHA256=source["sourceManifestSHA256"],
                     fixtureSHA256=scale.digest(source_path), scopeSHA256=scale.digest(scope),
-                    patches=[], cacheStates=acceptance_cell.CACHE_STATES)
+                    patches=[], cacheStates=acceptance_runtime.CACHE_STATES)
     return {"id": key, "frontend": frontend, "seed": seed, "identity": identity, "probes": probes}
 
 
@@ -120,7 +123,7 @@ def run(args, work, profiles, frontends, excluded):
     unpack = work / "package"
     release.extract_archive(args.archive, args.sha256, unpack)
     host = manifest["goos"] + "/" + manifest["goarch"]
-    system = acceptance_cell.observed_system(go, work)
+    system = acceptance_runtime.observed_system(go, work)
     if system["target"] != host:
         raise ValueError("the archive is not native to the campaign host")
     suffix = ".exe" if manifest["goos"] == "windows" else ""
@@ -410,6 +413,11 @@ def verify_passing_replay(replay, native, cell, record):
         raise ValueError(f"the raw replay has invalid probe data for the passing cell: {cell['id']}")
     if acceptance_cell.observed_probes(replay, native) != record["probes"]:
         raise ValueError(f"the raw replay probes differ from the passing cell: {cell['id']}")
+    if cell.get("performanceRequired"):
+        positive = {name for name, row in cell["probes"].items() if row["outcome"] != "REFUSE"}
+        if replay["nativeOracleSHA256"] != cell["budget"]["baselineSHA256"] or (
+                acceptance_runtime.metrics(replay["runtime"], positive) != record["metrics"]):
+            raise ValueError(f"the raw replay timing differs from the frozen baseline or passing cell: {cell['id']}")
 
 
 def host_report(argv):

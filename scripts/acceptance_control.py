@@ -10,7 +10,6 @@ import tempfile
 import time
 from types import SimpleNamespace
 
-import acceptance_cell
 import acceptance_guard
 import acceptance_navigation
 import acceptance_profiles
@@ -108,7 +107,7 @@ def run(args, work, result):
                     profile={key: spec[key] for key in ("profileID", "directoryFilters", "moduleMode", "indexTests", "cgo", "tags")},
                     mainModules=preparation["mainModules"], inventory=preparation["inventory"],
                     checkoutSHA256=expected["checkouts"]["source"]["afterSHA256"],
-                    system=acceptance_cell.observed_system(go, root), cacheStates=acceptance_cell.CACHE_STATES)
+                    system=acceptance_runtime.observed_system(go, root), cacheStates=acceptance_runtime.CACHE_STATES)
     result["recoveryIdentity"] = identity
     budget = None
     if not args.calibrate:

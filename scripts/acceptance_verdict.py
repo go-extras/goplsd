@@ -31,6 +31,10 @@ def metric(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
+def load_observation(value):
+    return isinstance(value, (list, tuple)) and len(value) == 3 and all(metric(item) for item in value)
+
+
 def validate_case(cell, revisions, source_digest):
     require(type(cell["id"]) is str and cell["id"], "cell id is missing")
     if "notApplicable" in cell:
@@ -123,6 +127,10 @@ def cell_verdict(cell, evidence, candidate, plan_digest, frozen):
         require(isinstance(maxima, dict), "invalid frozen performance budget")
         if not maxima or not DIGEST.fullmatch(budget.get("baselineSHA256", "")):
             return dict(result, status="BLOCKED", reason="no frozen baseline or performance budget")
+        require(evidence.get("baselineSHA256") == budget["baselineSHA256"] and frozen < started,
+                "the attempt did not verify the frozen baseline before measuring")
+        require(all(load_observation(evidence.get(key)) for key in ("referenceLoadBefore", "referenceLoadAfter")),
+                "missing reference host load observations in the candidate attempt")
         require(all(metric(limit) for limit in maxima.values()), "invalid frozen performance budget")
         measured = evidence.get("metrics", {})
         require(isinstance(measured, dict) and all(metric(measured.get(key)) for key in maxima),
