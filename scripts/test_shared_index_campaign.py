@@ -360,6 +360,8 @@ class AcceptanceSourcesTests(unittest.TestCase):
             Path(env["HOME"]).mkdir()
             (repo / "go.mod").write_text("module example.test/source\n\ngo 1.26.11\n", encoding="utf-8")
             (repo / "LICENSE").write_text("MIT License\n", encoding="utf-8")
+            (repo / "go.work").write_text("go 1.26.11\n\nuse .\n", encoding="utf-8")
+            (repo / ".gitignore").write_text("/go.work.sum\n", encoding="utf-8")
             queries = []
             for package in "abcd":
                 (repo / package).mkdir()
@@ -373,9 +375,16 @@ class AcceptanceSourcesTests(unittest.TestCase):
             scale.git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm",
                       "Test acceptance source", env=env)
             revision = scale.git(repo, "rev-parse", "HEAD", env=env)
+            assets = root / "fixture-inputs"
+            assets.mkdir()
+            checksum = assets / "fixture-go.work.sum"
+            checksum.write_text("pinned workspace checksums\n", encoding="utf-8")
+            checksum_digest = scale.digest(checksum)
             fixture = {"id": "fixture", "repository": "https://example.invalid/repository.git", "revision": revision,
-                       "sourceCounts": {"trackedFiles": 6, "trackedGoFiles": 4},
+                       "sourceCounts": {"trackedFiles": 8, "trackedGoFiles": 4},
                        "rootModule": {"gitBlob": scale.git(repo, "rev-parse", "HEAD:go.mod", env=env)},
+                       "committedWorkspace": {"gitBlob": scale.git(repo, "rev-parse", "HEAD:go.work", env=env)},
+                       "workspaceChecksumFile": {"name": checksum.name, "sha256": checksum_digest},
                        "licenseFiles": [{"path": "LICENSE", "gitBlob": scale.git(repo, "rev-parse", "HEAD:LICENSE", env=env)}]}
             manifest = root / "sources.json"
             catalog = root / "queries.json"
@@ -389,8 +398,25 @@ class AcceptanceSourcesTests(unittest.TestCase):
                 prepared = json.loads((output / "source.json").read_text(encoding="utf-8"))
                 self.assertEqual(prepared["revision"], revision)
                 self.assertEqual(prepared["trackedGoFiles"], 4)
-                self.assertEqual(prepared["trackedFiles"], 6)
+                self.assertEqual(prepared["trackedFiles"], 8)
                 self.assertEqual(len(prepared["queryPoints"]), 12)
+                self.assertEqual(prepared["patches"], [checksum_digest])
+                copied = output / "repository/go.work.sum"
+                self.assertEqual(copied.read_bytes(), checksum.read_bytes())
+                source, _ = shared_index_oracle.read_campaign_queries(output, ["aX"])
+                shared_index_oracle.verify_prepared_checkout(copied.parent, source, env)
+                copied.write_text("different checksums\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "differs from the pinned source and fixture inputs"):
+                    shared_index_oracle.verify_prepared_checkout(copied.parent, source, env)
+                copied.write_bytes(checksum.read_bytes())
+                other = copied.parent / "unregistered"
+                other.touch()
+                with self.assertRaisesRegex(ValueError, "differs from the pinned source and fixture inputs"):
+                    shared_index_oracle.verify_prepared_checkout(copied.parent, source, env)
+                other.unlink()
+                checksum.write_text("a substituted fixture asset\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "workspace checksum input differs from its manifest digest"):
+                    shared_index_oracle.main(args + ["--prepared", str(root / "rejected")])
 
                 fixture["sourceCounts"]["trackedGoFiles"] = 0
                 scale.dump(manifest, {"format": 1, "corpora": [fixture]})
@@ -507,6 +533,18 @@ class CampaignVerdictTests(unittest.TestCase):
         self.case["identity"]["fixtureRevision"] = "0" * 40
         self.evidence["identity"] = deepcopy(self.case["identity"])
         with self.assertRaisesRegex(ValueError, "does not match the pinned acceptance source"):
+            self.verdict(self.evidence)
+
+    def test_plan_requires_the_pinned_workspace_checksum(self):
+        checksum = "d" * 64
+        self.source["corpora"][0]["workspaceChecksumFile"] = {"name": "fixture-go.work.sum", "sha256": checksum}
+        with self.assertRaisesRegex(ValueError, "does not match the pinned fixture inputs"):
+            self.verdict(self.evidence)
+        self.case["identity"]["patches"] = [checksum]
+        self.evidence["identity"] = deepcopy(self.case["identity"])
+        self.assertEqual(self.verdict(self.evidence)["status"], "PASS")
+        self.case["identity"]["patches"] = ["0" * 64]
+        with self.assertRaisesRegex(ValueError, "does not match the pinned fixture inputs"):
             self.verdict(self.evidence)
 
     def test_host_evidence_rejects_an_edited_replay(self):
@@ -643,6 +681,25 @@ class CampaignVerdictTests(unittest.TestCase):
 
 
 class PackagedCellTests(unittest.TestCase):
+    def test_native_barrier_admits_a_tool_only_workspace_module(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-tool-module-") as temporary:
+            work = Path(temporary).resolve()
+            root = work / "checkout"
+            tools = root / "tools"
+            tools.mkdir(parents=True)
+            (root / "go.mod").write_text("module example.test/source\n\ngo 1.26.11\n", encoding="utf-8")
+            (root / "go.work").write_text("go 1.26.11\n\nuse (\n .\n ./tools\n)\n", encoding="utf-8")
+            (root / "source.go").write_text("package source\n", encoding="utf-8")
+            (tools / "go.mod").write_text("module example.test/tools\n\ngo 1.26.11\n", encoding="utf-8")
+            (tools / "tools.go").write_text("//go:build tools\n\npackage tools\n", encoding="utf-8")
+            go = scale.resolve_go(scale.absolute_program("go"))
+            env = dict(scale.environment(work, go, offline=True), GOWORK=str(root / "go.work"), GOFLAGS="-mod=readonly")
+            result = acceptance_profiles.prepare_native_inputs(go, root, [".", "tools"], env, env, [], 30)
+            self.assertEqual(result, {"status": "PASS", "packagesByModule": {".": 1, "tools": 0}})
+            result = acceptance_profiles.prepare_native_inputs(go, root, ["tools"], env, env, [], 30)
+            self.assertEqual(result["status"], "BLOCKED")
+            self.assertIn("empty across the selected main modules", result["reason"])
+
     def test_inventory_measures_selected_source_bytes_by_root(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-inventory-bytes-") as temporary:
             root = Path(temporary).resolve()
@@ -800,6 +857,27 @@ class PackagedCellTests(unittest.TestCase):
         self.assertNotIn("maxInventoryBytes", logger)
         self.assertEqual({query["module"] for query in logger_queries}, {"pkg/infra/log"})
 
+    def test_prometheus_profiles_pin_workspace_label_implementations(self):
+        profiles = (("string-labels", "stringlabels", []), ("slice-labels", "slicelabels", ["slicelabels"]),
+                    ("dedupe-labels", "dedupelabels", ["dedupelabels"]), ("string-labels-without-tests", "stringlabels", []))
+        for profile, implementation, tags in profiles:
+            with self.subTest(profile=profile):
+                recipe, modules, queries = acceptance_profiles.load_recipe({"corpus": "prometheus"}, profile)
+                self.assertEqual((recipe["workspace"], recipe["selection"], recipe["cgo"], recipe["tags"], len(modules)),
+                                 ("committed", "main-modules", False, tags, 5))
+                expected = ["checkout", f"model/labels/labels_{implementation}.go"]
+                self.assertEqual(recipe["definitionFiles"]["tsdb-labels-type"], expected)
+                self.assertEqual(recipe["definitionFiles"]["prometheus-label-implementation"], expected)
+                self.assertEqual(recipe["definitionFiles"]["promql-generated-parser"], ["checkout", "promql/parser/generated_parser.y.go"])
+                if profile == "string-labels-without-tests":
+                    self.assertFalse(recipe["indexTests"])
+                    self.assertNotIn("engine-test-constructor", {query["id"] for query in queries})
+                    for frontend in ("indexed", "hybrid"):
+                        self.assertEqual(recipe[frontend + "Refusals"], {"engine-test-constructor": "unsupported_index_query"})
+                else:
+                    self.assertTrue(recipe["indexTests"])
+                    self.assertIn("engine-test-constructor", {query["id"] for query in queries})
+
     def test_suite_selection_cannot_drop_cells_from_the_default_matrix(self):
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
         complete = acceptance_suite.matrix(catalog, None)
@@ -810,7 +888,7 @@ class PackagedCellTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "distinct pinned corpus profiles"):
                 acceptance_suite.matrix(catalog, invalid)
         exclusions = acceptance_suite.excluded_cells(catalog, complete, acceptance_suite.FRONTENDS)
-        self.assertEqual(set(exclusions), {"x-tools-current/tools-without-tests/lsp"})
+        self.assertEqual(set(exclusions), {"x-tools-current/tools-without-tests/lsp", "prometheus/string-labels-without-tests/lsp"})
 
     def test_calibration_keeps_only_a_complete_owned_workspace(self):
         profiles = ["x-tools-current/tools"]

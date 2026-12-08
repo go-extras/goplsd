@@ -204,10 +204,13 @@ def prepare_native_inputs(go, repository, modules, env, offline, tags, timeout):
             root = repository / module
             list(oracle_test_scope.go_json(go, command, root, env, timeout, "native package inputs"))
             packages = list(oracle_test_scope.go_json(go, command, root, offline, min(timeout, 30), "offline native package inputs"))
-            if not packages or any(not row.get("ImportPath") or row.get("Error") or row.get("DepsErrors")
-                                   or row.get("Incomplete") for row in packages):
+            if any(not row.get("ImportPath") or row.get("Error") or row.get("DepsErrors")
+                   or row.get("Incomplete") for row in packages):
                 raise ValueError(f"native package metadata is incomplete for main module {module}")
+            # A workspace may include a tool module with no files for these tags.
             counts[module] = len(packages)
+        if not any(counts.values()):
+            raise ValueError("native package metadata is empty across the selected main modules")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return {"status": "BLOCKED", "reason": str(error)}
     return {"status": "PASS", "packagesByModule": counts}
@@ -247,8 +250,7 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
         compiler_environment["CC"] = str(executable)
         env.update(compiler_environment)
         compiler = {"sha256": scale.digest(executable), "version": scale.run(executable, "--version", env=env, timeout=timeout).splitlines()[0]}
-    if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
-        raise ValueError("profile preparation requires unmodified pinned source")
+    oracle.verify_prepared_checkout(repository, source, env)
     tags, tests = recipe["tags"], recipe["indexTests"]
     mirror, mirror_proof, native_preflight = None, None, None
     with acceptance_guard.read_only_checkout(repository) as observed:

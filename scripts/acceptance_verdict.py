@@ -35,7 +35,7 @@ def load_observation(value):
     return isinstance(value, (list, tuple)) and len(value) == 3 and all(metric(item) for item in value)
 
 
-def validate_case(cell, revisions, source_digest):
+def validate_case(cell, fixtures, source_digest):
     require(type(cell["id"]) is str and cell["id"], "cell id is missing")
     if "notApplicable" in cell:
         require(type(cell["notApplicable"]) is str and cell["notApplicable"].strip(), "missing exclusion reason")
@@ -45,8 +45,11 @@ def validate_case(cell, revisions, source_digest):
     require(all(DIGEST.fullmatch(identity[key]) for key in IDENTITY_DIGESTS), "invalid evidence digest")
     require(all(DIGEST.fullmatch(patch) for patch in identity["patches"]), "invalid fixture patch digest")
     require(all(identity[key] for key in ("corpus", "profile", "host", "target")), "incomplete cell identity")
-    require(revisions.get(identity["corpus"]) == identity["fixtureRevision"] and identity["sourceManifestSHA256"] == source_digest,
+    fixture = fixtures.get(identity["corpus"], {})
+    require(fixture.get("revision") == identity["fixtureRevision"] and identity["sourceManifestSHA256"] == source_digest,
             "cell does not match the pinned acceptance source")
+    checksum = fixture.get("workspaceChecksumFile", {}).get("sha256")
+    require(identity["patches"] == ([checksum] if checksum else []), "cell does not match the pinned fixture inputs")
     caches = identity["cacheStates"]
     require(isinstance(caches, dict) and caches.keys() == CACHE_KINDS and all(caches.values()),
             "all four cache states must be declared")
@@ -170,13 +173,13 @@ def reduce(plan, plan_digest, records, source_manifest, source_digest):
     candidate, frozen = plan["candidateRevision"], parse_timestamp(plan["frozenAt"])
     require(REVISION.fullmatch(candidate) and DIGEST.fullmatch(plan_digest), "invalid campaign identity")
     require(source_manifest["format"] == 1 and DIGEST.fullmatch(source_digest), "invalid acceptance source manifest")
-    revisions = {fixture["id"]: fixture["revision"] for fixture in source_manifest["corpora"]}
-    require(len(revisions) == len(source_manifest["corpora"]), "duplicate acceptance source id")
+    fixtures = {fixture["id"]: fixture for fixture in source_manifest["corpora"]}
+    require(len(fixtures) == len(source_manifest["corpora"]), "duplicate acceptance source id")
     cells = {cell["id"]: cell for cell in plan["cells"]}
     require(len(cells) == len(plan["cells"]), "duplicate required cell id")
     require(any("notApplicable" not in cell for cell in cells.values()), "campaign has no applicable cell")
     for cell in cells.values():
-        validate_case(cell, revisions, source_digest)
+        validate_case(cell, fixtures, source_digest)
     observed = {record["cell"]: record for record in records}
     require(len(observed) == len(records), "duplicate cell evidence")
     require(observed.keys() <= cells.keys(), "unexpected cell evidence")

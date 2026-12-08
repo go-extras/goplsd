@@ -1120,6 +1120,26 @@
             "references"
           ],
           "includeDeclaration": true
+        },
+        {
+          "id": "prometheus-label-implementation",
+          "file": "cmd/prometheus/main.go",
+          "anchor": "features.Enable(features.Prometheus, labels.ImplementationName)",
+          "token": "ImplementationName",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "promql-generated-parser",
+          "file": "promql/parser/parse.go",
+          "anchor": "yyParser yyParserImpl",
+          "token": "yyParserImpl",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
         }
       ]
     },

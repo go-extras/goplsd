@@ -249,6 +249,10 @@
           "web/ui/mantine-ui/src/promql/tools"
         ]
       },
+      "workspaceChecksumFile": {
+        "name": "prometheus-go.work.sum",
+        "sha256": "2e0dfe3c38d807fd4598538dc1fe1f12935bcafbc65c45aa7faf9026cf2a6e1d"
+      },
       "sourceCounts": {
         "trackedFiles": 1782,
         "trackedGoFiles": 773

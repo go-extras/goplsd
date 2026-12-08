@@ -3,6 +3,7 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -563,8 +564,8 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
     scope = oracle_test_scope.Scope(roots, fixed)
     build_options = {"buildFlags": ["-tags=" + ",".join(spec["tags"])],
                      "directoryFilters": spec.get("directoryFilters", [])}
-    if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
-        raise ValueError("native oracle requires unmodified prepared source")
+    source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
+    verify_prepared_checkout(repository, source, env)
     native_catalog = None
     with ExitStack() as stack:
         observed = {"source": stack.enter_context(acceptance_guard.read_only_checkout(repository))}
@@ -604,12 +605,32 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
             "runtime": runtime, "metrics": acceptance_runtime.metrics(runtime, answers), "calibration": calibration or None}
 
 
+def verify_prepared_checkout(repository, source, environment):
+    if scale.git(repository, "rev-parse", "HEAD", env=environment) != source["revision"]:
+        raise ValueError("prepared checkout differs from the pinned revision")
+    status = scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=environment)
+    checksum = source.get("workspaceChecksumSHA256")
+    if checksum is None and not status:
+        return
+    target = repository / "go.work.sum"
+    if (checksum is not None and status in ("!! go.work.sum", "?? go.work.sum")
+            and not target.is_symlink() and target.is_file() and scale.digest(target) == checksum):
+        return
+    raise ValueError("prepared checkout differs from the pinned source and fixture inputs")
+
+
 def read_campaign_queries(prepared, names):
     source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
     catalog = json.loads(ACCEPTANCE_QUERIES.read_text(encoding="utf-8"))["corpora"]
     if (source["sourceManifestSHA256"] != scale.digest(ACCEPTANCE_SOURCES)
             or source["queryCatalogSHA256"] != scale.digest(ACCEPTANCE_QUERIES)):
         raise ValueError("prepared source differs from the current acceptance manifests")
+    fixtures = {fixture["id"]: fixture for fixture in json.loads(ACCEPTANCE_SOURCES.read_text(encoding="utf-8"))["corpora"]}
+    fixture = fixtures[source["corpus"]]
+    checksum = fixture.get("workspaceChecksumFile", {}).get("sha256")
+    if (source["revision"] != fixture["revision"] or source.get("workspaceChecksumSHA256") != checksum
+            or source.get("patches", []) != ([checksum] if checksum else [])):
+        raise ValueError("prepared source differs from the pinned revision or fixture inputs")
     specifications = {q["id"]: q for q in catalog[source["corpus"]]["queries"]}
     if not names or not set(names) <= specifications.keys() or len(set(names)) != len(names):
         raise ValueError("missing, unknown, or repeated campaign query")
@@ -719,8 +740,7 @@ def campaign_replay(argv):
             prefix = root.relative_to(repository)
             for query in [*queries, *refusal_queries]:
                 query["file"] = Path(query["file"]).relative_to(prefix).as_posix()
-            if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
-                raise ValueError("candidate requires unmodified prepared source")
+            verify_prepared_checkout(repository, source, env)
             try:
                 with acceptance_guard.read_only_checkout(repository) as observed:
                     if observed["beforeSHA256"] != expected["checkouts"]["source"]["afterSHA256"]:
@@ -838,6 +858,17 @@ def prepare_acceptance_source(argv):
             raise ValueError("source manifest does not match the pinned file counts")
         result = {"corpus": args.corpus, "revision": fixture["revision"],
                   "sourceManifestSHA256": scale.digest(ACCEPTANCE_SOURCES), "gitBlobs": wanted, **counts}
+        if checksum := fixture.get("workspaceChecksumFile"):
+            name, digest = checksum["name"], checksum["sha256"]
+            if "committedWorkspace" not in fixture or not name or Path(name).name != name or "go.work.sum" in files:
+                raise ValueError("workspace checksum input requires a new file beside the committed go.work")
+            content = (ACCEPTANCE_SOURCES.parent / "fixture-inputs" / name).read_bytes()
+            if hashlib.sha256(content).hexdigest() != digest:
+                raise ValueError("workspace checksum input differs from its manifest digest")
+            with (repository / "go.work.sum").open("xb") as target:
+                target.write(content)
+            result.update(workspaceChecksumSHA256=digest, patches=[digest])
+        verify_prepared_checkout(repository, result, env)
         query_catalog = json.loads(ACCEPTANCE_QUERIES.read_text(encoding="utf-8"))
         if query_catalog["format"] != 1 or args.corpus not in query_catalog["corpora"]:
             raise ValueError("missing or unsupported acceptance query catalog")

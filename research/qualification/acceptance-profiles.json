@@ -65,16 +65,38 @@
     },
     "prometheus": {
       "string-labels": {
-        "root": ".", "workspace": "off", "selection": "anchor-packages",
-        "definitionFiles": {"tsdb-labels-type": ["checkout", "model/labels/labels_stringlabels.go"]}
+        "root": ".", "workspace": "committed", "selection": "main-modules",
+        "definitionFiles": {
+          "tsdb-labels-type": ["checkout", "model/labels/labels_stringlabels.go"],
+          "prometheus-label-implementation": ["checkout", "model/labels/labels_stringlabels.go"],
+          "promql-generated-parser": ["checkout", "promql/parser/generated_parser.y.go"]
+        }
+      },
+      "string-labels-without-tests": {
+        "root": ".", "workspace": "committed", "selection": "main-modules", "indexTests": false,
+        "definitionFiles": {
+          "tsdb-labels-type": ["checkout", "model/labels/labels_stringlabels.go"],
+          "prometheus-label-implementation": ["checkout", "model/labels/labels_stringlabels.go"],
+          "promql-generated-parser": ["checkout", "promql/parser/generated_parser.y.go"]
+        },
+        "indexedRefusals": {"engine-test-constructor": "unsupported_index_query"},
+        "hybridRefusals": {"engine-test-constructor": "unsupported_index_query"}
       },
       "slice-labels": {
-        "root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["slicelabels"],
-        "definitionFiles": {"tsdb-labels-type": ["checkout", "model/labels/labels_slicelabels.go"]}
+        "root": ".", "workspace": "committed", "selection": "main-modules", "tags": ["slicelabels"],
+        "definitionFiles": {
+          "tsdb-labels-type": ["checkout", "model/labels/labels_slicelabels.go"],
+          "prometheus-label-implementation": ["checkout", "model/labels/labels_slicelabels.go"],
+          "promql-generated-parser": ["checkout", "promql/parser/generated_parser.y.go"]
+        }
       },
       "dedupe-labels": {
-        "root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["dedupelabels"],
-        "definitionFiles": {"tsdb-labels-type": ["checkout", "model/labels/labels_dedupelabels.go"]}
+        "root": ".", "workspace": "committed", "selection": "main-modules", "tags": ["dedupelabels"],
+        "definitionFiles": {
+          "tsdb-labels-type": ["checkout", "model/labels/labels_dedupelabels.go"],
+          "prometheus-label-implementation": ["checkout", "model/labels/labels_dedupelabels.go"],
+          "promql-generated-parser": ["checkout", "promql/parser/generated_parser.y.go"]
+        }
       }
     },
     "cilium": {

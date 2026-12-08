@@ -90,7 +90,7 @@ def freeze_case(archive, prepared, scope, profile, frontend, key, seed, probes):
     identity = dict(archive, corpus=source["corpus"], profile=profile, target=spec["target"],
                     fixtureRevision=source["revision"], sourceManifestSHA256=source["sourceManifestSHA256"],
                     fixtureSHA256=scale.digest(source_path), scopeSHA256=scale.digest(scope),
-                    patches=[], cacheStates=acceptance_runtime.CACHE_STATES)
+                    patches=source.get("patches", []), cacheStates=acceptance_runtime.CACHE_STATES)
     return {"id": key, "frontend": frontend, "seed": seed, "identity": identity, "probes": probes}
 
 

@@ -81,8 +81,8 @@ def verify_baseline(path, plan, cell, system, reference):
 def record(args, plan, cell):
     source_path = args.prepared / "source.json"
     sources = load(oracle.ACCEPTANCE_SOURCES)
-    revisions = {fixture["id"]: fixture["revision"] for fixture in sources["corpora"]}
-    acceptance_verdict.validate_case(cell, revisions, scale.digest(oracle.ACCEPTANCE_SOURCES))
+    fixtures = {fixture["id"]: fixture for fixture in sources["corpora"]}
+    acceptance_verdict.validate_case(cell, fixtures, scale.digest(oracle.ACCEPTANCE_SOURCES))
     identity = cell["identity"]
     started = datetime.now(timezone.utc)
     record = {"cell": cell["id"], "planSHA256": scale.digest(args.plan), "candidateRevision": plan["candidateRevision"],
@@ -110,7 +110,8 @@ def record(args, plan, cell):
         actual = dict(identity, host=system["target"], target=spec["target"], corpus=source["corpus"],
                       fixtureRevision=source["revision"], sourceManifestSHA256=source["sourceManifestSHA256"],
                       fixtureSHA256=scale.digest(source_path), scopeSHA256=scale.digest(args.scope),
-                      cacheStates=acceptance_runtime.CACHE_STATES, patches=[], **package_identity(args, plan, identity, go))
+                      cacheStates=acceptance_runtime.CACHE_STATES, patches=source.get("patches", []),
+                      **package_identity(args, plan, identity, go))
         if actual != identity:
             mismatched = sorted(key for key in actual if actual[key] != identity[key])
             raise ValueError(f"observed cell differs from the frozen plan: {mismatched}")

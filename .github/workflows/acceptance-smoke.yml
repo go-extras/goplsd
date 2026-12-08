@@ -24,6 +24,7 @@ on:
       - scripts/darwin_process_tree.py
       - scripts/shared_index_oracle.py
       - research/qualification/acceptance-*.json
+      - research/qualification/fixture-inputs/**
 
 permissions:
   contents: read
