@@ -740,6 +740,44 @@ python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \
   --backend-manifest "$backend_manifest" --go "$go" --output "$result"
 ```
 
+`scripts/acceptance_freshness.py` (#253) checks latest-answer freshness on
+small owned Git modules with one owned daemon and an in-memory store. The
+files on disk are the oracle: every use site asks for its definition, and
+the declaration of `Aaa` asks for its references. After each mutation the
+driver asks at once. A successful answer that differs from the files fails
+the scenario. Transient errors are tolerated for the 30-second recovery
+budget, and generations must not go back.
+- `source-mutations` covers these changes in order:
+  - an ordinary write;
+  - a same-size write older than two seconds, then a same-size write
+    younger than two seconds;
+  - an atomic replacement;
+  - file creation, rename and deletion, including a deleted reference;
+  - a package directory move;
+  - replacement of a generated file.
+- `branch-switch` checks out and resets between two commits. One commit
+  deletes a file with a reference and a declaration, and the other adds a
+  declaration.
+- `snapshot-token` keeps the token of a verified answer and edits the
+  file. A read with that token must return its own answers with `fresh:
+  false`, or a typed error. It must never return the latest answers. The
+  next latest read must publish a newer generation.
+- `batch-generation` rewrites one file between two versions every 150 ms
+  while asking 16-entry and one-entry batches. Each successful batch must
+  equal one version in full.
+- `worktree-reuse` removes a linked worktree and recreates the same path
+  at another revision. The previous incarnation's handle must not answer.
+  A new client must reach the recreated checkout under a new context
+  identity.
+
+The real-corpus profiles, `go.mod` and `go.work` changes, symlink aliases,
+nested checkouts, and the Linux journal lanes are not covered yet.
+
+```sh
+python3 scripts/acceptance_freshness.py --broker "$broker" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
