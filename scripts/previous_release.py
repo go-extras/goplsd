@@ -21,6 +21,8 @@ import re
 import shutil
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 import release
@@ -33,6 +35,8 @@ VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 DOWNLOAD_TIMEOUT = 120
+DOWNLOAD_ATTEMPTS = 4
+DOWNLOAD_BACKOFF = 5
 
 
 def target_names():
@@ -81,9 +85,38 @@ def verdict(record, target):
     return dict(selected, verdict=READY, url=url)
 
 
-def fetch(url, destination, limit=release.MAX_TOTAL_BYTES):
-    # The digest check happens after download, against the pinned value; the
-    # bound only keeps an unexpected response from filling the disk first.
+def fetch(url, destination, sha256, attempts=DOWNLOAD_ATTEMPTS, backoff=DOWNLOAD_BACKOFF, sleep=time.sleep):
+    """Download url to destination, which then holds only the pinned bytes.
+
+    A failed, truncated or altered transfer is retried with exponential
+    backoff, at most attempts times. A client error other than a timeout or
+    rate limit names a wrong URL, so it is not retried.
+    """
+    destination = Path(destination)
+    partial = destination.with_name(destination.name + ".partial")
+    failures = []
+    for attempt in range(attempts):
+        if attempt:
+            sleep(backoff * 2 ** (attempt - 1))
+        try:
+            download_once(url, partial)
+            actual = release.digest(partial)
+            if actual != sha256:
+                raise ValueError(f"received SHA-256 {actual}, pinned {sha256}")
+            partial.replace(destination)
+            return
+        except (OSError, ValueError) as error:
+            failures.append(f"attempt {attempt + 1}: {error}")
+            if isinstance(error, urllib.error.HTTPError) and 400 <= error.code < 500 and error.code not in (408, 429):
+                break
+        finally:
+            partial.unlink(missing_ok=True)
+    raise ValueError(f"Previous release archive {url} was not fetched: " + "; ".join(failures))
+
+
+def download_once(url, destination, limit=release.MAX_TOTAL_BYTES):
+    # The bound only keeps an unexpected response from filling the disk
+    # before the digest check.
     with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT) as response, Path(destination).open("xb") as output:
         size = 0
         while chunk := response.read(1024 * 1024):
@@ -102,7 +135,7 @@ def prepare(record, target, destination, archive=None, download=fetch):
     with tempfile.TemporaryDirectory(prefix="goplsd-previous-") as temporary:
         if archive is None:
             archive = Path(temporary) / selected["archive"]
-            download(selected["url"], archive)
+            download(selected["url"], archive, selected["sha256"])
         manifest = release.extract_archive(archive, selected["sha256"], destination)
     goos, goarch = target.split("-")
     if (manifest["version"], manifest["revision"], manifest["goos"], manifest["goarch"]) != (record["version"], record["revision"], goos, goarch):

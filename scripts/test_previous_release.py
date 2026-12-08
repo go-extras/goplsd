@@ -8,6 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
+import urllib.error
 
 import previous_release
 import release
@@ -103,9 +104,9 @@ class PreviousReleaseTests(unittest.TestCase):
         record = self.record(**{"linux-amd64": digest})
         requested = []
 
-        def download(url, destination):
+        def download(url, destination, sha256):
             requested.append(url)
-            previous_release.fetch(archive.as_uri(), destination)
+            previous_release.fetch(archive.as_uri(), destination, sha256)
 
         destination = self.root / "previous package žluťoučký"
         selected = previous_release.prepare(record, "linux-amd64", destination, download=download)
@@ -118,6 +119,44 @@ class PreviousReleaseTests(unittest.TestCase):
             "GOPLSD_TEST_PREVIOUS_PRIVATE_GOPLS": str(destination / "bin" / "gopls"),
             "GOPLSD_TEST_PREVIOUS_VERSION": VERSION,
         })
+
+    def test_download_is_retried_until_the_pinned_digest_arrives(self):
+        expected = b"pinned archive bytes"
+        responses = [urllib.error.URLError("connection reset"), b"truncated", expected]
+        opened = []
+
+        def urlopen(url, timeout):
+            opened.append(url)
+            response = responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return io.BytesIO(response)
+
+        delays = []
+        destination = self.root / "archive.zip"
+        with mock.patch("urllib.request.urlopen", side_effect=urlopen):
+            previous_release.fetch("https://example.invalid/archive.zip", destination, hashlib.sha256(expected).hexdigest(), sleep=delays.append)
+        self.assertEqual(destination.read_bytes(), expected)
+        self.assertEqual(len(opened), 3)
+        self.assertEqual(delays, [previous_release.DOWNLOAD_BACKOFF, 2 * previous_release.DOWNLOAD_BACKOFF])
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["archive.zip"])
+
+    def test_download_gives_up_without_keeping_unverified_bytes(self):
+        missing = urllib.error.HTTPError("https://example.invalid/archive.zip", 404, "Not Found", None, io.BytesIO())
+        self.addCleanup(missing.close)
+        for name, response, attempts in (
+            ("altered every time", lambda: io.BytesIO(b"altered"), previous_release.DOWNLOAD_ATTEMPTS),
+            ("missing asset", mock.Mock(side_effect=missing), 1),
+        ):
+            with self.subTest(name):
+                destination = self.root / f"{name}.zip"
+                delays = []
+                with mock.patch("urllib.request.urlopen", side_effect=lambda url, timeout: response()) as urlopen, \
+                        self.assertRaisesRegex(ValueError, "was not fetched"):
+                    previous_release.fetch("https://example.invalid/archive.zip", destination, "e" * 64, sleep=delays.append)
+                self.assertEqual(urlopen.call_count, attempts)
+                self.assertEqual(len(delays), attempts - 1)
+                self.assertEqual(list(self.root.iterdir()), [])
 
     def test_digest_mismatch_extracts_nothing(self):
         archive = self.bundle()
