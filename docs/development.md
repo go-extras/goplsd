@@ -662,6 +662,40 @@ python3 scripts/acceptance_restart.py --prepared "$prepared" --scope "$scope" \
   --backend-manifest "$backend_manifest" --go "$go" --output "$result"
 ```
 
+`scripts/acceptance_capacity.py` (#255) checks bounded overload with one
+owned daemon. A prepared profile, bound to its oracle in the same way,
+must keep answering correctly during and after each scenario. Small owned
+Git fixtures fill the configured capacity. They all use the same module
+path, so every answer must stay inside its own fixture and every context
+identity must be distinct:
+- With the default eight contexts, and again with `--raised-contexts`, the
+  next attach after every context is leased must return `overloaded`.
+  After one client disconnects, the attach must be admitted with the
+  documented 250 ms retry spacing. The result records registered and
+  resident counts and the time admission took to resume.
+- One client pipelines 32 large reads past its pending budget. The excess
+  must be refused as `overloaded`, every other reply must be complete, and
+  the pending count must return to zero.
+- Reads cancelled with `notifications/cancelled` must get no reply, or a
+  complete success that was delivered first. They must not get a
+  `cancelled` error. A run in which every reply wins the race is blocked.
+- A client that stops reading large results must not delay the responsive
+  profile. Its requests must leave the pending count within twice the
+  five-second slow-writer budget.
+- Malformed JSON must get a JSON-RPC parse error, and the session must
+  continue. A frame above 1 MiB must not be served, and the daemon must
+  keep accepting new clients.
+
+Cold-start retry across the initialization deadline, keeper cancellation,
+disconnects during initialization, and multi-project search are not
+covered yet.
+
+```sh
+python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \
+  --oracle "$oracle" --main-modules 1 --broker "$broker" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
