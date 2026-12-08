@@ -1,6 +1,20 @@
 {
   "format": 1,
   "controls": {
+    "kubernetes-vendor-manifest-error": {
+      "corpus": "kubernetes",
+      "profile": "staging-vendor",
+      "query": "scheduler-vendor-klog",
+      "replace": {
+        "file": "vendor/modules.txt",
+        "before": "# k8s.io/klog/v2 v2.140.0\n## explicit; go 1.21\n",
+        "after": "# k8s.io/klog/v2 v2.140.0\n## go 1.21\n",
+        "originalSHA256": "385f9d4a4ec4a35d1abb05e94bbceeeaf40f95031406cc155a3af7837d864a5b",
+        "invalidSHA256": "33f400dd72cdd83c3ccf8a813eae3357cd96f7d6a1f1039c14169f423d95aaa4"
+      },
+      "diagnosticText": "k8s.io/klog/v2@v2.140.0: is explicitly required in go.mod, but not marked as explicit in vendor/modules.txt",
+      "indexedError": "workspace_load_failed"
+    },
     "x-tools-analysis-type-error": {
       "corpus": "x-tools-current",
       "profile": "tools",

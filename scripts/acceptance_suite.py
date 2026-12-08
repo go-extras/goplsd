@@ -2,7 +2,6 @@
 
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -397,14 +396,9 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
         if (row["status"] not in ("PASS", "FAIL", "BLOCKED") or proof["status"] != row["status"] or proof["control"] != name):
             raise ValueError(f"the mutation control does not match the host report: {name}")
         if row["status"] == "PASS":
-            patch_digest = hashlib.sha256(control["append"].encode("utf-8")).hexdigest()
             if (proof["candidateSHA256"] != report["candidateSHA256"] or proof["sourceRevision"] != revisions[control["corpus"]]
                     or proof["backend"]["backendSHA256"] != report["backendSHA256"]
-                    or proof["fixturePatchSHA256"] != patch_digest or proof["controlsManifestSHA256"] != scale.digest(acceptance_control.CONTROLS)
-                    or proof["invalidStateCode"] != control["indexedError"] or proof["nativeDiagnostic"]["severity"] != 1
-                    or control["diagnosticText"] not in proof["nativeDiagnostic"]["message"]
-                    or proof["restoredCheckout"]["beforeSHA256"] != proof["restoredCheckout"]["afterSHA256"]
-                    or proof["originalFileSHA256"] != proof["restoredFileSHA256"]):
+                    or not acceptance_control.verify_passing_control(proof, control)):
                 raise ValueError(f"the passing mutation control does not prove the frozen error and restoration: {name}")
 
 

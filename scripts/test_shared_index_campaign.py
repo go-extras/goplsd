@@ -1,6 +1,7 @@
 """Exercise the acceptance stages against owned Git and Go fixtures."""
 
 from copy import deepcopy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1136,6 +1137,51 @@ class PackagedCellTests(unittest.TestCase):
             _, _, queries = acceptance_profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
             self.assertIn(control["query"], {query["id"] for query in queries})
             self.assertEqual(control["indexedError"], "workspace_load_failed")
+
+    def test_vendor_mutation_must_match_the_frozen_stanza_and_file_digests(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-vendor-mutation-") as temporary:
+            root = Path(temporary).resolve()
+            path = root / "vendor" / "modules.txt"
+            path.parent.mkdir()
+            original, invalid = b"header\n## explicit\nrequirement\n", b"header\n## implicit\nrequirement\n"
+            path.write_bytes(original)
+            replacement = {"file": "vendor/modules.txt", "before": "## explicit\n", "after": "## implicit\n",
+                           "originalSHA256": hashlib.sha256(original).hexdigest(),
+                           "invalidSHA256": hashlib.sha256(invalid).hexdigest()}
+            profile = {"moduleMode": "vendor"}
+            self.assertEqual(acceptance_control.vendor_replacement(root, profile, replacement), (path, original, invalid))
+            self.assertEqual(path.read_bytes(), original)
+            with self.assertRaisesRegex(ValueError, "must occur exactly once"):
+                acceptance_control.vendor_replacement(root, profile, dict(replacement, before="absent"))
+            with self.assertRaisesRegex(ValueError, "do not match the frozen mutation"):
+                acceptance_control.vendor_replacement(root, profile, dict(replacement, invalidSHA256="0" * 64))
+            with self.assertRaisesRegex(ValueError, "requires the selected vendor manifest"):
+                acceptance_control.vendor_replacement(root, profile, dict(replacement, file="../vendor/modules.txt"))
+
+    def test_passing_vendor_control_requires_live_refusal_and_exact_repair(self):
+        name = "kubernetes-vendor-manifest-error"
+        control = acceptance_suite.controls_for(["kubernetes/staging-vendor"])[name]
+        code, replacement = control["indexedError"], control["replace"]
+        answers = {control["query"]: {"definition": [["checkout", "vendor/k8s.io/klog/v2/contextual.go", 1, 0, 1, 3]]}}
+        refusal = {"outcome": "REFUSED", "errorCode": code}
+        diagnostic = {"method": "private-gopls-check-stderr", "sdkExitCode": 1, "message": control["diagnosticText"]}
+        proof = {"fixturePatchSHA256": acceptance_control.patch_digest(control),
+                 "controlsManifestSHA256": scale.digest(acceptance_control.CONTROLS), "invalidStateCode": code,
+                 "nativeDiagnostic": diagnostic, "restoredCheckout": {"beforeSHA256": "a" * 64, "afterSHA256": "a" * 64},
+                 "mutationFile": replacement["file"], "originalFileSHA256": replacement["originalSHA256"],
+                 "mutatedFileSHA256": replacement["invalidSHA256"], "restoredFileSHA256": replacement["originalSHA256"],
+                 "residentRefusal": refusal, "residentAnswers": answers, "oracleAnswers": answers, "restoredAnswers": answers}
+        self.assertTrue(acceptance_control.verify_passing_control(proof, control))
+        for field, altered in (("residentRefusal", {"outcome": "ACCEPTED"}), ("invalidStateCode", "timeout"),
+                               ("mutatedFileSHA256", "0" * 64), ("restoredFileSHA256", "0" * 64),
+                               ("residentAnswers", {}), ("restoredAnswers", {}),
+                               ("nativeDiagnostic", dict(diagnostic, sdkExitCode=0))):
+            with self.subTest(field=field):
+                self.assertFalse(acceptance_control.verify_passing_control(dict(proof, **{field: altered}), control))
+        for wrong in ([], [["checkout", "vendor/other.go", 1, 0, 1, 3]]):
+            unsupported = {control["query"]: {"definition": wrong}}
+            self.assertFalse(acceptance_control.verify_passing_control(
+                dict(proof, residentAnswers=unsupported, oracleAnswers=unsupported, restoredAnswers=unsupported), control))
 
     def test_recovery_budget_requires_earlier_calibration_and_the_same_host(self):
         identity = {"control": "test-control", "system": {"target": "darwin/arm64"}, "sourceRevision": "a" * 40,

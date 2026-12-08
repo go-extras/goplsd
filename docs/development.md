@@ -471,13 +471,19 @@ The report includes expected and observed probe counts by corpus and profile.
 
 The [mutation controls](../research/qualification/acceptance-controls.json)
 run alongside the relevant indexed profiles. The x/tools control adds a
-declared type error in an owned checkout, requires the direct gopls
-diagnostic and the indexed admission error, restores the exact original
-file, then checks the first correct answer through a new connection.
-It records the patch digest, restoration proof, and time to the repaired
-answer. Run this control alone with `campaign-control --control
-x-tools-analysis-type-error` and the same SDK, broker, backend manifest, and
-output arguments used by the smoke driver.
+declared type error in an owned checkout and requires a direct gopls
+diagnostic and an indexed admission error. The Kubernetes control checks the
+pinned vendored definition on an open indexed session, then removes only the
+`explicit` marker for the frozen klog version in `vendor/modules.txt`. The Go
+SDK and private `gopls check` must report that exact vendor inconsistency.
+Both a latest query on the open session and a new indexed attach must return
+`workspace_load_failed`. The control restores the original file byte for byte
+and requires the same definition through a new connection. Both controls
+record the patch digest, restoration proof, and time to the repaired answer.
+Run them individually with `campaign-control --control
+x-tools-analysis-type-error` or `campaign-control --control
+kubernetes-vendor-manifest-error` and the same SDK, broker, backend manifest,
+and output arguments used by the smoke driver.
 
 For a recovery budget, first run the control with `--calibrate` and omit
 `--broker`. The baseline repairs the same fixture and records the first
