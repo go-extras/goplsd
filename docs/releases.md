@@ -426,11 +426,19 @@ registry files are ignored rather than promoted. Their presence is not a reason
 to delete or reset the accepted registry. This proves process-crash recovery,
 not recovery from power loss or arbitrary filesystem corruption. Unsupported
 schemas and corrupt records fail safely while preserving prior accepted bytes.
-This initial packaged release has no previously published goplsd package to
-claim a historical binary-to-binary upgrade from. Lifecycle tests therefore
-exercise immutable generations of the candidate and controlled prior-format
-state. They demonstrate staging, activation, rollback and preservation of data;
-they do not fabricate a released predecessor.
+
+The required native lifecycle test exercises immutable generations of the
+candidate itself and controlled prior-format state. It demonstrates staging,
+activation, rollback and preservation of data; it does not fabricate a
+released predecessor. `TestNativePreviousReleaseUpgrade` covers a real one: it
+installs an extracted previous release package with that release's own CLI,
+updates it in place to the candidate, restarts, rolls back, and requires the
+same correct fixture answers from both releases. The previous release, v0.1.0,
+and its archive per target are pinned in
+[previous-release.json](../research/qualification/previous-release.json). A
+target whose archive digest is not pinned yet is blocked. v0.1.0 has no Linux
+arm64 archive, so that target's upgrade cell is not applicable. Neither verdict
+counts as a pass. Release qualification does not run this test yet.
 
 Rollback selects the retained executable generation and reinitializes supported
 clients; abandoned unsaved editor state is never recovered by the daemon.
