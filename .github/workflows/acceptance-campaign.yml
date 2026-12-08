@@ -57,6 +57,11 @@ jobs:
             >"$package/package-$TARGET.json"
       - name: Replay the frozen profiles
         run: |
+          if [ "$TARGET" = linux-amd64 ]; then
+            # The full Grafana dependency scope can open more than 4096
+            # descriptors at once on Linux.
+            ulimit -n 16384
+          fi
           python3 - <<'PY'
           import json, os, pathlib, subprocess, sys
           directory = pathlib.Path(os.environ["RUNNER_TEMP"]) / "campaign-package"

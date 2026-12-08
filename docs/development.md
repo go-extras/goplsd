@@ -413,7 +413,10 @@ its candidate and fixture digests, profile, target, cache states, and expected
 probes. Evidence with a different plan digest, an unexpected refusal or
 fallback, or a missing required observation cannot pass.
 
-Run the pinned semantic profile matrix against a native package.
+Run the pinned semantic profile matrix against a native package. Give the
+Linux campaign 16,384 file descriptors per process with `ulimit -n 16384`
+in the campaign shell. The full Grafana dependency inventory can exceed
+4,096 descriptors during attach.
 
 ```sh
 python3 scripts/shared_index_oracle.py campaign-host-run --archive "$archive" \

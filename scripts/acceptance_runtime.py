@@ -35,6 +35,11 @@ def observed_system(go, repository, *, reference=False):
         raise ValueError("missing native host identity, filesystem, or memory evidence")
     system = {"target": target, "filesystem": filesystem, "logicalCPUs": host["logicalCPUs"],
               "memoryBytes": host["memoryBytes"], "processor": host["processor"]}
+    if os.name == "posix":
+        import resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        system["fileDescriptorLimit"] = {"soft": soft, "hard": hard}
     if reference:
         scratch = filesystem_type(Path(tempfile.gettempdir()).resolve(strict=True))
         if scratch == "unknown" or not system["processor"]:
