@@ -782,6 +782,8 @@ def run(args, work, result):
     if spec.get("indexedAdmission"):
         raise Blocked("the profile is refused by indexed admission")
     source, queries = verify_inputs(args, oracle_record, prepared, args.scope)
+    # The campaign environment creates its home inside this directory, not the directory itself.
+    (work / "env").mkdir()
     env, fixed = oracle.campaign_environment(args.go, spec, work / "env", args.timeout)
     roots, env, patterns = oracle.campaign_scope(spec["original"], env, work / "build")
     root = roots["checkout"]
