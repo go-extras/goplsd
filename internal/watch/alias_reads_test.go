@@ -65,3 +65,34 @@ func TestReadAliasedFileBindsTheObservedEndpoint(t *testing.T) {
 	c.Check(found, qt.IsTrue)
 	c.Check(data, qt.IsNil)
 }
+
+func TestReadAliasedFileSkipsRegularInputsUnderAnAliasedBase(t *testing.T) {
+	c := qt.New(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	physical := filepath.Join(root, "real")
+	alias := filepath.Join(root, "alias")
+	checkout := filepath.Join(physical, "checkout")
+	shallow := filepath.Join(physical, "dep")
+	for _, directory := range []string{checkout, shallow} {
+		c.Assert(os.MkdirAll(directory, 0o700), qt.IsNil)
+	}
+	const work = "go 1.26.11\n\nuse ./checkout\n"
+	write(t, filepath.Join(physical, "go.work"), work)
+	write(t, filepath.Join(physical, "go.work.sum"), "")
+	write(t, filepath.Join(checkout, "a.go"), "package fixture\n")
+	write(t, filepath.Join(shallow, "dep.go"), "package dep\n")
+	symlink(t, physical, alias)
+	options := testOptions(checkout)
+	options.Files = []string{filepath.Join(alias, "go.work"), filepath.Join(alias, "go.work.sum")}
+	options.ShallowRoots = []string{filepath.Join(alias, "dep")}
+	snapshot, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	for _, path := range append(options.Files, filepath.Join(alias, "dep", "dep.go")) {
+		c.Check(snapshot.Entries[path].Mode.IsRegular(), qt.IsTrue, qt.Commentf("missing regular input %s", path))
+		data, found, err := snapshot.ReadAliasedFile(t.Context(), path, -1)
+		c.Check(data, qt.IsNil)
+		c.Check(found, qt.IsFalse, qt.Commentf("regular input %s was recorded as a source alias", path))
+		c.Check(err, qt.IsNil)
+	}
+}

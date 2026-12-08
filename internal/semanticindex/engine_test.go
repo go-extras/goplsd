@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -313,6 +314,49 @@ func TestObservedAttachAndReconcileReadWorkspaceAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertDefinition(updated.Generation, edited)
+}
+
+func TestObservedWorkspaceReadsDeclarationsBelowAnAliasedBase(t *testing.T) {
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
+		MaxInputBytes: 16 << 20, MaxInputFiles: 500,
+		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
+			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	physical := filepath.Join(base, "real")
+	root := filepath.Join(physical, "checkout")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(physical, alias); err != nil {
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+			t.Skip("Windows symlink privilege is unavailable")
+		}
+		t.Fatal(err)
+	}
+	writeDeclarationFixture(t, root, "go.mod", "module example.test/alias-base\n\ngo 1.26.11\n")
+	writeIndexedFile(t, root, "package fixture\nfunc Lookup() int { return 7 }\n")
+	writeDeclarationFixture(t, physical, "go.work", "go 1.26.11\n\nuse "+strconv.Quote(filepath.ToSlash(root))+"\n")
+	writeDeclarationFixture(t, physical, "go.work.sum", "")
+	workspace := filepath.Join(alias, "go.work")
+	options := watch.Options{Roots: []string{root}, Files: []string{workspace, workspace + ".sum"},
+		MaxFiles: 20, MaxBytes: 1 << 20, MaxRegistrations: 1}
+	inputs, err := watch.Scan(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publication, err := index.AttachObserved(t.Context(), "root", root, nil, inputs, false,
+		Workspace{File: workspace, Declaration: workspace, ModuleRoots: []string{root}})
+	if err != nil || publication.Work.TypeChecks != 1 {
+		t.Fatalf("workspace attach through aliased configuration parent = %+v, %v", publication.Work, err)
+	}
 }
 
 func writeIndexedFile(t *testing.T, root, source string) {

@@ -487,7 +487,11 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if len(s.result.Entries) >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
-	s.recordFileAlias(logical, physical)
+	// Shallow roots enumerate files relative to their own pinned base.
+	// A link resolved below any root returns through the non-shallow walk.
+	if logical != physical && !shallow {
+		s.recordFileAlias(logical, physical)
+	}
 	if previous, ok := s.reuse(logical, physical, info, shallow); ok {
 		after, err := parent.Lstat(name)
 		if err == nil && os.SameFile(info, after) &&

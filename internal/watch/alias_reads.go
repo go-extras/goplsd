@@ -26,16 +26,13 @@ func (a *observedFileAliases) target(path string) string {
 }
 
 func (s *scanner) recordFileAlias(logical, physical string) {
-	if logical == physical {
-		return
-	}
 	for _, scope := range s.scopes {
-		if scope.name != "." || !Within(scope.logical, logical) {
+		if !Within(scope.logical, logical) {
 			continue
 		}
 		relative, err := filepath.Rel(scope.logical, logical)
 		if err == nil && filepath.Join(scope.physical, relative) == physical {
-			// The file is ordinary relative to an already pinned read root.
+			// This is an ordinary path relative to its pinned scan scope.
 			return
 		}
 	}
