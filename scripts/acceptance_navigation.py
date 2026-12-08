@@ -97,6 +97,12 @@ def native_mcp_catalog(args, environment, root):
 
 @contextmanager
 def product_peer(args, profile, environment, root, trace):
+    with product_session(args, profile, environment, root, trace) as (peer, _):
+        yield peer
+
+
+@contextmanager
+def product_session(args, profile, environment, root, trace):
     import scale_request_path
 
     # Keep the socket path short even when the fixture and its caches live far
@@ -130,7 +136,7 @@ def product_peer(args, profile, environment, root, trace):
                 peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=lsp)
                 trace.call("initialize", peer.initialize, root)
                 try:
-                    yield peer
+                    yield peer, runtime
                 finally:
                     peer.close()
 

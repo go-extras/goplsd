@@ -485,6 +485,21 @@ x-tools-analysis-type-error` or `campaign-control --control
 kubernetes-vendor-manifest-error` and the same SDK, broker, backend manifest,
 and output arguments used by the smoke driver.
 
+The `kubernetes-staging-live-edits` control uses separate linked worktrees
+for the independent oracle and the indexed broker. It replaces a leaf
+implementation, renames a public API and its frozen callers, and atomically
+replaces a selected generated file. The native oracle is prepared before the
+broker starts. Each edited and restored state must publish a new generation
+of the same indexed context and return the oracle's exact ranges. The
+control records type-check count changes, retries, elapsed time, and owned
+process samples. A verified checkout hint may finish publication within the
+initialization budget while individual requests retain their request deadline.
+The control waits for the observed successor after a request timeout, within
+the scenario deadline. After the last restore it drains the artifact writer,
+restarts the broker with the same store, and requires cache hits and the
+original answers. The recovery budget for this control covers the slowest
+first correct answer across its three restores.
+
 For a recovery budget, first run the control with `--calibrate` and omit
 `--broker`. The baseline repairs the same fixture and records the first
 correct answer from an independent private gopls connection. Then freeze a JSON

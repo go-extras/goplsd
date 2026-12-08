@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import acceptance_cell
 import acceptance_control
+import acceptance_edits
 import acceptance_navigation
 import acceptance_profiles
 import acceptance_runtime
@@ -1136,7 +1137,61 @@ class PackagedCellTests(unittest.TestCase):
         for control in controls.values():
             _, _, queries = acceptance_profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
             self.assertIn(control["query"], {query["id"] for query in queries})
-            self.assertEqual(control["indexedError"], "workspace_load_failed")
+            if "editPhases" in control:
+                self.assertEqual(set(control["editPhases"]), set(acceptance_edits.PHASES))
+                self.assertEqual(control["mainModules"], 36)
+                for fixture in control["editPhases"].values():
+                    self.assertTrue(shared_index_oracle.fixture_asset(fixture, "saved edit"))
+            else:
+                self.assertEqual(control["indexedError"], "workspace_load_failed")
+
+    def test_saved_edit_evidence_requires_a_successor_repair_and_store_restore(self):
+        name = "kubernetes-staging-live-edits"
+        control = acceptance_suite.controls_for(["kubernetes/staging-vendor"])[name]
+        api, generated = control["apiQuery"]["id"], control["query"]
+        recipe, _, _ = acceptance_profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
+        references = [["checkout", "uses.go", line, 0, line, 8] for line in range(control["expectedReferences"])]
+        old = {api: {"definition": [control["apiDefinitionFile"] + [1, 0, 1, 8]], "references": references},
+               generated: {"definition": [recipe["definitionFiles"][generated] + [10, 0, 10, 8]]}}
+
+        def observation(expected, generation):
+            return {"answers": expected["answers"], "checkoutSHA256": expected["checkoutSHA256"],
+                    "mainModules": 36, "identity": {"contextId": "context", "generation": generation}}
+
+        initial = {"answers": old, "checkoutSHA256": "a" * 64}
+        proof = {"oracle": {"baseline": initial}, "phases": {}, "baseline": observation(initial, 1),
+                 "restart": dict(observation(initial, 1), counters={"storeHits": 26, "storeErrors": 0}),
+                 "storeBeforeStop": {"pending": 0, "saved": 26, "failed": 0, "dropped": 0},
+                 "controlsManifestSHA256": scale.digest(acceptance_control.CONTROLS),
+                 "editPatches": {key: value["sha256"] for key, value in control["editPhases"].items()}}
+        for number, phase in enumerate(acceptance_edits.PHASES):
+            files = control["editPhases"][phase]["files"]
+            answers = deepcopy(old)
+            if phase == "api":
+                answers[api]["references"][0][-1] += 1
+            if phase == "generated":
+                answers[generated]["definition"][0][2:] = [11, 0, 11, 8]
+            native = {"answers": answers, "checkoutSHA256": str(number + 1) * 64,
+                      "changes": [{"path": name, "change": "changed", "allowed": True} for name in files],
+                      "diagnostics": {"checkedFiles": files, "errorDiagnostics": 0}}
+            proof["oracle"][phase] = native
+            proof["phases"][phase] = {"patched": observation(native, number * 2 + 2),
+                                       "restored": observation(initial, number * 2 + 3), "typeChecks": 2}
+        self.assertTrue(acceptance_control.verify_passing_control(proof, control))
+        for key in ("oracle", "repaired checkout", "generation", "cache", "fixture"):
+            with self.subTest(key=key):
+                altered = deepcopy(proof)
+                if key == "oracle":
+                    altered["oracle"]["api"]["diagnostics"]["errorDiagnostics"] = 1
+                elif key == "repaired checkout":
+                    altered["phases"]["api"]["restored"]["checkoutSHA256"] = "c" * 64
+                elif key == "generation":
+                    altered["phases"]["leaf"]["patched"]["identity"]["generation"] = 1
+                elif key == "cache":
+                    altered["restart"]["counters"]["storeHits"] = 0
+                else:
+                    altered["editPatches"]["generated"] = "0" * 64
+                self.assertFalse(acceptance_control.verify_passing_control(altered, control))
 
     def test_vendor_mutation_must_match_the_frozen_stanza_and_file_digests(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-vendor-mutation-") as temporary:

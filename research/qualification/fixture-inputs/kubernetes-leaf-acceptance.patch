@@ -1,0 +1,13 @@
+diff --git a/staging/src/k8s.io/api/core/v1/taint.go b/staging/src/k8s.io/api/core/v1/taint.go
+index db71bd2f..47f6552b 100644
+--- a/staging/src/k8s.io/api/core/v1/taint.go
++++ b/staging/src/k8s.io/api/core/v1/taint.go
+@@ -28,7 +28,7 @@ func (t *Taint) MatchTaint(taintToMatch *Taint) bool {
+ func (t *Taint) ToString() string {
+ 	if len(t.Effect) == 0 {
+ 		if len(t.Value) == 0 {
+-			return fmt.Sprintf("%v", t.Key)
++			return t.Key
+ 		}
+ 		return fmt.Sprintf("%v=%v:", t.Key, t.Value)
+ 	}

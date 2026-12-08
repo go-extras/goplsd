@@ -40,8 +40,9 @@ def verify_recovery_plan(path, baseline_path, identity, candidate_digest, starte
     require(baseline["status"] == "PASS" and baseline["mode"] == "calibration" and baseline["recoveryIdentity"] == identity,
             "the recovery baseline did not qualify the same control and host")
     checkout = baseline["restoredCheckout"]
+    original_file = identity.get("originalFileSHA256")
     require(checkout["beforeSHA256"] == checkout["afterSHA256"] == identity["checkoutSHA256"]
-            and baseline["restoredFileSHA256"] == identity["originalFileSHA256"],
+            and (original_file is None or baseline["restoredFileSHA256"] == original_file),
             "the recovery baseline did not restore the frozen checkout")
     from_timestamp = acceptance_verdict.parse_timestamp
     require(from_timestamp(baseline["recordedAt"]) < from_timestamp(plan["frozenAt"]) < from_timestamp(started),
@@ -122,6 +123,10 @@ def refuse_resident_definition(peer, root, query):
 
 
 def verify_passing_control(proof, control):
+    if "editPhases" in control:
+        import acceptance_edits
+
+        return acceptance_edits.verify_passing_edits(proof, control)
     diagnostic = proof["nativeDiagnostic"]
     if (proof["fixturePatchSHA256"] != patch_digest(control) or proof["controlsManifestSHA256"] != scale.digest(CONTROLS)
             or proof["invalidStateCode"] != control["indexedError"]
@@ -148,8 +153,13 @@ def verify_passing_control(proof, control):
 
 
 def run(args, work, result):
-    go = scale.resolve_go(scale.absolute_program(args.go))
     control = acceptance_profiles.load(CONTROLS)["controls"][args.control]
+    if "editPhases" in control:
+        import acceptance_edits
+
+        acceptance_edits.run(args, work, result, control)
+        return
+    go = scale.resolve_go(scale.absolute_program(args.go))
     prepared = work / "source"
     setup = ["prepare-source", control["corpus"], "--prepared", str(prepared), "--go", str(go)]
     if args.source:

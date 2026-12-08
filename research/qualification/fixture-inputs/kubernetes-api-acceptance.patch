@@ -1,0 +1,234 @@
+diff --git a/cmd/kubeadm/app/phases/kubelet/flags.go b/cmd/kubeadm/app/phases/kubelet/flags.go
+index e7b1a10e..eeefb85f 100644
+--- a/cmd/kubeadm/app/phases/kubelet/flags.go
++++ b/cmd/kubeadm/app/phases/kubelet/flags.go
+@@ -82,7 +82,7 @@ func buildKubeletArgsCommon(opts kubeletFlagsOpts) []kubeadmapi.Arg {
+ 	if opts.registerTaintsUsingFlags && opts.nodeRegOpts.Taints != nil && len(opts.nodeRegOpts.Taints) > 0 {
+ 		taintStrs := []string{}
+ 		for _, taint := range opts.nodeRegOpts.Taints {
+-			taintStrs = append(taintStrs, taint.ToString())
++			taintStrs = append(taintStrs, taint.AcceptanceTaintString())
+ 		}
+ 		kubeletFlags = append(kubeletFlags, kubeadmapi.Arg{Name: "register-with-taints", Value: strings.Join(taintStrs, ",")})
+ 	}
+diff --git a/cmd/kubeadm/app/phases/markcontrolplane/markcontrolplane.go b/cmd/kubeadm/app/phases/markcontrolplane/markcontrolplane.go
+index f2fa1b84..af36811a 100644
+--- a/cmd/kubeadm/app/phases/markcontrolplane/markcontrolplane.go
++++ b/cmd/kubeadm/app/phases/markcontrolplane/markcontrolplane.go
+@@ -41,7 +41,7 @@ func MarkControlPlane(client clientset.Interface, controlPlaneName string, taint
+ 	if len(taints) > 0 {
+ 		taintStrs := []string{}
+ 		for _, taint := range taints {
+-			taintStrs = append(taintStrs, taint.ToString())
++			taintStrs = append(taintStrs, taint.AcceptanceTaintString())
+ 		}
+ 		fmt.Printf("[mark-control-plane] Marking the node %s as control-plane by adding the taints %v\n", controlPlaneName, taintStrs)
+ 	}
+diff --git a/staging/src/k8s.io/api/core/v1/taint.go b/staging/src/k8s.io/api/core/v1/taint.go
+index db71bd2f..1fabbb92 100644
+--- a/staging/src/k8s.io/api/core/v1/taint.go
++++ b/staging/src/k8s.io/api/core/v1/taint.go
+@@ -24,8 +24,8 @@ func (t *Taint) MatchTaint(taintToMatch *Taint) bool {
+ 	return t.Key == taintToMatch.Key && t.Effect == taintToMatch.Effect
+ }
+ 
+-// taint.ToString() converts taint struct to string in format '<key>=<value>:<effect>', '<key>=<value>:', '<key>:<effect>', or '<key>'.
+-func (t *Taint) ToString() string {
++// AcceptanceTaintString converts taint struct to string in format '<key>=<value>:<effect>', '<key>=<value>:', '<key>:<effect>', or '<key>'.
++func (t *Taint) AcceptanceTaintString() string {
+ 	if len(t.Effect) == 0 {
+ 		if len(t.Value) == 0 {
+ 			return fmt.Sprintf("%v", t.Key)
+diff --git a/staging/src/k8s.io/api/core/v1/taint_test.go b/staging/src/k8s.io/api/core/v1/taint_test.go
+index 6a417182..43662608 100644
+--- a/staging/src/k8s.io/api/core/v1/taint_test.go
++++ b/staging/src/k8s.io/api/core/v1/taint_test.go
+@@ -56,8 +56,8 @@ func TestTaintToString(t *testing.T) {
+ 	}
+ 
+ 	for i, tc := range testCases {
+-		if tc.expectedString != tc.taint.ToString() {
+-			t.Errorf("[%v] expected taint %v converted to %s, got %s", i, tc.taint, tc.expectedString, tc.taint.ToString())
++		if tc.expectedString != tc.taint.AcceptanceTaintString() {
++			t.Errorf("[%v] expected taint %v converted to %s, got %s", i, tc.taint, tc.expectedString, tc.taint.AcceptanceTaintString())
+ 		}
+ 	}
+ }
+@@ -129,7 +129,7 @@ func TestMatchTaint(t *testing.T) {
+ 
+ 	for _, tc := range testCases {
+ 		if tc.expectMatch != tc.taint.MatchTaint(&tc.taintToMatch) {
+-			t.Errorf("[%s] expect taint %s match taint %s", tc.description, tc.taint.ToString(), tc.taintToMatch.ToString())
++			t.Errorf("[%s] expect taint %s match taint %s", tc.description, tc.taint.AcceptanceTaintString(), tc.taintToMatch.AcceptanceTaintString())
+ 		}
+ 	}
+ }
+diff --git a/staging/src/k8s.io/api/core/v1/toleration_test.go b/staging/src/k8s.io/api/core/v1/toleration_test.go
+index 93fc2839..cf4a72d3 100644
+--- a/staging/src/k8s.io/api/core/v1/toleration_test.go
++++ b/staging/src/k8s.io/api/core/v1/toleration_test.go
+@@ -249,7 +249,7 @@ func TestTolerationToleratesTaint(t *testing.T) {
+ 	}
+ 	for _, tc := range testCases {
+ 		if tolerated := tc.toleration.ToleratesTaint(logger, &tc.taint, tc.enableTaintTolerationComparisonOperatorsFG); tc.expectTolerated != tolerated {
+-			t.Errorf("[%s] expect %v, got %v: toleration %+v, taint %s", tc.description, tc.expectTolerated, tolerated, tc.toleration, tc.taint.ToString())
++			t.Errorf("[%s] expect %v, got %v: toleration %+v, taint %s", tc.description, tc.expectTolerated, tolerated, tc.toleration, tc.taint.AcceptanceTaintString())
+ 		}
+ 	}
+ }
+diff --git a/staging/src/k8s.io/kubectl/pkg/cmd/taint/utils.go b/staging/src/k8s.io/kubectl/pkg/cmd/taint/utils.go
+index bdc29624..17a6482d 100644
+--- a/staging/src/k8s.io/kubectl/pkg/cmd/taint/utils.go
++++ b/staging/src/k8s.io/kubectl/pkg/cmd/taint/utils.go
+@@ -152,7 +152,7 @@ func deleteTaints(taintsToRemove []corev1.Taint, newTaints *[]corev1.Taint) ([]e
+ 			*newTaints, removed = deleteTaintsByKey(*newTaints, taintToRemove.Key)
+ 		}
+ 		if !removed {
+-			allErrs = append(allErrs, fmt.Errorf("taint %q not found", taintToRemove.ToString()))
++			allErrs = append(allErrs, fmt.Errorf("taint %q not found", taintToRemove.AcceptanceTaintString()))
+ 		}
+ 	}
+ 	return allErrs, removed
+diff --git a/staging/src/k8s.io/kubectl/pkg/describe/describe.go b/staging/src/k8s.io/kubectl/pkg/describe/describe.go
+index cb776a61..b482eb76 100644
+--- a/staging/src/k8s.io/kubectl/pkg/describe/describe.go
++++ b/staging/src/k8s.io/kubectl/pkg/describe/describe.go
+@@ -5185,7 +5185,7 @@ func printTaintsMultilineWithIndent(w PrefixWriter, initialIndent, title, innerI
+ 			w.Write(LEVEL_0, "%s", initialIndent)
+ 			w.Write(LEVEL_0, "%s", innerIndent)
+ 		}
+-		w.Write(LEVEL_0, "%s\n", taint.ToString())
++		w.Write(LEVEL_0, "%s\n", taint.AcceptanceTaintString())
+ 	}
+ }
+ 
+diff --git a/test/e2e/framework/node/helper.go b/test/e2e/framework/node/helper.go
+index 1e694ea5..f6ec4cdd 100644
+--- a/test/e2e/framework/node/helper.go
++++ b/test/e2e/framework/node/helper.go
+@@ -85,10 +85,10 @@ func RemoveLabelOffNode(c clientset.Interface, nodeName string, labelKey string)
+ 
+ // ExpectNodeHasTaint expects that the node has the given taint.
+ func ExpectNodeHasTaint(ctx context.Context, c clientset.Interface, nodeName string, taint *v1.Taint) {
+-	ginkgo.By("verifying the node has the taint " + taint.ToString())
++	ginkgo.By("verifying the node has the taint " + taint.AcceptanceTaintString())
+ 	if has, err := NodeHasTaint(ctx, c, nodeName, taint); !has {
+ 		framework.ExpectNoError(err)
+-		framework.Failf("Failed to find taint %s on node %s", taint.ToString(), nodeName)
++		framework.Failf("Failed to find taint %s on node %s", taint.AcceptanceTaintString(), nodeName)
+ 	}
+ }
+ 
+diff --git a/test/e2e/framework/node/resource.go b/test/e2e/framework/node/resource.go
+index d6359a2d..38aac3c3 100644
+--- a/test/e2e/framework/node/resource.go
++++ b/test/e2e/framework/node/resource.go
+@@ -850,12 +850,12 @@ func deleteTaint(taints []v1.Taint, taintToDelete *v1.Taint) ([]v1.Taint, bool)
+ }
+ 
+ func verifyThatTaintIsGone(ctx context.Context, c clientset.Interface, nodeName string, taint *v1.Taint) {
+-	ginkgo.By("verifying the node doesn't have the taint " + taint.ToString())
++	ginkgo.By("verifying the node doesn't have the taint " + taint.AcceptanceTaintString())
+ 	nodeUpdated, err := c.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+ 
+ 	// TODO use wrapper methods in expect.go after removing core e2e dependency on node
+ 	gomega.ExpectWithOffset(2, err).NotTo(gomega.HaveOccurred())
+ 	if taintExists(nodeUpdated.Spec.Taints, taint) {
+-		framework.Fail("Failed removing taint " + taint.ToString() + " of the node " + nodeName)
++		framework.Fail("Failed removing taint " + taint.AcceptanceTaintString() + " of the node " + nodeName)
+ 	}
+ }
+diff --git a/test/e2e/kubectl/kubectl.go b/test/e2e/kubectl/kubectl.go
+index 2189cbe3..5456c590 100644
+--- a/test/e2e/kubectl/kubectl.go
++++ b/test/e2e/kubectl/kubectl.go
+@@ -1795,20 +1795,20 @@ metadata:
+ 
+ 			nodeName := scheduling.GetNodeThatCanRunPod(ctx, f)
+ 
+-			ginkgo.By("adding the taint " + testTaint.ToString() + " to a node")
+-			runKubectlRetryOrDie(ns, "taint", "nodes", nodeName, testTaint.ToString())
++			ginkgo.By("adding the taint " + testTaint.AcceptanceTaintString() + " to a node")
++			runKubectlRetryOrDie(ns, "taint", "nodes", nodeName, testTaint.AcceptanceTaintString())
+ 			ginkgo.DeferCleanup(e2enode.RemoveTaintOffNode, f.ClientSet, nodeName, testTaint)
+ 
+-			ginkgo.By("verifying the node has the taint " + testTaint.ToString())
++			ginkgo.By("verifying the node has the taint " + testTaint.AcceptanceTaintString())
+ 			output := runKubectlRetryOrDie(ns, "describe", "node", nodeName)
+ 			requiredStrings := [][]string{
+ 				{"Name:", nodeName},
+ 				{"Taints:"},
+-				{testTaint.ToString()},
++				{testTaint.AcceptanceTaintString()},
+ 			}
+ 			checkOutput(output, requiredStrings)
+ 
+-			ginkgo.By("removing the taint " + testTaint.ToString() + " of a node")
++			ginkgo.By("removing the taint " + testTaint.AcceptanceTaintString() + " of a node")
+ 			runKubectlRetryOrDie(ns, "taint", "nodes", nodeName, testTaint.Key+":"+string(testTaint.Effect)+"-")
+ 			ginkgo.By("verifying the node doesn't have the taint " + testTaint.Key)
+ 			output = runKubectlRetryOrDie(ns, "describe", "node", nodeName)
+@@ -1826,17 +1826,17 @@ metadata:
+ 
+ 			nodeName := scheduling.GetNodeThatCanRunPod(ctx, f)
+ 
+-			ginkgo.By("adding the taint " + testTaint.ToString() + " to a node")
+-			runKubectlRetryOrDie(ns, "taint", "nodes", nodeName, testTaint.ToString())
++			ginkgo.By("adding the taint " + testTaint.AcceptanceTaintString() + " to a node")
++			runKubectlRetryOrDie(ns, "taint", "nodes", nodeName, testTaint.AcceptanceTaintString())
+ 			ginkgo.DeferCleanup(e2enode.RemoveTaintOffNode, f.ClientSet, nodeName,
+ 				testTaint)
+ 
+-			ginkgo.By("verifying the node has the taint " + testTaint.ToString())
++			ginkgo.By("verifying the node has the taint " + testTaint.AcceptanceTaintString())
+ 			output := runKubectlRetryOrDie(ns, "describe", "node", nodeName)
+ 			requiredStrings := [][]string{
+ 				{"Name:", nodeName},
+ 				{"Taints:"},
+-				{testTaint.ToString()},
++				{testTaint.AcceptanceTaintString()},
+ 			}
+ 			checkOutput(output, requiredStrings)
+ 
+@@ -1845,16 +1845,16 @@ metadata:
+ 				Value:  "another-testing-taint-value",
+ 				Effect: v1.TaintEffectPreferNoSchedule,
+ 			}
+-			ginkgo.By("adding another taint " + newTestTaint.ToString() + " to the node")
+-			runKubectlRetryOrDie(ns, "taint", "nodes", nodeName, newTestTaint.ToString())
++			ginkgo.By("adding another taint " + newTestTaint.AcceptanceTaintString() + " to the node")
++			runKubectlRetryOrDie(ns, "taint", "nodes", nodeName, newTestTaint.AcceptanceTaintString())
+ 			ginkgo.DeferCleanup(e2enode.RemoveTaintOffNode, f.ClientSet, nodeName, newTestTaint)
+ 
+-			ginkgo.By("verifying the node has the taint " + newTestTaint.ToString())
++			ginkgo.By("verifying the node has the taint " + newTestTaint.AcceptanceTaintString())
+ 			output = runKubectlRetryOrDie(ns, "describe", "node", nodeName)
+ 			requiredStrings = [][]string{
+ 				{"Name:", nodeName},
+ 				{"Taints:"},
+-				{newTestTaint.ToString()},
++				{newTestTaint.AcceptanceTaintString()},
+ 			}
+ 			checkOutput(output, requiredStrings)
+ 
+@@ -1863,16 +1863,16 @@ metadata:
+ 				Value:  "testing-taint-value-no-execute",
+ 				Effect: v1.TaintEffectNoExecute,
+ 			}
+-			ginkgo.By("adding NoExecute taint " + noExecuteTaint.ToString() + " to the node")
+-			runKubectlRetryOrDie(ns, "taint", "nodes", nodeName, noExecuteTaint.ToString())
++			ginkgo.By("adding NoExecute taint " + noExecuteTaint.AcceptanceTaintString() + " to the node")
++			runKubectlRetryOrDie(ns, "taint", "nodes", nodeName, noExecuteTaint.AcceptanceTaintString())
+ 			ginkgo.DeferCleanup(e2enode.RemoveTaintOffNode, f.ClientSet, nodeName, noExecuteTaint)
+ 
+-			ginkgo.By("verifying the node has the taint " + noExecuteTaint.ToString())
++			ginkgo.By("verifying the node has the taint " + noExecuteTaint.AcceptanceTaintString())
+ 			output = runKubectlRetryOrDie(ns, "describe", "node", nodeName)
+ 			requiredStrings = [][]string{
+ 				{"Name:", nodeName},
+ 				{"Taints:"},
+-				{noExecuteTaint.ToString()},
++				{noExecuteTaint.AcceptanceTaintString()},
+ 			}
+ 			checkOutput(output, requiredStrings)
+ 

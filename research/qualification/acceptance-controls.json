@@ -23,6 +23,64 @@
       "diagnosticLineInAppend": 1,
       "diagnosticText": "cannot use \"goplsd_acceptance_type_error\" (untyped string constant) as int value",
       "indexedError": "workspace_load_failed"
+    },
+    "kubernetes-staging-live-edits": {
+      "corpus": "kubernetes",
+      "profile": "staging-vendor",
+      "query": "scheduler-pod-deepcopy",
+      "mainModules": 36,
+      "expectedReferences": 31,
+      "apiQuery": {
+        "id": "taint-public-api",
+        "file": "cmd/kubeadm/app/phases/kubelet/flags.go",
+        "anchor": "append(taintStrs, taint.ToString())",
+        "token": "ToString",
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "includeDeclaration": true
+      },
+      "renamedAPI": "AcceptanceTaintString",
+      "editPhases": {
+        "leaf": {
+          "name": "kubernetes-leaf-acceptance.patch",
+          "sha256": "6c497cfc9494ba68dfed8e51010dbfdfeec2c95f5ba24cff584de0228fa64109",
+          "files": [
+            "staging/src/k8s.io/api/core/v1/taint.go"
+          ],
+          "atomic": false
+        },
+        "api": {
+          "name": "kubernetes-api-acceptance.patch",
+          "sha256": "34905f53b6d2a41144f733668a6bb6b8ff0860500f262a9078c6a14570d52f1a",
+          "files": [
+            "cmd/kubeadm/app/phases/kubelet/flags.go",
+            "cmd/kubeadm/app/phases/markcontrolplane/markcontrolplane.go",
+            "staging/src/k8s.io/api/core/v1/taint.go",
+            "staging/src/k8s.io/api/core/v1/taint_test.go",
+            "staging/src/k8s.io/api/core/v1/toleration_test.go",
+            "staging/src/k8s.io/kubectl/pkg/cmd/taint/utils.go",
+            "staging/src/k8s.io/kubectl/pkg/describe/describe.go",
+            "test/e2e/framework/node/helper.go",
+            "test/e2e/framework/node/resource.go",
+            "test/e2e/kubectl/kubectl.go"
+          ],
+          "atomic": false
+        },
+        "generated": {
+          "name": "kubernetes-generated-acceptance.patch",
+          "sha256": "b708d25d6b1babadce112161128d59e1f50d0031be164b63359bc859440ac1c5",
+          "files": [
+            "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go"
+          ],
+          "atomic": true
+        }
+      },
+      "apiDefinitionFile": [
+        "checkout",
+        "staging/src/k8s.io/api/core/v1/taint.go"
+      ]
     }
   }
 }
