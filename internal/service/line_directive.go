@@ -68,6 +68,13 @@ type lineDirectiveRoot struct {
 
 func newLineDirectiveInputs(readRoots, excluded []string, inventory watch.Snapshot) *lineDirectiveInputs {
 	inputs := &lineDirectiveInputs{excluded: slices.Clone(excluded), entries: inventory.Entries}
+	// Resolved paths are compared with the physical spelling of each
+	// excluded root as well.
+	for _, root := range excluded {
+		if physical, err := project.CanonicalPath(root); err == nil && physical != root {
+			inputs.excluded = append(inputs.excluded, physical)
+		}
+	}
 	for _, path := range readRoots {
 		if identity, ok := inventory.Roots[path]; ok && identity.Info != nil {
 			inputs.roots = append(inputs.roots, lineDirectiveRoot{path: path, identity: identity})
@@ -248,6 +255,13 @@ func (m *lineDirectiveMapper) observedRead(path string) (_ []byte, _ string, res
 		return nil, lineDirectiveOutsideScope, nil
 	}
 	expected, observed := m.inputs.entries[filepath.Join(root.path, name)]
+	// os.Root keeps the read inside the read root, but an intermediate link
+	// inside it may reach an excluded root, such as a nested registered
+	// checkout. The resolved path is checked before and after the read.
+	resolved, ok := m.inputs.resolve(root, path)
+	if !ok {
+		return nil, lineDirectiveOutsideScope, nil
+	}
 	directory, err := safefs.OpenRoot(root.identity.Physical)
 	if err != nil {
 		return nil, lineDirectiveUnreadable, nil
@@ -257,13 +271,6 @@ func (m *lineDirectiveMapper) observedRead(path string) (_ []byte, _ string, res
 		return nil, lineDirectiveUnreadable, nil
 	}
 	if !observed {
-		// Report presence only where the resolved path is still inside the
-		// observed root and outside every excluded root, such as a nested
-		// registered checkout reached through a symlink.
-		resolved, err := project.CanonicalPath(path)
-		if err != nil || !watch.Within(root.identity.Physical, resolved) || m.inputs.excludes(resolved) {
-			return nil, lineDirectiveOutsideScope, nil
-		}
 		info, err := directory.Lstat(name)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -296,6 +303,9 @@ func (m *lineDirectiveMapper) observedRead(path string) (_ []byte, _ string, res
 	case err != nil:
 		return nil, lineDirectiveUnreadable, nil
 	case !expected.MatchesSavedRead(info, data, m.now):
+		return nil, lineDirectiveSourceChanged, nil
+	}
+	if again, ok := m.inputs.resolve(root, path); !ok || again != resolved {
 		return nil, lineDirectiveSourceChanged, nil
 	}
 	if err := m.charge(int64(len(data))); err != nil {
@@ -337,6 +347,16 @@ func (i *lineDirectiveInputs) within(path string) (lineDirectiveRoot, string, bo
 		}
 	}
 	return lineDirectiveRoot{}, "", false
+}
+
+// resolve returns the canonical path when it stays inside the observed root
+// and outside every excluded root.
+func (i *lineDirectiveInputs) resolve(root lineDirectiveRoot, path string) (string, bool) {
+	resolved, err := project.CanonicalPath(path)
+	if err != nil || !watch.Within(root.identity.Physical, resolved) || i.excludes(resolved) {
+		return "", false
+	}
+	return resolved, true
 }
 
 func (i *lineDirectiveInputs) excludes(path string) bool {

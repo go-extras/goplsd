@@ -301,7 +301,9 @@ column is not in the target, or the column falls inside a multi-byte rune),
 `target_changed`, `source_changed` and `unsupported_source`. The scope check is
 lexical and runs before the filesystem is queried, so an outside path is
 always `outside_scope`, and a target in a sibling worktree stays outside the
-selected checkout. An edited or deleted file cannot produce a stale location:
+selected checkout. The resolved path must also stay inside the observed root
+and outside every excluded root, before and after the read, so an
+intermediate link cannot reach a nested checkout. An edited or deleted file cannot produce a stale location:
 it no longer matches the inventory. Dependency declarations in the module
 cache or the SDK report `unsupported_source`; their directives are not read.
 One request reads and retains at most 16 MiB of directive sources and targets,

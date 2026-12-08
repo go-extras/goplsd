@@ -252,7 +252,7 @@ func TestLineDirectiveTargetStatuses(t *testing.T) {
 		c.Assert(os.Remove(filepath.Join(f.root, "mapped", "template.tmpl")), qt.IsNil)
 		c.Assert(os.Symlink(outside, filepath.Join(f.root, "mapped", "template.tmpl")), qt.IsNil)
 		location, _ := physicalRange(t, f.gen, "func Mapped()", "Mapped")
-		c.Assert(mapTarget(t, newLineDirectiveMapper(t.Context(), stale), f.gen, location).Status, qt.Equals, lineDirectiveNotRegular)
+		c.Assert(mapTarget(t, newLineDirectiveMapper(t.Context(), stale), f.gen, location).Status, qt.Equals, lineDirectiveOutsideScope)
 	}
 }
 
@@ -305,6 +305,22 @@ func TestLineDirectiveReadsFollowTheGenerationInventory(t *testing.T) {
 		f.write(t, "mapped/redirect.go", "package mapped\n\n//line link/other.tmpl:1\nvar Redirected = 1\n")
 		stale := nested.inputs(t)
 		c.Assert(os.Symlink(filepath.Join(f.root, "skipped"), filepath.Join(f.root, "mapped", "link")), qt.IsNil)
+		c.Assert(mapTarget(t, newLineDirectiveMapper(t.Context(), stale), redirect, redirected).Status, qt.Equals, lineDirectiveOutsideScope)
+
+		// An observed directory replaced by a link into the excluded
+		// checkout is not read, even when the file there matches the
+		// observed size, time and bytes.
+		c.Assert(os.Remove(filepath.Join(f.root, "mapped", "link")), qt.IsNil)
+		f.write(t, "alias/t.tmpl", "x\n")
+		f.write(t, "skipped/t.tmpl", "x\n")
+		observed, err := os.Stat(filepath.Join(f.root, "alias", "t.tmpl"))
+		c.Assert(err, qt.IsNil)
+		c.Assert(os.Chtimes(filepath.Join(f.root, "skipped", "t.tmpl"), observed.ModTime(), observed.ModTime()), qt.IsNil)
+		f.write(t, "mapped/redirect.go", "package mapped\n\n//line ../alias/t.tmpl:1\nvar Redirected = 1\n")
+		c.Assert(mapTarget(t, nested.mapper(t), redirect, redirected).Status, qt.Equals, lineDirectiveMapped)
+		stale = nested.inputs(t)
+		c.Assert(os.Rename(filepath.Join(f.root, "alias"), filepath.Join(f.root, "alias.old")), qt.IsNil)
+		c.Assert(os.Symlink(filepath.Join(f.root, "skipped"), filepath.Join(f.root, "alias")), qt.IsNil)
 		c.Assert(mapTarget(t, newLineDirectiveMapper(t.Context(), stale), redirect, redirected).Status, qt.Equals, lineDirectiveOutsideScope)
 	}
 
