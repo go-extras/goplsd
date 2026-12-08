@@ -44,7 +44,10 @@ def target_names():
 
 
 def load(path=RECORD):
-    record = release.read_json(path)
+    return validate(release.read_json(path))
+
+
+def validate(record):
     if not isinstance(record, dict) or set(record) != FIELDS or record["format"] != 1:
         raise ValueError("Unsupported previous-release record")
     for field, pattern in (("repository", REPOSITORY), ("version", VERSION), ("revision", REVISION)):

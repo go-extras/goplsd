@@ -46,10 +46,6 @@ REQUIRED_TESTS = {
     "github.com/go-extras/goplsd/internal/userdaemon": {"TestNativeUserDaemonLifecycle", "TestNativeLifecycleRefusalAndRecovery"},
     "github.com/go-extras/goplsd/internal/project": {"TestRegistryMigrationAndCorruptionPreserveAcceptedBytes", "TestRegistryProcessCrashRecovery"},
 }
-# The upgrade from the pinned previous release is required only where that
-# release published a package whose digest is pinned; see previous_release.py.
-PREVIOUS_RELEASE_TEST = ("github.com/go-extras/goplsd/internal/userdaemon", "TestNativePreviousReleaseUpgrade")
-PREVIOUS_RELEASE_FIELDS = {"format", "target", "version", "revision", "archive", "sha256", "reason", "verdict"}
 
 
 def encoded(value):
@@ -559,6 +555,31 @@ def test_evidence(paths, require_soak=False):
     return {package + "/" + name: "pass" for package, names in required.items() for name in names}
 
 
+# The upgrade from the pinned previous release is required only where that
+# release published a package whose digest is pinned; see previous_release.py.
+PREVIOUS_RELEASE_TEST = ("github.com/go-extras/goplsd/internal/userdaemon", "TestNativePreviousReleaseUpgrade")
+PREVIOUS_RELEASE_FIELDS = {"format", "target", "version", "revision", "archive", "sha256", "reason", "verdict"}
+PREVIOUS_RELEASE_RECORD = "research/qualification/previous-release.json"
+
+
+def pinned_previous_releases(revision):
+    """Return each target's verdict from the record committed at revision.
+
+    release.yml checks out the default branch, which may pin a newer previous
+    release than the qualified revision did, so collection reads the record
+    from the qualified revision instead of the working tree.
+    """
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("The pinned previous release is read from a complete source revision")
+    shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{revision}:{PREVIOUS_RELEASE_RECORD}"], capture_output=True, check=False)
+    if shown.returncode != 0:
+        raise ValueError(f"The previous-release record is not readable at {revision}: {shown.stderr.decode(errors='replace').strip()}")
+    # previous_release imports this module, so it is loaded only here.
+    import previous_release
+    record = previous_release.validate(strict_json(shown.stdout.decode("utf-8")))
+    return {target: previous_release.verdict(record, target) for target in previous_release.target_names()}
+
+
 def previous_release_evidence(path, target, results, pinned=None):
     """Bind one target's previous-release verdict to its upgrade test outcome.
 
@@ -660,6 +681,7 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
     signing = {}
     supporting = {}
     upgrades = {}
+    pinned = pinned_previous_releases(expected_revision)
     for report in reports:
         if report.get("format") != 1 or report.get("phase") != "qualification" or report.get("revision") != expected_revision or not report.get("cleanup"):
             raise ValueError("Mismatched source revision, incomplete qualification, or missing cleanup")
@@ -712,7 +734,9 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
         if not isinstance(upgrade, dict):
             raise ValueError("Native evidence lacks the previous-release upgrade verdict")
         verdict_path = sibling(directory, upgrade.get("file", ""))
-        if digest(verdict_path) != upgrade.get("sha256") or previous_release_evidence(verdict_path, report["target"], test_outcomes(logs)[0]) != upgrade:
+        # The pin is checked again here: coherent job evidence must not turn
+        # a target pinned ready into a blocked one with a skipped test.
+        if digest(verdict_path) != upgrade.get("sha256") or previous_release_evidence(verdict_path, report["target"], test_outcomes(logs)[0], pinned[report["target"].replace("/", "-")]) != upgrade:
             raise ValueError("Previous-release verdict differs from its upgrade test evidence")
         upgrades[report["target"]] = {key: upgrade[key] for key in ("version", "verdict", "reason")}
         soak_ref = report.get("soak", {})

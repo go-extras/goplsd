@@ -456,8 +456,9 @@ step. A target whose archive digest is not pinned is blocked, and v0.1.0 has
 no Linux arm64 archive, so that target is not applicable. For those two
 verdicts the test must skip with the reason, and the qualification report
 records the verdict and reason instead of a pass. The collector checks each
-verdict against its file digest and the test logs again, and `acceptance.json`
-lists the verdict for every target. Today linux/amd64, darwin/amd64,
+verdict again against its file digest, the test logs and the record committed
+at the qualified revision, and `acceptance.json` lists the verdict for every
+target. Today linux/amd64, darwin/amd64,
 darwin/arm64 and windows/amd64 are ready and linux/arm64 is not applicable.
 
 Rollback selects the retained executable generation and reinitializes supported

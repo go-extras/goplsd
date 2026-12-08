@@ -117,6 +117,13 @@ class ReleaseTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="goplsd-release-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
+        # Synthetic candidates claim revision "a" * 40, which is no commit, so
+        # collection reads the previous-release pin from the working tree.
+        self.read_pin = release.pinned_previous_releases
+        pin = mock.patch.object(release, "pinned_previous_releases", side_effect=lambda revision: {
+            tag: previous_release.verdict(previous_release.load(), tag) for tag in previous_release.target_names()})
+        pin.start()
+        self.addCleanup(pin.stop)
 
     def bundle(self, target="linux/amd64", name=None):
         goos, goarch = target.split("/")
@@ -307,27 +314,32 @@ class ReleaseTests(unittest.TestCase):
         log = self.root / f"native-{tag}.jsonl"
         events = [{"Action": "pass", "Package": package, "Test": name} for package, names in release.REQUIRED_TESTS.items() for name in names]
         events.append({"Action": "pass", "Package": "github.com/go-extras/goplsd/internal/service", "Test": "TestNativeSoak"})
-        selected = self.previous_release(tag)
-        package, test = release.PREVIOUS_RELEASE_TEST
-        events.append({"Action": "pass" if selected["verdict"] == previous_release.READY else "skip", "Package": package, "Test": test})
         log.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
         soak = self.root / f"soak-{tag}.json"
         soak.write_bytes(release.encoded({"format": 1, "durationSeconds": 901.5, "seed": 8675309, "backendVersion": manifest["backend"]["variant"], "platform": target, "failures": [], "cleanup": True, "samples": [{"active": 2}, {"active": 0}], "workload": {"iterations": 12}}))
         report = self.root / f"qualification-{tag}.json"
-        args = argparse.Namespace(archive=archive, sha256=release.digest(archive), tests=[log], soak=soak, output=report,
-                                  previous_release=self.root / f"previous-release-{tag}.json")
+        args = argparse.Namespace(archive=archive, sha256=release.digest(archive), tests=[log], soak=soak, output=report)
+        args.previous_release = self.previous_release(tag, log=log)
         if signed:
             args.macos_evidence = self.root / f"macos-auth-{tag}.json"
         release.record_evidence(args)
         return report, log, soak
 
-    def previous_release(self, tag, record=None):
-        """Write the verdict previous_release.py prepare gives this target."""
+    def previous_release(self, tag, record=None, log=None):
+        """Write the verdict previous_release.py prepare gives this target.
+
+        With a log, also append the upgrade test outcome that verdict expects.
+        """
         selected = previous_release.verdict(record or previous_release.load(), tag)
         if selected["verdict"] == previous_release.READY:
             selected = dict(selected, goplsd=f"/previous {tag}/bin/goplsd", backend=f"/previous {tag}/bin/gopls")
-        (self.root / f"previous-release-{tag}.json").write_bytes(release.encoded(selected))
-        return selected
+        path = self.root / f"previous-release-{tag}.json"
+        path.write_bytes(release.encoded(selected))
+        if log:
+            package, test = release.PREVIOUS_RELEASE_TEST
+            with log.open("a", encoding="utf-8") as output:
+                output.write(json.dumps({"Action": "pass" if selected["verdict"] == previous_release.READY else "skip", "Package": package, "Test": test}) + "\n")
+        return path
 
     def test_complete_candidate_and_missing_platform_failed_job_digest_drift(self):
         paths = [self.evidence(target) for target in sorted(release.TARGETS)]
@@ -426,6 +438,35 @@ class ReleaseTests(unittest.TestCase):
         report.write_bytes(release.encoded(data))
         with self.assertRaisesRegex(ValueError, "lacks the previous-release upgrade verdict"):
             release.collect_evidence(self.root, jobs, "a" * 40)
+
+    def test_collection_rejects_a_ready_pin_recorded_as_blocked(self):
+        for target in sorted(release.TARGETS):
+            self.evidence(target)
+        record = previous_release.load()
+        self.assertEqual(previous_release.verdict(record, "darwin-amd64")["verdict"], previous_release.READY)
+        # Coherent job evidence: a blocked verdict, a skipped upgrade test and a
+        # report that records both, as a job with a stale record would write.
+        blocked = dict(record, targets=dict(record["targets"], **{"darwin-amd64": {
+            "archive": record["targets"]["darwin-amd64"]["archive"], "sha256": None, "reason": "the archive digest is not pinned"}}))
+        self.previous_release("darwin-amd64", blocked)
+        self.set_upgrade_outcome(self.root / "native-darwin-amd64.jsonl", "skip")
+        with mock.patch.object(previous_release, "load", return_value=blocked):
+            self.assertEqual(self.rerecord("darwin/amd64")["previousRelease"]["verdict"], previous_release.BLOCKED)
+        jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
+        with self.assertRaisesRegex(ValueError, "differs from the pinned previous release"):
+            release.collect_evidence(self.root, jobs, "a" * 40)
+
+    def test_collection_reads_the_pin_at_the_qualified_revision(self):
+        with self.assertRaisesRegex(ValueError, "complete source revision"):
+            self.read_pin("HEAD")
+        with self.assertRaisesRegex(ValueError, "not readable"):
+            self.read_pin("0" * 40)
+        head = subprocess.run(["git", "-C", str(release.ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+        if head.returncode != 0:
+            self.skipTest("the source tree is not a Git checkout")
+        verdicts = self.read_pin(head.stdout.strip())
+        self.assertEqual(sorted(verdicts), previous_release.target_names())
+        self.assertTrue(all(selected["verdict"] in (previous_release.READY, previous_release.BLOCKED, previous_release.NOT_APPLICABLE) for selected in verdicts.values()))
 
     def test_soak_platform_cannot_be_substituted_in_record_or_collection(self):
         paths = [self.evidence(target) for target in sorted(release.TARGETS)]
