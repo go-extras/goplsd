@@ -203,6 +203,9 @@ paths. The required test inventory is defined in
   shutdown through their actual stdio framing.
 - Live editors retained while saved-file contexts expire under idle policy.
 - Native per-user install, start, stop, update, rollback and uninstall.
+- Refusal of a mismatched backend manifest and of an unsupported registry,
+  recovery from one failed activation, and a linked SDK in a non-default
+  location selected ahead of a failing `go` on `PATH`.
 - Registry prior-format migration and preservation of accepted bytes on refusal.
 - Forced process termination immediately before atomic registry publication and
   immediately after publication but before directory durability, for both
