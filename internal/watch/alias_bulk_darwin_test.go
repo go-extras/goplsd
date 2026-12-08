@@ -1,12 +1,15 @@
 package watch
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/safefs"
 )
 
@@ -39,13 +42,18 @@ func TestBulkSubtreeReuseWithAnIndependentAlias(t *testing.T) {
 	if err := os.Symlink("one.go", alias); err != nil {
 		t.Fatal(err)
 	}
-	options, err := Pin(Options{Roots: []string{root}, MaxFiles: minimumParallelReuseEntries + 32, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	options, err := Pin(Options{Roots: []string{root}, Files: []string{subtree, filepath.Join(subtree, "a", "file-000.go")},
+		MaxFiles: minimumParallelReuseEntries + 32, MaxBytes: 1 << 20, MaxRegistrations: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	before, err := Scan(t.Context(), options)
 	if err != nil || !before.HasAliases || before.reuseTree == nil {
 		t.Fatalf("initial inventory: aliases=%v error=%v", before.HasAliases, err)
+	}
+	stable, err := ScanIndexedCheckout(t.Context(), options, before)
+	if err != nil || stable.Revision != before.Revision || stable.Bytes != before.Bytes || !maps.Equal(stable.Entries, before.Entries) {
+		t.Fatalf("repeat deferred proof: bytes=%d want %d error=%v", stable.Bytes, before.Bytes, err)
 	}
 	parent, err := safefs.OpenRoot(root)
 	if err != nil {
@@ -65,10 +73,32 @@ func TestBulkSubtreeReuseWithAnIndependentAlias(t *testing.T) {
 	}
 	s := scanner{ctx: t.Context(), options: options, previous: before.Entries, subtrees: before.reuseTree,
 		cutoff: time.Now().Add(-sourceModTimeCutoff), traversed: make(map[string]bool),
-		result: Snapshot{Entries: make(map[string]Fingerprint)}}
+		result: Snapshot{Entries: make(map[string]Fingerprint)}, deferredSubtrees: make(map[string]int)}
 	s.bulk.enableSubtreeWorkers()
+	index, found := s.bulkSubtreeIndex(subtree)
+	if !found {
+		t.Fatal("could not find the fully selected subtree")
+	}
+	s.options.MaxFiles = minimumParallelReuseEntries - 1
+	if problem, ok := errors.AsType[*contract.Error](s.retainVerifiedSubtree(index)); !ok || problem.Data().Code != contract.CodeResourceExhausted {
+		t.Fatalf("deferred proof exceeded the file limit: %v", problem)
+	}
+	s.options = options
+	s.options.MaxBytes = 1
+	if problem, ok := errors.AsType[*contract.Error](s.retainVerifiedSubtree(index)); !ok || problem.Data().Code != contract.CodeResourceExhausted {
+		t.Fatalf("deferred proof exceeded the byte limit: %v", problem)
+	}
+	s.options = options
 	if reused, err := s.reuseBulkSubtree(parent, "subtree", subtree, info, nil); !reused || err != nil {
 		t.Fatalf("stable sibling subtree: reused=%v error=%v", reused, err)
+	}
+	if len(s.result.Entries) != 0 || s.observedEntryCount() < minimumParallelReuseEntries || s.result.Bytes == 0 {
+		t.Fatalf("proof materialized %d entries, accounted for %d", len(s.result.Entries), s.observedEntryCount())
+	}
+	accounted := s.observedEntryCount()
+	s.materializeSubtrees()
+	if len(s.result.Entries) != accounted || s.deferredEntries != 0 {
+		t.Fatalf("proof did not materialize %d accounted entries", accounted)
 	}
 	opened, err := parent.Stat(".")
 	if err != nil {
@@ -89,7 +119,8 @@ func TestBulkSubtreeReuseWithAnIndependentAlias(t *testing.T) {
 			t.Fatal(err)
 		}
 		full, err := Scan(t.Context(), options)
-		if err != nil || got.Revision != full.Revision || got.Revision == previous.Revision {
+		if err != nil || got.Revision != full.Revision || got.Revision == previous.Revision ||
+			got.Bytes != full.Bytes || !maps.Equal(got.Entries, full.Entries) {
 			t.Fatalf("reused revision=%q full=%q previous=%q error=%v", got.Revision, full.Revision, previous.Revision, err)
 		}
 		return got

@@ -31,6 +31,7 @@ type reuseManifest struct {
 	scope       Options // Pin owns the maps and slices for this immutable observation.
 	subtrees    bool
 	nodes       []reuseManifestNode
+	directories int
 	children    []int32
 	roots       []int
 	bulkShallow map[string]int
@@ -40,15 +41,17 @@ type reuseManifest struct {
 }
 
 type reuseManifestNode struct {
-	path        string
-	base        string
-	alias       bool
-	nameOffset  int32
-	childStart  int32
-	firstChild  int32
-	nextSibling int32
-	childCount  int32
-	subtreeSize int32
+	path         string
+	base         string
+	alias        bool
+	nameOffset   int32
+	directory    int32
+	childStart   int32
+	firstChild   int32
+	nextSibling  int32
+	childCount   int32
+	subtreeSize  int32
+	subtreeBytes int64
 }
 
 type reuseShallowRoot struct {
@@ -102,6 +105,10 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		manifest.nodes[index] = reuseManifestNode{path: path, base: base, alias: snapshot.fileAliases.target(path) != "",
 			nameOffset: int32(len(path) - len(name)), childStart: -1, firstChild: -1, nextSibling: -1} // #nosec G115 -- path length is bounded by the platform.
 		indexByPath[path] = index
+		if entry.Mode.IsDir() {
+			manifest.nodes[index].directory = int32(manifest.directories) // #nosec G115 -- the directory count is bounded by len(paths).
+			manifest.directories++
+		}
 		if !entry.Mode.IsDir() {
 			if !entry.Mode.IsRegular() {
 				return nil
@@ -133,11 +140,23 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 	}
 	for index := len(manifest.nodes) - 1; index >= 0; index-- {
 		size := int32(1)
+		var bytes int64
+		if entry := snapshot.Entries[manifest.nodes[index].path]; entry.Mode.IsRegular() {
+			bytes = entry.Size
+			if bytes < 0 || bytes > options.MaxBytes {
+				return nil
+			}
+		}
 		for child := manifest.nodes[index].firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
 			size += manifest.nodes[child].subtreeSize
+			if manifest.nodes[child].subtreeBytes > options.MaxBytes-bytes {
+				return nil
+			}
+			bytes += manifest.nodes[child].subtreeBytes
 			manifest.nodes[index].alias = manifest.nodes[index].alias || manifest.nodes[child].alias
 		}
 		manifest.nodes[index].subtreeSize = size
+		manifest.nodes[index].subtreeBytes = bytes
 	}
 	manifest.children = make([]int32, 0, len(manifest.nodes)-len(manifest.roots))
 	for index := range manifest.nodes {

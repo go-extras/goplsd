@@ -367,8 +367,10 @@ func (proof *bulkDirectoryProof) matchDeepStream(ctx context.Context, stream *os
 	}
 	if len(proof.seen) < (len(manifest.nodes)+63)/64 {
 		proof.seen = make([]uint64, (len(manifest.nodes)+63)/64)
-		proof.dirDev = make([]uint32, len(manifest.nodes))
-		proof.dirIno = make([]uint64, len(manifest.nodes))
+	}
+	if len(proof.dirDev) < manifest.directories {
+		proof.dirDev = make([]uint32, manifest.directories)
+		proof.dirIno = make([]uint64, manifest.directories)
 	}
 	clear(proof.seen)
 	proof.verifiedDevice = false
@@ -472,7 +474,7 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 			return false
 		}
 	}
-	valid := opened.Mode() == entries[child.path].Mode && proof.sameDeepDirectory(index, opened)
+	valid := opened.Mode() == entries[child.path].Mode && proof.sameDeepDirectory(child.directory, opened)
 	if valid && worker == proof {
 		valid = worker.walkDeep(ctx, nested, opened, manifest, entries, index, cutoff)
 	} else if valid {
@@ -551,8 +553,9 @@ func (proof *bulkDirectoryProof) readDeep(ctx context.Context, stream *os.File, 
 				return false
 			}
 			if entry.Mode.IsDir() {
-				proof.dirDev[child] = binary.NativeEndian.Uint32(record[field : field+4])
-				proof.dirIno[child] = binary.NativeEndian.Uint64(record[field+32 : field+40])
+				directory := manifest.nodes[child].directory
+				proof.dirDev[directory] = binary.NativeEndian.Uint32(record[field : field+4])
+				proof.dirIno[directory] = binary.NativeEndian.Uint64(record[field+32 : field+40])
 			}
 			proof.deepMark(child)
 			matched++
@@ -656,7 +659,7 @@ func (*bulkDirectoryProof) canMatchDeep(manifest *reuseManifest, index int) bool
 	return node.childCount <= bulkMaxChildren && (node.childCount == 0 || node.childStart >= 0)
 }
 
-func (proof *bulkDirectoryProof) sameDeepDirectory(index int, info fs.FileInfo) bool {
+func (proof *bulkDirectoryProof) sameDeepDirectory(index int32, info fs.FileInfo) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && stat.Dev >= 0 && uint32(stat.Dev) == proof.dirDev[index] && stat.Ino == proof.dirIno[index]
 }

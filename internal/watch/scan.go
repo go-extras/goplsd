@@ -42,18 +42,20 @@ type scanner struct {
 	// content as previous. The scan still enumerates the complete target tree,
 	// checks its current metadata, and rereads files inside the young-file
 	// window.
-	equivalent bool
-	reusePath  contentReuseDomains
-	reuseFS    map[uint64]bool
-	filters    []directoryFilter
-	result     Snapshot
-	scopes     []scanScope
-	traversed  map[string]bool
-	journal    *platformSnapshotJournal
-	subtrees   *reuseManifest
-	bulk       bulkDirectoryProof
-	cutoff     time.Time
-	buffer     [32 << 10]byte
+	equivalent       bool
+	reusePath        contentReuseDomains
+	reuseFS          map[uint64]bool
+	filters          []directoryFilter
+	result           Snapshot
+	scopes           []scanScope
+	traversed        map[string]bool
+	journal          *platformSnapshotJournal
+	subtrees         *reuseManifest
+	deferredSubtrees map[string]int
+	deferredEntries  int
+	bulk             bulkDirectoryProof
+	cutoff           time.Time
+	buffer           [32 << 10]byte
 }
 
 // Scan reads through checked directory handles and their relative descendants.
@@ -172,6 +174,11 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	if !equivalent && journal == nil && bulkSubtreeLayout(options, previous) {
 		s.subtrees = previous.reuseTree
+		// A single unfiltered deep root has disjoint verified subtrees. An
+		// explicit path may revisit one but cannot add it a second time.
+		if s.subtrees != nil && len(options.Roots) == 1 && len(filters) == 0 && len(options.ShallowRoots) == 0 {
+			s.deferredSubtrees = make(map[string]int)
+		}
 		if s.subtrees != nil && previous.HasAliases && len(previous.Entries) >= 16384 {
 			s.bulk.setDirectoryCursors(options.checkoutCursors)
 			s.bulk.enableSubtreeWorkers()
@@ -282,10 +289,11 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	// bindings can retain the already computed revision and manifest.
 	if s.subtrees != nil && previous.Revision != "" && len(options.GoCandidates) == 0 &&
 		s.result.HasAliases == previous.HasAliases && s.result.fileAliases.sameTargets(previous.fileAliases) &&
-		maps.Equal(s.result.Entries, previous.Entries) {
+		s.sameObservedEntries(previous.Entries) {
 		s.result.Entries, s.result.Revision, s.result.reuseTree = previous.Entries, previous.Revision, s.subtrees
 		return s.result, nil
 	}
+	s.materializeSubtrees()
 	paths := make([]string, 0, len(s.result.Entries))
 	for path := range s.result.Entries {
 		paths = append(paths, path)
@@ -402,7 +410,12 @@ func appendFingerprint(record []byte, path string, entry Fingerprint) []byte {
 }
 
 func (s *scanner) add(path string, fingerprint Fingerprint) error {
-	if _, exists := s.result.Entries[path]; !exists && len(s.result.Entries) >= s.options.MaxFiles {
+	if s.inDeferredSubtree(path) {
+		// Preserve normal map replacement semantics if a second selection
+		// needs to record a path already covered by a deferred proof.
+		s.materializeSubtrees()
+	}
+	if _, exists := s.result.Entries[path]; !exists && s.observedEntryCount() >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
 	s.result.Entries[path] = fingerprint
@@ -446,6 +459,20 @@ func (s *scanner) verifyBulkSubtree(parent *os.Root, name string, info fs.FileIn
 
 func (s *scanner) retainVerifiedSubtree(index int) error {
 	node := s.subtrees.nodes[index]
+	if s.deferredSubtrees != nil {
+		if s.inDeferredSubtree(node.path) {
+			return nil
+		}
+		if int(node.subtreeSize) > s.options.MaxFiles-s.observedEntryCount() ||
+			node.subtreeBytes > s.options.MaxBytes-s.result.Bytes {
+			return failure(contract.CodeResourceExhausted, nil)
+		}
+		s.deferredSubtrees[node.path] = index
+		s.deferredEntries += int(node.subtreeSize)
+		s.result.Bytes += node.subtreeBytes
+		s.result.ReusedBytes += node.subtreeBytes
+		return nil
+	}
 	entry := s.previous[node.path]
 	_, seen := s.result.Entries[node.path]
 	if err := s.add(node.path, entry); err != nil {
@@ -466,6 +493,58 @@ func (s *scanner) retainVerifiedSubtree(index int) error {
 		s.result.ReusedBytes += entry.Size
 	}
 	return nil
+}
+
+func (s *scanner) observedEntryCount() int { return len(s.result.Entries) + s.deferredEntries }
+
+func (s *scanner) inDeferredSubtree(path string) bool {
+	if len(s.deferredSubtrees) == 0 {
+		return false
+	}
+	if _, exists := s.previous[path]; !exists {
+		return false
+	}
+	for root := range s.deferredSubtrees {
+		if path == root || len(path) > len(root) && path[len(root)] == os.PathSeparator && strings.HasPrefix(path, root) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *scanner) sameObservedEntries(previous map[string]Fingerprint) bool {
+	if s.deferredEntries == 0 {
+		return maps.Equal(s.result.Entries, previous)
+	}
+	if s.observedEntryCount() != len(previous) {
+		return false
+	}
+	for path, entry := range s.result.Entries {
+		if prior, ok := previous[path]; !ok || prior != entry {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *scanner) materializeSubtrees() {
+	for _, index := range s.deferredSubtrees {
+		s.copyDeferredSubtree(index)
+	}
+	s.deferredSubtrees = nil
+	s.deferredEntries = 0
+}
+
+func (s *scanner) copyDeferredSubtree(index int) {
+	node := s.subtrees.nodes[index]
+	entry := s.previous[node.path]
+	s.result.Entries[node.path] = entry
+	if entry.Mode.IsDir() {
+		s.traversed[node.path] = false
+	}
+	for child := node.firstChild; child >= 0; child = s.subtrees.nodes[child].nextSibling {
+		s.copyDeferredSubtree(int(child))
+	}
 }
 
 func (s *scanner) walk(parent *os.Root, name, logical, physical string, ancestors []fs.FileInfo, forced bool, links int) error {
@@ -493,6 +572,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	// Without selection filters, an explicit scope sees exactly the entries
 	// that a previous deep walk already verified.
 	if wasForced, visited := s.traversed[logical]; visited && (!forced || wasForced || len(s.filters) == 0) {
+		return nil
+	}
+	if s.previous[logical].Mode.IsDir() && s.inDeferredSubtree(logical) {
 		return nil
 	}
 	if strings.ContainsRune(name, os.PathSeparator) {
@@ -568,13 +650,13 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		s.traversed[logical] = forced
 		return nil
 	}
-	if _, exists := s.result.Entries[logical]; exists {
+	if _, exists := s.result.Entries[logical]; exists || s.inDeferredSubtree(logical) {
 		return nil
 	}
 	if !info.Mode().IsRegular() {
 		return failure(contract.CodePermissionDenied, nil)
 	}
-	if len(s.result.Entries) >= s.options.MaxFiles {
+	if s.observedEntryCount() >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
 	// Shallow roots enumerate files relative to their own pinned base.
