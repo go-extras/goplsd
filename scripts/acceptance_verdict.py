@@ -3,7 +3,8 @@
 
 checkout-snapshot records every file below a checkout without its absolute
 path. checkout-compare fails on any change that is not a named harness
-mutation. catalog-check compares an observed MCP tools/list result with the
+mutation. anchors-check validates a frozen anchor set and, given the pinned
+source tree, that every anchor resolves uniquely. catalog-check compares an observed MCP tools/list result with the
 catalog that the selected mode and profile admit. verdict reads per-cell
 evidence against a plan of required cells and the campaign source pins, and
 reports PASS only when every required cell has current, consistent PASS or
@@ -18,6 +19,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 
 
@@ -196,6 +198,61 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
             "tools": sorted(present), "problems": problems}
 
 
+ANCHOR_OPERATIONS = {"definition", "references"}
+MIN_ANCHORS, MIN_PACKAGES = 12, 4
+
+
+def check_anchors(anchors, source=None):
+    """Validate an anchor set; with source, resolve every anchor in that tree.
+
+    The rules match shared_index_oracle.query_point: the anchor occurs once in
+    its file and the token once in the anchor.
+    """
+    problems = []
+    if anchors.get("format") != FORMAT or not anchors.get("corpus"):
+        raise EvidenceError("anchor set needs format 1 and a corpus")
+    if not re.fullmatch(r"[0-9a-f]{40}", anchors.get("revision") or ""):
+        raise EvidenceError("anchor set needs a full Git revision")
+    queries, probes = anchors.get("queries", []), anchors.get("boundaryProbes", [])
+    ids = [entry.get("id") for entry in queries + probes]
+    if any(not identifier for identifier in ids) or len(set(ids)) != len(ids):
+        problems.append("every anchor needs a unique id")
+    if len(queries) < MIN_ANCHORS:
+        problems.append(f"needs at least {MIN_ANCHORS} positive anchors, has {len(queries)}")
+    packages = {entry.get("file", "").rsplit("/", 1)[0] for entry in queries}
+    if len(packages) < MIN_PACKAGES:
+        problems.append(f"needs anchors in at least {MIN_PACKAGES} packages, has {len(packages)}")
+    for entry in queries + probes:
+        name = entry.get("id") or "?"
+        file, anchor, token = entry.get("file"), entry.get("anchor"), entry.get("token")
+        if not file or not anchor or not token or file.startswith("/") or ".." in file.split("/"):
+            problems.append(f"{name}: needs a relative file, an anchor and a token")
+            continue
+        if anchor.count(token) != 1:
+            problems.append(f"{name}: token must occur once in its anchor")
+        operations = entry.get("operations")
+        if not operations or not set(operations) <= ANCHOR_OPERATIONS or not isinstance(entry.get("includeDeclaration"), bool):
+            problems.append(f"{name}: needs operations from {sorted(ANCHOR_OPERATIONS)} and includeDeclaration")
+    for entry in probes:
+        if entry.get("expect") != "refused" or not entry.get("reason"):
+            problems.append(f"{entry.get('id') or '?'}: a boundary probe needs expect refused and a reason")
+    if source is not None:
+        source = Path(source)
+        head = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True, text=True)
+        if head.returncode != 0 or head.stdout.strip() != anchors["revision"]:
+            problems.append("source tree is not at the anchored revision")
+        for entry in queries + probes:
+            path = source / entry.get("file", "")
+            if not path.is_file():
+                problems.append(f"{entry.get('id')}: file is missing in the source tree")
+                continue
+            count = path.read_bytes().count(entry["anchor"].encode())
+            if count != 1:
+                problems.append(f"{entry.get('id')}: anchor occurs {count} times")
+    return {"format": FORMAT, "corpus": anchors["corpus"], "status": "FAIL" if problems else "PASS",
+            "anchors": len(queries), "boundaryProbes": len(probes), "packages": len(packages), "problems": problems}
+
+
 def parse_time(value, what):
     if not isinstance(value, str):
         raise EvidenceError(f"{what} needs an ISO 8601 timestamp")
@@ -368,6 +425,10 @@ def main(argv=None):
     compare.add_argument("--allow", action="append", default=[],
                          help="a relative path, or a directory ending in /, that the harness mutates")
     compare.add_argument("--output", default="-")
+    anchors = commands.add_parser("anchors-check", help="validate a frozen anchor set against its pinned source")
+    anchors.add_argument("anchors")
+    anchors.add_argument("--source", help="the pinned repository checkout")
+    anchors.add_argument("--output", default="-")
     catalog = commands.add_parser("catalog-check", help="compare an observed tools/list result with the admitted catalog")
     catalog.add_argument("observed", help="the tools/list result JSON")
     catalog.add_argument("--mode", required=True, choices=["native", "hybrid", "indexed"])
@@ -387,6 +448,10 @@ def main(argv=None):
             return EXIT_PASS
         if args.command == "checkout-compare":
             result = compare_checkouts(load_json(args.before), load_json(args.after), args.allow)
+            write_json(result, args.output)
+            return EXIT_PASS if result["status"] == "PASS" else EXIT_FAIL
+        if args.command == "anchors-check":
+            result = check_anchors(load_json(args.anchors), args.source)
             write_json(result, args.output)
             return EXIT_PASS if result["status"] == "PASS" else EXIT_FAIL
         if args.command == "catalog-check":

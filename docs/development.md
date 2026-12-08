@@ -312,6 +312,21 @@ python3 scripts/acceptance_verdict.py checkout-compare "$before" "$after" \
   --allow internal/churn/edit.go
 ```
 
+Frozen query anchors live in `research/qualification/acceptance-anchors`, one
+file per corpus. Each set has at least 12 positive anchors in at least four
+packages, covering dependency, cross-package, method, interface, field, generic
+and test cases where the corpus has them. Boundary probes name an expected
+refusal and its reason. The anchor files fix only the query positions; the
+expected locations come from the native oracle. `anchors-check` validates a set
+and, given the pinned tree, that every anchor occurs once in its file, as the
+oracle requires. With `GOPLSD_ACCEPTANCE_SOURCES` pointing at prepared
+`<corpus>/repository` trees, the unit test runs the same check.
+
+```sh
+python3 scripts/acceptance_verdict.py anchors-check \
+  research/qualification/acceptance-anchors/tailscale.json --source "$fixture/repository"
+```
+
 `catalog-check` compares a recorded `tools/list` result with the catalog that a
 mode admits. Indexed mode lists exactly the three `goplsd_index_*` tools.
 Hybrid mode lists `goplsd_definition`, `goplsd_references`, the index batch

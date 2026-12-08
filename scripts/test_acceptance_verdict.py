@@ -296,6 +296,81 @@ class CatalogTests(unittest.TestCase):
                 verdict.check_catalog(observed, "native", self.catalog)
 
 
+ANCHOR_DIRECTORY = Path(__file__).resolve().parent.parent / "research/qualification/acceptance-anchors"
+
+
+class AnchorTests(unittest.TestCase):
+    def anchors(self, name):
+        return json.loads((ANCHOR_DIRECTORY / f"{name}.json").read_text())
+
+    def test_frozen_anchor_sets_are_well_formed(self):
+        files = sorted(ANCHOR_DIRECTORY.glob("*.json"))
+        self.assertTrue(files)
+        for path in files:
+            with self.subTest(path.name):
+                anchors = json.loads(path.read_text())
+                self.assertEqual(anchors["corpus"], path.stem)
+                result = verdict.check_anchors(anchors)
+                self.assertEqual(result["problems"], [])
+
+    def test_anchor_sets_resolve_in_prepared_sources(self):
+        # Prepared trees are large and live outside the repository. Point
+        # GOPLSD_ACCEPTANCE_SOURCES at a directory of <corpus>/repository.
+        prepared = os.environ.get("GOPLSD_ACCEPTANCE_SOURCES")
+        if not prepared:
+            self.skipTest("GOPLSD_ACCEPTANCE_SOURCES is not set")
+        for path in sorted(ANCHOR_DIRECTORY.glob("*.json")):
+            source = Path(prepared) / path.stem / "repository"
+            if not source.is_dir():
+                continue
+            with self.subTest(path.name):
+                self.assertEqual(verdict.check_anchors(json.loads(path.read_text()), source)["problems"], [])
+
+    def test_weak_anchor_sets_are_rejected(self):
+        anchors = self.anchors("ptah-current")
+        cases = {
+            "positive anchors": dict(anchors, queries=anchors["queries"][:11]),
+            "packages": dict(anchors, queries=[dict(query, file="core/annotation/encode.go") for query in anchors["queries"]]),
+            "unique id": dict(anchors, queries=anchors["queries"] + anchors["queries"][:1]),
+            "token must occur once": dict(anchors, queries=[dict(anchors["queries"][0], token="e")] + anchors["queries"][1:]),
+            "relative file": dict(anchors, queries=[dict(anchors["queries"][0], file="../escape.go")] + anchors["queries"][1:]),
+            "operations": dict(anchors, queries=[dict(anchors["queries"][0], operations=["hover"])] + anchors["queries"][1:]),
+            "boundary probe": dict(anchors, boundaryProbes=[dict(anchors["boundaryProbes"][0], expect="answered")]),
+        }
+        for problem, value in cases.items():
+            with self.subTest(problem):
+                result = verdict.check_anchors(value)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertTrue(any(problem in entry for entry in result["problems"]), result["problems"])
+        for broken in (dict(anchors, revision="main"), dict(anchors, format=2)):
+            with self.assertRaises(verdict.EvidenceError):
+                verdict.check_anchors(broken)
+
+    def test_source_resolution_checks_revision_and_uniqueness(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            env = dict(os.environ, GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.test",
+                       GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.test")
+            (source / "pkg").mkdir()
+            (source / "pkg/a.go").write_text("package pkg\n\nfunc Value() int { return 1 }\nfunc Value2() int { return Value() }\n")
+            for command in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "fixture"]):
+                verdict.subprocess.run(["git", "-C", str(source), *command], check=True, env=env)
+            head = verdict.subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], check=True,
+                                          capture_output=True, text=True).stdout.strip()
+            query = {"file": "pkg/a.go", "token": "Value", "operations": ["definition"], "includeDeclaration": True}
+            anchors = {"format": 1, "corpus": "fixture", "revision": head, "queries": [
+                dict(query, id="unique", anchor="return Value()"),
+                dict(query, id="repeated", anchor="func Value"),
+                dict(query, id="missing", anchor="return Value()", file="pkg/missing.go")]}
+            problems = verdict.check_anchors(anchors, source)["problems"]
+            self.assertIn("repeated: anchor occurs 2 times", problems)
+            self.assertIn("missing: file is missing in the source tree", problems)
+            self.assertFalse(any(problem.startswith("unique:") for problem in problems))
+            self.assertNotIn("source tree is not at the anchored revision", problems)
+            self.assertIn("source tree is not at the anchored revision",
+                          verdict.check_anchors(dict(anchors, revision="0" * 40), source)["problems"])
+
+
 class CommandTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
