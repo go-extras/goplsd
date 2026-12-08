@@ -282,6 +282,36 @@ checksum state. Use `go test ./internal/service -run
 '^TestIndexedMCPRejectsIncompleteModuleCache$'` for the offline native IPC
 regression.
 
+Acceptance scenarios for the real-codebase campaign (#239) record one JSON
+file per cell and reduce them with `scripts/acceptance_verdict.py`. A cell names
+its `scenario`, `corpus`, `profile`, `mode`, `host` and `check`, and has the
+status `PASS`, `FAIL`, `BLOCKED` or `NOT_APPLICABLE`. Every status except `PASS`
+needs a reason. The plan lists the required cells, the candidate revisions and
+digests, optional per-corpus fixture hashes, and `notBefore`. A cell from
+another revision, pin or fixture, or recorded before `notBefore`, is `STALE`.
+A required cell without evidence is `MISSING`. Both block sign-off. A `PASS`
+with failed probes, unexpected refusals or no accepted probe fails. The report
+totals probes and the fallback rate per corpus and profile. The exit status is
+0 for `PASS`, 1 for `FAIL`, 3 for `BLOCKED` and 2 for invalid evidence.
+
+```sh
+python3 scripts/acceptance_verdict.py verdict --plan "$plan" \
+  --sources research/qualification/acceptance-sources.json "$cells"/*.json
+```
+
+Each scenario also proves that it left its checkout unchanged apart from named
+harness mutations. The manifest hashes every file below the checkout without
+recording its path and keeps symlinks as links. `go.mod`, `go.sum`, `go.work`,
+`go.work.sum` and files under `vendor/` need an exact `--allow` entry. A
+directory allowance never covers them.
+
+```sh
+python3 scripts/acceptance_verdict.py checkout-snapshot "$checkout" --output "$before"
+python3 scripts/acceptance_verdict.py checkout-snapshot "$checkout" --output "$after"
+python3 scripts/acceptance_verdict.py checkout-compare "$before" "$after" \
+  --allow internal/churn/edit.go
+```
+
 Every latest indexed request validates the complete saved source scope of its
 own worktree. That scope includes selected checkout packages, `go.work` modules,
 local replacements, explicit files, and directory membership where Git does not
