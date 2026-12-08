@@ -15,6 +15,7 @@ from unittest.mock import patch
 import acceptance_cell
 import acceptance_control
 import acceptance_edits
+import acceptance_guard
 import acceptance_navigation
 import acceptance_profiles
 import acceptance_runtime
@@ -317,6 +318,51 @@ class NativeNavigationTests(unittest.TestCase):
             result = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(result["status"], "BLOCKED")
             self.assertIn("does not match the candidate input identity", result["reason"])
+
+    def test_closed_protocol_stream_records_oracle_and_candidate_verdicts(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-closed-peer-") as directory:
+            root = Path(directory).resolve()
+            checkout, cache = root / "repository", root / "modcache"
+            checkout.mkdir()
+            cache.mkdir()
+            (checkout / "go.mod").write_text("module example.test/closed\n\ngo 1.23\n", encoding="utf-8")
+            (checkout / "main.go").write_text("package closed\n\nfunc Value() int { return 1 }\n", encoding="utf-8")
+            scope, baseline = root / "scope.json", root / "oracle.json"
+            scale.dump(scope, {"target": "linux/amd64", "moduleMode": "readonly", "cgo": False, "indexTests": True,
+                               "tags": [], "moduleCache": str(cache),
+                               "original": {"roots": {"checkout": str(checkout)}, "workspace": "off", "patterns": ["./..."]}})
+            source = {"corpus": "fixture", "revision": "a" * 40, "queryCatalogSHA256": "b" * 64}
+            tools = {"backendSHA256": "c" * 64}
+            query = {"id": "definition", "file": "main.go", "operations": ["definition"]}
+            checkout_sha = acceptance_guard.snapshot_checkout(checkout)["sha256"]
+            scale.dump(baseline, {"status": "PASS", "queries": [query["id"]], "corpus": source["corpus"],
+                                  "sourceRevision": source["revision"], "queryCatalogSHA256": source["queryCatalogSHA256"],
+                                  "scopeSHA256": scale.digest(scope), "tools": tools, "indexTests": True,
+                                  "analysisTarget": "linux/amd64", "answers": {"definition": {}},
+                                  "checkouts": {"source": {"afterSHA256": checkout_sha}}})
+            go = str(scale.absolute_program("go"))
+            common = ["--prepared", str(root), "--scope", str(scope), "--backend", go,
+                      "--backend-manifest", str(baseline), "--go", go]
+            with patch.object(shared_index_oracle, "read_campaign_queries", return_value=(source, [query])):
+                output = root / "failed-oracle.json"
+                with self.subTest(stage="oracle"), patch.object(
+                    shared_index_oracle, "capture_campaign_oracle", side_effect=EOFError("protocol stream closed")
+                ) as capture:
+                    self.assertEqual(shared_index_oracle.main(
+                        ["campaign-oracle", *common, "--query", query["id"], "--output", str(output)]), 1)
+                    capture.assert_called_once()
+                    result = acceptance_profiles.load(output)
+                    self.assertEqual((result["status"], result["reason"]), ("BLOCKED", "protocol stream closed"))
+                output = root / "failed-replay.json"
+                with (self.subTest(stage="candidate"),
+                      patch.object(acceptance_navigation, "native_tools", return_value=tools),
+                      patch.object(shared_index_oracle, "verify_prepared_checkout"),
+                      patch.object(acceptance_navigation, "product_answers", side_effect=EOFError("protocol stream closed")) as replay):
+                    self.assertEqual(shared_index_oracle.main(["campaign-replay", *common, "--broker", go,
+                                                              "--oracle", str(baseline), "--output", str(output)]), 1)
+                    replay.assert_called_once()
+                    result = acceptance_profiles.load(output)
+                    self.assertEqual((result["status"], result["reason"]), ("FAIL", "protocol stream closed"))
 
     @unittest.skipUnless(os.environ.get("GOPLSD_TEST_PRIVATE_GOPLS"), "requires the qualified private LSP oracle")
     def test_test_only_embedding_changes_production_method_references(self):

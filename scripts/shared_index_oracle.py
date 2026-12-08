@@ -681,7 +681,7 @@ def campaign_oracle(argv):
     with tempfile.TemporaryDirectory(prefix="si-campaign-oracle-") as scratch:
         try:
             result = capture_campaign_oracle(args, spec, prepared, queries, go, Path(scratch).resolve())
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        except (EOFError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             result = {"status": "BLOCKED", "reason": str(error)}
     scale.dump(args.output, dict(result, corpus=source["corpus"], sourceRevision=source["revision"],
                                  queryCatalogSHA256=source["queryCatalogSHA256"], scopeSHA256=scale.digest(args.scope),
@@ -780,7 +780,7 @@ def campaign_replay(argv):
                         with acceptance_runtime.Trace() as trace:
                             answers, catalog, provenance, refusals = acceptance_navigation.product_answers(
                                 args, spec, env, scope, files, root, queries, trace, expected.get("nativeToolCatalog"), refusal_queries)
-                    except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                    except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                         raise acceptance_navigation.CandidateFailure(str(error)) from error
             except acceptance_guard.EvidenceError as error:
                 raise acceptance_navigation.CandidateFailure(str(error)) from error

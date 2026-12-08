@@ -419,7 +419,9 @@ The host run prepares the sources and direct gopls oracles before freezing
 the candidate cells. It leaves `report.json`, the plan, and per-profile
 evidence in the new results directory, and removes its owned source and
 runtime directories. The report retains cells blocked in preparation or
-oracle collection. Use `--profile x-tools-current/tools --frontend indexed`
+oracle collection. A closed oracle protocol stream yields `BLOCKED`, and
+a closed candidate protocol stream during replay yields `FAIL`.
+Use `--profile x-tools-current/tools --frontend indexed`
 for a bounded subset. Its verdict is labeled as a partial selection. This
 command covers semantic agreement on the running host. Performance budgets
 and native multi-host qualification require separate evidence.
