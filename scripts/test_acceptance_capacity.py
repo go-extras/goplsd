@@ -100,6 +100,18 @@ class VerdictTests(unittest.TestCase):
         self.assertIn("resumed", capacity.cancel_held_verdict(held, {}, False, True, {4: ok}, True)[1])
         self.assertIn("after the cancellations", capacity.cancel_held_verdict(held, {}, False, True, {}, False)[1])
 
+    def test_disconnect_initializing(self):
+        holding, idle = {"clients": 1}, {"pending": 0, "active": 0, "deliveries": 0}
+        self.assertEqual(capacity.disconnect_verdict(holding, True, idle, None, True, 1)[0], "PASS")
+        self.assertEqual(capacity.disconnect_verdict(None, False, idle, None, True, 0)[0], "BLOCKED")
+        self.assertEqual(capacity.disconnect_verdict({"clients": 0}, True, idle, None, True, 0)[0], "BLOCKED")
+        self.assertIn("stayed attached", capacity.disconnect_verdict(holding, False, idle, None, True, 0)[1])
+        busy = dict(idle, deliveries=1)
+        self.assertIn("left work", capacity.disconnect_verdict(holding, True, busy, None, True, 0)[1])
+        self.assertIn("overloaded", capacity.disconnect_verdict(holding, True, idle, "overloaded", False, 0)[1])
+        self.assertIn("correct", capacity.disconnect_verdict(holding, True, idle, None, False, 0)[1])
+        self.assertIn("graph loads", capacity.disconnect_verdict(holding, True, idle, None, True, 2)[1])
+
     def test_slow_client(self):
         self.assertEqual(capacity.slow_verdict([10.0, 12.0], True, 2, 8, True)[0], "PASS")
         self.assertEqual(capacity.slow_verdict([10.0, None], True, 2, 8, True)[0], "FAIL")

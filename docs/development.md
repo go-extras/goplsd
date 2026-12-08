@@ -690,6 +690,10 @@ pin.
   reply, both must be released while the rebuild is still held, and a
   later read must be correct. If the manager never admitted the held
   reads, the scenario is blocked.
+- `disconnect-initializing` kills a client's frontend while the wrapper
+  holds its first build. The context must drop that client before the
+  build is released, nothing may stay pending or pinned, and a new client
+  must then get a correct answer with at most one new package graph load.
 - A client that stops reading large results must not delay the responsive
   profile. Its requests must be released within twice the five-second
   slow-writer budget.
@@ -712,9 +716,8 @@ pin.
   failure code, and `complete` must be false. A strict indexed batch that
   mixes a valid and an invalid query must fail as a whole.
 
-Keeper cancellation, disconnects during initialization or while a
-response is written, and the seeded one- and eight-in-flight request mix
-are not covered yet.
+Keeper cancellation, a disconnect while a response is written, and the
+seeded one- and eight-in-flight request mix are not covered yet.
 
 ```sh
 python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \

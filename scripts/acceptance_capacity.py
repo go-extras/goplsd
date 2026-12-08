@@ -35,7 +35,8 @@ import scale_request_path
 import shared_index_oracle as oracle
 
 
-SCENARIOS = ("admission-default", "admission-raised", "pending-per-client", "cancel-early", "cancel-held", "slow-client",
+SCENARIOS = ("admission-default", "admission-raised", "pending-per-client", "cancel-early", "cancel-held",
+             "disconnect-initializing", "slow-client",
              "malformed-frame", "oversized-frame", "cold-start-retry", "multi-project-search")
 DEFAULT_CONTEXTS = 8
 # Documented in docs/runtime.md: a slow socket writer has five seconds to accept a result.
@@ -175,6 +176,27 @@ def cancel_held_verdict(load, early, closed, released, late, follow_correct):
         return "FAIL", "a cancelled read was answered after its build resumed"
     if not follow_correct:
         return "FAIL", "the read after the cancellations did not return the correct definition"
+    return "PASS", None
+
+
+def disconnect_verdict(holding, left, load, code, correct, graph_loads):
+    """Judge a client that disconnects while its first build is held.
+
+    holding is the context's status row while the build was held, left
+    whether its clients dropped to zero before the release.
+    """
+    if not holding or holding.get("clients", 0) < 1:
+        return "BLOCKED", "the held attach never registered a client to release"
+    if not left:
+        return "FAIL", "the disconnected client stayed attached while its build was held"
+    if load["pending"] or load["deliveries"]:
+        return "FAIL", f"the disconnect left work behind: {load}"
+    if code is not None:
+        return "FAIL", f"the attach after the disconnect returned {code}"
+    if not correct:
+        return "FAIL", "the attach after the disconnect did not return the correct definition"
+    if graph_loads > 1:
+        return "FAIL", f"{graph_loads} package graph loads started after the release"
     return "PASS", None
 
 
@@ -718,6 +740,50 @@ class Scenarios:
                     "responsiveMs": {"baseline": run.baselineMs, "held": heldMs, "recovered": afterMs},
                     "runtime": run.trace.record()}
 
+    def context_row(self, directory, project):
+        contexts = scale_request_path.control(self.args, directory, self.env, "status")["manager"].get("contexts") or []
+        return next((row for row in contexts if row.get("projectId") == project), None)
+
+    def disconnect_initializing(self):
+        """Kill a client while its first build is held; its lease must go and a new client must succeed."""
+        if os.name == "nt":
+            raise Blocked("the go barrier needs a POSIX shell")
+        barrier = Barrier(self.work / "barrier-disconnect", self.args.go, self.fixture_env)
+        with self.service() as run:
+            root = self.fixture()
+            project = self.register(run.directory, root, go=barrier.go)
+            leaver = self.client(run.stack, run.directory, root)
+            try:
+                with ThreadPoolExecutor(1) as pool:
+                    attach = pool.submit(leaver.open)
+                    deadline = time.monotonic() + 60
+                    while not barrier.held() and not attach.done() and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    holding = self.context_row(run.directory, project) if barrier.held() else None
+                    # An abrupt disconnect: the frontend's whole process group dies.
+                    scale.stop_process(leaver.proc, force=True)
+                    attach.result()
+                leaver.close()
+                left, deadline = False, time.monotonic() + 2 * SLOW_WRITER_SECONDS
+                while holding and not left and time.monotonic() < deadline:
+                    row = self.context_row(run.directory, project)
+                    left = row is None or row.get("clients", 0) == 0
+                    time.sleep(.1)
+                load = manager_load(self.args, run.directory, self.env)
+            finally:
+                barrier.release()
+            fresh = self.client(run.stack, run.directory, root)
+            code, correct = fresh.open(), False
+            if code is None:
+                correct = definition_outcome(fresh.peer.call("tools/call", definition_request(root)), root)["correct"]
+            graph_loads = barrier.graph_loads_after_release()
+            afterMs = self.probe(run.responsive, run.trace, run.directory, "after the phase")
+            status, reason = disconnect_verdict(holding, left, load, code, correct, graph_loads)
+            return {"status": status, "reason": reason, "contextWhileHeld": holding and
+                    {key: holding.get(key) for key in ("state", "clients", "active", "recoveryAttempts")},
+                    "loadAfterDisconnect": load, "graphLoadsAfterRelease": graph_loads,
+                    "responsiveMs": {"baseline": run.baselineMs, "recovered": afterMs}, "runtime": run.trace.record()}
+
     def slow_client(self):
         """A client stops reading large results; others keep working and its requests are released."""
         with self.service() as run:
@@ -897,7 +963,7 @@ def run(args, work, result):
         methods = {"admission-default": lambda: scenarios.admission(DEFAULT_CONTEXTS),
                    "admission-raised": lambda: scenarios.admission(args.raised_contexts),
                    "pending-per-client": scenarios.pending_per_client, "cancel-early": scenarios.cancel_early,
-                   "cancel-held": scenarios.cancel_held,
+                   "cancel-held": scenarios.cancel_held, "disconnect-initializing": scenarios.disconnect_initializing,
                    "slow-client": scenarios.slow_client, "malformed-frame": scenarios.malformed_frame,
                    "oversized-frame": scenarios.oversized_frame, "cold-start-retry": scenarios.cold_start_retry,
                    "multi-project-search": scenarios.multi_project_search}
