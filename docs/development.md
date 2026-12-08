@@ -299,6 +299,11 @@ preparation. Profiles with pinned definition files also require the oracle to
 resolve to the declared root and file. This checks released Ptah dependencies
 and the etcd workspace module against their respective source roots, and binds
 Prometheus and Tailscale definitions to the source file selected by the profile.
+The Cilium profile uses the upstream `osusergo` tag with the Linux target and
+cgo disabled. Its probes pin generated Kubernetes and Swagger definitions and
+the vendored Kubernetes `runtime.Object` declaration. Both indexed operations
+must return `unsupported_index_query` from that same vendored declaration even
+though the selected Go graph includes it.
 A selected Go file may be a symlink, as in the etcd examples. Navigation
 normalizes its location only when the package graph listed the same link to
 the same physical file within one declared root. For local replacements and

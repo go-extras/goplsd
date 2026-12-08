@@ -71,6 +71,7 @@ def load_recipe(source, name):
         raise ValueError("invalid prepared workspace selection")
     queries = load(oracle.ACCEPTANCE_QUERIES)["corpora"][key]["queries"]
     selected = [q for q in queries if q["module"] in modules and
+                q["scope"] != "vendor-origin" and
                 (recipe["indexTests"] or q["scope"] != "test")]
     if not selected or recipe["selection"] not in ("anchor-packages", "main-modules"):
         raise ValueError("invalid campaign package selection")
@@ -85,8 +86,10 @@ def load_recipe(source, name):
     excluded_tests = {q["id"] for q in queries if not recipe["indexTests"] and
                       q["module"] in modules and q["scope"] == "test"}
     if refusals := recipe.get("indexedRefusals"):
-        if not refusals.keys() <= excluded_tests or any(code != "unsupported_index_query" for code in refusals.values()):
-            raise ValueError("the profile cannot prove its declared test-source refusals")
+        vendor_origins = {q["id"] for q in queries if q["scope"] == "vendor-origin" and q["module"] in modules
+                          and Path(q["file"]).is_relative_to(checkout / "vendor") and recipe["moduleMode"] == "vendor"}
+        if not refusals.keys() <= excluded_tests | vendor_origins or any(code != "unsupported_index_query" for code in refusals.values()):
+            raise ValueError("the profile cannot prove its declared test-source or vendor-origin refusals")
     if "indexedAdmission" in recipe and (recipe["indexedAdmission"] != "unsupported_index_profile"
                                          or not recipe["cgo"] or recipe["target"] != "host"):
         raise ValueError("the declared profile refusal requires native cgo")
@@ -229,6 +232,12 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
         inactive = [q["id"] for q in queries if scope.identify(repository / q["file"]) not in files]
         if inactive:
             raise ValueError(f"profile does not include frozen query sources: {', '.join(inactive)}")
+        refusal_ids = list(recipe.get("indexedRefusals", {}))
+        if refusal_ids:
+            _, refusals = oracle.read_campaign_queries(prepared, refusal_ids)
+            missing = [q["id"] for q in refusals if q["scope"] == "vendor-origin" and scope.identify(repository / q["file"]) not in files]
+            if missing:
+                raise ValueError(f"vendor refusal targets are missing from the selected graph: {', '.join(missing)}")
         if not tests:
             mirror, mirror_proof = oracle_test_scope.build_mirror(go, repository, directory / "test-free-source",
                                                                   ({name: Path(path) for name, path in targets.items()}, offline, patterns),

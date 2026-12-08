@@ -1259,6 +1259,46 @@
             "references"
           ],
           "includeDeclaration": true
+        },
+        {
+          "id": "k8s-generated-backend-copy",
+          "file": "pkg/k8s/endpoints_test.go",
+          "anchor": "be = be.DeepCopy()",
+          "token": "DeepCopy",
+          "module": ".",
+          "scope": "test",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "k8s-vendor-runtime-object",
+          "file": "pkg/k8s/zz_generated.deepcopy.go",
+          "anchor": "func (in *Endpoints) DeepCopyObject() runtime.Object {",
+          "token": "Object {",
+          "module": ".",
+          "scope": "dependency",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "endpoint-generated-model",
+          "file": "pkg/endpoint/api.go",
+          "anchor": "func (e *Endpoint) GetModelRLocked() *models.Endpoint {",
+          "token": "Endpoint {",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "vendor-runtime-object-origin",
+          "file": "vendor/k8s.io/apimachinery/pkg/runtime/interfaces.go",
+          "anchor": "type Object interface {",
+          "token": "Object",
+          "module": ".",
+          "scope": "vendor-origin",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
         }
       ]
     },

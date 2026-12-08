@@ -763,6 +763,7 @@ def campaign_replay(argv):
 def acceptance_query_points(repository, queries, tracked):
     points = {}
     packages = set()
+    positives = 0
     for query in queries:
         path = PurePosixPath(query["file"])
         module = PurePosixPath(query["module"])
@@ -782,16 +783,19 @@ def acceptance_query_points(repository, queries, tracked):
         if (not query["id"] or query["id"] in points or not query["operations"]
                 or len(set(query["operations"])) != len(query["operations"]) or not set(query["operations"]) <= set(OPERATIONS)
                 or type(query["includeDeclaration"]) is not bool
-                or query["scope"] not in ("workspace", "dependency", "platform", "test")
+                or query["scope"] not in ("workspace", "dependency", "platform", "test", "vendor-origin")
+                or (query["scope"] == "vendor-origin") != path.is_relative_to(module / "vendor")
                 or (query["scope"] == "test") != path.name.endswith("_test.go")):
             raise ValueError(f"invalid acceptance query: {query['id']}")
         try:
             offset, position = query_point(repository, query)
         except ValueError as error:
             raise ValueError(f"invalid acceptance anchor: {query['id']}: {error}") from error
-        packages.add(path.parent)
+        if query["scope"] != "vendor-origin":
+            positives += 1
+            packages.add(path.parent)
         points[query["id"]] = {"file": path.as_posix(), "byteOffset": offset, "position": position}
-    if len(points) < 12 or len(packages) < 4:
+    if positives < 12 or len(packages) < 4:
         raise ValueError("acceptance source requires 12 query points across four packages")
     return points
 

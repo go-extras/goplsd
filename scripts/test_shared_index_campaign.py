@@ -140,6 +140,43 @@ class TestScopeTests(unittest.TestCase):
 
 
 class NativeNavigationTests(unittest.TestCase):
+    def test_vendor_origin_refusal_requires_selected_vendor_sources_and_checks_both_operations(self):
+        import scale_indexed_mcp
+
+        with tempfile.TemporaryDirectory(prefix="acceptance-vendor-origin-") as temporary:
+            root = Path(temporary).resolve()
+            relative = "vendor/example.test/dep/object.go"
+            source = root / relative
+            source.parent.mkdir(parents=True)
+            source.write_text("package dep\n\ntype Object interface {}\n", encoding="utf-8")
+            spec = {"id": "vendor-origin", "scope": "vendor-origin", "file": relative,
+                    "anchor": "type Object interface", "token": "Object", "operations": ["definition", "references"],
+                    "includeDeclaration": True}
+            profile = {"moduleMode": "vendor", "indexedRefusals": {spec["id"]: "unsupported_index_query"}}
+            scope = oracle_test_scope.Scope({"checkout": root}, {})
+            selected = {("checkout", relative)}
+            requests = []
+
+            def refuse(method, params):
+                self.assertEqual(method, "tools/call")
+                requests.append(params["name"])
+                return {"isError": True, "_meta": {scale_indexed_mcp.ERROR_META: {"code": "unsupported_index_query"}}}
+
+            peer = SimpleNamespace(call=refuse)
+            trace = acceptance_runtime.Trace()
+            trace.memory_kind = None
+            with trace:
+                answers = acceptance_navigation.navigation_refusals(peer, scope, selected, root, [spec], profile, "indexed", trace)
+                self.assertEqual(requests, ["goplsd_index_definition", "goplsd_index_references"])
+                result = answers[spec["id"]]
+                self.assertEqual((result["outcome"], result["errorCode"], result["fallback"]),
+                                 ("REFUSED", "unsupported_index_query", False))
+                with self.assertRaisesRegex(ValueError, "unexpected origin scope"):
+                    acceptance_navigation.navigation_refusals(peer, scope, set(), root, [spec], profile, "indexed", trace)
+                with self.assertRaisesRegex(ValueError, "outside the selected vendor tree"):
+                    acceptance_navigation.navigation_refusals(peer, scope, selected, root, [spec],
+                                                              dict(profile, moduleMode="readonly"), "indexed", trace)
+
     def test_exact_unicode_locations_and_scope(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-navigation-") as temporary:
             root = Path(temporary).resolve()
@@ -652,7 +689,21 @@ class PackagedCellTests(unittest.TestCase):
                                 profile["target"] == "host" and profile["cgo"])
                 self.assertTrue(all(query["module"] in modules for query in selected))
                 covered.update(query["id"] for query in selected)
+                covered.update(profile.get("indexedRefusals", {}))
             self.assertEqual(covered, {query["id"] for query in queries[corpus]["queries"]}, corpus)
+
+    def test_cilium_profile_pins_generated_definitions_and_admitted_vendor_sources(self):
+        recipe, _, queries = acceptance_profiles.load_recipe({"corpus": "cilium"}, "linux-vendor")
+        self.assertEqual((recipe["target"], recipe["cgo"], recipe["moduleMode"], recipe["tags"]),
+                         ("linux/amd64", False, "vendor", ["osusergo"]))
+        self.assertEqual(recipe["definitionFiles"], {
+            "k8s-generated-backend-copy": ["checkout", "pkg/k8s/zz_generated.deepcopy.go"],
+            "k8s-vendor-runtime-object": ["checkout", "vendor/k8s.io/apimachinery/pkg/runtime/interfaces.go"],
+            "endpoint-generated-model": ["checkout", "api/v1/models/endpoint.go"],
+        })
+        probes = acceptance_suite.expected_probes([query["id"] for query in queries], "indexed", recipe)
+        self.assertNotIn("vendor-runtime-object-origin", {query["id"] for query in queries})
+        self.assertEqual(probes["vendor-runtime-object-origin"], {"outcome": "REFUSE", "errorCode": "unsupported_index_query"})
 
     def test_suite_selection_cannot_drop_cells_from_the_default_matrix(self):
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)

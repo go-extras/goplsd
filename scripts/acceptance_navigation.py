@@ -206,7 +206,10 @@ def navigation_refusals(peer, scope, selected, root, queries, profile, frontend,
     for spec in queries:
         source = root / spec["file"]
         expected_code = profile[frontend + "Refusals"][spec["id"]]
-        if (scope.identify(source) in selected) != (expected_code == "permission_denied"):
+        vendor_origin = spec["scope"] == "vendor-origin"
+        if vendor_origin and (profile["moduleMode"] != "vendor" or not source.is_relative_to(root / "vendor")):
+            raise ValueError(f"vendor refusal probe is outside the selected vendor tree: {spec['id']}")
+        if (scope.identify(source) in selected) != (vendor_origin or expected_code == "permission_denied"):
             raise ValueError(f"refusal probe has an unexpected origin scope: {spec['id']}")
         offset, _ = oracle.query_point(root, spec)
         prefix = "goplsd_index_" if frontend == "indexed" else "goplsd_"

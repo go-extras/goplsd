@@ -58,7 +58,15 @@
       }
     },
     "cilium": {
-      "linux-vendor": {"root": ".", "workspace": "off", "selection": "anchor-packages", "moduleMode": "vendor"}
+      "linux-vendor": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "moduleMode": "vendor", "tags": ["osusergo"],
+        "definitionFiles": {
+          "k8s-generated-backend-copy": ["checkout", "pkg/k8s/zz_generated.deepcopy.go"],
+          "k8s-vendor-runtime-object": ["checkout", "vendor/k8s.io/apimachinery/pkg/runtime/interfaces.go"],
+          "endpoint-generated-model": ["checkout", "api/v1/models/endpoint.go"]
+        },
+        "indexedRefusals": {"vendor-runtime-object-origin": "unsupported_index_query"}
+      }
     },
     "tailscale": {
       "linux-amd64": {
