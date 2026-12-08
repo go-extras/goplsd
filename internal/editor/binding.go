@@ -143,7 +143,14 @@ func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64)
 	stop := context.AfterFunc(b.ctx, cancel)
 	cleanup := func() { stop(); cancel() }
 	b.mu.Lock()
-	if b.released || b.pending >= s.registry.limits.MaxPendingPerClient {
+	if b.released {
+		// The editor disconnected or its session ended: the handle expired,
+		// and retrying it cannot succeed.
+		b.mu.Unlock()
+		cleanup()
+		return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, s.failure(contract.CodeStaleGeneration, nil)
+	}
+	if b.pending >= s.registry.limits.MaxPendingPerClient {
 		b.mu.Unlock()
 		cleanup()
 		return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, s.failure(contract.CodeOverloaded, nil)
