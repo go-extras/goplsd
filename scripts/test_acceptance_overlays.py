@@ -1,0 +1,167 @@
+"""Regressions for the editor overlay, edit proposal and hybrid fallback scenarios."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import acceptance_overlays as overlays
+import scale_indexed_mcp as indexed_scale
+
+
+def go_env(directory):
+    return dict(os.environ, GOTOOLCHAIN="local", GOWORK="off", GOFLAGS="-mod=readonly", GOPROXY="off",
+                CGO_ENABLED="0", GOCACHE=str(Path(directory) / "cache"), GIT_CONFIG_NOSYSTEM="1",
+                GIT_CONFIG_GLOBAL=os.devnull)
+
+
+class PositionTests(unittest.TestCase):
+    def test_positions_name_the_call_not_a_prefix(self):
+        text = overlays.BASE["extract.go"]
+        point = overlays.position(text, "useMoved = Moved()", "Moved")
+        line = text.splitlines()[point["line"]]
+        self.assertEqual(line[point["character"]:point["character"] + 7], "Moved()")
+        self.assertTrue(line[:point["character"]].endswith("= "))
+        point = overlays.position(overlays.BASE["api.go"], *overlays.USE_READ[1:])
+        self.assertEqual(overlays.BASE["api.go"].splitlines()[point["line"]][point["character"]:][:6], "Read()")
+        self.assertEqual(overlays.position(overlays.TEXT_B, "func Aaa", "Aaa"), {"line": 8, "character": 5})
+
+    def test_locations_accept_links_and_report_outside_files(self):
+        root = Path(tempfile.gettempdir()).resolve() / "fixture"
+        link = {"targetUri": (root / "a.go").as_uri(),
+                "targetSelectionRange": {"start": {"line": 2, "character": 5}, "end": {"line": 2, "character": 8}},
+                "targetRange": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 9}}}
+        plain = {"uri": (root / "b.go").as_uri(), "range": {"start": {"line": 1, "character": 0},
+                                                           "end": {"line": 1, "character": 1}}}
+        self.assertEqual(overlays.locations([plain, link], root), [("a.go", 2, 5), ("b.go", 1, 0)])
+        self.assertEqual(overlays.locations(link, root), [("a.go", 2, 5)])
+        self.assertEqual(overlays.locations(None, root), [])
+        outside = dict(plain, uri=Path("/elsewhere/c.go").as_uri())
+        self.assertTrue(overlays.locations([outside], root)[0][0].startswith("<outside>"))
+
+
+class EditTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name).resolve()
+        (self.root / "a.go").write_text("package p\n\nfunc Aaa() int { return 1 }\n")
+        (self.root / "use.go").write_text("package p\n\nvar useA = Aaa()\n")
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def rename(self, version=2):
+        span = lambda line, start, end: {"start": {"line": line, "character": start}, "end": {"line": line, "character": end}}
+        return {"documentChanges": [
+            {"textDocument": {"uri": (self.root / "a.go").as_uri(), "version": version},
+             "edits": [{"range": span(2, 5, 8), "newText": "Renamed"}]},
+            {"textDocument": {"uri": (self.root / "use.go").as_uri(), "version": None},
+             "edits": [{"range": span(2, 11, 14), "newText": "Renamed"}]}]}
+
+    def test_a_guarded_proposal_passes_and_applies(self):
+        digest = overlays.tree_digest(self.root)
+        self.assertIsNone(overlays.proposal_verdict(self.rename(), self.root, {"a.go": 2}, digest, digest))
+        self.assertEqual(overlays.apply_edit(self.root, self.rename()), ["a.go", "use.go"])
+        self.assertIn("func Renamed()", (self.root / "a.go").read_text())
+        self.assertIn("useA = Renamed()", (self.root / "use.go").read_text())
+        self.assertNotEqual(overlays.tree_digest(self.root), digest)
+
+    def test_each_unguarded_proposal_fails(self):
+        digest = overlays.tree_digest(self.root)
+        self.assertIn("version 1", overlays.proposal_verdict(self.rename(1), self.root, {"a.go": 2}, digest, digest))
+        closed = self.rename()
+        closed["documentChanges"][1]["textDocument"]["version"] = 3
+        self.assertIn("closed file", overlays.proposal_verdict(closed, self.root, {"a.go": 2}, digest, digest))
+        outside = self.rename()
+        outside["documentChanges"][1]["textDocument"]["uri"] = Path("/elsewhere/use.go").as_uri()
+        self.assertIn("outside", overlays.proposal_verdict(outside, self.root, {"a.go": 2}, digest, digest))
+        self.assertIn("changed files", overlays.proposal_verdict(self.rename(), self.root, {"a.go": 2}, digest, "x"))
+        self.assertIn("empty", overlays.proposal_verdict({}, self.root, {}, digest, digest))
+        with self.assertRaises(ValueError):
+            overlays.apply_edit(self.root, outside)
+
+    def test_create_then_fill_applies_in_order(self):
+        created = (self.root / "moved.go").as_uri()
+        edit = {"documentChanges": [
+            {"kind": "create", "uri": created, "options": {"ignoreIfExists": True}},
+            {"textDocument": {"uri": created, "version": None}, "edits": [
+                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                 "newText": "package p\n\nfunc Moved() int { return 2 }\n"}]}]}
+        entries = overlays.edit_entries(edit)
+        self.assertEqual([entry[0] for entry in entries], ["create", "text"])
+        overlays.apply_edit(self.root, edit)
+        self.assertEqual((self.root / "moved.go").read_text(), "package p\n\nfunc Moved() int { return 2 }\n")
+
+    def test_stale_outcomes(self):
+        uri = (self.root / "a.go").as_uri()
+        current = {"edit": self.rename(3)}
+        old = {"edit": self.rename(2)}
+        self.assertEqual(overlays.stale_outcome(None, [current], 3, uri), "fresh")
+        self.assertEqual(overlays.stale_outcome(None, [old], 3, uri), "stale")
+        refused = {"error": {"code": -32603, "message": "failed to apply edits: edit failed workspace/version validation"}}
+        self.assertEqual(overlays.stale_outcome(refused, [], 3, uri), "refused")
+        self.assertEqual(overlays.stale_outcome({"result": None}, [], 3, uri), "other")
+
+
+class AnswerTests(unittest.TestCase):
+    def test_hybrid_answers_and_checks(self):
+        root = Path(tempfile.gettempdir()).resolve() / "fixture"
+        location = {"uri": (root / "a.go").as_uri(), "range": {"start": {"line": 2, "character": 5},
+                                                             "end": {"line": 2, "character": 8}}}
+        result = {"structuredContent": {"engine": "shared-index", "coverage": "complete", "locations": [location],
+                                        "scope": {"testScope": "excluded", "goos": "linux"}},
+                  "_meta": {indexed_scale.CONTEXT_META: {"identity": {"generation": 7}}}}
+        answer = overlays.hybrid_answer(("ok", None, result), root)
+        self.assertEqual((answer["engine"], answer["generation"], answer["locations"]), ("shared-index", 7, [("a.go", 2, 5)]))
+        self.assertEqual(overlays.hybrid_answer(("error", "timeout", None), root), {"kind": "error", "code": "timeout"})
+        checks = overlays.Checks()
+        checks.expect("first", True)
+        self.assertEqual(checks.verdict(), ("PASS", None))
+        checks.expect("second", False, {"seen": 1})
+        self.assertEqual(checks.verdict()[0], "FAIL")
+        self.assertEqual(checks.items[-1]["observed"], {"seen": 1})
+
+
+@unittest.skipIf(shutil.which("go") is None or shutil.which("git") is None, "needs go and git")
+class FixtureTests(unittest.TestCase):
+    def build(self, root, env, *words):
+        result = subprocess.run(["go", *(words or ("vet", "./..."))], cwd=root, env=env, capture_output=True,
+                                text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_every_version_builds_and_moves_the_declaration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = go_env(directory)
+            root = Path(directory) / "t"
+            root.mkdir()
+            for relative, text in dict(overlays.BASE, **overlays.TESTS).items():
+                (root / relative).write_text(text)
+            self.build(root, env)
+            lines = set()
+            for text in (overlays.BASE["a.go"], overlays.TEXT_A, overlays.TEXT_B, overlays.TEXT_C):
+                (root / "a.go").write_text(text)
+                self.build(root, env)
+                lines.add(overlays.position(text, "func Aaa", "Aaa")["line"])
+            self.assertEqual(len(lines), 4)
+
+    def test_the_external_replacement_fixture_builds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = go_env(directory)
+            trees = Path(directory) / "trees"
+            dependency, root = trees / "dep1", trees / "t1"
+            dependency.mkdir(parents=True)
+            root.mkdir()
+            (dependency / "go.mod").write_text("module example.test/dep\n\ngo 1.21\n")
+            (dependency / "thing.go").write_text("package dep\n\nfunc Thing() int { return 1 }\n")
+            for relative, text in overlays.BASE.items():
+                (root / relative).write_text(text)
+            (root / "go.mod").write_text(f"module {overlays.MODULE}\n\ngo 1.21\n\nrequire example.test/dep v0.0.0\n\n"
+                                         "replace example.test/dep => ../dep1\n")
+            (root / "usedep.go").write_text('package overlay\n\nimport "example.test/dep"\n\nvar useThing = dep.Thing()\n')
+            self.build(root, env)
+
+
+if __name__ == "__main__":
+    unittest.main()

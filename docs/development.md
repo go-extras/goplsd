@@ -802,6 +802,63 @@ python3 scripts/acceptance_freshness.py --broker "$broker" --backend "$backend" 
   --backend-manifest "$backend_manifest" --go "$go" --output "$result"
 ```
 
+`scripts/acceptance_overlays.py` (#252) checks editor overlays, guarded edit
+proposals and hybrid fallback on small owned Git modules, with one owned
+daemon per scenario. Scripted LSP editors connect through `goplsd lsp
+--client-name`, native MCP clients attach with `--editor-session`, and
+saved-file agents use `--indexed` or `--hybrid`. Expected answers follow
+from the files and from the unsaved text the harness sends. A successful
+answer that differs fails at once. Transient errors are tolerated for the
+30-second recovery budget.
+- `overlay-isolation` gives editors A and B conflicting unsaved versions of
+  one file. A sibling worktree C has a different saved patch. Each editor and
+  its attached agent see their own version, saved-file agents see the disk,
+  and C sees its own checkout. The checks repeat after A saves while B stays
+  unsaved. B then discards and reopens its document and must converge to the
+  disk. An overlay that B creates, renames and deletes stays in B.
+- `edit-proposals` requests a rename and an extract-to-new-file proposal from
+  editor A, plus a rename through A's attached agent. Open documents must
+  carry the editor's version, closed files a null version, and every URI must
+  stay in the checkout. Requesting a proposal must not change any file. The
+  harness applies each proposal, checks that the source builds and that the
+  editor follows it, then restores the fixture. The stale control asks for
+  the extract command and changes the buffer at once. A callback with the old
+  version must never reach the editor. The scenario is BLOCKED if no attempt
+  shows the broker's refusal.
+- `edit-scope` renames a symbol of a replaced dependency outside the
+  checkout through the editor and through its attached agent. Both must be
+  refused as a whole, and nothing may be written.
+- `reconnect` closes editor A. Its attached agent must fail with a typed
+  error, and its expired handle must not attach, while B's agent is
+  unaffected. A reconnected A gets a new handle. After `goplsd backend
+  restart`, the old agent and handle fail, the editor is disconnected, and a
+  new connection gets a new backend epoch.
+- `hybrid-fallback` compares a supported definition, which must stay
+  indexed, with references from a constraint method, which the index refuses.
+  With tests included, the native answer must equal a native LSP session's
+  answer, with and without the declaration, and report the profile's test
+  scope and target. With tests excluded and test files present, the explicit
+  `unsupported_index_query` must remain.
+- `hybrid-interruptions` holds the fallback keeper's package load with the
+  go barrier. The scenario then cancels the request, lets an eight-second
+  service deadline expire, or kills the owned service's backend process.
+  None may return a result. The deadline must report `timeout`, and a backend
+  failure must report a typed error. The request must be released, and a
+  later fallback must recover.
+- `strict-batch` sends a strict batch that mixes a supported and an
+  unsupported query through hybrid and through `--indexed`. Each batch must
+  fail as a whole with a typed error. A hybrid client that only uses the
+  index must hold no native context.
+
+Real LSP clients on the pinned Ptah, x/tools or Tailscale corpora, completion,
+hover and diagnostics comparisons, and native-fallback residency measurements
+are not covered yet.
+
+```sh
+python3 scripts/acceptance_overlays.py --broker "$broker" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
