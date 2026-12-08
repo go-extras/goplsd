@@ -726,7 +726,10 @@ package pinned for one target in
 verifies its digest and inventory, extracts it and writes those variables. For a
 target without a pinned digest, or without a published archive, it writes
 `GOPLSD_TEST_PREVIOUS_UNAVAILABLE` with the reason, and the test skips with that
-reason instead of passing. The opt-in `TestNativeSoak` reads
+reason instead of passing. With `GOPLSD_TEST_PREVIOUS_REQUIRED=1`, as in the
+native release job, receiving neither a package nor a reason fails the test.
+`release.py record --previous-release` binds the verdict to the test outcome.
+The opt-in `TestNativeSoak` reads
 `GOPLSD_SOAK_DURATION`, `GOPLSD_SOAK_SEED` and absolute `GOPLSD_SOAK_REPORT`.
 The release collector requires at least 900 seconds, every native target and
 matching artifact/commit digests. See [releases](releases.md).

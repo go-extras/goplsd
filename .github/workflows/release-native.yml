@@ -297,8 +297,10 @@ jobs:
         # Only a digest pinned in the record is fetched, verified and
         # extracted; a blocked or not applicable target passes its reason to
         # TestNativePreviousReleaseUpgrade, which then skips instead of
-        # passing. The download carries no quarantine attribute, so an older
-        # unnotarized macOS release still runs on the signed path.
+        # passing. The record step requires the test to pass for a ready
+        # target and keeps the verdict in the qualification report. The
+        # download carries no quarantine attribute, so an older unnotarized
+        # macOS release still runs on the signed path.
         run: |
           python scripts/previous_release.py prepare --target "$TARGET" \
             --destination "$RUNNER_TEMP/goplsd previous žluťoučký-$TARGET" \
@@ -369,8 +371,10 @@ jobs:
           if [[ "$status" != 0 ]]; then
             python scripts/report-native-test-failure.py "dist/native-$TARGET.jsonl" || tail -100 "dist/native-$TARGET.jsonl" || true
           fi
+          # The previous-release step passed this test a package or the reason
+          # it has none; the requirement turns a lost selection into a failure.
           daemon_status=0
-          go test "${race[@]}" -json -count=1 -timeout=25m ./internal/userdaemon >"dist/native-userdaemon-$TARGET.jsonl" || daemon_status=$?
+          GOPLSD_TEST_PREVIOUS_REQUIRED=1 go test "${race[@]}" -json -count=1 -timeout=25m ./internal/userdaemon >"dist/native-userdaemon-$TARGET.jsonl" || daemon_status=$?
           if [[ "$daemon_status" != 0 ]]; then
             python scripts/report-native-test-failure.py "dist/native-userdaemon-$TARGET.jsonl" || tail -100 "dist/native-userdaemon-$TARGET.jsonl" || true
           fi
@@ -454,7 +458,7 @@ jobs:
           import json, os, pathlib, subprocess
           target = os.environ["TARGET"]
           metadata = json.loads(pathlib.Path(f"dist/package-{target}.json").read_text())
-          command = ["python", "scripts/release.py", "record", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--tests", f"dist/native-{target}.jsonl", "--tests", f"dist/native-userdaemon-{target}.jsonl", "--output", f"dist/qualification-{target}.json"]
+          command = ["python", "scripts/release.py", "record", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--tests", f"dist/native-{target}.jsonl", "--tests", f"dist/native-userdaemon-{target}.jsonl", "--previous-release", f"dist/previous-release-{target}.json", "--output", f"dist/qualification-{target}.json"]
           if os.environ["MACOS_SIGNING"] == "true" and os.environ["RUNNER_OS"] == "macOS":
               command += ["--macos-evidence", f"dist/macos-auth-{target}.json"]
           if os.environ.get("GOPLSD_TEST_WINDOWS_SIGNED") == "1":

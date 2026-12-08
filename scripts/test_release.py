@@ -18,6 +18,7 @@ from unittest import mock
 import warnings
 import zipfile
 
+import previous_release
 import release
 import release_provenance
 import windows_release
@@ -306,15 +307,27 @@ class ReleaseTests(unittest.TestCase):
         log = self.root / f"native-{tag}.jsonl"
         events = [{"Action": "pass", "Package": package, "Test": name} for package, names in release.REQUIRED_TESTS.items() for name in names]
         events.append({"Action": "pass", "Package": "github.com/go-extras/goplsd/internal/service", "Test": "TestNativeSoak"})
+        selected = self.previous_release(tag)
+        package, test = release.PREVIOUS_RELEASE_TEST
+        events.append({"Action": "pass" if selected["verdict"] == previous_release.READY else "skip", "Package": package, "Test": test})
         log.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
         soak = self.root / f"soak-{tag}.json"
         soak.write_bytes(release.encoded({"format": 1, "durationSeconds": 901.5, "seed": 8675309, "backendVersion": manifest["backend"]["variant"], "platform": target, "failures": [], "cleanup": True, "samples": [{"active": 2}, {"active": 0}], "workload": {"iterations": 12}}))
         report = self.root / f"qualification-{tag}.json"
-        args = argparse.Namespace(archive=archive, sha256=release.digest(archive), tests=[log], soak=soak, output=report)
+        args = argparse.Namespace(archive=archive, sha256=release.digest(archive), tests=[log], soak=soak, output=report,
+                                  previous_release=self.root / f"previous-release-{tag}.json")
         if signed:
             args.macos_evidence = self.root / f"macos-auth-{tag}.json"
         release.record_evidence(args)
         return report, log, soak
+
+    def previous_release(self, tag, record=None):
+        """Write the verdict previous_release.py prepare gives this target."""
+        selected = previous_release.verdict(record or previous_release.load(), tag)
+        if selected["verdict"] == previous_release.READY:
+            selected = dict(selected, goplsd=f"/previous {tag}/bin/goplsd", backend=f"/previous {tag}/bin/gopls")
+        (self.root / f"previous-release-{tag}.json").write_bytes(release.encoded(selected))
+        return selected
 
     def test_complete_candidate_and_missing_platform_failed_job_digest_drift(self):
         paths = [self.evidence(target) for target in sorted(release.TARGETS)]
@@ -335,6 +348,85 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing"):
             release.collect_evidence(self.root, jobs, "a" * 40)
 
+    def rerecord(self, target):
+        """Record a target again from the files evidence() left behind."""
+        tag = target.replace("/", "-")
+        archive = self.root / f"goplsd-{tag}.zip"
+        args = argparse.Namespace(archive=archive, sha256=release.digest(archive), tests=[self.root / f"native-{tag}.jsonl"],
+                                  soak=self.root / f"soak-{tag}.json", output=self.root / f"qualification-{tag}.json",
+                                  previous_release=self.root / f"previous-release-{tag}.json")
+        release.record_evidence(args)
+        return release.read_json(args.output)
+
+    def set_upgrade_outcome(self, log, action):
+        package, test = release.PREVIOUS_RELEASE_TEST
+        events = [event for event in map(json.loads, log.read_text(encoding="utf-8").splitlines()) if event.get("Test") != test]
+        if action:
+            events.append({"Action": action, "Package": package, "Test": test})
+        log.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+
+    def test_ready_previous_release_requires_a_passing_upgrade_test(self):
+        record = previous_release.load()
+        record["targets"]["linux-amd64"] = {"archive": f"goplsd_{record['version']}_linux_amd64.zip", "sha256": "c" * 64, "reason": None}
+        with mock.patch.object(previous_release, "load", return_value=record):
+            _, log, _ = self.evidence("linux/amd64")
+            self.previous_release("linux-amd64", record)
+            report = self.rerecord("linux/amd64")
+            self.assertEqual(report["previousRelease"]["verdict"], previous_release.READY)
+            self.assertEqual(report["previousRelease"]["test"], "pass")
+            # A skip is what the test reports when the selected package never
+            # reached it, for example after losing the job environment.
+            for action in ("skip", None):
+                with self.subTest(action=action), self.assertRaisesRegex(ValueError, "requires the upgrade test to pass"):
+                    self.set_upgrade_outcome(log, action)
+                    self.rerecord("linux/amd64")
+            self.set_upgrade_outcome(log, "skip")
+            blocked = dict(record, targets=dict(record["targets"], **{"linux-amd64": {"archive": f"goplsd_{record['version']}_linux_amd64.zip", "sha256": None, "reason": "stale"}}))
+            self.previous_release("linux-amd64", blocked)
+            with self.assertRaisesRegex(ValueError, "differs from the pinned previous release"):
+                self.rerecord("linux/amd64")
+
+    def test_previous_release_that_did_not_run_is_recorded_with_its_reason(self):
+        record = previous_release.load()
+        reason = "the archive digest is not pinned"
+        record["targets"]["linux-amd64"] = {"archive": f"goplsd_{record['version']}_linux_amd64.zip", "sha256": None, "reason": reason}
+        with mock.patch.object(previous_release, "load", return_value=record):
+            for target, verdict, expected in (("linux/amd64", previous_release.BLOCKED, reason),
+                                              ("linux/arm64", previous_release.NOT_APPLICABLE, record["targets"]["linux-arm64"]["reason"])):
+                with self.subTest(target=target):
+                    _, log, _ = self.evidence(target)
+                    report = self.rerecord(target)
+                    self.assertEqual({key: report["previousRelease"][key] for key in ("version", "verdict", "reason", "test")},
+                                     {"version": record["version"], "verdict": verdict, "reason": expected, "test": "skip"})
+                    self.set_upgrade_outcome(log, "pass")
+                    with self.assertRaisesRegex(ValueError, "requires the upgrade test to skip"):
+                        self.rerecord(target)
+
+    def test_collection_rebinds_each_previous_release_verdict(self):
+        paths = {target: self.evidence(target) for target in sorted(release.TARGETS)}
+        jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
+        accepted = release.collect_evidence(self.root, jobs, "a" * 40)
+        record = previous_release.load()
+        self.assertEqual(accepted["previousRelease"], {
+            target: {key: value for key, value in previous_release.verdict(record, target.replace("/", "-")).items() if key in ("version", "verdict", "reason")}
+            for target in release.TARGETS})
+        report, log, _ = paths["linux/arm64"]
+        verdict_path = self.root / "previous-release-linux-arm64.json"
+        original = verdict_path.read_bytes()
+        verdict_path.write_bytes(release.encoded(dict(release.read_json(verdict_path), reason="rewritten after the run")))
+        with self.assertRaisesRegex(ValueError, "Previous-release verdict differs"):
+            release.collect_evidence(self.root, jobs, "a" * 40)
+        data = release.read_json(report)
+        data["previousRelease"]["sha256"] = release.digest(verdict_path)
+        report.write_bytes(release.encoded(data))
+        with self.assertRaisesRegex(ValueError, "Previous-release verdict differs"):
+            release.collect_evidence(self.root, jobs, "a" * 40)
+        verdict_path.write_bytes(original)
+        del data["previousRelease"]
+        report.write_bytes(release.encoded(data))
+        with self.assertRaisesRegex(ValueError, "lacks the previous-release upgrade verdict"):
+            release.collect_evidence(self.root, jobs, "a" * 40)
+
     def test_soak_platform_cannot_be_substituted_in_record_or_collection(self):
         paths = [self.evidence(target) for target in sorted(release.TARGETS)]
         report, log, soak = paths[0]
@@ -342,7 +434,8 @@ class ReleaseTests(unittest.TestCase):
         original = release.read_json(soak)
         self.assertEqual(original["platform"], "darwin/amd64")
         jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
-        args = argparse.Namespace(archive=self.root / data["archive"], sha256=data["sha256"], tests=[log], soak=soak, output=report)
+        args = argparse.Namespace(archive=self.root / data["archive"], sha256=data["sha256"], tests=[log], soak=soak, output=report,
+                                  previous_release=self.root / "previous-release-darwin-amd64.json")
         for platform in ("linux/amd64", None):
             with self.subTest(platform=platform):
                 altered = dict(original)
@@ -486,7 +579,7 @@ class ReleaseTests(unittest.TestCase):
 
         release.record_evidence(argparse.Namespace(archive=archive, sha256=signed_digest,
             tests=[self.root / "native-windows-amd64.jsonl"], soak=self.root / "soak-windows-amd64.json",
-            windows_evidence=auth, windows_publisher_subject=publisher, output=self.root / "qualification-windows-amd64.json"))
+            previous_release=self.root / "previous-release-windows-amd64.json", windows_evidence=auth, windows_publisher_subject=publisher, output=self.root / "qualification-windows-amd64.json"))
         with self.assertRaisesRegex(ValueError, "configured Authenticode publisher"):
             release.collect_evidence(self.root, jobs, "a" * 40, windows_publisher_subject="CN=Wrong Publisher")
         accepted = release.collect_evidence(self.root, jobs, "a" * 40, require_macos_signing=True,

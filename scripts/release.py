@@ -46,6 +46,10 @@ REQUIRED_TESTS = {
     "github.com/go-extras/goplsd/internal/userdaemon": {"TestNativeUserDaemonLifecycle", "TestNativeLifecycleRefusalAndRecovery"},
     "github.com/go-extras/goplsd/internal/project": {"TestRegistryMigrationAndCorruptionPreserveAcceptedBytes", "TestRegistryProcessCrashRecovery"},
 }
+# The upgrade from the pinned previous release is required only where that
+# release published a package whose digest is pinned; see previous_release.py.
+PREVIOUS_RELEASE_TEST = ("github.com/go-extras/goplsd/internal/userdaemon", "TestNativePreviousReleaseUpgrade")
+PREVIOUS_RELEASE_FIELDS = {"format", "target", "version", "revision", "archive", "sha256", "reason", "verdict"}
 
 
 def encoded(value):
@@ -522,7 +526,8 @@ def build_bundle(args):
         print(json.dumps({"archive": str(archive), "sha256": checksum, "target": identity["GOOS"] + "/" + identity["GOARCH"]}))
 
 
-def test_evidence(paths, require_soak=False):
+def test_outcomes(paths):
+    """Map (package, test) to its pass, fail and skip actions in Go JSON logs."""
     results = {}
     failures = []
     for path in paths:
@@ -535,6 +540,11 @@ def test_evidence(paths, require_soak=False):
                     if action == "fail":
                         failures.append(key)
                     results.setdefault(key, []).append(action)
+    return results, failures
+
+
+def test_evidence(paths, require_soak=False):
+    results, failures = test_outcomes(paths)
     missing = []
     required = {package: set(names) for package, names in REQUIRED_TESTS.items()}
     if require_soak:
@@ -547,6 +557,38 @@ def test_evidence(paths, require_soak=False):
     if failures or missing:
         raise ValueError(f"Native qualification contains failed or missing/skipped mandatory tests: failed={failures}, missing={missing}")
     return {package + "/" + name: "pass" for package, names in required.items() for name in names}
+
+
+def previous_release_evidence(path, target, results, pinned=None):
+    """Bind one target's previous-release verdict to its upgrade test outcome.
+
+    A ready verdict counts only when the upgrade test passed. A blocked or not
+    applicable verdict is recorded with its reason, and the test must have
+    skipped: it received the verdict instead of a package. pinned, when given,
+    is the verdict the committed record produces for the target.
+    """
+    selected = read_json(path)
+    if not isinstance(selected, dict) or selected.get("format") != 1 or selected.get("target") != target.replace("/", "-"):
+        raise ValueError("Previous-release verdict does not describe this target")
+    kind = selected.get("verdict")
+    if set(selected) != PREVIOUS_RELEASE_FIELDS | ({"url", "goplsd", "backend"} if kind == "ready" else set()):
+        raise ValueError("Previous-release verdict has unexpected fields")
+    if pinned is not None and any(selected.get(key) != value for key, value in pinned.items()):
+        raise ValueError("Previous-release verdict differs from the pinned previous release")
+    if kind == "ready":
+        if not isinstance(selected["sha256"], str) or not HEX.fullmatch(selected["sha256"]) or selected["reason"] is not None:
+            raise ValueError("A ready previous release needs a pinned digest and no reason")
+        expected = "pass"
+    elif kind in {"blocked", "not_applicable"}:
+        if not isinstance(selected["reason"], str) or not selected["reason"].strip():
+            raise ValueError("A previous-release upgrade that did not run must give its reason")
+        expected = "skip"
+    else:
+        raise ValueError("Unknown previous-release verdict")
+    outcomes = results.get(PREVIOUS_RELEASE_TEST, [])
+    if outcomes != [expected]:
+        raise ValueError(f"A {kind} previous release requires the upgrade test to {expected}, not {outcomes or 'be missing'}")
+    return {"file": Path(path).name, "sha256": digest(path), "version": selected["version"], "verdict": kind, "reason": selected["reason"], "test": expected}
 
 
 def validate_soak(soak):
@@ -590,6 +632,13 @@ def record_evidence(args):
         report["windowsAuthentication"] = {"file": Path(windows_path).name, "sha256": digest(windows_path)}
     elif macos_path or windows_path:
         raise ValueError("An unsigned archive cannot carry native authentication evidence")
+    previous_path = getattr(args, "previous_release", None)
+    if not previous_path or Path(previous_path).resolve().parent != archive.resolve().parent:
+        raise ValueError("Native evidence requires the sibling previous-release verdict")
+    # previous_release imports this module, so it is loaded only here.
+    import previous_release
+    pinned = previous_release.verdict(previous_release.load(), report["target"].replace("/", "-"))
+    report["previousRelease"] = previous_release_evidence(previous_path, report["target"], test_outcomes(args.tests)[0], pinned)
     if args.soak:
         soak = validate_soak(read_json(args.soak))
         if soak.get("platform") != manifest["goos"] + "/" + manifest["goarch"]:
@@ -610,6 +659,7 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
     identities = set()
     signing = {}
     supporting = {}
+    upgrades = {}
     for report in reports:
         if report.get("format") != 1 or report.get("phase") != "qualification" or report.get("revision") != expected_revision or not report.get("cleanup"):
             raise ValueError("Mismatched source revision, incomplete qualification, or missing cleanup")
@@ -658,6 +708,13 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
                 raise ValueError("Native test log digest mismatch")
             logs.append(Path(directory) / name)
         test_evidence(logs, require_soak=True)
+        upgrade = report.get("previousRelease")
+        if not isinstance(upgrade, dict):
+            raise ValueError("Native evidence lacks the previous-release upgrade verdict")
+        verdict_path = sibling(directory, upgrade.get("file", ""))
+        if digest(verdict_path) != upgrade.get("sha256") or previous_release_evidence(verdict_path, report["target"], test_outcomes(logs)[0]) != upgrade:
+            raise ValueError("Previous-release verdict differs from its upgrade test evidence")
+        upgrades[report["target"]] = {key: upgrade[key] for key in ("version", "verdict", "reason")}
         soak_ref = report.get("soak", {})
         soak_name = str(portable_name(soak_ref.get("file", "")))
         if "/" in soak_name or digest(Path(directory) / soak_name) != soak_ref.get("sha256"):
@@ -670,7 +727,7 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
         identities.add((manifest["version"], manifest["revision"], manifest["goVersion"], manifest["backend"]["variant"], manifest["backend"]["patchSHA256"]))
     if len(identities) != 1:
         raise ValueError("Platform evidence describes different release candidates")
-    return {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"], "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports}, "signing": signing, "supportingArtifacts": supporting, "publication": "not-performed"}
+    return {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"], "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports}, "signing": signing, "previousRelease": upgrades, "supportingArtifacts": supporting, "publication": "not-performed"}
 
 
 def changelog_section(text, version):
@@ -794,6 +851,7 @@ def main():
             command.add_argument("--destination", required=True)
         if name == "record":
             command.add_argument("--tests", action="append", required=True)
+            command.add_argument("--previous-release", required=True, help="the target's verdict from previous_release.py prepare")
             command.add_argument("--soak")
             command.add_argument("--macos-evidence")
             command.add_argument("--windows-evidence")
