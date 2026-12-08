@@ -1421,6 +1421,30 @@ class PackagedCellTests(unittest.TestCase):
             else:
                 self.assertEqual(control["indexedError"], "workspace_load_failed")
 
+    def test_saved_edit_reads_the_batch_limit_from_the_indexed_catalog(self):
+        def schema(*properties):
+            return {"properties": dict.fromkeys(properties, {})}
+
+        tools = [
+            {"name": "goplsd_index_definition", "inputSchema": schema("uri", "byteOffset")},
+            {"name": "goplsd_index_references", "inputSchema": schema("uri", "byteOffset", "includeDeclaration")},
+            {"name": "goplsd_index_batch", "inputSchema": {"properties": {"queries": {"maxItems": 16}}}},
+        ]
+        listing = {"tools": tools}
+
+        def call(method, params):
+            self.assertEqual((method, params), ("tools/list", {}))
+            return listing
+
+        peer = SimpleNamespace(call=call)
+        trace = acceptance_runtime.Trace()
+        trace.started = time.monotonic_ns()
+        self.assertEqual(acceptance_edits.batch_limit(peer, {}, trace), 16)
+        self.assertEqual([row["operation"] for row in trace.operations], ["tools/list"])
+        listing["nextCursor"] = "unexpected-page"
+        with self.assertRaisesRegex(ValueError, "tool catalog differs from the admitted profile"):
+            acceptance_edits.batch_limit(peer, {}, trace)
+
     def test_saved_edit_evidence_requires_a_successor_repair_and_store_restore(self):
         name = "kubernetes-staging-live-edits"
         control = acceptance_suite.controls_for(["kubernetes/staging-vendor"])[name]

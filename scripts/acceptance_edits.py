@@ -207,7 +207,8 @@ def read_index(args, peer, trace, tree, service, spec, queries, expected, module
 
 
 def batch_limit(peer, spec, trace):
-    catalog = navigation.mcp_catalog(peer, spec, "indexed", None, trace)
+    listed = trace.call("tools/list", peer.call, "tools/list", {})
+    catalog = navigation.verify_mcp_catalog(listed, spec, "indexed")
     tool = next(item for item in catalog if item["name"] == "goplsd_index_batch")
     maximum = tool["inputSchema"]["properties"]["queries"]["maxItems"]
     if type(maximum) is not int or maximum <= 0:
