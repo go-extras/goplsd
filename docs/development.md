@@ -22,6 +22,11 @@ use. `doctor` runs the same read-only package preflight used by keeper readiness
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 
+Indexed definition and reference queries can opt in to `//line` directive
+targets with `lineDirectives`; the default stays physical like native gopls.
+`go test ./internal/service -run 'LineDirective'` covers the mapping, its
+`go/token` oracle and the MCP path without a native backend.
+
 The opt-in `mcp --hybrid` route shares the indexed navigation implementation
 and borrows a native keeper only for an eligible fallback or native tool call.
 Run the [unified MCP](unified-mcp-contract.md) integration tests with

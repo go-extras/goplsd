@@ -103,8 +103,8 @@ func (b *hybridBinding) ListTools(ctx context.Context, params *mcp.ListToolsPara
 		return nil, manager.Metadata{}, err
 	}
 	tools := []*mcp.Tool{
-		{Name: hybridDefinition, InputSchema: indexedQuerySchema("", false), Description: "Find the latest saved-file definition with the shared index or a qualified native fallback."},
-		{Name: hybridReferences, InputSchema: indexedQuerySchema("", true), Description: "Find latest saved-file references. A qualified native fallback runs only when it can preserve the requested scope."},
+		{Name: hybridDefinition, InputSchema: indexedQuerySchema("", false, false), Description: "Find the latest saved-file definition with the shared index or a qualified native fallback."},
+		{Name: hybridReferences, InputSchema: indexedQuerySchema("", true, false), Description: "Find latest saved-file references. A qualified native fallback runs only when it can preserve the requested scope."},
 	}
 	if b.index != nil {
 		tools = append(tools, indexedBatchTool())
@@ -250,7 +250,9 @@ func decodeHybridNavigation(params *mcp.CallToolParams) (manager.SavedNavigation
 	if err == nil {
 		err = decodeIndexArguments(payload, &args)
 	}
-	if err != nil || args.ByteOffset == nil || *args.ByteOffset < 0 || !references && args.IncludeDeclaration != nil {
+	// A native fallback cannot report line directive targets, so the hybrid
+	// tools do not offer them; the strict indexed batch does.
+	if err != nil || args.ByteOffset == nil || *args.ByteOffset < 0 || !references && args.IncludeDeclaration != nil || args.LineDirectives {
 		return manager.SavedNavigation{}, failure(contract.CodeInvalidConfiguration, err)
 	}
 	if path, err := watch.URIPath(args.URI); err != nil || filepath.Ext(path) != ".go" {
