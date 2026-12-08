@@ -1144,7 +1144,30 @@ to render them, how to change a number or a scene, and which rules they
 follow.
 
 A packaged CLI can be selected with `GOPLSD_TEST_BINARY`; native lifecycle
-requires `GOPLSD_TEST_PLATFORM_LIFECYCLE=1`. The opt-in `TestNativeSoak` reads
+requires `GOPLSD_TEST_PLATFORM_LIFECYCLE=1`. The same opt-in runs
+`TestNativeLifecycleRefusalAndRecovery`: a mismatched backend manifest and a
+registry in an unsupported format must change nothing, and one refused start
+request of a candidate must restore the working generation with byte-identical
+installation state and service definition. A candidate that starts but never
+becomes ready is not covered. An update to a copy of the SDK in a non-default
+location must record the copy's launcher while `PATH` names a failing `go`
+first. The running service must resolve the `go` in the copy's GOROOT, not the
+original, and report its version. The copy hard-links files where it can,
+because Linux resolves a symbolic link to the original.
+`TestNativePreviousReleaseUpgrade` also needs an extracted previous
+release package: `GOPLSD_TEST_PREVIOUS_GOPLSD` and
+`GOPLSD_TEST_PREVIOUS_PRIVATE_GOPLS` select its binaries, with the backend
+manifest beside the backend, and the optional `GOPLSD_TEST_PREVIOUS_VERSION`
+checks the installed version. `scripts/previous_release.py prepare` selects the
+package pinned for one target in
+[previous-release.json](../research/qualification/previous-release.json),
+verifies its digest and inventory, extracts it and writes those variables. For a
+target without a pinned digest, or without a published archive, it writes
+`GOPLSD_TEST_PREVIOUS_UNAVAILABLE` with the reason, and the test skips with that
+reason instead of passing. With `GOPLSD_TEST_PREVIOUS_REQUIRED=1`, as in the
+native release job, receiving neither a package nor a reason fails the test.
+`release.py record --previous-release` binds the verdict to the test outcome.
+The opt-in `TestNativeSoak` reads
 `GOPLSD_SOAK_DURATION`, `GOPLSD_SOAK_SEED` and absolute `GOPLSD_SOAK_REPORT`.
 The release collector requires at least 900 seconds, every native target and
 matching artifact/commit digests. See [releases](releases.md).

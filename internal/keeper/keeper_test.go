@@ -322,3 +322,27 @@ func TestInitialLoadAtProgressCapacityKeepsCompletedResult(t *testing.T) {
 		})
 	}
 }
+
+func TestInitialLoadInterruptedByConnectionEnd(t *testing.T) {
+	for _, completed := range []bool{false, true} {
+		t.Run(fmt.Sprint(completed), func(t *testing.T) {
+			k := &Client{progress: make(map[string]string), initialDone: make(chan struct{}), done: make(chan struct{})}
+			notify := func(method, params string) { k.notification(message{Method: method, Params: json.RawMessage(params)}) }
+			notify("$/progress", `{"token":1,"value":{"kind":"begin","title":"diagnosing initial workspace load"}}`)
+			if completed {
+				notify("$/progress", `{"token":1,"value":{"kind":"end"}}`)
+			}
+			close(k.done)
+			// Both channels may be closed; the select must not pick the interruption at random.
+			for range 64 {
+				err := k.AwaitInitialLoad(t.Context())
+				if completed && err != nil {
+					t.Fatalf("a load that completed before the connection ended lost its result: %v", err)
+				}
+				if !completed && !errors.Is(err, ErrInitialLoadInterrupted) {
+					t.Fatalf("an unfinished load ended by the connection is %v, want ErrInitialLoadInterrupted", err)
+				}
+			}
+		})
+	}
+}

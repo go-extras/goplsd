@@ -670,19 +670,34 @@ func (k *Client) notification(message message) {
 	k.mu.Unlock()
 }
 
+// ErrInitialLoadInterrupted reports that the backend connection ended before
+// its initial workspace load finished. The load produced no result, so the
+// error describes the backend, not the workspace.
+var ErrInitialLoadInterrupted = errors.New("initial workspace load interrupted")
+
 // AwaitInitialLoad observes completion, not semantic success. A supervisor must
 // additionally validate the effective workspace before publishing freshness.
 func (k *Client) AwaitInitialLoad(ctx context.Context) error {
 	select {
 	case <-k.initialDone:
-		k.mu.Lock()
-		defer k.mu.Unlock()
-		return k.initialResult
+		return k.completedInitialLoad()
 	case <-k.done:
-		return fmt.Errorf("initial workspace load interrupted: %w", k.readerError())
+		// A load that completed before the connection ended keeps its result.
+		select {
+		case <-k.initialDone:
+			return k.completedInitialLoad()
+		default:
+		}
+		return fmt.Errorf("%w: %w", ErrInitialLoadInterrupted, k.readerError())
 	case <-ctx.Done():
 		return fmt.Errorf("initial workspace load attempt did not complete: %w", ctx.Err())
 	}
+}
+
+func (k *Client) completedInitialLoad() error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.initialResult
 }
 
 func (k *Client) readerError() error {

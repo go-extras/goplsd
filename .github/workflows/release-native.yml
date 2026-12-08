@@ -195,7 +195,9 @@ jobs:
           - os: windows-2025
             target: windows-amd64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 55
+    # The user-daemon package alone may use 25 of these minutes, and full
+    # qualification adds a sustained run of up to 35.
+    timeout-minutes: 80
     defaults:
       run:
         shell: bash
@@ -291,6 +293,19 @@ jobs:
               for key, value in {"GOPLSD_TEST_BINARY": binary, "GOPLSD_TEST_GOPLSD": binary, "GOPLSD_TEST_PRIVATE_GOPLS": destination / "bin" / ("gopls" + suffix), "GO": pathlib.Path(shutil.which("go")).resolve()}.items():
                   output.write(f"{key}={value}\n")
           PY
+      - name: Select the pinned previous release for the upgrade cell
+        # Only a digest pinned in the record is fetched, verified and
+        # extracted; a blocked or not applicable target passes its reason to
+        # TestNativePreviousReleaseUpgrade, which then skips instead of
+        # passing. The record step requires the test to pass for a ready
+        # target and keeps the verdict in the qualification report. The
+        # download carries no quarantine attribute, so an older unnotarized
+        # macOS release still runs on the signed path.
+        run: |
+          python scripts/previous_release.py prepare --target "$TARGET" \
+            --destination "$RUNNER_TEMP/goplsd previous žluťoučký-$TARGET" \
+            --evidence "dist/previous-release-$TARGET.json" \
+            --github-env "$GITHUB_ENV"
       - name: Verify the Windows publisher checks against signed and unsigned executables
         if: runner.os == 'Windows' && env.GOPLSD_TEST_WINDOWS_SIGNED != '1'
         shell: pwsh
@@ -336,12 +351,38 @@ jobs:
             }
             trap finish_probe_sampling EXIT
           fi
+          # The user-daemon package runs its native lifecycle, refusal and
+          # upgrade tests in sequence against the real service manager, so it
+          # gets its own test binary and timeout. A timeout panic skips test
+          # cleanup and would leave a registered user service behind.
+          packages=()
+          while IFS= read -r package; do
+            if [[ "$package" != */internal/userdaemon ]]; then
+              packages+=("$package")
+            fi
+          done < <(go list ./internal/...)
+          if (( ${#packages[@]} == 0 )); then
+            echo "::error::No native test packages were listed."
+            exit 1
+          fi
           # Sustained use has a separate, required run for qualification.
           # Leave no intentional skip for that test in the native smoke log.
-          go test "${race[@]}" -json -count=1 -timeout=12m -skip '^TestNativeSoak$' ./internal/... >"dist/native-$TARGET.jsonl" || status=$?
+          go test "${race[@]}" -json -count=1 -timeout=12m -skip '^TestNativeSoak$' "${packages[@]}" >"dist/native-$TARGET.jsonl" || status=$?
           if [[ "$status" != 0 ]]; then
             python scripts/report-native-test-failure.py "dist/native-$TARGET.jsonl" || tail -100 "dist/native-$TARGET.jsonl" || true
+          fi
+          # The previous-release step passed this test a package or the reason
+          # it has none; the requirement turns a lost selection into a failure.
+          daemon_status=0
+          GOPLSD_TEST_PREVIOUS_REQUIRED=1 go test "${race[@]}" -json -count=1 -timeout=25m ./internal/userdaemon >"dist/native-userdaemon-$TARGET.jsonl" || daemon_status=$?
+          if [[ "$daemon_status" != 0 ]]; then
+            python scripts/report-native-test-failure.py "dist/native-userdaemon-$TARGET.jsonl" || tail -100 "dist/native-userdaemon-$TARGET.jsonl" || true
+          fi
+          if [[ "$status" != 0 ]]; then
             exit "$status"
+          fi
+          if [[ "$daemon_status" != 0 ]]; then
+            exit "$daemon_status"
           fi
       - name: Preserve Windows backend observations
         if: ${{ always() && runner.os == 'Windows' && env.GOPLSD_NATIVE_PROBE_SAMPLES != '' }}
@@ -437,7 +478,7 @@ jobs:
           import json, os, pathlib, subprocess
           target = os.environ["TARGET"]
           metadata = json.loads(pathlib.Path(f"dist/package-{target}.json").read_text())
-          command = ["python", "scripts/release.py", "record", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--tests", f"dist/native-{target}.jsonl", "--output", f"dist/qualification-{target}.json"]
+          command = ["python", "scripts/release.py", "record", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--tests", f"dist/native-{target}.jsonl", "--tests", f"dist/native-userdaemon-{target}.jsonl", "--previous-release", f"dist/previous-release-{target}.json", "--output", f"dist/qualification-{target}.json"]
           if os.environ["MACOS_SIGNING"] == "true" and os.environ["RUNNER_OS"] == "macOS":
               command += ["--macos-evidence", f"dist/macos-auth-{target}.json"]
           if os.environ.get("GOPLSD_TEST_WINDOWS_SIGNED") == "1":
