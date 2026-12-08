@@ -36,8 +36,11 @@ def normalized_locations(scope, selected, response):
         path = oracle.location_path(item)
         physical = path.resolve(strict=True)
         identity = scope.root_relative(physical)
-        if identity not in selected or (path != physical and scope.selected_aliases.get(path) != physical):
-            raise ValueError("native location outside selected source files")
+        if identity not in selected:
+            raise ValueError(f"native location outside selected source files: {identity[0]}:{identity[1]}")
+        if path != physical and scope.selected_aliases.get(path) != physical:
+            raise ValueError(f"native location outside selected source files: {identity[0]}:{identity[1]} "
+                             "through an unexpected alias")
         interval = item.get("targetSelectionRange") or item["range"]
         lines = physical.read_text(encoding="utf-8").split("\n")
         start = oracle.checked_position(interval["start"], lines)

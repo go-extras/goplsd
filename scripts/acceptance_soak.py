@@ -700,7 +700,11 @@ class Worker:
             self.soak.ledger.count(self.cohort, "query", "fallback")
         elif engine != "shared-index":
             raise Unexpected("wrong", f"{operation} used engine {engine}")
-        found = self.locations(payload.get("locations"))
+        try:
+            found = self.locations(payload.get("locations"))
+        except Unexpected as error:
+            raise Unexpected(error.category, f"{self.corpus} {self.cohort} {query['id']} {operation} "
+                                             f"via {engine}: {error}") from error
         if found != self.expected(query, operation):
             overlay = self.soak.overlay_active.is_set() and self.index == EDITOR_AGENT
             raise Unexpected("wrong", f"{query['id']} {operation} differs from the oracle"
@@ -741,7 +745,11 @@ class Worker:
             if len(results) != len(chunk):
                 raise Unexpected("wrong", "a strict batch returned a different number of results")
             for (query, operation), row in zip(chunk, results, strict=True):
-                if self.locations(row.get("locations")) != self.expected(query, operation):
+                try:
+                    found = self.locations(row.get("locations"))
+                except Unexpected as error:
+                    raise Unexpected(error.category, f"{self.corpus} batch {query['id']} {operation}: {error}") from error
+                if found != self.expected(query, operation):
                     raise Unexpected("wrong", f"batch {query['id']} {operation} differs from the oracle")
             self.check_identity(self.identity_of(result), False)
 
