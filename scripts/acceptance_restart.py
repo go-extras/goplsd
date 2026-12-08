@@ -51,6 +51,8 @@ SMALL_FILESYSTEM_BYTES = 256 << 20
 SMALL_IMAGE = "48m"
 # Owned children of a killed daemon must exit on their own within this bound.
 ORPHAN_SECONDS = 30
+# A shutdown request must withdraw the listener within this bound to count as begun.
+SHUTDOWN_SECONDS = 10
 LOAD_FAILURE = "workspace_load_failed"
 HIDDEN = ".hidden-by-acceptance"
 COUNTERS = ("storeHits", "storeMisses", "storeErrors", "storedGraphs", "storedGraphMisses")
@@ -141,10 +143,15 @@ def cache_manifest(cache):
     return sorted(entry.relative_to(cache).as_posix() for entry in cache.rglob("*"))
 
 
-def crash_point(name, status):
-    """Whether a daemon status shows the state a crash scenario kills in."""
+def crash_point(name, status, reading=False):
+    """Whether a daemon status shows the state a crash scenario kills in.
+
+    reading says whether the scenario's own read was still outstanding
+    after the status was sampled. Pending work includes queued requests, so
+    an active read needs an active request while that read is outstanding.
+    """
     if name == "crash-active-read":
-        return status.get("manager", {}).get("pending", 0) > 0
+        return reading and status.get("manager", {}).get("active", 0) > 0
     if name == "crash-successor-publication":
         return any(not entry.get("fresh", True) for entry in status.get("manager", {}).get("contexts") or [])
     return ((status.get("index") or {}).get("artifactStore") or {}).get("pending", 0) > 0
@@ -184,26 +191,50 @@ def descendants(children, pid):
     return found
 
 
+def process_starts(pids):
+    """Map each listed pid that is running to its start time, which tells a reused pid apart."""
+    if not pids:
+        return {}
+    # ps exits with status 1 when a listed pid is gone; the others are still printed.
+    listed = subprocess.run(["ps", "-o", "pid=,lstart=", "-p", ",".join(map(str, pids))], capture_output=True,
+                            text=True, timeout=30, env=dict(os.environ, LC_ALL="C")).stdout
+    starts = {}
+    for line in listed.splitlines():
+        fields = line.split()
+        if len(fields) == 6 and fields[0].isdigit():
+            starts[int(fields[0])] = " ".join(fields[1:])
+    return starts
+
+
 def owned_processes(pid):
+    """Map each descendant of pid to its start time."""
     listing = subprocess.run(["ps", "-Ao", "pid=,ppid="], capture_output=True, text=True, timeout=30, check=True).stdout
-    return descendants(process_tree(listing), pid)
+    return process_starts(descendants(process_tree(listing), pid))
 
 
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def survivors(pids, seconds):
+def survivors(owned, seconds):
+    """Return the owned processes that still run after seconds, matched by pid and start time."""
     deadline = time.monotonic() + seconds
-    while (remaining := [pid for pid in pids if alive(pid)]) and time.monotonic() < deadline:
-        time.sleep(.1)
-    return remaining
+    while True:
+        current = process_starts(list(owned))
+        remaining = {pid: start for pid, start in owned.items() if current.get(pid) == start}
+        if not remaining or time.monotonic() >= deadline:
+            return remaining
+        time.sleep(.2)
+
+
+def kill_owned(owned):
+    """SIGKILL only the processes that still have the start time they had while owned.
+
+    A bare pid may belong to another process once its owner exited.
+    """
+    current = process_starts(list(owned))
+    for pid, start in owned.items():
+        if current.get(pid) == start:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def crash_verdict(name, background, orphans, restarted, before, project):
@@ -370,6 +401,25 @@ def socket_identity(path):
     except FileNotFoundError:
         return None
     return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def await_withdrawal(path, listener, daemon, seconds):
+    """Wait until the daemon withdraws the listener it had; return whether it still runs then.
+
+    The service closes and unlinks its listener once shutdown has begun, and
+    only then drains queued saves. A refused or failed shutdown request
+    leaves the listener in place, and a daemon that exited drains nothing.
+    """
+    if listener is None:
+        return False
+    deadline = time.monotonic() + seconds
+    while daemon.poll() is None:
+        if socket_identity(path) != listener:
+            return daemon.poll() is None
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(.01)
+    return False
 
 
 def await_rebind(path, stale, daemon, timeout):
@@ -565,22 +615,24 @@ class Scenarios:
             self.life(directory, env=env)
         return {"status": "PASS", "reason": None, "module": module.as_posix(), "refusal": code}
 
-    def begin_shutdown(self, directory, daemon):
-        """Request shutdown and return whether the daemon is still draining once it began."""
+    def begin_shutdown(self, directory, daemon, seconds=SHUTDOWN_SECONDS):
+        """Request shutdown; record whether the daemon withdrew its listener and still runs.
+
+        Only a withdrawn listener of the live original daemon shows that
+        shutdown began; the command's exit status is kept as evidence.
+        """
+        path = directory / "broker.sock"
+        listener = socket_identity(path)
         command = [self.args.broker, "shutdown", "--runtime-dir", directory, "--json"]
         stopping = subprocess.Popen(command, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL)
         try:
-            deadline = time.monotonic() + 10
-            # The listener closes when shutdown begins; the store then drains queued saves.
-            while (daemon.poll() is None and stopping.poll() is None and (directory / "broker.sock").exists()
-                   and time.monotonic() < deadline):
-                time.sleep(.01)
-            return daemon.poll() is None and (stopping.poll() is not None or not (directory / "broker.sock").exists())
+            began = await_withdrawal(path, listener, daemon, seconds)
         finally:
             if stopping.poll() is None:
                 stopping.kill()
             stopping.wait(timeout=30)
+        return {"began": began, "exitCode": stopping.returncode}
 
     def crash(self, name):
         """SIGKILL the daemon at an observed point, then restart over the same runtime and store."""
@@ -613,13 +665,15 @@ class Scenarios:
                         background["error"] = f"{type(error).__name__}: {error}"
                 worker = threading.Thread(target=read, daemon=True)
                 worker.start()
-                status = None
+                status = outstanding = shutdown = None
                 deadline = time.monotonic() + self.args.timeout
                 while time.monotonic() < deadline:
                     # Check once more after the client finishes: saves may still be queued.
                     finished = not worker.is_alive()
                     current = scale_request_path.control(self.args, directory, tree[1], "status")
-                    if crash_point(name, current):
+                    # A read still running after the sample was outstanding throughout it.
+                    outstanding = worker.is_alive()
+                    if crash_point(name, current, outstanding):
                         status = current
                         break
                     if finished:
@@ -629,15 +683,17 @@ class Scenarios:
                     worker.join(self.args.timeout)
                     return {"status": "BLOCKED", "reason": "the daemon never reached the crash point"}
                 owned = owned_processes(daemon.pid)
-                if name == "crash-shutdown" and not self.begin_shutdown(directory, daemon):
-                    worker.join(self.args.timeout)
-                    return {"status": "BLOCKED", "reason": "shutdown finished before the crash point"}
+                if name == "crash-shutdown":
+                    shutdown = self.begin_shutdown(directory, daemon)
+                    if not shutdown["began"]:
+                        worker.join(self.args.timeout)
+                        return {"status": "BLOCKED", "shutdown": shutdown,
+                                "reason": "shutdown did not withdraw the listener while the daemon still ran"}
                 os.kill(daemon.pid, signal.SIGKILL)
                 daemon.wait(timeout=30)
                 worker.join(self.args.timeout)
                 orphans = survivors(owned, ORPHAN_SECONDS)
-                for pid in orphans:
-                    os.kill(pid, signal.SIGKILL)
+                kill_owned(orphans)
             try:
                 restarted = self.life(directory, store, saves=True, tree=tree, expected=expected)
             except (RuntimeError, TimeoutError, subprocess.SubprocessError) as error:
@@ -645,12 +701,19 @@ class Scenarios:
                 return {"status": "FAIL", "reason": f"the service did not restart after the crash: {error}",
                         "ownedChildren": len(owned), "orphans": len(orphans)}
         verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status), project)
-        return {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
-                "interruptedClient": {key: background[key] for key in ("error", "wrong") if key in background}
-                                     | {"completed": "answers" in background},
-                "crashStatus": {"manager": {key: status["manager"].get(key) for key in ("pending", "active", "queued")},
-                                "artifactStore": (status.get("index") or {}).get("artifactStore")},
-                "restart": life_evidence(restarted, store)}
+        result = {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
+                  "interruptedClient": {key: background[key] for key in ("error", "wrong") if key in background}
+                                       | {"completed": "answers" in background},
+                  "crashStatus": {"manager": {key: status["manager"].get(key) for key in ("pending", "active", "queued")},
+                                  "artifactStore": (status.get("index") or {}).get("artifactStore"),
+                                  "readOutstanding": outstanding},
+                  # The identities the epoch check compares, so a reused one can be read from the result.
+                  "identities": {"beforeCrash": [entry.get("identity") for entry in status["manager"].get("contexts") or []],
+                                 "restarted": restarted["answers"]["identity"]},
+                  "restart": life_evidence(restarted, store)}
+        if shutdown is not None:
+            result["shutdown"] = shutdown
+        return result
 
     @staticmethod
     def key_change(lives, store, *, every_key):

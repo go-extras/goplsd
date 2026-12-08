@@ -3,11 +3,14 @@
 import errno
 import os
 from pathlib import Path
+import signal
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -143,10 +146,10 @@ class ModuleCacheTests(unittest.TestCase):
 
 class CrashTests(unittest.TestCase):
     def test_each_crash_point_reads_its_own_status(self):
-        busy = {"manager": {"pending": 1}, "index": {"artifactStore": {"pending": 0}}}
+        busy = {"manager": {"pending": 1, "active": 1}, "index": {"artifactStore": {"pending": 0}}}
         saving = {"manager": {"pending": 0}, "index": {"artifactStore": {"pending": 2}}}
-        self.assertTrue(restart.crash_point("crash-active-read", busy))
-        self.assertFalse(restart.crash_point("crash-active-read", saving))
+        self.assertTrue(restart.crash_point("crash-active-read", busy, reading=True))
+        self.assertFalse(restart.crash_point("crash-active-read", saving, reading=True))
         for name in ("crash-queued-save", "crash-shutdown"):
             with self.subTest(name=name):
                 self.assertTrue(restart.crash_point(name, saving))
@@ -156,6 +159,13 @@ class CrashTests(unittest.TestCase):
         self.assertTrue(restart.crash_point("crash-successor-publication", publishing))
         self.assertFalse(restart.crash_point("crash-successor-publication", busy | {"manager": {"contexts": [{"fresh": True}]}}))
         self.assertFalse(restart.crash_point("crash-successor-publication", {"manager": {}}))
+
+    def test_an_active_read_needs_an_active_request_and_the_outstanding_read(self):
+        queued = {"manager": {"pending": 1, "active": 0, "queued": 1}}
+        active = {"manager": {"pending": 1, "active": 1, "queued": 0}}
+        self.assertFalse(restart.crash_point("crash-active-read", queued, reading=True))
+        self.assertFalse(restart.crash_point("crash-active-read", active, reading=False))
+        self.assertTrue(restart.crash_point("crash-active-read", active, reading=True))
 
     def test_only_readiness_failures_count_as_interrupted(self):
         failure = restart.navigation.CandidateFailure
@@ -174,15 +184,33 @@ class CrashTests(unittest.TestCase):
         self.assertEqual(sorted(restart.descendants(children, 10)), [11, 12, 13])
         self.assertEqual(restart.descendants(children, 20), [])
 
-    def test_survivors_reports_only_live_processes(self):
+    def sleeper(self):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-        try:
-            finished = subprocess.Popen([sys.executable, "-c", "pass"])
-            finished.wait()
-            self.assertEqual(restart.survivors([child.pid, finished.pid], 0.2), [child.pid])
-        finally:
-            child.kill()
+
+        def stop():
+            if child.poll() is None:
+                child.kill()
             child.wait()
+        self.addCleanup(stop)
+        return child
+
+    def test_survivors_match_both_pid_and_start_time(self):
+        child = self.sleeper()
+        finished = subprocess.Popen([sys.executable, "-c", "pass"])
+        finished.wait()
+        owned = restart.process_starts([child.pid, finished.pid])
+        self.assertEqual(list(owned), [child.pid])
+        self.assertEqual(restart.survivors({**owned, finished.pid: "Thu Jan  1 00:00:00 1970"}, 0.2), owned)
+        # The same pid with another start time is another process.
+        self.assertEqual(restart.survivors({child.pid: "Thu Jan  1 00:00:00 1970"}, 0.2), {})
+
+    def test_cleanup_kills_only_a_process_with_its_owned_start_time(self):
+        child = self.sleeper()
+        restart.kill_owned({child.pid: "Thu Jan  1 00:00:00 1970"})
+        time.sleep(.2)
+        self.assertIsNone(child.poll())
+        restart.kill_owned(restart.process_starts([child.pid]))
+        self.assertEqual(child.wait(timeout=10), -signal.SIGKILL)
 
     def test_crash_verdict_rejects_each_unsafe_outcome(self):
         def life(errors=0, unavailable=None, epoch=9, project="p-1"):
@@ -197,6 +225,50 @@ class CrashTests(unittest.TestCase):
         self.assertEqual(verdict({}, [], life(errors=1)), "FAIL")
         self.assertEqual(verdict({}, [], life(epoch=7)), "FAIL")
         self.assertEqual(verdict({}, [], life(project="p-2")), "FAIL")
+
+
+class BeginShutdownTests(unittest.TestCase):
+    """Drive begin_shutdown with a stand-in shutdown command and a real listener."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(str(self.directory / "broker.sock"))
+        self.addCleanup(listener.close)
+        self.daemon = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+        def stop():
+            if self.daemon.poll() is None:
+                self.daemon.kill()
+            self.daemon.wait()
+        self.addCleanup(stop)
+
+    def begin(self, body, seconds=10):
+        program = self.directory / "goplsd"
+        program.write_text(textwrap.dedent(f"""\
+            #!{sys.executable}
+            import pathlib, sys
+            runtime = pathlib.Path(sys.argv[sys.argv.index("--runtime-dir") + 1])
+            {body}
+            """))
+        program.chmod(0o755)
+        scenarios = restart.Scenarios.__new__(restart.Scenarios)
+        scenarios.args, scenarios.env = SimpleNamespace(broker=program), dict(os.environ)
+        return scenarios.begin_shutdown(self.directory, self.daemon, seconds=seconds)
+
+    def test_a_failed_request_that_leaves_the_listener_has_not_begun(self):
+        # The listener never goes, so this waits for the whole bound; the stub has exited by then.
+        self.assertEqual(self.begin("sys.exit(1)", seconds=3), {"began": False, "exitCode": 1})
+
+    def test_a_listener_withdrawn_by_a_live_daemon_has_begun(self):
+        self.assertTrue(self.begin('(runtime / "broker.sock").unlink()')["began"])
+
+    def test_an_exited_daemon_has_not_begun(self):
+        self.daemon.kill()
+        self.daemon.wait()
+        self.assertFalse(self.begin('(runtime / "broker.sock").unlink()')["began"])
 
 
 class StaleSocketTests(unittest.TestCase):
