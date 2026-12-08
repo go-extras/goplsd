@@ -485,10 +485,11 @@ archive, executables, SDK, and fixture manifests. For each passing cell, it chec
 the pinned profile and recomputes the probe results from the saved replay and
 oracle. Test-excluded profiles must retain matching production-graph and
 removal proofs from preparation and oracle capture, plus an unchanged
-mirror checkout. Saved MCP navigation evidence must report the expected scope,
-engine, profile key, and generation. A passing release report requires the
-native matrix job to finish successfully, even when both host artifacts
-are present.
+mirror checkout. Refusal evidence must include the expected error and
+fallback disposition for each pinned operation. Saved MCP navigation
+evidence must report the expected scope, engine, profile key, and generation.
+A passing release report requires the native matrix job to finish
+successfully, even when both host artifacts are present.
 Release candidate qualification reuses this workflow with the archives
 from the native package jobs. The release inventory records the semantic
 matrix report's digest after matching both archive hashes. The native

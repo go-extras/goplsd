@@ -648,10 +648,12 @@ class CampaignVerdictTests(unittest.TestCase):
             native["checkouts"] = {"source": checkout, "mirror": {"beforeSHA256": "e" * 64, "afterSHA256": "e" * 64}}
             native["packageMembership"] = membership
             scale.dump(oracle_path, native)
+            refusal = dict(self.evidence["probes"]["refusal"], operations={
+                operation: self.evidence["probes"]["refusal"] for operation in ("definition", "references")})
             replay = {"status": "PASS", "frontend": "indexed", "corpus": "fixture", "analysisTarget": identity["target"],
                       "candidateSHA256": identity["candidateSHA256"], "scopeSHA256": identity["scopeSHA256"],
                       "nativeOracleSHA256": scale.digest(oracle_path), "check": "navigation", "differences": {},
-                      "answers": deepcopy(native["answers"]), "refusals": {"refusal": self.evidence["probes"]["refusal"]},
+                      "answers": deepcopy(native["answers"]), "refusals": {"refusal": refusal},
                       "context": {"engine": "shared-index", "scope": {"mainModules": 1, "savedFiles": True,
                                                                      "tests": False, "cgoEnabled": False,
                                                                      "goos": "linux", "goarch": "arm64", "buildTags": []},
@@ -674,7 +676,10 @@ class CampaignVerdictTests(unittest.TestCase):
                 acceptance_suite.verify_host_evidence(report_path, report, profiles, self.source, self.digest)
 
             pack(replay)
-            with patch.object(acceptance_profiles, "load_recipe", return_value=(recipe, ["."], [{"id": "definition"}])):
+            query = {"id": "definition", "operations": ["definition"]}
+            refused_query = {"id": "refusal", "operations": ["definition", "references"]}
+            with (patch.object(acceptance_profiles, "load_recipe", return_value=(recipe, ["."], [query])),
+                  patch.object(acceptance_profiles, "corpus_queries", return_value=[query, refused_query])):
                 verify()
                 report.update(selection="corpus", sdkSHA256="f" * 64)
                 with self.assertRaisesRegex(ValueError, "different native archive"):
@@ -686,6 +691,10 @@ class CampaignVerdictTests(unittest.TestCase):
                     with self.subTest(altered=altered), self.assertRaisesRegex(ValueError, "test-free mirror"):
                         scale.dump(oracle_path, altered)
                         acceptance_suite.verify_frozen_scope(root, scope_path, oracle_path, cell)
+                incomplete = {"definition": dict(native["answers"]["definition"], references=[])}
+                scale.dump(oracle_path, dict(native, answers=incomplete))
+                with self.assertRaisesRegex(ValueError, "lacks the pinned query operations"):
+                    acceptance_suite.verify_frozen_scope(root, scope_path, oracle_path, cell)
                 scale.dump(oracle_path, native)
                 replay_path.write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "missing or changed raw replay evidence"):
@@ -712,6 +721,15 @@ class CampaignVerdictTests(unittest.TestCase):
                         pack(dict(replay, context=dict(context, **{field: altered})))
                         with self.assertRaisesRegex(ValueError, "lacks profile or generation provenance"):
                             verify()
+                for operations in ({"definition": refusal["operations"]["definition"]},
+                                   dict(refusal["operations"], references=dict(refusal["operations"]["references"], fallback=True))):
+                    with self.subTest(operations=operations):
+                        altered = dict(refusal, operations=operations)
+                        record["probes"]["refusal"] = altered
+                        pack(dict(replay, refusals={"refusal": altered}))
+                        with self.assertRaisesRegex(ValueError, "matching refusal evidence for each pinned operation"):
+                            verify()
+                record["probes"]["refusal"] = refusal
                 pack(replay)
                 with self.assertRaisesRegex(ValueError, "broker inventory limit differs"):
                     limited = dict(replay, runtime={"inventoryLimitBytes": 512 << 20})

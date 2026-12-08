@@ -53,6 +53,10 @@ def local_dependency_scope(go, root, env, packages, timeout, *, tags=(), vendor=
         directories = reduced
 
 
+def corpus_queries(corpus):
+    return load(oracle.ACCEPTANCE_QUERIES)["corpora"][corpus]["queries"]
+
+
 def load_recipe(source, name):
     profiles = load(PROFILES)
     if profiles["format"] != 1:
@@ -74,7 +78,7 @@ def load_recipe(source, name):
         modules = [checkout.as_posix()]
     else:
         raise ValueError("invalid prepared workspace selection")
-    queries = load(oracle.ACCEPTANCE_QUERIES)["corpora"][key]["queries"]
+    queries = corpus_queries(key)
     selected = [q for q in queries if q["module"] in modules and
                 q["scope"] != "vendor-origin" and
                 recipe["target"] in q.get("targets", [recipe["target"]]) and

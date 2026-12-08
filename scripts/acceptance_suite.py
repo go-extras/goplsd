@@ -724,6 +724,11 @@ def verify_frozen_scope(root, scope_file, reference, cell):
         verify_test_free_mirror(scope, preparation, native)
     if targets := recipe.get("definitionFiles"):
         acceptance_navigation.verify_definition_files(targets, native["answers"])
+    for query in queries:
+        answers = native["answers"][query["id"]]
+        if (not isinstance(answers, dict) or answers.keys() != set(query["operations"])
+                or not all(isinstance(spans, list) for spans in answers.values()) or not any(answers.values())):
+            raise ValueError(f"the independent oracle lacks the pinned query operations or answers: {query['id']}")
     expected_embeds = recipe.get("embedFiles", {})
     embedded = native.get("embeddedInputs", {})
     if not isinstance(embedded, dict) or embedded.keys() != expected_embeds.keys() or any(
@@ -770,6 +775,8 @@ def verify_passing_replay(replay, native, cell, record, *, profile, main_modules
             raise ValueError(f"the raw replay tool schemas differ from the oracle for the passing cell: {cell['id']}")
     elif not isinstance(replay.get("answers"), dict) or not isinstance(replay.get("refusals"), dict):
         raise ValueError(f"the raw replay has invalid probe data for the passing cell: {cell['id']}")
+    if check == "navigation":
+        verify_refusal_operations(replay["refusals"], profile.get(cell["frontend"] + "Refusals", {}), identity["corpus"])
     if acceptance_cell.observed_probes(replay, native) != record["probes"]:
         raise ValueError(f"the raw replay probes differ from the passing cell: {cell['id']}")
     if cell.get("performanceRequired"):
@@ -777,6 +784,19 @@ def verify_passing_replay(replay, native, cell, record, *, profile, main_modules
         if replay["nativeOracleSHA256"] != cell["budget"]["baselineSHA256"] or (
                 acceptance_runtime.metrics(replay["runtime"], positive) != record["metrics"]):
             raise ValueError(f"the raw replay timing differs from the frozen baseline or passing cell: {cell['id']}")
+
+
+def verify_refusal_operations(refusals, expected_codes, corpus):
+    if refusals.keys() != expected_codes.keys():
+        raise ValueError("the raw replay lacks its pinned navigation refusals")
+    if not expected_codes:
+        return
+    queries = {query["id"]: query["operations"] for query in acceptance_profiles.corpus_queries(corpus)}
+    for name, code in expected_codes.items():
+        outcome = {"outcome": "REFUSED", "errorCode": code, "fallback": False}
+        operations = {operation: outcome for operation in queries[name]}
+        if refusals[name] != dict(outcome, operations=operations):
+            raise ValueError(f"the raw replay lacks matching refusal evidence for each pinned operation: {name}")
 
 
 def host_report(argv):
