@@ -732,7 +732,7 @@ class CampaignVerdictTests(unittest.TestCase):
         case = dict(self.case, identity=identity, frontend="indexed", seed=42, id=f"{fixture['id']}/root/indexed")
         calibration = {"status": "PASS", "scope": "independent oracle calibration", "candidateRevision": self.revision,
                        "archiveSHA256": archive["archiveSHA256"], "host": archive["host"], "sourceManifestSHA256": digest,
-                       "profileManifestSHA256": scale.digest(acceptance_profiles.PROFILES)}
+                       "profileManifestSHA256": scale.digest(acceptance_profiles.PROFILES), "profiles": ["x-tools-current/tools"]}
         with tempfile.TemporaryDirectory(prefix="frozen-campaign-") as directory:
             root = Path(directory)
             output = root / "output"
@@ -756,6 +756,15 @@ class CampaignVerdictTests(unittest.TestCase):
                 self.assertEqual(result["status"], "BLOCKED")
                 self.assertEqual(result["cells"][case["id"]]["reason"], "the retained calibration inputs changed")
                 replay.assert_called_once()
+            name = "x-tools-analysis-type-error"
+            recovery = dict(plan, cells=[], recoveryControls={name: {"maxFirstCorrectAfterRestoreMs": None}})
+            scale.dump(args.performance_plan, recovery)
+            with (patch.object(acceptance_suite, "unpack_candidate", return_value=(self.revision, "go", {}, archive)),
+                  patch.object(acceptance_control, "main") as control):
+                result = acceptance_suite.run_performance(args, root, calibration, root)
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["recoveryControls"][name]["reason"], "missing or invalid frozen recovery limit")
+                control.assert_not_called()
 
     def test_cli_writes_blocked_verdict_when_required_evidence_is_missing(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-report-") as temporary:
@@ -1343,6 +1352,20 @@ class PackagedCellTests(unittest.TestCase):
             scale.dump(plan, dict(frozen, baselineSHA256=scale.digest(baseline)))
             with self.assertRaisesRegex(ValueError, "did not restore the frozen checkout"):
                 verify()
+
+    def test_recovery_duration_is_recomputed_from_the_recorded_restore(self):
+        metric = acceptance_control.RECOVERY_METRIC
+        trace = {"memoryKind": None, "operations": [{"operation": "definition", "probe": "probe", "status": "returned",
+                                                      "round": 0, "startMs": 25, "elapsedMs": 75}]}
+        proof = {"repairedAttach": {metric: 110}, "restoredAnswers": {"probe": {}}, "restoreToTraceMs": 10, "runtime": trace}
+        self.assertEqual(acceptance_control.verify_recovery_duration(proof, {}), 110)
+        with self.assertRaisesRegex(ValueError, "differs from the recorded restore"):
+            acceptance_control.verify_recovery_duration(dict(proof, repairedAttach={metric: 100}), {})
+        phases = {name: {"restored": {"elapsedAfterRestoreMs": value}} for name, value in (("leaf", 30), ("api", 125))}
+        proof = {"mode": "indexed", "phases": phases, "repairedAttach": {metric: 125}}
+        self.assertEqual(acceptance_control.verify_recovery_duration(proof, {"editPhases": phases}), 125)
+        with self.assertRaisesRegex(ValueError, "differs from the recorded restore"):
+            acceptance_control.verify_recovery_duration(dict(proof, repairedAttach={metric: 30}), {"editPhases": phases})
 
     def test_native_host_verdict_requires_both_hosts_on_the_same_inputs(self):
         revision, source, profiles = "a" * 40, "b" * 64, "c" * 64

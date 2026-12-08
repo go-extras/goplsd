@@ -98,14 +98,17 @@ def controls_for(profiles):
     return {name: control for name, control in controls.items() if f"{control['corpus']}/{control['profile']}" in profiles}
 
 
+def control_invocation(args, go, name, path, warm_repeats):
+    return ["--control", name, "--backend", str(args.backend), "--backend-manifest", str(args.backend_manifest),
+            "--go", str(go), "--timeout", str(args.timeout), "--warm-repeats", str(warm_repeats), "--output", str(path)]
+
+
 def run_controls(args, go, work, profiles):
     results = {}
     for name, control in controls_for(profiles).items():
         path = args.output / "controls" / (name + ".json")
         path.parent.mkdir(exist_ok=True)
-        invocation = ["--control", name, "--backend", str(args.backend),
-                      "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
-                      "--warm-repeats", str(args.warm_repeats), "--output", str(path)]
+        invocation = control_invocation(args, go, name, path, args.warm_repeats)
         invocation.extend(["--calibrate"] if args.calibrate else ["--broker", str(args.broker)])
         local = work / control["corpus"] / "source" / "repository"
         if local.is_dir():
@@ -213,7 +216,9 @@ def run(args, work, profiles, frontends, excluded):
     if args.calibrate:
         recovery = run_controls(args, go, work, profiles)
         statuses = {row["status"] for row in (*calibrations.values(), *recovery.values())}
-        if statuses == {"PASS"} and plan["cells"]:
+        if statuses == {"PASS"} and args.keep_prepared and (plan["cells"] or recovery):
+            plan["recoveryControls"] = {name: {"baselineSHA256": row["sha256"], "maxFirstCorrectAfterRestoreMs": None}
+                                        for name, row in recovery.items()}
             scale.dump(args.output / "performance-plan.template.json", plan)
         return {"status": "PASS" if statuses == {"PASS"} else "BLOCKED",
                 "scope": "independent oracle calibration", "host": host, "warmRepeats": args.warm_repeats,
@@ -314,6 +319,55 @@ def performance_cell(args, plan, cell, go, root, retained, calibration):
     return record
 
 
+def performance_recovery(args, name, control, plan, go, retained, calibration, archive):
+    row = plan["recoveryControls"][name]
+    limit = row.get("maxFirstCorrectAfterRestoreMs") if isinstance(row, dict) else None
+    if not acceptance_verdict.metric(limit):
+        raise ValueError("missing or invalid frozen recovery limit")
+    root = args.calibration.parent
+    expected = calibration["recoveryBaselines"][name]
+    reference = contained_path(root, f"controls/{name}.json")
+    digest = scale.digest(reference)
+    if expected["status"] != "PASS" or expected["sha256"] != digest or row["baselineSHA256"] != digest:
+        raise ValueError("the recovery control does not match the frozen calibration")
+    reference_ms = acceptance_control.verify_recovery_duration(acceptance_profiles.load(reference), control)
+    source = calibration["baselines"][f"{control['corpus']}/{control['profile']}"]["replayInputs"]["prepared"]
+    repository = contained_path(retained, str(Path(source) / "repository"))
+    evidence = args.output / "controls" / name
+    evidence.mkdir(parents=True)
+    baseline, frozen, raw = (evidence / (file + ".json") for file in ("baseline", "plan", "result"))
+    shutil.copyfile(reference, baseline)
+    scale.dump(frozen, {"format": 1, "candidateSHA256": archive["candidateSHA256"], "baselineSHA256": digest,
+                        "frozenAt": plan["frozenAt"], "maxFirstCorrectAfterRestoreMs": limit})
+    invocation = control_invocation(args, go, name, raw, calibration["warmRepeats"])
+    invocation.extend(("--broker", str(args.broker), "--source", str(repository), "--baseline", str(baseline),
+                       "--recovery-plan", str(frozen)))
+    acceptance_control.main(invocation)
+    proof = acceptance_profiles.load(raw)
+    if (proof["control"] != name or proof["status"] not in ("PASS", "FAIL", "BLOCKED")
+            or acceptance_verdict.parse_timestamp(proof["recordedAt"]) <= acceptance_verdict.parse_timestamp(proof["startedAt"])):
+        raise ValueError("the recovery result does not match its control")
+    status = {"status": proof["status"], "rawSHA256": scale.digest(raw)}
+    if proof["status"] != "PASS":
+        status["reason"] = proof["reason"]
+    if proof["status"] == "PASS" or "recoveryVerdict" in proof:
+        identity = proof["recoveryIdentity"]
+        budget = acceptance_control.verify_recovery_plan(frozen, baseline, identity, archive["candidateSHA256"], proof["startedAt"])
+        if (proof["candidateSHA256"] != archive["candidateSHA256"] or identity["system"]["target"] != archive["host"]
+                or any(identity["backend"][key] != archive[key] for key in ("backendSHA256", "sdkSHA256"))
+                or proof["mode"] != "indexed" or not acceptance_control.verify_passing_control(proof, control)):
+            raise ValueError("the recovery result lacks the frozen candidate and restored answers")
+        elapsed = acceptance_control.verify_recovery_duration(proof, control)
+        if reference_ms != budget["baselineFirstCorrectAfterRestoreMs"]:
+            raise ValueError("the recovery baseline duration differs from the frozen budget evidence")
+        verdict = proof["recoveryVerdict"]
+        want = "PASS" if elapsed <= budget["maxFirstCorrectAfterRestoreMs"] else "FAIL"
+        if proof["status"] != want or verdict["status"] != want or any(verdict[key] != value for key, value in budget.items()):
+            raise ValueError("the recovery verdict differs from its frozen budget or observed duration")
+        status.update(budget, firstCorrectAfterRestoreMs=elapsed)
+    return status
+
+
 def run_performance(args, work, calibration, retained):
     plan_path = args.output / "plan.json"
     shutil.copyfile(args.performance_plan, plan_path)
@@ -323,7 +377,15 @@ def run_performance(args, work, calibration, retained):
     sources = acceptance_profiles.load(oracle.ACCEPTANCE_SOURCES)
     plan_digest = scale.digest(plan_path)
     # Validate the entire plan before any cell can start a measurement.
-    acceptance_verdict.reduce(plan, plan_digest, [], sources, source_digest)
+    recovery = plan.get("recoveryControls", {})
+    pinned_controls = controls_for(calibration["profiles"])
+    if (plan["format"] != 1 or not isinstance(recovery, dict) or not recovery.keys() <= pinned_controls.keys()
+            or not isinstance(plan["cells"], list) or not (plan["cells"] or recovery)):
+        raise ValueError("a performance plan needs navigation cells or pinned recovery controls")
+    if plan["cells"]:
+        acceptance_verdict.reduce(plan, plan_digest, [], sources, source_digest)
+    if acceptance_verdict.parse_timestamp(plan["frozenAt"]) >= datetime.now(timezone.utc):
+        raise ValueError("a performance budget must be frozen before replay")
     revision, go, _, archive = unpack_candidate(args, work)
     if (plan["candidateRevision"] != revision or calibration.get("candidateRevision") != revision
             or calibration.get("archiveSHA256") != args.sha256 or calibration.get("host") != archive["host"]
@@ -347,10 +409,21 @@ def run_performance(args, work, calibration, retained):
             records.append(performance_cell(args, plan, cell, go, args.calibration.parent, retained, calibration))
         except ERRORS as error:
             blocked[cell["id"]] = str(error)
-    result = acceptance_verdict.reduce(plan, plan_digest, records, sources, source_digest)
+    result = (acceptance_verdict.reduce(plan, plan_digest, records, sources, source_digest) if plan["cells"]
+              else {"candidateRevision": revision, "planSHA256": plan_digest, "sourceManifestSHA256": source_digest,
+                    "cells": {}, "byCorpusProfile": []})
     for key, reason in blocked.items():
         result["cells"][key]["reason"] = reason
-    return dict(result, scope="frozen navigation performance cells", host=archive["host"], archiveSHA256=args.sha256)
+    recovery_results = {}
+    for name in recovery:
+        try:
+            recovery_results[name] = performance_recovery(args, name, pinned_controls[name], plan, go, retained, calibration, archive)
+        except ERRORS as error:
+            recovery_results[name] = {"status": "BLOCKED", "reason": str(error)}
+    statuses = {row["status"] for row in (*result["cells"].values(), *recovery_results.values())}
+    status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
+    return dict(result, status=status, recoveryControls=recovery_results, scope="frozen performance plan",
+                host=archive["host"], archiveSHA256=args.sha256)
 
 
 def main(argv):
@@ -394,7 +467,7 @@ def main(argv):
             with tempfile.TemporaryDirectory(prefix="si-campaign-") as directory:
                 report = run_performance(args, Path(directory).resolve(), calibration, retained)
         except ERRORS as error:
-            report = {"scope": "frozen navigation performance cells", "status": "BLOCKED", "reason": str(error)}
+            report = {"scope": "frozen performance plan", "status": "BLOCKED", "reason": str(error)}
         scale.dump(args.output / "report.json", report)
         return 0 if report["status"] == "PASS" else 1
     if args.keep_prepared is not None:

@@ -53,6 +53,21 @@ def verify_recovery_plan(path, baseline_path, identity, candidate_digest, starte
             "baselineFirstCorrectAfterRestoreMs": measured, "maxFirstCorrectAfterRestoreMs": maximum}
 
 
+def verify_recovery_duration(proof, control):
+    elapsed = proof["repairedAttach"][RECOVERY_METRIC]
+    if "editPhases" in control:
+        phases = proof["oracle"] if proof["mode"] == "calibration" else proof["phases"]
+        durations = [phases[phase]["restored"]["elapsedAfterRestoreMs"] for phase in control["editPhases"]]
+        measured = max(durations) if all(acceptance_verdict.metric(value) for value in durations) else None
+    else:
+        before_trace = proof["restoreToTraceMs"]
+        navigation = acceptance_runtime.metrics(proof["runtime"], proof["restoredAnswers"])["firstCorrectAnswerMs"]
+        measured = before_trace + navigation if acceptance_verdict.metric(before_trace) else None
+    if not acceptance_verdict.metric(elapsed) or elapsed != measured:
+        raise ValueError("the recovery duration differs from the recorded restore and navigation")
+    return elapsed
+
+
 def collect_diagnostic(args, env, root, source, spec, work, control, line):
     uri = source.as_uri()
     with acceptance_guard.read_only_checkout(root), scale.lsp(args, env, root, "independent", work, None, profile_env={}) as peer:
@@ -134,11 +149,13 @@ def verify_passing_control(proof, control):
             or proof["restoredCheckout"]["beforeSHA256"] != proof["restoredCheckout"]["afterSHA256"]
             or proof["originalFileSHA256"] != proof["restoredFileSHA256"]):
         return False
-    if not (replacement := control.get("replace")):
-        return diagnostic["severity"] == 1
     baseline = proof["oracleAnswers"]
     query = control["query"]
     operations = baseline.get(query, {})
+    if set(baseline) != {query} or not any(operations.values()) or proof["restoredAnswers"] != baseline:
+        return False
+    if not (replacement := control.get("replace")):
+        return diagnostic["severity"] == 1
     profile, _, _ = acceptance_profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
     expected_file = profile["definitionFiles"][query]
     return (proof["mutationFile"] == replacement["file"]
@@ -147,9 +164,9 @@ def verify_passing_control(proof, control):
             and diagnostic["method"] == "private-gopls-check-stderr"
             and type(diagnostic["sdkExitCode"]) is int and diagnostic["sdkExitCode"] > 0
             and proof["residentRefusal"] == {"outcome": "REFUSED", "errorCode": control["indexedError"]}
-            and set(baseline) == {query} and set(operations) == {"definition"}
+            and set(operations) == {"definition"}
             and {tuple(span[:2]) for span in operations["definition"]} == {tuple(expected_file)}
-            and proof["residentAnswers"] == baseline == proof["restoredAnswers"])
+            and proof["residentAnswers"] == baseline)
 
 
 def run(args, work, result):
@@ -288,9 +305,10 @@ def run(args, work, result):
             raise ValueError("the restored query differs from the original oracle")
     runtime = trace.record()
     recovery = acceptance_runtime.metrics(runtime, restored)
-    recovery[RECOVERY_METRIC] = (trace.started - repaired_at) / 1e6 + recovery["firstCorrectAnswerMs"]
+    restore_to_trace = (trace.started - repaired_at) / 1e6
+    recovery[RECOVERY_METRIC] = restore_to_trace + recovery["firstCorrectAnswerMs"]
     result.update(status="PASS", stage="complete", repairedAttach=recovery, runtime=runtime,
-                  oracleAnswers=expected["answers"], restoredAnswers=restored)
+                  restoreToTraceMs=restore_to_trace, oracleAnswers=expected["answers"], restoredAnswers=restored)
     if not args.calibrate:
         if not verify_passing_control(result, control):
             raise acceptance_navigation.CandidateFailure("the mutation did not prove the frozen error and restoration")
