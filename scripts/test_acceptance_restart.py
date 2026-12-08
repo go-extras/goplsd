@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -136,6 +137,50 @@ class ModuleCacheTests(unittest.TestCase):
     def test_a_module_that_is_not_extracted_is_blocked(self):
         with self.assertRaises(restart.Blocked):
             restart.hide_module(self.cache, Path("example.test/missing@v1.0.0"))
+
+
+class CrashTests(unittest.TestCase):
+    def test_each_crash_point_reads_its_own_status(self):
+        busy = {"manager": {"pending": 1}, "index": {"artifactStore": {"pending": 0}}}
+        saving = {"manager": {"pending": 0}, "index": {"artifactStore": {"pending": 2}}}
+        self.assertTrue(restart.crash_point("crash-active-read", busy))
+        self.assertFalse(restart.crash_point("crash-active-read", saving))
+        for name in ("crash-queued-save", "crash-shutdown"):
+            with self.subTest(name=name):
+                self.assertTrue(restart.crash_point(name, saving))
+                self.assertFalse(restart.crash_point(name, busy))
+        self.assertFalse(restart.crash_point("crash-queued-save", {"manager": {}, "index": None}))
+
+    def test_epochs_skip_contexts_without_an_identity(self):
+        status = {"manager": {"contexts": [{"identity": {"backendEpoch": 7}}, {"state": "initializing"},
+                                           {"identity": {"generation": 1}}]}}
+        self.assertEqual(restart.epochs(status), {7})
+
+    def test_descendants_follow_the_whole_tree(self):
+        children = restart.process_tree(" 10  1\n 11 10\n 12 11\n 13 10\n 20  1\nPID PPID\n")
+        self.assertEqual(sorted(restart.descendants(children, 10)), [11, 12, 13])
+        self.assertEqual(restart.descendants(children, 20), [])
+
+    def test_survivors_reports_only_live_processes(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            finished = subprocess.Popen([sys.executable, "-c", "pass"])
+            finished.wait()
+            self.assertEqual(restart.survivors([child.pid, finished.pid], 0.2), [child.pid])
+        finally:
+            child.kill()
+            child.wait()
+
+    def test_crash_verdict_rejects_each_unsafe_outcome(self):
+        def life(errors=0, unavailable=None, epoch=9):
+            return {"index": {"artifactStoreUnavailable": unavailable} if unavailable else {},
+                    "answers": {"counters": counters(hits=3, errors=errors), "identity": {"backendEpoch": epoch}}}
+        self.assertEqual(restart.crash_verdict("c", {"error": "EOFError"}, [], life(), {7})[0], "PASS")
+        self.assertEqual(restart.crash_verdict("c", {"wrong": "differs"}, [], life(), {7})[0], "FAIL")
+        self.assertEqual(restart.crash_verdict("c", {}, [123], life(), {7})[0], "FAIL")
+        self.assertEqual(restart.crash_verdict("c", {}, [], life(unavailable="locked"), {7})[0], "FAIL")
+        self.assertEqual(restart.crash_verdict("c", {}, [], life(errors=1), {7})[0], "FAIL")
+        self.assertEqual(restart.crash_verdict("c", {}, [], life(epoch=7), {7})[0], "FAIL")
 
 
 class ReduceTests(unittest.TestCase):

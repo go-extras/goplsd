@@ -15,8 +15,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 
@@ -33,9 +35,12 @@ import shared_index_oracle as oracle
 
 
 FULL, EVICTED, CORRUPT, UNRELATED, STALE_GRAPH = stores.STORE_STATES
+CRASHES = ("crash-active-read", "crash-queued-save", "crash-shutdown")
 SCENARIOS = ("store-full", "store-evicted", "store-corrupt", "store-unrelated", "store-stale-graph",
              "default-store-unavailable", "explicit-store-invalid", "explicit-store-owned",
-             "offline-missing-module", "store-full-filesystem")
+             "offline-missing-module", *CRASHES, "store-full-filesystem")
+# Owned children of a killed daemon must exit on their own within this bound.
+ORPHAN_SECONDS = 30
 LOAD_FAILURE = "workspace_load_failed"
 HIDDEN = ".hidden-by-acceptance"
 COUNTERS = ("storeHits", "storeMisses", "storeErrors", "storedGraphs", "storedGraphMisses")
@@ -126,6 +131,75 @@ def cache_manifest(cache):
     return sorted(entry.relative_to(cache).as_posix() for entry in cache.rglob("*"))
 
 
+def crash_point(name, status):
+    """Whether a daemon status shows the state a crash scenario kills in."""
+    if name == "crash-active-read":
+        return status.get("manager", {}).get("pending", 0) > 0
+    return ((status.get("index") or {}).get("artifactStore") or {}).get("pending", 0) > 0
+
+
+def epochs(status):
+    return {entry["identity"]["backendEpoch"] for entry in status.get("manager", {}).get("contexts") or []
+            if (entry.get("identity") or {}).get("backendEpoch")}
+
+
+def process_tree(text):
+    """Map each parent PID to its children from `ps -Ao pid=,ppid=` output."""
+    children = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and all(field.isdigit() for field in fields):
+            children.setdefault(int(fields[1]), []).append(int(fields[0]))
+    return children
+
+
+def descendants(children, pid):
+    found, pending = [], [pid]
+    while pending:
+        for child in children.get(pending.pop(), []):
+            found.append(child)
+            pending.append(child)
+    return found
+
+
+def owned_processes(pid):
+    listing = subprocess.run(["ps", "-Ao", "pid=,ppid="], capture_output=True, text=True, timeout=30, check=True).stdout
+    return descendants(process_tree(listing), pid)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def survivors(pids, seconds):
+    deadline = time.monotonic() + seconds
+    while (remaining := [pid for pid in pids if alive(pid)]) and time.monotonic() < deadline:
+        time.sleep(.1)
+    return remaining
+
+
+def crash_verdict(name, background, orphans, restarted, before):
+    """Judge one crash from the interrupted client, owned children, and the next lifetime."""
+    if background.get("wrong"):
+        return "FAIL", "the interrupted client returned a wrong answer: " + background["wrong"]
+    if orphans:
+        return "FAIL", f"owned children survived the killed daemon: {len(orphans)}"
+    if restarted["index"].get("artifactStoreUnavailable"):
+        return "FAIL", "the store was unavailable after the crash"
+    counters = restarted["answers"]["counters"]
+    if counters.get("storeErrors", 0):
+        return "FAIL", "the restarted daemon restored damaged payloads after the crash"
+    if restarted["answers"]["identity"]["backendEpoch"] in before:
+        return "FAIL", "the restarted daemon reused a backend epoch from before the crash"
+    return "PASS", None
+
+
 def reduce(scenarios):
     statuses = {row["status"] for row in scenarios.values()} - {"NOT APPLICABLE"}
     return "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
@@ -161,7 +235,7 @@ def service(args, spec, env, root, trace, directory, store=None):
             peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=False)
             trace.call("initialize", peer.initialize, root)
             try:
-                yield peer
+                yield peer, daemon
             finally:
                 peer.close()
 
@@ -207,7 +281,7 @@ class Scenarios:
     def life(self, directory, store=None, env=None, saves=False):
         """Answer every frozen query in one lifetime; with saves, stop only after the store drains."""
         env = env or self.env
-        with runtime.Trace() as trace, service(self.args, self.spec, env, self.tree[0], trace, directory, store) as peer:
+        with runtime.Trace() as trace, service(self.args, self.spec, env, self.tree[0], trace, directory, store) as (peer, _):
             observed = self.answers(peer, trace, directory, env)
             saved = indexed_scale.wait_for_saves(self.args, directory, env) if saves else None
             state = scale_request_path.control(self.args, directory, env, "status")
@@ -273,7 +347,7 @@ class Scenarios:
         store = self.work / "explicit-owned"
         store.mkdir(mode=0o700)
         with owned_runtime() as first, runtime.Trace() as trace, \
-                service(self.args, self.spec, self.env, self.tree[0], trace, first, store) as peer:
+                service(self.args, self.spec, self.env, self.tree[0], trace, first, store) as (peer, _):
             self.answers(peer, trace, first)
             with owned_runtime() as second:
                 result = refused_start(self.args, second, self.env, store)
@@ -293,7 +367,7 @@ class Scenarios:
         try:
             with owned_runtime() as directory, runtime.Trace() as trace:
                 try:
-                    with service(self.args, self.spec, env, self.tree[0], trace, directory) as peer:
+                    with service(self.args, self.spec, env, self.tree[0], trace, directory) as (peer, _):
                         self.answers(peer, trace, directory, env)
                     code = None
                 except scale.RPCError as error:
@@ -309,6 +383,74 @@ class Scenarios:
         with owned_runtime() as directory:
             self.life(directory, env=env)
         return {"status": "PASS", "reason": None, "module": module.as_posix(), "refusal": code}
+
+    def begin_shutdown(self, directory, daemon):
+        """Request shutdown and return whether the daemon is still draining once it began."""
+        command = [self.args.broker, "shutdown", "--runtime-dir", directory, "--json"]
+        stopping = subprocess.Popen(command, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 10
+            # The listener closes when shutdown begins; the store then drains queued saves.
+            while (daemon.poll() is None and stopping.poll() is None and (directory / "broker.sock").exists()
+                   and time.monotonic() < deadline):
+                time.sleep(.01)
+            return daemon.poll() is None and (stopping.poll() is not None or not (directory / "broker.sock").exists())
+        finally:
+            if stopping.poll() is None:
+                stopping.kill()
+            stopping.wait(timeout=30)
+
+    def crash(self, name):
+        """SIGKILL the daemon at an observed point, then restart over the same runtime and store."""
+        if os.name == "nt":
+            return {"status": "NOT APPLICABLE", "reason": "crash points use POSIX process signals"}
+        store = self.work / name
+        store.mkdir(mode=0o700)
+        background = {}
+        with owned_runtime() as directory:
+            with runtime.Trace() as trace, \
+                    service(self.args, self.spec, self.env, self.tree[0], trace, directory, store) as (peer, daemon):
+                def read():
+                    try:
+                        background["answers"] = self.answers(peer, trace, directory)["answers"]
+                    except navigation.CandidateFailure as error:
+                        background["wrong"] = str(error)
+                    except Exception as error:  # The killed daemon may break the client in any way.
+                        background["error"] = f"{type(error).__name__}: {error}"
+                worker = threading.Thread(target=read, daemon=True)
+                worker.start()
+                status = None
+                deadline = time.monotonic() + self.args.timeout
+                while time.monotonic() < deadline:
+                    # Check once more after the client finishes: saves may still be queued.
+                    finished = not worker.is_alive()
+                    current = scale_request_path.control(self.args, directory, self.env, "status")
+                    if crash_point(name, current):
+                        status = current
+                        break
+                    if finished:
+                        break
+                    time.sleep(.05)
+                if status is None:
+                    worker.join(self.args.timeout)
+                    return {"status": "BLOCKED", "reason": "the daemon never reached the crash point"}
+                owned = owned_processes(daemon.pid)
+                if name == "crash-shutdown" and not self.begin_shutdown(directory, daemon):
+                    worker.join(self.args.timeout)
+                    return {"status": "BLOCKED", "reason": "shutdown finished before the crash point"}
+                os.kill(daemon.pid, signal.SIGKILL)
+                daemon.wait(timeout=30)
+                worker.join(self.args.timeout)
+                orphans = survivors(owned, ORPHAN_SECONDS)
+                for pid in orphans:
+                    os.kill(pid, signal.SIGKILL)
+            restarted = self.life(directory, store, saves=True)
+        verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status))
+        return {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
+                "interruptedClient": {key: background[key] for key in ("error", "wrong") if key in background}
+                                     | {"completed": "answers" in background},
+                "restartCounters": {key: restarted["answers"]["counters"].get(key, 0) for key in COUNTERS}}
 
 
 def verify_inputs(args, expected, prepared, spec_path):
@@ -369,6 +511,16 @@ def run(args, work, result):
             result["stage"] = name
             try:
                 result["scenarios"][name] = method()
+            except navigation.CandidateFailure as error:
+                result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
+            except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                result["scenarios"][name] = {"status": "BLOCKED", "reason": str(error)}
+        for name in CRASHES:
+            if name not in selected:
+                continue
+            result["stage"] = name
+            try:
+                result["scenarios"][name] = scenarios.crash(name)
             except navigation.CandidateFailure as error:
                 result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:

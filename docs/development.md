@@ -618,9 +618,18 @@ the broker in owned runtime directories:
   repair, the same profile answers again. A profile without a module-cache
   dependency reports this scenario as not applicable.
 
+- On macOS and Linux, the daemon is killed with SIGKILL at a point observed
+  through `goplsd status`: while a request is pending, while the store has
+  queued saves, or after shutdown begins while queued saves drain. The
+  interrupted client must not return a wrong answer. The daemon's own child
+  processes must exit within 30 seconds. A new daemon over the same runtime
+  directory and store must open the store, restore no damaged payload,
+  return the oracle's answers, and report a new backend epoch. A point that
+  the run never reaches is blocked.
+
 The small-file-system scenario stays blocked until the harness owns such a
-file system. Crash points and incompatible artifact keys between lifetimes
-are not covered yet.
+file system. Incompatible artifact keys between lifetimes are not covered
+yet.
 
 ```sh
 python3 scripts/acceptance_restart.py --prepared "$prepared" --scope "$scope" \
