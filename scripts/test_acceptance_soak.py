@@ -96,6 +96,17 @@ class FixtureTests(unittest.TestCase):
                 soak.project_argument(text)
 
 
+REFERENCE_RESULT = {"startedAt": "2026-12-01T00:00:00+00:00", "plan": {"workloadSHA256": "w"},
+                    "system": {"target": "linux/amd64", "filesystem": "ext4", "logicalCPUs": 16,
+                               "memoryBytes": 64 << 30, "processor": "EPYC 9454P"},
+                    "candidateSHA256": "c", "candidateVersion": "goplsd v0.2.0 (revision r)", "backendSHA256": "b",
+                    "backendManifestSHA256": "m", "projects": {"etcd": {"revision": "e", "base": "e"}}}
+
+
+def identity(store="default", metric="pssBytes", **changes):
+    return soak.run_identity(dict(REFERENCE_RESULT, **changes), store, metric)
+
+
 class ResourceTests(unittest.TestCase):
     def series(self, growth, processes=lambda t: 12):
         return [{"seconds": t, "memoryBytes": (1 << 30) + growth * t, "processes": processes(t), "indexSnapshots": 20}
@@ -112,39 +123,42 @@ class ResourceTests(unittest.TestCase):
     def test_the_envelope_judges_only_its_own_workload(self):
         idle = [{"memoryBytes": 900 << 20, "processes": 3, "indexSnapshots": 0}] * 3
         flat = soak.observed_envelope(self.series(0), idle, 4)
-        envelope = soak.envelope_from(flat, "w", "pssBytes", 1.25)
+        envelope = soak.envelope_from(flat, identity(), 1.25)
         self.assertGreater(envelope["metrics"]["memoryBytes"]["maxSlopePerHour"], 0)
-        self.assertEqual(soak.resource_verdict(flat, envelope, "w", "pssBytes")[0], "PASS")
-        self.assertEqual(soak.resource_verdict(flat, None, "w", "pssBytes")[0], "BLOCKED")
-        self.assertEqual(soak.resource_verdict(flat, envelope, "other", "pssBytes")[0], "BLOCKED")
-        self.assertEqual(soak.resource_verdict(flat, envelope, "w", "physicalFootprintBytes")[0], "BLOCKED")
+        self.assertEqual(soak.resource_verdict(flat, envelope, identity())[0], "PASS")
+        self.assertEqual(soak.resource_verdict(flat, None, identity())[0], "BLOCKED")
+        self.assertEqual(soak.resource_verdict(flat, envelope, identity(plan={"workloadSHA256": "other"}))[0],
+                         "BLOCKED")
+        self.assertEqual(soak.resource_verdict(flat, envelope, identity(metric="physicalFootprintBytes"))[0],
+                         "BLOCKED")
         # 180 MB an hour is growth; one more process in a later median is noise.
         growing = soak.observed_envelope(self.series(50_000), idle, 4)
-        status, reason = soak.resource_verdict(growing, envelope, "w", "pssBytes")
+        status, reason = soak.resource_verdict(growing, envelope, identity())
         self.assertEqual(status, "FAIL")
         self.assertIn("memoryBytes grows", reason)
         noisy = soak.observed_envelope(self.series(0, lambda t: 12 + (t >= 5400)), idle, 4)
-        self.assertEqual(soak.resource_verdict(noisy, envelope, "w", "pssBytes"), ("PASS", None))
+        self.assertEqual(soak.resource_verdict(noisy, envelope, identity()), ("PASS", None))
         short = soak.observed_envelope(self.series(0)[:40], idle, 4)
-        self.assertEqual(soak.resource_verdict(short, envelope, "w", "pssBytes")[0], "BLOCKED")
+        self.assertEqual(soak.resource_verdict(short, envelope, identity())[0], "BLOCKED")
 
     def judged(self):
         idle = [{"memoryBytes": 900 << 20, "processes": 3, "indexSnapshots": 0}] * 3
         flat = soak.observed_envelope(self.series(0), idle, 4)
-        return flat, soak.envelope_from(flat, "w", "pssBytes", 1.25), idle
+        return flat, soak.envelope_from(flat, identity(), 1.25), idle
 
     def test_a_malformed_envelope_or_an_incomplete_run_is_blocked(self):
         flat, envelope, idle = self.judged()
-        self.assertEqual(soak.resource_verdict(flat, envelope, "w", "pssBytes")[0], "PASS")
+        self.assertEqual(soak.resource_verdict(flat, envelope, identity())[0], "PASS")
         # The reviewer's reproduction: matched identities, no limits, no samples.
-        self.assertEqual(soak.resource_verdict({}, dict(envelope, metrics={}), "w", "pssBytes")[0], "BLOCKED")
+        self.assertEqual(soak.resource_verdict({}, dict(envelope, metrics={}), identity())[0], "BLOCKED")
         limits = envelope["metrics"]
         malformed = {
             "no metrics": {"metrics": {}},
             "a missing metric": {"metrics": {key: limits[key] for key in ("memoryBytes", "processes")}},
             "an extra metric": {"metrics": dict(limits, goroutines=limits["processes"])},
             "a NaN limit": {"metrics": dict(limits, memoryBytes=dict(limits["memoryBytes"], maxPlateau=math.nan))},
-            "an infinite limit": {"metrics": dict(limits, processes=dict(limits["processes"], maxSlopePerHour=math.inf))},
+            "an infinite limit": {"metrics": dict(limits,
+                                                  processes=dict(limits["processes"], maxSlopePerHour=math.inf))},
             "a negative limit": {"metrics": dict(limits, indexSnapshots=dict(limits["indexSnapshots"], maxIdle=-1))},
             "a missing limit": {"metrics": dict(limits, processes={"maxSlopePerHour": 1, "maxPlateau": 1})},
             "a boolean limit": {"metrics": dict(limits, processes=dict(limits["processes"], maxPlateau=True))},
@@ -152,11 +166,11 @@ class ResourceTests(unittest.TestCase):
         }
         for name, change in malformed.items():
             with self.subTest(name):
-                status, reason = soak.resource_verdict(flat, dict(envelope, **change), "w", "pssBytes")
+                status, reason = soak.resource_verdict(flat, dict(envelope, **change), identity())
                 self.assertEqual(status, "BLOCKED", reason)
-        self.assertEqual(soak.resource_verdict(flat, [envelope], "w", "pssBytes")[0], "BLOCKED")
-        unnamed = dict(envelope, memoryMetric=None)
-        self.assertEqual(soak.resource_verdict(flat, unnamed, "w", None)[0], "BLOCKED")
+        self.assertEqual(soak.resource_verdict(flat, [envelope], identity())[0], "BLOCKED")
+        unnamed = dict(envelope, reference=dict(envelope["reference"], memoryMetric=None))
+        self.assertEqual(soak.resource_verdict(flat, unnamed, identity(metric=None))[0], "BLOCKED")
         nan_plateau = copy.deepcopy(flat)
         nan_plateau["memoryBytes"]["plateau"] = math.nan
         missing = {key: row for key, row in flat.items() if key != "indexSnapshots"}
@@ -165,7 +179,7 @@ class ResourceTests(unittest.TestCase):
                       "a NaN plateau": nan_plateau, "a missing series": missing, "no series": None}
         for name, observed in incomplete.items():
             with self.subTest(name):
-                status, reason = soak.resource_verdict(observed, envelope, "w", "pssBytes")
+                status, reason = soak.resource_verdict(observed, envelope, identity())
                 self.assertEqual(status, "BLOCKED", reason)
 
     def test_an_envelope_is_never_frozen_from_missing_or_invalid_values(self):
@@ -180,10 +194,67 @@ class ResourceTests(unittest.TestCase):
                  "a missing series": {key: row for key, row in flat.items() if key != "processes"}}
         for name, observed in cases.items():
             with self.subTest(name), self.assertRaises(soak.Blocked):
-                soak.envelope_from(observed, "w", "pssBytes", 1.25)
+                soak.envelope_from(observed, identity(), 1.25)
         for metric_kind in (None, ""):
             with self.subTest(metric_kind=metric_kind), self.assertRaises(soak.Blocked):
-                soak.envelope_from(flat, "w", metric_kind, 1.25)
+                soak.envelope_from(flat, identity(metric=metric_kind), 1.25)
+
+    def test_the_envelope_is_bound_to_its_reference_run(self):
+        flat, envelope, _ = self.judged()
+        reference = envelope["reference"]
+        self.assertEqual({key: reference[key] for key in ("startedAt", "store", "workloadSHA256", "memoryMetric",
+                                                          "candidateSHA256", "candidateVersion", "backendSHA256",
+                                                          "backendManifestSHA256", "revisions", "system")},
+                         {"startedAt": REFERENCE_RESULT["startedAt"], "store": "default", "workloadSHA256": "w",
+                          "memoryMetric": "pssBytes", "candidateSHA256": "c",
+                          "candidateVersion": "goplsd v0.2.0 (revision r)", "backendSHA256": "b",
+                          "backendManifestSHA256": "m", "revisions": {"etcd": "e"},
+                          "system": REFERENCE_RESULT["system"]})
+        system = REFERENCE_RESULT["system"]
+        # A reboot that moves the reported memory by a few pages keeps the host class.
+        rebooted = identity(system=dict(system, memoryBytes=(64 << 30) - (3 << 20)), startedAt="later")
+        self.assertEqual(soak.resource_verdict(flat, envelope, rebooted), ("PASS", None))
+        others = {"store mode": identity(store="memory"), "workload": identity(plan={"workloadSHA256": "v"}),
+                  "memory metric": identity(metric="physicalFootprintBytes")}
+        for field, value in (("target", "darwin/arm64"), ("processor", "Xeon"), ("logicalCPUs", 8),
+                             ("filesystem", "xfs"), ("memoryBytes", 32 << 30)):
+            others[field] = identity(system=dict(system, **{field: value}))
+        for name, judged in others.items():
+            with self.subTest(name):
+                status, reason = soak.resource_verdict(flat, envelope, judged)
+                self.assertEqual(status, "BLOCKED")
+                self.assertIn("another", reason)
+        unstated = {"no host facts": identity(system={"unavailable": "OSError: x"}),
+                    "no workload": identity(plan={}), "no store mode": identity(store=None)}
+        for name, judged in unstated.items():
+            with self.subTest(name):
+                self.assertEqual(soak.resource_verdict(flat, envelope, judged)[0], "BLOCKED")
+                with self.assertRaises(soak.Blocked):
+                    soak.envelope_from(flat, judged, 1.25)
+        # An envelope that does not name its reference run judges nothing.
+        legacy = {key: value for key, value in envelope.items() if key != "reference"}
+        for name, frozen in {"no reference": legacy, "format 1": dict(envelope, format=1),
+                             "no host class": dict(envelope, reference=dict(reference, hostClass=None))}.items():
+            with self.subTest(name):
+                self.assertEqual(soak.resource_verdict(flat, frozen, identity())[0], "BLOCKED")
+
+    def test_the_verdict_reports_the_reference_run(self):
+        flat, envelope, idle = self.judged()
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(store="default", duration_seconds=7200, write_envelope=None, envelope_margin=1.25,
+                                   output=work / "result.json")
+            run = soak.Soak(args, work, dict(REFERENCE_RESULT, startedAt="later"))
+            run.samples = [dict(row, memoryMetric="pssBytes") for row in self.series(0)]
+            run.idle_samples = idle
+            run.envelope = envelope
+            run.verdict()
+            gate = run.result["gates"]["resources"]
+            self.assertEqual((gate["status"], gate["reference"]), ("PASS", envelope["reference"]))
+            # A malformed envelope file is a BLOCKED gate, not a lost verdict.
+            run.envelope = [envelope]
+            run.verdict()
+            self.assertEqual(run.result["gates"]["resources"]["status"], "BLOCKED")
 
     def test_broker_retention_compares_two_idle_states(self):
         self.assertEqual(soak.broker_bytes({"pssByRoleBytes": {"broker": 5, "broker-descendants": 900}}), 5)

@@ -97,6 +97,11 @@ ENVELOPE_METRICS = ("memoryBytes", "processes", "indexSnapshots")
 ENVELOPE_LIMITS = ("maxSlopePerHour", "maxPlateau", "maxIdle")
 # A slope needs this many equivalent cycle medians, in the matched run and in the judged one.
 MIN_CYCLES = 3
+ENVELOPE_FORMAT = 2
+# A judged run must state the same values as the reference run that froze its envelope.
+BINDING = (("workloadSHA256", "workload"), ("store", "store mode"), ("hostClass", "host class"),
+           ("memoryMetric", "memory metric"))
+HOST_CLASS_FIELDS = ("target", "processor", "logicalCPUs", "filesystem")
 # Absolute tolerances, so that one process or snapshot more in a median, or
 # ordinary memory variance between matched runs, is not growth.
 ABSOLUTE_FLOORS = {"memoryBytes": 64 << 20, "processes": 2, "indexSnapshots": 4}
@@ -266,12 +271,46 @@ def series_problem(observed):
     return None
 
 
+def host_class(system):
+    """The host facts matched runs share: platform, processor, CPUs, filesystem and memory in whole GiB.
+
+    Rounding keeps a host whose reported memory moves by a few pages after a
+    reboot in the same class.
+    """
+    system = system if isinstance(system, dict) else {}
+    memory = system.get("memoryBytes")
+    if not all(system.get(field) for field in HOST_CLASS_FIELDS) or type(memory) is not int or memory <= 0:
+        return None
+    facts = {field: system[field] for field in HOST_CLASS_FIELDS}
+    return dict(facts, memoryGiB=round(memory / (1 << 30)))
+
+
+def run_identity(result, store, metric_kind):
+    """What binds an envelope to the run that froze it, and a judged run to that envelope.
+
+    The driver is given executables, not their release archive, so the
+    broker's version and the executable and manifest digests stand for it.
+    """
+    return {"startedAt": result.get("startedAt"), "store": store,
+            "workloadSHA256": (result.get("plan") or {}).get("workloadSHA256"), "memoryMetric": metric_kind,
+            "hostClass": host_class(result.get("system")), "system": result.get("system"),
+            "candidateSHA256": result.get("candidateSHA256"), "candidateVersion": result.get("candidateVersion"),
+            "backendSHA256": result.get("backendSHA256"), "backendManifestSHA256": result.get("backendManifestSHA256"),
+            "revisions": {name: row.get("revision") for name, row in (result.get("projects") or {}).items()}}
+
+
+def unbound(identity):
+    """Which binding value a run's identity lacks, or None."""
+    return next((f"the run does not state its {label}" for key, label in BINDING if not identity.get(key)), None)
+
+
 def envelope_problem(envelope):
     """Why an envelope cannot judge a run, or None; it must limit exactly the envelope metrics."""
-    if not isinstance(envelope, dict):
-        return "the envelope is not an object"
-    if not all(isinstance(envelope.get(key), str) and envelope[key] for key in ("workloadSHA256", "memoryMetric")):
-        return "the envelope names no workload or memory metric"
+    if not isinstance(envelope, dict) or envelope.get("format") != ENVELOPE_FORMAT:
+        return f"the envelope is not a format {ENVELOPE_FORMAT} envelope"
+    reference = envelope.get("reference")
+    if not isinstance(reference, dict) or unbound(reference):
+        return "the envelope does not identify its reference run"
     metrics = envelope.get("metrics")
     if not isinstance(metrics, dict) or set(metrics) != set(ENVELOPE_METRICS):
         return "the envelope must limit exactly " + ", ".join(ENVELOPE_METRICS)
@@ -281,10 +320,10 @@ def envelope_problem(envelope):
     return None
 
 
-def envelope_from(observed, digest, metric_kind, margin):
-    problem = series_problem(observed)
-    if problem or not isinstance(metric_kind, str) or not metric_kind:
-        raise Blocked(f"the matched run cannot freeze an envelope: {problem or 'no memory metric was sampled'}")
+def envelope_from(observed, identity, margin):
+    problem = series_problem(observed) or unbound(identity)
+    if problem:
+        raise Blocked(f"the matched run cannot freeze an envelope: {problem}")
     limits = {}
     for metric in ENVELOPE_METRICS:
         row = observed[metric]
@@ -292,19 +331,20 @@ def envelope_from(observed, digest, metric_kind, margin):
         limits[metric] = {"maxSlopePerHour": max(row["slopePerHour"], 0) * margin
                           + max(row["plateau"] * SLOPE_FLOOR_FRACTION, floor),
                           "maxPlateau": row["plateau"] * margin + floor, "maxIdle": row["idle"] * margin + floor}
-    return {"format": 1, "workloadSHA256": digest, "memoryMetric": metric_kind, "margin": margin,
+    return {"format": ENVELOPE_FORMAT, "reference": identity, "margin": margin,
             "slopeFloorFraction": SLOPE_FLOOR_FRACTION, "absoluteFloors": ABSOLUTE_FLOORS, "metrics": limits}
 
 
-def resource_verdict(observed, envelope, digest, metric_kind):
-    """Judge the series against a frozen envelope; anything malformed or incomplete is BLOCKED, never PASS."""
+def resource_verdict(observed, envelope, identity):
+    """Judge the series against a frozen envelope; anything malformed, unmatched or incomplete is BLOCKED."""
     if envelope is None:
         return "BLOCKED", "no frozen resource envelope"
-    problem = envelope_problem(envelope)
+    problem = envelope_problem(envelope) or unbound(identity)
     if problem:
         return "BLOCKED", problem
-    if envelope["workloadSHA256"] != digest or envelope["memoryMetric"] != metric_kind:
-        return "BLOCKED", "the envelope was frozen for another workload or memory metric"
+    for key, label in BINDING:
+        if envelope["reference"][key] != identity[key]:
+            return "BLOCKED", f"the envelope was frozen for another {label}"
     problem = series_problem(observed)
     if problem:
         return "BLOCKED", problem
@@ -1156,6 +1196,7 @@ class Soak:
         for corpus, prepared, scope_path, oracle_path in args.project:
             self.projects[corpus] = Project(self, corpus, prepared, scope_path, oracle_path)
         result["projects"] = {name: project.binding() for name, project in self.projects.items()}
+        result["candidateVersion"] = scale.run(args.broker, "version", timeout=args.timeout)
         if self.projects["ptah-current"].overlay is None:
             raise Blocked("the ptah profile has no query whose definition lies in another file")
         try:
@@ -1355,18 +1396,21 @@ class Soak:
                               "detail": result["idleBaseline"]["problem"]})
         gates["retention"] = {"status": "FAIL" if retention else "PASS", "failures": len(retention)}
         metric = self.samples[0]["memoryMetric"] if self.samples else None
+        identity = run_identity(result, self.args.store, metric)
         observed = observed_envelope(self.samples, self.idle_samples, self.args.duration_seconds // CYCLE_SECONDS)
         result["resourceSeries"] = observed
-        status, reason = resource_verdict(observed, self.envelope, result["plan"]["workloadSHA256"], metric)
+        status, reason = resource_verdict(observed, self.envelope, identity)
+        envelope = self.envelope if isinstance(self.envelope, dict) else {}
         # The limits are the gate's detection limits; a slower drift passes it.
-        gates["resources"] = {"status": status, "reason": reason,
-                              "limits": self.envelope["metrics"] if self.envelope else None}
+        gates["resources"] = {"status": status, "reason": reason, "limits": envelope.get("metrics"),
+                              "reference": envelope.get("reference")}
         gates["brokerRetention"] = broker_retention((result.get("idleBaseline") or {}).get("settled"),
                                                     result.get("idleSettled"))
         if self.args.write_envelope:
-            envelope = envelope_from(observed, result["plan"]["workloadSHA256"], metric, self.args.envelope_margin)
-            scale.dump(self.args.write_envelope, envelope)
-            gates["resources"] = {"status": "BLOCKED", "reason": "this run froze an envelope and judges nothing"}
+            frozen = envelope_from(observed, identity, self.args.envelope_margin)
+            scale.dump(self.args.write_envelope, frozen)
+            gates["resources"] = {"status": "BLOCKED", "reason": "this run froze an envelope and judges nothing",
+                                  "reference": identity}
         cleanup = result.get("cleanup") or {}
         leaks = cleanup.get("aliveProcesses") or cleanup.get("sockets") or cleanup.get("unexpectedFiles")
         gates["shutdown"] = {"status": "FAIL" if leaks or cleanup.get("brokerExit") != 0 else "PASS"}
