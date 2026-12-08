@@ -50,6 +50,8 @@ PROBE_TAG = "goplsdrestartprobe"
 # A file system the scenario fills must be dedicated and small enough to fill quickly.
 SMALL_FILESYSTEM_BYTES = 256 << 20
 SMALL_IMAGE = "48m"
+# The artifact store counters that classify every artifact the persister was given.
+SAVE_OUTCOMES = ("saved", "failed", "dropped")
 # Owned children of a killed daemon must exit on their own within this bound.
 ORPHAN_SECONDS = 30
 # A shutdown request must withdraw the listener within this bound to count as begun.
@@ -333,8 +335,29 @@ def embedded_asset(record):
     return None
 
 
+def recovery_evidence(recovered):
+    """Return the recovered lifetime's first-load save counts and, after an edit, the counts of its batch.
+
+    The persister's counters are cumulative for the lifetime, so the edit's
+    batch is the difference between the two drains.
+    """
+    first = {key: (recovered["saved"] or {}).get(key, 0) for key in SAVE_OUTCOMES}
+    evidence = {"firstLoad": dict(first, artifacts=sum(first.values())), "edit": None}
+    edit = recovered.get("edit")
+    if edit is not None:
+        after = edit["saved"] or {}
+        evidence["edit"] = {"file": edit["file"], "batch": {key: after.get(key, 0) - first[key] for key in SAVE_OUTCOMES}}
+    return evidence
+
+
 def full_filesystem_verdict(full, filling, recovered):
-    """Judge the documented capacity policy: memory-only at a full start, rolled-back saves, then recovery."""
+    """Judge the documented capacity policy: memory-only at a full start, rolled-back saves, then recovery.
+
+    A small file system cannot hold the first-load batch of a real corpus,
+    and the persister drops a batch that does not fit, so that batch's
+    failure is evidence, not a defect. The store then shows that it accepts
+    writes again with the smaller batch an edit queues in the same lifetime.
+    """
     if not full["index"].get("artifactStoreUnavailable"):
         return "FAIL", "a full file system did not leave memory-only analysis with an artifactStoreUnavailable reason"
     store = filling["index"].get("artifactStore") or {}
@@ -342,10 +365,15 @@ def full_filesystem_verdict(full, filling, recovered):
         return "BLOCKED", "every save fit in the space left on the file system"
     if recovered["index"].get("artifactStoreUnavailable"):
         return "FAIL", "the store stayed unavailable after space was freed"
-    if recovered["answers"]["counters"].get("storeErrors", 0):
+    edit = recovered.get("edit")
+    reads = [recovered["answers"]] + ([edit["answers"]] if edit is not None else [])
+    if any(answers["counters"].get("storeErrors", 0) for answers in reads):
         return "FAIL", "a restart after the full file system read a damaged payload"
-    if not (recovered["saved"] or {}).get("saved"):
-        return "FAIL", "the store saved nothing after space was freed"
+    evidence = recovery_evidence(recovered)
+    if evidence["firstLoad"]["saved"]:
+        return "PASS", None
+    if evidence["edit"] is None or evidence["edit"]["batch"]["saved"] < 1:
+        return "FAIL", "the store saved nothing after space was freed, not even the batch after an edit"
     return "PASS", None
 
 
@@ -534,12 +562,13 @@ class Scenarios:
         self.expected, self.modules, self.work, self.layout = expected, modules, work, layout
         self.queries = expected["queries"]
 
-    def answers(self, peer, trace, directory, env=None, *, spec=None, tree=None, expected=None):
+    def answers(self, peer, trace, directory, env=None, *, spec=None, tree=None, expected=None, previous=None):
+        """Answer every frozen query; with previous, only from a successor of that context identity."""
         root, environment, scope, files = tree or self.tree
         spec = spec or self.spec
         maximum = edits.batch_limit(peer, spec, trace)
         return edits.read_index(self.args, peer, trace, (root, env or environment, scope, files), directory, spec,
-                                self.queries, expected or self.expected, self.modules, maximum)
+                                self.queries, expected or self.expected, self.modules, maximum, previous)
 
     def life(self, directory, store=None, env=None, saves=False, *, spec=None, tree=None, expected=None):
         """Answer every frozen query in one lifetime; with saves, stop only after the store drains."""
@@ -817,6 +846,8 @@ class Scenarios:
     def store_full_filesystem(self):
         """An explicit store on a full file system follows the documented capacity policy."""
         with small_filesystem(self.work, self.args.small_filesystem) as mount:
+            # The recovered lifetime may edit a file; the edit must not reach the prepared fixture.
+            tree = self.disposable_tree("full-filesystem")
             store, filler = mount / "store", mount / "filler"
             store.mkdir(mode=0o700)
             try:
@@ -833,15 +864,53 @@ class Scenarios:
                     filling = self.filling_life(directory, store, filler)
                 filler.unlink()
                 with owned_runtime() as directory:
-                    recovered = self.life(directory, store, saves=True)
+                    recovered = self.recovered_life(directory, store, tree)
             finally:
                 filler.unlink(missing_ok=True)
                 shutil.rmtree(store, ignore_errors=True)
         status, reason = full_filesystem_verdict(full, filling, recovered)
+        lives = {"full": life_evidence(full), "filling": life_evidence(filling), "recovered": life_evidence(recovered)}
+        if recovered["edit"] is not None:
+            lives["edited"] = life_evidence(recovered["edit"])
         return {"status": status, "reason": reason, "fillerBytes": filled,
                 "fullStart": full["index"].get("artifactStoreUnavailable"),
                 "fillingStore": filling["index"].get("artifactStore"),
-                "lives": {"full": life_evidence(full), "filling": life_evidence(filling), "recovered": life_evidence(recovered)}}
+                "recovery": recovery_evidence(recovered), "lives": lives}
+
+    def recovered_life(self, directory, store, tree):
+        """Answer and drain the store; if the first-load batch saved nothing, edit one file and drain again.
+
+        An appended comment changes no package API, and an importer's key
+        covers its dependencies' APIs, not their source bytes
+        (internal/semanticindex/inputs.go, importerKey). The edit therefore
+        re-keys only the packages that compile the file, a test variant
+        included, and their batch fits once space is free.
+        The file is restored after the lifetime, so the daemon never sees
+        the revert.
+        """
+        root, env = tree[0], tree[1]
+        name = self.queries[0]["file"]
+        path = root / name
+        original = path.read_bytes()
+        expected = dict(self.expected, checkoutSHA256=guard.snapshot_checkout(root)["sha256"])
+        edit = None
+        try:
+            with runtime.Trace() as trace, \
+                    service(self.args, self.spec, env, root, trace, directory, store) as (peer, _, project):
+                observed = self.answers(peer, trace, directory, tree=tree, expected=expected)
+                saved = indexed_scale.wait_for_saves(self.args, directory, env)
+                if not saved.get("saved"):
+                    # Replaced whole, so the running daemon never reads a partly written file.
+                    edits.write_files(root, {name: original + SUCCESSOR_EDIT}, atomic=True)
+                    changed = dict(expected, checkoutSHA256=guard.snapshot_checkout(root)["sha256"])
+                    # A successor generation shows that the daemon saw the edit and analyzed the package again.
+                    edited = self.answers(peer, trace, directory, tree=tree, expected=changed, previous=observed["identity"])
+                    edit = {"file": name, "answers": edited, "saved": indexed_scale.wait_for_saves(self.args, directory, env)}
+                state = scale_request_path.control(self.args, directory, env, "status")
+        finally:
+            path.write_bytes(original)
+        return {"answers": observed, "saved": saved, "edit": edit, "index": state.get("index") or {}, "project": project,
+                "runtime": trace.record()}
 
     def filling_life(self, directory, store, filler):
         """Open the store with space, fill the file system, then analyze and save."""

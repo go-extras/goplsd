@@ -647,11 +647,16 @@ store's database and WAL bytes, and owned process samples:
 - An explicit store on a full, dedicated small file system must leave
   memory-only analysis with an `artifactStoreUnavailable` reason. When the
   file system fills after the store opened, saves must fail and roll back
-  while answers stay correct. After space is freed, a restart must save
-  again and read no damaged payload. On macOS the driver creates and
-  detaches its own 48 MiB disk image. Elsewhere, pass an empty mount of at
-  most 256 MiB with `--small-filesystem`, such as a container tmpfs;
-  without one the scenario is blocked.
+  while answers stay correct. After space is freed, a restart must open the
+  store and read no damaged payload. A small file system cannot hold the
+  first-load batch of a real corpus, and the writer drops a batch that does
+  not fit. If that batch saved nothing, the driver appends a comment to one
+  query file in a disposable clone. The comment re-keys only the packages
+  that compile that file, and the same lifetime must save their batch. On
+  macOS the driver creates and detaches its own 48 MiB disk image.
+  Elsewhere, pass an empty mount of at most 256 MiB with
+  `--small-filesystem`, such as a container tmpfs; without one the scenario
+  is blocked.
 
 Source, API, workspace, and SDK changes between lifetimes need an oracle
 for the changed tree and are not covered yet.
