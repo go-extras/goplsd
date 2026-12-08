@@ -68,6 +68,17 @@ BASE = {
 TESTS = {"api_test.go": "package overlay\n\nimport \"testing\"\n\ntype testNum int\n\n"
                         "func (n testNum) Read() int { return int(n) }\n\n"
                         "func TestRead(t *testing.T) { _ = ReadValue(testNum(2)) }\n"}
+# edit-scope: a dependency outside the checkout that a local replace selects.
+# gopls v0.24.0 go_rename_symbol applies the range of the resolved
+# declaration to the file argument (internal/mcp/rename_symbol.go), so a
+# qualified import such as dep.Thing renames at an unrelated position of
+# usedep.go and fails in gopls before goplsd sees a proposal. The embedded
+# field Wrap.Box is declared in usedep.go, and renaming it renames the
+# dependency's type, so its proposal reaches outside the checkout.
+DEPENDENCY = {"go.mod": "module example.test/dep\n\ngo 1.21\n",
+              "thing.go": "package dep\n\nfunc Thing() int { return 1 }\n\ntype Box struct{}\n"}
+USE_DEPENDENCY = ('package overlay\n\nimport "example.test/dep"\n\nvar useThing = dep.Thing()\n\n'
+                  "type Wrap struct{ dep.Box }\n")
 # Conflicting unsaved versions of a.go and a sibling worktree's saved patch.
 TEXT_A = "package overlay\n\n// editor A\n\nfunc Aaa() int { return 1 }\n\nfunc OnlyA() int { return 3 }\n"
 TEXT_B = "package overlay\n\n\n\n\n\n// editor B\n\nfunc Aaa() int { return 1 }\n\nfunc OnlyB() int { return 4 }\n"
@@ -246,6 +257,34 @@ def stale_outcome(message, callbacks, path_uri, old, new):
     if "workspace/version validation" in str(error.get("message", "")):
         return "refused"
     return "other"
+
+
+def tool_failure(reply):
+    """Reduce an MCP tool reply to (source, code, text) for a refusal check.
+
+    goplsd reports its own tool failures as isError results with a typed code
+    under the error metadata key (internal/bridge/bridge.go toolFailure). An
+    isError result without that key is the native tool's own failure, which
+    goplsd passes through unchanged; the edit guard never saw a proposal.
+    """
+    if reply is None:
+        return "none", None, None
+    if "error" in reply:
+        _, code, _ = capacity.classify(reply)
+        return "rpc", code, str(reply["error"].get("message"))[:300]
+    result = reply.get("result") or {}
+    text = "".join(item.get("text", "") for item in result.get("content") or [] if isinstance(item, dict))[:300]
+    if not result.get("isError"):
+        return "proposal", None, text
+    failure = (result.get("_meta") or {}).get(indexed_scale.ERROR_META)
+    if isinstance(failure, dict) and isinstance(failure.get("code"), str):
+        return "goplsd", failure["code"], text
+    return "native", None, text
+
+
+def permission_refused(outcome):
+    """True when goplsd itself refused a tool call with permission_denied."""
+    return outcome["source"] == "goplsd" and outcome["code"] == "permission_denied"
 
 
 def race_verdict(outcomes):
@@ -450,6 +489,15 @@ class Agent(capacity.Client):
         if number not in replies:
             return ("closed" if closed else "timeout", None, None), closed
         return capacity.classify(replies[number]), closed
+
+    def call_tool(self, name, arguments):
+        """Return the raw reply to one tool call, or None when none arrived."""
+        try:
+            number = capacity.send_request(self.peer, "tools/call", {"name": name, "arguments": arguments})
+        except (BrokenPipeError, ConnectionResetError):
+            return None
+        replies, _ = capacity.await_replies(self.peer, [number], self.timeout)
+        return replies.get(number)
 
     def search(self, query):
         (kind, code, result), _ = self.tool("go_search", {"query": query})
@@ -837,12 +885,12 @@ class Scenarios(freshness.Scenarios):
         """A rename that reaches a replaced dependency outside the checkout is refused as a whole."""
         dependency = self.work / "trees" / f"dep{self.count + 1}"
         dependency.mkdir(parents=True)
-        (dependency / "go.mod").write_text("module example.test/dep\n\ngo 1.21\n")
-        (dependency / "thing.go").write_text("package dep\n\nfunc Thing() int { return 1 }\n")
+        for relative, text in DEPENDENCY.items():
+            (dependency / relative).write_text(text)
         files = dict(BASE, **{
             "go.mod": f"module {MODULE}\n\ngo 1.21\n\nrequire example.test/dep v0.0.0\n\n"
                       f"replace example.test/dep => {os.path.relpath(dependency, self.work / 'trees' / f't{self.count + 1}')}\n",
-            "usedep.go": 'package overlay\n\nimport "example.test/dep"\n\nvar useThing = dep.Thing()\n'})
+            "usedep.go": USE_DEPENDENCY})
         tree = self.tree(files, name=f"t{self.count + 1}")
         checks = Checks()
         with self.service() as (directory, owned, trace):
@@ -858,13 +906,24 @@ class Scenarios(freshness.Scenarios):
             checks.expect("an out-of-scope LSP rename is refused as a whole by the edit guard",
                           error.get("code") == -32603 and "workspace/version validation" in str(error.get("message")),
                           error or (reply.get("result") and edit_entries(reply["result"])))
-            (kind, code, _), _ = agent.tool("go_rename_symbol", {"file": str(tree.root / "usedep.go"),
-                                                                 "symbol": "dep.Thing", "new_name": "Other"})
-            checks.expect("an out-of-scope attached MCP rename is refused with permission_denied",
-                          kind == "error" and code == "permission_denied", code if kind != "ok" else "returned a proposal")
+            refusals = {}
+            for label, arguments in (
+                    ("proposal", {"file": str(tree.root / "usedep.go"), "symbol": "Wrap.Box", "new_name": "Other"}),
+                    ("target", {"file": str(dependency / "thing.go"), "symbol": "Thing", "new_name": "Other"})):
+                source, code, text = tool_failure(agent.call_tool("go_rename_symbol", arguments))
+                refusals[label] = {"source": source, "code": code, "text": text}
+            proposal, target = refusals["proposal"], refusals["target"]
+            if proposal["source"] != "native":
+                checks.expect("an attached MCP rename whose proposal leaves the checkout is refused with "
+                              "permission_denied", permission_refused(proposal), proposal)
+            checks.expect("an attached MCP rename of a file outside the checkout is refused with permission_denied",
+                          permission_refused(target), target)
             checks.expect("nothing was written", (tree_digest(tree.root), tree_digest(dependency)) == before)
             status, reason = checks.verdict()
-            return {"status": status, "reason": reason, "checks": checks.items, "mcpRefusal": code,
+            if status == "PASS" and proposal["source"] == "native":
+                # gopls failed the rename itself, so the guard never saw an out-of-scope proposal.
+                status, reason = "BLOCKED", f"gopls failed the in-checkout rename before the guard ran: {proposal['text']}"
+            return {"status": status, "reason": reason, "checks": checks.items, "mcpRefusals": refusals,
                     "runtime": trace.record()}
 
     def reconnect(self):

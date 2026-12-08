@@ -187,6 +187,36 @@ class EditTests(unittest.TestCase):
             self.assertIn("not a proposal or not_ready", reason)
 
 
+class ToolFailureTests(unittest.TestCase):
+    # internal/bridge/bridge.go toolFailure: goplsd's own refusal of a tool call.
+    GOPLSD = {"jsonrpc": "2.0", "id": 4, "result": {
+        "content": [{"type": "text", "text": "permission denied"}], "isError": True,
+        "_meta": {indexed_scale.ERROR_META: {"code": "permission_denied", "message": "permission denied",
+                                             "identity": {}, "retryable": False}}}}
+    # A native gopls tool error passes through unchanged: the go-sdk encodes a
+    # handler error as an isError result with only its text. The real edit-scope
+    # run classified this shape as "unknown".
+    NATIVE = {"jsonrpc": "2.0", "id": 5, "result": {
+        "content": [{"type": "text", "text": "no identifier found"}], "isError": True}}
+
+    def test_goplsd_refusals_are_told_from_native_tool_errors(self):
+        self.assertEqual(overlays.tool_failure(self.GOPLSD), ("goplsd", "permission_denied", "permission denied"))
+        self.assertEqual(overlays.tool_failure(self.NATIVE), ("native", None, "no identifier found"))
+        self.assertTrue(overlays.permission_refused(dict(zip(("source", "code", "text"),
+                                                              overlays.tool_failure(self.GOPLSD)))))
+        self.assertFalse(overlays.permission_refused(dict(zip(("source", "code", "text"),
+                                                               overlays.tool_failure(self.NATIVE)))))
+        untyped = {"result": dict(self.GOPLSD["result"], _meta={indexed_scale.ERROR_META: {}})}
+        self.assertEqual(overlays.tool_failure(untyped)[0], "native")
+
+    def test_proposals_rpc_errors_and_missing_replies(self):
+        proposal = {"result": {"content": [{"type": "text", "text": "--- a/use.go\n+++ b/use.go\n"}]}}
+        self.assertEqual(overlays.tool_failure(proposal)[:2], ("proposal", None))
+        rpc = {"error": {"code": -32602, "message": "unknown tool", "data": {"code": "invalid_configuration"}}}
+        self.assertEqual(overlays.tool_failure(rpc), ("rpc", "invalid_configuration", "unknown tool"))
+        self.assertEqual(overlays.tool_failure(None), ("none", None, None))
+
+
 class AnswerTests(unittest.TestCase):
     def test_hybrid_answers_and_checks(self):
         root = Path(tempfile.gettempdir()).resolve() / "fixture"
@@ -235,14 +265,18 @@ class FixtureTests(unittest.TestCase):
             dependency, root = trees / "dep1", trees / "t1"
             dependency.mkdir(parents=True)
             root.mkdir()
-            (dependency / "go.mod").write_text("module example.test/dep\n\ngo 1.21\n")
-            (dependency / "thing.go").write_text("package dep\n\nfunc Thing() int { return 1 }\n")
+            for relative, text in overlays.DEPENDENCY.items():
+                (dependency / relative).write_text(text)
             for relative, text in overlays.BASE.items():
                 (root / relative).write_text(text)
             (root / "go.mod").write_text(f"module {overlays.MODULE}\n\ngo 1.21\n\nrequire example.test/dep v0.0.0\n\n"
                                          "replace example.test/dep => ../dep1\n")
-            (root / "usedep.go").write_text('package overlay\n\nimport "example.test/dep"\n\nvar useThing = dep.Thing()\n')
+            (root / "usedep.go").write_text(overlays.USE_DEPENDENCY)
             self.build(root, env)
+            # gopls renames at the declaration of the resolved symbol in the file argument,
+            # so the in-checkout control must name a field declared in usedep.go itself.
+            self.assertIn("type Wrap struct{ dep.Box }", overlays.USE_DEPENDENCY)
+            self.assertIn("type Box struct{}", overlays.DEPENDENCY["thing.go"])
 
 
 if __name__ == "__main__":

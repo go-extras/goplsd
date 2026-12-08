@@ -837,8 +837,13 @@ answer that differs fails at once. Transient errors are tolerated for the
 - `edit-scope` renames a symbol of a replaced dependency outside the
   checkout through the editor and through its attached agent. The editor's
   rename must fail as a whole with the guard's -32603 workspace/version
-  validation error, the agent's with `permission_denied`, and nothing may be
-  written.
+  validation error. The agent renames a field of a checkout type that embeds
+  the dependency's type, whose proposal reaches the dependency, and asks to
+  rename inside a dependency file. goplsd must refuse both with its own
+  `permission_denied`, and nothing may be written. gopls v0.24.0 renames a
+  qualified imported symbol at the wrong position, so the control does not
+  use one. If gopls fails the embedded-field rename itself, the guard was not
+  exercised and the scenario is BLOCKED.
 - `reconnect` closes editor A. Its attached agent must fail with
   `stale_generation`, and its expired handle must not attach, while B's agent
   is unaffected. A reconnected A gets a new handle. After `goplsd backend
