@@ -130,12 +130,18 @@ func TestReleasedBindingReportsStaleGeneration(t *testing.T) {
 	s := proxy(t).session
 	binding, err := s.attach(t.Context(), "agent")
 	c.Assert(err, qt.IsNil)
+	metadata := s.metadata("agent")
 	// The editor's disconnect releases every attached binding. Its agent must
-	// learn that the handle expired, not that the editor is busy.
+	// learn that the handle expired, not that the editor is busy, whether the
+	// call is starting or its result is being delivered.
 	c.Assert(s.closeBindings(), qt.IsNil)
 	_, _, _, _, call, err := binding.begin(t.Context(), 0, 0)
 	c.Assert(call, qt.IsNil)
 	var failure *contract.Error
+	c.Assert(err, qt.ErrorAs, &failure)
+	c.Assert(failure.Data().Code, qt.Equals, contract.CodeStaleGeneration)
+	_, release, err := binding.PinDelivery(t.Context(), metadata)
+	c.Assert(release, qt.IsNil)
 	c.Assert(err, qt.ErrorAs, &failure)
 	c.Assert(failure.Data().Code, qt.Equals, contract.CodeStaleGeneration)
 }

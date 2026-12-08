@@ -322,7 +322,11 @@ func (b *Binding) PinDelivery(parent context.Context, metadata manager.Metadata)
 		return nil, nil, b.session.failure(contract.CodeStaleGeneration, nil)
 	}
 	b.mu.Lock()
-	if b.released || b.deliveries >= b.session.registry.limits.MaxPendingPerClient {
+	if b.released {
+		b.mu.Unlock()
+		return nil, nil, b.session.failure(contract.CodeStaleGeneration, nil)
+	}
+	if b.deliveries >= b.session.registry.limits.MaxPendingPerClient {
 		b.mu.Unlock()
 		return nil, nil, b.session.failure(contract.CodeOverloaded, nil)
 	}
