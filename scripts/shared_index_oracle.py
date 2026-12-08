@@ -15,6 +15,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
+import acceptance_verdict
 import scale
 import scale_worktrees
 
@@ -580,6 +581,7 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
                                            tests=spec["indexTests"])
         files = scope.selected_sources(packages, spec["indexTests"])
         embeds = oracle_test_scope.embedded_inputs(scope, packages, spec.get("embedFiles", {}))
+        membership = oracle_test_scope.package_membership(scope, packages, spec.get("packageMembership", {}))
         measured_env = dict(oracle_env, GOCACHE=str(work / "measured-build"))
         calibration = {}
         if getattr(args, "calibrate", False):
@@ -602,21 +604,29 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
     return {"status": "PASS", "tools": tools, "analysisTarget": spec["target"], "indexTests": spec["indexTests"],
             "testExcludedProof": proof, "checkouts": observed, "packages": len(packages),
             "selectedGoFiles": len(files), "answers": answers, "nativeToolCatalog": native_catalog, "embeddedInputs": embeds,
-            "runtime": runtime, "metrics": acceptance_runtime.metrics(runtime, answers), "calibration": calibration or None}
+            "packageMembership": membership, "runtime": runtime, "metrics": acceptance_runtime.metrics(runtime, answers),
+            "calibration": calibration or None}
 
 
 def verify_prepared_checkout(repository, source, environment):
     if scale.git(repository, "rev-parse", "HEAD", env=environment) != source["revision"]:
         raise ValueError("prepared checkout differs from the pinned revision")
-    status = scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=environment)
-    checksum = source.get("workspaceChecksumSHA256")
-    if checksum is None and not status:
-        return
-    target = repository / "go.work.sum"
-    if (checksum is not None and status in ("!! go.work.sum", "?? go.work.sum")
-            and not target.is_symlink() and target.is_file() and scale.digest(target) == checksum):
-        return
-    raise ValueError("prepared checkout differs from the pinned source and fixture inputs")
+    status = set(scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching",
+                           env=environment).splitlines())
+    patch_files = source.get("sourcePatchFiles", {})
+    expected = {f"M  {file}" for file in patch_files}
+    if checksum := source.get("workspaceChecksumSHA256"):
+        checksum_status = status & {"!! go.work.sum", "?? go.work.sum"}
+        if len(checksum_status) != 1:
+            raise ValueError("prepared checkout differs from the pinned source and fixture inputs")
+        expected.update(checksum_status)
+        patch_files = patch_files | {"go.work.sum": checksum}
+    if status != expected:
+        raise ValueError("prepared checkout differs from the pinned source and fixture inputs")
+    for file, digest in patch_files.items():
+        target = repository / file
+        if not target.is_file() or target.resolve(strict=True) != target or scale.digest(target) != digest:
+            raise ValueError("prepared checkout differs from the pinned source and fixture inputs")
 
 
 def read_campaign_queries(prepared, names):
@@ -629,7 +639,8 @@ def read_campaign_queries(prepared, names):
     fixture = fixtures[source["corpus"]]
     checksum = fixture.get("workspaceChecksumFile", {}).get("sha256")
     if (source["revision"] != fixture["revision"] or source.get("workspaceChecksumSHA256") != checksum
-            or source.get("patches", []) != ([checksum] if checksum else [])):
+            or source.get("sourcePatchFiles", {}) != fixture.get("sourcePatch", {}).get("files", {})
+            or source.get("patches", []) != acceptance_verdict.fixture_input_digests(fixture)):
         raise ValueError("prepared source differs from the pinned revision or fixture inputs")
     specifications = {q["id"]: q for q in catalog[source["corpus"]]["queries"]}
     if not names or not set(names) <= specifications.keys() or len(set(names)) != len(names):
@@ -753,6 +764,9 @@ def campaign_replay(argv):
                     embeds = oracle_test_scope.embedded_inputs(scope, packages, spec.get("embedFiles", {}))
                     if embeds != expected.get("embeddedInputs", {}):
                         raise ValueError("selected embedded inputs differ from the independent oracle")
+                    membership = oracle_test_scope.package_membership(scope, packages, spec.get("packageMembership", {}))
+                    if membership != expected.get("packageMembership", {}):
+                        raise ValueError("selected package membership differs from the independent oracle")
                     try:
                         with acceptance_runtime.Trace() as trace:
                             answers, catalog, provenance, refusals = acceptance_navigation.product_answers(
@@ -773,7 +787,7 @@ def campaign_replay(argv):
         check = "tool-catalog" if args.frontend == "native" else "profile-admission" if admission else "navigation"
         result = {"status": "FAIL" if differences else "PASS", "corpus": source["corpus"], "scopeSHA256": scope_digest,
                   "analysisTarget": spec["target"], "candidateSHA256": scale.digest(args.broker),
-                  "check": check, "checkout": observed, "embeddedInputs": embeds,
+                  "check": check, "checkout": observed, "embeddedInputs": embeds, "packageMembership": membership,
                   "answers": answers, "refusals": refusals, "differences": differences, "toolCatalog": catalog, "context": provenance}
     except acceptance_navigation.CandidateFailure as error:
         result = {"status": "FAIL", "reason": str(error)}
@@ -811,6 +825,11 @@ def acceptance_query_points(repository, queries, tracked):
                 or (query["scope"] == "vendor-origin") != path.is_relative_to(module / "vendor")
                 or (query["scope"] == "test") != path.name.endswith("_test.go")):
             raise ValueError(f"invalid acceptance query: {query['id']}")
+        if "targets" in query:
+            targets = query["targets"]
+            if (not isinstance(targets, list) or not targets or any(target not in ANALYSIS_TARGETS for target in targets)
+                    or len(set(targets)) != len(targets)):
+                raise ValueError(f"invalid acceptance query targets: {query['id']}")
         try:
             offset, position = query_point(repository, query)
         except ValueError as error:
@@ -822,6 +841,16 @@ def acceptance_query_points(repository, queries, tracked):
     if positives < 12 or len(packages) < 4:
         raise ValueError("acceptance source requires 12 query points across four packages")
     return points
+
+
+def fixture_asset(asset, label):
+    name = asset["name"]
+    if not name or Path(name).name != name:
+        raise ValueError(f"invalid {label} asset name")
+    content = (ACCEPTANCE_SOURCES.parent / "fixture-inputs" / name).read_bytes()
+    if hashlib.sha256(content).hexdigest() != asset["sha256"]:
+        raise ValueError(f"{label} differs from its manifest digest")
+    return content
 
 
 def prepare_acceptance_source(argv):
@@ -859,15 +888,21 @@ def prepare_acceptance_source(argv):
         result = {"corpus": args.corpus, "revision": fixture["revision"],
                   "sourceManifestSHA256": scale.digest(ACCEPTANCE_SOURCES), "gitBlobs": wanted, **counts}
         if checksum := fixture.get("workspaceChecksumFile"):
-            name, digest = checksum["name"], checksum["sha256"]
-            if "committedWorkspace" not in fixture or not name or Path(name).name != name or "go.work.sum" in files:
+            if "committedWorkspace" not in fixture or "go.work.sum" in files:
                 raise ValueError("workspace checksum input requires a new file beside the committed go.work")
-            content = (ACCEPTANCE_SOURCES.parent / "fixture-inputs" / name).read_bytes()
-            if hashlib.sha256(content).hexdigest() != digest:
-                raise ValueError("workspace checksum input differs from its manifest digest")
             with (repository / "go.work.sum").open("xb") as target:
-                target.write(content)
-            result.update(workspaceChecksumSHA256=digest, patches=[digest])
+                target.write(fixture_asset(checksum, "workspace checksum input"))
+            result["workspaceChecksumSHA256"] = checksum["sha256"]
+        if patch := fixture.get("sourcePatch"):
+            changed = patch["files"]
+            if not changed or not changed.keys() <= set(files) or any(Path(file).suffix != ".go" for file in changed):
+                raise ValueError("a source fixture patch must modify named tracked Go files")
+            content = fixture_asset(patch, "source fixture patch")
+            subprocess.run(["git", "-C", repository, "apply", "--index", "-"], input=content, env=env,
+                           check=True, timeout=30)
+            result["sourcePatchFiles"] = changed
+        if patches := acceptance_verdict.fixture_input_digests(fixture):
+            result["patches"] = patches
         verify_prepared_checkout(repository, result, env)
         query_catalog = json.loads(ACCEPTANCE_QUERIES.read_text(encoding="utf-8"))
         if query_catalog["format"] != 1 or args.corpus not in query_catalog["corpora"]:
@@ -883,8 +918,6 @@ def prepare_acceptance_source(argv):
 
 
 def report_campaign(argv):
-    import acceptance_verdict
-
     parser = argparse.ArgumentParser(description="Check required cells against a frozen acceptance plan")
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--cell", nargs="*", type=Path, default=[])

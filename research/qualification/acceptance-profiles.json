@@ -112,28 +112,88 @@
     },
     "tailscale": {
       "linux-amd64": {
-        "root": ".", "workspace": "off", "selection": "anchor-packages",
-        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+        "root": ".", "workspace": "off", "selection": "main-modules",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": true},
+            "imports": {"tailscale.com/feature/ssh": true}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
       },
       "linux-arm64": {
-        "root": ".", "workspace": "off", "selection": "anchor-packages", "target": "linux/arm64",
-        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+        "root": ".", "workspace": "off", "selection": "main-modules", "target": "linux/arm64",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": true},
+            "imports": {"tailscale.com/feature/ssh": true}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
       },
       "darwin-amd64": {
-        "root": ".", "workspace": "off", "selection": "anchor-packages", "target": "darwin/amd64",
-        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+        "root": ".", "workspace": "off", "selection": "main-modules", "target": "darwin/amd64",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": true},
+            "imports": {"tailscale.com/feature/ssh": true}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
       },
       "darwin-arm64": {
-        "root": ".", "workspace": "off", "selection": "anchor-packages", "target": "darwin/arm64",
-        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+        "root": ".", "workspace": "off", "selection": "main-modules", "target": "darwin/arm64",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": true},
+            "imports": {"tailscale.com/feature/ssh": true}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
       },
       "windows-amd64": {
-        "root": ".", "workspace": "off", "selection": "anchor-packages", "target": "windows/amd64",
-        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_windows.go"]}
+        "root": ".", "workspace": "off", "selection": "main-modules", "target": "windows/amd64",
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": false},
+            "imports": {"tailscale.com/feature/ssh": false}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_windows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_enabled.go"]
+        }
       },
       "no-ssh": {
-        "root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["ts_omit_ssh"],
-        "definitionFiles": {"atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"]}
+        "root": ".", "workspace": "off", "selection": "main-modules", "tags": ["ts_omit_ssh"],
+        "packageMembership": {
+          "tailscale.com/feature/condregister": {
+            "directory": "feature/condregister",
+            "goFiles": {"maybe_ssh.go": false},
+            "imports": {"tailscale.com/feature/ssh": false}
+          }
+        },
+        "definitionFiles": {
+          "atomic-platform-rename": ["checkout", "atomicfile/atomicfile_notwindows.go"],
+          "ssh-feature-flag": ["checkout", "feature/buildfeatures/feature_ssh_disabled.go"]
+        }
       }
     },
     "go-ethereum": {

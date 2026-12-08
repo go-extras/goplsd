@@ -76,6 +76,7 @@ def load_recipe(source, name):
     queries = load(oracle.ACCEPTANCE_QUERIES)["corpora"][key]["queries"]
     selected = [q for q in queries if q["module"] in modules and
                 q["scope"] != "vendor-origin" and
+                recipe["target"] in q.get("targets", [recipe["target"]]) and
                 (recipe["indexTests"] or q["scope"] != "test")]
     if not selected or recipe["selection"] not in ("anchor-packages", "main-modules"):
         raise ValueError("invalid campaign package selection")
@@ -98,6 +99,18 @@ def load_recipe(source, name):
                 or any(not name or Path(name).is_absolute() or ".." in Path(name).parts or Path(name).as_posix() != name
                        for name in names)):
             raise ValueError(f"invalid pinned embedded files for {package}")
+    for package, check in recipe.get("packageMembership", {}).items():
+        if not package or not isinstance(check, dict) or check.keys() != {"directory", "goFiles", "imports"}:
+            raise ValueError(f"invalid pinned package membership: {package}")
+        directory = Path(check["directory"])
+        if directory.is_absolute() or ".." in directory.parts or directory.as_posix() != check["directory"]:
+            raise ValueError(f"invalid pinned package directory: {package}")
+        if any(not isinstance(check[field], dict) or not check[field]
+               or any(not name or type(selected) is not bool for name, selected in check[field].items())
+               for field in ("goFiles", "imports")):
+            raise ValueError(f"invalid pinned package files or imports: {package}")
+        if any(Path(name).name != name or Path(name).suffix != ".go" for name in check["goFiles"]):
+            raise ValueError(f"pinned package files must be local Go basenames: {package}")
     excluded_tests = {q["id"] for q in queries if not recipe["indexTests"] and
                       q["module"] in modules and q["scope"] == "test"}
     if refusals := recipe.get("indexedRefusals"):
@@ -277,6 +290,7 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
             verify_filter_inputs(root, graph, module_roots, explicit_filters, tests=tests)
         inventory = profile_inventory(graph, scope, files)
         embeds = oracle_test_scope.embedded_inputs(scope, graph, recipe.get("embedFiles", {}))
+        membership = oracle_test_scope.package_membership(scope, graph, recipe.get("packageMembership", {}))
         inactive = [q["id"] for q in queries if scope.identify(repository / q["file"]) not in files]
         if inactive:
             raise ValueError(f"profile does not include frozen query sources: {', '.join(inactive)}")
@@ -299,6 +313,8 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
         spec["definitionFiles"] = definitions
     if embeds:
         spec["embedFiles"] = recipe["embedFiles"]
+    if membership:
+        spec["packageMembership"] = recipe["packageMembership"]
     if "maxInventoryBytes" in recipe:
         spec["maxInventoryBytes"] = recipe["maxInventoryBytes"]
     if compiler:
@@ -316,7 +332,7 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
             "sourceRevision": source["revision"], "queries": query_ids, "mainModules": observed_modules,
             "scopeSHA256": scale.digest(directory / "scope.json"), "sdkSHA256": scale.digest(go),
             "inventory": inventory, "moduleMetadataCount": metadata_modules, "checkout": observed, "testExcludedProof": mirror_proof,
-            "embeddedInputs": embeds, "directoryFilters": filters,
+            "embeddedInputs": embeds, "packageMembership": membership, "directoryFilters": filters,
             "nativePreflight": native_preflight, "compiler": compiler, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
 
 

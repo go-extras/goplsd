@@ -35,6 +35,10 @@ def load_observation(value):
     return isinstance(value, (list, tuple)) and len(value) == 3 and all(metric(item) for item in value)
 
 
+def fixture_input_digests(fixture):
+    return [fixture[name]["sha256"] for name in ("workspaceChecksumFile", "sourcePatch") if name in fixture]
+
+
 def validate_case(cell, fixtures, source_digest):
     require(type(cell["id"]) is str and cell["id"], "cell id is missing")
     if "notApplicable" in cell:
@@ -48,8 +52,7 @@ def validate_case(cell, fixtures, source_digest):
     fixture = fixtures.get(identity["corpus"], {})
     require(fixture.get("revision") == identity["fixtureRevision"] and identity["sourceManifestSHA256"] == source_digest,
             "cell does not match the pinned acceptance source")
-    checksum = fixture.get("workspaceChecksumFile", {}).get("sha256")
-    require(identity["patches"] == ([checksum] if checksum else []), "cell does not match the pinned fixture inputs")
+    require(identity["patches"] == fixture_input_digests(fixture), "cell does not match the pinned fixture inputs")
     caches = identity["cacheStates"]
     require(isinstance(caches, dict) and caches.keys() == CACHE_KINDS and all(caches.values()),
             "all four cache states must be declared")

@@ -160,6 +160,18 @@
     "tailscale": {
       "queries": [
         {
+          "id": "ssh-feature-flag",
+          "file": "ipn/prefs.go",
+          "anchor": "if buildfeatures.HasSSH && p.RunSSH {",
+          "token": "HasSSH",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
           "id": "atomic-platform-rename",
           "file": "atomicfile/atomicfile.go",
           "anchor": "return rename(srcFile, dstFile)",
@@ -203,6 +215,21 @@
           "token": "WriteFile",
           "module": ".",
           "scope": "test",
+          "targets": ["linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"],
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "atomic-write-windows-test",
+          "file": "atomicfile/atomicfile_windows_test.go",
+          "anchor": "WriteFile(origFileName, []byte{}, 0)",
+          "token": "WriteFile",
+          "module": ".",
+          "scope": "test",
+          "targets": ["windows/amd64"],
           "operations": [
             "definition",
             "references"

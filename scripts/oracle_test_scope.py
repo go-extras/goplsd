@@ -77,6 +77,24 @@ def embedded_inputs(scope, packages, expected):
     return result
 
 
+def package_membership(scope, packages, expected):
+    """Prove that the pinned files and imports are selected by the SDK."""
+    result = {}
+    for name, check in expected.items():
+        package = packages.get(name)
+        location = ("checkout", check["directory"])
+        if package is None or scope.identify(package["Dir"]) != location:
+            raise TestScopeBlocked(f"selected package differs from the frozen source: {name}")
+        observed = {"directory": check["directory"]}
+        for field, go_field in (("goFiles", "GoFiles"), ("imports", "Imports")):
+            chosen = set(package.get(go_field, ()))
+            observed[field] = {value: value in chosen for value in check[field]}
+            if observed[field] != check[field]:
+                raise TestScopeBlocked(f"selected package {field} differ from the frozen membership: {name}")
+        result[name] = observed
+    return result
+
+
 class Scope:
     def __init__(self, roots, fixed_roots):
         self.owned = {name: Path(root).resolve(strict=True) for name, root in roots.items()}

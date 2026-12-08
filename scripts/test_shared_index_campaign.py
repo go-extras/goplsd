@@ -77,6 +77,23 @@ class TestScopeTests(unittest.TestCase):
             with self.assertRaisesRegex(oracle_test_scope.TestScopeBlocked, "differ from the frozen package"):
                 proof(["asset.txt"], graph_without_pin)
 
+    def test_package_membership_proves_selected_files_and_imports(self):
+        self.file(self.original, "app/optional.go", '//go:build optional\n\npackage app\nimport _ "strings"\n')
+        root = self.original / "app"
+        scope = oracle_test_scope.Scope({"checkout": root}, {"sdk": self.sdk, "modcache": self.cache})
+        for tags in ([], ["optional"]):
+            with self.subTest(tags=tags):
+                packages = oracle_test_scope.graph(self.go, root, self.env, ("./...",), tags, 30)
+                check = {"directory": ".", "goFiles": {"optional.go": bool(tags)}, "imports": {"strings": bool(tags)}}
+                proof = {"example.test/app": check}
+                self.assertEqual(oracle_test_scope.package_membership(scope, packages, proof), proof)
+                for field in ("goFiles", "imports"):
+                    wrong = {"example.test/app": dict(check, **{field: {next(iter(check[field])): not tags}})}
+                    with self.assertRaisesRegex(oracle_test_scope.TestScopeBlocked, "differ from the frozen membership"):
+                        oracle_test_scope.package_membership(scope, packages, wrong)
+                with self.assertRaisesRegex(oracle_test_scope.TestScopeBlocked, "differs from the frozen source"):
+                    oracle_test_scope.package_membership(scope, {}, proof)
+
     def test_exact_package_scope_and_relative_replacement(self):
         self.file(self.original, "app/go.mod", "module example.test/app\n\ngo 1.26.11\n\n"
                   "require example.test/dep v0.0.0\nreplace example.test/dep => ../dep\n")
@@ -380,11 +397,20 @@ class AcceptanceSourcesTests(unittest.TestCase):
             checksum = assets / "fixture-go.work.sum"
             checksum.write_text("pinned workspace checksums\n", encoding="utf-8")
             checksum_digest = scale.digest(checksum)
+            source_patch = assets / "fixture.patch"
+            source_patch.write_text("diff --git a/a/source.go b/a/source.go\n--- a/a/source.go\n+++ b/a/source.go\n"
+                                    "@@ -1,4 +1,5 @@\n package a\n+// Fixture patch.\n var X = 1\n var Y = 2\n var Z = 3\n",
+                                    encoding="utf-8")
+            patch_digest = scale.digest(source_patch)
+            patched_source = assets / "expected.go"
+            patched_source.write_text("package a\n// Fixture patch.\nvar X = 1\nvar Y = 2\nvar Z = 3\n", encoding="utf-8")
+            changed = {"a/source.go": scale.digest(patched_source)}
             fixture = {"id": "fixture", "repository": "https://example.invalid/repository.git", "revision": revision,
                        "sourceCounts": {"trackedFiles": 8, "trackedGoFiles": 4},
                        "rootModule": {"gitBlob": scale.git(repo, "rev-parse", "HEAD:go.mod", env=env)},
                        "committedWorkspace": {"gitBlob": scale.git(repo, "rev-parse", "HEAD:go.work", env=env)},
                        "workspaceChecksumFile": {"name": checksum.name, "sha256": checksum_digest},
+                       "sourcePatch": {"name": source_patch.name, "sha256": patch_digest, "files": changed},
                        "licenseFiles": [{"path": "LICENSE", "gitBlob": scale.git(repo, "rev-parse", "HEAD:LICENSE", env=env)}]}
             manifest = root / "sources.json"
             catalog = root / "queries.json"
@@ -400,7 +426,8 @@ class AcceptanceSourcesTests(unittest.TestCase):
                 self.assertEqual(prepared["trackedGoFiles"], 4)
                 self.assertEqual(prepared["trackedFiles"], 8)
                 self.assertEqual(len(prepared["queryPoints"]), 12)
-                self.assertEqual(prepared["patches"], [checksum_digest])
+                self.assertEqual(prepared["patches"], [checksum_digest, patch_digest])
+                self.assertEqual(prepared["sourcePatchFiles"], changed)
                 copied = output / "repository/go.work.sum"
                 self.assertEqual(copied.read_bytes(), checksum.read_bytes())
                 source, _ = shared_index_oracle.read_campaign_queries(output, ["aX"])
@@ -414,6 +441,15 @@ class AcceptanceSourcesTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "differs from the pinned source and fixture inputs"):
                     shared_index_oracle.verify_prepared_checkout(copied.parent, source, env)
                 other.unlink()
+                modified = copied.parent / "a/source.go"
+                self.assertEqual(modified.read_bytes(), patched_source.read_bytes())
+                modified.write_text("package a\n", encoding="utf-8")
+                scale.git(copied.parent, "add", "a/source.go", env=env)
+                with self.assertRaisesRegex(ValueError, "differs from the pinned source and fixture inputs"):
+                    shared_index_oracle.verify_prepared_checkout(copied.parent, source, env)
+                modified.write_bytes(patched_source.read_bytes())
+                scale.git(copied.parent, "add", "a/source.go", env=env)
+                shared_index_oracle.verify_prepared_checkout(copied.parent, source, env)
                 checksum.write_text("a substituted fixture asset\n", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "workspace checksum input differs from its manifest digest"):
                     shared_index_oracle.main(args + ["--prepared", str(root / "rejected")])
@@ -452,6 +488,8 @@ class AcceptanceSourcesTests(unittest.TestCase):
                 shared_index_oracle.acceptance_query_points(root, queries[:-1], tracked)
             with self.assertRaisesRegex(ValueError, "invalid acceptance anchor: aX"):
                 shared_index_oracle.acceptance_query_points(root, [dict(queries[0], anchor="absent"), *queries[1:]], tracked)
+            with self.assertRaisesRegex(ValueError, "invalid acceptance query targets: aX"):
+                shared_index_oracle.acceptance_query_points(root, [dict(queries[0], targets=["windows/arm64"]), *queries[1:]], tracked)
             (root / "a" / "go.mod").write_text("module example.test/nested\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "crosses a nested module: aX"):
                 shared_index_oracle.acceptance_query_points(root, queries, tracked)
@@ -535,12 +573,16 @@ class CampaignVerdictTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match the pinned acceptance source"):
             self.verdict(self.evidence)
 
-    def test_plan_requires_the_pinned_workspace_checksum(self):
-        checksum = "d" * 64
-        self.source["corpora"][0]["workspaceChecksumFile"] = {"name": "fixture-go.work.sum", "sha256": checksum}
+    def test_plan_requires_every_pinned_fixture_input(self):
+        checksum, patch_digest = "d" * 64, "e" * 64
+        self.source["corpora"][0].update(workspaceChecksumFile={"name": "fixture-go.work.sum", "sha256": checksum},
+                                         sourcePatch={"name": "fixture.patch", "sha256": patch_digest})
         with self.assertRaisesRegex(ValueError, "does not match the pinned fixture inputs"):
             self.verdict(self.evidence)
         self.case["identity"]["patches"] = [checksum]
+        with self.assertRaisesRegex(ValueError, "does not match the pinned fixture inputs"):
+            self.verdict(self.evidence)
+        self.case["identity"]["patches"] = [checksum, patch_digest]
         self.evidence["identity"] = deepcopy(self.case["identity"])
         self.assertEqual(self.verdict(self.evidence)["status"], "PASS")
         self.case["identity"]["patches"] = ["0" * 64]
@@ -550,9 +592,11 @@ class CampaignVerdictTests(unittest.TestCase):
     def test_host_evidence_rejects_an_edited_replay(self):
         key = "fixture/single/indexed"
         expected_definition = ["modcache", "example.test/dep@v1.0.0/dep.go"]
+        membership = {"example.test/source": {"directory": ".", "goFiles": {"optional.go": False},
+                                                "imports": {"strings": False}}}
         recipe = {"target": "linux/arm64", "moduleMode": "readonly", "cgo": False, "indexTests": False, "tags": [],
                   "indexedRefusals": {"refusal": "unsupported_index_query"},
-                  "definitionFiles": {"definition": expected_definition}}
+                  "definitionFiles": {"definition": expected_definition}, "packageMembership": membership}
         cell = dict(self.case, id=key, frontend="indexed",
                     identity=dict(self.case["identity"], profile="single"),
                     probes=acceptance_suite.expected_probes(["definition"], "indexed", recipe))
@@ -581,12 +625,13 @@ class CampaignVerdictTests(unittest.TestCase):
             native["answers"] = {"definition": {"definition": [[*expected_definition, 0, 0, 0, 3]]}}
             checkout = {"beforeSHA256": self.digest, "afterSHA256": self.digest}
             native["checkouts"] = {"source": checkout}
+            native["packageMembership"] = membership
             scale.dump(oracle_path, native)
             replay = {"status": "PASS", "frontend": "indexed", "corpus": "fixture", "analysisTarget": identity["target"],
                       "candidateSHA256": identity["candidateSHA256"], "scopeSHA256": identity["scopeSHA256"],
                       "nativeOracleSHA256": scale.digest(oracle_path), "check": "navigation", "differences": {},
                       "answers": deepcopy(native["answers"]), "refusals": {"refusal": self.evidence["probes"]["refusal"]},
-                      "context": {"engine": "shared-index"}, "checkout": checkout}
+                      "context": {"engine": "shared-index"}, "checkout": checkout, "packageMembership": membership}
             record = dict(self.evidence, cell=key, frontend="indexed", identity=identity, planSHA256=scale.digest(plan_path),
                           probes=acceptance_cell.observed_probes(replay, native))
             report_path = root / "report.json"
@@ -611,7 +656,8 @@ class CampaignVerdictTests(unittest.TestCase):
                 different = deepcopy(replay)
                 different["answers"]["definition"]["definition"][0][-1] += 1
                 for malformed in (different, dict(replay, answers={}), dict(replay, answers=[]),
-                                  dict(replay, checkout={**checkout, "afterSHA256": "d" * 64})):
+                                  dict(replay, checkout={**checkout, "afterSHA256": "d" * 64}),
+                                  dict(replay, packageMembership={})):
                     with self.subTest(replay=malformed):
                         pack(malformed)
                         with self.assertRaisesRegex(ValueError, "raw replay .*cell"):
@@ -637,6 +683,9 @@ class CampaignVerdictTests(unittest.TestCase):
                 shutil.copytree(scope, root / "fixture/other")
                 with self.assertRaisesRegex(ValueError, "cell id differs from its profile and frontend"):
                     verify(("fixture/other",))
+                scale.dump(oracle_path, dict(native, packageMembership={}))
+                with self.assertRaisesRegex(ValueError, "lacks the pinned package membership"):
+                    acceptance_suite.verify_frozen_scope(root, scope_path, oracle_path, cell)
                 for paths in ([], [["checkout", expected_definition[1]]], [["modcache", "example.test/dep@v1.1.0/dep.go"]]):
                     native["answers"]["definition"]["definition"] = [[*path, 0, 0, 0, 3] for path in paths]
                     scale.dump(oracle_path, native)
@@ -856,6 +905,28 @@ class PackagedCellTests(unittest.TestCase):
         self.assertEqual((logger["workspace"], logger_modules), ("off", ["pkg/infra/log"]))
         self.assertNotIn("maxInventoryBytes", logger)
         self.assertEqual({query["module"] for query in logger_queries}, {"pkg/infra/log"})
+
+    def test_tailscale_profiles_pin_the_ssh_feature_and_registration(self):
+        profiles = {"linux-amd64": ("linux/amd64", True), "linux-arm64": ("linux/arm64", True),
+                    "darwin-amd64": ("darwin/amd64", True), "darwin-arm64": ("darwin/arm64", True),
+                    "windows-amd64": ("windows/amd64", False), "no-ssh": ("linux/amd64", False)}
+        for name, (target, registers_ssh) in profiles.items():
+            with self.subTest(profile=name):
+                recipe, modules, queries = acceptance_profiles.load_recipe({"corpus": "tailscale"}, name)
+                self.assertEqual((recipe["target"], recipe["workspace"], recipe["cgo"], modules), (target, "off", False, ["."]))
+                expected_flag = "disabled" if name == "no-ssh" else "enabled"
+                self.assertEqual(recipe["definitionFiles"]["ssh-feature-flag"],
+                                 ["checkout", f"feature/buildfeatures/feature_ssh_{expected_flag}.go"])
+                query_ids = {query["id"] for query in queries}
+                self.assertIn("ssh-feature-flag", query_ids)
+                self.assertEqual(query_ids & {"atomic-write-test", "atomic-write-windows-test"},
+                                 {"atomic-write-windows-test" if name == "windows-amd64" else "atomic-write-test"})
+                self.assertEqual(recipe["selection"], "main-modules")
+                self.assertEqual(recipe["packageMembership"], {
+                    "tailscale.com/feature/condregister": {"directory": "feature/condregister",
+                                                           "goFiles": {"maybe_ssh.go": registers_ssh},
+                                                           "imports": {"tailscale.com/feature/ssh": registers_ssh}},
+                })
 
     def test_prometheus_profiles_pin_workspace_label_implementations(self):
         profiles = (("string-labels", "stringlabels", []), ("slice-labels", "slicelabels", ["slicelabels"]),

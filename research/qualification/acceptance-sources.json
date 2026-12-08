@@ -297,6 +297,14 @@
         "go": "1.27.4",
         "gitBlob": "811596b2b63ace1c2c8c56cdc0d17d49ad1878bd"
       },
+      "sourcePatch": {
+        "name": "tailscale-ssh-build-tags.patch",
+        "sha256": "3b1440be7420771b976bb8eb74d5e4697f6bbb6277d7ea17b9679c0399a5eb76",
+        "files": {
+          "tsnet/example/ssh-game/ssh-game.go": "959e4065cae9562c7a788708ee42d7244d9b614b7c3b9a04eed862f75fcd5197",
+          "tsnet/listenssh_test.go": "9924f2bdfe53fa497ef73de4a3d9f4b82f889da132422737c467391cca0ec7ea"
+        }
+      },
       "sourceCounts": {
         "trackedFiles": 3221,
         "trackedGoFiles": 2738
