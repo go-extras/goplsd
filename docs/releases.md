@@ -203,6 +203,14 @@ paths. The required test inventory is defined in
   shutdown through their actual stdio framing.
 - Live editors retained while saved-file contexts expire under idle policy.
 - Native per-user install, start, stop, update, rollback and uninstall.
+- Refusal of a mismatched backend manifest and of an unsupported registry,
+  recovery from one failed activation, and an update to a copy of the Go SDK in
+  a non-default location while `PATH` names a failing `go` first: the
+  installation records the copy's launcher, and the running service resolves
+  the `go` in the copy's GOROOT and reports its version until rollback.
+- Upgrade from the pinned previous release package and rollback to it, for
+  every target whose verdict is ready (see
+  [upgrade and registry compatibility](#upgrade-and-registry-compatibility)).
 - Registry prior-format migration and preservation of accepted bytes on refusal.
 - Forced process termination immediately before atomic registry publication and
   immediately after publication but before directory durability, for both
@@ -426,11 +434,32 @@ registry files are ignored rather than promoted. Their presence is not a reason
 to delete or reset the accepted registry. This proves process-crash recovery,
 not recovery from power loss or arbitrary filesystem corruption. Unsupported
 schemas and corrupt records fail safely while preserving prior accepted bytes.
-This initial packaged release has no previously published goplsd package to
-claim a historical binary-to-binary upgrade from. Lifecycle tests therefore
-exercise immutable generations of the candidate and controlled prior-format
-state. They demonstrate staging, activation, rollback and preservation of data;
-they do not fabricate a released predecessor.
+
+The required native lifecycle test exercises immutable generations of the
+candidate itself and controlled prior-format state. It demonstrates staging,
+activation, rollback and preservation of data; it does not fabricate a
+released predecessor. `TestNativePreviousReleaseUpgrade` covers a real one: it
+installs an extracted previous release package with that release's own CLI,
+updates it in place to the candidate, restarts, rolls back, and requires the
+same correct fixture answers from both releases. After each step the running
+broker must report the expected release's backend identity. The previous
+release, v0.1.0, and the SHA-256 of its archive per target are pinned in
+[previous-release.json](../research/qualification/previous-release.json).
+
+Each native job turns that record into a verdict for its target, stored as
+`previous-release-<target>.json`. For a ready target the job fetches the
+archive, retrying a failed or altered transfer, and verifies the digest and
+inventory before it extracts the previous release for the test. `release.py
+record` then requires `TestNativePreviousReleaseUpgrade` to pass; a skip, for
+example when the selected package never reached the test, fails the record
+step. A target whose archive digest is not pinned is blocked, and v0.1.0 has
+no Linux arm64 archive, so that target is not applicable. For those two
+verdicts the test must skip with the reason, and the qualification report
+records the verdict and reason instead of a pass. The collector checks each
+verdict again against its file digest, the test logs and the record committed
+at the qualified revision, and `acceptance.json` lists the verdict for every
+target. Today linux/amd64, darwin/amd64,
+darwin/arm64 and windows/amd64 are ready and linux/arm64 is not applicable.
 
 Rollback selects the retained executable generation and reinitializes supported
 clients; abandoned unsaved editor state is never recovered by the daemon.
