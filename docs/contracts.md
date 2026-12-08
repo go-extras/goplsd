@@ -129,7 +129,10 @@ For an admitted MCP tool call, a broker execution failure uses a normal
 `go-extras.github.io/goplsd/error` supplies the typed failure. It does not create
 a replacement native output schema. Malformed JSON, invalid requests, unknown
 methods, and unknown tool names use their separate JSON-RPC errors; unknown
-tools map to `-32602`. A native tool error with `isError: true` remains a failure
+tools map to `-32602`. A frame that cannot be decoded gets a null-ID error,
+`-32700` for invalid JSON and `-32600` for any other undecodable message, and
+the session continues. An undecodable response, such as a null-ID error, gets
+no reply. A native tool error with `isError: true` remains a failure
 even when the JSON-RPC call itself succeeded. Native results, instructions, and
 explicit native JSON-RPC errors pass through unchanged for admitted operations.
 See [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
