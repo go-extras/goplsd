@@ -670,6 +670,11 @@ class CampaignVerdictTests(unittest.TestCase):
             pack(replay)
             with patch.object(acceptance_profiles, "load_recipe", return_value=(recipe, ["."], [{"id": "definition"}])):
                 verify()
+                report.update(selection="corpus", sdkSHA256="f" * 64)
+                with self.assertRaisesRegex(ValueError, "different native archive"):
+                    verify()
+                report["sdkSHA256"] = identity["sdkSHA256"]
+                verify()
                 replay_path.write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "missing or changed raw replay evidence"):
                     verify()
@@ -1130,6 +1135,26 @@ class PackagedCellTests(unittest.TestCase):
         self.assertEqual(set(exclusions), {"x-tools-current/tools-without-tests/lsp", "prometheus/string-labels-without-tests/lsp",
                                            "kubernetes/staging-vendor-without-tests/lsp"})
 
+    def test_corpus_selection_retains_all_profiles_and_frontends(self):
+        catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
+        expected = sorted(f"x-tools-current/{name}" for name in catalog["corpora"]["x-tools-current"])
+        with tempfile.TemporaryDirectory(prefix="acceptance-corpus-") as directory:
+            output = Path(directory) / "evidence"
+            command = ["--archive", "candidate.zip", "--sha256", "f" * 64, "--output", str(output),
+                       "--corpus", "x-tools-current"]
+            with patch.object(acceptance_suite, "run_in_workspace", return_value={"status": "PASS"}) as run:
+                self.assertEqual(acceptance_suite.main(command), 0)
+                _, profiles, frontends, excluded = run.call_args.args
+                self.assertEqual(profiles, expected)
+                self.assertEqual(frontends, list(acceptance_suite.FRONTENDS))
+                self.assertEqual(excluded, acceptance_suite.excluded_cells(catalog, expected, frontends))
+                report = acceptance_profiles.load(output / "report.json")
+                self.assertEqual(report["corpus"], "x-tools-current")
+                self.assertEqual(report["selection"], "corpus")
+            for added in (["--frontend", "indexed"], ["--profile", expected[0]]):
+                with self.subTest(added=added), patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+                    acceptance_suite.main([*command, *added])
+                self.assertEqual(error.exception.code, 2)
     def test_calibration_keeps_only_a_complete_owned_workspace(self):
         profiles = ["x-tools-current/tools"]
         with tempfile.TemporaryDirectory(prefix="acceptance-retained-") as temporary:
@@ -1422,6 +1447,40 @@ class PackagedCellTests(unittest.TestCase):
         self.assertEqual(result(reports), "FAIL")
         self.assertEqual(acceptance_suite.combine(revision, pinned, reports, source, profiles,
                                                   matrix_result="failure")["status"], "FAIL")
+
+    def test_native_host_verdict_requires_complete_consistent_corpus_reports(self):
+        revision, source, manifest = "a" * 40, "b" * 64, "c" * 64
+        pinned = ["etcd/committed", "x-tools-current/without-tests", "x-tools-current/tools"]
+        excluded_key = "x-tools-current/without-tests/lsp"
+        excluded = {excluded_key: {"status": "NOT APPLICABLE", "reason": "the LSP oracle includes tests"}}
+        reports = []
+        for host in acceptance_suite.CAMPAIGN_HOSTS:
+            for corpus, profiles in acceptance_suite.profiles_by_corpus(pinned).items():
+                cells = {f"{profile}/{frontend}": {"status": "PASS"} for profile in profiles for frontend in acceptance_suite.FRONTENDS}
+                if excluded_key in cells:
+                    cells.update(excluded)
+                reports.append({"host": host, "corpus": corpus, "selection": "corpus", "candidateRevision": revision,
+                                "profileManifestSHA256": manifest, "sourceManifestSHA256": source, "cells": cells,
+                                **{key: "d" * 64 for key in ("archiveSHA256", "backendSHA256", "candidateSHA256", "sdkSHA256")}})
+
+        def result(observations):
+            return acceptance_suite.combine(revision, pinned, observations, source, manifest, excluded)
+
+        self.assertEqual(result(reports)["status"], "PASS")
+        for invalid in (reports[:-1], [*reports, reports[0]]):
+            self.assertEqual(result(invalid)["status"], "BLOCKED")
+        for field in ("archiveSHA256", "backendSHA256", "candidateSHA256", "sdkSHA256", "candidateRevision", "profileManifestSHA256"):
+            with self.subTest(field=field):
+                self.assertEqual(result([*reports[:-1], dict(reports[-1], **{field: "e" * 64})])["status"], "BLOCKED")
+        for wrong in (dict(reports[-1], selection="partial"), dict(reports[-1], cells={}),
+                      dict(reports[-1], verificationError="invalid corpus replay")):
+            self.assertEqual(result([*reports[:-1], wrong])["status"], "BLOCKED")
+        failed = deepcopy(reports[0])
+        failed["cells"]["etcd/committed/indexed"] = {"status": "FAIL", "reason": "incorrect definition"}
+        verdict = result([failed, *reports[1:-1]])
+        self.assertEqual(verdict["status"], "FAIL")
+        other = acceptance_suite.CAMPAIGN_HOSTS[-1]
+        self.assertEqual(verdict["hosts"][other]["corpora"]["x-tools-current"]["status"], "BLOCKED")
 
     def test_windows_pipe_io_has_a_deadline_and_preserves_owned_descriptors(self):
         reader, writer = os.pipe()

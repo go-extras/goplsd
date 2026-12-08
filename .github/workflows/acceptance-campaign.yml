@@ -60,7 +60,7 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, subprocess, sys
           sys.path.insert(0, "scripts")
-          import release
+          import acceptance_profiles, release
           directory = pathlib.Path(os.environ["RUNNER_TEMP"]) / "campaign-package"
           metadata = json.loads((directory / f"package-{os.environ['TARGET']}.json").read_text(encoding="utf-8"))
           archive = directory / pathlib.Path(metadata["archive"]).name
@@ -68,9 +68,19 @@ jobs:
           revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           if manifest["revision"] != revision or manifest["dirty"]:
               raise SystemExit("campaign archive is not the selected commit")
-          subprocess.run([sys.executable, "scripts/shared_index_oracle.py", "campaign-suite",
-                          "--archive", str(archive), "--sha256", metadata["sha256"],
-                          "--timeout", "120", "--output", f"campaign-evidence/{os.environ['TARGET']}"], check=True)
+          catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
+          output = pathlib.Path("campaign-evidence") / os.environ["TARGET"]
+          output.mkdir(parents=True)
+          command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-suite",
+                     "--archive", str(archive), "--sha256", metadata["sha256"], "--timeout", "120"]
+          failed = []
+          for corpus in sorted(catalog["corpora"]):
+              print(f"Replay {corpus} on {os.environ['TARGET']}", flush=True)
+              result = subprocess.run([*command, "--corpus", corpus, "--output", str(output / corpus)])
+              if result.returncode:
+                  failed.append(corpus)
+          if failed:
+              raise SystemExit("Required corpora did not pass: " + ", ".join(failed))
           PY
       - name: Preserve the host verdict and probe evidence
         if: always()
@@ -106,7 +116,7 @@ jobs:
           command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-host-report",
                      "--revision", revision, "--matrix-result", os.environ["MATRIX_RESULT"],
                      "--output", "campaign-report.json"]
-          for report in sorted(pathlib.Path("host-evidence").glob("acceptance-campaign-*/*/report.json")):
+          for report in sorted(pathlib.Path("host-evidence").glob("acceptance-campaign-*/*/*/report.json")):
               command.extend(("--report", str(report)))
           subprocess.run(command, check=True)
           PY

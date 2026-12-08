@@ -34,6 +34,13 @@ def matrix(catalog, selections):
     return sorted(selections or allowed)
 
 
+def profiles_by_corpus(profiles):
+    groups = {}
+    for profile in profiles:
+        groups.setdefault(profile.split("/", 1)[0], []).append(profile)
+    return groups
+
+
 def excluded_cells(catalog, profiles, frontends):
     if "lsp" not in frontends:
         return {}
@@ -241,7 +248,7 @@ def run(args, work, profiles, frontends, excluded):
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
     return {"status": status, "scope": "pinned semantic profiles", "candidateRevision": revision, "host": host,
             "archiveSHA256": args.sha256, "candidateSHA256": archive["candidateSHA256"], "backendSHA256": archive["backendSHA256"],
-            "profiles": profiles,
+            "sdkSHA256": archive["sdkSHA256"], "profiles": profiles,
             "frontends": frontends, "cells": verdicts, "controls": controls,
             "byCorpusProfile": acceptance_verdict.profile_summaries(expected_cells, verdicts)}
 
@@ -431,6 +438,7 @@ def main(argv):
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--output", required=True, type=Path, help="new directory for the host verdict and raw evidence")
     parser.add_argument("--sources", type=Path, help="optional directory of local repositories named after corpus IDs")
+    parser.add_argument("--corpus", help="run every pinned semantic profile and frontend for one corpus")
     parser.add_argument("--profile", action="append", help="limit the semantic sweep to a pinned corpus/profile")
     parser.add_argument("--frontend", action="append", choices=FRONTENDS, help="limit the semantic sweep to one frontend")
     parser.add_argument("--calibrate", action="store_true", help="run only the independent private gopls oracle")
@@ -445,6 +453,8 @@ def main(argv):
         args.warm_repeats = 5 if args.calibrate else 0
     if args.timeout <= 0 or args.frontend and len(args.frontend) != len(set(args.frontend)):
         parser.error("--timeout must be positive and each frontend must be distinct")
+    if args.corpus is not None and (args.profile or args.frontend or args.calibrate or args.performance_plan or args.warm_repeats):
+        parser.error("--corpus runs every pinned semantic profile and frontend without calibration or timing rounds")
     if bool(args.performance_plan) != bool(args.calibration) or args.performance_plan and (
         args.calibrate or args.keep_prepared or args.sources or args.profile or args.frontend or args.warm_repeats
     ):
@@ -478,6 +488,10 @@ def main(argv):
     try:
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
         profiles = matrix(catalog, args.profile)
+        if args.corpus is not None:
+            profiles = profiles_by_corpus(profiles).get(args.corpus)
+            if not profiles:
+                raise ValueError(f"unknown pinned corpus: {args.corpus}")
     except ERRORS as error:
         parser.error(str(error))
     args.output.mkdir()
@@ -485,42 +499,80 @@ def main(argv):
         frontends = args.frontend or list(FRONTENDS)
         result = run_in_workspace(args, profiles, frontends, excluded_cells(catalog, profiles, frontends))
     except ERRORS as error:
-        result = {"status": "BLOCKED", "stage": "suite", "reason": str(error)}
-    scale.dump(args.output / "report.json", dict(result, selection="partial" if args.profile or args.frontend else "pinned",
+        result = {"status": "BLOCKED", "stage": "suite", "reason": str(error), "cells": {}, "controls": {}}
+    if args.corpus is not None:
+        result.update(corpus=args.corpus, selection="corpus")
+    else:
+        result["selection"] = "partial" if args.profile or args.frontend else "pinned"
+    scale.dump(args.output / "report.json", dict(result,
                                                 profileManifestSHA256=scale.digest(acceptance_profiles.PROFILES),
                                                 sourceManifestSHA256=scale.digest(oracle.ACCEPTANCE_SOURCES)))
     return 0 if result["status"] == "PASS" else 1
 
 
+def summarize_host(report, profiles, revision, source_digest, profile_digest, excluded, selection):
+    expected_cells = {f"{profile}/{frontend}" for profile in profiles for frontend in FRONTENDS}
+    if error := report.get("verificationError"):
+        return {"status": "BLOCKED", "reason": error}
+    cells = report.get("cells", {})
+    if (report.get("candidateRevision") != revision or report.get("selection") != selection
+            or report.get("profileManifestSHA256") != profile_digest or report.get("sourceManifestSHA256") != source_digest
+            or not acceptance_verdict.DIGEST.fullmatch(report.get("archiveSHA256", "")) or cells.keys() != expected_cells):
+        return {"status": "BLOCKED", "reason": "host evidence does not cover the frozen candidate and profile matrix"}
+    statuses = {cell.get("status") for cell in cells.values()}
+    actual_exclusions = {name: cell for name, cell in cells.items() if cell.get("status") == "NOT APPLICABLE"}
+    if not statuses <= {"PASS", "FAIL", "BLOCKED", "NOT APPLICABLE"} or actual_exclusions != excluded:
+        return {"status": "BLOCKED", "reason": "host evidence contains an unknown semantic verdict"}
+    statuses.update(row["status"] for row in report.get("controls", {}).values())
+    status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
+    return {"status": status, "cells": cells, "archiveSHA256": report["archiveSHA256"]}
+
+
+def summarize_corpora(rows, profiles, revision, source_digest, profile_digest, excluded):
+    groups = profiles_by_corpus(profiles)
+    if any(row.get("selection") != "corpus" or row.get("corpus") not in groups for row in rows):
+        return {"status": "BLOCKED", "reason": "host evidence mixes corpus reports with unknown or whole-host evidence"}
+    corpora, cells, identities = {}, {}, set()
+    identity_keys = ("archiveSHA256", "candidateSHA256", "backendSHA256", "sdkSHA256")
+    for name, pinned in groups.items():
+        matching = [row for row in rows if row["corpus"] == name]
+        if len(matching) != 1:
+            corpora[name] = {"status": "BLOCKED", "reason": "missing or repeated corpus evidence"}
+            continue
+        report = matching[0]
+        identity = tuple(report.get(key, "") for key in identity_keys)
+        if not all(isinstance(digest, str) and acceptance_verdict.DIGEST.fullmatch(digest) for digest in identity):
+            corpora[name] = {"status": "BLOCKED", "reason": "corpus evidence lacks an archive, executable, or SDK digest"}
+            continue
+        identities.add(identity)
+        exclusions = {key: value for key, value in excluded.items() if key.startswith(name + "/")}
+        summary = summarize_host(report, pinned, revision, source_digest, profile_digest, exclusions, "corpus")
+        cells.update(summary.pop("cells", {}))
+        corpora[name] = summary
+    statuses = {row["status"] for row in corpora.values()}
+    result = {"status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS",
+              "cells": cells, "corpora": corpora}
+    if len(identities) == 1:
+        result["archiveSHA256"] = next(iter(identities))[0]
+    elif len(identities) > 1:
+        result["reason"] = "corpus reports use different archive, executable, or SDK digests on the same host"
+        if result["status"] == "PASS":
+            result["status"] = "BLOCKED"
+    return result
+
+
 def combine(revision, profiles, observations, source_digest, profile_digest, excluded=None, *, matrix_result=None):
     if not acceptance_verdict.REVISION.fullmatch(revision):
         raise ValueError("the host verdict requires an exact candidate revision")
-    expected_cells = {f"{profile}/{frontend}" for profile in profiles for frontend in FRONTENDS}
     excluded, hosts = excluded or {}, {}
     for host in CAMPAIGN_HOSTS:
         rows = [report for report in observations if report.get("host") == host]
-        if len(rows) != 1:
+        if any(report.get("selection") == "corpus" for report in rows):
+            hosts[host] = summarize_corpora(rows, profiles, revision, source_digest, profile_digest, excluded)
+        elif len(rows) != 1:
             hosts[host] = {"status": "BLOCKED", "reason": "missing or repeated host evidence"}
-            continue
-        report = rows[0]
-        if error := report.get("verificationError"):
-            hosts[host] = {"status": "BLOCKED", "reason": error}
-            continue
-        cells = report.get("cells", {})
-        if (report.get("candidateRevision") != revision or report.get("selection") != "pinned"
-                or report.get("profileManifestSHA256") != profile_digest or report.get("sourceManifestSHA256") != source_digest
-                or not acceptance_verdict.DIGEST.fullmatch(report.get("archiveSHA256", ""))
-                or cells.keys() != expected_cells):
-            hosts[host] = {"status": "BLOCKED", "reason": "host evidence does not cover the frozen candidate and profile matrix"}
-            continue
-        statuses = {cell.get("status") for cell in cells.values()}
-        actual_exclusions = {name: cell for name, cell in cells.items() if cell.get("status") == "NOT APPLICABLE"}
-        if not statuses <= {"PASS", "FAIL", "BLOCKED", "NOT APPLICABLE"} or actual_exclusions != excluded:
-            hosts[host] = {"status": "BLOCKED", "reason": "host evidence contains an unknown semantic verdict"}
-            continue
-        statuses.update(row["status"] for row in report.get("controls", {}).values())
-        status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
-        hosts[host] = {"status": status, "cells": cells, "archiveSHA256": report["archiveSHA256"]}
+        else:
+            hosts[host] = summarize_host(rows[0], profiles, revision, source_digest, profile_digest, excluded, "pinned")
     statuses = {report["status"] for report in hosts.values()}
     result = {"scope": "native host semantic matrix", "status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS",
               "candidateRevision": revision, "hosts": hosts}
@@ -536,6 +588,9 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
     plan_path = root / "plan.json"
     plan = acceptance_profiles.load(plan_path)
     valid_ids = {f"{profile}/{frontend}" for profile in profiles for frontend in FRONTENDS}
+    digests = ("archiveSHA256", "candidateSHA256", "backendSHA256")
+    if report.get("selection") == "corpus":
+        digests += ("sdkSHA256",)
     records = []
     for cell in plan["cells"]:
         key = cell["id"]
@@ -544,8 +599,7 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
         identity = cell["identity"]
         if key != f"{identity['corpus']}/{identity['profile']}/{cell['frontend']}":
             raise ValueError(f"the packed cell id differs from its profile and frontend: {key}")
-        if (identity["host"] != report["host"] or identity["archiveSHA256"] != report["archiveSHA256"]
-                or identity["candidateSHA256"] != report["candidateSHA256"] or identity["backendSHA256"] != report["backendSHA256"]):
+        if identity["host"] != report["host"] or any(identity[key] != report[key] for key in digests):
             raise ValueError(f"the packed cell uses a different native archive: {key}")
         directory, frontend = key.rsplit("/", 1)
         cell_path = (root / directory / (frontend + "-cell.json")).resolve(strict=True)
@@ -592,6 +646,7 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
         if row["status"] == "PASS":
             if (proof["candidateSHA256"] != report["candidateSHA256"] or proof["sourceRevision"] != revisions[control["corpus"]]
                     or proof["backend"]["backendSHA256"] != report["backendSHA256"]
+                    or report.get("selection") == "corpus" and proof["backend"]["sdkSHA256"] != report["sdkSHA256"]
                     or not acceptance_control.verify_passing_control(proof, control)):
                 raise ValueError(f"the passing mutation control does not prove the frozen error and restoration: {name}")
 
@@ -696,6 +751,7 @@ def host_report(argv):
     try:
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
         profiles = matrix(catalog, None)
+        groups = profiles_by_corpus(profiles)
         sources = acceptance_profiles.load(oracle.ACCEPTANCE_SOURCES)
         digest = scale.digest(oracle.ACCEPTANCE_SOURCES)
         reports = []
@@ -704,7 +760,8 @@ def host_report(argv):
             if not isinstance(report, dict) or not isinstance(report.get("cells"), dict) or not isinstance(report.get("controls"), dict):
                 raise ValueError("a native host report needs cell and mutation control verdicts keyed by id")
             try:
-                verify_host_evidence(path, report, profiles, sources, digest)
+                scope = groups[report["corpus"]] if report.get("selection") == "corpus" else profiles
+                verify_host_evidence(path, report, scope, sources, digest)
             except ERRORS as error:
                 report["verificationError"] = str(error)
             reports.append(report)

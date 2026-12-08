@@ -477,8 +477,11 @@ performance or recovery limits.
 
 [Acceptance campaign](../.github/workflows/acceptance-campaign.yml) runs
 the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a
-schedule or by manual dispatch. The final job verifies both hosts against the
-same candidate revision and fixture manifests. For each passing cell, it checks
+schedule or by manual dispatch. Each native job runs one corpus at a time
+with `campaign-suite --corpus`, which removes its private module caches and
+other temporary inputs before the next corpus starts. The aggregate requires
+every corpus on both hosts and checks that all reports on a host use the same
+archive, executables, SDK, and fixture manifests. For each passing cell, it checks
 the pinned profile and recomputes the probe results from the saved replay and
 oracle. Saved MCP navigation evidence must also report the expected scope,
 engine, profile key, and generation. A passing release report requires the
