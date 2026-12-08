@@ -1,5 +1,6 @@
 """Record bounded operation and owned-process samples for a campaign cell."""
 
+from collections import Counter
 from contextlib import contextmanager
 import os
 import platform
@@ -8,12 +9,14 @@ import tempfile
 import threading
 import time
 
+import acceptance_verdict
 import scale
 
 
 SAMPLE_INTERVAL = 0.25
 MAX_RESOURCE_SAMPLES = 4096
 CACHE_STATES = {"module": "prepared", "goBuild": "empty", "memoryIndex": "empty", "sqlite": "off"}
+NAVIGATION_OPERATIONS = {"definition": "Definition", "references": "References"}
 
 
 def host_target():
@@ -118,15 +121,34 @@ class Trace:
                 "logicalCPUs": os.cpu_count(), "inventoryLimitBytes": self.inventory_limit_bytes}
 
 
+def navigation_metrics(runtime, answers, repeats):
+    """Require one returned timing per positive operation in every planned round."""
+    if type(repeats) is not int or not 0 <= repeats <= 20 or not answers:
+        raise ValueError("invalid frozen navigation workload")
+    expected = Counter((round_number, probe, operation) for round_number in range(repeats + 1)
+                       for probe, operations in answers.items() for operation in operations)
+    seen = Counter()
+    for row in runtime["operations"]:
+        probe, operation = row["probe"], row["operation"]
+        if probe not in answers or operation not in NAVIGATION_OPERATIONS:
+            continue
+        if (row["status"] != "returned" or type(row["round"]) is not int
+                or not all(acceptance_verdict.metric(row[key]) for key in ("startMs", "elapsedMs"))):
+            raise ValueError("the navigation trace contains an invalid timed operation")
+        seen[(row["round"], probe, operation)] += 1
+    if not expected or seen != expected:
+        raise ValueError("the timing trace does not cover every navigation round exactly once")
+    return metrics(runtime, answers)
+
+
 def metrics(runtime, probes):
     """Reduce only successful navigation responses and complete resource samples."""
     memory_kind = runtime["memoryKind"]
-    operations = {"definition": "Definition", "references": "References"}
-    records = [row for row in runtime["operations"] if row["operation"] in operations and
+    records = [row for row in runtime["operations"] if row["operation"] in NAVIGATION_OPERATIONS and
                row["status"] == "returned" and row["probe"] in probes]
     cold = [row["startMs"] + row["elapsedMs"] for row in records if row["round"] == 0]
     values = {"firstCorrectAnswerMs": min(cold)} if cold else {}
-    for operation, title in operations.items():
+    for operation, title in NAVIGATION_OPERATIONS.items():
         warm = [row["elapsedMs"] for row in records if row["round"] > 0 and row["operation"] == operation]
         stats = scale.stats(warm)
         for percentile in ("p50", "p95"):

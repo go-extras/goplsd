@@ -859,9 +859,8 @@ def verify_passing_replay(replay, native, cell, record, *, profile, main_modules
     if acceptance_cell.observed_probes(replay, native) != record["probes"]:
         raise ValueError(f"the raw replay probes differ from the passing cell: {cell['id']}")
     if cell.get("performanceRequired"):
-        positive = {name for name, row in cell["probes"].items() if row["outcome"] != "REFUSE"}
-        if replay["nativeOracleSHA256"] != cell["budget"]["baselineSHA256"] or (
-                acceptance_runtime.metrics(replay["runtime"], positive) != record["metrics"]):
+        measured = acceptance_runtime.navigation_metrics(replay["runtime"], native["answers"], profile.get("warmRepeats", 0))
+        if replay["nativeOracleSHA256"] != cell["budget"]["baselineSHA256"] or measured != record["metrics"]:
             raise ValueError(f"the raw replay timing differs from the frozen baseline or passing cell: {cell['id']}")
 
 

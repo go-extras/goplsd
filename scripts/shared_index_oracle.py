@@ -610,10 +610,12 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
         if calibration:
             calibration["loadAfter"] = os.getloadavg()
     runtime = trace.record()
+    measured = (acceptance_runtime.navigation_metrics(runtime, answers, spec.get("warmRepeats", 0)) if calibration
+                else acceptance_runtime.metrics(runtime, answers))
     return {"status": "PASS", "tools": tools, "analysisTarget": spec["target"], "indexTests": spec["indexTests"],
             "testExcludedProof": proof, "checkouts": observed, "packages": len(packages),
             "selectedGoFiles": len(files), "answers": answers, "nativeToolCatalog": native_catalog, "embeddedInputs": embeds,
-            "packageMembership": membership, "runtime": runtime, "metrics": acceptance_runtime.metrics(runtime, answers),
+            "packageMembership": membership, "runtime": runtime, "metrics": measured,
             "calibration": calibration or None}
 
 

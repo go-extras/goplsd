@@ -837,6 +837,9 @@ class CampaignVerdictTests(unittest.TestCase):
                 timed = dict(replay, runtime=runtime)
                 timed_record = dict(record, metrics={"firstCorrectAnswerMs": 100})
                 acceptance_suite.verify_passing_replay(timed, native, performance, timed_record, profile=recipe)
+                with self.assertRaisesRegex(ValueError, "does not cover every navigation round"):
+                    acceptance_suite.verify_passing_replay(timed, native, performance, timed_record,
+                                                           profile=dict(recipe, warmRepeats=1))
                 with self.assertRaisesRegex(ValueError, "raw replay timing differs"):
                     acceptance_suite.verify_passing_replay(timed, native, performance,
                                                            dict(timed_record, metrics={"firstCorrectAnswerMs": 1}), profile=recipe)
@@ -1745,9 +1748,18 @@ class PackagedCellTests(unittest.TestCase):
         runtime = {"operations": [cold, dict(cold, probe="refusal", startMs=0, elapsedMs=1), *warm],
                    "memoryKind": "pssBytes", "resourceSampleLimitReached": False,
                    "ownedProcessSamples": [{"cpuSeconds": None, "pssBytes": None}, {"cpuSeconds": 2, "pssBytes": 40}]}
-        self.assertEqual(acceptance_runtime.metrics(runtime, {"positive"}),
-                         {"firstCorrectAnswerMs": 20, "warmDefinitionP50Ms": 10.5, "warmDefinitionP95Ms": 19,
-                          "sampledCPUSeconds": 2, "peakSampledMemoryBytes": 40})
+        expected = {"firstCorrectAnswerMs": 20, "warmDefinitionP50Ms": 10.5, "warmDefinitionP95Ms": 19,
+                    "sampledCPUSeconds": 2, "peakSampledMemoryBytes": 40}
+        self.assertEqual(acceptance_runtime.metrics(runtime, {"positive"}), expected)
+        workload = {"positive": {"definition": []}}
+        self.assertEqual(acceptance_runtime.navigation_metrics(runtime, workload, 20), expected)
+        records = runtime["operations"]
+        for incomplete in (records[:-1], records + [records[-1]], [*records[:-1], dict(records[-1], round=21)]):
+            with self.assertRaisesRegex(ValueError, "does not cover every navigation round exactly once"):
+                acceptance_runtime.navigation_metrics(dict(runtime, operations=incomplete), workload, 20)
+        failed = [*records[:-1], dict(records[-1], status="error")]
+        with self.assertRaisesRegex(ValueError, "invalid timed operation"):
+            acceptance_runtime.navigation_metrics(dict(runtime, operations=failed), workload, 20)
 
     def test_performance_baseline_matches_profile_and_predates_the_plan(self):
         system = {"target": "darwin/arm64", "filesystem": "apfs", "scratchFilesystem": "apfs", "processor": "Apple"}
@@ -1759,7 +1771,7 @@ class PackagedCellTests(unittest.TestCase):
                     "analysisTarget": "linux/amd64", "recordedAt": "2026-01-01T10:00:00Z",
                     "tools": {"sdkSHA256": "c" * 64, "backendSHA256": "d" * 64},
                     "metrics": {"firstCorrectAnswerMs": 100}, "runtime": runtime,
-                    "calibration": calibration, "queries": ["definition"]}
+                    "calibration": calibration, "queries": ["definition"], "answers": {"definition": {"definition": []}}}
         plan = {"frozenAt": "2026-01-01T11:00:00Z"}
         cell = {"identity": {"corpus": "tailscale", "fixtureRevision": "a" * 40, "scopeSHA256": "b" * 64,
                              "target": "linux/amd64", "cacheStates": acceptance_runtime.CACHE_STATES, **baseline["tools"]},
@@ -1773,37 +1785,39 @@ class PackagedCellTests(unittest.TestCase):
                 cell["budget"]["baselineSHA256"] = scale.digest(path)
 
             write(baseline)
-            self.assertEqual(acceptance_cell.verify_baseline(path, plan, cell, system, path), scale.digest(path))
+            self.assertEqual(acceptance_cell.verify_baseline(path, plan, cell, system, path, 0), scale.digest(path))
+            with self.assertRaisesRegex(ValueError, "does not cover every navigation round"):
+                acceptance_cell.verify_baseline(path, plan, cell, system, path, 1)
             for frozen in ("2026-01-01T09:00:00Z", baseline["recordedAt"]):
                 with self.subTest(frozen=frozen), self.assertRaisesRegex(ValueError, "calibration did not qualify"):
-                    acceptance_cell.verify_baseline(path, {"frozenAt": frozen}, cell, system, path)
+                    acceptance_cell.verify_baseline(path, {"frozenAt": frozen}, cell, system, path, 0)
             other_oracle = path.with_name("other.json")
             scale.dump(other_oracle, dict(baseline, recordedAt="2026-01-01T09:00:00Z"))
             with self.assertRaisesRegex(ValueError, "must use the frozen calibration oracle"):
-                acceptance_cell.verify_baseline(path, plan, cell, system, other_oracle)
+                acceptance_cell.verify_baseline(path, plan, cell, system, other_oracle, 0)
             for field, altered in (("target", "linux/amd64"), ("scratchFilesystem", "overlay"), ("processor", "another CPU")):
                 with self.subTest(field=field), self.assertRaisesRegex(ValueError, "same reference host configuration"):
-                    acceptance_cell.verify_baseline(path, plan, cell, dict(system, **{field: altered}), path)
+                    acceptance_cell.verify_baseline(path, plan, cell, dict(system, **{field: altered}), path, 0)
             for other in (None, dict(calibration, cacheStates={"sqlite": "filled"})):
                 write(dict(baseline, calibration=other))
                 with self.assertRaisesRegex(ValueError, "same reference host configuration and cache states"):
-                    acceptance_cell.verify_baseline(path, plan, cell, system, path)
+                    acceptance_cell.verify_baseline(path, plan, cell, system, path, 0)
             write(dict(baseline, calibration=dict(calibration, loadBefore=None)))
             with self.assertRaisesRegex(ValueError, "missing reference host load"):
-                acceptance_cell.verify_baseline(path, plan, cell, system, path)
+                acceptance_cell.verify_baseline(path, plan, cell, system, path, 0)
             write(dict(baseline, calibration=dict(calibration, loadBefore=[2.5, 0.3, 0.1])))
             with self.assertRaisesRegex(ValueError, "calibration starting load1"):
-                acceptance_cell.verify_baseline(path, plan, cell, system, path)
+                acceptance_cell.verify_baseline(path, plan, cell, system, path, 0)
             write(dict(baseline, queries=["definition", "another-probe"]))
             with self.assertRaisesRegex(ValueError, "calibration did not qualify"):
-                acceptance_cell.verify_baseline(path, plan, cell, system, path)
+                acceptance_cell.verify_baseline(path, plan, cell, system, path, 0)
             write(dict(baseline, metrics={"firstCorrectAnswerMs": 1}))
             with self.assertRaisesRegex(ValueError, "summary differs from its raw timing evidence"):
-                acceptance_cell.verify_baseline(path, plan, cell, system, path)
+                acceptance_cell.verify_baseline(path, plan, cell, system, path, 0)
             write(baseline)
             cell["budget"]["max"]["warmDefinitionP95Ms"] = 20
             with self.assertRaisesRegex(ValueError, "every frozen performance metric"):
-                acceptance_cell.verify_baseline(path, plan, cell, system, path)
+                acceptance_cell.verify_baseline(path, plan, cell, system, path, 0)
 
 
 if __name__ == "__main__":

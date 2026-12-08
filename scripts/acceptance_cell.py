@@ -45,7 +45,7 @@ def observed_probes(result, expected):
     return probes | result.get("refusals", {})
 
 
-def verify_baseline(path, plan, cell, system, reference):
+def verify_baseline(path, plan, cell, system, reference, repeats):
     budget = cell.get("budget", {})
     digest = budget.get("baselineSHA256")
     if path is None or not budget.get("max") or scale.digest(path) != digest:
@@ -68,10 +68,10 @@ def verify_baseline(path, plan, cell, system, reference):
             or baseline["sourceRevision"] != expected["fixtureRevision"] or baseline["scopeSHA256"] != expected["scopeSHA256"]
             or baseline["analysisTarget"] != expected["target"] or baseline["tools"]["sdkSHA256"] != expected["sdkSHA256"]
             or baseline["tools"]["backendSHA256"] != expected["backendSHA256"]
-            or not positive or set(baseline["queries"]) != positive
+            or not positive or set(baseline["queries"]) != positive or set(baseline["answers"]) != positive
             or acceptance_verdict.parse_timestamp(baseline["recordedAt"]) >= acceptance_verdict.parse_timestamp(plan["frozenAt"])):
         raise ValueError("the calibration did not qualify the frozen performance profile")
-    metrics = acceptance_runtime.metrics(baseline["runtime"], positive)
+    metrics = acceptance_runtime.navigation_metrics(baseline["runtime"], baseline["answers"], repeats)
     if metrics != baseline["metrics"]:
         raise ValueError("the calibration summary differs from its raw timing evidence")
     if any(not acceptance_verdict.metric(metrics.get(key)) for key in budget["max"]):
@@ -117,7 +117,7 @@ def record(args, plan, cell):
             mismatched = sorted(key for key in actual if actual[key] != identity[key])
             raise ValueError(f"observed cell differs from the frozen plan: {mismatched}")
         if performance:
-            baseline = verify_baseline(getattr(args, "baseline", None), plan, cell, system, args.oracle)
+            baseline = verify_baseline(getattr(args, "baseline", None), plan, cell, system, args.oracle, spec.get("warmRepeats", 0))
             record.update(baselineSHA256=baseline, referenceLoadBefore=os.getloadavg())
             acceptance_verdict.require_reference_start(record["referenceLoadBefore"], cell["budget"]["maxReferenceLoad1Before"],
                                                        "candidate")
@@ -137,6 +137,8 @@ def record(args, plan, cell):
             counts = acceptance_verdict.probe_counts(cell["probes"], record["probes"])
             if counts["failed"]:
                 record.update(status="FAIL", reason="probe results do not satisfy the frozen expectation")
+            elif performance:
+                record["metrics"] = acceptance_runtime.navigation_metrics(result["runtime"], expected["answers"], spec.get("warmRepeats", 0))
             elif result.get("runtime"):
                 positive = {name for name, row in cell["probes"].items() if row["outcome"] != "REFUSE"}
                 record["metrics"] = acceptance_runtime.metrics(result["runtime"], positive)
