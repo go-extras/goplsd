@@ -60,13 +60,43 @@ func TestDeepBulkProofExercisesStableProductionInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	proof := new(bulkDirectoryProof)
-	matched := proof.matchesDeepTree(t.Context(), directory, opened, baseline.reuseTree, baseline.Entries,
-		rootIndex, time.Now().Add(-sourceModTimeCutoff))
+	proof.setDirectoryCursors(newCheckoutDirectoryCursors())
+	t.Cleanup(proof.cursors.clear)
+	prove := func() bool {
+		return proof.matchesDeepTree(t.Context(), directory, opened, baseline.reuseTree, baseline.Entries,
+			rootIndex, time.Now().Add(-sourceModTimeCutoff))
+	}
+	for range 2 {
+		if !prove() {
+			t.Fatal("deep bulk proof rejected a stable APFS inventory")
+		}
+	}
+	t.Run("parked cursor checks changes since it was opened", func(t *testing.T) {
+		if proof.cursors == nil {
+			t.Skip("retained checkout cursors unavailable within the descriptor limit")
+		}
+		path := filepath.Join(root, "package-00")
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		transient := filepath.Join(path, "transient")
+		write(t, transient, "transient")
+		if err := os.Remove(transient); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		if prove() {
+			t.Fatal("a parked cursor accepted changed directory metadata")
+		}
+		if !prove() {
+			t.Fatal("a freshly opened cursor rejected the original directory contents")
+		}
+	})
 	if closeErr := directory.Close(); closeErr != nil {
 		t.Fatal(closeErr)
-	}
-	if !matched {
-		t.Fatal("deep bulk proof rejected a stable APFS inventory")
 	}
 	current, err := ScanReuse(t.Context(), options, baseline)
 	if err != nil || current.Revision != baseline.Revision || current.HashedBytes != 0 {
@@ -86,7 +116,7 @@ func TestDeepBulkProofExercisesStableProductionInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	matched = new(bulkDirectoryProof).matchesDeepTree(t.Context(), directory, opened, baseline.reuseTree,
+	matched := new(bulkDirectoryProof).matchesDeepTree(t.Context(), directory, opened, baseline.reuseTree,
 		baseline.Entries, rootIndex, time.Now().Add(-sourceModTimeCutoff))
 	if closeErr := directory.Close(); closeErr != nil {
 		t.Fatal(closeErr)

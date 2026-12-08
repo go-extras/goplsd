@@ -483,6 +483,7 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 	name := child.path[child.nameOffset:]
 	// readDeep recorded this child's live binding under the open
 	// parent. The parked descriptor keeps its inode from being recycled.
+	// walkDeep compares its saved metadata with a fresh stat after listing.
 	nested, opened := proof.cursors.take(child.path)
 	reused := nested != nil
 	if !reused {
@@ -498,7 +499,7 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 	} else if valid {
 		valid = worker.matchDeepStream(ctx, nested, opened, manifest, entries, index, cutoff)
 	}
-	if valid && ctx.Err() == nil && proof.cursors.retain(child.path, nested, reused) {
+	if valid && ctx.Err() == nil && proof.cursors.retain(child.path, nested, opened, reused) {
 		return true
 	}
 	if reused {

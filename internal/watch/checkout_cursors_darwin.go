@@ -21,8 +21,13 @@ var retainedCheckoutCursors atomic.Int64
 
 type checkoutDirectoryCursors struct {
 	mu    sync.Mutex
-	files map[string]*os.File
+	files map[string]checkoutDirectoryCursor
 	limit int64
+}
+
+type checkoutDirectoryCursor struct {
+	file   *os.File
+	opened fs.FileInfo
 }
 
 func newCheckoutDirectoryCursors() *checkoutDirectoryCursors {
@@ -31,7 +36,7 @@ func newCheckoutDirectoryCursors() *checkoutDirectoryCursors {
 		return nil
 	}
 	count := min(uint64(maximumRetainedCheckoutCursors), limit.Cur-checkoutCursorDescriptorReserve)
-	return &checkoutDirectoryCursors{limit: int64(count), files: make(map[string]*os.File)} // #nosec G115 -- count is bounded above.
+	return &checkoutDirectoryCursors{limit: int64(count), files: make(map[string]checkoutDirectoryCursor)} // #nosec G115 -- count is bounded above.
 }
 
 func (c *checkoutDirectoryCursors) take(path string) (*os.File, fs.FileInfo) {
@@ -39,24 +44,21 @@ func (c *checkoutDirectoryCursors) take(path string) (*os.File, fs.FileInfo) {
 		return nil, nil
 	}
 	c.mu.Lock()
-	file := c.files[path]
+	cursor := c.files[path]
 	delete(c.files, path)
 	c.mu.Unlock()
-	if file == nil {
+	if cursor.file == nil {
 		return nil, nil
 	}
-	info, err := file.Stat()
-	if err == nil && info.IsDir() {
-		if _, err := file.Seek(0, io.SeekStart); err == nil {
-			return file, info
-		}
+	if _, err := cursor.file.Seek(0, io.SeekStart); err == nil {
+		return cursor.file, cursor.opened
 	}
-	_ = file.Close() //nolint:errcheck // Discard the cursor when it cannot be validated.
+	_ = cursor.file.Close() //nolint:errcheck // Discard the cursor when it cannot be rewound.
 	retainedCheckoutCursors.Add(-1)
 	return nil, nil
 }
 
-func (c *checkoutDirectoryCursors) retain(path string, file *os.File, borrowed bool) bool {
+func (c *checkoutDirectoryCursors) retain(path string, file *os.File, opened fs.FileInfo, borrowed bool) bool {
 	if c == nil {
 		return false
 	}
@@ -72,14 +74,14 @@ func (c *checkoutDirectoryCursors) retain(path string, file *os.File, borrowed b
 		}
 	}
 	c.mu.Lock()
-	if c.files[path] != nil {
+	if c.files[path].file != nil {
 		c.mu.Unlock()
 		if !borrowed {
 			retainedCheckoutCursors.Add(-1)
 		}
 		return false
 	}
-	c.files[path] = file
+	c.files[path] = checkoutDirectoryCursor{file: file, opened: opened}
 	c.mu.Unlock()
 	return true
 }
@@ -90,8 +92,8 @@ func (c *checkoutDirectoryCursors) clear() {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for path, file := range c.files {
-		_ = file.Close() //nolint:errcheck // The drained observation cannot reuse a closed cursor.
+	for path, cursor := range c.files {
+		_ = cursor.file.Close() //nolint:errcheck // The drained observation cannot reuse a closed cursor.
 		delete(c.files, path)
 		retainedCheckoutCursors.Add(-1)
 	}

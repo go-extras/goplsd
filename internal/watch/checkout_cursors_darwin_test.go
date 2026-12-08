@@ -31,18 +31,18 @@ func TestCheckoutCursorKeepsTheObservedInodeAlive(t *testing.T) {
 		t.Skip("retained checkout cursors unavailable within the descriptor limit")
 	}
 	t.Cleanup(cursors.clear)
-	file, _, err := openBulkDirectory(parent, "child")
+	file, opened, err := openBulkDirectory(parent, "child")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cursors.retain(child, file, false) {
+	if !cursors.retain(child, file, opened, false) {
 		t.Fatalf("could not retain cursor: %v", file.Close())
 	}
-	returned, _ := cursors.take(child)
+	returned, info := cursors.take(child)
 	if returned != file {
 		t.Fatal("an unchanged child could not borrow its cursor")
 	}
-	if !cursors.retain(child, returned, true) {
+	if !cursors.retain(child, returned, info, true) {
 		t.Fatal("could not park borrowed cursor")
 	}
 	if err := os.Rename(child, child+"-old"); err != nil {
@@ -55,8 +55,8 @@ func TestCheckoutCursorKeepsTheObservedInodeAlive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	returned, info := cursors.take(child)
-	if returned == nil || !cursors.retain(child, returned, true) {
+	returned, info = cursors.take(child)
+	if returned == nil || !cursors.retain(child, returned, info, true) {
 		t.Fatal("could not park borrowed cursor after replacement")
 	}
 	if returned != file || os.SameFile(info, replacement) {
