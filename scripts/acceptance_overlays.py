@@ -46,6 +46,8 @@ RECOVERY_SECONDS = 30
 # A short service deadline for the deadline control while a native keeper loads.
 DEADLINE_SECONDS = 8
 STALE_ATTEMPTS = 5
+# Delays between an attached rename request and the buffer change that should race it.
+RACE_DELAYS = (0, .002, .005, .01, .02, .04, .08, .16, .001, .03)
 CONSTRAINT = ("type readConstraint interface {\n\t~int\n\tRead() int\n}\n\n"
               "func ReadValue[T readConstraint](value T) int { return value.Read() }\n")
 BASE = {
@@ -228,6 +230,15 @@ def stale_outcome(message, callbacks, path_uri, old, new):
     if "workspace/version validation" in str(error.get("message", "")):
         return "refused"
     return "other"
+
+
+def race_verdict(outcomes):
+    """Judge attached renames raced by a buffer change; goplsd's own refusal is not_ready."""
+    if any(outcome in ("none", "closed") or outcome is None for outcome in outcomes):
+        return "FAIL", "an attached rename raced by a buffer change ended without a typed reply"
+    if "not_ready" in outcomes:
+        return "PASS", None
+    return "BLOCKED", "no attached rename observed the buffer change during the call"
 
 
 def stale_verdict(outcomes):
@@ -626,11 +637,17 @@ class Scenarios(freshness.Scenarios):
             stale = self.stale_control(editor)
             stale_status, stale_reason = stale_verdict(stale)
             checks.expect("a stale proposal keeps its earlier document version", stale_status != "FAIL", stale)
+            before = tree_digest(tree.root)
+            race = self.rename_race(editor, agent, tree)
+            race_status, race_reason = race_verdict(race)
+            checks.expect("an attached rename raced by a buffer change gets a typed reply", race_status != "FAIL", race)
+            checks.expect("raced renames write nothing", tree_digest(tree.root) == before)
             status, reason = checks.verdict()
-            if status == "PASS" and stale_status == "BLOCKED":
-                status, reason = stale_status, stale_reason
+            for other, why in ((stale_status, stale_reason), (race_status, race_reason)):
+                if status == "PASS" and other == "BLOCKED":
+                    status, reason = other, why
             return {"status": status, "reason": reason, "checks": checks.items, "staleAttempts": stale,
-                    "runtime": trace.record()}
+                    "renameRace": race, "runtime": trace.record()}
 
     def extract_action(self, editor):
         text = editor.text("extract.go")
@@ -716,6 +733,29 @@ class Scenarios(freshness.Scenarios):
             outcomes.append(stale_outcome(message, callbacks, editor.uri("extract.go"), old, new))
             editor.change("extract.go", original)
             if outcomes[-1] in ("labeled-old", "refused", "mislabeled", "unknown-version"):
+                break
+        return outcomes
+
+    def rename_race(self, editor, agent, tree):
+        """Change the buffer while an attached rename runs; goplsd must refuse a result whose editor state moved."""
+        outcomes = []
+        original = editor.text("a.go")
+        arguments = {"file": str(tree.root / "a.go"), "symbol": "Aaa", "new_name": "Renamed"}
+        for attempt, delay in enumerate(RACE_DELAYS):
+            edited = original.replace("package overlay\n", f"package overlay\n// race {attempt}\n", 1)
+            number = capacity.send_request(agent.peer, "tools/call", {"name": "go_rename_symbol", "arguments": arguments})
+            time.sleep(delay)
+            editor.change("a.go", edited)
+            replies, closed = capacity.await_replies(agent.peer, [number], self.args.timeout)
+            if number not in replies:
+                outcomes.append("closed" if closed else "none")
+                break
+            kind, code, _ = capacity.classify(replies[number])
+            outcomes.append("ok" if kind == "ok" else code)
+            editor.change("a.go", original)
+            # Let the restore commit before the next attempt, so each refusal belongs to its own change.
+            time.sleep(.3)
+            if code == "not_ready":
                 break
         return outcomes
 

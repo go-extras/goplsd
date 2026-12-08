@@ -114,6 +114,9 @@ class EditTests(unittest.TestCase):
         self.assertEqual(overlays.stale_verdict(["refused"])[0], "PASS")
         self.assertEqual(overlays.stale_verdict(["fresh", "mislabeled"])[0], "FAIL")
         self.assertEqual(overlays.stale_verdict(["fresh", "other"])[0], "BLOCKED")
+        self.assertEqual(overlays.race_verdict(["ok", "ok", "not_ready"])[0], "PASS")
+        self.assertEqual(overlays.race_verdict(["ok", "ok"])[0], "BLOCKED")
+        self.assertEqual(overlays.race_verdict(["ok", "none"])[0], "FAIL")
 
 
 class AnswerTests(unittest.TestCase):

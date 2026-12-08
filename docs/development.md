@@ -826,8 +826,12 @@ answer that differs fails at once. Transient errors are tolerated for the
   gopls computes the proposal from the earlier version. The callback must
   carry that earlier version, which lets the editor reject it, or the broker
   must refuse it. A callback labeled with the current version whose edit
-  still targets the old position fails the scenario. The scenario is BLOCKED
-  if no attempt produces a stale proposal.
+  still targets the old position fails the scenario. Then up to ten attached
+  `go_rename_symbol` calls are each raced by a buffer change after a growing
+  delay. goplsd must refuse at least one with `not_ready`, every call must
+  end with a typed reply, and nothing may be written. The scenario is
+  BLOCKED if no attempt produces a stale proposal or no race reaches the
+  refusal.
 - `edit-scope` renames a symbol of a replaced dependency outside the
   checkout through the editor and through its attached agent. The editor's
   rename must fail as a whole with the guard's -32603 workspace/version
