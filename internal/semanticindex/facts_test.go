@@ -566,6 +566,41 @@ func TestMethodSetDefiniteMismatchOverridesEarlierUncertainty(t *testing.T) {
 	}
 }
 
+func TestOrdinaryMethodReferencesWithAnUnrelatedConstraint(t *testing.T) {
+	const text = `package fixture
+
+type Status struct{}
+type Reader interface{ Get(string) *Status }
+type Item struct{}
+func (*Item) Get(string) *Status { return nil }
+
+type Unrelated[T ~int] interface { Get() T }
+
+func use(item *Item, reader Reader) {
+	item.Get("direct")
+	reader.Get("interface")
+}
+`
+	index := queryFixture(t, "dense", text)
+	query := fixtureQuery(text, "item.Get", len("item."))
+	result, err := index.Lookup(t.Context(), query, true)
+	want := []Span{
+		{File: "fixture.go", StartLine: 5, StartColumn: 13, EndLine: 5, EndColumn: 16},
+		{File: "fixture.go", StartLine: 10, StartColumn: 6, EndLine: 10, EndColumn: 9},
+		{File: "fixture.go", StartLine: 11, StartColumn: 8, EndLine: 11, EndColumn: 11},
+	}
+	if err != nil || !slices.Equal(result.Locations, want) {
+		t.Fatalf("ordinary method references = %+v, %v; want %+v", result.Locations, err, want)
+	}
+
+	possible := strings.Replace(text, "Get() T", "Get(string) *Status", 1)
+	index = queryFixture(t, "dense", possible)
+	query = fixtureQuery(possible, "item.Get", len("item."))
+	if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("potential correspondence with an unsupported receiver = %v; want unsupported", err)
+	}
+}
+
 func TestGenericAndStructuralMethodReferences(t *testing.T) {
 	const text = `package fixture
 
