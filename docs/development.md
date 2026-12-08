@@ -892,7 +892,9 @@ revisions, profiles, oracles and base commits are digested into
 `plan.workloadSHA256`. The limits allow every planned context plus two
 replaced worktrees with headroom, so normal load never evicts for capacity.
 Setup attaches every client and checks the topology before the measured
-window: nine indexed contexts and one editor.
+window: nine indexed contexts and one editor. It then detaches everything,
+idles like the final idle phase to record a baseline, and attaches and checks
+again.
 - Indexed agents send single queries and strict batches. Hybrid agents send
   index queries and native `go_diagnostics`. The native agent sends
   diagnostics. Every answer must equal the frozen oracle inside the agent's
@@ -941,7 +943,14 @@ Memory, process and snapshot series are judged per 30-minute cycle against an
 envelope frozen by `--write-envelope` from a matched run of the same plan,
 usually a reference build. Each limit adds an absolute floor of 64 MiB, two
 processes or four snapshots, so ordinary variance between runs is not growth.
-An envelope binds one platform, store mode and set of inputs. A run without
+An envelope binds one platform, store mode and set of inputs. The envelope's
+limits are recorded with the verdict as the detection limits: with three
+cycle medians, a drift below roughly 2% of the plateau per hour passes.
+Slow leaks in the daemon are caught by a second gate instead: the broker
+process's own memory after the final idle may exceed the baseline idle by at
+most 32 MiB plus the growth of the index's reported retained bytes. The
+backends are not part of it. Where the sampler cannot attribute the broker's
+own memory, that gate is BLOCKED. A run without
 `--envelope`, a run shorter than two hours, or one that never verified an
 overlay check and an idle eviction is BLOCKED, not PASS.
 

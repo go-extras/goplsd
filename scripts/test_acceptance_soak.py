@@ -126,6 +126,19 @@ class ResourceTests(unittest.TestCase):
         short = soak.observed_envelope(self.series(0)[:40], idle, 4)
         self.assertEqual(soak.resource_verdict(short, envelope, "w", "pssBytes")[0], "BLOCKED")
 
+    def test_broker_retention_compares_two_idle_states(self):
+        self.assertEqual(soak.broker_bytes({"pssByRoleBytes": {"broker": 5, "broker-descendants": 900}}), 5)
+        self.assertIsNone(soak.broker_bytes({"pssBytes": 905}))
+        mib = 1 << 20
+        baseline = {"brokerBytes": 100 * mib, "retainedIndexBytes": 0}
+        self.assertEqual(soak.broker_retention(baseline, {"brokerBytes": 120 * mib})["status"], "PASS")
+        self.assertEqual(soak.broker_retention(baseline, {"brokerBytes": 140 * mib})["status"], "FAIL")
+        # Memory the index reports it retains is allowed on top.
+        held = {"brokerBytes": 140 * mib, "retainedIndexBytes": 20 * mib}
+        self.assertEqual(soak.broker_retention(baseline, held)["status"], "PASS")
+        self.assertEqual(soak.broker_retention(baseline, {"brokerBytes": None})["status"], "BLOCKED")
+        self.assertEqual(soak.broker_retention(None, {"brokerBytes": 1})["status"], "BLOCKED")
+
     def test_reduce(self):
         self.assertEqual(soak.reduce({"a": {"status": "PASS"}, "b": {"status": "BLOCKED"}}), "BLOCKED")
         self.assertEqual(soak.reduce({"a": {"status": "FAIL"}, "b": {"status": "BLOCKED"}}), "FAIL")

@@ -95,6 +95,11 @@ ENVELOPE_METRICS = ("memoryBytes", "processes", "indexSnapshots")
 # Absolute tolerances, so that one process or snapshot more in a median, or
 # ordinary memory variance between matched runs, is not growth.
 ABSOLUTE_FLOORS = {"memoryBytes": 64 << 20, "processes": 2, "indexSnapshots": 4}
+# Three cycle medians cannot resolve a slow leak, so the broker's own memory is
+# also compared between two equivalent idle states: after one warm-up and after
+# the window. Growth beyond this, plus what the index reports it retains, fails.
+BROKER_RETENTION_BYTES = 32 << 20
+RETAINED_INDEX_FIELDS = ("retainedGraphBytes", "retainedExternalBytes", "dependencyDeclarationCacheChargeBytes")
 
 
 class Blocked(restart.Blocked):
@@ -272,6 +277,23 @@ def resource_verdict(observed, envelope, digest, metric_kind):
         if row["idle"] is None or row["idle"] > limit["maxIdle"]:
             problems.append(f"{metric} after idle {row['idle']} exceeds {limit['maxIdle']:.0f}")
     return ("FAIL", "; ".join(problems)) if problems else ("PASS", None)
+
+
+def broker_bytes(raw):
+    """The broker process's own memory, without its backends, where the sampler attributes it."""
+    roles = (raw or {}).get("pssByRoleBytes") or (raw or {}).get("physicalFootprintByRoleBytes") or {}
+    return roles.get("broker")
+
+
+def broker_retention(baseline, settled):
+    before, after = (baseline or {}).get("brokerBytes"), (settled or {}).get("brokerBytes")
+    if before is None or after is None:
+        return {"status": "BLOCKED", "reason": "the broker's own memory was not measured at both idle points"}
+    reported = max(0, ((settled or {}).get("retainedIndexBytes") or 0) - ((baseline or {}).get("retainedIndexBytes") or 0))
+    allowance = BROKER_RETENTION_BYTES + reported
+    return {"status": "FAIL" if after - before > allowance else "PASS", "baselineBytes": before, "idleBytes": after,
+            "growthBytes": after - before, "allowedGrowthBytes": allowance,
+            "indexAfterIdle": {key: (settled or {}).get(key) for key in ("indexSnapshots", "artifactEntries", "checkouts")}}
 
 
 def reduce(gates):
@@ -856,7 +878,7 @@ class Soak:
         self.reported = set()
         self.workers = []
         self.active_done = threading.Event()
-        self.samples, self.idle_samples = [], []
+        self.samples, self.idle_samples, self.baseline_samples = [], [], []
         self.projects = {}
         self.write_lock = threading.Lock()
 
@@ -864,6 +886,7 @@ class Soak:
         with self.write_lock:
             self.result["ledger"] = self.ledger.report(self.result.get("activeSeconds"))
             self.result["samples"], self.result["idleSamples"] = self.samples, self.idle_samples
+            self.result["baselineSamples"] = self.baseline_samples
             with self.ledger.lock:
                 self.result["eventLog"] = list(self.ledger.events)
             temporary = self.args.output.with_suffix(self.args.output.suffix + ".pending")
@@ -997,7 +1020,9 @@ class Soak:
                "lastEviction": manager.get("lastEviction"),
                "indexSnapshots": index.get("snapshots"), "artifactEntries": index.get("artifactEntries"),
                "checkouts": index.get("checkouts"), "artifactStore": index.get("artifactStore"),
-               "storeFiles": self.store_files.sizes() if self.store_files else None}
+               "storeFiles": self.store_files.sizes() if self.store_files else None,
+               "brokerBytes": broker_bytes(memory.get("raw")),
+               "retainedIndexBytes": sum(index.get(field) or 0 for field in RETAINED_INDEX_FIELDS)}
         eviction = row["lastEviction"]
         if eviction and "capacity" in str(eviction) and eviction not in self.evictions:
             self.evictions.add(eviction)
@@ -1127,11 +1152,12 @@ class Soak:
                         scale_request_path.control(args, self.runtime, self.env, "project", "add", "--config", config)
                     result["stage"] = "attach"
                     try:
-                        editor.open()
-                        for worker in workers:
-                            worker.attach()
-                            self.warm(worker)
-                        result["topology"] = self.topology(workers)
+                        self.ready(workers, editor)
+                        result["stage"] = "baseline"
+                        seconds, baseline, problem = self.settle(workers, editor, self.baseline_samples)
+                        result["idleBaseline"] = {"seconds": seconds, "settled": baseline, "problem": problem}
+                        result["stage"] = "attach"
+                        self.ready(workers, editor)
                     except Unexpected as error:
                         raise Blocked(f"the soak could not reach its starting topology: {error}") from error
                     # Setup traffic is not part of the measured counts; generation history is.
@@ -1195,26 +1221,39 @@ class Soak:
                               "editor": {"planned": editor.planned, "executed": editor.executed}}
         self.flush()
 
-    def idle(self, workers, editor):
-        self.result["stage"] = "idle"
+    def ready(self, workers, editor):
+        """Attach every client, verify each answer once, and check the topology."""
+        editor.open()
+        for worker in workers:
+            worker.identity = None
+            worker.attach()
+            self.warm(worker)
+        self.result.setdefault("topologies", []).append(self.topology(workers))
+
+    def settle(self, workers, editor, sink):
+        """Detach everything and idle past the TTL; return the seconds, the settled sample and any retention."""
         for worker in workers:
             worker.detach()
         editor.close()
         seconds = max(MIN_IDLE_SECONDS, self.args.idle_ttl + IDLE_MARGIN_SECONDS)
-        self.result["idleSeconds"] = seconds
         started = time.monotonic()
-        self.sampler(started, self.idle_samples, started + seconds)
+        self.sampler(started, sink, started + seconds)
         remaining = started + seconds - time.monotonic()
-        if remaining > 0 and self.stop.wait(remaining):
-            return
+        if remaining > 0:
+            self.stop.wait(remaining)
         settled = self.sample(time.monotonic() - started)
-        self.idle_samples.append(settled)
-        self.result["idleSettled"] = settled
+        sink.append(settled)
         # Idle unleased keepers expire after the TTL; backend processes have no
         # documented idle exit, so they are recorded and bounded, not required to stop.
-        if settled["contexts"] or settled["editors"] or settled["pending"] or settled["active"]:
-            self.ledger.fail("retention", "service", "idle",
-                             "contexts, editors or requests remained after the idle TTL")
+        held = settled["contexts"] or settled["editors"] or settled["pending"] or settled["active"]
+        return seconds, settled, "contexts, editors or requests remained after the idle TTL" if held else None
+
+    def idle(self, workers, editor):
+        self.result["stage"] = "idle"
+        seconds, settled, problem = self.settle(workers, editor, self.idle_samples)
+        self.result["idleSeconds"], self.result["idleSettled"] = seconds, settled
+        if problem:
+            self.ledger.fail("retention", "service", "idle", problem)
 
     def remove_trees(self, workers):
         for worker in workers:
@@ -1270,12 +1309,19 @@ class Soak:
         protocol = [row for key in ("refusal", "crash", "unhandled", "topology") for row in by.get(key, [])]
         gates["protocol"] = {"status": "FAIL" if protocol else "PASS", "failures": len(protocol)}
         retention = by.get("retention", []) + by.get("saturation", [])
+        if (result.get("idleBaseline") or {}).get("problem"):
+            retention.append({"category": "retention", "agent": "service", "kind": "baseline",
+                              "detail": result["idleBaseline"]["problem"]})
         gates["retention"] = {"status": "FAIL" if retention else "PASS", "failures": len(retention)}
         metric = self.samples[0]["memoryMetric"] if self.samples else None
         observed = observed_envelope(self.samples, self.idle_samples, self.args.duration_seconds // CYCLE_SECONDS)
         result["resourceSeries"] = observed
         status, reason = resource_verdict(observed, self.envelope, result["plan"]["workloadSHA256"], metric)
-        gates["resources"] = {"status": status, "reason": reason}
+        # The limits are the gate's detection limits; a slower drift passes it.
+        gates["resources"] = {"status": status, "reason": reason,
+                              "limits": self.envelope["metrics"] if self.envelope else None}
+        gates["brokerRetention"] = broker_retention((result.get("idleBaseline") or {}).get("settled"),
+                                                    result.get("idleSettled"))
         if self.args.write_envelope:
             envelope = envelope_from(observed, result["plan"]["workloadSHA256"], metric, self.args.envelope_margin)
             scale.dump(self.args.write_envelope, envelope)
@@ -1383,6 +1429,7 @@ def main(argv):
     if soak:
         result["ledger"] = soak.ledger.report(result.get("activeSeconds"))
         result["samples"], result["idleSamples"], result["eventLog"] = soak.samples, soak.idle_samples, soak.ledger.events
+        result["baselineSamples"] = soak.baseline_samples
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     pending = args.output.with_suffix(args.output.suffix + ".pending")
     pending.unlink(missing_ok=True)
