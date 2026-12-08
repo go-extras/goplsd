@@ -390,8 +390,9 @@ class WorktreeTests(unittest.TestCase):
         repository = base / "repository"
         repository.mkdir()
         (repository / "a.go").write_text("package p\n\nfunc Aaa() {}\n")
-        for words in (("init", "-q"), ("add", "a.go"), ("commit", "-q", "-m", "base")):
-            self.git(repository, env, *words)
+        self.git(repository, env, "init", "-q")
+        self.git(repository, env, "add", "a.go")
+        self.git(repository, dict(env, **soak.REVISION_ENV), "commit", "-q", "-m", "base")
         return repository, self.git(repository, env, "rev-parse", "HEAD")
 
     def test_a_clean_checkout_is_its_own_base(self):
