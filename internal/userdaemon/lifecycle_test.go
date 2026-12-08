@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/project"
 )
 
 type fixtureManager struct {
@@ -202,6 +205,93 @@ func TestFailedActivationRestoresWorkingPreviousVersion(t *testing.T) {
 	c.Assert(restored.Active, qt.Equals, old.Active)
 	c.Assert(f.running, qt.IsTrue)
 	c.Assert(m.checkDefinition(restored), qt.IsNil)
+}
+
+// The native refusal and upgrade tests inject the same failure into the real
+// user manager. Here the fixture manager shows the injection reaches every
+// platform's start request exactly once and recovery restarts the working one.
+func TestInjectedStartFailureRestoresWorkingGeneration(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	f := newFixtureManager(t)
+	m := f.manager
+	_, err := m.Install(t.Context())
+	c.Assert(err, qt.IsNil)
+	_, err = m.Start(t.Context())
+	c.Assert(err, qt.IsNil)
+	working, err := m.load()
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(m.options.Executable, []byte("candidate-start-fails"), 0o600), qt.IsNil)
+	injected := injectStartFailure(m, working.Active.ID)
+	_, err = m.Update(t.Context())
+	c.Assert(err, qt.ErrorIs, errInjectedStart)
+	c.Assert(err, qt.ErrorMatches, "activation failed; previous version restored: .*")
+	c.Assert(*injected, qt.Equals, 1)
+	restored, err := m.load()
+	c.Assert(err, qt.IsNil)
+	c.Assert(restored, qt.DeepEquals, working)
+	c.Assert(f.running, qt.IsTrue)
+	// The injected request never reached the manager: one initial start and
+	// one recovery start.
+	c.Assert(f.starts, qt.Equals, 2)
+	c.Assert(m.checkDefinition(restored), qt.IsNil)
+}
+
+func TestStartRequestSelectsOnlyServiceStarts(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name    string
+		command string
+		args    []string
+		start   bool
+	}{
+		{name: "systemd start", command: "systemctl", args: []string{"--user", "start", "label.service"}, start: true},
+		{name: "systemd stop", command: "systemctl", args: []string{"--user", "stop", "label.service"}},
+		{name: "systemd show", command: "systemctl", args: []string{"--user", "show", "label.service"}},
+		{name: "launchd bootstrap", command: "launchctl", args: []string{"bootstrap", "gui/501", "label.plist"}, start: true},
+		{name: "launchd kickstart", command: "launchctl", args: []string{"kickstart", "gui/501/label"}, start: true},
+		{name: "launchd bootout", command: "launchctl", args: []string{"bootout", "gui/501/label"}},
+		{name: "launchd print", command: "launchctl", args: []string{"print", "gui/501"}},
+		{name: "task run", command: "schtasks.exe", args: []string{"/Run", "/TN", "label"}, start: true},
+		{name: "task create", command: "schtasks.exe", args: []string{"/Create", "/TN", "label", "/XML", "task.xml", "/F"}},
+		{name: "other command", command: "start", args: []string{"start"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			c.Assert(startRequest(test.command, test.args), qt.Equals, test.start)
+		})
+	}
+}
+
+// Lifecycle operations never migrate or rewrite the project registry, even
+// one in a format this release cannot read.
+func TestLifecycleLeavesUnsupportedRegistryBytes(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	f := newFixtureManager(t)
+	m := f.manager
+	_, err := m.Install(t.Context())
+	c.Assert(err, qt.IsNil)
+	state, err := m.load()
+	c.Assert(err, qt.IsNil)
+	registry := filepath.Join(state.ConfigDir, "registry.json")
+	future := fmt.Appendf(nil, `{"version":%d,"projects":[]}`, project.SchemaVersion+1)
+	c.Assert(atomicPrivate(registry, future), qt.IsNil)
+	_, err = m.Start(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(m.options.Executable, []byte("daemon-two"), 0o600), qt.IsNil)
+	_, err = m.Update(t.Context())
+	c.Assert(err, qt.IsNil)
+	_, err = m.Rollback(t.Context())
+	c.Assert(err, qt.IsNil)
+	_, err = m.Stop(t.Context())
+	c.Assert(err, qt.IsNil)
+	_, err = m.Uninstall(t.Context(), false)
+	c.Assert(err, qt.IsNil)
+	data, err := readPrivate(registry, maxState)
+	c.Assert(err, qt.IsNil)
+	c.Assert(data, qt.DeepEquals, future)
 }
 
 func TestInvalidCandidateDoesNotStopRunningService(t *testing.T) {

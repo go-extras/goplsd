@@ -2,6 +2,7 @@ package userdaemon
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -107,6 +108,52 @@ func TestInstallPersistsGoEnvCachesForCleanLoginEnvironment(t *testing.T) {
 	state, err = fixture.manager.load()
 	c.Assert(err, qt.IsNil)
 	c.Check(environmentValues(state.Environment)[service.ArtifactStoreEnv], qt.Equals, "")
+}
+
+// The native refusal test selects an SDK through a linked GOROOT in a path
+// with a space and a non-ASCII character. The link must be a complete SDK of
+// the same version, and installation must record the launcher as selected.
+func TestLinkedGoSDKIsRecordedAsSelected(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	goExecutable, environment, configured := isolatedGoEnvironment(t)
+	linked, err := linkedGoSDK(t.Context(), goExecutable, t.TempDir(), environment)
+	if _, ok := errors.AsType[*os.LinkError](err); ok && runtime.GOOS == "windows" {
+		t.Skipf("this Windows account cannot create symbolic links: %v", err)
+	}
+	c.Assert(err, qt.IsNil)
+	c.Assert(linked, qt.Contains, "sdk space ž")
+	version, err := goEnvironmentValue(t.Context(), linked, environment, "GOVERSION")
+	c.Assert(err, qt.IsNil)
+	expected, err := goEnvironmentValue(t.Context(), goExecutable, environment, "GOVERSION")
+	c.Assert(err, qt.IsNil)
+	c.Assert(version, qt.Equals, expected)
+	roots := make([]string, 0, 2)
+	for _, launcher := range []string{linked, goExecutable} {
+		root, err := goEnvironmentValue(t.Context(), launcher, environment, "GOROOT")
+		c.Assert(err, qt.IsNil)
+		root, err = filepath.EvalSymlinks(root)
+		c.Assert(err, qt.IsNil)
+		roots = append(roots, root)
+	}
+	c.Assert(roots[0], qt.Equals, roots[1])
+	output, err := probeExecutable(t.Context(), linked, append(slices.Clone(environment), "GOTOOLCHAIN=local", "GOENV=off"), "version")
+	c.Assert(err, qt.IsNil)
+	c.Assert(output, qt.Matches, `go version go.*\n`)
+
+	fixture := newFixtureManager(t)
+	fixture.manager.options.Go = linked
+	fixture.manager.options.Environment = environment
+	fixture.manager.capture = CaptureGoEnvironment
+	_, err = fixture.manager.Install(t.Context())
+	c.Assert(err, qt.IsNil)
+	state, err := fixture.manager.load()
+	c.Assert(err, qt.IsNil)
+	c.Assert(state.Go, qt.Equals, linked)
+	values := environmentValues(state.Environment)
+	for key, value := range configured {
+		c.Check(values[key], qt.Equals, value)
+	}
 }
 
 func isolatedGoEnvironment(t *testing.T) (string, []string, map[string]string) {
