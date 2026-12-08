@@ -500,8 +500,10 @@ every corpus on both hosts and checks that all reports on a host use the same
 archive, executables, SDK, and fixture manifests. Each corpus retains its
 prepared `source.json` with the checked Git blobs, file counts, fixture inputs,
 and resolved query anchors. For each passing cell, the reducer checks that
-record against the source pins and the cell's fixture digest, checks the pinned
-profile, and recomputes the probe results from the saved replay and oracle.
+record against the source pins and the cell's fixture digest. It checks the
+prepared workspace roots, main module directories, Go package patterns, and
+required offline native preflight against the pinned profile before recomputing
+the probe results from the saved replay and oracle.
 Test-excluded profiles must retain matching production-graph and removal
 proofs from preparation and oracle capture, plus an unchanged mirror checkout. Refusal evidence must include the expected error and
 fallback disposition for each pinned operation. Saved MCP navigation

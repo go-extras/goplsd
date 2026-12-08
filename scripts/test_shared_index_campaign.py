@@ -656,6 +656,7 @@ class CampaignVerdictTests(unittest.TestCase):
         membership = {"example.test/source": {"directory": ".", "goFiles": {"optional.go": False},
                                                 "imports": {"strings": False}}}
         recipe = {"target": "linux/arm64", "moduleMode": "readonly", "cgo": False, "indexTests": False, "tags": [],
+                  "root": ".", "workspace": "off", "selection": "main-modules",
                   "indexedRefusals": {"refusal": "unsupported_index_query"},
                   "definitionFiles": {"definition": expected_definition}, "packageMembership": membership}
         cell = dict(self.case, id=key, frontend="indexed",
@@ -690,21 +691,27 @@ class CampaignVerdictTests(unittest.TestCase):
             scope_path = scope / "scope.json"
             scale.dump(scope_path, dict(recipe, profileID="single",
                                         profileManifestSHA256=scale.digest(acceptance_profiles.PROFILES),
-                                        original={"roots": {"checkout": "/prepared/source"}},
+                                        directoryFilters=[],
+                                        original={"roots": {"checkout": "/prepared/source"}, "workspace": "off", "patterns": ["./..."]},
                                         mirror={"roots": {"checkout": "/prepared/mirror"}}))
             identity["scopeSHA256"] = scale.digest(scope_path)
             scale.dump(plan_path, plan)
             proof = {"packages": 1, "productionGraphSHA256": self.digest, "removedTestOnlyPackages": [],
                      "removedTests": [{"root": "checkout", "file": "selected_test.go"}]}
-            scale.dump(scope / "preparation.json", {"status": "PASS", "scopeSHA256": identity["scopeSHA256"],
-                                                  "sdkSHA256": identity["sdkSHA256"], "testExcludedProof": proof})
+            checkout = {"beforeSHA256": self.digest, "afterSHA256": self.digest}
+            preparation_path = scope / "preparation.json"
+            preparation = {"status": "PASS", "scopeSHA256": identity["scopeSHA256"], "sdkSHA256": identity["sdkSHA256"],
+                           "corpus": "fixture", "profile": "single", "sourceRevision": identity["fixtureRevision"],
+                           "queries": [query["id"]], "checkout": checkout, "testExcludedProof": proof,
+                           "mainModules": [{"directory": ".", "path": "example.test/source", "goVersion": "1.27"}],
+                           "offlineGoEnvironment": oracle_test_scope.OFFLINE, "directoryFilters": []}
+            scale.dump(preparation_path, preparation)
             native = {"status": "PASS", "scopeSHA256": identity["scopeSHA256"], "corpus": "fixture",
                       "sourceRevision": identity["fixtureRevision"], "analysisTarget": identity["target"],
                       "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
                       "queries": ["definition"], "indexTests": False, "packages": 1, "testExcludedProof": proof,
                       "tools": {name: identity[name] for name in ("backendSHA256", "sdkSHA256")}}
             native["answers"] = {"definition": {"definition": [[*expected_definition, 0, 0, 0, 3]]}}
-            checkout = {"beforeSHA256": self.digest, "afterSHA256": self.digest}
             native["checkouts"] = {"source": checkout, "mirror": {"beforeSHA256": "e" * 64, "afterSHA256": "e" * 64}}
             native["packageMembership"] = membership
             scale.dump(oracle_path, native)
@@ -754,6 +761,15 @@ class CampaignVerdictTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "recorded fixture digest"):
                     verify()
                 scale.dump(source_path, source)
+                substituted = dict(preparation["mainModules"][0], directory="foreign")
+                scale.dump(preparation_path, dict(preparation, mainModules=[substituted]))
+                with self.assertRaisesRegex(ValueError, "pinned main module directories"):
+                    verify()
+                scale.dump(preparation_path, dict(preparation, offlineGoEnvironment={"GOPROXY": "direct"}))
+                with self.assertRaisesRegex(ValueError, "preparation record does not match"):
+                    verify()
+                scale.dump(preparation_path, preparation)
+                verify()
                 report.update(selection="corpus", sdkSHA256="f" * 64)
                 with self.assertRaisesRegex(ValueError, "different native archive"):
                     verify()

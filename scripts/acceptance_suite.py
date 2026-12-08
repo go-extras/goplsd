@@ -17,6 +17,7 @@ import acceptance_navigation
 import acceptance_profiles
 import acceptance_runtime
 import acceptance_verdict
+import oracle_test_scope
 import release
 import scale
 import shared_index_oracle as oracle
@@ -111,6 +112,10 @@ def controls_for(profiles):
     return {name: control for name, control in controls.items() if f"{control['corpus']}/{control['profile']}" in profiles}
 
 
+def requires_native_preflight(recipe, frontend):
+    return frontend in ("lsp", "native") or frontend == "hybrid" and bool(recipe.get("indexedAdmission") or recipe.get("hybridRefusals"))
+
+
 def control_invocation(args, go, name, path, warm_repeats):
     return ["--control", name, "--backend", str(args.backend), "--backend-manifest", str(args.backend_manifest),
             "--go", str(go), "--timeout", str(args.timeout), "--warm-repeats", str(warm_repeats), "--output", str(path)]
@@ -170,9 +175,7 @@ def run(args, work, profiles, frontends, excluded):
         if not keys:
             continue
         recipe, _, queries = acceptance_profiles.load_recipe({"corpus": corpus}, profile)
-        native_frontends = {"lsp", "native"}
-        if recipe.get("indexedAdmission") or recipe.get("hybridRefusals"):
-            native_frontends.add("hybrid")
+        native_frontends = {frontend for frontend in keys if requires_native_preflight(recipe, frontend)}
         for frontend, key in keys.items():
             probe_ids = ["tool-catalog"] if frontend == "native" else [query["id"] for query in queries]
             expected_cells[key] = {"identity": {"corpus": corpus, "profile": profile},
@@ -191,7 +194,7 @@ def run(args, work, profiles, frontends, excluded):
                     source_failures[corpus] = str(error)
                     raise
             scope, native, preparation = prepare_oracle(args, go, prepared, profile, work / name, evidence,
-                                                         native_preflight=not args.calibrate and bool(keys.keys() & native_frontends))
+                                                         native_preflight=not args.calibrate and bool(native_frontends))
         except ERRORS as error:
             if args.calibrate:
                 calibrations[name] = {"status": "BLOCKED", "reason": str(error)}
@@ -320,8 +323,7 @@ def performance_cell(args, plan, cell, go, root, retained, calibration):
     saved_reference = evidence / "oracle.json"
     shutil.copyfile(frozen_scope, saved_scope)
     shutil.copyfile(reference, saved_reference)
-    if scope_spec.get("cgoCompilePackages") or not scope_spec["indexTests"]:
-        shutil.copyfile(contained_path(root, f"{profile}/preparation.json"), evidence / "preparation.json")
+    shutil.copyfile(contained_path(root, f"{profile}/preparation.json"), evidence / "preparation.json")
     raw = evidence / (frontend + "-replay.json")
     invocation = SimpleNamespace(archive=args.archive, broker=args.broker, backend=args.backend, go=go,
                                  backend_manifest=args.backend_manifest, timeout=args.timeout, prepared=prepared,
@@ -718,6 +720,43 @@ def verify_test_free_mirror(scope, preparation, native):
         raise ValueError("the test-free mirror removal manifest contains repeated or unsorted paths")
 
 
+def verify_prepared_workspace(preparation, scope, recipe, modules):
+    observed = preparation["mainModules"]
+    fields = ("directory", "path", "goVersion")
+    if (not isinstance(observed, list) or not all(isinstance(row, dict) and all(isinstance(row.get(key), str) and row[key] for key in fields)
+                                                  for row in observed)
+            or sorted(row["directory"] for row in observed) != sorted(modules)
+            or len({row["path"] for row in observed}) != len(observed)):
+        raise ValueError("the preparation record does not contain the pinned main module directories")
+    original = scope["original"]
+    roots = original["roots"]
+    relative = PurePosixPath(recipe["root"])
+    checkout = PurePosixPath(roots["checkout"])
+    repository = PurePosixPath(roots.get("repository", roots["checkout"]))
+    root_keys = {"checkout"} if relative == PurePosixPath(".") else {"checkout", "repository"}
+    workspace = str(repository / "go.work") if recipe["workspace"] == "committed" else "off"
+    if (roots.keys() != root_keys or not repository.is_absolute() or ".." in repository.parts
+            or checkout != repository / relative or original["workspace"] != workspace):
+        raise ValueError("the prepared checkout or workspace differs from the pinned roots")
+    filters = scope["directoryFilters"]
+    if not isinstance(filters, list) or not all(isinstance(item, str) for item in filters):
+        raise ValueError("the prepared directory filters are malformed")
+    if recipe["selection"] == "main-modules":
+        directories = {Path(module).relative_to(recipe["root"]) for module in modules}
+        if filters != recipe.get("directoryFilters", []):
+            raise ValueError("the prepared directory filters differ from the pinned main module scope")
+    elif not filters:
+        directories = {Path(".")}
+    else:
+        if filters[0] != "-" or not all(item.startswith("+") for item in filters[1:]):
+            raise ValueError("the prepared package selection lacks its dependency filters")
+        directories = {Path(item[1:]) for item in filters[1:]}
+        if not directories or any(directory.is_absolute() or ".." in directory.parts or directory == Path(".") for directory in directories):
+            raise ValueError("the prepared dependency filters name an invalid package directory")
+    if original["patterns"] != acceptance_profiles.package_patterns(directories):
+        raise ValueError("the prepared package patterns differ from the selected profile scope")
+
+
 def verify_frozen_scope(root, scope_file, reference, cell):
     identity = cell["identity"]
     if not scope_file.is_relative_to(root) or scale.digest(scope_file) != identity["scopeSHA256"]:
@@ -731,19 +770,27 @@ def verify_frozen_scope(root, scope_file, reference, cell):
     if (scope["profileID"] != identity["profile"] or scope["profileManifestSHA256"] != scale.digest(acceptance_profiles.PROFILES)
             or scope["target"] != target or identity["target"] != target or any(scope.get(key) != recipe.get(key) for key in fields)
             or scope.get("hybridIndexAvailable", True) is not (not bool(recipe.get("indexedAdmission")))
-            or "directoryFilters" in recipe and scope.get("directoryFilters") != recipe["directoryFilters"]
             or cell["probes"] != expected_probes(["tool-catalog"] if cell["frontend"] == "native" else query_ids, cell["frontend"], recipe)):
         raise ValueError(f"the passing scope differs from its pinned profile: {cell['id']}")
+    preparation_path = contained_path(root, (scope_file.parent / "preparation.json").relative_to(root))
+    preparation = acceptance_profiles.load(preparation_path)
+    if (preparation.get("status") != "PASS" or preparation.get("scopeSHA256") != identity["scopeSHA256"]
+            or preparation.get("sdkSHA256") != identity["sdkSHA256"] or preparation.get("corpus") != identity["corpus"]
+            or preparation.get("profile") != identity["profile"] or preparation.get("sourceRevision") != identity["fixtureRevision"]
+            or preparation.get("queries") != query_ids or preparation.get("directoryFilters") != scope["directoryFilters"]
+            or preparation.get("offlineGoEnvironment") != oracle_test_scope.OFFLINE):
+        raise ValueError(f"the preparation record does not match the passing profile: {cell['id']}")
+    verify_prepared_workspace(preparation, scope, recipe, modules)
+    if requires_native_preflight(recipe, cell["frontend"]):
+        preflight = preparation.get("nativePreflight")
+        counts = preflight.get("packagesByModule") if isinstance(preflight, dict) else None
+        if (not isinstance(counts, dict) or preflight.get("status") != "PASS" or counts.keys() != set(modules)
+                or not all(type(count) is int and count >= 0 for count in counts.values()) or not sum(counts.values())):
+            raise ValueError(f"the passing cell lacks offline native preparation for its main modules: {cell['id']}")
     packages = recipe.get("cgoCompilePackages")
-    if packages or not scope["indexTests"]:
-        preparation_path = contained_path(root, (scope_file.parent / "preparation.json").relative_to(root))
-        preparation = acceptance_profiles.load(preparation_path)
-        if (preparation.get("status") != "PASS" or preparation.get("scopeSHA256") != identity["scopeSHA256"]
-                or preparation.get("sdkSHA256") != identity["sdkSHA256"]):
-            raise ValueError(f"the preparation record does not match the passing profile: {cell['id']}")
-        if packages and (preparation.get("compiler") != scope.get("compiler") or not scope.get("compiler")
-                         or preparation.get("cgoCompile") != {"status": "PASS", "packages": packages}):
-            raise ValueError(f"the passing cell lacks its offline cgo compilation: {cell['id']}")
+    if packages and (preparation.get("compiler") != scope.get("compiler") or not scope.get("compiler")
+                     or preparation.get("cgoCompile") != {"status": "PASS", "packages": packages}):
+        raise ValueError(f"the passing cell lacks its offline cgo compilation: {cell['id']}")
     native = acceptance_profiles.load(reference)
     if (native["status"] != "PASS" or native["scopeSHA256"] != identity["scopeSHA256"]
             or native["sourceRevision"] != identity["fixtureRevision"] or native["corpus"] != identity["corpus"]
@@ -752,6 +799,8 @@ def verify_frozen_scope(root, scope_file, reference, cell):
             or not isinstance(native.get("answers"), dict) or set(native["answers"]) != set(query_ids)
             or any(native["tools"][key] != identity[key] for key in ("backendSHA256", "sdkSHA256"))):
         raise ValueError(f"the independent oracle differs from the passing profile: {cell['id']}")
+    if preparation["checkout"] != native["checkouts"]["source"]:
+        raise ValueError(f"the prepared checkout differs from the independent oracle: {cell['id']}")
     if not scope["indexTests"]:
         verify_test_free_mirror(scope, preparation, native)
     if targets := recipe.get("definitionFiles"):
