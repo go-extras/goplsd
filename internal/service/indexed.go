@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -246,9 +248,26 @@ func (p *indexPool) status() IndexStatus {
 	return status
 }
 
-func newIndexPool(limits manager.Options, persister *semanticindex.Persister) *indexPool {
+func newIndexPool(limits manager.Options, persister *semanticindex.Persister) (*indexPool, error) {
+	epoch, err := initialIndexEpoch()
+	if err != nil {
+		return nil, err
+	}
 	return &indexPool{persister: persister, groups: make(map[string]*indexGroup), handoffSlots: make(chan struct{}, max(0, limits.MaxInitializations)),
-		maxFiles: limits.MaxFiles, maxBytes: limits.MaxInventoryBytes, maxResultBytes: limits.MaxResultBytes}
+		epoch: epoch, maxFiles: limits.MaxFiles, maxBytes: limits.MaxInventoryBytes, maxResultBytes: limits.MaxResultBytes}, nil
+}
+
+// initialIndexEpoch seeds the indexed backend epoch at random, as the native
+// pool does. Context IDs are derived from the selection and generations restart
+// at one, so a counter that also restarted would give a restarted daemon the
+// identity that a client may still hold from before the restart
+// (docs/contracts.md). The top bit stays clear, so increments can't wrap to 0.
+func initialIndexEpoch() (uint64, error) {
+	var value [8]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return 0, err
+	}
+	return binary.BigEndian.Uint64(value[:]) >> 1, nil
 }
 
 func (p *indexPool) acquire(spec manager.Spec) *indexGroup {

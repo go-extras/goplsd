@@ -131,7 +131,10 @@ func New(config Config, factory manager.Factory) (*Service, error) {
 		config.Logger = slog.New(slog.NewJSONHandler(io.Discard, nil))
 	}
 	observer := NewObserver(config.Logger)
-	index := newIndexPool(config.Limits, config.persister)
+	index, err := newIndexPool(config.Limits, config.persister)
+	if err != nil {
+		return nil, err
+	}
 	index.storeUnavailable = config.artifactStoreUnavailable
 	contexts, err := manager.New(&observedFactory{Factory: factory, observer: observer, index: index}, config.Limits)
 	if err != nil {
