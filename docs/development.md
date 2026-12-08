@@ -877,6 +877,102 @@ python3 scripts/acceptance_overlays.py --broker "$broker" --backend "$backend" \
   --backend-manifest "$backend_manifest" --go "$go" --output "$result"
 ```
 
+`scripts/acceptance_soak.py` (#256) runs the two-hour mixed-project soak on
+the prepared Kubernetes, Ptah, etcd and Tailscale profiles in one owned
+service. Each profile must be rooted at its repository; a committed `go.work`
+is found per worktree. The frozen plan has ten agents: three indexed on
+Kubernetes; indexed, hybrid and native on Ptah; and indexed plus hybrid on
+etcd and on Tailscale. A live editor shares the Ptah indexed agent's
+worktree. Every agent owns a disposable worktree of its repository. The
+worktrees start from a commit of the prepared checkout's exact bytes, so a
+staged profile patch or an added `go.work.sum` is included, and the first
+worktree of each project must match the oracle's checkout digest. The seed,
+distribution, event schedule, derived service limits and the corpus
+revisions, profiles, oracles and base commits are digested into
+`plan.workloadSHA256`. The limits allow every planned context plus two
+replaced worktrees with headroom, so normal load never evicts for capacity.
+Setup attaches every client and checks the topology before the measured
+window: nine indexed contexts and one editor. It then detaches everything,
+idles like the final idle phase to record a baseline, and attaches and checks
+again.
+- Indexed agents send single queries and strict batches. Hybrid agents send
+  index queries and native `go_diagnostics`. The native agent sends
+  diagnostics. Every answer must equal the frozen oracle inside the agent's
+  own worktree. Indexed answers must be fresh, and generations never go back.
+- A saved edit only appends a comment, or every fifth time an exported
+  function, so no oracle location moves. The next answer must carry a
+  successor generation. A diagnostics event saves an undefined name, which
+  must be reported, and then removes it again. A branch event switches to a
+  committed variant and back.
+- Every half hour each agent in turn reattaches, replaces its worktree with
+  a new one, or detaches for the idle TTL plus two minutes. After the idle
+  wait its context must be gone from `goplsd status`, and a removed
+  worktree's context must be gone within the same time. The editor's agent
+  only reattaches. An attached agent's context never changes outside these
+  events.
+- Every 30 seconds the editor inserts an unsaved line into the Ptah agent's
+  churn file. Its definition must follow the overlay while the agent's saved
+  answers stay on the oracle, and it must follow the disk after the document
+  closes.
+- Only `not_ready` is retried, for 60 seconds on any request and for five
+  minutes after a lifecycle event; every retry is counted. Any other refusal,
+  a timeout, a closed stream or a capacity eviction fails the run. Hybrid
+  navigation that never falls back exercises native work only through
+  `go_diagnostics`.
+- A worker that falls behind may finish its events up to 15 minutes after the
+  window. A planned event that never ran, or a client thread that died, fails
+  the schedule gate.
+
+Samples every minute record owned footprint or PSS, CPU, processes,
+descriptors where readable, contexts, clients, backends, queues, index
+snapshots and store files. After the window all clients detach and the
+service idles for at least ten minutes and the TTL plus two minutes. Contexts,
+editors and requests must be gone; backend processes are only recorded. A
+final sequence reattaches every client and is sampled once more. The
+shutdown must leave no owned process (matched by start time, plus anything in
+the broker's process group), no socket, and no file other than the
+configuration, the store and the unlocked `broker.lock` and `backends.lock`.
+`--store default` keeps the store under the runtime directory; `--store
+memory` disables it. These are separate cells. `--runtime-parent` (default
+`/tmp`) and `--work-parent` place the runtime directory and the worktrees;
+keep both on a local disk, since tmpfs counts as memory. SIGTERM and SIGHUP
+stop the clients and remove the worktrees and their branches; an interrupted
+run is BLOCKED. The result records the host's memory and filesystem.
+
+Memory, process and snapshot series are judged per 30-minute cycle against an
+envelope frozen by `--write-envelope` from a reference run of the same plan
+and the same release candidate. Each limit adds an absolute floor of 64 MiB,
+two processes or four snapshots, so ordinary variance between runs is not
+growth. The envelope records its reference run: start time, store mode,
+workload digest, memory metric, host facts, the broker's `version` output, the
+broker, backend and manifest digests, and the corpus revisions. A judged run
+must state the same workload digest, store mode, memory metric and host class
+(target, processor, logical CPUs, filesystem, and memory in whole GiB); the
+resource gate reports the reference it used. An envelope must limit exactly
+memory, processes and snapshots, each with a finite, nonnegative slope,
+plateau and idle maximum, and a run needs three cycle medians and an idle
+value for each series. Anything less is BLOCKED; such a run freezes no
+envelope, and its other gates still decide its status. The envelope's limits
+are recorded with the verdict as the detection limits: with three cycle
+medians, a drift below roughly 2% of the plateau per hour passes. Slow leaks
+in the daemon are caught by a second gate instead: the broker process's own
+memory after the final idle may exceed the baseline idle by at most 32 MiB
+plus the growth of the index's reported retained bytes. The backends are not
+part of it. Where the sampler cannot attribute the broker's own memory, that
+gate is BLOCKED. A run without `--envelope`, a run shorter than two hours, or
+one that never verified an overlay check and an idle eviction is BLOCKED, not
+PASS.
+
+```sh
+python3 scripts/acceptance_soak.py --store default \
+  --project kubernetes="$k8s_prepared,$k8s_scope,$k8s_oracle" \
+  --project ptah-current="$ptah_prepared,$ptah_scope,$ptah_oracle" \
+  --project etcd="$etcd_prepared,$etcd_scope,$etcd_oracle" \
+  --project tailscale="$tailscale_prepared,$tailscale_scope,$tailscale_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --envelope "$envelope" --log-dir "$logs" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies

@@ -1,0 +1,454 @@
+"""Regressions for the mixed-project soak driver."""
+
+import copy
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+
+import acceptance_soak as soak
+import oracle_test_scope
+
+
+class PlanTests(unittest.TestCase):
+    def test_the_schedule_is_frozen_and_respects_idle_windows(self):
+        first, second = soak.plan(7200, 300), soak.plan(7200, 300)
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), len(soak.AGENTS))
+        downtime = 300 + soak.IDLE_MARGIN_SECONDS
+        for index, events in enumerate(first):
+            self.assertEqual(events, sorted(events))
+            kinds = {kind for _, kind in events}
+            if index == soak.EDITOR_AGENT:
+                self.assertFalse(kinds & {"worktree", "idle"})
+            for moment, kind in events:
+                if kind != "idle":
+                    continue
+                inside = [other for other in events if moment < other[0] < moment + downtime]
+                self.assertEqual(inside, [], f"agent {index} has events while detached")
+        idle = sum(kind == "idle" for events in first for _, kind in events)
+        self.assertGreater(idle, 0)
+
+    def test_the_summary_binds_the_workload(self):
+        schedule = soak.plan(7200, 300)
+        summary = soak.plan_summary(schedule, 7200, 300, "default")
+        self.assertEqual(summary, soak.plan_summary(schedule, 7200, 300, "default"))
+        self.assertNotEqual(summary["workloadSHA256"],
+                            soak.plan_summary(schedule, 7200, 300, "memory")["workloadSHA256"])
+        self.assertNotEqual(summary["workloadSHA256"],
+                            soak.plan_summary(soak.plan(7200, 240), 7200, 240, "default")["workloadSHA256"])
+        self.assertEqual(sum(summary["eventCounts"].values()), summary["events"])
+        self.assertIn("native:diagnostics", summary["eventCounts"])
+        self.assertIn("indexed:batch", summary["eventCounts"])
+        self.assertIn("hybrid:diagnostics", summary["eventCounts"])
+
+    def test_the_limits_exceed_the_default_and_the_topology(self):
+        limits = soak.derived_limits()
+        self.assertGreater(limits["maxContexts"], 8)
+        self.assertGreaterEqual(limits["maxContexts"],
+                                limits["indexedContexts"] + limits["nativeConsumers"] + limits["replacedWorktrees"])
+        self.assertEqual(limits["indexedContexts"], 9)
+        self.assertEqual(limits["nativeConsumers"], 5)
+
+
+class FixtureTests(unittest.TestCase):
+    def test_marked_states_only_append(self):
+        original = b"package p\n\nfunc A() {}\n\n"
+        self.assertEqual(soak.state_bytes(original, "original", 4), original)
+        kept = original.rstrip(b"\n")
+        for state in ("comment", "api", "branch", "error"):
+            marked = soak.state_bytes(original, state, 4)
+            self.assertTrue(marked.startswith(kept + b"\n"), state)
+        self.assertIn(b"func GoplsdSoakA4() {}", soak.state_bytes(original, "api", 4))
+        self.assertIn(soak.UNDEFINED.encode(), soak.state_bytes(original, "error", 4))
+        with self.assertRaises(ValueError):
+            soak.state_bytes(original, "other", 4)
+
+    def test_the_overlay_query_defines_in_another_file(self):
+        queries = [{"id": "b", "file": "x.go"}, {"id": "a", "file": "y.go"}, {"id": "c", "file": "z.go"}]
+        answers = {"a": {"definition": [["checkout", "y.go", 3, 5, 3, 6]]},
+                   "b": {"definition": [["checkout", "lib/t.go", 9, 5, 9, 6]]},
+                   "c": {"definition": [["checkout", "vendor/v.go", 1, 1, 1, 2]]}}
+        self.assertEqual(soak.choose_files(answers, queries), ("lib/t.go", queries[0]))
+        answers["b"]["definition"] = [["sdk", "fmt/print.go", 1, 1, 1, 2]]
+        self.assertEqual(soak.choose_files(answers, queries), ("y.go", None))
+        self.assertEqual(soak.choose_files({}, queries), (None, None))
+
+    def test_an_overlay_shifts_only_its_file(self):
+        expected = [["checkout", "a.go", 4, 5, 4, 8], ["checkout", "b.go", 2, 1, 2, 3]]
+        self.assertEqual(soak.shifted(expected, "a.go"),
+                         [["checkout", "a.go", 5, 5, 5, 8], ["checkout", "b.go", 2, 1, 2, 3]])
+
+    def test_diagnostics_text_joins_content(self):
+        result = {"content": [{"type": "text", "text": "1:2-1:3: [Error] "}, {"type": "text", "text": "undefined"}]}
+        self.assertEqual(soak.diagnostics_text(result), "1:2-1:3: [Error] undefined")
+        self.assertEqual(soak.diagnostics_text(None), "")
+
+    def test_project_arguments(self):
+        corpus, *paths = soak.project_argument("etcd=/p,/s.json,/o.json")
+        self.assertEqual((corpus, paths), ("etcd", [Path("/p"), Path("/s.json"), Path("/o.json")]))
+        for text in ("small=/p,/s,/o", "etcd=/p,/s"):
+            with self.assertRaises(Exception):
+                soak.project_argument(text)
+
+
+REFERENCE_RESULT = {"startedAt": "2026-12-01T00:00:00+00:00", "plan": {"workloadSHA256": "w"},
+                    "system": {"target": "linux/amd64", "filesystem": "ext4", "logicalCPUs": 16,
+                               "memoryBytes": 64 << 30, "processor": "EPYC 9454P"},
+                    "candidateSHA256": "c", "candidateVersion": "goplsd v0.2.0 (revision r)", "backendSHA256": "b",
+                    "backendManifestSHA256": "m", "projects": {"etcd": {"revision": "e", "base": "e"}}}
+
+
+def identity(store="default", metric="pssBytes", **changes):
+    return soak.run_identity(dict(REFERENCE_RESULT, **changes), store, metric)
+
+
+class ResourceTests(unittest.TestCase):
+    def series(self, growth, processes=lambda t: 12):
+        return [{"seconds": t, "memoryBytes": (1 << 30) + growth * t, "processes": processes(t), "indexSnapshots": 20}
+                for t in range(0, 7200 + 900, 60)]
+
+    def test_slopes_and_cycles(self):
+        self.assertAlmostEqual(soak.slope_per_hour([(0, 0), (3600, 10), (7200, 20)]), 10)
+        self.assertIsNone(soak.slope_per_hour([(0, 1)]))
+        medians = soak.cycle_medians(self.series(0), "memoryBytes", cycles=4)
+        self.assertEqual(len(medians), 3, "the warm-up and the partial cycle after the window are skipped")
+        self.assertTrue(all(value == 1 << 30 for _, value in medians))
+        self.assertEqual(len(soak.cycle_medians(self.series(0), "memoryBytes")), 4)
+
+    def test_the_envelope_judges_only_its_own_workload(self):
+        idle = [{"memoryBytes": 900 << 20, "processes": 3, "indexSnapshots": 0}] * 3
+        flat = soak.observed_envelope(self.series(0), idle, 4)
+        envelope = soak.envelope_from(flat, identity(), 1.25)
+        self.assertGreater(envelope["metrics"]["memoryBytes"]["maxSlopePerHour"], 0)
+        self.assertEqual(soak.resource_verdict(flat, envelope, identity())[0], "PASS")
+        self.assertEqual(soak.resource_verdict(flat, None, identity())[0], "BLOCKED")
+        self.assertEqual(soak.resource_verdict(flat, envelope, identity(plan={"workloadSHA256": "other"}))[0],
+                         "BLOCKED")
+        self.assertEqual(soak.resource_verdict(flat, envelope, identity(metric="physicalFootprintBytes"))[0],
+                         "BLOCKED")
+        # 180 MB an hour is growth; one more process in a later median is noise.
+        growing = soak.observed_envelope(self.series(50_000), idle, 4)
+        status, reason = soak.resource_verdict(growing, envelope, identity())
+        self.assertEqual(status, "FAIL")
+        self.assertIn("memoryBytes grows", reason)
+        noisy = soak.observed_envelope(self.series(0, lambda t: 12 + (t >= 5400)), idle, 4)
+        self.assertEqual(soak.resource_verdict(noisy, envelope, identity()), ("PASS", None))
+        short = soak.observed_envelope(self.series(0)[:40], idle, 4)
+        self.assertEqual(soak.resource_verdict(short, envelope, identity())[0], "BLOCKED")
+
+    def judged(self):
+        idle = [{"memoryBytes": 900 << 20, "processes": 3, "indexSnapshots": 0}] * 3
+        flat = soak.observed_envelope(self.series(0), idle, 4)
+        return flat, soak.envelope_from(flat, identity(), 1.25), idle
+
+    def test_a_malformed_envelope_or_an_incomplete_run_is_blocked(self):
+        flat, envelope, idle = self.judged()
+        self.assertEqual(soak.resource_verdict(flat, envelope, identity())[0], "PASS")
+        # The reviewer's reproduction: matched identities, no limits, no samples.
+        self.assertEqual(soak.resource_verdict({}, dict(envelope, metrics={}), identity())[0], "BLOCKED")
+        limits = envelope["metrics"]
+        malformed = {
+            "no metrics": {"metrics": {}},
+            "a missing metric": {"metrics": {key: limits[key] for key in ("memoryBytes", "processes")}},
+            "an extra metric": {"metrics": dict(limits, goroutines=limits["processes"])},
+            "a NaN limit": {"metrics": dict(limits, memoryBytes=dict(limits["memoryBytes"], maxPlateau=math.nan))},
+            "an infinite limit": {"metrics": dict(limits,
+                                                  processes=dict(limits["processes"], maxSlopePerHour=math.inf))},
+            "a negative limit": {"metrics": dict(limits, indexSnapshots=dict(limits["indexSnapshots"], maxIdle=-1))},
+            "a missing limit": {"metrics": dict(limits, processes={"maxSlopePerHour": 1, "maxPlateau": 1})},
+            "a boolean limit": {"metrics": dict(limits, processes=dict(limits["processes"], maxPlateau=True))},
+            "no metrics object": {"metrics": None},
+        }
+        for name, change in malformed.items():
+            with self.subTest(name):
+                status, reason = soak.resource_verdict(flat, dict(envelope, **change), identity())
+                self.assertEqual(status, "BLOCKED", reason)
+        self.assertEqual(soak.resource_verdict(flat, [envelope], identity())[0], "BLOCKED")
+        unnamed = dict(envelope, reference=dict(envelope["reference"], memoryMetric=None))
+        self.assertEqual(soak.resource_verdict(flat, unnamed, identity(metric=None))[0], "BLOCKED")
+        nan_plateau = copy.deepcopy(flat)
+        nan_plateau["memoryBytes"]["plateau"] = math.nan
+        missing = {key: row for key, row in flat.items() if key != "indexSnapshots"}
+        incomplete = {"no samples": soak.observed_envelope([], [], 4),
+                      "no idle samples": soak.observed_envelope(self.series(0), [], 4),
+                      "a NaN plateau": nan_plateau, "a missing series": missing, "no series": None}
+        for name, observed in incomplete.items():
+            with self.subTest(name):
+                status, reason = soak.resource_verdict(observed, envelope, identity())
+                self.assertEqual(status, "BLOCKED", reason)
+
+    def test_an_envelope_is_never_frozen_from_missing_or_invalid_values(self):
+        flat, _, idle = self.judged()
+        nan_slope, negative = copy.deepcopy(flat), copy.deepcopy(flat)
+        nan_slope["processes"]["slopePerHour"] = math.nan
+        negative["memoryBytes"]["plateau"] = -1
+        cases = {"no samples": soak.observed_envelope([], [], 4),
+                 "no idle samples": soak.observed_envelope(self.series(0), [], 4),
+                 "two cycles": soak.observed_envelope(self.series(0), idle, 3),
+                 "a NaN slope": nan_slope, "a negative plateau": negative,
+                 "a missing series": {key: row for key, row in flat.items() if key != "processes"}}
+        for name, observed in cases.items():
+            with self.subTest(name), self.assertRaises(soak.Blocked):
+                soak.envelope_from(observed, identity(), 1.25)
+        for metric_kind in (None, ""):
+            with self.subTest(metric_kind=metric_kind), self.assertRaises(soak.Blocked):
+                soak.envelope_from(flat, identity(metric=metric_kind), 1.25)
+
+    def test_the_envelope_is_bound_to_its_reference_run(self):
+        flat, envelope, _ = self.judged()
+        reference = envelope["reference"]
+        self.assertEqual({key: reference[key] for key in ("startedAt", "store", "workloadSHA256", "memoryMetric",
+                                                          "candidateSHA256", "candidateVersion", "backendSHA256",
+                                                          "backendManifestSHA256", "revisions", "system")},
+                         {"startedAt": REFERENCE_RESULT["startedAt"], "store": "default", "workloadSHA256": "w",
+                          "memoryMetric": "pssBytes", "candidateSHA256": "c",
+                          "candidateVersion": "goplsd v0.2.0 (revision r)", "backendSHA256": "b",
+                          "backendManifestSHA256": "m", "revisions": {"etcd": "e"},
+                          "system": REFERENCE_RESULT["system"]})
+        system = REFERENCE_RESULT["system"]
+        # A reboot that moves the reported memory by a few pages keeps the host class.
+        rebooted = identity(system=dict(system, memoryBytes=(64 << 30) - (3 << 20)), startedAt="later")
+        self.assertEqual(soak.resource_verdict(flat, envelope, rebooted), ("PASS", None))
+        others = {"store mode": identity(store="memory"), "workload": identity(plan={"workloadSHA256": "v"}),
+                  "memory metric": identity(metric="physicalFootprintBytes")}
+        for field, value in (("target", "darwin/arm64"), ("processor", "Xeon"), ("logicalCPUs", 8),
+                             ("filesystem", "xfs"), ("memoryBytes", 32 << 30)):
+            others[field] = identity(system=dict(system, **{field: value}))
+        for name, judged in others.items():
+            with self.subTest(name):
+                status, reason = soak.resource_verdict(flat, envelope, judged)
+                self.assertEqual(status, "BLOCKED")
+                self.assertIn("another", reason)
+        unstated = {"no host facts": identity(system={"unavailable": "OSError: x"}),
+                    "no workload": identity(plan={}), "no store mode": identity(store=None)}
+        for name, judged in unstated.items():
+            with self.subTest(name):
+                self.assertEqual(soak.resource_verdict(flat, envelope, judged)[0], "BLOCKED")
+                with self.assertRaises(soak.Blocked):
+                    soak.envelope_from(flat, judged, 1.25)
+        # An envelope that does not name its reference run judges nothing.
+        legacy = {key: value for key, value in envelope.items() if key != "reference"}
+        for name, frozen in {"no reference": legacy, "format 1": dict(envelope, format=1),
+                             "no host class": dict(envelope, reference=dict(reference, hostClass=None))}.items():
+            with self.subTest(name):
+                self.assertEqual(soak.resource_verdict(flat, frozen, identity())[0], "BLOCKED")
+
+    def test_the_verdict_reports_the_reference_run(self):
+        flat, envelope, idle = self.judged()
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(store="default", duration_seconds=7200, write_envelope=None, envelope_margin=1.25,
+                                   output=work / "result.json")
+            run = soak.Soak(args, work, dict(REFERENCE_RESULT, startedAt="later"))
+            run.samples = [dict(row, memoryMetric="pssBytes") for row in self.series(0)]
+            run.idle_samples = idle
+            run.envelope = envelope
+            run.verdict()
+            gate = run.result["gates"]["resources"]
+            self.assertEqual((gate["status"], gate["reference"]), ("PASS", envelope["reference"]))
+            # A malformed envelope file is a BLOCKED gate, not a lost verdict.
+            run.envelope = [envelope]
+            run.verdict()
+            self.assertEqual(run.result["gates"]["resources"]["status"], "BLOCKED")
+
+    def test_a_refused_envelope_keeps_the_other_gates(self):
+        _, _, idle = self.judged()
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            target = work / "envelope.json"
+            args = SimpleNamespace(store="default", duration_seconds=7200, write_envelope=target, envelope_margin=1.25,
+                                   output=work / "result.json")
+            # A reference run without samples cannot freeze an envelope, but its wrong answer still fails it.
+            run = soak.Soak(args, work, dict(REFERENCE_RESULT))
+            run.envelope = None
+            run.ledger.fail("wrong", 1, "query", "differs from the oracle")
+            run.verdict()
+            gates = run.result["gates"]
+            self.assertEqual((run.result["status"], gates["semantic"]["status"]), ("FAIL", "FAIL"))
+            self.assertEqual(gates["resources"]["status"], "BLOCKED")
+            self.assertIn("cannot freeze", gates["resources"]["reason"])
+            self.assertFalse(target.exists())
+            run = soak.Soak(args, work, dict(REFERENCE_RESULT))
+            run.envelope = None
+            run.samples = [dict(row, memoryMetric="pssBytes") for row in self.series(0)]
+            run.idle_samples = idle
+            run.verdict()
+            frozen = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(frozen["reference"], identity())
+            self.assertEqual(run.result["gates"]["resources"]["reference"], identity())
+
+    def test_broker_retention_compares_two_idle_states(self):
+        self.assertEqual(soak.broker_bytes({"pssByRoleBytes": {"broker": 5, "broker-descendants": 900}}), 5)
+        self.assertIsNone(soak.broker_bytes({"pssBytes": 905}))
+        mib = 1 << 20
+        baseline = {"brokerBytes": 100 * mib, "retainedIndexBytes": 0}
+        self.assertEqual(soak.broker_retention(baseline, {"brokerBytes": 120 * mib})["status"], "PASS")
+        self.assertEqual(soak.broker_retention(baseline, {"brokerBytes": 140 * mib})["status"], "FAIL")
+        # Memory the index reports it retains is allowed on top.
+        held = {"brokerBytes": 140 * mib, "retainedIndexBytes": 20 * mib}
+        self.assertEqual(soak.broker_retention(baseline, held)["status"], "PASS")
+        self.assertEqual(soak.broker_retention(baseline, {"brokerBytes": None})["status"], "BLOCKED")
+        self.assertEqual(soak.broker_retention(None, {"brokerBytes": 1})["status"], "BLOCKED")
+
+    def test_reduce(self):
+        self.assertEqual(soak.reduce({"a": {"status": "PASS"}, "b": {"status": "BLOCKED"}}), "BLOCKED")
+        self.assertEqual(soak.reduce({"a": {"status": "FAIL"}, "b": {"status": "BLOCKED"}}), "FAIL")
+        self.assertEqual(soak.reduce({"a": {"status": "PASS"}}), "PASS")
+
+
+class LedgerTests(unittest.TestCase):
+    def test_generations_never_go_back(self):
+        ledger = soak.Ledger()
+        self.assertTrue(ledger.generation(1, {"contextId": "c", "generation": 4}))
+        self.assertTrue(ledger.generation(1, {"contextId": "c", "generation": 4}))
+        self.assertFalse(ledger.generation(1, {"contextId": "c", "generation": 3}))
+        self.assertTrue(ledger.generation(2, {"contextId": "c", "generation": 1}))
+        self.assertTrue(ledger.generation(1, {}))
+
+    def test_report_counts_and_latency(self):
+        ledger = soak.Ledger()
+        for elapsed in (1, 2, 3, 4):
+            ledger.count("indexed", "query", "ok", elapsed)
+        ledger.count("indexed", "query", "refused:timeout")
+        report = ledger.report(2)
+        self.assertEqual(report["counts"]["indexed:query"], {"ok": 4, "refused:timeout": 1})
+        self.assertEqual(report["latency"]["indexed:query"]["maxMs"], 4)
+        self.assertEqual(report["okPerSecond"]["indexed:query"], 2)
+
+
+class WorkerTests(unittest.TestCase):
+    def worker(self, root, other, selected, cohort_index=0):
+        project = SimpleNamespace(selected=selected, fixed={"sdk": other}, answers={}, churn="a.go")
+        fake = SimpleNamespace(projects={soak.AGENTS[cohort_index][0]: project}, ledger=soak.Ledger())
+        worker = soak.Worker(fake, cohort_index)
+        worker.root = root
+        worker.scope = oracle_test_scope.Scope({"checkout": root}, {"sdk": other})
+        return worker
+
+    def test_a_location_in_another_worktree_is_a_cross_worktree_answer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            root, other, elsewhere = base / "w1", base / "sdk", base / "w2"
+            for folder in (root, other, elsewhere):
+                folder.mkdir()
+                (folder / "a.go").write_text("package p\n\nfunc Aaa() {}\n")
+            worker = self.worker(root, other, {("checkout", "a.go")})
+            span = {"start": {"line": 2, "character": 5}, "end": {"line": 2, "character": 8}}
+            inside = {"uri": (root / "a.go").as_uri(), "range": span}
+            self.assertEqual(worker.locations([inside]), [["checkout", "a.go", 2, 5, 2, 8]])
+            self.assertEqual(worker.locations([]), [])
+            with self.assertRaises(soak.Unexpected) as raised:
+                worker.locations([{"uri": (elsewhere / "a.go").as_uri(), "range": span}])
+            self.assertEqual(raised.exception.category, "cross-worktree")
+            with self.assertRaises(soak.Unexpected) as raised:
+                worker.locations(None)
+            self.assertEqual(raised.exception.category, "wrong")
+
+    def test_a_saved_change_needs_a_successor_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            worker = self.worker(root, root.parent, set())
+            worker.check_identity({"contextId": "c", "generation": 3}, False)
+            with self.assertRaises(soak.Unexpected) as raised:
+                worker.check_identity({"contextId": "c", "generation": 3}, True)
+            self.assertEqual(raised.exception.category, "stale")
+            worker.check_identity({"contextId": "c", "generation": 4}, True)
+            with self.assertRaises(soak.Unexpected) as raised:
+                worker.check_identity({"contextId": "d", "generation": 1}, False)
+            self.assertEqual(raised.exception.category, "retention")
+            # A lifecycle event clears the identity before it attaches again.
+            worker.identity = None
+            worker.check_identity({"contextId": "d", "generation": 1}, True)
+            worker.identity = None
+            with self.assertRaises(soak.Unexpected):
+                worker.check_identity({"contextId": "c", "generation": 2}, False)
+
+    def test_an_indexed_answer_must_be_fresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            worker = self.worker(root, root.parent, set())
+            meta = {"_meta": {soak.indexed_scale.CONTEXT_META: {"fresh": True, "identity": {"generation": 2}}}}
+            self.assertEqual(worker.identity_of(meta), {"generation": 2})
+            meta["_meta"][soak.indexed_scale.CONTEXT_META]["fresh"] = False
+            with self.assertRaises(soak.Unexpected):
+                worker.identity_of(meta)
+
+
+@unittest.skipIf(shutil.which("git") is None, "needs git")
+class WorktreeTests(unittest.TestCase):
+    def git(self, repository, env, *words):
+        return subprocess.run(["git", "-C", str(repository), *words], env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def repository(self, base, env):
+        repository = base / "repository"
+        repository.mkdir()
+        (repository / "a.go").write_text("package p\n\nfunc Aaa() {}\n")
+        for words in (("init", "-q"), ("add", "a.go"), ("commit", "-q", "-m", "base")):
+            self.git(repository, env, *words)
+        return repository, self.git(repository, env, "rev-parse", "HEAD")
+
+    def test_a_clean_checkout_is_its_own_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+            repository, revision = self.repository(Path(directory).resolve(), env)
+            project = SimpleNamespace(repository=repository, revision=revision, corpus="c")
+            self.assertEqual(soak.Project.base_commit(project, env, 60), revision)
+            # An added file such as go.work.sum is part of the prepared bytes.
+            (repository / "go.work.sum").write_text("sum\n")
+            base = soak.Project.base_commit(project, env, 60)
+            self.assertNotEqual(base, revision)
+            self.assertEqual(self.git(repository, env, "show", base + ":go.work.sum"), "sum")
+            self.assertEqual(self.git(repository, env, "status", "--porcelain"), "?? go.work.sum")
+
+    def test_the_branch_holds_the_api_state_and_worktrees_start_original(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+            repository, revision = self.repository(base, env)
+            # A prepared checkout may carry a staged profile patch the oracle saw.
+            original = "//go:build !ts_omit_ssh\n\npackage p\n\nfunc Aaa() {}\n"
+            (repository / "a.go").write_text(original)
+            self.git(repository, env, "add", "a.go")
+            project = SimpleNamespace(repository=repository, revision=revision, churn="a.go", fixed={}, corpus="c",
+                                      record={"checkouts": {"source": {
+                                          "afterSHA256": soak.guard.snapshot_checkout(repository)["sha256"]}}},
+                                      verified=False)
+            project.base = soak.Project.base_commit(project, env, 60)
+            self.assertNotEqual(project.base, revision)
+            self.assertEqual(project.base, soak.Project.base_commit(project, env, 60), "the base is reproducible")
+            self.assertEqual(self.git(repository, env, "status", "--porcelain"), "M  a.go")
+            fake = SimpleNamespace(projects={soak.AGENTS[0][0]: project}, work=base, git_env=env,
+                                   args=SimpleNamespace(timeout=60))
+            worker = soak.Worker(fake, 0)
+            worker.create_worktree()
+            self.assertTrue(project.verified)
+            self.assertEqual(worker.churn_path.read_text(), original)
+            branch = subprocess.run(["git", "-C", str(repository), "show", f"{worker.branch}:a.go"], env=env,
+                                    check=True, capture_output=True).stdout
+            self.assertEqual(branch, soak.state_bytes(original.encode(), "branch", 0))
+            first = worker.root
+            worker.remove_worktree()
+            worker.cycle += 1
+            worker.create_worktree()
+            self.assertNotEqual(worker.root, first)
+            self.assertFalse(first.exists())
+            worker.git("checkout", "--quiet", worker.branch)
+            self.assertEqual(worker.churn_path.read_bytes(), branch)
+            worker.git("checkout", "--quiet", "--detach", project.base)
+            self.assertEqual(worker.churn_path.read_text(), original)
+            worker.cycle += 1
+            project.verified = False
+            project.record["checkouts"]["source"]["afterSHA256"] = "0" * 64
+            with self.assertRaises(soak.Blocked):
+                worker.create_worktree()
+
+
+if __name__ == "__main__":
+    unittest.main()
