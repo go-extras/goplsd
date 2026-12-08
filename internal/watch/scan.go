@@ -173,6 +173,7 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	if !equivalent && journal == nil && bulkSubtreeLayout(options, previous) {
 		s.subtrees = previous.reuseTree
 		if s.subtrees != nil && previous.HasAliases && len(previous.Entries) >= 16384 {
+			s.bulk.setDirectoryCursors(options.checkoutCursors)
 			s.bulk.enableSubtreeWorkers()
 		}
 	}

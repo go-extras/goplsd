@@ -11,6 +11,13 @@ import (
 
 type bulkDirectoryProof struct{}
 
+type checkoutDirectoryCursors struct{}
+
+func newCheckoutDirectoryCursors() *checkoutDirectoryCursors { return nil }
+func (*checkoutDirectoryCursors) clear()                     {}
+
+func (*bulkDirectoryProof) setDirectoryCursors(*checkoutDirectoryCursors) {}
+
 const supportsShallowBulk = false
 
 func (*bulkDirectoryProof) enableSubtreeWorkers() {}

@@ -45,10 +45,15 @@ type bulkDirectoryProof struct {
 	device         int32
 	verifiedDevice bool
 	workers        chan *bulkDirectoryProof
+	cursors        *checkoutDirectoryCursors
 	// equivalentIndex is attach-only evidence from a narrow Git index reader.
 	// Ordinary freshness verification leaves both fields empty.
 	equivalentRoot  string
 	equivalentIndex *gitindex.Index
+}
+
+func (proof *bulkDirectoryProof) setDirectoryCursors(cursors *checkoutDirectoryCursors) {
+	proof.cursors = cursors
 }
 
 // Partial proofs run from the serial inventory walk, so they have no outer
@@ -60,7 +65,7 @@ func (proof *bulkDirectoryProof) enableSubtreeWorkers() {
 	}
 	proof.workers = make(chan *bulkDirectoryProof, count)
 	for range count {
-		proof.workers <- &bulkDirectoryProof{workers: proof.workers}
+		proof.workers <- &bulkDirectoryProof{workers: proof.workers, cursors: proof.cursors}
 	}
 }
 
@@ -457,15 +462,27 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 		return false
 	}
 	child := manifest.nodes[index]
-	nested, opened, err := openBulkDirectory(parent, child.path[child.nameOffset:])
-	if err != nil {
-		return false
+	name := child.path[child.nameOffset:]
+	nested, opened := proof.cursors.take(parent, name, child.path)
+	reused := nested != nil
+	if !reused {
+		var err error
+		nested, opened, err = openBulkDirectory(parent, name)
+		if err != nil {
+			return false
+		}
 	}
 	valid := opened.Mode() == entries[child.path].Mode && proof.sameDeepDirectory(index, opened)
 	if valid && worker == proof {
 		valid = worker.walkDeep(ctx, nested, opened, manifest, entries, index, cutoff)
 	} else if valid {
 		valid = worker.matchDeepStream(ctx, nested, opened, manifest, entries, index, cutoff)
+	}
+	if valid && ctx.Err() == nil && proof.cursors.retain(child.path, nested, reused) {
+		return true
+	}
+	if reused {
+		retainedCheckoutCursors.Add(-1)
 	}
 	return nested.Close() == nil && valid
 }
