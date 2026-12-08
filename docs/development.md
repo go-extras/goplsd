@@ -709,9 +709,11 @@ A packaged CLI can be selected with `GOPLSD_TEST_BINARY`; native lifecycle
 requires `GOPLSD_TEST_PLATFORM_LIFECYCLE=1`. The same opt-in runs
 `TestNativeLifecycleRefusalAndRecovery`: a mismatched backend manifest and a
 registry in an unsupported format must change nothing, one injected activation
-failure must restore the working generation, and an update to a linked SDK in a
-non-default location must record and use that SDK while `PATH` names a failing
-`go` first. `TestNativePreviousReleaseUpgrade` also needs an extracted previous
+failure must restore the working generation, and an update to a copy of the
+SDK in a non-default location must record the copy's launcher while `PATH`
+names a failing `go` first. The running service must resolve the `go` in the
+copy's GOROOT, not the original, and report its version. The copy hard-links
+files where it can, because Linux resolves a symbolic link to the original. `TestNativePreviousReleaseUpgrade` also needs an extracted previous
 release package: `GOPLSD_TEST_PREVIOUS_GOPLSD` and
 `GOPLSD_TEST_PREVIOUS_PRIVATE_GOPLS` select its binaries, with the backend
 manifest beside the backend, and the optional `GOPLSD_TEST_PREVIOUS_VERSION`

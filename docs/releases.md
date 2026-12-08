@@ -204,8 +204,10 @@ paths. The required test inventory is defined in
 - Live editors retained while saved-file contexts expire under idle policy.
 - Native per-user install, start, stop, update, rollback and uninstall.
 - Refusal of a mismatched backend manifest and of an unsupported registry,
-  recovery from one failed activation, and a linked SDK in a non-default
-  location selected ahead of a failing `go` on `PATH`.
+  recovery from one failed activation, and an update to a copy of the Go SDK in
+  a non-default location while `PATH` names a failing `go` first: the
+  installation records the copy's launcher, and the running service resolves
+  the `go` in the copy's GOROOT and reports its version until rollback.
 - Registry prior-format migration and preservation of accepted bytes on refusal.
 - Forced process termination immediately before atomic registry publication and
   immediately after publication but before directory durability, for both

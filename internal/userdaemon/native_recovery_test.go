@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,8 +29,8 @@ var errInjectedStart = errors.New("injected native start failure")
 // TestNativeLifecycleRefusalAndRecovery uses the packaged binaries and the real
 // per-user service manager. A mismatched backend manifest and an unsupported
 // registry change nothing, one failed activation restores the working
-// generation, and a linked SDK in a non-default location is recorded and used
-// even when PATH selects a failing go launcher first.
+// generation, and a copy of the SDK in a non-default location is recorded and
+// used even when PATH selects a failing go launcher first.
 func TestNativeLifecycleRefusalAndRecovery(t *testing.T) {
 	binary, backend, goPath := nativeLifecycleInputs(t)
 	c := qt.New(t)
@@ -60,9 +62,9 @@ func TestNativeLifecycleRefusalAndRecovery(t *testing.T) {
 	n.unchanged(binary, initial)
 	n.answers(binary, indexed)
 
-	// The update records the linked launcher, not a PATH lookup. PATH names a
+	// The update records the copied launcher, not a PATH lookup. PATH names a
 	// failing go first; the service must still resolve the selected SDK.
-	alternate, err := linkedGoSDK(ctx, goPath, n.base, os.Environ())
+	alternate, err := copiedGoSDK(ctx, goPath, n.base, os.Environ())
 	c.Assert(err, qt.IsNil)
 	decoy := nativeDecoyGo(t, n.base)
 	environment := setEnvironment(os.Environ(), "PATH", decoy+string(filepath.ListSeparator)+os.Getenv("PATH"))
@@ -71,13 +73,13 @@ func TestNativeLifecycleRefusalAndRecovery(t *testing.T) {
 	c.Assert(selected.Ready, qt.IsTrue)
 	c.Assert(selected.Executable, qt.Equals, initial.Executable)
 	c.Assert(selected.Go, qt.Equals, alternate)
-	n.sdk(binary, alternate)
+	c.Assert(n.sdk(binary, alternate), qt.Equals, alternate)
 	n.answers(binary, indexed)
 	n.run(binary, "daemon", "rollback", "--install-dir", n.installDir, "--json")
 	restored := n.status(binary)
 	c.Assert(restored.Ready, qt.IsTrue)
 	c.Assert(restored.Go, qt.Equals, goPath)
-	n.sdk(binary, goPath)
+	c.Assert(n.sdk(binary, goPath), qt.Not(qt.Equals), alternate)
 	n.answers(binary, indexed)
 
 	registry := n.registry()
@@ -331,9 +333,11 @@ func (n *nativeInstallation) failActivation(binary, backend, manifest string) {
 	n.c.Assert(restored, qt.DeepEquals, working)
 }
 
-// sdk compares the SDK the running service resolved for the fixture with the
-// selected launcher: the same executable and the version it reports.
-func (n *nativeInstallation) sdk(binary, launcher string) {
+// sdk returns the go executable that the running service resolved for the
+// fixture after comparing it with the selected launcher: the executable in the
+// GOROOT that launcher reports, and the version it reports. The service
+// resolves symbolic links in that path; a copied SDK has none.
+func (n *nativeInstallation) sdk(binary, launcher string) string {
 	n.t.Helper()
 	var doctor struct {
 		Result struct {
@@ -351,11 +355,12 @@ func (n *nativeInstallation) sdk(binary, launcher string) {
 	version, err := goEnvironmentValue(n.ctx, launcher, os.Environ(), "GOVERSION")
 	n.c.Assert(err, qt.IsNil)
 	n.c.Assert(profile.GoVersion, qt.Equals, version)
-	resolved, err := filepath.EvalSymlinks(profile.GoPath)
+	root, err := goEnvironmentValue(n.ctx, launcher, os.Environ(), "GOROOT")
 	n.c.Assert(err, qt.IsNil)
-	expected, err := filepath.EvalSymlinks(launcher)
+	expected, err := filepath.EvalSymlinks(filepath.Join(root, "bin", filepath.Base(launcher)))
 	n.c.Assert(err, qt.IsNil)
-	n.c.Assert(resolved, qt.Equals, expected)
+	n.c.Assert(profile.GoPath, qt.Equals, expected)
+	return profile.GoPath
 }
 
 // injectStartFailure fails the user manager's first start request for any
@@ -423,27 +428,92 @@ func nativeMismatchedManifest(t *testing.T, backend, directory string) string {
 	return mismatched
 }
 
-// linkedGoSDK links the selected launcher's GOROOT into a directory whose
-// name contains a space and a non-ASCII character. The go command derives
-// GOROOT from its executable path, so the link is a complete SDK at a
-// non-default location without copying the toolchain.
-func linkedGoSDK(ctx context.Context, goPath, directory string, environment []string) (string, error) {
+// copiedGoSDK reproduces the selected launcher's GOROOT in a directory whose
+// name contains a space and a non-ASCII character, and returns its launcher.
+// The go command derives GOROOT from its executable path. On Linux that path
+// comes from /proc/self/exe with links resolved, and the service resolves
+// links in the launcher path, so a symbolic link would select the original
+// SDK again. Files are hard-linked where the filesystem allows it and copied
+// otherwise. Parts, relative to GOROOT, limit the copy; none copies all of it.
+func copiedGoSDK(ctx context.Context, goPath, directory string, environment []string, parts ...string) (string, error) {
 	root, err := goEnvironmentValue(ctx, goPath, environment, "GOROOT")
 	if err != nil {
 		return "", err
 	}
-	link := filepath.Join(directory, "sdk space ž", "go")
-	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+	duplicate := filepath.Join(directory, "sdk space ž", "go")
+	if err := os.MkdirAll(duplicate, 0o700); err != nil {
 		return "", err
 	}
-	if err := os.Symlink(root, link); err != nil {
-		return "", err
+	if len(parts) == 0 {
+		parts = []string{"."}
+	}
+	for _, part := range parts {
+		if err := copySDKPart(ctx, root, duplicate, filepath.Join(root, part)); err != nil {
+			return "", fmt.Errorf("copy Go SDK %s: %w", root, err)
+		}
 	}
 	name := "go"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	return filepath.Join(link, "bin", name), nil
+	return filepath.Join(duplicate, "bin", name), nil
+}
+
+func copySDKPart(ctx context.Context, root, duplicate, part string) error {
+	return filepath.WalkDir(part, func(source string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(root, source)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(duplicate, relative)
+		switch {
+		case entry.IsDir():
+			return os.MkdirAll(target, 0o700)
+		case entry.Type()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(source)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case entry.Type().IsRegular():
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			// Removing a read-only file on Windows clears the attribute first,
+			// which would change the original through a shared link.
+			if (runtime.GOOS != "windows" || info.Mode().Perm()&0o200 != 0) && os.Link(source, target) == nil {
+				return nil
+			}
+			return copyRegularFile(source, target, info.Mode().Perm())
+		default:
+			return fmt.Errorf("unsupported SDK entry %s", source)
+		}
+	})
+}
+
+func copyRegularFile(source, target string, mode os.FileMode) (err error) {
+	// #nosec G304 G703 -- Reads a file of the explicitly selected Go SDK.
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, input.Close()) }()
+	// #nosec G302 G304 G703 -- Creates a new file in this test's owned SDK copy
+	// with the source mode, so executables stay executable.
+	output, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, output.Close()) }()
+	_, err = io.Copy(output, input)
+	return err
 }
 
 func goEnvironmentValue(ctx context.Context, launcher string, environment []string, key string) (string, error) {
