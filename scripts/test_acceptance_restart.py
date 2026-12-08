@@ -164,13 +164,40 @@ class ModuleCacheTests(unittest.TestCase):
         self.assertIsNone(restart.module_root({"q": {"references": [["checkout", "a.go", 1, 1, 1, 2]]}}))
 
     def test_hiding_removes_the_tree_and_zip_until_restored(self):
+        rename = Path.rename
+
+        def require_writable_directory(source, destination):
+            mode = source.lstat().st_mode
+            if os.name == "posix" and stat.S_ISDIR(mode) and not mode & stat.S_IWUSR:
+                raise PermissionError("renaming this directory requires owner write permission")
+            return rename(source, destination)
+
         before = restart.cache_manifest(self.cache)
-        renamed = restart.hide_module(self.cache, self.module)
-        self.assertFalse((self.cache / self.module).exists())
-        self.assertFalse((self.cache / "cache/download/k8s.io/klog/v2/@v/v2.1.0.zip").exists())
-        self.assertTrue((self.cache / "cache/download/k8s.io/klog/v2/@v/v2.1.0.mod").exists())
-        self.assertEqual(len(renamed), 3)
-        restart.restore_module(renamed)
+        extracted = self.cache / self.module
+        mode = stat.S_IMODE(extracted.stat().st_mode)
+        with mock.patch.object(Path, "rename", require_writable_directory):
+            renamed = restart.hide_module(self.cache, self.module)
+            self.assertFalse(extracted.exists())
+            downloads = self.cache / "cache/download/k8s.io/klog/v2/@v"
+            self.assertFalse((downloads / "v2.1.0.zip").exists())
+            self.assertTrue((downloads / "v2.1.0.mod").exists())
+            self.assertEqual(len(renamed), 3)
+            self.assertEqual(stat.S_IMODE(renamed[0][1].stat().st_mode), mode)
+            restart.restore_module(renamed)
+        self.assertEqual(stat.S_IMODE(extracted.stat().st_mode), mode)
+        self.assertEqual(restart.cache_manifest(self.cache), before)
+
+    def test_hiding_rolls_back_a_partial_move(self):
+        rename = Path.rename
+
+        def fail_on_zip(source, destination):
+            if source.suffix == ".zip":
+                raise PermissionError("renaming the dependency zip failed")
+            return rename(source, destination)
+
+        before = restart.cache_manifest(self.cache)
+        with mock.patch.object(Path, "rename", fail_on_zip), self.assertRaises(PermissionError):
+            restart.hide_module(self.cache, self.module)
         self.assertEqual(restart.cache_manifest(self.cache), before)
 
     def test_a_module_that_is_not_extracted_is_blocked(self):

@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -134,6 +135,23 @@ def module_root(answers):
     return None
 
 
+def rename_cache_entry(source, destination):
+    """Move an entry in the disposable cache while preserving its mode."""
+    mode = source.lstat().st_mode
+    if not stat.S_ISDIR(mode) or mode & stat.S_IWUSR:
+        source.rename(destination)
+        return
+    mode = stat.S_IMODE(mode)
+    # Some file systems require a writable directory even for a sibling rename.
+    source.chmod(mode | stat.S_IWUSR)
+    moved = source
+    try:
+        source.rename(destination)
+        moved = destination
+    finally:
+        moved.chmod(mode)
+
+
 def hide_module(cache, module):
     """Hide an extracted module and its download zip; return the renames to undo."""
     name, version = module.name.rsplit("@", 1)
@@ -142,19 +160,21 @@ def hide_module(cache, module):
     if not targets[0].is_dir():
         raise Blocked("the selected dependency is not extracted in the module cache")
     renamed = []
-    for target in targets:
-        if target.exists():
-            hidden = target.with_name(target.name + HIDDEN)
-            # The module cache makes extracted trees read-only. Renaming a
-            # directory needs no write permission on itself in place.
-            target.rename(hidden)
-            renamed.append((target, hidden))
+    try:
+        for target in targets:
+            if target.exists():
+                hidden = target.with_name(target.name + HIDDEN)
+                rename_cache_entry(target, hidden)
+                renamed.append((target, hidden))
+    except OSError:
+        restore_module(renamed)
+        raise
     return renamed
 
 
 def restore_module(renamed):
     for target, hidden in reversed(renamed):
-        hidden.rename(target)
+        rename_cache_entry(hidden, target)
 
 
 def cache_manifest(cache):
