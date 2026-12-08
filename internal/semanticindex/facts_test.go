@@ -581,23 +581,64 @@ func use(item *Item, reader Reader) {
 	reader.Get("interface")
 }
 `
-	index := queryFixture(t, "dense", text)
-	query := fixtureQuery(text, "item.Get", len("item."))
-	result, err := index.Lookup(t.Context(), query, true)
 	want := []Span{
 		{File: "fixture.go", StartLine: 5, StartColumn: 13, EndLine: 5, EndColumn: 16},
 		{File: "fixture.go", StartLine: 10, StartColumn: 6, EndLine: 10, EndColumn: 9},
 		{File: "fixture.go", StartLine: 11, StartColumn: 8, EndLine: 11, EndColumn: 11},
 	}
-	if err != nil || !slices.Equal(result.Locations, want) {
-		t.Fatalf("ordinary method references = %+v, %v; want %+v", result.Locations, err, want)
-	}
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			query := fixtureQuery(text, "item.Get", len("item."))
+			result, err := index.Lookup(t.Context(), query, true)
+			if err != nil || !slices.Equal(result.Locations, want) {
+				t.Fatalf("ordinary method references = %+v, %v; want %+v", result.Locations, err, want)
+			}
 
-	possible := strings.Replace(text, "Get() T", "Get(string) *Status", 1)
-	index = queryFixture(t, "dense", possible)
-	query = fixtureQuery(possible, "item.Get", len("item."))
-	if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("potential correspondence with an unsupported receiver = %v; want unsupported", err)
+			possible := strings.Replace(text, "Get() T", "Get(string) *Status", 1)
+			index = queryFixture(t, layout, possible)
+			query = fixtureQuery(possible, "item.Get", len("item."))
+			if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("potential correspondence with an unsupported receiver = %v; want unsupported", err)
+			}
+		})
+	}
+}
+
+func TestOrdinaryMethodReferencesWithAnUnrelatedLocalSignature(t *testing.T) {
+	const text = `package fixture
+
+type Item struct{}
+func (*Item) Get(string) {}
+
+func use(item *Item) {
+	type LocalArg struct{}
+	type Local interface{ Get(LocalArg); Other() }
+	var local Local
+	local.Get(LocalArg{})
+	item.Get("direct")
+}
+`
+	want := []Span{
+		{File: "fixture.go", StartLine: 3, StartColumn: 13, EndLine: 3, EndColumn: 16},
+		{File: "fixture.go", StartLine: 10, StartColumn: 6, EndLine: 10, EndColumn: 9},
+	}
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			index := queryFixture(t, layout, text)
+			query := fixtureQuery(text, "item.Get", len("item."))
+			result, err := index.Lookup(t.Context(), query, true)
+			if err != nil || !slices.Equal(result.Locations, want) {
+				t.Fatalf("references with an unrelated local signature = %+v, %v; want %+v", result.Locations, err, want)
+			}
+
+			possible := strings.Replace(text, "; Other()", "", 1)
+			index = queryFixture(t, layout, possible)
+			query = fixtureQuery(possible, "item.Get", len("item."))
+			if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) {
+				t.Fatalf("potential correspondence with a local signature = %v; want unsupported", err)
+			}
+		})
 	}
 }
 

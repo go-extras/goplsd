@@ -179,6 +179,27 @@ func TestArtifactFormatRefusesDamagedPayloads(t *testing.T) {
 	refused("missing body byte", resign(body[:len(body)-1]), errArtifactCorrupt)
 }
 
+func TestArtifactFormatRefusesInvalidReceiverMethodOrder(t *testing.T) {
+	for _, name := range []string{"unsorted", "duplicate"} {
+		t.Run(name, func(t *testing.T) {
+			value := goldenArtifact(t)
+			methods := denseOf(t, value).methods.facts[1].receiver.methods
+			if name == "unsorted" {
+				slices.Reverse(methods)
+			} else {
+				methods[1] = methods[0]
+			}
+			data, err := encodeArtifact(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := decodeArtifact(data, value.key); got != nil || !errors.Is(err, errArtifactCorrupt) {
+				t.Fatalf("decode with %s method IDs = %v, %v; want corrupt artifact", name, got != nil, err)
+			}
+		})
+	}
+}
+
 func denseOf(t *testing.T, value *artifact) *denseFacts {
 	t.Helper()
 	dense, ok := value.facts.(*denseFacts)
