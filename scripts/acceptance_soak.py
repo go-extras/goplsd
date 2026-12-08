@@ -26,6 +26,8 @@ import os
 from pathlib import Path
 import platform
 import random
+import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -35,6 +37,7 @@ import time
 import traceback
 
 import acceptance_guard as guard
+import acceptance_runtime as runtime_info
 import acceptance_navigation as navigation
 import acceptance_overlays as overlays
 import acceptance_restart as restart
@@ -68,6 +71,9 @@ RECOVERY_SECONDS = 60
 # A new or evicted context may rebuild its index before it answers.
 LIFECYCLE_RECOVERY_SECONDS = 300
 REQUEST_SECONDS = 120
+# A worker that falls behind may finish its planned events this long after the
+# window; events still left then are dropped and fail the schedule gate.
+GRACE_SECONDS = 900
 SERVICE_REQUEST_SECONDS = 120
 API_EVERY = 5
 WEIGHTS = {"indexed": (("query", 12), ("batch", 4), ("edit", 3), ("branch", 1)),
@@ -76,13 +82,19 @@ WEIGHTS = {"indexed": (("query", 12), ("batch", 4), ("edit", 3), ("branch", 1)),
 LIFECYCLE = ("reattach", "worktree", "idle")
 RETRYABLE = {"not_ready"}
 UNDEFINED = "goplsdSoakUndefined"
+# Fixed identities and dates make the soak's commits, and so the workload
+# digest an envelope is bound to, the same on every run.
 REVISION_ENV = {"GIT_AUTHOR_NAME": "soak", "GIT_AUTHOR_EMAIL": "soak@example.invalid",
-                "GIT_COMMITTER_NAME": "soak", "GIT_COMMITTER_EMAIL": "soak@example.invalid"}
+                "GIT_COMMITTER_NAME": "soak", "GIT_COMMITTER_EMAIL": "soak@example.invalid",
+                "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"}
 # A resource envelope allows its matched run's slope times the margin plus
 # this fraction of the matched plateau per hour, so a flat reference is not a
 # zero-tolerance gate.
 SLOPE_FLOOR_FRACTION = .02
 ENVELOPE_METRICS = ("memoryBytes", "processes", "indexSnapshots")
+# Absolute tolerances, so that one process or snapshot more in a median, or
+# ordinary memory variance between matched runs, is not growth.
+ABSOLUTE_FLOORS = {"memoryBytes": 64 << 20, "processes": 2, "indexSnapshots": 4}
 
 
 class Blocked(restart.Blocked):
@@ -133,7 +145,7 @@ def plan(duration, idle_ttl, seed=SEED):
     return schedule
 
 
-def plan_summary(schedule, duration, idle_ttl, store):
+def plan_summary(schedule, duration, idle_ttl, store, inputs=None):
     counts = {}
     for index, events in enumerate(schedule):
         cohort = AGENTS[index][1]
@@ -142,7 +154,9 @@ def plan_summary(schedule, duration, idle_ttl, store):
             counts[key] = counts.get(key, 0) + 1
     frozen = {"seed": SEED, "agents": AGENTS, "editorAgent": EDITOR_AGENT, "durationSeconds": duration,
               "idleTTLSeconds": idle_ttl, "store": store, "limits": derived_limits(), "schedule": schedule,
-              "apiEvery": API_EVERY, "tickSeconds": TICK_SECONDS, "cycleSeconds": CYCLE_SECONDS}
+              "apiEvery": API_EVERY, "tickSeconds": TICK_SECONDS, "cycleSeconds": CYCLE_SECONDS,
+              # The corpus revisions, profiles and oracles are part of the workload.
+              "inputs": inputs}
     digest = hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest()
     return {"workloadSHA256": digest, "eventCounts": dict(sorted(counts.items())),
             "events": sum(len(events) for events in schedule), "limits": frozen["limits"], "seed": SEED,
@@ -206,21 +220,21 @@ def slope_per_hour(points):
     return sum((t - mean_t) * (v - mean_v) for t, v in points) / spread * 3600
 
 
-def cycle_medians(samples, metric, cycle=CYCLE_SECONDS, warmup=1):
-    """Median of a metric per equivalent cycle, skipping the warm-up cycles."""
+def cycle_medians(samples, metric, cycle=CYCLE_SECONDS, warmup=1, cycles=None):
+    """Median of a metric per equivalent cycle, skipping the warm-up and any partial cycle after the window."""
     buckets = {}
     for sample in samples:
         value = sample.get(metric)
         if value is not None:
             buckets.setdefault(int(sample["seconds"] // cycle), []).append(value)
     return [((number + .5) * cycle, statistics.median(values)) for number, values in sorted(buckets.items())
-            if number >= warmup]
+            if number >= warmup and (cycles is None or number < cycles)]
 
 
-def observed_envelope(samples, idle):
+def observed_envelope(samples, idle, cycles=None):
     rows = {}
     for metric in ENVELOPE_METRICS:
-        medians = cycle_medians(samples, metric)
+        medians = cycle_medians(samples, metric, cycles=cycles)
         idle_values = [row[metric] for row in idle if row.get(metric) is not None]
         rows[metric] = {"cycles": len(medians), "slopePerHour": slope_per_hour(medians),
                         "plateau": max((value for _, value in medians), default=None),
@@ -233,10 +247,12 @@ def envelope_from(observed, digest, metric_kind, margin):
     for metric, row in observed.items():
         if row["plateau"] is None or row["slopePerHour"] is None or row["idle"] is None:
             raise Blocked(f"the matched run lacks a {metric} series")
-        limits[metric] = {"maxSlopePerHour": max(row["slopePerHour"], 0) * margin + row["plateau"] * SLOPE_FLOOR_FRACTION,
-                          "maxPlateau": row["plateau"] * margin, "maxIdle": row["idle"] * margin}
+        floor = ABSOLUTE_FLOORS[metric]
+        limits[metric] = {"maxSlopePerHour": max(row["slopePerHour"], 0) * margin
+                          + max(row["plateau"] * SLOPE_FLOOR_FRACTION, floor),
+                          "maxPlateau": row["plateau"] * margin + floor, "maxIdle": row["idle"] * margin + floor}
     return {"format": 1, "workloadSHA256": digest, "memoryMetric": metric_kind, "margin": margin,
-            "slopeFloorFraction": SLOPE_FLOOR_FRACTION, "metrics": limits}
+            "slopeFloorFraction": SLOPE_FLOOR_FRACTION, "absoluteFloors": ABSOLUTE_FLOORS, "metrics": limits}
 
 
 def resource_verdict(observed, envelope, digest, metric_kind):
@@ -358,6 +374,32 @@ class Project:
             raise Blocked(f"{corpus}: no frozen definition names a file the soak can append to")
         self.committed = self.spec["original"]["workspace"] != "off"
         self.module_cache = self.spec["moduleCache"]
+        self.base = self.base_commit(soak.git_env, args.timeout)
+        self.verified = False
+
+    def base_commit(self, env, timeout):
+        """Commit the prepared checkout's bytes as the worktrees' starting point.
+
+        Preparation may stage a profile patch or add a file such as go.work.sum.
+        A copy of the index takes them all, and only objects are written, so the
+        prepared checkout and its index stay as the oracle saw them. A clean
+        checkout yields the pinned revision itself.
+        """
+        def git(*words, index=None):
+            extra = dict(REVISION_ENV, GIT_INDEX_FILE=str(index)) if index else REVISION_ENV
+            return subprocess.run(["git", "-C", str(self.repository), *words], env=dict(env, **extra),
+                                  check=True, capture_output=True, text=True, timeout=timeout).stdout.strip()
+
+        if git("rev-parse", "HEAD") != self.revision:
+            raise Blocked(f"{self.corpus}: the prepared checkout is not at the pinned revision")
+        with tempfile.TemporaryDirectory(prefix="goplsd-soak-index-") as scratch:
+            index = Path(scratch) / "index"
+            shutil.copyfile(Path(git("rev-parse", "--absolute-git-dir")) / "index", index)
+            git("add", "--all", index=index)
+            tree = git("write-tree", index=index)
+        if tree == git("rev-parse", "HEAD^{tree}"):
+            return self.revision
+        return git("commit-tree", tree, "-p", self.revision, "-m", "soak base")
 
     def config(self, path):
         """Register the repository; Git discovery adds the soak's worktrees to it."""
@@ -379,7 +421,7 @@ class Project:
         return {"corpus": self.corpus, "revision": self.revision, "scopeSHA256": scale.digest(self.scope_path),
                 "oracleSHA256": scale.digest(self.oracle_path), "checkout": self.observed, "churnFile": self.churn,
                 "overlayQuery": self.overlay["id"] if self.overlay else None, "queries": len(self.queries),
-                "workspace": "per-worktree go.work" if self.committed else "off"}
+                "workspace": "per-worktree go.work" if self.committed else "off", "base": self.base}
 
 
 class Worker:
@@ -395,6 +437,7 @@ class Worker:
         self.branch = f"soak-a{index:02}"
         self.maximum = None
         self.retired = []
+        self.planned = self.executed = 0
 
     @property
     def churn_path(self):
@@ -409,9 +452,14 @@ class Worker:
         self.root = self.soak.work / "trees" / f"a{self.index:02}-{self.cycle}"
         self.root.parent.mkdir(exist_ok=True)
         subprocess.run(["git", "-C", str(self.project.repository), "worktree", "add", "--quiet", "--detach",
-                        str(self.root), self.project.revision], env=self.soak.git_env, check=True,
+                        str(self.root), self.project.base], env=self.soak.git_env, check=True,
                        timeout=self.soak.args.timeout, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         self.root = self.root.resolve(strict=True)
+        if not self.project.verified:
+            # Later worktrees of the same commit hold the same bytes.
+            if guard.snapshot_checkout(self.root)["sha256"] != self.project.record["checkouts"]["source"]["afterSHA256"]:
+                raise Blocked(f"{self.corpus}: a soak worktree differs from the checkout the oracle saw")
+            self.project.verified = True
         self.scope = oracle_test_scope.Scope({"checkout": self.root}, self.project.fixed)
         self.original = self.churn_path.read_bytes()
         self.state = "original"
@@ -421,7 +469,7 @@ class Worker:
             self.git("checkout", "--quiet", "-B", self.branch)
             self.churn_path.write_bytes(state_bytes(self.original, "branch", self.index))
             self.git("commit", "--quiet", "--no-verify", "-am", "soak branch", env=REVISION_ENV)
-            self.git("checkout", "--quiet", "--detach", self.project.revision)
+            self.git("checkout", "--quiet", "--detach", self.project.base)
 
     def remove_worktree(self):
         subprocess.run(["git", "-C", str(self.project.repository), "worktree", "remove", "--force", str(self.root)],
@@ -447,13 +495,14 @@ class Worker:
         if refused is not None:
             agent.close()
             raise Unexpected("refusal", f"attach refused: {refused}")
-        self.soak.names[agent.proc.pid] = None
+        self.soak.own(agent.proc.pid)
         self.soak.tree.add(agent.proc.pid, "agent")
-        self.soak.owned.add(agent.proc.pid)
         self.agent = agent
         if self.cohort == "indexed" and self.maximum is None:
             catalog = agent.peer.call("tools/list", {})
-            tool = next((item for item in catalog["tools"] if item["name"] == "goplsd_index_batch"), None)
+            tools = (catalog or {}).get("tools") or []
+            tool = next((item for item in tools if isinstance(item, dict) and item.get("name") == "goplsd_index_batch"),
+                        None)
             maximum = ((tool or {}).get("inputSchema") or {}).get("properties", {}).get("queries", {}).get("maxItems")
             if type(maximum) is not int or maximum <= 0:
                 raise Unexpected("unhandled", "the indexed catalog lacks a positive batch limit")
@@ -529,6 +578,10 @@ class Worker:
         if not self.soak.ledger.generation(self.index, identity):
             raise Unexpected("stale", f"generation went back to {identity.get('generation')}")
         previous = self.identity
+        # Lifecycle events and recovery clear the identity first; any other
+        # change means the context was evicted or replaced under an attached agent.
+        if previous and identity and identity.get("contextId") != previous.get("contextId"):
+            raise Unexpected("retention", "the attached agent's context was replaced outside a lifecycle event")
         if (after_change and previous and identity and identity.get("contextId") == previous.get("contextId")
                 and identity.get("generation", 0) <= previous.get("generation", 0)):
             raise Unexpected("stale", "a saved change did not publish a successor generation")
@@ -618,19 +671,20 @@ class Worker:
         self.git("checkout", "--quiet", self.branch)
         self.state = "branch"
         self.verify(after_change=True)
-        self.git("checkout", "--quiet", "--detach", self.project.revision)
+        self.git("checkout", "--quiet", "--detach", self.project.base)
         self.state = "original"
         self.verify(after_change=True)
 
     def reattach(self):
         self.detach()
+        self.identity = None
         self.attach()
         self.verify(after_change=False, budget=LIFECYCLE_RECOVERY_SECONDS)
 
     def replace_worktree(self):
         self.detach()
         if self.identity:
-            self.retired.append(self.identity.get("contextId"))
+            self.retired.append((self.identity.get("contextId"), time.monotonic()))
         self.remove_worktree()
         self.cycle += 1
         self.identity = None
@@ -648,15 +702,17 @@ class Worker:
             if any(row.get("contextId") == last for row in contexts):
                 raise Unexpected("retention", "an idle context outlived its TTL and margin")
             self.soak.ledger.count(self.cohort, "idle", "evicted")
+        self.identity = None
         self.attach()
         self.verify(after_change=False, budget=LIFECYCLE_RECOVERY_SECONDS)
 
-    def run(self, events, started, until):
+    def run(self, events, started, hard_stop):
         handlers = {"query": lambda: self.navigate(*self.next_query()), "batch": self.batch,
                     "diagnostics": self.diagnostics_event, "edit": self.edit, "branch": self.branch_event,
                     "reattach": self.reattach, "worktree": self.replace_worktree, "idle": self.idle}
+        self.planned = len(events)
         for planned, kind in events:
-            if self.soak.stop.wait(max(0, started + planned - time.monotonic())) or time.monotonic() >= until:
+            if self.soak.stop.wait(max(0, started + planned - time.monotonic())) or time.monotonic() >= hard_stop:
                 break
             begun = time.monotonic()
             outcome = "ok"
@@ -667,25 +723,28 @@ class Worker:
                 self.soak.ledger.fail(error.category, self.index, kind, str(error))
                 if error.category == "crash" or self.agent is None:
                     self.recover()
-            except (KeyError, TypeError, ValueError, AttributeError, OSError, EOFError, TimeoutError,
-                    subprocess.SubprocessError) as error:
+            except Exception as error:  # every failure is recorded; the schedule goes on.
                 outcome = "unhandled"
                 self.soak.ledger.fail("unhandled", self.index, kind,
                                       f"{type(error).__name__}: {error}; {traceback.format_exc(limit=3)}")
                 self.recover()
+            self.executed += 1
             self.soak.ledger.event([round(planned, 3), round(begun - started, 3), self.index, kind, outcome,
                                     round((time.monotonic() - begun) * 1000, 1)])
 
     def recover(self):
         """Reattach after a failure so one fault does not silence the rest of the schedule."""
+        if self.soak.stop.is_set():
+            return
         try:
             self.detach()
-        except (OSError, ValueError):
-            pass
+        except Exception:  # a broken connection may fail to close.
+            self.agent = None
+        self.identity = None
         try:
             self.attach()
-        except (Unexpected, OSError, ValueError, KeyError, EOFError, TimeoutError) as error:
-            self.soak.ledger.fail("crash", self.index, "recover", str(error))
+        except Exception as error:  # recorded; the next event reports the state again.
+            self.soak.ledger.fail("crash", self.index, "recover", f"{type(error).__name__}: {error}")
 
 
 class Unexpected(Exception):
@@ -702,11 +761,12 @@ class EditorLoop:
         self.project = worker.project
         self.query = self.project.overlay
         self.editor = None
+        self.planned = self.executed = 0
 
     def open(self):
         self.editor = overlays.Editor(self.soak.args, self.soak.runtime, self.soak.env, self.worker.root, "soak-editor")
+        self.soak.own(self.editor.proc.pid)
         self.soak.tree.add(self.editor.proc.pid, "editor")
-        self.soak.owned.add(self.editor.proc.pid)
         self.editor.initialize()
 
     def close(self):
@@ -751,9 +811,11 @@ class EditorLoop:
         if self.definition() != expected:
             raise Unexpected("stale", "the editor kept a discarded overlay")
 
-    def run(self, started, until):
+    def run(self, started, duration, hard_stop):
+        self.planned = -(-int(duration) // EDITOR_SECONDS)
         moment = 0.0
-        while not self.soak.stop.wait(max(0, started + moment - time.monotonic())) and time.monotonic() < until:
+        while (moment < duration and not self.soak.stop.wait(max(0, started + moment - time.monotonic()))
+               and time.monotonic() < hard_stop):
             begun = time.monotonic()
             outcome = "ok"
             try:
@@ -762,16 +824,20 @@ class EditorLoop:
             except Unexpected as error:
                 outcome = error.category
                 self.soak.ledger.fail(error.category, "editor", "overlay", str(error))
-            except (EOFError, OSError, TimeoutError, ValueError, KeyError, scale.RPCError) as error:
+            except Exception as error:  # recorded; the editor reconnects.
                 outcome = "crash"
                 self.soak.ledger.fail("crash", "editor", "overlay", f"{type(error).__name__}: {error}")
                 self.soak.overlay_active.clear()
-                self.close()
+                try:
+                    self.close()
+                except Exception:  # a broken editor may fail to close.
+                    self.editor = None
                 try:
                     self.open()
-                except (EOFError, OSError, TimeoutError, ValueError, scale.RPCError) as reopen:
-                    self.soak.ledger.fail("crash", "editor", "reopen", str(reopen))
+                except Exception as reopen:  # recorded; the schedule gate fails.
+                    self.soak.ledger.fail("crash", "editor", "reopen", f"{type(reopen).__name__}: {reopen}")
                     return
+            self.executed += 1
             self.soak.overlay_active.clear()
             self.soak.ledger.event([moment, round(begun - started, 3), "editor", "overlay", outcome,
                                     round((time.monotonic() - begun) * 1000, 1)])
@@ -784,9 +850,12 @@ class Soak:
         self.ledger = Ledger()
         self.stop = threading.Event()
         self.overlay_active = threading.Event()
-        self.owned = set()
-        self.names = {}
+        self.owned = {}
+        self.owned_lock = threading.Lock()
         self.evictions = set()
+        self.reported = set()
+        self.workers = []
+        self.active_done = threading.Event()
         self.samples, self.idle_samples = [], []
         self.projects = {}
         self.write_lock = threading.Lock()
@@ -803,6 +872,25 @@ class Soak:
 
     def status(self):
         return scale_request_path.control(self.args, self.runtime, self.env, "status")
+
+    @staticmethod
+    def process_table(*pids):
+        """Map pid to (pgid, start time, command); the start time tells a reused pid apart."""
+        command = ["ps", "-o", "pid=,pgid=,lstart=,comm="]
+        command += ["-p", ",".join(map(str, pids))] if pids else ["-A"]
+        listed = subprocess.run(command, capture_output=True, text=True, timeout=30,
+                                env=dict(os.environ, LC_ALL="C")).stdout
+        table = {}
+        for line in listed.splitlines():
+            fields = line.split()
+            if len(fields) >= 8 and fields[0].isdigit() and fields[1].isdigit():
+                table[int(fields[0])] = (int(fields[1]), " ".join(fields[2:7]), " ".join(fields[7:]))
+        return table
+
+    def own(self, pid):
+        row = self.process_table(pid).get(pid)
+        with self.owned_lock:
+            self.owned[pid] = row[1] if row else None
 
     def service_env(self):
         env = scale.environment(self.work, self.args.go, offline=True)
@@ -832,7 +920,7 @@ class Soak:
         proc = subprocess.Popen(command, env=self.env, cwd=self.runtime, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
         self.broker = proc
-        self.owned.add(proc.pid)
+        self.own(proc.pid)
         try:
             scale.wait_for_socket(self.runtime / "broker.sock", proc, self.args.timeout)
             self.tree.add(proc.pid, "broker")
@@ -855,21 +943,26 @@ class Soak:
                 log.close()
 
     def descendants(self):
-        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=30).stdout
-        children, names = {}, {}
+        """Every live owned process and its descendants, recorded with their start times."""
+        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=30).stdout
+        children = {}
         for line in listed.splitlines():
-            fields = line.split(None, 2)
-            if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
+            fields = line.split()
+            if len(fields) == 2 and fields[0].isdigit() and fields[1].isdigit():
                 children.setdefault(int(fields[1]), []).append(int(fields[0]))
-                names[int(fields[0])] = fields[2]
-        roots = [pid for pid in self.owned if pid in names]
-        seen, pending = set(), list(roots)
+        table = self.process_table()
+        with self.owned_lock:
+            pending = [pid for pid, start in self.owned.items() if pid in table and table[pid][1] == start]
+        seen = set()
         while pending:
             pid = pending.pop()
-            if pid not in seen:
+            if pid not in seen and pid in table:
                 seen.add(pid)
                 pending.extend(children.get(pid, ()))
-        return {pid: names[pid] for pid in seen}
+        with self.owned_lock:
+            for pid in seen:
+                self.owned.setdefault(pid, table[pid][1])
+        return {pid: table[pid][2] for pid in seen}
 
     def descriptors(self, pids):
         if not Path("/proc/self/fd").exists():
@@ -888,8 +981,6 @@ class Soak:
         contexts = manager.get("contexts") or []
         index = status.get("index") or {}
         processes = self.descendants()
-        self.owned.update(processes)
-        self.names.update(processes)
         memory = self.tree.memory()
         row = {"seconds": round(seconds, 1), "memoryBytes": memory["bytes"], "memoryMetric": memory["metric"],
                "cpuSeconds": self.tree.cpu_seconds(), "processes": len(processes),
@@ -914,16 +1005,25 @@ class Soak:
         limits = derived_limits()
         if row["contexts"] > limits["maxContexts"] or row["backends"] > limits["maxBackends"]:
             self.ledger.fail("retention", "service", "sample", "retained contexts or backends exceed the frozen limits")
+        # A removed worktree's context has no client left, so the idle TTL must retire it.
+        present = {item.get("contextId") for item in contexts}
+        now = time.monotonic()
+        for worker in self.workers:
+            for context, removed in list(worker.retired):
+                if (context in present and context not in self.reported
+                        and now - removed > self.args.idle_ttl + IDLE_MARGIN_SECONDS):
+                    self.reported.add(context)
+                    self.ledger.fail("retention", worker.index, "worktree",
+                                     "a removed worktree's context outlived the idle TTL and margin")
         return row
 
-    def sampler(self, started, until, sink):
-        while not self.stop.is_set() and time.monotonic() < until:
+    def sampler(self, started, sink, until=None, done=None):
+        while not self.stop.is_set() and not (done and done.is_set()) and (until is None or time.monotonic() < until):
             try:
                 sink.append(self.sample(time.monotonic() - started))
-            except (scale.MEASUREMENT_ERRORS + (OSError, ValueError, KeyError)) as error:
+            except Exception as error:  # a lost sample is recorded and fails the run.
                 self.ledger.fail("unhandled", "sampler", "sample", f"{type(error).__name__}: {error}")
-            if self.stop.wait(SAMPLE_SECONDS):
-                break
+            (done or self.stop).wait(SAMPLE_SECONDS)
 
     def topology(self, attached):
         row = self.sample(0)
@@ -964,44 +1064,53 @@ class Soak:
         for worker in workers:
             started = time.monotonic()
             try:
+                worker.identity = None
                 worker.attach(budget=self.args.timeout)
                 worker.verify(after_change=False, budget=self.args.timeout)
                 rows.append({"agent": worker.index, "status": "PASS", "seconds": time.monotonic() - started})
-            except Unexpected as error:
-                rows.append({"agent": worker.index, "status": "FAIL", "reason": str(error)})
-                self.ledger.fail(error.category, worker.index, "final", str(error))
+            except Exception as error:  # each client gets its own verdict row.
+                rows.append({"agent": worker.index, "status": "FAIL", "reason": f"{type(error).__name__}: {error}"})
+                self.ledger.fail(getattr(error, "category", "crash"), worker.index, "final", str(error))
         try:
             editor.open()
             if editor.query is not None and editor.definition() != editor.worker.expected(editor.query, "definition"):
                 raise Unexpected("wrong", "the reopened editor answered differently from the oracle")
             rows.append({"agent": "editor", "status": "PASS"})
-        except (Unexpected, EOFError, OSError, TimeoutError, ValueError, scale.RPCError) as error:
-            rows.append({"agent": "editor", "status": "FAIL", "reason": str(error)})
+        except Exception as error:  # the editor gets its own verdict row.
+            rows.append({"agent": "editor", "status": "FAIL", "reason": f"{type(error).__name__}: {error}"})
             self.ledger.fail(getattr(error, "category", "crash"), "editor", "final", str(error))
         return rows
 
     def run(self):
         args, result = self.args, self.result
         result["stage"] = "inputs"
+        # Git must not inherit a caller's repository, such as GIT_DIR during a bisect.
+        self.git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.git_env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         for corpus, prepared, scope_path, oracle_path in args.project:
             self.projects[corpus] = Project(self, corpus, prepared, scope_path, oracle_path)
         result["projects"] = {name: project.binding() for name, project in self.projects.items()}
         if self.projects["ptah-current"].overlay is None:
             raise Blocked("the ptah profile has no query whose definition lies in another file")
+        try:
+            result["system"] = runtime_info.observed_system(args.go, self.projects["ptah-current"].repository)
+        except Exception as error:  # host facts are recorded, never guessed.
+            result["system"] = {"unavailable": f"{type(error).__name__}: {error}"}
         schedule = plan(args.duration_seconds, args.idle_ttl)
-        result["plan"] = plan_summary(schedule, args.duration_seconds, args.idle_ttl, args.store)
+        result["plan"] = plan_summary(schedule, args.duration_seconds, args.idle_ttl, args.store,
+                                      inputs=result["projects"])
         if args.envelope:
             self.envelope = json.loads(args.envelope.read_text(encoding="utf-8"))
             result["envelopeSHA256"] = scale.digest(args.envelope)
         else:
             self.envelope = None
-        with tempfile.TemporaryDirectory(prefix="goplsd-soak-", dir="/tmp" if os.name != "nt" else None) as runtime:
+        with tempfile.TemporaryDirectory(prefix="goplsd-soak-", dir=args.runtime_parent) as runtime:
             self.runtime = Path(runtime).resolve()
             self.env = self.service_env()
-            self.git_env = dict(self.env, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
             self.store_files = (indexed_scale.StoreFiles(self.runtime / "artifacts")
                                 if args.store == "default" else None)
             workers = [Worker(self, index) for index in range(len(AGENTS))]
+            self.workers = workers
             editor = EditorLoop(self, workers[EDITOR_AGENT])
             with ExitStack() as cleanup:
                 cleanup.callback(self.remove_trees, workers)
@@ -1034,6 +1143,8 @@ class Soak:
                     self.idle(workers, editor)
                     result["stage"] = "final"
                     result["finalSequence"] = self.final_sequence(workers, editor)
+                    # Keepers restarted by the final sequence own new backends.
+                    result["beforeShutdown"] = self.sample(0)
                     for worker in workers:
                         worker.detach()
                     editor.close()
@@ -1041,27 +1152,47 @@ class Soak:
                 result["cleanup"] = self.cleanup()
         self.verdict()
 
+    def guarded(self, name, target, *arguments):
+        """A thread whose body dies is a recorded failure, never a quiet early stop."""
+        def body():
+            try:
+                target(*arguments)
+            except BaseException as error:  # the thread's death is evidence.
+                self.ledger.fail("unhandled", name, "thread",
+                                 f"{type(error).__name__}: {error}; {traceback.format_exc(limit=5)}")
+        return threading.Thread(target=body, name=name, daemon=True)
+
     def active(self, workers, editor, schedule):
         result = self.result
         result["stage"] = "active"
         started = time.monotonic()
-        until = started + self.args.duration_seconds
-        threads = [threading.Thread(target=worker.run, args=(events, started, until), daemon=True)
-                   for worker, events in zip(workers, schedule, strict=True)]
-        threads.append(threading.Thread(target=editor.run, args=(started, until), daemon=True))
-        threads.append(threading.Thread(target=self.sampler, args=(started, until, self.samples), daemon=True))
+        hard_stop = started + self.args.duration_seconds + GRACE_SECONDS
+        actors = [self.guarded(f"agent-{worker.index}", worker.run, events, started, hard_stop)
+                  for worker, events in zip(workers, schedule, strict=True)]
+        actors.append(self.guarded("editor", editor.run, started, self.args.duration_seconds, hard_stop))
+        sampler = self.guarded("sampler", self.sampler, started, self.samples, None, self.active_done)
+        threads = [*actors, sampler]
         for thread in threads:
             thread.start()
         try:
-            while any(thread.is_alive() for thread in threads):
+            while any(thread.is_alive() for thread in actors):
                 result["activeSeconds"] = time.monotonic() - started
                 self.flush()
-                for thread in threads:
-                    thread.join(timeout=FLUSH_SECONDS / len(threads))
+                for thread in actors:
+                    thread.join(timeout=FLUSH_SECONDS / len(actors))
+            result["activeSeconds"] = time.monotonic() - started
+            self.active_done.set()
+            sampler.join()
         except BaseException:
+            # Workers must stop before the clients close and the worktrees go.
             self.stop.set()
+            self.active_done.set()
+            for thread in threads:
+                thread.join(timeout=REQUEST_SECONDS + 30)
             raise
-        result["activeSeconds"] = time.monotonic() - started
+        result["schedule"] = {"agents": {str(worker.index): {"planned": worker.planned, "executed": worker.executed}
+                                         for worker in workers},
+                              "editor": {"planned": editor.planned, "executed": editor.executed}}
         self.flush()
 
     def idle(self, workers, editor):
@@ -1072,7 +1203,7 @@ class Soak:
         seconds = max(MIN_IDLE_SECONDS, self.args.idle_ttl + IDLE_MARGIN_SECONDS)
         self.result["idleSeconds"] = seconds
         started = time.monotonic()
-        self.sampler(started, started + seconds, self.idle_samples)
+        self.sampler(started, self.idle_samples, started + seconds)
         remaining = started + seconds - time.monotonic()
         if remaining > 0 and self.stop.wait(remaining):
             return
@@ -1102,26 +1233,21 @@ class Soak:
 
     def cleanup(self):
         """After shutdown nothing the run started may remain, and only declared files may persist."""
-        alive = {}
-        for pid in sorted(self.owned):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                continue
-            except PermissionError:
-                pass
-            current = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True,
-                                     timeout=30).stdout.strip()
-            # Linux truncates comm to 15 bytes; macOS prints the executable path.
-            programs = {Path(self.args.broker).name, Path(self.args.backend).name}
-            name = Path(current).name
-            if current and (current == self.names.get(pid) or any(name in (program, program[:15]) for program in programs)):
-                alive[pid] = current
+        table = self.process_table()
+        with self.owned_lock:
+            owned = dict(self.owned)
+        # A live pid counts only with the start time it had while owned; the
+        # broker's process group also catches a backend no sample saw.
+        alive = {pid: table[pid][2] for pid, start in owned.items()
+                 if pid in table and start is not None and table[pid][1] == start}
+        alive.update({pid: row[2] for pid, row in table.items() if row[0] == self.broker.pid})
         sockets = sorted(str(path.relative_to(self.runtime)) for path in self.runtime.rglob("*")
                          if path.is_socket())
         persisted = sorted(str(path.relative_to(self.runtime)) for path in self.runtime.rglob("*") if path.is_file())
         allowed = ("config/", "artifacts/") if self.args.store == "default" else ("config/",)
-        unexpected = [path for path in persisted if not path.startswith(allowed) and path != "project.json"]
+        # The service and the backend pool unlock, but never delete, their lock files.
+        unexpected = [path for path in persisted if not path.startswith(allowed)
+                      and path not in ("broker.lock", "backends.lock")]
         store = None
         if self.args.store == "default":
             databases = sorted((self.runtime / "artifacts").glob("artifacts-*.db"))
@@ -1146,7 +1272,7 @@ class Soak:
         retention = by.get("retention", []) + by.get("saturation", [])
         gates["retention"] = {"status": "FAIL" if retention else "PASS", "failures": len(retention)}
         metric = self.samples[0]["memoryMetric"] if self.samples else None
-        observed = observed_envelope(self.samples, self.idle_samples)
+        observed = observed_envelope(self.samples, self.idle_samples, self.args.duration_seconds // CYCLE_SECONDS)
         result["resourceSeries"] = observed
         status, reason = resource_verdict(observed, self.envelope, result["plan"]["workloadSHA256"], metric)
         gates["resources"] = {"status": status, "reason": reason}
@@ -1165,8 +1291,14 @@ class Soak:
         exercised = isolation > 0 and evictions > 0
         gates["coverage"] = {"status": "PASS" if exercised else "BLOCKED", "overlayIsolationChecks": isolation,
                              "verifiedIdleEvictions": evictions}
-        qualifying = result["plan"] and self.args.duration_seconds >= QUALIFYING_SECONDS
-        gates["duration"] = {"status": "PASS" if qualifying and result.get("activeSeconds", 0) >= QUALIFYING_SECONDS
+        schedule = result.get("schedule") or {}
+        rows = [*(schedule.get("agents") or {}).values(), schedule.get("editor") or {"planned": 1, "executed": 0}]
+        complete = bool(schedule) and all(row["executed"] == row["planned"] for row in rows)
+        gates["schedule"] = {"status": "PASS" if complete else "FAIL",
+                             "reason": None if complete else "planned events were not executed"}
+        # The plan spans the window, so a completed plan of a qualifying length
+        # is a qualifying run; active time alone counts the sampler too.
+        gates["duration"] = {"status": "PASS" if complete and self.args.duration_seconds >= QUALIFYING_SECONDS
                              else "BLOCKED", "activeSeconds": result.get("activeSeconds")}
         result["gates"] = gates
         result["status"] = reduce(gates)
@@ -1197,6 +1329,10 @@ def main(argv):
     parser.add_argument("--envelope", type=Path, help="the resource envelope frozen from a matched run")
     parser.add_argument("--write-envelope", type=Path, help="freeze this run's resource series as an envelope")
     parser.add_argument("--envelope-margin", type=float, default=1.25)
+    parser.add_argument("--runtime-parent", type=Path, default=Path("/tmp"),
+                        help="a short local path for the runtime directory, its sockets and the default store")
+    parser.add_argument("--work-parent", type=Path,
+                        help="a local disk for the worktrees; tmpfs would count them as memory")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     corpora = sorted(project[0] for project in args.project)
@@ -1213,19 +1349,32 @@ def main(argv):
     args.manifest = args.manifest.resolve(strict=True)
     args.output = args.output.resolve()
     args.frontend, args.extended, args.mode = "indexed", False, "wall"
+    args.runtime_parent = args.runtime_parent.resolve(strict=True)
+    if args.work_parent:
+        args.work_parent = args.work_parent.resolve(strict=True)
+
+    def interrupt(_signal, _frame):
+        raise KeyboardInterrupt
+
+    # A dropped ssh session must still stop the workers and remove the worktrees.
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), interrupt)
     result = {"format": 1, "status": "BLOCKED", "stage": "preflight",
               "startedAt": datetime.now(timezone.utc).isoformat(),
               "cell": {"os": platform.system(), "arch": platform.machine(), "store": args.store},
               "candidateSHA256": scale.digest(args.broker), "backendSHA256": scale.digest(args.backend),
               "backendManifestSHA256": scale.digest(args.manifest), "harnessSHA256": scale.digest(Path(__file__)),
-              "logicalCPUs": os.cpu_count()}
+              "logicalCPUs": os.cpu_count(), "runtimeParent": str(args.runtime_parent),
+              "workParent": str(args.work_parent) if args.work_parent else None}
     soak = None
     try:
-        with tempfile.TemporaryDirectory(prefix="si-soak-") as directory:
+        with tempfile.TemporaryDirectory(prefix="si-soak-", dir=args.work_parent) as directory:
             soak = Soak(args, Path(directory).resolve(), result)
             soak.run()
     except KeyboardInterrupt:
-        result.update(status="INTERRUPTED", reason="the run was interrupted")
+        # #240 knows no interrupted verdict; an interrupted run qualifies nothing.
+        result.update(status="BLOCKED", reason="the run was interrupted")
         if soak:
             soak.stop.set()
     except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,

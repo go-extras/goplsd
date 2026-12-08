@@ -883,8 +883,12 @@ service. Each profile must be rooted at its repository; a committed `go.work`
 is found per worktree. The frozen plan has ten agents: three indexed on
 Kubernetes; indexed, hybrid and native on Ptah; and indexed plus hybrid on
 etcd and on Tailscale. A live editor shares the Ptah indexed agent's
-worktree. Every agent owns a disposable worktree of its repository. The seed,
-distribution, event schedule and derived service limits are digested into
+worktree. Every agent owns a disposable worktree of its repository. The
+worktrees start from a commit of the prepared checkout's exact bytes, so a
+staged profile patch or an added `go.work.sum` is included, and the first
+worktree of each project must match the oracle's checkout digest. The seed,
+distribution, event schedule, derived service limits and the corpus
+revisions, profiles, oracles and base commits are digested into
 `plan.workloadSHA256`. The limits allow every planned context plus two
 replaced worktrees with headroom, so normal load never evicts for capacity.
 Setup attaches every client and checks the topology before the measured
@@ -899,31 +903,47 @@ window: nine indexed contexts and one editor.
   must be reported, and then removes it again. A branch event switches to a
   committed variant and back.
 - Every half hour each agent in turn reattaches, replaces its worktree with
-  a new one, or detaches for the idle TTL plus two minutes. Its context must
-  then be gone from `goplsd status`. The editor's agent only reattaches.
+  a new one, or detaches for the idle TTL plus two minutes. After the idle
+  wait its context must be gone from `goplsd status`, and a removed
+  worktree's context must be gone within the same time. The editor's agent
+  only reattaches. An attached agent's context never changes outside these
+  events.
 - Every 30 seconds the editor inserts an unsaved line into the Ptah agent's
   churn file. Its definition must follow the overlay while the agent's saved
   answers stay on the oracle, and it must follow the disk after the document
   closes.
-- Only `not_ready` is retried, for 60 seconds after a saved change and for
-  five minutes after a lifecycle event. Any other refusal, a timeout, a closed
-  stream or a capacity eviction fails the run.
+- Only `not_ready` is retried, for 60 seconds on any request and for five
+  minutes after a lifecycle event; every retry is counted. Any other refusal,
+  a timeout, a closed stream or a capacity eviction fails the run. Hybrid
+  navigation that never falls back exercises native work only through
+  `go_diagnostics`.
+- A worker that falls behind may finish its events up to 15 minutes after the
+  window. A planned event that never ran, or a client thread that died, fails
+  the schedule gate.
 
 Samples every minute record owned footprint or PSS, CPU, processes,
 descriptors where readable, contexts, clients, backends, queues, index
 snapshots and store files. After the window all clients detach and the
 service idles for at least ten minutes and the TTL plus two minutes. Contexts,
 editors and requests must be gone; backend processes are only recorded. A
-final sequence reattaches every client, and the shutdown must leave no owned
-process, socket or undeclared file. `--store default` keeps the store under
-the runtime directory; `--store memory` disables it. These are separate
-cells.
+final sequence reattaches every client and is sampled once more. The
+shutdown must leave no owned process (matched by start time, plus anything in
+the broker's process group), no socket, and no file other than the
+configuration, the store and the unlocked `broker.lock` and `backends.lock`.
+`--store default` keeps the store under the runtime directory; `--store
+memory` disables it. These are separate cells. `--runtime-parent` (default
+`/tmp`) and `--work-parent` place the runtime directory and the worktrees;
+keep both on a local disk, since tmpfs counts as memory. SIGTERM and SIGHUP
+stop the clients and remove the worktrees and their branches; an interrupted
+run is BLOCKED. The result records the host's memory and filesystem.
 
 Memory, process and snapshot series are judged per 30-minute cycle against an
 envelope frozen by `--write-envelope` from a matched run of the same plan,
-usually a reference build. A run without `--envelope`, a run shorter than two
-hours, or one that never verified an overlay check and an idle eviction is
-BLOCKED, not PASS.
+usually a reference build. Each limit adds an absolute floor of 64 MiB, two
+processes or four snapshots, so ordinary variance between runs is not growth.
+An envelope binds one platform, store mode and set of inputs. A run without
+`--envelope`, a run shorter than two hours, or one that never verified an
+overlay check and an idle eviction is BLOCKED, not PASS.
 
 ```sh
 python3 scripts/acceptance_soak.py --store default \

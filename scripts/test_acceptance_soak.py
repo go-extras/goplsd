@@ -95,31 +95,35 @@ class FixtureTests(unittest.TestCase):
 
 
 class ResourceTests(unittest.TestCase):
-    def series(self, growth):
-        return [{"seconds": t, "memoryBytes": 1000 + growth * t, "processes": 12, "indexSnapshots": 20}
-                for t in range(0, 7200, 60)]
+    def series(self, growth, processes=lambda t: 12):
+        return [{"seconds": t, "memoryBytes": (1 << 30) + growth * t, "processes": processes(t), "indexSnapshots": 20}
+                for t in range(0, 7200 + 900, 60)]
 
     def test_slopes_and_cycles(self):
         self.assertAlmostEqual(soak.slope_per_hour([(0, 0), (3600, 10), (7200, 20)]), 10)
         self.assertIsNone(soak.slope_per_hour([(0, 1)]))
-        medians = soak.cycle_medians(self.series(0), "memoryBytes")
-        self.assertEqual(len(medians), 3)
-        self.assertTrue(all(value == 1000 for _, value in medians))
+        medians = soak.cycle_medians(self.series(0), "memoryBytes", cycles=4)
+        self.assertEqual(len(medians), 3, "the warm-up and the partial cycle after the window are skipped")
+        self.assertTrue(all(value == 1 << 30 for _, value in medians))
+        self.assertEqual(len(soak.cycle_medians(self.series(0), "memoryBytes")), 4)
 
     def test_the_envelope_judges_only_its_own_workload(self):
-        idle = [{"memoryBytes": 900, "processes": 3, "indexSnapshots": 0}] * 3
-        flat = soak.observed_envelope(self.series(0), idle)
+        idle = [{"memoryBytes": 900 << 20, "processes": 3, "indexSnapshots": 0}] * 3
+        flat = soak.observed_envelope(self.series(0), idle, 4)
         envelope = soak.envelope_from(flat, "w", "pssBytes", 1.25)
         self.assertGreater(envelope["metrics"]["memoryBytes"]["maxSlopePerHour"], 0)
         self.assertEqual(soak.resource_verdict(flat, envelope, "w", "pssBytes")[0], "PASS")
         self.assertEqual(soak.resource_verdict(flat, None, "w", "pssBytes")[0], "BLOCKED")
         self.assertEqual(soak.resource_verdict(flat, envelope, "other", "pssBytes")[0], "BLOCKED")
         self.assertEqual(soak.resource_verdict(flat, envelope, "w", "physicalFootprintBytes")[0], "BLOCKED")
-        growing = soak.observed_envelope(self.series(1), idle)
+        # 180 MB an hour is growth; one more process in a later median is noise.
+        growing = soak.observed_envelope(self.series(50_000), idle, 4)
         status, reason = soak.resource_verdict(growing, envelope, "w", "pssBytes")
         self.assertEqual(status, "FAIL")
         self.assertIn("memoryBytes grows", reason)
-        short = soak.observed_envelope(self.series(0)[:40], idle)
+        noisy = soak.observed_envelope(self.series(0, lambda t: 12 + (t >= 5400)), idle, 4)
+        self.assertEqual(soak.resource_verdict(noisy, envelope, "w", "pssBytes"), ("PASS", None))
+        short = soak.observed_envelope(self.series(0)[:40], idle, 4)
         self.assertEqual(soak.resource_verdict(short, envelope, "w", "pssBytes")[0], "BLOCKED")
 
     def test_reduce(self):
@@ -185,7 +189,13 @@ class WorkerTests(unittest.TestCase):
                 worker.check_identity({"contextId": "c", "generation": 3}, True)
             self.assertEqual(raised.exception.category, "stale")
             worker.check_identity({"contextId": "c", "generation": 4}, True)
+            with self.assertRaises(soak.Unexpected) as raised:
+                worker.check_identity({"contextId": "d", "generation": 1}, False)
+            self.assertEqual(raised.exception.category, "retention")
+            # A lifecycle event clears the identity before it attaches again.
+            worker.identity = None
             worker.check_identity({"contextId": "d", "generation": 1}, True)
+            worker.identity = None
             with self.assertRaises(soak.Unexpected):
                 worker.check_identity({"contextId": "c", "generation": 2}, False)
 
@@ -202,23 +212,53 @@ class WorkerTests(unittest.TestCase):
 
 @unittest.skipIf(shutil.which("git") is None, "needs git")
 class WorktreeTests(unittest.TestCase):
+    def git(self, repository, env, *words):
+        return subprocess.run(["git", "-C", str(repository), *words], env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def repository(self, base, env):
+        repository = base / "repository"
+        repository.mkdir()
+        (repository / "a.go").write_text("package p\n\nfunc Aaa() {}\n")
+        for words in (("init", "-q"), ("add", "a.go"), ("commit", "-q", "-m", "base")):
+            self.git(repository, env, *words)
+        return repository, self.git(repository, env, "rev-parse", "HEAD")
+
+    def test_a_clean_checkout_is_its_own_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+            repository, revision = self.repository(Path(directory).resolve(), env)
+            project = SimpleNamespace(repository=repository, revision=revision, corpus="c")
+            self.assertEqual(soak.Project.base_commit(project, env, 60), revision)
+            # An added file such as go.work.sum is part of the prepared bytes.
+            (repository / "go.work.sum").write_text("sum\n")
+            base = soak.Project.base_commit(project, env, 60)
+            self.assertNotEqual(base, revision)
+            self.assertEqual(self.git(repository, env, "show", base + ":go.work.sum"), "sum")
+            self.assertEqual(self.git(repository, env, "status", "--porcelain"), "?? go.work.sum")
+
     def test_the_branch_holds_the_api_state_and_worktrees_start_original(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory).resolve()
-            repository = base / "repository"
-            repository.mkdir()
-            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, **soak.REVISION_ENV)
-            original = "package p\n\nfunc Aaa() {}\n"
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+            repository, revision = self.repository(base, env)
+            # A prepared checkout may carry a staged profile patch the oracle saw.
+            original = "//go:build !ts_omit_ssh\n\npackage p\n\nfunc Aaa() {}\n"
             (repository / "a.go").write_text(original)
-            for words in (("init", "-q"), ("add", "a.go"), ("commit", "-q", "-m", "base")):
-                subprocess.run(["git", "-C", str(repository), *words], env=env, check=True)
-            revision = subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], env=env, check=True,
-                                      capture_output=True, text=True).stdout.strip()
-            project = SimpleNamespace(repository=repository, revision=revision, churn="a.go", fixed={})
+            self.git(repository, env, "add", "a.go")
+            project = SimpleNamespace(repository=repository, revision=revision, churn="a.go", fixed={}, corpus="c",
+                                      record={"checkouts": {"source": {
+                                          "afterSHA256": soak.guard.snapshot_checkout(repository)["sha256"]}}},
+                                      verified=False)
+            project.base = soak.Project.base_commit(project, env, 60)
+            self.assertNotEqual(project.base, revision)
+            self.assertEqual(project.base, soak.Project.base_commit(project, env, 60), "the base is reproducible")
+            self.assertEqual(self.git(repository, env, "status", "--porcelain"), "M  a.go")
             fake = SimpleNamespace(projects={soak.AGENTS[0][0]: project}, work=base, git_env=env,
                                    args=SimpleNamespace(timeout=60))
             worker = soak.Worker(fake, 0)
             worker.create_worktree()
+            self.assertTrue(project.verified)
             self.assertEqual(worker.churn_path.read_text(), original)
             branch = subprocess.run(["git", "-C", str(repository), "show", f"{worker.branch}:a.go"], env=env,
                                     check=True, capture_output=True).stdout
@@ -231,8 +271,13 @@ class WorktreeTests(unittest.TestCase):
             self.assertFalse(first.exists())
             worker.git("checkout", "--quiet", worker.branch)
             self.assertEqual(worker.churn_path.read_bytes(), branch)
-            worker.git("checkout", "--quiet", "--detach", revision)
+            worker.git("checkout", "--quiet", "--detach", project.base)
             self.assertEqual(worker.churn_path.read_text(), original)
+            worker.cycle += 1
+            project.verified = False
+            project.record["checkouts"]["source"]["afterSHA256"] = "0" * 64
+            with self.assertRaises(soak.Blocked):
+                worker.create_worktree()
 
 
 if __name__ == "__main__":
