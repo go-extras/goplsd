@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 
@@ -826,6 +827,64 @@ def verify_refusal_operations(refusals, expected_codes, corpus):
         operations = {operation: outcome for operation in queries[name]}
         if refusals[name] != dict(outcome, operations=operations):
             raise ValueError(f"the raw replay lacks matching refusal evidence for each pinned operation: {name}")
+
+
+def host_run(argv):
+    parser = argparse.ArgumentParser(description="Run the native semantic campaign one corpus at a time")
+    parser.add_argument("--archive", required=True, type=Path)
+    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--revision", required=True, help="exact candidate source revision")
+    parser.add_argument("--output", required=True, type=Path, help="new directory for one host's evidence")
+    parser.add_argument("--sources", type=Path, help="optional directory of local repositories named after corpus IDs")
+    parser.add_argument("--stop-file", type=Path, help="stop after the current corpus when this file exists")
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--timeout", type=int, default=120, help="deadline for individual preparation or protocol operations")
+    args = parser.parse_args(argv)
+    if (args.timeout <= 0 or not acceptance_verdict.REVISION.fullmatch(args.revision)
+            or not acceptance_verdict.DIGEST.fullmatch(args.sha256)):
+        parser.error("a positive timeout, full candidate revision, and SHA-256 archive digest are required")
+    corpora = sorted(acceptance_profiles.load(acceptance_profiles.PROFILES)["corpora"])
+    args.output.mkdir(parents=True)
+    host = acceptance_runtime.host_target()
+    command = [sys.executable, str(Path(oracle.__file__).resolve()), "campaign-suite", "--archive", str(args.archive),
+               "--sha256", args.sha256, "--go", args.go, "--timeout", str(args.timeout)]
+    if args.sources:
+        command.extend(("--sources", str(args.sources)))
+    reason = None
+    try:
+        manifest = release.verify_archive(args.archive, args.sha256)
+        if manifest["dirty"] or manifest["revision"] != args.revision or host != f"{manifest['goos']}/{manifest['goarch']}":
+            raise ValueError("campaign archive is not the selected clean native revision")
+    except ERRORS as error:
+        reason = str(error)
+    results = {}
+    for corpus in corpora:
+        if reason is None and args.stop_file is not None and args.stop_file.exists():
+            reason = "the stop file prevented this corpus from starting"
+        if reason is not None:
+            results[corpus] = {"status": "BLOCKED", "reason": reason}
+            continue
+        print(f"Replay {corpus} on {host}", flush=True)
+        output = args.output / corpus
+        try:
+            attempt = subprocess.run([*command, "--corpus", corpus, "--output", str(output)])
+            report = acceptance_profiles.load(output / "report.json")
+            status = report["status"]
+            expected_exit = 0 if status == "PASS" else 1
+            if status not in {"PASS", "FAIL", "BLOCKED"} or attempt.returncode != expected_exit:
+                raise ValueError(f"corpus report does not match process exit {attempt.returncode}")
+            if status == "PASS" and (report.get("host") != host or report.get("selection") != "corpus"
+                                     or report.get("corpus") != corpus or report.get("candidateRevision") != args.revision
+                                     or report.get("archiveSHA256") != args.sha256):
+                raise ValueError("passing corpus report does not match the recorded invocation")
+            results[corpus] = {"status": status, "exitCode": attempt.returncode, "report": f"{corpus}/report.json"}
+        except ERRORS as error:
+            results[corpus] = {"status": "BLOCKED", "reason": str(error)}
+    statuses = {row["status"] for row in results.values()}
+    status = "FAIL" if "FAIL" in statuses else "PASS" if statuses == {"PASS"} else "BLOCKED"
+    scale.dump(args.output / "host-run.json", {"status": status, "host": host, "candidateRevision": args.revision,
+                                              "archiveSHA256": args.sha256, "corpora": results})
+    return 0 if status == "PASS" else 1
 
 
 def host_report(argv):

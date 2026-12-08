@@ -416,20 +416,25 @@ fallback, or a missing required observation cannot pass.
 Run the pinned semantic profile matrix against a native package.
 
 ```sh
-python3 scripts/shared_index_oracle.py campaign-suite --archive "$archive" \
-  --sha256 "$archive_sha256" --go "$go" --output "$results"
+python3 scripts/shared_index_oracle.py campaign-host-run --archive "$archive" \
+  --sha256 "$archive_sha256" --revision "$revision" --go "$go" --output "$results"
 ```
 
-The host run prepares the sources and direct gopls oracles before freezing
-the candidate cells. It leaves `report.json`, the plan, and per-profile
-evidence in the new results directory, and removes its owned source and
-runtime directories. The report retains cells blocked in preparation or
-oracle collection. A closed oracle protocol stream yields `BLOCKED`, and
-a closed candidate protocol stream during replay yields `FAIL`.
-Use `--profile x-tools-current/tools --frontend indexed`
-for a bounded subset. Its verdict is labeled as a partial selection. This
-command covers semantic agreement on the running host. Performance budgets
-and native multi-host qualification require separate evidence.
+The host run verifies the exact native archive and runs each corpus in a
+separate suite process. Each corpus leaves its `report.json`, plan, and
+per-profile evidence under the new results directory. Its owned source,
+cache, and runtime directories are removed before the next corpus starts.
+The host summary is `host-run.json`. Pass `--stop-file "$stop"` to allow a
+graceful stop between corpora. Creating the file marks the remaining
+corpora `BLOCKED` after the active corpus finishes.
+The report retains cells blocked in preparation or oracle collection. A
+closed oracle protocol stream yields `BLOCKED`, and a closed candidate
+protocol stream during replay yields `FAIL`.
+Use `campaign-suite --corpus x-tools-current` with the same archive, digest,
+Go, and output arguments for one complete corpus. Use `campaign-suite
+--profile x-tools-current/tools --frontend indexed` for a partial selection.
+These commands cover semantic agreement on the running host. Performance
+budgets and native multi-host qualification require separate evidence.
 The raw records include request durations and samples of the owned process
 tree. Use `--calibrate` to run only the independent private gopls oracle with
 five additional identical navigation rounds. Its report records baseline
@@ -489,9 +494,8 @@ limits.
 
 [Acceptance campaign](../.github/workflows/acceptance-campaign.yml) runs
 the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a
-schedule or by manual dispatch. Each native job runs one corpus at a time
-with `campaign-suite --corpus`, which removes its private module caches and
-other temporary inputs before the next corpus starts. The aggregate requires
+schedule or by manual dispatch. Each native job uses `campaign-host-run`,
+the same sequential driver shown above. The aggregate requires
 every corpus on both hosts and checks that all reports on a host use the same
 archive, executables, SDK, and fixture manifests. Each corpus retains its
 prepared `source.json` with the checked Git blobs, file counts, fixture inputs,

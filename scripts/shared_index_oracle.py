@@ -994,6 +994,9 @@ def main(argv=None):
     if argv[:1] == ["campaign-suite"]:
         import acceptance_suite
         return acceptance_suite.main(argv[1:])
+    if argv[:1] == ["campaign-host-run"]:
+        import acceptance_suite
+        return acceptance_suite.host_run(argv[1:])
     if argv[:1] == ["campaign-host-report"]:
         import acceptance_suite
         return acceptance_suite.host_report(argv[1:])

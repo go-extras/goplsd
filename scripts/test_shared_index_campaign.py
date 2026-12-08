@@ -1588,6 +1588,49 @@ class PackagedCellTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs from the recorded restore"):
             acceptance_control.verify_recovery_duration(dict(proof, repairedAttach={metric: 30}), {"editPhases": phases})
 
+    def test_native_host_runner_keeps_sibling_results_and_stops_between_corpora(self):
+        revision, digest, host = "a" * 40, "b" * 64, "darwin/arm64"
+        manifest = {"goos": "darwin", "goarch": "arm64", "revision": revision, "dirty": False}
+        with tempfile.TemporaryDirectory(prefix="acceptance-host-run-") as temporary:
+            root = Path(temporary)
+            profiles, stop_file = root / "profiles.json", root / "stop"
+            scale.dump(profiles, {"corpora": {"bravo": {}, "charlie": {}, "alpha": {}}})
+            for stop in (False, True):
+                with self.subTest(stop=stop):
+                    seen = []
+                    output = root / ("stopped" if stop else "complete")
+                    args = ["--archive", str(root / "candidate.zip"), "--revision", revision, "--sha256", digest,
+                            "--output", str(output), "--stop-file", str(stop_file)]
+
+                    def run(command):
+                        corpus = command[command.index("--corpus") + 1]
+                        destination = Path(command[command.index("--output") + 1])
+                        self.assertEqual(destination, output / corpus)
+                        self.assertIn("campaign-suite", command)
+                        seen.append(corpus)
+                        destination.mkdir()
+                        status = "FAIL" if corpus == "bravo" else "PASS"
+                        scale.dump(destination / "report.json", {"status": status, "host": host, "selection": "corpus",
+                                                                  "corpus": corpus, "candidateRevision": revision, "archiveSHA256": digest})
+                        if stop:
+                            stop_file.touch()
+                        return SimpleNamespace(returncode=0 if status == "PASS" else 1)
+
+                    with (patch.object(acceptance_profiles, "PROFILES", profiles),
+                          patch.object(acceptance_runtime, "host_target", return_value=host),
+                          patch.object(acceptance_suite.release, "verify_archive", return_value=manifest),
+                          patch.object(acceptance_suite.subprocess, "run", side_effect=run)):
+                        self.assertEqual(shared_index_oracle.main(["campaign-host-run", *args]), 1)
+                    verdict = acceptance_profiles.load(output / "host-run.json")
+                    self.assertEqual(seen, ["alpha"] if stop else ["alpha", "bravo", "charlie"])
+                    self.assertEqual(verdict["status"], "BLOCKED" if stop else "FAIL")
+                    self.assertEqual(verdict["corpora"]["alpha"]["status"], "PASS")
+                    self.assertEqual(verdict["corpora"]["bravo"]["status"], "BLOCKED" if stop else "FAIL")
+                    self.assertEqual(verdict["corpora"]["charlie"]["status"], "BLOCKED" if stop else "PASS")
+                    if stop:
+                        self.assertIn("stop file", verdict["corpora"]["bravo"]["reason"])
+                        self.assertFalse((output / "bravo").exists())
+
     def test_native_host_verdict_requires_both_hosts_on_the_same_inputs(self):
         revision, source, profiles = "a" * 40, "b" * 64, "c" * 64
         pinned = ["x-tools-current/tools"]
