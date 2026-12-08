@@ -91,9 +91,11 @@ func TestObservationEnrollsCallersBeforeTheirCohortIsReady(t *testing.T) {
 			scans.Add(1)
 			return true, nil
 		})
+		batcher.startDelay = time.Hour
 		defer batcher.Close()
 		firstReady, otherReady := make(chan struct{}), make(chan struct{})
-		results := make([]chan observationResult, 0, 3)
+		results := make([]<-chan observationResult, 0, 4)
+		results = append(results, runObservation(batcher, t.Context()))
 		for _, ready := range []chan struct{}{firstReady, otherReady, otherReady} {
 			out := make(chan observationResult, 1)
 			results = append(results, out)
@@ -117,6 +119,9 @@ func TestObservationEnrollsCallersBeforeTheirCohortIsReady(t *testing.T) {
 		}
 		close(firstReady)
 		synctest.Wait()
+		if scans.Load() != 1 {
+			t.Fatal("ready cohort waited for the ordinary enrollment timer")
+		}
 		close(otherReady)
 		synctest.Wait()
 		for _, result := range results {

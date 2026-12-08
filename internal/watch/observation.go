@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 type observationBatch[T any] struct {
@@ -19,13 +20,15 @@ type observationBatch[T any] struct {
 // scan hasn't reached their files. A queued or completed scan is never cached
 // as evidence for a later call.
 type Observation[T any] struct {
-	mu      sync.Mutex
-	scan    func(context.Context) (T, error)
-	cleanup func()
-	active  *observationBatch[T]
-	pending *observationBatch[T]
-	closed  bool
-	once    sync.Once
+	mu         sync.Mutex
+	scan       func(context.Context) (T, error)
+	cleanup    func()
+	active     *observationBatch[T]
+	pending    *observationBatch[T]
+	startDelay time.Duration
+	startTimer *time.Timer
+	closed     bool
+	once       sync.Once
 }
 
 func NewObservation[T any](scan func(context.Context) (T, error)) *Observation[T] {
@@ -60,7 +63,7 @@ func (b *Observation[T]) ObserveAfter(ctx context.Context, ready func(context.Co
 	batch.waiters++
 	if ready == nil {
 		batch.ready = true
-		b.start()
+		b.scheduleStart()
 	}
 	b.mu.Unlock()
 	defer b.leave(batch)
@@ -90,6 +93,7 @@ func (b *Observation[T]) ObserveAfter(ctx context.Context, ready func(context.Co
 func (b *Observation[T]) Close() {
 	b.mu.Lock()
 	b.closed = true
+	b.stopStartTimer()
 	if b.pending != nil {
 		b.pending.err = context.Canceled
 		close(b.pending.done)
@@ -119,9 +123,38 @@ func (b *Observation[T]) leave(batch *observationBatch[T]) {
 	}
 	if b.pending == batch {
 		b.pending = nil
+		b.stopStartTimer()
 	}
 	if b.active == batch {
 		batch.cancel()
+	}
+}
+
+// scheduleStart gives callers without a ready callback a bounded enrollment
+// window. A ready cohort can start immediately and cancel this window.
+func (b *Observation[T]) scheduleStart() {
+	if b.active != nil || b.startTimer != nil {
+		return
+	}
+	if b.startDelay <= 0 {
+		b.start()
+		return
+	}
+	batch := b.pending
+	b.startTimer = time.AfterFunc(b.startDelay, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		// A canceled timer's callback must not start a later batch.
+		if b.pending == batch {
+			b.start()
+		}
+	})
+}
+
+func (b *Observation[T]) stopStartTimer() {
+	if b.startTimer != nil {
+		b.startTimer.Stop()
+		b.startTimer = nil
 	}
 }
 
@@ -131,6 +164,7 @@ func (b *Observation[T]) start() {
 	if b.closed || b.active != nil || b.pending == nil || !b.pending.ready {
 		return
 	}
+	b.stopStartTimer()
 	batch := b.pending
 	b.pending = nil
 	b.active = batch

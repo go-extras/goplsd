@@ -734,7 +734,9 @@ checks the selected source scope.
 
 Editor-attached MCP calls use the same coordinated checkout observation.
 Callers that enroll before an observation starts share its physical work, while
-later arrivals join a successor observation. The pre-request and post-result
+later arrivals join a successor observation. Editor calls use a five-millisecond
+enrollment window, and indexed callers with an enrolled cohort start as soon
+as a caller is ready. The pre-request and post-result
 coordinated observations run outside the editor semantic lane. If an observation
 detects a disk change, native synchronization and the final verification scan
 still run while the lane is held. Publication rejects the result unless its
