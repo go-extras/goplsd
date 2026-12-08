@@ -332,6 +332,16 @@ func TestLineDirectiveReadsAreBounded(t *testing.T) {
 	c.Assert(ok, qt.IsTrue)
 	c.Assert(failure.Data().Code, qt.Equals, contract.CodeResourceExhausted)
 
+	// A target's line table is charged before it is allocated.
+	f.write(t, "mapped/template.tmpl", strings.Repeat("\n", 1<<16))
+	target, err := os.Stat(filepath.Join(f.root, "mapped", "template.tmpl"))
+	c.Assert(err, qt.IsNil)
+	m = newLineDirectiveMapper(t.Context(), f.inputs(t))
+	m.remaining = 2*source.Size() + target.Size() + 4096
+	_, err = m.target(f.gen, location)
+	c.Assert(err, qt.ErrorIs, errLineDirectiveBudget)
+	c.Assert(m.targets[filepath.Join(f.root, "mapped", "template.tmpl")].starts, qt.IsNil)
+
 	// Cancellation stops the request instead of reporting a status.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

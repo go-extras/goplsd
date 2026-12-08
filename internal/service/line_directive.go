@@ -170,6 +170,9 @@ func (m *lineDirectiveMapper) source(path string) (*directiveSource, error) {
 	case status == lineDirectiveOutsideScope:
 		source.status = lineDirectiveUnsupportedSource
 		return source, nil
+	case status == lineDirectiveUnreadable:
+		source.status = status
+		return source, nil
 	case status != "":
 		source.status = lineDirectiveSourceChanged
 		return source, nil
@@ -177,6 +180,10 @@ func (m *lineDirectiveMapper) source(path string) (*directiveSource, error) {
 	source.src = data
 	if !bytes.Contains(data, []byte("//line ")) && !bytes.Contains(data, []byte("/*line ")) {
 		return source, nil
+	}
+	// token.File retains one offset per line. Charge it before scanning.
+	if err := m.chargeLines(data); err != nil {
+		return nil, err
 	}
 	file := token.NewFileSet().AddFile(path, -1, len(data))
 	var s scanner.Scanner
@@ -190,10 +197,6 @@ func (m *lineDirectiveMapper) source(path string) (*directiveSource, error) {
 		if _, tok, _ := s.Scan(); tok == token.EOF {
 			break
 		}
-	}
-	// token.File retains one offset per line.
-	if err := m.charge(int64(file.LineCount()) * 8); err != nil {
-		return nil, err
 	}
 	source.file = file
 	return source, nil
@@ -217,15 +220,15 @@ func (m *lineDirectiveMapper) read(path string) (*directiveTarget, error) {
 		target.status = status
 		return target, nil
 	}
+	if err := m.chargeLines(data); err != nil {
+		return nil, err
+	}
 	target.data = data
-	target.starts = append(target.starts, 0)
+	target.starts = make([]int, 1, bytes.Count(data, []byte("\n"))+1)
 	for offset, b := range data {
 		if b == '\n' {
 			target.starts = append(target.starts, offset+1)
 		}
-	}
-	if err := m.charge(int64(len(target.starts)) * 8); err != nil {
-		return nil, err
 	}
 	return target, nil
 }
@@ -299,6 +302,11 @@ func (m *lineDirectiveMapper) observedRead(path string) (_ []byte, _ string, res
 		return nil, "", err
 	}
 	return data, "", nil
+}
+
+// chargeLines charges a line-offset table before it is allocated.
+func (m *lineDirectiveMapper) chargeLines(data []byte) error {
+	return m.charge(int64(bytes.Count(data, []byte("\n"))+1) * 8)
 }
 
 func (m *lineDirectiveMapper) charge(size int64) error {
