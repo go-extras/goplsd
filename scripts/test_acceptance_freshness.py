@@ -33,7 +33,12 @@ class OracleTests(unittest.TestCase):
     def test_offsets_point_at_the_name(self):
         text = freshness.BASE["usesub.go"]
         position = freshness.offset(text, "useLeaf = sub.Leaf()", "Leaf")
-        self.assertEqual(text.encode()[position:position + 4], b"Leaf")
+        # The call, not the Leaf inside the variable name useLeaf.
+        self.assertEqual(text.encode()[position - 4:position + 4], b"sub.Leaf")
+        for query in freshness.probes(freshness.BASE):
+            relative, needle, name = query[1:]
+            position = freshness.offset(freshness.BASE[relative], needle, name)
+            self.assertEqual(freshness.BASE[relative].encode()[position + len(name):position + len(name) + 2], b"()")
         root = Path("/tmp/fixture")
         request = freshness.request(root, freshness.BASE, freshness.probes(freshness.BASE), snapshot="s-1")
         self.assertEqual(request["arguments"]["snapshot"], "s-1")
@@ -51,7 +56,8 @@ class OracleTests(unittest.TestCase):
         outside = dict(location, uri=Path("/elsewhere/a.go").as_uri())
         reply["result"]["structuredContent"]["results"][0]["locations"] = [outside]
         self.assertTrue(freshness.decode(reply, root)[2][0][0][0].startswith("<outside>"))
-        self.assertEqual(freshness.decode(None, root)[:2], ("error", "no_reply"))
+        self.assertEqual(freshness.decode(None, root)[:2], ("missing", None))
+        self.assertEqual(freshness.decode(None, root, closed=True)[:2], ("closed", None))
 
 
 class VerdictTests(unittest.TestCase):
@@ -63,6 +69,7 @@ class VerdictTests(unittest.TestCase):
         self.assertIn("as the latest", freshness.snapshot_verdict(("ok", None, new, {"fresh": False}), old, new, 5, 4)[1])
         self.assertIn("fresh: false", freshness.snapshot_verdict(("ok", None, old, {"fresh": True}), old, new, 5, 4)[1])
         self.assertIn("untyped", freshness.snapshot_verdict(("error", -32603, None, {}), old, new, 5, 4)[1])
+        self.assertIn("untyped", freshness.snapshot_verdict(("missing", None, None, {}), old, new, 5, 4)[1])
         self.assertIn("newer generation", freshness.snapshot_verdict(historical, old, new, 4, 4)[1])
 
     def test_batches(self):
@@ -83,6 +90,8 @@ class VerdictTests(unittest.TestCase):
         self.assertIn("recreated checkout's", freshness.reuse_verdict(("ok", None, new, {}), old, new, "c1", "c2")[1])
         self.assertIn("did not reach", freshness.reuse_verdict(refused, old, new, "c1", None)[1])
         self.assertIn("identity", freshness.reuse_verdict(refused, old, new, "c1", "c1")[1])
+        for ended in (("closed", None, None, {}), ("missing", None, None, {}), ("error", "timeout", None, {})):
+            self.assertIn("retired-binding", freshness.reuse_verdict(ended, old, new, "c1", "c2")[1])
 
 
 @unittest.skipIf(shutil.which("go") is None or shutil.which("git") is None, "needs go and git")
@@ -122,19 +131,34 @@ class FixtureTests(unittest.TestCase):
             self.build(tree.root, env)
             self.assertEqual(freshness.declaration(tree.sources(("dep/",)), "Thing"), ("dep2/thing.go", 4, 5))
 
-    def test_nested_checkouts_build_and_are_excluded_from_the_parent(self):
+    def test_a_nested_worktree_builds_into_the_parent_unless_excluded(self):
         with tempfile.TemporaryDirectory() as directory:
             env = git_env(directory)
             parent = freshness.Tree(Path(directory) / "t", env, freshness.BASE)
-            freshness.Tree(parent.root / "inner", env, {"x.go": f'package inner\n\nimport "{freshness.MODULE}"\n\n'
-                                                               'var _ = fresh.Aaa()\n'})
-            own = freshness.Tree(parent.root / "own", env, dict(freshness.BASE, **{"a.go": freshness.STATE_B}))
+            nested = freshness.nested_worktree(parent)
             self.build(parent.root, env)
-            self.build(own.root, env)
-            # Go itself would count inner/x.go; the parent context must not.
-            self.assertIn("inner/x.go", {entry[0] for entry in freshness.references(parent.sources(), "Aaa")})
-            self.assertNotIn("inner/x.go", {entry[0] for entry in freshness.references(parent.sources(("inner/", "own/")), "Aaa")})
-            self.assertEqual(freshness.declaration(own.sources(), "Aaa"), ("a.go", 7, 5))
+            self.assertEqual(sorted(nested.sources()), ["x.go"])
+            # Go itself counts nested/x.go; the parent context must not.
+            self.assertIn("nested/x.go", {entry[0] for entry in freshness.references(parent.sources(), "Aaa")})
+            self.assertNotIn("nested/x.go", {entry[0] for entry in freshness.references(parent.sources(("nested/",)), "Aaa")})
+            listed = subprocess.run(["git", "-C", str(parent.root), "worktree", "list", "--porcelain"], env=env,
+                                    capture_output=True, text=True, check=True).stdout
+            self.assertIn(f"worktree {nested.root}", listed)
+
+    def test_same_size_changes_keep_or_restore_their_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree = freshness.Tree(Path(directory) / "t", git_env(directory), freshness.BASE)
+            path = tree.root / "a.go"
+            before = path.stat()
+            freshness.same_size_stable(tree)
+            after = path.stat()
+            self.assertEqual(after.st_size, before.st_size)
+            self.assertLess(after.st_mtime, before.st_mtime - 2 * freshness.YOUNG_SECONDS)
+            young = path.stat()
+            text = path.read_text()
+            freshness.same_size_young(tree, young)
+            self.assertNotEqual(path.read_text(), text)
+            self.assertEqual((path.stat().st_size, path.stat().st_mtime_ns), (young.st_size, young.st_mtime_ns))
 
     def test_branch_and_batch_states_compile(self):
         with tempfile.TemporaryDirectory() as directory:

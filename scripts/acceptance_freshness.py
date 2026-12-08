@@ -106,9 +106,10 @@ def expected(sources, queries):
 
 
 def offset(text, needle, name):
+    """Byte offset of the last occurrence of name in needle: the call in "useLeaf = sub.Leaf()"."""
     data = text.encode()
     start = data.index(needle.encode())
-    return start + needle.encode().index(name.encode())
+    return start + needle.encode().rindex(name.encode())
 
 
 def request(root, sources, queries, snapshot=None):
@@ -130,10 +131,13 @@ def normalize(location, root):
     return relative, start["line"], start["character"]
 
 
-def decode(reply, root):
-    """Reduce a batch reply to (kind, code, answers, context metadata)."""
+def decode(reply, root, closed=False):
+    """Reduce a batch reply to (kind, code, answers, context metadata).
+
+    A missing reply or a closed stream has no typed code.
+    """
     if reply is None:
-        return "error", "no_reply", None, {}
+        return ("closed" if closed else "missing"), None, None, {}
     kind, code, result = capacity.classify(reply)
     if kind != "ok":
         return kind, code, None, {}
@@ -171,12 +175,18 @@ def batch_verdict(observations, states):
     return "PASS", None
 
 
+# docs/workspace-resolution.md: a retired binding fails with one of these.
+RETIRED = ("stale_generation", "unknown_context", "unavailable_root")
+
+
 def reuse_verdict(old_handle, old, new, old_context, new_context):
     """Judge the previous incarnation's handle and a new client after a worktree is recreated."""
     kind, code, answers, meta = old_handle
     if kind == "ok":
         served = "the removed checkout's" if answers == old else "the recreated checkout's" if answers == new else "other"
         return "FAIL", f"the previous incarnation's handle still answered, with {served} data"
+    if code not in RETIRED:
+        return "FAIL", f"the previous incarnation's handle ended with {kind} {code}, not a retired-binding error"
     if new_context is None:
         return "FAIL", "a new client did not reach the recreated checkout"
     if new_context == old_context:
@@ -244,14 +254,29 @@ def ordinary_write(tree):
 
 
 def same_size_stable(tree):
-    # Older than two seconds: only the new modification time shows this same-size change.
-    time.sleep(YOUNG_SECONDS + .5)
+    """A same-size change dated well in the past: only the different modification time shows it."""
+    path = tree.root / "a.go"
+    size = path.stat().st_size
     tree.write("a.go", swap_names(tree.sources()["a.go"]))
+    past = time.time() - 5 * YOUNG_SECONDS
+    os.utime(path, (past, past))
+    if path.stat().st_size != size:
+        raise ValueError("the same-size change changed the size")
 
 
-def same_size_young(tree):
-    # Younger than two seconds: the file is read again.
+def same_size_young(tree, previous=None):
+    """A same-size change that restores the previous size and modification time.
+
+    The scan can only see it because the file is younger than two seconds;
+    previous is the stat result of the young version it replaces.
+    """
+    path = tree.root / "a.go"
+    previous = previous or path.stat()
     tree.write("a.go", swap_names(tree.sources()["a.go"]))
+    os.utime(path, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    current = path.stat()
+    if (current.st_size, current.st_mtime_ns) != (previous.st_size, previous.st_mtime_ns):
+        raise ValueError("the size and modification time could not be restored")
 
 
 def atomic_replace(tree):
@@ -290,6 +315,26 @@ MUTATIONS = (("ordinary-write", ordinary_write), ("same-size-stable", same_size_
              ("generated-replace", generated_replace))
 
 
+NESTED_SOURCE = f'package inner\n\nimport "{MODULE}"\n\nvar _ = fresh.Aaa()\n'
+NESTED_QUERY = ("definition", "x.go", "fresh.Aaa()", "Aaa")
+
+
+def nested_worktree(parent):
+    """Add a linked worktree inside the checkout on a branch whose only file imports the parent.
+
+    Go alone would load it as a package of the parent module, so only the
+    parent's mandatory exclusion keeps it out.
+    """
+    path = parent.root / "nested"
+    parent.git("worktree", "add", "-q", "--detach", str(path))
+    nested = Tree.view(path, parent.env)
+    nested.git("checkout", "-q", "-b", "nested")
+    nested.git("rm", "-q", "-r", ".")
+    nested.write("x.go", NESTED_SOURCE)
+    nested.commit("nested")
+    return nested
+
+
 class Scenarios:
     def __init__(self, args, env, work):
         self.args, self.env, self.work = args, env, work
@@ -323,9 +368,12 @@ class Scenarios:
         return client
 
     def ask(self, client, root, sources, queries, snapshot=None):
-        number = capacity.send_request(client.peer, "tools/call", request(root, sources, queries, snapshot))
-        replies, _ = capacity.await_replies(client.peer, [number], self.args.timeout)
-        return decode(replies.get(number), root)
+        try:
+            number = capacity.send_request(client.peer, "tools/call", request(root, sources, queries, snapshot))
+        except (BrokenPipeError, ConnectionResetError) as error:
+            raise navigation.CandidateFailure("the frontend or service closed the stream") from error
+        replies, closed = capacity.await_replies(client.peer, [number], self.args.timeout)
+        return decode(replies.get(number), root, closed)
 
     def ask_all(self, client, root, sources, queries):
         """Ask every query in batches of at most 16; the first failing batch decides."""
@@ -345,13 +393,19 @@ class Scenarios:
         started, errors = time.monotonic(), []
         while True:
             kind, code, answers, meta = self.ask_all(client, tree.root, sources, queries)
+            elapsed = time.monotonic() - started
             if kind == "ok":
                 if answers != want:
                     raise navigation.CandidateFailure(f"{phase}: a successful latest answer did not match the files on disk")
+                if elapsed > RECOVERY_SECONDS:
+                    raise navigation.CandidateFailure(
+                        f"{phase}: the correct answer took {elapsed:.1f} s, beyond the {RECOVERY_SECONDS} s budget")
                 identity = meta.get("identity") or {}
                 generation = identity.get("generation")
+                # Generations come from one service-wide counter; compare within a context only.
                 previous = next((record["generation"] for record in reversed(records)
-                                 if record.get("generation") is not None), None)
+                                 if record.get("generation") is not None
+                                 and record.get("contextId") == identity.get("contextId")), None)
                 if generation is not None and previous is not None and generation < previous:
                     raise navigation.CandidateFailure(f"{phase}: the generation went back from {previous} to {generation}")
                 record = {"phase": phase, "ms": (time.monotonic() - started) * 1000, "errors": errors,
@@ -359,8 +413,10 @@ class Scenarios:
                           "fresh": meta.get("fresh"), "snapshot": meta.get("snapshot"), "queries": len(queries)}
                 records.append(record)
                 return record
+            if kind in ("closed", "missing"):
+                raise navigation.CandidateFailure(f"{phase}: the request ended without a reply ({kind})")
             errors.append(code)
-            if time.monotonic() - started > RECOVERY_SECONDS:
+            if elapsed > RECOVERY_SECONDS:
                 raise navigation.CandidateFailure(
                     f"{phase}: no correct answer within the {RECOVERY_SECONDS} s recovery budget: {errors[-5:]}")
             time.sleep(.2)
@@ -374,9 +430,33 @@ class Scenarios:
             client = self.attach(directory, clients, tree.root)
             self.settle(client, tree, "initial", records)
             for phase, mutate in MUTATIONS:
+                if phase == "same-size-young":
+                    self.young_change(client, tree, records)
+                    continue
                 mutate(tree)
                 self.settle(client, tree, phase, records)
             return {"status": "PASS", "reason": None, "steps": records, "runtime": trace.record()}
+
+    def young_change(self, client, tree, records):
+        """Publish a young version, then replace it with the same size and modification time."""
+        path = tree.root / "a.go"
+        for _ in range(5):
+            tree.write("a.go", tree.sources()["a.go"])
+            previous = path.stat()
+            self.settle(client, tree, "young-baseline", records)
+            if time.time() - previous.st_mtime > YOUNG_SECONDS / 2:
+                continue
+            same_size_young(tree, previous)
+            age = time.time() - previous.st_mtime
+            if age > YOUNG_SECONDS * .75:
+                # Too late to prove anything: date the change so it stays detectable.
+                tree.write("a.go", tree.sources()["a.go"])
+                self.settle(client, tree, "young-retry", records)
+                continue
+            record = self.settle(client, tree, "same-size-young", records)
+            record["ageSeconds"] = round(age, 3)
+            return
+        raise Blocked("the service answered too slowly to test a change younger than two seconds")
 
     def branch_switch(self):
         """Checkout and reset between two commits with distinguishable symbols."""
@@ -436,14 +516,19 @@ class Scenarios:
         if len(queries) != 16:
             raise Blocked(f"the fixture yields {len(queries)} batch queries, not 16")
         states = [expected(dict(sources, **{"a.go": text}), queries) for text in (STATE_A, STATE_B)]
-        observations, records, stop = [], [], threading.Event()
+        observations, records, stop, writes, failures = [], [], threading.Event(), [0], []
 
         def churn():
+            # Atomic replacement only: an in-place write could expose a truncated third version.
             flip = False
-            while not stop.is_set():
-                flip = not flip
-                tree.write("a.go", STATE_B if flip else STATE_A, atomic=flip)
-                time.sleep(.15)
+            try:
+                while not stop.is_set():
+                    flip = not flip
+                    tree.write("a.go", STATE_B if flip else STATE_A, atomic=True)
+                    writes[0] += 1
+                    time.sleep(.15)
+            except OSError as error:
+                failures.append(str(error))
 
         with self.service() as (directory, _, clients, trace):
             self.register(directory, tree.root)
@@ -460,10 +545,13 @@ class Scenarios:
             finally:
                 stop.set()
                 writer.join(timeout=10)
+            if failures or writer.is_alive() or writes[0] < 10:
+                raise Blocked(f"the writer did not keep changing the file: {writes[0]} writes, {failures[:1]}")
             self.settle(client, tree, "after-churn", records)
             status, reason = batch_verdict(observations, states)
             successes = [answers for kind, answers in observations if kind == "ok"]
             return {"status": status, "reason": reason, "requests": len(observations), "successes": len(successes),
+                    "writes": writes[0],
                     "fullBatches": sum(1 for answers in successes if len(answers) == 16),
                     "errors": sorted({str(code) for kind, code in observations if kind != "ok"}),
                     "steps": records, "runtime": trace.record()}
@@ -515,32 +603,43 @@ class Scenarios:
             tree.write("dep/thing.go", "package dep\n\n\n\nfunc Thing() int { return 1 }\n")
             self.settle(client, tree, "replacement-source", records, exclude=("dep2/",))
             tree.write("go.mod", REPLACED["go.mod"].replace("=> ./dep\n", "=> ./dep2\n"))
-            self.settle(client, tree, "replacement-retarget", records, exclude=("dep/",))
+            # docs/runtime.md: a declaration change needs a new connection. The old one
+            # must not answer with the previous replacement.
+            sources = tree.sources(("dep/",))
+            queries = probes(sources)
+            kind, code, answers, _ = self.ask_all(client, tree.root, sources, queries)
+            records.append({"phase": "old-client-after-retarget", "kind": kind, "code": code})
+            if kind == "ok" and answers != expected(sources, queries):
+                raise navigation.CandidateFailure("the old connection answered with the previous replacement")
+            if kind != "ok" and code not in RETIRED:
+                raise navigation.CandidateFailure(f"the old connection ended with {kind} {code}, not a retired-binding error")
+            follower = self.attach(directory, clients, tree.root)
+            self.settle(follower, tree, "replacement-retarget", records, exclude=("dep/",))
             return {"status": "PASS", "reason": None, "steps": records, "runtime": trace.record()}
 
     def nested_checkout(self):
-        """Nested checkouts keep physical boundaries: one excluded without a module, one registered with its own."""
+        """A linked worktree inside the checkout stays out of the parent and cannot borrow its module."""
         parent = self.tree()
-        # Without its own go.mod, Go would load inner/ as part of the parent module.
-        Tree(parent.root / "inner", self.env, {"x.go": f'package inner\n\nimport "{MODULE}"\n\nvar _ = fresh.Aaa()\n'})
-        # Same module path as the parent, registered on its own.
-        own = Tree(parent.root / "own", self.env, dict(BASE, **{"a.go": STATE_B}))
-        excluded = ("inner/", "own/")
+        nested = nested_worktree(parent)
         records = []
         with self.service() as (directory, _, clients, trace):
             self.register(directory, parent.root)
-            self.register(directory, own.root)
             outer = self.attach(directory, clients, parent.root)
-            first = self.settle(outer, parent, "parent", records, exclude=excluded)
-            inner = self.attach(directory, clients, own.root)
-            nested = self.settle(inner, own, "nested", records)
-            own.write("a.go", STATE_A)
-            self.settle(inner, own, "nested-edit", records)
-            self.settle(outer, parent, "parent-after-nested-edit", records, exclude=excluded)
-            if first["contextId"] == nested["contextId"]:
-                return {"status": "FAIL", "reason": "the nested checkout shared the parent's context identity",
-                        "steps": records}
-            return {"status": "PASS", "reason": None, "steps": records, "runtime": trace.record()}
+            self.settle(outer, parent, "parent", records, exclude=("nested/",))
+            child = capacity.Client(self.args, directory, self.env, nested.root)
+            clients.append(child)
+            refusal = child.open()
+            outcome = None
+            if refusal is None:
+                kind, code, answers, _ = self.ask(child, nested.root, nested.sources(), [NESTED_QUERY])
+                outcome = {"kind": kind, "code": code}
+                if kind == "ok":
+                    return {"status": "FAIL", "reason": "the nested checkout without a module answered from the parent's module",
+                            "answers": answers, "steps": records}
+            nested.write("x.go", NESTED_SOURCE.replace("var _", "\nvar _"))
+            self.settle(outer, parent, "parent-after-nested-edit", records, exclude=("nested/",))
+            return {"status": "PASS", "reason": None, "nestedRefusal": refusal, "nestedQuery": outcome,
+                    "steps": records, "runtime": trace.record()}
 
 
 def run(args, work, result):

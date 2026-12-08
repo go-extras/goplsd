@@ -746,11 +746,17 @@ files on disk are the oracle: every use site asks for its definition, and
 the declaration of `Aaa` asks for its references. After each mutation the
 driver asks at once. A successful answer that differs from the files fails
 the scenario. Transient errors are tolerated for the 30-second recovery
-budget, and generations must not go back.
+budget, and the correct answer must also arrive within it. Generations
+must not go back within a context. A closed stream or a missing reply is
+not a typed error.
 - `source-mutations` covers these changes in order:
   - an ordinary write;
-  - a same-size write older than two seconds, then a same-size write
-    younger than two seconds;
+  - a same-size write dated five times the two-second window in the past,
+    which only its new modification time reveals;
+  - a same-size write that restores the size and modification time of a
+    version younger than two seconds, which only the re-read of young
+    files reveals (the step retries when the service answers too slowly
+    to keep the file young, and is BLOCKED after five tries);
   - an atomic replacement;
   - file creation, rename and deletion, including a deleted reference;
   - a package directory move;
@@ -762,23 +768,28 @@ budget, and generations must not go back.
   file. A read with that token must return its own answers with `fresh:
   false`, or a typed error. It must never return the latest answers. The
   next latest read must publish a newer generation.
-- `batch-generation` rewrites one file between two versions every 150 ms
-  while asking 16-entry and one-entry batches. Each successful batch must
-  equal one version in full.
+- `batch-generation` atomically replaces one file with one of two versions
+  every 150 ms while asking 16-entry and one-entry batches. Each successful
+  batch must equal one version in full. The scenario is BLOCKED if the
+  writer made fewer than ten changes or no batch succeeded.
 - `worktree-reuse` removes a linked worktree and recreates the same path
-  at another revision. The previous incarnation's handle must not answer.
+  at another revision. The previous incarnation's handle must not answer
+  and must fail with a retired-binding error, such as `stale_generation`.
   A new client must reach the recreated checkout under a new context
   identity.
-
 - `local-replacement` edits a source file inside a local `replace`
   directory, then points the `replace` directive at another directory
-  with the same module path. The same client must follow both changes.
-- `nested-checkout` places two Git checkouts inside the parent. One has no
-  `go.mod`, so Go alone would load it as part of the parent module. The
-  other has the parent's module path and is registered separately. The
-  parent's references must exclude both. The nested project must answer
-  inside its own root under its own context identity, and its edit must
-  not change the parent's answers.
+  with the same module path. The same client must follow the source edit.
+  The retarget changes the context, so the old client must not answer
+  with the previous replacement and may only fail with a retired-binding
+  error; a new client must follow it.
+- `nested-checkout` adds a linked worktree of the same repository inside
+  the checkout, on a branch whose only file imports the parent and has no
+  `go.mod`. Go alone would load it as a package of the parent module. The
+  parent's references must exclude it, an edit inside it must not change
+  them, and a client attached to the nested worktree must not answer from
+  the parent's module. Independent nested repositories are not discovered
+  as exclusions and are not part of this scenario.
 
 The real-corpus profiles, `go.work` membership changes, checksum repair,
 symlink aliases, and the Linux journal lanes are not covered yet.
