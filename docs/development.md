@@ -599,6 +599,35 @@ python3 scripts/shared_index_oracle.py campaign-control \
   --baseline "$baseline" --recovery-plan "$recovery_plan" --output "$result"
 ```
 
+`scripts/acceptance_restart.py` (#254) checks artifact-store restarts and
+startup policy on one prepared profile with its independent oracle, the
+inputs `campaign-replay` takes. Each scenario has its own verdict and runs
+the broker in owned runtime directories:
+- One lifetime fills an explicit store and drains its writer. Each restart
+  then uses a copy of that store: full, half evicted, half corrupted, filed
+  under unrelated keys, or with a stale package graph. Every restart must
+  return the oracle's answers, and its `storeHits`, `storeMisses`,
+  `storeErrors`, and stored-graph counters must show that it saw that state.
+- A non-private default store gives memory-only analysis with
+  `artifactStoreUnavailable`. The next start uses the repaired store.
+- An explicit store that is not private, or that another service owns,
+  stops startup before the socket exists. The owning service keeps
+  answering.
+- A dependency hidden in a copy of the module cache fails offline with
+  `workspace_load_failed` and leaves the cache unchanged. After the external
+  repair, the same profile answers again. A profile without a module-cache
+  dependency reports this scenario as not applicable.
+
+The small-file-system scenario stays blocked until the harness owns such a
+file system. Crash points and incompatible artifact keys between lifetimes
+are not covered yet.
+
+```sh
+python3 scripts/acceptance_restart.py --prepared "$prepared" --scope "$scope" \
+  --oracle "$oracle" --main-modules 1 --broker "$broker" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies

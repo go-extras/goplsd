@@ -1,0 +1,413 @@
+"""Qualify daemon restarts and artifact-store faults against a frozen oracle.
+
+Each scenario runs the packaged candidate in owned runtime directories over a
+prepared campaign profile and its independent oracle, the same inputs that
+campaign-replay checks. A scenario has its own verdict. A wrong successful
+answer is always FAIL; a fixture that cannot exercise a scenario is BLOCKED
+or NOT APPLICABLE with the reason, never PASS. See #254 and
+docs/semantic-artifact-store.md for the startup policy under test.
+"""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+from types import SimpleNamespace
+
+import acceptance_edits as edits
+import acceptance_guard as guard
+import acceptance_navigation as navigation
+import acceptance_runtime as runtime
+import oracle_test_scope
+import scale
+import scale_index_restart_store as stores
+import scale_indexed_mcp as indexed_scale
+import scale_request_path
+import shared_index_oracle as oracle
+
+
+FULL, EVICTED, CORRUPT, UNRELATED, STALE_GRAPH = stores.STORE_STATES
+SCENARIOS = ("store-full", "store-evicted", "store-corrupt", "store-unrelated", "store-stale-graph",
+             "default-store-unavailable", "explicit-store-invalid", "explicit-store-owned",
+             "offline-missing-module", "store-full-filesystem")
+LOAD_FAILURE = "workspace_load_failed"
+HIDDEN = ".hidden-by-acceptance"
+COUNTERS = ("storeHits", "storeMisses", "storeErrors", "storedGraphs", "storedGraphMisses")
+
+
+class Blocked(ValueError):
+    """The fixture or host cannot exercise the scenario."""
+
+
+def store_state_verdict(state, report, counters):
+    """Judge a restart's store counters after prepare_store left the store in state.
+
+    Answers are checked separately. This decides only whether the restart
+    observed the state: a damaged store that reports clean hits did not
+    exercise recovery, and an unrelated store must not restore anything.
+    """
+    hits, misses, errors, graphs, graph_misses = (counters.get(key, 0) for key in COUNTERS)
+    if state in (EVICTED, CORRUPT) and not report["changed"]:
+        return "BLOCKED", "the fixture's store has no payload selected for this state"
+    expected = {
+        FULL: hits > 0 and errors == 0,
+        # Removed payloads and a removed package graph both count as misses.
+        EVICTED: hits > 0 and misses + graph_misses > 0 and errors == 0,
+        # A damaged artifact fails its checksum; a damaged graph is not restored.
+        CORRUPT: errors + graph_misses > 0,
+        UNRELATED: hits == 0 and graphs == 0 and misses > 0 and errors == 0,
+        STALE_GRAPH: hits > 0 and graph_misses > 0 and errors == 0,
+    }[state]
+    if not expected:
+        return "FAIL", f"the restart's store counters do not reflect a {state} store: {dict(zip(COUNTERS, (hits, misses, errors, graphs, graph_misses)))}"
+    return "PASS", None
+
+
+def startup_refusal(returncode, bound, stderr):
+    """An explicitly configured unusable store must stop startup before the socket exists.
+
+    returncode is None when the service neither exited nor bound before the deadline.
+    """
+    if bound:
+        return "FAIL", "the service started with an unusable explicit artifact store"
+    if returncode is None:
+        return "FAIL", "the service neither refused the explicit artifact store nor started before the deadline"
+    if returncode == 0:
+        return "FAIL", "the service exited successfully instead of refusing the explicit artifact store"
+    if "artifact store" not in stderr:
+        return "FAIL", "the startup failure does not name the artifact store"
+    return "PASS", None
+
+
+def module_root(answers):
+    """Return the module-cache directory of the first dependency an oracle answer resolves to."""
+    for operations in answers.values():
+        for spans in operations.values():
+            for root, path, *_ in spans:
+                parts = Path(path).parts
+                if root == "modcache" and parts and parts[0] != "cache":
+                    for index, part in enumerate(parts):
+                        if "@" in part:
+                            return Path(*parts[:index + 1])
+    return None
+
+
+def hide_module(cache, module):
+    """Hide an extracted module and its download zip; return the renames to undo."""
+    name, version = module.name.rsplit("@", 1)
+    download = cache / "cache" / "download" / module.parent / name / "@v"
+    targets = [cache / module, *(download / (version + suffix) for suffix in (".zip", ".ziphash"))]
+    if not targets[0].is_dir():
+        raise Blocked("the selected dependency is not extracted in the module cache")
+    renamed = []
+    for target in targets:
+        if target.exists():
+            hidden = target.with_name(target.name + HIDDEN)
+            # The module cache makes extracted trees read-only. Renaming a
+            # directory needs no write permission on itself in place.
+            target.rename(hidden)
+            renamed.append((target, hidden))
+    return renamed
+
+
+def restore_module(renamed):
+    for target, hidden in reversed(renamed):
+        hidden.rename(target)
+
+
+def cache_manifest(cache):
+    """List every module-cache entry, so an offline attach cannot hide a download."""
+    return sorted(entry.relative_to(cache).as_posix() for entry in cache.rglob("*"))
+
+
+def reduce(scenarios):
+    statuses = {row["status"] for row in scenarios.values()} - {"NOT APPLICABLE"}
+    return "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
+
+
+@contextmanager
+def owned_runtime():
+    # Socket paths must stay short; Darwin's temporary directory is long.
+    with tempfile.TemporaryDirectory(prefix="rs-", dir=None if os.name == "nt" else "/tmp") as directory:
+        yield Path(directory).resolve()
+
+
+@contextmanager
+def service(args, spec, env, root, trace, directory, store=None):
+    """Run one daemon lifetime and one indexed MCP client in an owned runtime.
+
+    This follows navigation.product_session, but the caller keeps the runtime
+    directory across lifetimes and may prepare it, as a restarted daemon would.
+    """
+    config = directory / "project.json"
+    profile = {"goos": env["GOOS"], "goarch": env["GOARCH"], "cgo": env["CGO_ENABLED"], "gowork": env["GOWORK"],
+               "indexTests": spec["indexTests"], "tags": spec["tags"], "buildFlags": [env["GOFLAGS"]],
+               "env": spec.get("compilerEnvironment", {})}
+    scale.dump(config, {"root": str(root), "discovery": "git", "directoryFilters": spec.get("directoryFilters", []),
+                        "profiles": {"default": profile}})
+    options = SimpleNamespace(**vars(args), artifact_store=store)
+    with (tempfile.TemporaryFile() as log,
+          scale_request_path.serve(options, directory, env, log, inventory_bytes=spec.get("maxInventoryBytes")) as daemon,
+          trace.own(daemon.pid, "broker")):
+        scale_request_path.control(options, directory, env, "project", "add", "--config", config)
+        command = [args.broker, "mcp", "--root", root, "--runtime-dir", directory, "--indexed"]
+        with scale.process(command, env, root, "restart-indexed", trace.tree) as proc:
+            peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=False)
+            trace.call("initialize", peer.initialize, root)
+            try:
+                yield peer
+            finally:
+                peer.close()
+
+
+def refused_start(args, directory, env, store):
+    """Start a service that must refuse store; return its verdict and stderr tail."""
+    command = [args.broker, "serve", "--runtime-dir", directory, "--config-dir", directory / "config",
+               "--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go,
+               "--experimental-artifact-store", store]
+    with tempfile.TemporaryFile() as log:
+        proc = subprocess.Popen(command, env=env, cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=log, start_new_session=True)
+        socket, bound = directory / "broker.sock", False
+        deadline = time.monotonic() + args.timeout
+        while proc.poll() is None and time.monotonic() < deadline:
+            if socket.exists():
+                bound = True
+                break
+            time.sleep(.05)
+        exited = proc.poll() is not None
+        if not exited:
+            scale.stop_process(proc)
+            proc.wait(timeout=30)
+        log.seek(0)
+        stderr = log.read().decode("utf-8", "replace")[-4096:]
+    status, reason = startup_refusal(proc.returncode if exited else None, bound, stderr)
+    return {"status": status, "reason": reason, "exitCode": proc.returncode, "stderrTail": stderr}
+
+
+class Scenarios:
+    def __init__(self, args, spec, env, tree, expected, modules, work):
+        self.args, self.spec, self.env, self.tree = args, spec, env, tree
+        self.expected, self.modules, self.work = expected, modules, work
+        self.queries = expected["queries"]
+
+    def answers(self, peer, trace, directory, env=None):
+        root, environment, scope, files = self.tree
+        tree = root, env or environment, scope, files
+        maximum = edits.batch_limit(peer, self.spec, trace)
+        return edits.read_index(self.args, peer, trace, tree, directory, self.spec, self.queries, self.expected,
+                                self.modules, maximum)
+
+    def life(self, directory, store=None, env=None, saves=False):
+        """Answer every frozen query in one lifetime; with saves, stop only after the store drains."""
+        env = env or self.env
+        with runtime.Trace() as trace, service(self.args, self.spec, env, self.tree[0], trace, directory, store) as peer:
+            observed = self.answers(peer, trace, directory, env)
+            saved = indexed_scale.wait_for_saves(self.args, directory, env) if saves else None
+            state = scale_request_path.control(self.args, directory, env, "status")
+        return {"answers": observed, "saved": saved, "index": state.get("index") or {}, "runtime": trace.record()}
+
+    def store_states(self):
+        """Fill an explicit store, then restart over each damaged copy of it."""
+        results = {}
+        store = self.work / "store"
+        store.mkdir(mode=0o700)
+        with owned_runtime() as directory:
+            filled = self.life(directory, store, saves=True)
+        saved = filled["saved"]
+        if not saved.get("saved") or saved.get("failed") or saved.get("dropped"):
+            raise Blocked("the first lifetime did not leave a drained artifact store")
+        full = self.work / "store-full"
+        shutil.copytree(store, full)
+        for state in stores.STORE_STATES:
+            name = "store-" + state
+            shutil.rmtree(store)
+            shutil.copytree(full, store)
+            try:
+                report = stores.prepare_store(store, state)
+                with owned_runtime() as directory:
+                    life = self.life(directory, store)
+                counters = life["answers"]["counters"]
+                status, reason = store_state_verdict(state, report, counters)
+                results[name] = {"status": status, "reason": reason, "storeState": report,
+                                 "counters": {key: counters.get(key, 0) for key in COUNTERS}}
+            except navigation.CandidateFailure as error:
+                results[name] = {"status": "FAIL", "reason": str(error)}
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                results[name] = {"status": "BLOCKED", "reason": str(error)}
+        return results
+
+    def default_store_unavailable(self):
+        """A default store that cannot be opened safely leaves memory-only analysis, then recovers."""
+        env = dict(self.env)
+        env.pop("GOPLSD_ARTIFACT_STORE", None)
+        with owned_runtime() as directory:
+            default = directory / "artifacts"
+            default.mkdir()
+            default.chmod(0o755)
+            degraded = self.life(directory, env=env, saves=True)
+            reason = degraded["index"].get("artifactStoreUnavailable")
+            if not reason:
+                return {"status": "FAIL", "reason": "a non-private default store was not reported as unavailable"}
+            default.chmod(0o700)
+            recovered = self.life(directory, env=env, saves=True)
+        if recovered["index"].get("artifactStoreUnavailable") or not (recovered["saved"] or {}).get("saved"):
+            return {"status": "FAIL", "reason": "the next start did not retry and use the repaired default store"}
+        return {"status": "PASS", "reason": None, "unavailable": reason, "recoveredStore": recovered["saved"]}
+
+    def explicit_store_invalid(self):
+        store = self.work / "explicit-shared"
+        store.mkdir()
+        store.chmod(0o755)
+        with owned_runtime() as directory:
+            return refused_start(self.args, directory, self.env, store)
+
+    def explicit_store_owned(self):
+        """A second service cannot take an explicit store the first one owns; the owner keeps serving."""
+        store = self.work / "explicit-owned"
+        store.mkdir(mode=0o700)
+        with owned_runtime() as first, runtime.Trace() as trace, \
+                service(self.args, self.spec, self.env, self.tree[0], trace, first, store) as peer:
+            self.answers(peer, trace, first)
+            with owned_runtime() as second:
+                result = refused_start(self.args, second, self.env, store)
+            self.answers(peer, trace, first)
+        return result
+
+    def offline_missing_module(self):
+        """A missing dependency fails offline without a download; external repair restores service."""
+        module = module_root(self.expected["answers"])
+        if module is None:
+            return {"status": "NOT APPLICABLE", "reason": "the profile resolves no module-cache dependency"}
+        cache = self.work / "modcache"
+        shutil.copytree(Path(self.spec["moduleCache"]), cache, symlinks=True)
+        env = dict(self.env, GOMODCACHE=str(cache))
+        renamed = hide_module(cache, module)
+        before = cache_manifest(cache)
+        try:
+            with owned_runtime() as directory, runtime.Trace() as trace:
+                try:
+                    with service(self.args, self.spec, env, self.tree[0], trace, directory) as peer:
+                        self.answers(peer, trace, directory, env)
+                    code = None
+                except scale.RPCError as error:
+                    code = error.failure
+                except ValueError as error:
+                    code = str(error).removeprefix("indexed query failed: ")
+            if cache_manifest(cache) != before:
+                return {"status": "FAIL", "reason": "the offline attach changed the module cache"}
+            if code != LOAD_FAILURE:
+                return {"status": "FAIL", "reason": f"a missing dependency returned {code!r}, not {LOAD_FAILURE}"}
+        finally:
+            restore_module(renamed)
+        with owned_runtime() as directory:
+            self.life(directory, env=env)
+        return {"status": "PASS", "reason": None, "module": module.as_posix(), "refusal": code}
+
+
+def verify_inputs(args, expected, prepared, spec_path):
+    """Bind the scenario to the oracle exactly as campaign-replay does."""
+    source, queries = oracle.read_campaign_queries(prepared, expected["queries"])
+    tools = navigation.native_tools(args.go, args.backend, args.manifest)
+    if (expected["status"] != "PASS" or expected["corpus"] != source["corpus"]
+            or expected["sourceRevision"] != source["revision"]
+            or expected["queryCatalogSHA256"] != source["queryCatalogSHA256"]
+            or expected["scopeSHA256"] != scale.digest(spec_path) or expected["tools"] != tools
+            or set(expected["answers"]) != {query["id"] for query in queries}):
+        raise Blocked("the independent oracle does not match the scenario inputs")
+    return source, queries
+
+
+def run(args, work, result):
+    prepared = args.prepared.resolve(strict=True)
+    repository = (prepared / "repository").resolve(strict=True)
+    oracle_record = json.loads(args.oracle.read_text(encoding="utf-8"))
+    spec = json.loads(args.scope.read_text(encoding="utf-8"))
+    if spec.get("indexedAdmission"):
+        raise Blocked("the profile is refused by indexed admission")
+    source, queries = verify_inputs(args, oracle_record, prepared, args.scope)
+    env, fixed = oracle.campaign_environment(args.go, spec, work / "env", args.timeout)
+    roots, env, patterns = oracle.campaign_scope(spec["original"], env, work / "build")
+    root = roots["checkout"]
+    oracle.verify_prepared_checkout(repository, source, env)
+    with guard.read_only_checkout(repository) as observed:
+        if observed["beforeSHA256"] != oracle_record["checkouts"]["source"]["afterSHA256"]:
+            raise Blocked("source bytes do not match the independent oracle")
+        scope = oracle_test_scope.Scope(roots, fixed)
+        packages = oracle_test_scope.graph(args.go, root, dict(env, GOCACHE=str(work / "scope-build")), patterns,
+                                           spec["tags"], args.timeout, tests=spec["indexTests"])
+        files = scope.selected_sources(packages, spec["indexTests"])
+        prefix = root.relative_to(repository)
+        for query in queries:
+            query["file"] = Path(query["file"]).relative_to(prefix).as_posix()
+        expected = {"answers": oracle_record["answers"], "queries": queries,
+                    "checkoutSHA256": guard.snapshot_checkout(root)["sha256"]}
+        scenarios = Scenarios(args, spec, env, (root, env, scope, files), expected, args.main_modules, work)
+        selected = args.scenario or SCENARIOS
+        wanted = [name for name in selected if name.startswith("store-") and name != "store-full-filesystem"]
+        if wanted:
+            result["stage"] = "store states"
+            try:
+                states = scenarios.store_states()
+            except navigation.CandidateFailure as error:
+                states = dict.fromkeys(wanted, {"status": "FAIL", "reason": str(error)})
+            except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                states = dict.fromkeys(wanted, {"status": "BLOCKED", "reason": str(error)})
+            result["scenarios"].update({name: states[name] for name in wanted})
+        for name, method in (("default-store-unavailable", scenarios.default_store_unavailable),
+                             ("explicit-store-invalid", scenarios.explicit_store_invalid),
+                             ("explicit-store-owned", scenarios.explicit_store_owned),
+                             ("offline-missing-module", scenarios.offline_missing_module)):
+            if name not in selected:
+                continue
+            result["stage"] = name
+            try:
+                result["scenarios"][name] = method()
+            except navigation.CandidateFailure as error:
+                result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
+            except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                result["scenarios"][name] = {"status": "BLOCKED", "reason": str(error)}
+        if "store-full-filesystem" in selected:
+            result["scenarios"]["store-full-filesystem"] = {
+                "status": "BLOCKED", "reason": "this harness slice has no owned small file system for the store"}
+    result.update(checkout=observed, corpus=source["corpus"], sourceRevision=source["revision"],
+                  scopeSHA256=scale.digest(args.scope), oracleSHA256=scale.digest(args.oracle),
+                  candidateSHA256=scale.digest(args.broker), system=runtime.observed_system(args.go, repository))
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("prepared", "scope", "oracle", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--broker", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    parser.add_argument("--main-modules", type=int, required=True, help="main modules the prepared profile selects")
+    parser.add_argument("--scenario", choices=SCENARIOS, action="append")
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args(argv)
+    if args.timeout <= 0 or args.main_modules <= 0 or args.scenario and len(args.scenario) != len(set(args.scenario)):
+        parser.error("--timeout and --main-modules must be positive and each scenario must be unique")
+    args.go = scale.resolve_go(scale.absolute_program(args.go))
+    args.manifest = args.manifest.resolve(strict=True)
+    args.frontend, args.extended, args.mode = "indexed", False, "wall"
+    result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(), "scenarios": {}}
+    try:
+        with tempfile.TemporaryDirectory(prefix="si-restart-") as directory:
+            run(args, Path(directory).resolve(), result)
+        result.update(status=reduce(result["scenarios"]), stage="complete")
+    except (Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        result["reason"] = str(error)
+    scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
+    return 0 if result["status"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(__import__("sys").argv[1:]))
