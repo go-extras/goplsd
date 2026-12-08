@@ -195,7 +195,9 @@ jobs:
           - os: windows-2025
             target: windows-amd64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 55
+    # The user-daemon package alone may use 25 of these minutes, and full
+    # qualification adds a sustained run of up to 35.
+    timeout-minutes: 80
     defaults:
       run:
         shell: bash
@@ -347,12 +349,36 @@ jobs:
             }
             trap finish_probe_sampling EXIT
           fi
+          # The user-daemon package runs its native lifecycle, refusal and
+          # upgrade tests in sequence against the real service manager, so it
+          # gets its own test binary and timeout. A timeout panic skips test
+          # cleanup and would leave a registered user service behind.
+          packages=()
+          while IFS= read -r package; do
+            if [[ "$package" != */internal/userdaemon ]]; then
+              packages+=("$package")
+            fi
+          done < <(go list ./internal/...)
+          if (( ${#packages[@]} == 0 )); then
+            echo "::error::No native test packages were listed."
+            exit 1
+          fi
           # Sustained use has a separate, required run for qualification.
           # Leave no intentional skip for that test in the native smoke log.
-          go test "${race[@]}" -json -count=1 -timeout=12m -skip '^TestNativeSoak$' ./internal/... >"dist/native-$TARGET.jsonl" || status=$?
+          go test "${race[@]}" -json -count=1 -timeout=12m -skip '^TestNativeSoak$' "${packages[@]}" >"dist/native-$TARGET.jsonl" || status=$?
           if [[ "$status" != 0 ]]; then
             python scripts/report-native-test-failure.py "dist/native-$TARGET.jsonl" || tail -100 "dist/native-$TARGET.jsonl" || true
+          fi
+          daemon_status=0
+          go test "${race[@]}" -json -count=1 -timeout=25m ./internal/userdaemon >"dist/native-userdaemon-$TARGET.jsonl" || daemon_status=$?
+          if [[ "$daemon_status" != 0 ]]; then
+            python scripts/report-native-test-failure.py "dist/native-userdaemon-$TARGET.jsonl" || tail -100 "dist/native-userdaemon-$TARGET.jsonl" || true
+          fi
+          if [[ "$status" != 0 ]]; then
             exit "$status"
+          fi
+          if [[ "$daemon_status" != 0 ]]; then
+            exit "$daemon_status"
           fi
       - name: Preserve Windows backend observations
         if: ${{ always() && runner.os == 'Windows' && env.GOPLSD_NATIVE_PROBE_SAMPLES != '' }}
@@ -428,7 +454,7 @@ jobs:
           import json, os, pathlib, subprocess
           target = os.environ["TARGET"]
           metadata = json.loads(pathlib.Path(f"dist/package-{target}.json").read_text())
-          command = ["python", "scripts/release.py", "record", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--tests", f"dist/native-{target}.jsonl", "--output", f"dist/qualification-{target}.json"]
+          command = ["python", "scripts/release.py", "record", "--archive", metadata["archive"], "--sha256", metadata["sha256"], "--tests", f"dist/native-{target}.jsonl", "--tests", f"dist/native-userdaemon-{target}.jsonl", "--output", f"dist/qualification-{target}.json"]
           if os.environ["MACOS_SIGNING"] == "true" and os.environ["RUNNER_OS"] == "macOS":
               command += ["--macos-evidence", f"dist/macos-auth-{target}.json"]
           if os.environ.get("GOPLSD_TEST_WINDOWS_SIGNED") == "1":
