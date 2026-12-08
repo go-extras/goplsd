@@ -1,14 +1,17 @@
 """Regressions for the editor overlay, edit proposal and hybrid fallback scenarios."""
 
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 
 import acceptance_overlays as overlays
+import scale
 import scale_indexed_mcp as indexed_scale
 
 
@@ -17,6 +20,42 @@ def go_env(directory):
                 CGO_ENABLED="0", GOCACHE=str(Path(directory) / "cache"), GIT_CONFIG_NOSYSTEM="1",
                 GIT_CONFIG_GLOBAL=os.devnull)
 
+
+
+def frame(message):
+    data = json.dumps(dict(message, jsonrpc="2.0")).encode()
+    return f"Content-Length: {len(data)}\r\n\r\n".encode() + data
+
+
+class EditorPeerTests(unittest.TestCase):
+    def test_server_requests_are_answered_while_the_caller_waits_elsewhere(self):
+        to_peer, from_server = os.pipe()
+        from_peer, to_server = os.pipe()
+        peer = overlays.EditorPeer(to_peer, to_server, 5)
+        server = scale.Peer(from_peer, from_server, 5)
+        try:
+            server.send(id=7, method="window/workDoneProgress/create", params={"token": "t"})
+            server.send(id=8, method="workspace/applyEdit", params={"label": "proposal"})
+            server.send(method="window/showMessage", params={"message": "hello"})
+            deadline = time.monotonic() + 5
+            replies = [server.receive(deadline), server.receive(deadline)]
+            self.assertEqual([(reply["id"], "method" in reply) for reply in replies], [(7, False), (8, False)])
+            self.assertFalse(replies[1]["result"]["applied"])
+            self.assertEqual(peer.callbacks, [{"label": "proposal"}])
+            notification = peer.receive(deadline)
+            self.assertEqual(notification["method"], "window/showMessage")
+            os.close(from_server)
+            from_server = None
+            with self.assertRaises(EOFError):
+                peer.receive(time.monotonic() + 5)
+            with self.assertRaises(EOFError):
+                peer.receive(time.monotonic() + 5)
+            peer.reader_thread.join(5)
+            self.assertFalse(peer.reader_thread.is_alive())
+        finally:
+            for fd in (to_peer, from_peer, to_server, from_server):
+                if fd is not None:
+                    os.close(fd)
 
 class PositionTests(unittest.TestCase):
     def test_positions_name_the_call_not_a_prefix(self):

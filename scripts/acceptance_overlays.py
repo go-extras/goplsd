@@ -21,8 +21,10 @@ from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
+import queue
 import subprocess
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 from urllib.parse import urlparse
@@ -68,6 +70,9 @@ TEXT_C = "package overlay\n\n// worktree C\n\n\n\nfunc Aaa() int { return 1 }\n\
 MARKERS = ("OnlyA", "OnlyB", "OnlyC")
 USE_AAA = ("use.go", "useA = Aaa()", "Aaa")
 USE_READ = ("api.go", "value.Read()", "Read")
+# The longest an editor connection may stay silent; the scenarios close every editor well before.
+READER_IDLE_SECONDS = 3600
+
 CAPABILITIES = {
     "window": {"workDoneProgress": True},
     "workspace": {"applyEdit": True, "workspaceEdit": {"documentChanges": True,
@@ -250,16 +255,62 @@ def stale_verdict(outcomes):
 
 
 class EditorPeer(scale.Peer):
-    """An LSP peer that keeps workspace/applyEdit callbacks as proposals and never applies them."""
+    """An LSP peer that answers server requests as they arrive and keeps applyEdit callbacks as proposals.
+
+    A real editor keeps reading its connection. gopls holds a document notification
+    until the client answers a request such as window/workDoneProgress/create, and
+    the daemon's native fence waits behind that notification; a scripted editor
+    that reads only while it awaits its own reply would stall the session while the
+    harness drives another client. A reader thread therefore answers every server
+    request and queues the other messages for the caller.
+    """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.callbacks = []
+        self.inbox = queue.Queue()
+        self.sending = threading.Lock()
+        self.reader_thread = threading.Thread(target=self.pump, name="editor-reader", daemon=True)
+        self.reader_thread.start()
 
-    def observe(self, message):
-        if message.get("method") == "workspace/applyEdit" and "id" in message:
+    def pump(self):
+        try:
+            while True:
+                message = scale.Peer.receive(self, time.monotonic() + READER_IDLE_SECONDS)
+                if "id" in message and message.get("method"):
+                    self.answer(message)
+                else:
+                    self.inbox.put(message)
+        except TimeoutError:
+            self.inbox.put(TimeoutError("editor connection idle beyond the reader limit"))
+        except (EOFError, OSError, ValueError) as error:
+            self.inbox.put(error)
+
+    def answer(self, message):
+        if message["method"] == "workspace/applyEdit":
+            # Record before replying: the server's response to the triggering request follows the reply.
             self.callbacks.append(message.get("params") or {})
             self.send(id=message["id"], result={"applied": False, "failureReason": "acceptance proposal only"})
+            return
+        scale.Peer.observe(self, message)
+
+    def receive(self, deadline):
+        remaining = deadline - time.monotonic()
+        try:
+            item = self.inbox.get(timeout=max(remaining, 0)) if remaining > 0 else self.inbox.get_nowait()
+        except queue.Empty:
+            raise TimeoutError("protocol response deadline") from None
+        if isinstance(item, Exception):
+            self.inbox.put(item)
+            raise item
+        return item
+
+    def send(self, **message):
+        with self.sending:
+            super().send(**message)
+
+    def observe(self, message):
+        if "id" in message and message.get("method"):
             return
         super().observe(message)
 
@@ -351,7 +402,11 @@ class Editor:
         except subprocess.TimeoutExpired:
             scale.stop_process(self.proc, force=True)
             self.proc.wait(timeout=5)
-        self.proc.stdout.close()
+        # The reader sees end of stream once the process has exited; join it before the
+        # descriptor is closed so that it can never read a reused descriptor number.
+        self.peer.reader_thread.join(timeout=10)
+        if not self.peer.reader_thread.is_alive():
+            self.proc.stdout.close()
         self.log.close()
 
 
