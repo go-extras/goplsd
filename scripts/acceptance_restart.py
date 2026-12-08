@@ -348,6 +348,25 @@ def owned_runtime():
         yield Path(directory).resolve()
 
 
+def socket_identity(path):
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+def await_rebind(path, stale, daemon, timeout):
+    """Wait until a new daemon replaces the socket a killed one left behind."""
+    deadline = time.monotonic() + timeout
+    while socket_identity(path) in (None, stale) or not path.is_socket():
+        if daemon.poll() is not None:
+            raise RuntimeError("the daemon exited instead of replacing the stale socket")
+        if time.monotonic() >= deadline:
+            raise TimeoutError("the daemon did not replace the stale socket")
+        time.sleep(.01)
+
+
 @contextmanager
 def service(args, spec, env, root, trace, directory, store=None):
     """Run one daemon lifetime and one indexed MCP client in an owned runtime.
@@ -362,9 +381,13 @@ def service(args, spec, env, root, trace, directory, store=None):
     scale.dump(config, {"root": str(root), "discovery": "git", "directoryFilters": spec.get("directoryFilters", []),
                         "profiles": {"default": profile}})
     options = SimpleNamespace(**vars(args), artifact_store=store)
+    # A killed daemon leaves its socket; serve() would take it for the new one.
+    stale = socket_identity(directory / "broker.sock")
     with (tempfile.TemporaryFile() as log,
           scale_request_path.serve(options, directory, env, log, inventory_bytes=spec.get("maxInventoryBytes")) as daemon,
           trace.own(daemon.pid, "broker")):
+        if stale is not None:
+            await_rebind(directory / "broker.sock", stale, daemon, args.timeout)
         project = scale_request_path.control(options, directory, env, "project", "add", "--config", config)["id"]
         command = [args.broker, "mcp", "--root", root, "--runtime-dir", directory, "--indexed"]
         with scale.process(command, env, root, "restart-indexed", trace.tree) as proc:
@@ -598,7 +621,12 @@ class Scenarios:
                 orphans = survivors(owned, ORPHAN_SECONDS)
                 for pid in orphans:
                     os.kill(pid, signal.SIGKILL)
-            restarted = self.life(directory, store, saves=True, tree=tree, expected=expected)
+            try:
+                restarted = self.life(directory, store, saves=True, tree=tree, expected=expected)
+            except (RuntimeError, TimeoutError, subprocess.SubprocessError) as error:
+                # Stale locks, sockets or children left by the kill must not stop the next start.
+                return {"status": "FAIL", "reason": f"the service did not restart after the crash: {error}",
+                        "ownedChildren": len(owned), "orphans": len(orphans)}
         verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status), project)
         return {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
                 "interruptedClient": {key: background[key] for key in ("error", "wrong") if key in background}
@@ -654,8 +682,13 @@ class Scenarios:
             store.mkdir(mode=0o700)
             try:
                 filled = fill(filler)
-                with owned_runtime() as directory:
-                    full = self.life(directory, store)
+                try:
+                    with owned_runtime() as directory:
+                        full = self.life(directory, store)
+                except (RuntimeError, TimeoutError, subprocess.SubprocessError) as error:
+                    # The documented policy keeps a full explicit store from stopping startup.
+                    return {"status": "FAIL", "reason": f"the service did not start with its store on a full file system: {error}",
+                            "fillerBytes": filled}
                 filler.unlink()
                 with owned_runtime() as directory:
                     filling = self.filling_life(directory, store, filler)

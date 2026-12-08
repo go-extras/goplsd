@@ -199,6 +199,37 @@ class CrashTests(unittest.TestCase):
         self.assertEqual(verdict({}, [], life(project="p-2")), "FAIL")
 
 
+class StaleSocketTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(dir="/tmp")
+        self.path = Path(self.temporary.name) / "broker.sock"
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def bind(self):
+        import socket
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(str(self.path))
+        self.addCleanup(listener.close)
+
+    def test_a_replaced_socket_ends_the_wait(self):
+        self.assertIsNone(restart.socket_identity(self.path))
+        self.bind()
+        stale = restart.socket_identity(self.path)
+        self.path.unlink()
+        self.bind()
+        restart.await_rebind(self.path, stale, SimpleNamespace(poll=lambda: None), 1)
+
+    def test_the_stale_socket_alone_times_out_or_reports_the_exit(self):
+        self.bind()
+        stale = restart.socket_identity(self.path)
+        with self.assertRaises(TimeoutError):
+            restart.await_rebind(self.path, stale, SimpleNamespace(poll=lambda: None), 0.1)
+        with self.assertRaisesRegex(RuntimeError, "exited"):
+            restart.await_rebind(self.path, stale, SimpleNamespace(poll=lambda: 1), 1)
+
+
 class KeyChangeTests(unittest.TestCase):
     def test_a_change_to_every_key_must_restore_nothing(self):
         def verdict(changed, reverted=counters(hits=5)):
