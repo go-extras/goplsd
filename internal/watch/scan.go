@@ -32,9 +32,10 @@ type scanScope struct {
 }
 
 type scanner struct {
-	ctx      context.Context
-	options  Options
-	previous map[string]Fingerprint
+	ctx             context.Context
+	options         Options
+	previous        map[string]Fingerprint
+	previousAliases *observedFileAliases
 	// equivalent permits digest reuse from a separately attested checkout.
 	// The caller must prove that every selected regular file has the same
 	// content as previous. The scan still enumerates the complete target tree,
@@ -162,7 +163,8 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	if err != nil {
 		return Snapshot{}, err
 	}
-	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, equivalent: equivalent, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, previousAliases: previous.fileAliases,
+		equivalent: equivalent, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
 		cutoff: time.Now().Add(-sourceModTimeCutoff),
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	roots := make(map[string]scanRoot, len(options.bindings))
@@ -283,6 +285,11 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		_, _ = hash.Write(append(record, '\n'))
 	}
 	for _, path := range paths {
+		if target := s.result.fileAliases.target(path); target != "" {
+			record = strconv.AppendQuote(append(record[:0], "alias:"...), path)
+			record = strconv.AppendQuote(append(record, ':'), target)
+			_, _ = hash.Write(append(record, '\n'))
+		}
 		record = appendFingerprint(record[:0], path, s.result.Entries[path])
 		if _, err := hash.Write(record); err != nil {
 			return Snapshot{}, failure(contract.CodeBackendFailure, err)
@@ -480,6 +487,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if len(s.result.Entries) >= s.options.MaxFiles {
 		return failure(contract.CodeResourceExhausted, nil)
 	}
+	s.recordFileAlias(logical, physical)
 	if previous, ok := s.reuse(logical, physical, info, shallow); ok {
 		after, err := parent.Lstat(name)
 		if err == nil && os.SameFile(info, after) &&
@@ -573,7 +581,8 @@ func (s *scanner) recordHashedFile(logical, physical string, after fs.FileInfo, 
 
 func (s *scanner) reuse(path, physical string, current fs.FileInfo, shallow bool) (Fingerprint, bool) {
 	previous, ok := s.previous[path]
-	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() {
+	if !ok || previous.Size != current.Size() || previous.Mode != current.Mode() ||
+		s.previousAliases.target(path) != s.result.fileAliases.target(path) {
 		return Fingerprint{}, false
 	}
 	if !s.equivalent && !previous.Modified.Equal(current.ModTime()) {

@@ -313,6 +313,9 @@ own worktree, including selected `go.work` modules, local replacements, and
 directory membership outside Git. A stable file is unchanged when its
 modification time and size match. Files younger than two seconds are read again.
 An edit that restores both an old modification time and size is unsupported.
+When Go selects a source file through a symbolic link, the index reads its
+observed target through the pinned read roots. Retargeting the link invalidates
+the checkout observation.
 Dependencies and the Go SDK are checked when the context attaches and after a
 `go.mod`, `go.sum`, `go.work`, `go.work.sum`, selected vendor-tree, or local
 replacement configuration change, rather than on every request.

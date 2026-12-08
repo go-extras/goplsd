@@ -251,6 +251,7 @@ type Snapshot struct {
 	ReusedBytes int64
 	Roots       map[string]RootIdentity
 	HasAliases  bool
+	fileAliases *observedFileAliases
 	reuseTree   *reuseManifest
 }
 
