@@ -343,7 +343,9 @@ func TestObservedWorkspaceReadsDeclarationsBelowAnAliasedBase(t *testing.T) {
 	}
 	writeDeclarationFixture(t, root, "go.mod", "module example.test/alias-base\n\ngo 1.26.11\n")
 	writeIndexedFile(t, root, "package fixture\nfunc Lookup() int { return 7 }\n")
-	writeDeclarationFixture(t, physical, "go.work", "go 1.26.11\n\nuse "+strconv.Quote(filepath.ToSlash(root))+"\n")
+	// Go keeps an absolute use path as written and compares it against
+	// the cleaned package pattern. Use native separators on Windows.
+	writeDeclarationFixture(t, physical, "go.work", "go 1.26.11\n\nuse "+strconv.Quote(root)+"\n")
 	writeDeclarationFixture(t, physical, "go.work.sum", "")
 	workspace := filepath.Join(alias, "go.work")
 	options := watch.Options{Roots: []string{root}, Files: []string{workspace, workspace + ".sum"},
