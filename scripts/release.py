@@ -562,6 +562,84 @@ def validate_soak(soak):
     return soak
 
 
+def native_smoke_specs(host):
+    from acceptance_smoke import SMOKE
+
+    stem = "semantic-smoke-" + host.replace("/", "-")
+    specs = {stem + ".json": ("linux/amd64", tuple(SMOKE))}
+    if host == "windows/amd64":
+        specs[stem + "-windows-analysis.json"] = ("windows/amd64", ("tailscale",))
+    return specs
+
+
+def verify_smoke_cell(cell, corpus, target, manifest, fixture, catalog, queries):
+    from acceptance_smoke import SMOKE, assert_scope
+
+    host = manifest["goos"] + "/" + manifest["goarch"]
+    suffix = ".exe" if manifest["goos"] == "windows" else ""
+    native, candidate = cell["oracle"], cell["candidate"]
+    tools = native["tools"]
+    _, query = SMOKE[corpus]
+    operations = queries[corpus][query]
+    answers = native["answers"]
+    checkout = native["checkouts"]["source"]
+    scope = candidate["context"]["scope"]
+    oracle_bytes = encoded(native)
+    if suffix:
+        # The oracle writes JSON with the host's native newline convention.
+        oracle_bytes = oracle_bytes.replace(b"\n", b"\r\n")
+    if (candidate["candidateSHA256"] != manifest["files"][f"bin/goplsd{suffix}"]["sha256"]
+            or tools["backendSHA256"] != manifest["backend"]["binarySHA256"]
+            or tools["backendManifestSHA256"] != manifest["files"][f"bin/gopls{suffix}.manifest.json"]["sha256"]
+            or tools["goVersion"] != f"go version {manifest['goVersion']} {host}" or not HEX.fullmatch(tools["sdkSHA256"])):
+        raise ValueError(f"{corpus} smoke tools differ from the qualified package")
+    if (native["analysisTarget"] != target or candidate["analysisTarget"] != target or native["indexTests"] is not True
+            or scope["goos"] + "/" + scope["goarch"] != target or scope["tests"] is not True or scope["cgoEnabled"] is not False
+            or scope["savedFiles"] is not True or scope["mainModules"] != 1 or candidate["context"]["engine"] != "shared-index"):
+        raise ValueError(f"{corpus} smoke used a different analysis profile")
+    if (cell["status"] != "PASS" or native["status"] != "PASS" or candidate["status"] != "PASS"
+            or native["corpus"] != corpus or candidate["corpus"] != corpus
+            or native["sourceRevision"] != fixture["revision"] or native["queryCatalogSHA256"] != catalog
+            or native["queries"] != [query] or set(answers) != {query} or set(answers[query]) != operations
+            or not answers[query]["definition"] or candidate["answers"] != answers or candidate["differences"] != {}
+            or candidate["check"] != "navigation" or candidate["frontend"] != "indexed" or candidate["refusals"] != {}
+            or not HEX.fullmatch(native["scopeSHA256"]) or candidate["scopeSHA256"] != native["scopeSHA256"]
+            or candidate["nativeOracleSHA256"] != hashlib.sha256(oracle_bytes).hexdigest()
+            or checkout != candidate["checkout"] or checkout["beforeSHA256"] != checkout["afterSHA256"]
+            or not HEX.fullmatch(checkout["beforeSHA256"])):
+        raise ValueError(f"{corpus} lacks matching pinned oracle and replay evidence")
+    assert_scope(corpus, target, native)
+    return tools["sdkSHA256"]
+
+
+def native_smoke_evidence(directory, manifest, archive_sha):
+    from shared_index_oracle import ACCEPTANCE_QUERIES, ACCEPTANCE_SOURCES
+
+    host = manifest["goos"] + "/" + manifest["goarch"]
+    fixtures = {fixture["id"]: fixture for fixture in read_json(ACCEPTANCE_SOURCES)["corpora"]}
+    query_bytes = ACCEPTANCE_QUERIES.read_bytes()
+    catalog = hashlib.sha256(query_bytes).hexdigest()
+    queries = {corpus: {item["id"]: set(item["operations"]) for item in fixture["queries"]}
+               for corpus, fixture in strict_json(query_bytes)["corpora"].items()}
+    records, sdk = {}, set()
+    for name, (target, corpora) in native_smoke_specs(host).items():
+        try:
+            path = sibling(directory, name)
+            raw = path.read_bytes()
+            report = strict_json(raw)
+            if (report["status"] != "PASS" or report["analysisTarget"] != target
+                    or report["archiveSHA256"] != archive_sha or set(report["cells"]) != set(corpora)):
+                raise ValueError("the report does not cover the expected archive, target, and corpora")
+            for corpus in corpora:
+                sdk.add(verify_smoke_cell(report["cells"][corpus], corpus, target, manifest, fixtures[corpus], catalog, queries))
+            records[name] = hashlib.sha256(raw).hexdigest()
+        except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
+            raise ValueError(f"Invalid native smoke evidence {name}: {error}") from error
+    if len(sdk) != 1:
+        raise ValueError("Native smoke evidence uses different SDK executables on one host")
+    return records
+
+
 def record_evidence(args):
     archive = Path(args.archive)
     manifest = verify_archive(archive, args.sha256)
@@ -597,6 +675,7 @@ def record_evidence(args):
         if soak.get("backendVersion") != manifest["backend"]["variant"]:
             raise ValueError("Soak backend differs from packaged backend")
         report["soak"] = {"file": Path(args.soak).name, "sha256": digest(args.soak), "durationSeconds": soak["durationSeconds"], "seed": soak["seed"]}
+        report["semanticSmoke"] = native_smoke_evidence(archive.parent, manifest, args.sha256)
     Path(args.output).write_bytes(encoded(report))
     print(args.output)
 
@@ -611,6 +690,7 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
     identities = set()
     signing = {}
     supporting = {}
+    semantic_smoke = {}
     for report in reports:
         if report.get("format") != 1 or report.get("phase") != "qualification" or report.get("revision") != expected_revision or not report.get("cleanup"):
             raise ValueError("Mismatched source revision, incomplete qualification, or missing cleanup")
@@ -668,12 +748,16 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
             raise ValueError("Soak platform differs from packaged target")
         if soak.get("backendVersion") != manifest["backend"]["variant"] or soak["durationSeconds"] != soak_ref.get("durationSeconds") or soak["seed"] != soak_ref.get("seed"):
             raise ValueError("Soak workload/backend evidence differs from candidate")
+        observed_smoke = native_smoke_evidence(directory, manifest, report["sha256"])
+        if report.get("semanticSmoke") != observed_smoke:
+            raise ValueError("Native smoke evidence digest mismatch")
+        semantic_smoke[report["target"]] = observed_smoke
         identities.add((manifest["version"], manifest["revision"], manifest["goVersion"], manifest["backend"]["variant"], manifest["backend"]["patchSHA256"]))
     if len(identities) != 1:
         raise ValueError("Platform evidence describes different release candidates")
     accepted = {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"],
                 "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports},
-                "signing": signing, "supportingArtifacts": supporting, "publication": "not-performed"}
+                "signing": signing, "supportingArtifacts": supporting, "semanticSmoke": semantic_smoke, "publication": "not-performed"}
     if campaign is not None:
         campaign_bytes = Path(campaign).read_bytes()
         summary = json.loads(campaign_bytes)

@@ -487,7 +487,10 @@ from the native package jobs. The release inventory records the semantic
 matrix report's digest after matching both archive hashes. The native
 qualification jobs also replay
 short Ptah, Tailscale, and x/tools probes from each of the five extracted
-packages and run the existing sustained workload.
+packages and run the existing sustained workload. The release inventory
+records the per-target smoke digests, including Tailscale's Windows-analysis
+report. Collection and staging require the raw reports and check the archive
+and executable digests, source pins, selected target, and oracle agreement.
 The report includes expected and observed probe counts by corpus and profile.
 
 The [mutation controls](../research/qualification/acceptance-controls.json)

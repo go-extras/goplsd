@@ -18,8 +18,10 @@ from unittest import mock
 import warnings
 import zipfile
 
+import acceptance_smoke
 import release
 import release_provenance
+import shared_index_oracle
 import windows_release
 from pe_signature import signature_fields, verify_signing_delta
 
@@ -300,6 +302,42 @@ class ReleaseTests(unittest.TestCase):
             release.extract_archive(archive, release.digest(archive), destination)
         self.assertEqual((destination / "bin/goplsd").read_bytes(), contents["bin/goplsd"])
 
+    def smoke_reports(self, archive, manifest):
+        host = manifest["goos"] + "/" + manifest["goarch"]
+        suffix = ".exe" if manifest["goos"] == "windows" else ""
+        sources = {fixture["id"]: fixture["revision"] for fixture in release.read_json(shared_index_oracle.ACCEPTANCE_SOURCES)["corpora"]}
+        catalog = release.read_json(shared_index_oracle.ACCEPTANCE_QUERIES)["corpora"]
+        tools = {"backendSHA256": manifest["backend"]["binarySHA256"],
+                 "backendManifestSHA256": manifest["files"][f"bin/gopls{suffix}.manifest.json"]["sha256"],
+                 "sdkSHA256": "1" * 64, "goVersion": f"go version {manifest['goVersion']} {host}"}
+        for name, (target, corpora) in release.native_smoke_specs(host).items():
+            goos, goarch = target.split("/")
+            paths = {"ptah-current": ("modcache", "ptah.run/sqlsyntax@v0.2.0/pgsyntax/token.go"),
+                     "tailscale": ("checkout", "atomicfile/atomicfile_" + ("windows" if goos == "windows" else "notwindows") + ".go"),
+                     "x-tools-current": ("sdk", "src/go/ast/ast.go")}
+            cells = {}
+            for corpus in corpora:
+                _, query = acceptance_smoke.SMOKE[corpus]
+                spec = next(item for item in catalog[corpus]["queries"] if item["id"] == query)
+                checkout = {"beforeSHA256": "2" * 64, "afterSHA256": "2" * 64}
+                answers = {query: {operation: [[*paths[corpus], 0, 0, 0, 3]] for operation in spec["operations"]}}
+                oracle = {"status": "PASS", "corpus": corpus, "sourceRevision": sources[corpus], "queries": [query],
+                          "analysisTarget": target, "indexTests": True, "checkouts": {"source": checkout}, "tools": tools,
+                          "queryCatalogSHA256": release.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
+                          "scopeSHA256": "3" * 64, "answers": answers}
+                oracle_bytes = release.encoded(oracle)
+                if suffix:
+                    oracle_bytes = oracle_bytes.replace(b"\n", b"\r\n")
+                candidate = {"status": "PASS", "corpus": corpus, "analysisTarget": target, "frontend": "indexed",
+                             "candidateSHA256": manifest["files"][f"bin/goplsd{suffix}"]["sha256"], "scopeSHA256": oracle["scopeSHA256"],
+                             "check": "navigation", "checkout": checkout, "answers": answers, "differences": {}, "refusals": {},
+                             "nativeOracleSHA256": hashlib.sha256(oracle_bytes).hexdigest(),
+                             "context": {"engine": "shared-index", "scope": {"goos": goos, "goarch": goarch, "tests": True,
+                                                                            "cgoEnabled": False, "mainModules": 1, "savedFiles": True}}}
+                cells[corpus] = {"status": "PASS", "oracle": oracle, "candidate": candidate}
+            (self.root / name).write_bytes(release.encoded({"status": "PASS", "analysisTarget": target,
+                                                            "archiveSHA256": release.digest(archive), "cells": cells}))
+
     def evidence(self, target, name=None, signed=False):
         archive, _, manifest = self.signed_bundle(target, name) if signed else self.bundle(target, name)
         tag = target.replace("/", "-")
@@ -311,6 +349,7 @@ class ReleaseTests(unittest.TestCase):
         soak.write_bytes(release.encoded({"format": 1, "durationSeconds": 901.5, "seed": 8675309, "backendVersion": manifest["backend"]["variant"], "platform": target, "failures": [], "cleanup": True, "samples": [{"active": 2}, {"active": 0}], "workload": {"iterations": 12}}))
         report = self.root / f"qualification-{tag}.json"
         args = argparse.Namespace(archive=archive, sha256=release.digest(archive), tests=[log], soak=soak, output=report)
+        self.smoke_reports(archive, manifest)
         if signed:
             args.macos_evidence = self.root / f"macos-auth-{tag}.json"
         release.record_evidence(args)
@@ -334,6 +373,33 @@ class ReleaseTests(unittest.TestCase):
         report.unlink()
         with self.assertRaisesRegex(ValueError, "Missing"):
             release.collect_evidence(self.root, jobs, "a" * 40)
+
+    def test_collection_rejects_missing_native_smoke_evidence(self):
+        for target in sorted(release.TARGETS):
+            self.evidence(target)
+        smoke = self.root / "semantic-smoke-windows-amd64-windows-analysis.json"
+        smoke.unlink(missing_ok=True)
+        jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
+        with self.assertRaisesRegex(ValueError, "smoke evidence"):
+            release.collect_evidence(self.root, jobs, "a" * 40)
+
+    def test_collection_rechecks_smoke_archive_binaries_and_answers(self):
+        for target in sorted(release.TARGETS):
+            self.evidence(target)
+        jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
+        smoke = self.root / "semantic-smoke-linux-amd64.json"
+        native = self.root / "qualification-linux-amd64.json"
+        original, recorded = release.read_json(smoke), release.read_json(native)
+        changed_binary, changed_answer, missing_corpus = (copy.deepcopy(original) for _ in range(3))
+        changed_binary["cells"]["tailscale"]["candidate"]["candidateSHA256"] = "0" * 64
+        changed_answer["cells"]["tailscale"]["candidate"]["answers"]["atomic-platform-rename"]["definition"] = []
+        del missing_corpus["cells"]["ptah-current"]
+        for report in (dict(original, archiveSHA256="0" * 64), changed_binary, changed_answer, missing_corpus):
+            smoke.write_bytes(release.encoded(report))
+            recorded["semanticSmoke"][smoke.name] = release.digest(smoke)
+            native.write_bytes(release.encoded(recorded))
+            with self.assertRaisesRegex(ValueError, "smoke evidence"):
+                release.collect_evidence(self.root, jobs, "a" * 40)
 
     def test_collection_binds_the_semantic_matrix_to_the_qualified_archives(self):
         natives = {target: release.read_json(self.evidence(target)[0]) for target in sorted(release.TARGETS)}
@@ -509,6 +575,7 @@ class ReleaseTests(unittest.TestCase):
             auth = self.root / "windows-auth-windows-amd64.json"
             windows_release.verify_download(package, extracted, publisher, auth)
 
+        self.smoke_reports(archive, release.verify_archive(archive, signed_digest))
         release.record_evidence(argparse.Namespace(archive=archive, sha256=signed_digest,
             tests=[self.root / "native-windows-amd64.jsonl"], soak=self.root / "soak-windows-amd64.json",
             windows_evidence=auth, windows_publisher_subject=publisher, output=self.root / "qualification-windows-amd64.json"))

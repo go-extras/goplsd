@@ -356,12 +356,14 @@ jobs:
         if: inputs.qualification
         run: |
           python - <<'PY'
-          import os, subprocess, sys
+          import json, os, pathlib, subprocess, sys
           backend = os.environ["GOPLSD_TEST_PRIVATE_GOPLS"]
+          target = os.environ["TARGET"]
+          metadata = json.loads(pathlib.Path(f"dist/package-{target}.json").read_text(encoding="utf-8"))
           command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-smoke",
                      "--go", os.environ["GO"], "--broker", os.environ["GOPLSD_TEST_BINARY"],
-                     "--backend", backend, "--backend-manifest", backend + ".manifest.json", "--timeout", "180"]
-          target = os.environ["TARGET"]
+                     "--backend", backend, "--backend-manifest", backend + ".manifest.json", "--timeout", "180",
+                     "--archive-sha256", metadata["sha256"]]
           result = subprocess.run([*command, "--corpus", "ptah-current", "--corpus", "tailscale",
                                    "--corpus", "x-tools-current", "--output", f"dist/semantic-smoke-{target}.json"])
           if target == "windows-amd64":

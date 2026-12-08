@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -84,11 +85,14 @@ def main(argv):
     parser.add_argument("--backend-manifest", type=Path, required=True)
     parser.add_argument("--sources", type=Path, help="directory of local Git sources keyed by corpus id")
     parser.add_argument("--target", choices=oracle.ANALYSIS_TARGETS, default="linux/amd64")
+    parser.add_argument("--archive-sha256", help="digest of the release archive that supplied the executables")
     parser.add_argument("--timeout", type=int, default=180, help="deadline for each preparation or protocol operation")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.timeout <= 0 or args.corpus and len(args.corpus) != len(set(args.corpus)):
         parser.error("--timeout must be positive and each corpus must be unique")
+    if args.archive_sha256 is not None and not re.fullmatch(r"[a-f0-9]{64}", args.archive_sha256):
+        parser.error("--archive-sha256 must be a SHA-256 digest")
     go = scale.resolve_go(scale.absolute_program(args.go))
     args.backend_manifest = args.backend_manifest.resolve(strict=True)
     results = {}
@@ -100,5 +104,8 @@ def main(argv):
                 results[corpus] = {"status": "BLOCKED", "stage": "preparation", "reason": str(error)}
     statuses = {row["status"] for row in results.values()}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
-    scale.dump(args.output, {"status": status, "analysisTarget": args.target, "cells": results})
+    report = {"status": status, "analysisTarget": args.target, "cells": results}
+    if args.archive_sha256 is not None:
+        report["archiveSHA256"] = args.archive_sha256
+    scale.dump(args.output, report)
     return 0 if status == "PASS" else 1
