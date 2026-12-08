@@ -493,9 +493,13 @@ broker starts. Each edited and restored state must publish a new generation
 of the same indexed context and return the oracle's exact ranges for the
 entire positive profile and the added public API probe. The client splits
 queries at the advertised batch limit and checks that every batch uses the
-same generation. The
-control records type-check count changes, retries, elapsed time, and owned
-process samples. A verified checkout hint may finish publication within the
+same generation. The control records type-check count changes, retries,
+elapsed time, and owned process samples. Use `--warm-repeats 20` to record
+warm p50 and p95 before the first edit and after the cache-preserving
+restart. Each indexed warm sample is the sum of the batch wire times for the
+complete positive query set. Steady memory is the median of whole-process-tree
+samples in the warm interval. Peak memory and sampled CPU cover the lifetime.
+The report names the memory measure and records missing or clipped samples. A verified checkout hint may finish publication within the
 initialization budget while individual requests retain their request deadline.
 The control waits for the observed successor after a request timeout, within
 the scenario deadline. After the last restore it drains the artifact writer,

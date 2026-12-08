@@ -1160,7 +1160,7 @@ class PackagedCellTests(unittest.TestCase):
                     "mainModules": 36, "identity": {"contextId": "context", "generation": generation}}
 
         initial = {"answers": old, "checkoutSHA256": "a" * 64}
-        proof = {"oracle": {"baseline": initial}, "phases": {}, "baseline": observation(initial, 1),
+        proof = {"oracle": {"baseline": initial}, "phases": {}, "baseline": observation(initial, 1), "warmRepeats": 0,
                  "restart": dict(observation(initial, 1), counters={"storeHits": 26, "storeErrors": 0}),
                  "storeBeforeStop": {"pending": 0, "saved": 26, "failed": 0, "dropped": 0},
                  "controlsManifestSHA256": scale.digest(acceptance_control.CONTROLS),
@@ -1203,6 +1203,23 @@ class PackagedCellTests(unittest.TestCase):
                 else:
                     altered["queryCatalogSHA256"] = "0" * 64
                 self.assertFalse(acceptance_control.verify_passing_control(altered, control))
+
+    def test_saved_edit_warm_metrics_require_whole_rounds_and_isolate_steady_memory(self):
+        calls = [{"operation": "indexed-batch", "round": round_number, "status": "returned",
+                  "startMs": 25 * round_number + offset, "elapsedMs": duration}
+                 for round_number in range(1, 21) for offset, duration in ((0, 2), (3, round_number))]
+        trace = {"operations": calls, "memoryKind": "rssBytes", "resourceSampleLimitReached": False,
+                 "ownedProcessSamples": [{"startMs": at, "rssBytes": size, "cpuSeconds": cpu} for at, size, cpu in
+                                         [(1, 999, 1), (30, 200, 2), (70, 300, 3), (540, 800, 4)]]}
+        observed = acceptance_edits.warm_batch_metrics(trace, 20, 2)
+        self.assertEqual(observed, {"rounds": 20, "batchesPerRound": 2, "wireP50Ms": 12.5, "wireP95Ms": 21,
+                                    "memoryKind": "rssBytes", "steadyMemoryBytes": 250, "steadySamples": 2,
+                                    "peakSampledMemoryBytes": 999, "sampledCPUSeconds": 4})
+        self.assertIsNone(acceptance_edits.warm_batch_metrics(trace, 0, 2))
+        clipped = dict(trace, resourceSampleLimitReached=True)
+        self.assertIsNone(acceptance_edits.warm_batch_metrics(clipped, 20, 2)["steadyMemoryBytes"])
+        with self.assertRaisesRegex(ValueError, "warm batch timing is incomplete"):
+            acceptance_edits.warm_batch_metrics(dict(trace, operations=calls[:-1]), 20, 2)
 
     def test_vendor_mutation_must_match_the_frozen_stanza_and_file_digests(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-vendor-mutation-") as temporary:

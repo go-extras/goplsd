@@ -105,7 +105,7 @@ def run_controls(args, go, work, profiles):
         path.parent.mkdir(exist_ok=True)
         invocation = ["--control", name, "--backend", str(args.backend),
                       "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
-                      "--output", str(path)]
+                      "--warm-repeats", str(args.warm_repeats), "--output", str(path)]
         invocation.extend(["--calibrate"] if args.calibrate else ["--broker", str(args.broker)])
         local = work / control["corpus"] / "source" / "repository"
         if local.is_dir():

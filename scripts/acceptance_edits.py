@@ -1,7 +1,9 @@
 """Compare saved source edits and a cache-preserving restart with a frozen oracle."""
 
+from collections import defaultdict
 import os
 from pathlib import Path
+import statistics
 import subprocess
 import tempfile
 import time
@@ -89,11 +91,17 @@ def queries_for(control, positives):
     return [api, *positives], [edited, *positives]
 
 
-def oracle_answers(args, environment, root, scope, files, trace, queries, spec, work):
+def oracle_answers(args, environment, root, scope, files, trace, queries, spec, work, *, warm_repeats=0):
     with guard.read_only_checkout(root), scale.lsp(args, environment, root, "independent", work, trace.tree, profile_env={}) as peer:
         settings = {"buildFlags": ["-tags=" + ",".join(spec["tags"])] if spec["tags"] else []}
         trace.call("initialize", peer.initialize, root, options=settings)
-        return {query["id"]: navigation.query(peer, root, query, scope, files, trace) for query in queries}
+
+        def query_all():
+            return {query["id"]: navigation.query(peer, root, query, scope, files, trace) for query in queries}
+
+        first = query_all()
+        navigation.repeat_navigation(warm_repeats, trace, first, query_all)
+        return first
 
 
 def native_diagnostics(args, environment, root, fixture):
@@ -108,10 +116,13 @@ def capture_oracle(args, tree, root_work, spec, control, baseline_queries, renam
     root, environment, scope, files = tree
     original = guard.snapshot_checkout(root)
     with runtime.Trace() as trace:
-        expected = oracle_answers(args, environment, root, scope, files, trace, baseline_queries, spec, root_work)
+        expected = oracle_answers(args, environment, root, scope, files, trace, baseline_queries, spec, root_work,
+                                  warm_repeats=args.warm_repeats)
     if len(expected[control["apiQuery"]["id"]]["references"]) != control["expectedReferences"]:
         raise ValueError("the native oracle did not find the frozen public API references")
-    outputs = {"baseline": {"answers": expected, "runtime": trace.record(), "checkoutSHA256": original["sha256"]}}
+    measurement = trace.record()
+    outputs = {"baseline": {"answers": expected, "runtime": measurement, "metrics": runtime.metrics(measurement, expected),
+                            "checkoutSHA256": original["sha256"]}}
     for phase in PHASES:
         fixture = control["editPhases"][phase]
         old, new = changed_files(root, patches[phase], fixture, args.timeout)
@@ -204,6 +215,41 @@ def batch_limit(peer, spec, trace):
     return maximum
 
 
+def indexed_warm(peer, trace, tree, spec, queries, maximum, first, repeats):
+    root, _, scope, files = tree
+
+    def query_all():
+        answers, context = navigation.indexed_batches(peer, spec, scope, files, root, queries, trace, maximum)
+        return answers, context["identity"]
+
+    navigation.repeat_navigation(repeats, trace, (first["answers"], first["identity"]), query_all)
+
+
+def warm_batch_metrics(trace, repeats, batches):
+    if not repeats:
+        return None
+    calls = [row for row in trace["operations"] if row["round"] > 0 and row["operation"] == "indexed-batch"]
+    rounds = defaultdict(list)
+    for row in calls:
+        if row["status"] != "returned":
+            raise ValueError("a warm round did not return every batch")
+        rounds[row["round"]].append(row["elapsedMs"])
+    if set(rounds) != set(range(1, repeats + 1)) or any(len(round_calls) != batches for round_calls in rounds.values()):
+        raise ValueError("warm batch timing is incomplete")
+    stats = scale.stats([sum(duration) for duration in rounds.values()])
+    metric = trace["memoryKind"]
+    start = min(row["startMs"] for row in calls)
+    end = max(row["startMs"] + row["elapsedMs"] for row in calls)
+    memory = [sample[metric] for sample in trace["ownedProcessSamples"]
+              if start <= sample["startMs"] <= end and sample.get(metric) is not None]
+    result = {"rounds": repeats, "batchesPerRound": batches, "wireP50Ms": stats["p50"], "wireP95Ms": stats["p95"],
+              "memoryKind": metric, "steadyMemoryBytes": None, "steadySamples": len(memory)}
+    if memory and not trace["resourceSampleLimitReached"]:
+        result["steadyMemoryBytes"] = statistics.median(memory)
+    result.update(runtime.metrics(trace, ()))
+    return result
+
+
 def replay(args, tree, spec, control, baseline_queries, renamed_queries, patches, result):
     root, original_env, scope, files = tree
     env = dict(original_env)
@@ -218,7 +264,8 @@ def replay(args, tree, spec, control, baseline_queries, renamed_queries, patches
     with runtime.Trace() as trace, navigation.product_session(args, spec, env, root, trace) as (peer, service):
         maximum = batch_limit(peer, spec, trace)
         before = read_index(args, peer, trace, tree, service, spec, baseline_queries, initial, modules, maximum)
-        result["baseline"] = before
+        result["baseline"] = dict(before, batchLimit=maximum)
+        indexed_warm(peer, trace, tree, spec, baseline_queries, maximum, before, args.warm_repeats)
         for phase in PHASES:
             result["stage"] = phase
             fixture = control["editPhases"][phase]
@@ -244,8 +291,14 @@ def replay(args, tree, spec, control, baseline_queries, renamed_queries, patches
     result["stage"] = "restart"
     with runtime.Trace() as trace, navigation.product_session(args, spec, env, root, trace) as (peer, service):
         maximum = batch_limit(peer, spec, trace)
-        result["restart"] = read_index(args, peer, trace, tree, service, spec, baseline_queries, initial, modules, maximum)
+        restored = read_index(args, peer, trace, tree, service, spec, baseline_queries, initial, modules, maximum)
+        result["restart"] = dict(restored, batchLimit=maximum)
+        indexed_warm(peer, trace, tree, spec, baseline_queries, maximum, restored, args.warm_repeats)
     result["restartRuntime"] = trace.record()
+    for name, lifetime in (("baseline", "residentRuntime"), ("restart", "restartRuntime")):
+        limit = result[name]["batchLimit"]
+        operations = sum(len(query["operations"]) for query in baseline_queries)
+        result[name]["warmMetrics"] = warm_batch_metrics(result[lifetime], args.warm_repeats, (operations + limit - 1) // limit)
 
 
 def edits_match_anchors(answers, control, positives, definitions):
@@ -305,6 +358,18 @@ def verify_passing_edits(proof, control):
                 or replayed["typeChecks"] < 0):
             return False
         preceding = restored["identity"]
+    repeats = proof["warmRepeats"]
+    if type(repeats) is not int or not 0 <= repeats <= 20:
+        return False
+    if repeats:
+        operations = sum(len(values) for values in original["answers"].values())
+        for name, lifetime in (("baseline", "residentRuntime"), ("restart", "restartRuntime")):
+            limit = proof[name]["batchLimit"]
+            if type(limit) is not int or limit <= 0:
+                return False
+            measured = warm_batch_metrics(proof[lifetime], repeats, (operations + limit - 1) // limit)
+            if proof[name]["warmMetrics"] != measured:
+                return False
     before, after = proof["storeBeforeStop"], proof["restart"]["counters"]
     return (before["saved"] > 0 and before["pending"] == before["failed"] == before["dropped"] == 0
             and after["storeHits"] > 0 and after["storeErrors"] == 0)
@@ -327,11 +392,11 @@ def run(args, work, result, control):
     _, positives = oracle.read_campaign_queries(prepared, prep["queries"])
     baseline, renamed = queries_for(control, positives)
     patches = {phase: oracle.fixture_asset(control["editPhases"][phase], "saved edit") for phase in PHASES}
-    result.update(sourceRevision=source["revision"], target=spec["target"],
+    result.update(sourceRevision=source["revision"], target=spec["target"], warmRepeats=args.warm_repeats,
                   backend=navigation.native_tools(go, args.backend, args.backend_manifest),
                   queryCatalogSHA256=source["queryCatalogSHA256"], controlsManifestSHA256=scale.digest(acceptance_control.CONTROLS),
                   editPatches={phase: control["editPhases"][phase]["sha256"] for phase in PHASES}, phases={})
-    native = SimpleNamespace(backend=args.backend, timeout=args.timeout)
+    native = SimpleNamespace(backend=args.backend, timeout=args.timeout, warm_repeats=args.warm_repeats)
     root_work = work / "native"
     repository = prepared / "repository"
     original = prepare_worktree(root_work, repository, source, spec, go, args.timeout)
@@ -341,7 +406,7 @@ def run(args, work, result, control):
     identity = {key: result[key] for key in ("control", "sourceRevision", "target", "backend", "editPatches", "controlsManifestSHA256")}
     identity.update(checkoutSHA256=checkout, profileManifestSHA256=spec["profileManifestSHA256"],
                     queryCatalogSHA256=source["queryCatalogSHA256"], sourceManifestSHA256=source["sourceManifestSHA256"],
-                    mainModules=prep["mainModules"], inventory=prep["inventory"],
+                    mainModules=prep["mainModules"], inventory=prep["inventory"], warmRepeats=args.warm_repeats,
                     system=runtime.observed_system(go, repository, reference=True))
     result["recoveryIdentity"] = identity
     if args.calibrate:
@@ -356,7 +421,8 @@ def run(args, work, result, control):
         store = work / "store"
         store.mkdir(mode=0o700)
         candidate = SimpleNamespace(go=go, backend=args.backend, manifest=args.backend_manifest, broker=args.broker,
-                                    artifact_store=store, frontend="indexed", timeout=args.timeout, extended=False, mode="wall")
+                                    artifact_store=store, frontend="indexed", timeout=args.timeout, warm_repeats=args.warm_repeats,
+                                    extended=False, mode="wall")
         indexed = prepare_worktree(work / "indexed", repository, source, spec, go, args.timeout)
         replay(candidate, indexed, spec, control, baseline, renamed, patches, result)
         if not verify_passing_edits(result, control):

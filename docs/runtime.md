@@ -304,6 +304,11 @@ Ordinary saved-file changes can replace an indexed generation within the same
 session. Unchanged package artifacts stay available while the broker builds and
 validates the successor. The broker waits for prior result deliveries before
 replacing a generation and prunes unreferenced artifacts after publication.
+A verified checkout change can use the 120-second initialization budget for
+background publication. The rebuild holds that checkout's publication lane.
+A latest request waiting for the lane can reach its own 30-second deadline
+while the rebuild continues. Keep the session open and retry the request
+once the successor is ready.
 On macOS and Linux the broker also saves package artifacts to SQLite in
 `<runtime-dir>/artifacts` so a restarted daemon can restore them by key.
 The [artifact store guide](semantic-artifact-store.md#default-location-and-overrides)

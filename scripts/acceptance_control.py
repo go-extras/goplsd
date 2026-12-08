@@ -168,7 +168,8 @@ def run(args, work, result):
     profile = work / "profile"
     profile.mkdir()
     source_record = acceptance_profiles.load(prepared / "source.json")
-    preparation = acceptance_profiles.prepare(go, prepared, profile, source_record, control["profile"], args.timeout)
+    preparation = acceptance_profiles.prepare(go, prepared, profile, source_record, control["profile"], args.timeout,
+                                              warm_repeats=args.warm_repeats)
     scope_path = profile / "scope.json"
     spec = acceptance_profiles.load(scope_path)
     if control["query"] not in preparation["queries"] or spec["original"]["roots"].keys() != {"checkout"}:
@@ -315,9 +316,10 @@ def main(argv):
     parser.add_argument("--backend-manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--warm-repeats", type=int, default=0, help="additional unchanged navigation rounds, from zero to twenty")
     args = parser.parse_args(argv)
-    if args.timeout <= 0:
-        parser.error("--timeout must be positive")
+    if args.timeout <= 0 or not 0 <= args.warm_repeats <= 20:
+        parser.error("--timeout must be positive and --warm-repeats must be between zero and twenty")
     if args.calibrate and (args.broker or args.recovery_plan or args.baseline) or not args.calibrate and not args.broker:
         parser.error("calibration takes only oracle inputs and indexed replay requires --broker")
     result = {"status": "BLOCKED", "stage": "preflight", "control": args.control,
