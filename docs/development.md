@@ -311,6 +311,14 @@ test-file probe with `unsupported_index_query`. The report lists that refusal
 separately. Native-workspace LSP uses its test-inclusive graph, so its cell is
 explicitly inapplicable to this profile.
 
+The go-ethereum cgo profile uses the native host target and records the
+resolved C compiler's hash and version. Its strict indexed cell expects
+`unsupported_index_profile` at initialization. Hybrid navigation requires
+the native-workspace route and compares in-scope ranges with the direct
+oracle. The standard-library dependency probe exercises the native read
+boundary and expects `permission_denied` after the oracle confirms its
+target is outside the profile's read roots.
+
 Use `campaign-cell` to replay a packaged candidate for one cell in a frozen
 plan. It takes the replay inputs plus `--plan`, `--cell`, `--archive`, and
 `--raw`. It verifies the archive digest, source revision, target, and both
@@ -361,6 +369,16 @@ from the native package jobs. The native qualification jobs also replay
 short Ptah, Tailscale, and x/tools probes from each of the five extracted
 packages and run the existing sustained workload.
 The report includes expected and observed probe counts by corpus and profile.
+
+The [mutation controls](../research/qualification/acceptance-controls.json)
+run alongside the relevant indexed profiles. The x/tools control adds a
+declared type error in an owned checkout, requires the direct gopls
+diagnostic and the indexed admission error, restores the exact original
+file, then checks the first correct answer through a new connection.
+It records the patch digest, restoration proof, and time to the repaired
+answer. Run this control alone with `campaign-control --control
+x-tools-analysis-type-error` and the same SDK, broker, backend manifest, and
+output arguments used by the smoke driver.
 
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens

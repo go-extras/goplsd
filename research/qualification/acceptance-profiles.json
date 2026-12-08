@@ -50,7 +50,16 @@
       "no-ssh": {"root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["ts_omit_ssh"]}
     },
     "go-ethereum": {
-      "pure-go": {"root": ".", "workspace": "off", "selection": "anchor-packages"}
+      "pure-go": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
+      "native-cgo": {
+        "root": ".",
+        "workspace": "off",
+        "selection": "anchor-packages",
+        "target": "host",
+        "cgo": true,
+        "indexedAdmission": "unsupported_index_profile",
+        "hybridRefusals": {"crypto-ecdsa-dependency": "permission_denied"}
+      }
     },
     "hugo": {
       "default": {"root": ".", "workspace": "off", "selection": "anchor-packages"},

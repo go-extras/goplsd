@@ -47,8 +47,12 @@ def validate_case(cell, revisions, source_digest):
     require(isinstance(caches, dict) and caches.keys() == CACHE_KINDS and all(caches.values()),
             "all four cache states must be declared")
     expectations = cell["probes"]
-    require(isinstance(expectations, dict) and any(p["outcome"] != "REFUSE" for p in expectations.values()),
-            "missing positive probe")
+    require(isinstance(expectations, dict) and expectations, "missing probe expectations")
+    require(any(p["outcome"] != "REFUSE" for p in expectations.values()) or (
+        cell.get("frontend") == "indexed" and expectations == {
+            "profile-admission": {"outcome": "REFUSE", "errorCode": "unsupported_index_profile"}
+        }
+    ), "missing positive probe or declared indexed profile refusal")
     for probe in expectations.values():
         require(probe["outcome"] in PROBE_OUTCOMES, "unknown expected probe outcome")
         if probe["outcome"] == "REFUSE":

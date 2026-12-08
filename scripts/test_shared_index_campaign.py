@@ -412,6 +412,35 @@ class CampaignVerdictTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match the pinned acceptance source"):
             self.verdict(self.evidence)
 
+    def test_host_evidence_rejects_an_edited_replay(self):
+        key = "fixture/single/indexed"
+        cell = dict(self.case, id=key)
+        plan = dict(self.plan, cells=[cell])
+        identity = cell["identity"]
+        report = {"host": identity["host"], "archiveSHA256": identity["archiveSHA256"],
+                  "candidateSHA256": identity["candidateSHA256"], "candidateRevision": self.revision, "controls": {}}
+        with tempfile.TemporaryDirectory(prefix="acceptance-host-audit-") as directory:
+            root = Path(directory)
+            scope = root / "fixture/single"
+            scope.mkdir(parents=True)
+            plan_path = root / "plan.json"
+            oracle_path = scope / "oracle.json"
+            replay_path = scope / "indexed-replay.json"
+            scale.dump(plan_path, plan)
+            scale.dump(oracle_path, {"status": "PASS"})
+            scale.dump(replay_path, {"status": "PASS", "frontend": "indexed", "candidateSHA256": identity["candidateSHA256"],
+                                     "scopeSHA256": identity["scopeSHA256"], "nativeOracleSHA256": scale.digest(oracle_path)})
+            record = dict(self.evidence, cell=key, planSHA256=scale.digest(plan_path), rawSHA256=scale.digest(replay_path))
+            scale.dump(scope / "indexed-cell.json", record)
+            report["cells"] = acceptance_verdict.reduce(plan, scale.digest(plan_path), [record],
+                                                       self.source, self.digest)["cells"]
+            report_path = root / "report.json"
+            scale.dump(report_path, report)
+            acceptance_suite.verify_host_evidence(report_path, report, ["fixture/single"], self.source, self.digest)
+            replay_path.write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing or changed raw replay evidence"):
+                acceptance_suite.verify_host_evidence(report_path, report, ["fixture/single"], self.source, self.digest)
+
     def test_performance_requires_frozen_budget_and_actual_measurement(self):
         self.case["performanceRequired"] = True
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
@@ -504,7 +533,8 @@ class PackagedCellTests(unittest.TestCase):
             covered = set()
             for name in catalog[corpus]:
                 profile, modules, selected = acceptance_profiles.load_recipe({"corpus": corpus}, name)
-                self.assertIn(profile["target"], shared_index_oracle.ANALYSIS_TARGETS)
+                self.assertTrue(profile["target"] in shared_index_oracle.ANALYSIS_TARGETS or
+                                profile["target"] == "host" and profile["cgo"])
                 self.assertTrue(all(query["module"] in modules for query in selected))
                 covered.update(query["id"] for query in selected)
             self.assertEqual(covered, {query["id"] for query in queries[corpus]["queries"]}, corpus)
@@ -520,6 +550,26 @@ class PackagedCellTests(unittest.TestCase):
                 acceptance_suite.matrix(catalog, invalid)
         exclusions = acceptance_suite.excluded_cells(catalog, complete, acceptance_suite.FRONTENDS)
         self.assertEqual(set(exclusions), {"x-tools-current/tools-without-tests/lsp"})
+
+    def test_native_cgo_probes_preregister_the_profile_refusal_and_native_route(self):
+        profile, _, queries = acceptance_profiles.load_recipe({"corpus": "go-ethereum"}, "native-cgo")
+        query_ids = [query["id"] for query in queries]
+        self.assertEqual(acceptance_suite.expected_probes(query_ids, "indexed", profile),
+                         {"profile-admission": {"outcome": "REFUSE", "errorCode": "unsupported_index_profile"}})
+        hybrid = acceptance_suite.expected_probes(query_ids, "hybrid", profile)
+        self.assertEqual(list(hybrid), query_ids)
+        self.assertEqual(hybrid.pop("crypto-ecdsa-dependency"), {"outcome": "REFUSE", "errorCode": "permission_denied"})
+        self.assertTrue(all(probe == {"outcome": "NATIVE_ONLY", "engine": "native-gopls"} for probe in hybrid.values()))
+
+    def test_pinned_mutation_controls_are_bound_to_qualified_queries(self):
+        catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
+        controls = acceptance_suite.controls_for(acceptance_suite.matrix(catalog, None))
+        self.assertIn("x-tools-analysis-type-error", controls)
+        self.assertEqual(acceptance_suite.controls_for(["tailscale/linux-amd64"]), {})
+        for control in controls.values():
+            _, _, queries = acceptance_profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
+            self.assertIn(control["query"], {query["id"] for query in queries})
+            self.assertEqual(control["indexedError"], "workspace_load_failed")
 
     def test_native_host_verdict_requires_both_hosts_on_the_same_inputs(self):
         revision, source, profiles = "a" * 40, "b" * 64, "c" * 64

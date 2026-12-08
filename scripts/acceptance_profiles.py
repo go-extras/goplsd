@@ -3,7 +3,9 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import time
 
 import acceptance_guard
@@ -77,6 +79,14 @@ def load_recipe(source, name):
                           q["module"] in modules and q["scope"] == "test"}
         if not refusals.keys() <= excluded_tests or any(code != "unsupported_index_query" for code in refusals.values()):
             raise ValueError("the profile cannot prove its declared test-source refusals")
+    if "indexedAdmission" in recipe and (recipe["indexedAdmission"] != "unsupported_index_profile"
+                                         or not recipe["cgo"] or recipe["target"] != "host"):
+        raise ValueError("the declared profile refusal requires native cgo")
+    if refusals := recipe.get("hybridRefusals"):
+        dependencies = {q["id"] for q in selected if q["scope"] == "dependency" and q["operations"] == ["definition"]}
+        if not recipe.get("indexedAdmission") or not refusals.keys() <= dependencies or any(
+                code != "permission_denied" for code in refusals.values()):
+            raise ValueError("native dependency refusals require pinned out-of-scope definitions")
     return recipe, modules, selected
 
 
@@ -135,12 +145,24 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
     Path(env["HOME"]).mkdir()
     cache = Path(env["GOMODCACHE"])
     cache.mkdir()
-    goos, goarch = recipe["target"].split("/")
-    env.update(GOOS=goos, GOARCH=goarch, GOWORK=workspace, GOFLAGS="-mod=" + recipe["moduleMode"],
-               CGO_ENABLED=str(int(recipe["cgo"])))
-    toolchain = json.loads(scale.run(go, "env", "-json", "GOVERSION", "GOROOT", env=env, timeout=timeout))
+    env.update(GOWORK=workspace, GOFLAGS="-mod=" + recipe["moduleMode"], CGO_ENABLED=str(int(recipe["cgo"])))
+    toolchain = json.loads(scale.run(go, "env", "-json", "GOVERSION", "GOROOT", "GOHOSTOS", "GOHOSTARCH", "CC",
+                                     env=env, timeout=timeout))
     if toolchain["GOVERSION"] != recipe["sdk"]:
         raise ValueError("the selected SDK differs from the frozen profile")
+    target = "/".join((toolchain["GOHOSTOS"], toolchain["GOHOSTARCH"])) if recipe["target"] == "host" else recipe["target"]
+    env["GOOS"], env["GOARCH"] = target.split("/")
+    compiler, compiler_environment = None, {}
+    if recipe["cgo"]:
+        program = shutil.which(toolchain["CC"], path=env["PATH"])
+        if not program:
+            raise ValueError("the native cgo profile requires the compiler selected by Go")
+        executable = Path(program).resolve(strict=True)
+        if sys.platform == "darwin" and executable.parent == Path("/usr/bin"):
+            executable = Path(scale.run("/usr/bin/xcrun", "--find", executable.name, env=env, timeout=timeout)).resolve(strict=True)
+        compiler_environment["CC"] = str(executable)
+        env.update(compiler_environment)
+        compiler = {"sha256": scale.digest(executable), "version": scale.run(executable, "--version", env=env, timeout=timeout).splitlines()[0]}
     if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
         raise ValueError("profile preparation requires unmodified pinned source")
     tags, tests = recipe["tags"], recipe["indexTests"]
@@ -173,20 +195,26 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
                                                                   ({name: Path(path) for name, path in targets.items()}, offline, patterns),
                                                                   scope.fixed, graph, tags, timeout)
     filters = ["-", *(f"+{item}" for item in selected)] if selected and selected != ["."] else []
-    spec = {key: recipe[key] for key in ("target", "moduleMode", "indexTests", "cgo", "tags")}
-    spec.update(profileID=name, profileManifestSHA256=scale.digest(PROFILES), moduleCache=str(cache),
+    spec = {key: recipe[key] for key in ("moduleMode", "indexTests", "cgo", "tags")}
+    spec.update(profileID=name, profileManifestSHA256=scale.digest(PROFILES), moduleCache=str(cache), target=target,
                 directoryFilters=filters, captureNativeCatalog=True, warmRepeats=warm_repeats,
                 original={"roots": targets, "workspace": workspace, "patterns": patterns})
+    if compiler:
+        spec["compilerEnvironment"] = compiler_environment
+    if admission := recipe.get("indexedAdmission"):
+        spec.update(indexedAdmission=admission, hybridIndexAvailable=False)
     if mirror is not None:
         spec["mirror"] = mirror
     if refusals := recipe.get("indexedRefusals"):
         spec["indexedRefusals"] = refusals
+    if refusals := recipe.get("hybridRefusals"):
+        spec["hybridRefusals"] = refusals
     scale.dump(directory / "scope.json", spec)
     return {"status": "PASS", "stage": "preparation", "corpus": source["corpus"], "profile": name,
             "sourceRevision": source["revision"], "queries": query_ids, "mainModules": observed_modules,
             "scopeSHA256": scale.digest(directory / "scope.json"), "sdkSHA256": scale.digest(go),
             "inventory": inventory, "checkout": observed, "testExcludedProof": mirror_proof,
-            "nativePreflight": native_preflight, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
+            "nativePreflight": native_preflight, "compiler": compiler, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
 
 
 def main(argv):

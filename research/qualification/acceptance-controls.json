@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "controls": {
+    "x-tools-analysis-type-error": {
+      "corpus": "x-tools-current",
+      "profile": "tools",
+      "query": "analysis-ast-dependency",
+      "append": "\nvar _ int = \"goplsd_acceptance_type_error\"\n",
+      "diagnosticLineInAppend": 1,
+      "diagnosticText": "cannot use \"goplsd_acceptance_type_error\" (untyped string constant) as int value",
+      "indexedError": "workspace_load_failed"
+    }
+  }
+}

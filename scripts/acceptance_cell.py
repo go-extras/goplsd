@@ -52,6 +52,8 @@ def observed_probes(result, expected):
     if result["check"] == "tool-catalog":
         return {"tool-catalog": {"outcome": "ACCEPTED", "oracleMatch": True, "answerCount": len(result["toolCatalog"]),
                                  "engine": "native-gopls", "fallback": False}}
+    if result["check"] == "profile-admission":
+        return result["refusals"]
     engine = result["context"]["engine"]
     probes = {name: {"outcome": "ACCEPTED", "oracleMatch": ranges == expected["answers"][name],
                    "answerCount": sum(len(items) for items in ranges.values()), "engine": engine, "fallback": False}
@@ -95,7 +97,10 @@ def record(args, plan, cell):
         expected = load(args.oracle)
         expected_probes = {"tool-catalog"} if args.frontend == "native" else set(expected["queries"])
         if args.frontend == "indexed":
-            expected_probes.update(spec.get("indexedRefusals", {}))
+            if spec.get("indexedAdmission"):
+                expected_probes = {"profile-admission"}
+            else:
+                expected_probes.update(spec.get("indexedRefusals", {}))
         if expected_probes != cell["probes"].keys():
             raise ValueError("the independent oracle does not cover the frozen cell's probes")
         system = observed_system(go, (args.prepared / "repository").resolve(strict=True))

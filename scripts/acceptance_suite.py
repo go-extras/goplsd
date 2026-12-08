@@ -2,12 +2,14 @@
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
 import subprocess
 import tempfile
 from types import SimpleNamespace
 
 import acceptance_cell
+import acceptance_control
 import acceptance_profiles
 import acceptance_verdict
 import release
@@ -58,10 +60,17 @@ def prepare_oracle(args, go, prepared, profile, work, evidence, *, native_prefli
     return scope, native, preparation
 
 
-def expected_probes(queries, frontend, refusals):
-    probes = {query: {"outcome": "ACCEPT", "engine": FRONTENDS[frontend]} for query in queries}
-    if frontend == "indexed":
-        probes.update({query: {"outcome": "REFUSE", "errorCode": code} for query, code in refusals.items()})
+def expected_probes(queries, frontend, recipe):
+    admission = recipe.get("indexedAdmission")
+    if frontend == "indexed" and admission:
+        return {"profile-admission": {"outcome": "REFUSE", "errorCode": admission}}
+    native_only = admission and frontend in ("lsp", "hybrid")
+    engine = "native-gopls" if native_only else FRONTENDS[frontend]
+    outcome = "NATIVE_ONLY" if native_only else "ACCEPT"
+    probes = {query: {"outcome": outcome, "engine": engine} for query in queries}
+    if frontend in ("indexed", "hybrid"):
+        probes.update({query: {"outcome": "REFUSE", "errorCode": code}
+                       for query, code in recipe.get(frontend + "Refusals", {}).items()})
     return probes
 
 
@@ -74,6 +83,30 @@ def freeze_case(archive, prepared, scope, profile, frontend, key, seed, probes):
                     fixtureSHA256=scale.digest(source_path), scopeSHA256=scale.digest(scope),
                     patches=[], cacheStates=acceptance_cell.CACHE_STATES)
     return {"id": key, "frontend": frontend, "seed": seed, "identity": identity, "probes": probes}
+
+
+def controls_for(profiles):
+    controls = acceptance_profiles.load(acceptance_control.CONTROLS)["controls"]
+    return {name: control for name, control in controls.items() if f"{control['corpus']}/{control['profile']}" in profiles}
+
+
+def run_controls(args, go, work, profiles):
+    results = {}
+    for name, control in controls_for(profiles).items():
+        path = args.output / "controls" / (name + ".json")
+        path.parent.mkdir(exist_ok=True)
+        invocation = ["--control", name, "--broker", str(args.broker), "--backend", str(args.backend),
+                      "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
+                      "--output", str(path)]
+        local = work / control["corpus"] / "source" / "repository"
+        if local.is_dir():
+            invocation.extend(("--source", str(local)))
+        elif args.sources:
+            invocation.extend(("--source", str(args.sources / control["corpus"])))
+        acceptance_control.main(invocation)
+        record = acceptance_profiles.load(path)
+        results[name] = {"status": record["status"], "sha256": scale.digest(path)}
+    return results
 
 
 def run(args, work, profiles, frontends, excluded):
@@ -104,10 +137,11 @@ def run(args, work, profiles, frontends, excluded):
         if not keys:
             continue
         recipe, _, queries = acceptance_profiles.load_recipe({"corpus": corpus}, profile)
+        native_frontends = {"lsp", "native"} | ({"hybrid"} if recipe.get("indexedAdmission") else set())
         for frontend, key in keys.items():
             probe_ids = ["tool-catalog"] if frontend == "native" else [query["id"] for query in queries]
             expected_cells[key] = {"identity": {"corpus": corpus, "profile": profile},
-                                   "probes": expected_probes(probe_ids, frontend, recipe.get("indexedRefusals", {}))}
+                                   "probes": expected_probes(probe_ids, frontend, recipe)}
         try:
             if corpus in source_failures:
                 raise ValueError(source_failures[corpus])
@@ -121,7 +155,7 @@ def run(args, work, profiles, frontends, excluded):
                     source_failures[corpus] = str(error)
                     raise
             scope, native, preparation = prepare_oracle(args, go, prepared, profile, work / name, evidence,
-                                                         native_preflight=not args.calibrate and bool(keys.keys() & {"lsp", "native"}))
+                                                         native_preflight=not args.calibrate and bool(keys.keys() & native_frontends))
         except ERRORS as error:
             if args.calibrate:
                 calibrations[name] = {"status": "BLOCKED", "reason": str(error)}
@@ -136,7 +170,7 @@ def run(args, work, profiles, frontends, excluded):
             continue
         for frontend, key in keys.items():
             native_check = preparation["nativePreflight"]
-            if frontend in ("lsp", "native") and native_check["status"] != "PASS":
+            if frontend in native_frontends and native_check["status"] != "PASS":
                 verdicts[key] = {"status": "BLOCKED", "stage": "native preflight", "reason": native_check["reason"]}
                 continue
             case = freeze_case(archive, prepared, scope, profile, frontend, key, seed, expected_cells[key]["probes"])
@@ -161,10 +195,12 @@ def run(args, work, profiles, frontends, excluded):
         sources = acceptance_profiles.load(oracle.ACCEPTANCE_SOURCES)
         report = acceptance_verdict.reduce(plan, scale.digest(plan_path), records, sources, scale.digest(oracle.ACCEPTANCE_SOURCES))
         verdicts.update(report["cells"])
-    statuses = {row["status"] for row in verdicts.values()} - {"NOT APPLICABLE"}
+    controls = run_controls(args, go, work, profiles) if "indexed" in frontends else {}
+    statuses = ({row["status"] for row in verdicts.values()} - {"NOT APPLICABLE"}) | {row["status"] for row in controls.values()}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
     return {"status": status, "scope": "pinned semantic profiles", "candidateRevision": manifest["revision"], "host": host,
-            "archiveSHA256": args.sha256, "profiles": profiles, "frontends": frontends, "cells": verdicts,
+            "archiveSHA256": args.sha256, "candidateSHA256": archive["candidateSHA256"], "profiles": profiles,
+            "frontends": frontends, "cells": verdicts, "controls": controls,
             "byCorpusProfile": acceptance_verdict.profile_summaries(expected_cells, verdicts)}
 
 
@@ -217,6 +253,9 @@ def combine(revision, profiles, observations, source_digest, profile_digest, exc
             hosts[host] = {"status": "BLOCKED", "reason": "missing or repeated host evidence"}
             continue
         report = rows[0]
+        if error := report.get("verificationError"):
+            hosts[host] = {"status": "BLOCKED", "reason": error}
+            continue
         cells = report.get("cells", {})
         if (report.get("candidateRevision") != revision or report.get("selection") != "pinned"
                 or report.get("profileManifestSHA256") != profile_digest or report.get("sourceManifestSHA256") != source_digest
@@ -229,11 +268,76 @@ def combine(revision, profiles, observations, source_digest, profile_digest, exc
         if not statuses <= {"PASS", "FAIL", "BLOCKED", "NOT APPLICABLE"} or actual_exclusions != excluded:
             hosts[host] = {"status": "BLOCKED", "reason": "host evidence contains an unknown semantic verdict"}
             continue
+        statuses.update(row["status"] for row in report.get("controls", {}).values())
         status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
         hosts[host] = {"status": status, "cells": cells, "archiveSHA256": report["archiveSHA256"]}
     statuses = {report["status"] for report in hosts.values()}
     return {"scope": "native host semantic matrix", "status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS",
             "candidateRevision": revision, "hosts": hosts}
+
+
+def verify_host_evidence(path, report, profiles, sources, source_digest):
+    root = path.parent.resolve(strict=True)
+    plan_path = root / "plan.json"
+    plan = acceptance_profiles.load(plan_path)
+    valid_ids = {f"{profile}/{frontend}" for profile in profiles for frontend in FRONTENDS}
+    records = []
+    for cell in plan["cells"]:
+        key = cell["id"]
+        if key not in valid_ids:
+            raise ValueError(f"unrecognized packed cell in host evidence: {key}")
+        identity = cell["identity"]
+        if (identity["host"] != report["host"] or identity["archiveSHA256"] != report["archiveSHA256"]
+                or identity["candidateSHA256"] != report["candidateSHA256"]):
+            raise ValueError(f"the packed cell uses a different native archive: {key}")
+        directory, frontend = key.rsplit("/", 1)
+        cell_path = (root / directory / (frontend + "-cell.json")).resolve(strict=True)
+        if not cell_path.is_relative_to(root):
+            raise ValueError("the packed cell record escapes its host evidence")
+        record = acceptance_profiles.load(cell_path)
+        if record["cell"] != key:
+            raise ValueError(f"the packed cell record differs from its required identity: {key}")
+        if record["status"] == "PASS" or "rawSHA256" in record:
+            raw = (root / directory / (frontend + "-replay.json")).resolve(strict=True)
+            if not raw.is_relative_to(root) or scale.digest(raw) != record.get("rawSHA256"):
+                raise ValueError(f"missing or changed raw replay evidence for {key}")
+            if record["status"] == "PASS":
+                replay = acceptance_profiles.load(raw)
+                reference = (root / directory / "oracle.json").resolve(strict=True)
+                if (replay["status"] != "PASS" or replay["frontend"] != frontend or
+                        replay["candidateSHA256"] != identity["candidateSHA256"] or replay["scopeSHA256"] != identity["scopeSHA256"]
+                        or not reference.is_relative_to(root) or replay["nativeOracleSHA256"] != scale.digest(reference)):
+                    raise ValueError(f"the replay or oracle does not match the passing cell: {key}")
+        records.append(record)
+    actual = (acceptance_verdict.reduce(plan, scale.digest(plan_path), records, sources, source_digest)["cells"]
+              if plan["cells"] else {})
+    if plan["candidateRevision"] != report["candidateRevision"]:
+        raise ValueError("the host plan and report name different candidate revisions")
+    for key, summary in report["cells"].items():
+        if key in actual and actual[key] != summary or key not in actual and summary["status"] == "PASS":
+            raise ValueError(f"the host verdict is not supported by its cell evidence: {key}")
+    expected_controls = controls_for(profiles)
+    observed_controls = report["controls"]
+    if observed_controls.keys() != expected_controls.keys():
+        raise ValueError("the host evidence must include every pinned mutation control")
+    revisions = {fixture["id"]: fixture["revision"] for fixture in sources["corpora"]}
+    for name, control in expected_controls.items():
+        path = (root / "controls" / (name + ".json")).resolve(strict=True)
+        row = observed_controls[name]
+        if not path.is_relative_to(root) or scale.digest(path) != row["sha256"]:
+            raise ValueError(f"missing or changed mutation control evidence for {name}")
+        proof = acceptance_profiles.load(path)
+        if (row["status"] not in ("PASS", "FAIL", "BLOCKED") or proof["status"] != row["status"] or proof["control"] != name):
+            raise ValueError(f"the mutation control does not match the host report: {name}")
+        if row["status"] == "PASS":
+            patch_digest = hashlib.sha256(control["append"].encode("utf-8")).hexdigest()
+            if (proof["candidateSHA256"] != report["candidateSHA256"] or proof["sourceRevision"] != revisions[control["corpus"]]
+                    or proof["fixturePatchSHA256"] != patch_digest or proof["controlsManifestSHA256"] != scale.digest(acceptance_control.CONTROLS)
+                    or proof["invalidStateCode"] != control["indexedError"] or proof["nativeDiagnostic"]["severity"] != 1
+                    or control["diagnosticText"] not in proof["nativeDiagnostic"]["message"]
+                    or proof["restoredCheckout"]["beforeSHA256"] != proof["restoredCheckout"]["afterSHA256"]
+                    or proof["originalFileSHA256"] != proof["restoredFileSHA256"]):
+                raise ValueError(f"the passing mutation control does not prove the frozen error and restoration: {name}")
 
 
 def host_report(argv):
@@ -245,8 +349,17 @@ def host_report(argv):
     try:
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
         profiles = matrix(catalog, None)
-        verdict = combine(args.revision, profiles, [acceptance_profiles.load(path) for path in args.report],
-                          scale.digest(oracle.ACCEPTANCE_SOURCES), scale.digest(acceptance_profiles.PROFILES),
+        sources = acceptance_profiles.load(oracle.ACCEPTANCE_SOURCES)
+        digest = scale.digest(oracle.ACCEPTANCE_SOURCES)
+        reports = []
+        for path in args.report:
+            report = acceptance_profiles.load(path)
+            try:
+                verify_host_evidence(path, report, profiles, sources, digest)
+            except ERRORS as error:
+                report["verificationError"] = str(error)
+            reports.append(report)
+        verdict = combine(args.revision, profiles, reports, digest, scale.digest(acceptance_profiles.PROFILES),
                           excluded_cells(catalog, profiles, FRONTENDS))
     except ERRORS as error:
         verdict = {"status": "BLOCKED", "stage": "aggregation", "reason": str(error)}

@@ -191,17 +191,18 @@ def mcp_answers(peer, profile, frontend, scope, selected, root, queries, trace):
     return result, provenance
 
 
-def indexed_refusals(peer, scope, selected, root, queries, trace):
+def navigation_refusals(peer, scope, selected, root, queries, frontend, trace):
     import scale_indexed_mcp
 
     observed = {}
     for spec in queries:
         source = root / spec["file"]
-        if scope.identify(source) in selected:
-            raise ValueError(f"refusal probe is inside the selected source profile: {spec['id']}")
+        if (scope.identify(source) in selected) != (frontend == "hybrid"):
+            raise ValueError(f"refusal probe has an unexpected origin scope: {spec['id']}")
         offset, _ = oracle.query_point(root, spec)
+        tool = "goplsd_index_definition" if frontend == "indexed" else "goplsd_definition"
         response = trace.call("definition", peer.call, "tools/call",
-                              {"name": "goplsd_index_definition", "arguments": {"uri": source.as_uri(), "byteOffset": offset}},
+                              {"name": tool, "arguments": {"uri": source.as_uri(), "byteOffset": offset}},
                               probe=spec["id"])
         refused = response.get("isError") is True
         payload = response.get("structuredContent") or {}
@@ -215,6 +216,13 @@ def indexed_refusals(peer, scope, selected, root, queries, trace):
 
 
 def product_answers(args, profile, environment, scope, selected, root, queries, trace, native_reference=None, refusals=()):
+    if args.frontend == "indexed" and profile.get("indexedAdmission"):
+        try:
+            with product_peer(args, profile, environment, root, trace):
+                admission = {"outcome": "ACCEPTED", "errorCode": None, "fallback": False}
+        except scale.RPCError as error:
+            admission = {"outcome": "REFUSED", "errorCode": error.failure, "fallback": False}
+        return {}, None, None, {"profile-admission": admission}
     with product_peer(args, profile, environment, root, trace) as peer:
         if args.frontend == "lsp":
             def navigation():
@@ -231,4 +239,4 @@ def product_answers(args, profile, environment, scope, selected, root, queries, 
 
         answers, provenance = navigation()
         repeat_navigation(profile.get("warmRepeats", 0), trace, (answers, provenance), navigation)
-        return answers, catalog, provenance, indexed_refusals(peer, scope, selected, root, refusals, trace)
+        return answers, catalog, provenance, navigation_refusals(peer, scope, selected, root, refusals, args.frontend, trace)

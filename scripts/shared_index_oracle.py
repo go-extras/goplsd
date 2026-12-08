@@ -679,11 +679,18 @@ def campaign_replay(argv):
         spec = json.loads(args.scope.read_text(encoding="utf-8"))
         if expected["analysisTarget"] != spec["target"] or expected["indexTests"] is not spec["indexTests"]:
             raise ValueError("the independent oracle reports a different source profile")
-        refusal_codes = spec.get("indexedRefusals", {}) if args.frontend == "indexed" else {}
+        refusal_codes = spec.get(args.frontend + "Refusals", {}) if args.frontend in ("indexed", "hybrid") else {}
+        admission = spec.get("indexedAdmission") if args.frontend == "indexed" else None
         refusal_queries = []
         if refusal_codes:
-            if refusal_codes.keys() & expected["answers"].keys():
+            if args.frontend == "indexed" and refusal_codes.keys() & expected["answers"].keys():
                 raise ValueError("a frozen query cannot be both positive and refused in the same profile")
+            if args.frontend == "hybrid":
+                for name in refusal_codes:
+                    definition = expected["answers"][name]["definition"]
+                    if not definition or any(span[0] not in ("sdk", "modcache") for span in definition):
+                        raise ValueError(f"the native dependency refusal needs an out-of-scope oracle target: {name}")
+                queries = [query for query in queries if query["id"] not in refusal_codes]
             _, refusal_queries = read_campaign_queries(prepared, list(refusal_codes))
         native_navigation = args.frontend == "lsp" or args.frontend == "hybrid" and not spec.get("hybridIndexAvailable", True)
         if native_navigation and not spec["indexTests"]:
@@ -719,13 +726,16 @@ def campaign_replay(argv):
                 raise acceptance_navigation.CandidateFailure(str(error)) from error
         differences = {name: {"expected": expected["answers"][name], "actual": answer}
                        for name, answer in (answers or {}).items() if answer != expected["answers"][name]}
+        if admission:
+            refusal_codes = {"profile-admission": admission}
         for name, code in refusal_codes.items():
             wanted = {"outcome": "REFUSED", "errorCode": code, "fallback": False}
             if refusals.get(name) != wanted:
                 differences[name] = {"expected": wanted, "actual": refusals.get(name)}
+        check = "tool-catalog" if args.frontend == "native" else "profile-admission" if admission else "navigation"
         result = {"status": "FAIL" if differences else "PASS", "corpus": source["corpus"], "scopeSHA256": scope_digest,
                   "analysisTarget": spec["target"], "candidateSHA256": scale.digest(args.broker),
-                  "check": "tool-catalog" if args.frontend == "native" else "navigation", "checkout": observed,
+                  "check": check, "checkout": observed,
                   "answers": answers, "refusals": refusals, "differences": differences, "toolCatalog": catalog, "context": provenance}
     except acceptance_navigation.CandidateFailure as error:
         result = {"status": "FAIL", "reason": str(error)}
@@ -859,6 +869,9 @@ def main(argv=None):
     if argv[:1] == ["campaign-cell"]:
         import acceptance_cell
         return acceptance_cell.main(argv[1:])
+    if argv[:1] == ["campaign-control"]:
+        import acceptance_control
+        return acceptance_control.main(argv[1:])
     if argv[:1] == ["campaign-suite"]:
         import acceptance_suite
         return acceptance_suite.main(argv[1:])
