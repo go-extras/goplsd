@@ -154,6 +154,8 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(capacity.slow_verdict([], True, 2, 8, True)[0], "FAIL")
         self.assertEqual(capacity.slow_verdict([10.0], False, 2, 8, True)[0], "FAIL")
         self.assertEqual(capacity.slow_verdict([10.0], True, 8, 8, False)[0], "BLOCKED")
+        cut = json.JSONDecodeError("Expecting ',' delimiter", '{"id":1,"result":{"a":1{"id":2}', 23)
+        self.assertIn("not JSON", capacity.slow_verdict([10.0], True, 1, 8, False, cut)[1])
 
     def test_frames(self):
         parse = {"jsonrpc": "2.0", "id": None, "error": {"code": capacity.PARSE_ERROR}}
@@ -376,6 +378,20 @@ class ClientTests(unittest.TestCase):
             finally:
                 client.close()
 
+    def test_a_frame_that_is_not_json_ends_the_collection(self):
+        read, write = os.pipe()
+        peer = scale.Peer(read, write, 5, lsp=False)
+        try:
+            # A frame cut short, then the next frame: newline framing cannot recover.
+            os.write(write, b'{"jsonrpc":"2.0","id":1,"result":{}}\n{"jsonrpc":"2.0","id":2,"res'
+                            b'{"jsonrpc":"2.0","id":3,"result":{}}\n')
+            replies, closed, undecodable = capacity.read_replies(peer, [1, 2, 3], 2)
+            self.assertEqual((sorted(replies), closed), ([1], False))
+            self.assertIsInstance(undecodable, json.JSONDecodeError)
+        finally:
+            os.close(read)
+            os.close(write)
+
     def test_replies_survive_a_closed_stream(self):
         read, write = os.pipe()
         peer = scale.Peer(read, write, 5, lsp=False)
@@ -492,6 +508,20 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(result["status"], "FAIL")
         self.assertIn("after its keeper's load was released", result["reason"])
         self.assertEqual(result["lateCancelled"], [("ok", None)])
+
+    def test_slow_client_fails_a_stream_that_runs_a_cut_frame_into_the_next(self):
+        read, write = os.pipe()
+        sink, discard = os.pipe()
+        self.addCleanup(lambda: [os.close(fd) for fd in (read, write, sink, discard)])
+        os.write(write, b'{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"results":[{"locations":[{"uri":"file:///'
+                        b'{"jsonrpc":"2.0","id":2,"result":{}}\n')
+        self.use(SimpleNamespace(open=lambda: None, peer=scale.Peer(read, discard, 5, lsp=False)))
+        with mock.patch.object(capacity, "SLOW_WRITER_SECONDS", .05):
+            result = self.scenarios.slow_client()
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("not JSON", result["reason"])
+        frame = result["undecodableFrame"]
+        self.assertTrue(0 < frame["position"] < frame["frameBytes"], frame)
 
     def test_disconnect_initializing_finds_the_held_attach_in_the_manager(self):
         killed = threading.Event()

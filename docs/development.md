@@ -709,7 +709,9 @@ pin.
   canceled call must still get no reply before that answer.
 - A client that stops reading large results must not delay the responsive
   profile. Its requests must be released within twice the five-second
-  slow-writer budget.
+  slow-writer budget. Its stream must stay decodable: a result that misses
+  the slow-writer deadline must end the connection, not run into the next
+  frame.
 - Malformed JSON must get a JSON-RPC parse error, as docs/contracts.md
   states, and the session must continue. A frame above 1 MiB must not be
   served, and the daemon must keep accepting new clients.

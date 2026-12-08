@@ -258,10 +258,18 @@ def keeper_verdict(held, timed, waited, timed_released, load, early, cancel_rele
     return "PASS", None
 
 
-def slow_verdict(probes, released, delivered, sent, closed):
-    """Judge a client that stops reading while a responsive client keeps working."""
+def slow_verdict(probes, released, delivered, sent, closed, undecodable=None):
+    """Judge a client that stops reading while a responsive client keeps working.
+
+    undecodable is the decode error that ended the stalled client's stream.
+    Newline-delimited JSON cannot resynchronize after a cut frame, so a
+    result that misses the slow-writer deadline must end the connection
+    rather than run into the next frame.
+    """
     if not probes or not all(probes):
         return "FAIL", "the responsive profile did not answer correctly while a client stopped reading"
+    if undecodable is not None:
+        return "FAIL", f"the stalled client's stream carried a frame that is not JSON: {undecodable}"
     if not released:
         return "FAIL", "the stalled client's requests stayed pending"
     if delivered >= sent and not closed:
@@ -545,11 +553,12 @@ def send_request(peer, method, params):
     return peer.number
 
 
-def await_replies(peer, ids, seconds, watched=()):
-    """Collect replies to ids until all arrive, seconds pass, or the stream closes.
+def read_replies(peer, ids, seconds, watched=()):
+    """Collect replies to ids until all arrive, seconds pass, or the stream ends.
 
     Replies to watched ids are kept too, but are not waited for. Returns the
-    replies and whether the stream closed.
+    replies, whether the stream closed, and the decode error that ended it,
+    if a frame was not JSON; nothing after such a frame can be framed.
     """
     replies, deadline = {}, time.monotonic() + seconds
     while set(ids) - set(replies):
@@ -558,12 +567,22 @@ def await_replies(peer, ids, seconds, watched=()):
         except TimeoutError:
             break
         except EOFError:
-            return replies, True
+            return replies, True, None
+        except json.JSONDecodeError as error:
+            return replies, False, error
         if (message.get("id") in ids or message.get("id") in watched) and "method" not in message:
             replies[message["id"]] = message
         else:
             peer.observe(message)
-    return replies, False
+    return replies, False, None
+
+
+def await_replies(peer, ids, seconds, watched=()):
+    """Return read_replies' replies and closed flag; a frame that is not JSON raises."""
+    replies, closed, undecodable = read_replies(peer, ids, seconds, watched)
+    if undecodable is not None:
+        raise undecodable
+    return replies, closed
 
 
 def manager_load(args, directory, env):
@@ -933,10 +952,12 @@ class Scenarios:
                     probes.append(None)
                     probe_failures.append(str(error))
             released = await_released(self.args, run.directory, self.env, 2 * SLOW_WRITER_SECONDS)
-            replies, closed = await_replies(staller.peer, ids, 2 * SLOW_WRITER_SECONDS)
+            replies, closed, undecodable = read_replies(staller.peer, ids, 2 * SLOW_WRITER_SECONDS)
             delivered = sum(1 for message in replies.values() if classify(message)[0] == "ok")
-            status, reason = slow_verdict(probes, released, delivered, sent, closed)
+            status, reason = slow_verdict(probes, released, delivered, sent, closed, undecodable)
             return {"status": status, "reason": reason, "sent": sent, "delivered": delivered, "closed": closed,
+                    "undecodableFrame": undecodable and {"error": undecodable.msg, "position": undecodable.pos,
+                                                         "frameBytes": len(undecodable.doc)},
                     "responsiveProbesMs": probes, "probeFailures": probe_failures[:3], "runtime": run.trace.record()}
 
     def malformed_frame(self):
