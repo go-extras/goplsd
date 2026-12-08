@@ -490,7 +490,10 @@ for the independent oracle and the indexed broker. It replaces a leaf
 implementation, renames a public API and its frozen callers, and atomically
 replaces a selected generated file. The native oracle is prepared before the
 broker starts. Each edited and restored state must publish a new generation
-of the same indexed context and return the oracle's exact ranges. The
+of the same indexed context and return the oracle's exact ranges for the
+entire positive profile and the added public API probe. The client splits
+queries at the advertised batch limit and checks that every batch uses the
+same generation. The
 control records type-check count changes, retries, elapsed time, and owned
 process samples. A verified checkout hint may finish publication within the
 initialization budget while individual requests retain their request deadline.

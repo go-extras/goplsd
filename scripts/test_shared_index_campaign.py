@@ -1149,10 +1149,11 @@ class PackagedCellTests(unittest.TestCase):
         name = "kubernetes-staging-live-edits"
         control = acceptance_suite.controls_for(["kubernetes/staging-vendor"])[name]
         api, generated = control["apiQuery"]["id"], control["query"]
-        recipe, _, _ = acceptance_profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
+        recipe, _, positives = acceptance_profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
         references = [["checkout", "uses.go", line, 0, line, 8] for line in range(control["expectedReferences"])]
-        old = {api: {"definition": [control["apiDefinitionFile"] + [1, 0, 1, 8]], "references": references},
-               generated: {"definition": [recipe["definitionFiles"][generated] + [10, 0, 10, 8]]}}
+        old = {query["id"]: {operation: [recipe["definitionFiles"].get(query["id"], ["checkout", query["file"]])
+                                        + [10, 0, 10, 8]] for operation in query["operations"]} for query in positives}
+        old[api] = {"definition": [control["apiDefinitionFile"] + [1, 0, 1, 8]], "references": references}
 
         def observation(expected, generation):
             return {"answers": expected["answers"], "checkoutSHA256": expected["checkoutSHA256"],
@@ -1163,6 +1164,7 @@ class PackagedCellTests(unittest.TestCase):
                  "restart": dict(observation(initial, 1), counters={"storeHits": 26, "storeErrors": 0}),
                  "storeBeforeStop": {"pending": 0, "saved": 26, "failed": 0, "dropped": 0},
                  "controlsManifestSHA256": scale.digest(acceptance_control.CONTROLS),
+                 "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
                  "editPatches": {key: value["sha256"] for key, value in control["editPhases"].items()}}
         for number, phase in enumerate(acceptance_edits.PHASES):
             files = control["editPhases"][phase]["files"]
@@ -1178,7 +1180,8 @@ class PackagedCellTests(unittest.TestCase):
             proof["phases"][phase] = {"patched": observation(native, number * 2 + 2),
                                        "restored": observation(initial, number * 2 + 3), "typeChecks": 2}
         self.assertTrue(acceptance_control.verify_passing_control(proof, control))
-        for key in ("oracle", "repaired checkout", "generation", "cache", "fixture"):
+        omitted = next(query["id"] for query in positives if query["id"] != generated)
+        for key in ("oracle", "repaired checkout", "generation", "cache", "fixture", "missing probe", "missing operation", "catalog"):
             with self.subTest(key=key):
                 altered = deepcopy(proof)
                 if key == "oracle":
@@ -1189,8 +1192,16 @@ class PackagedCellTests(unittest.TestCase):
                     altered["phases"]["leaf"]["patched"]["identity"]["generation"] = 1
                 elif key == "cache":
                     altered["restart"]["counters"]["storeHits"] = 0
-                else:
+                elif key == "fixture":
                     altered["editPatches"]["generated"] = "0" * 64
+                elif key == "missing probe":
+                    altered["oracle"]["api"]["answers"].pop(omitted)
+                    altered["phases"]["api"]["patched"]["answers"].pop(omitted, None)
+                elif key == "missing operation":
+                    altered["oracle"]["leaf"]["answers"][generated].pop("references")
+                    altered["phases"]["leaf"]["patched"]["answers"][generated].pop("references", None)
+                else:
+                    altered["queryCatalogSHA256"] = "0" * 64
                 self.assertFalse(acceptance_control.verify_passing_control(altered, control))
 
     def test_vendor_mutation_must_match_the_frozen_stanza_and_file_digests(self):

@@ -76,14 +76,17 @@ def prepare_worktree(work, repository, source, spec, go, timeout):
     return root, environment, scope, files
 
 
-def queries_for(control, scheduler):
+def queries_for(control, positives):
     api = control["apiQuery"]
     token = api["token"]
     if api["anchor"].count(token) != 1:
         raise ValueError("a saved API edit requires a unique token")
     renamed = control["renamedAPI"]
     edited = dict(api, token=renamed, anchor=api["anchor"].replace(token, renamed))
-    return [api, dict(scheduler, operations=["definition"])], [edited, dict(scheduler, operations=["definition"])]
+    names = {query["id"] for query in positives}
+    if api["id"] in names or control["query"] not in names:
+        raise ValueError("the saved edits do not match the pinned positive query catalog")
+    return [api, *positives], [edited, *positives]
 
 
 def oracle_answers(args, environment, root, scope, files, trace, queries, spec, work):
@@ -155,7 +158,7 @@ def await_successor(args, service, environment, previous, deadline):
     return False
 
 
-def read_index(args, peer, trace, tree, service, spec, queries, expected, modules, previous=None):
+def read_index(args, peer, trace, tree, service, spec, queries, expected, modules, maximum, previous=None):
     root, environment, scope, files = tree
     started = time.monotonic_ns()
     deadline = started / 1e9 + args.timeout
@@ -163,7 +166,7 @@ def read_index(args, peer, trace, tree, service, spec, queries, expected, module
     for _ in range(3):
         first_op = len(trace.operations)
         try:
-            answers, context = navigation.mcp_answers(peer, spec, "indexed", scope, files, root, queries, trace)
+            answers, context = navigation.indexed_batches(peer, spec, scope, files, root, queries, trace, maximum)
         except ValueError as error:
             code = error.failure if isinstance(error, scale.RPCError) else str(error).removeprefix("indexed query failed: ")
             if code not in TRANSIENT:
@@ -176,6 +179,8 @@ def read_index(args, peer, trace, tree, service, spec, queries, expected, module
             continue
         elapsed = (time.monotonic_ns() - started) / 1e6
         identity = context["identity"]
+        if elapsed > args.timeout * 1000:
+            raise navigation.CandidateFailure("saved navigation exceeded the scenario deadline")
         if (answers != expected["answers"] or context["scope"]["mainModules"] != modules
                 or previous and (identity["contextId"] != previous["contextId"] or identity["generation"] <= previous["generation"])):
             raise navigation.CandidateFailure("saved navigation differs from the frozen oracle or failed to publish a generation")
@@ -190,6 +195,15 @@ def read_index(args, peer, trace, tree, service, spec, queries, expected, module
     raise navigation.CandidateFailure(f"saved navigation did not become ready: {retries}")
 
 
+def batch_limit(peer, spec, trace):
+    catalog = navigation.mcp_catalog(peer, spec, "indexed", None, trace)
+    tool = next(item for item in catalog if item["name"] == "goplsd_index_batch")
+    maximum = tool["inputSchema"]["properties"]["queries"]["maxItems"]
+    if type(maximum) is not int or maximum <= 0:
+        raise ValueError("the indexed catalog lacks a positive batch limit")
+    return maximum
+
+
 def replay(args, tree, spec, control, baseline_queries, renamed_queries, patches, result):
     root, original_env, scope, files = tree
     env = dict(original_env)
@@ -202,7 +216,8 @@ def replay(args, tree, spec, control, baseline_queries, renamed_queries, patches
     if guard.snapshot_checkout(root)["sha256"] != initial["checkoutSHA256"]:
         raise ValueError("the indexed checkout differs from the frozen baseline")
     with runtime.Trace() as trace, navigation.product_session(args, spec, env, root, trace) as (peer, service):
-        before = read_index(args, peer, trace, tree, service, spec, baseline_queries, initial, modules)
+        maximum = batch_limit(peer, spec, trace)
+        before = read_index(args, peer, trace, tree, service, spec, baseline_queries, initial, modules, maximum)
         result["baseline"] = before
         for phase in PHASES:
             result["stage"] = phase
@@ -211,11 +226,11 @@ def replay(args, tree, spec, control, baseline_queries, renamed_queries, patches
             try:
                 write_files(root, new, atomic=fixture["atomic"])
                 probes = renamed_queries if phase == "api" else baseline_queries
-                current = read_index(args, peer, trace, tree, service, spec, probes, expected[phase], modules, before["identity"])
+                current = read_index(args, peer, trace, tree, service, spec, probes, expected[phase], modules, maximum, before["identity"])
             finally:
                 before_restore = time.monotonic_ns()
                 write_files(root, old, atomic=fixture["atomic"])
-            restored = read_index(args, peer, trace, tree, service, spec, baseline_queries, initial, modules, current["identity"])
+            restored = read_index(args, peer, trace, tree, service, spec, baseline_queries, initial, modules, maximum, current["identity"])
             restored["elapsedAfterRestoreMs"] = (trace.started - before_restore) / 1e6 + restored["firstCorrectAtMs"]
             result["phases"][phase] = {"patched": current, "restored": restored,
                                        "typeChecks": current["counters"]["typeChecks"] - before["counters"]["typeChecks"]}
@@ -228,23 +243,27 @@ def replay(args, tree, spec, control, baseline_queries, renamed_queries, patches
     result["residentRuntime"] = trace.record()
     result["stage"] = "restart"
     with runtime.Trace() as trace, navigation.product_session(args, spec, env, root, trace) as (peer, service):
-        result["restart"] = read_index(args, peer, trace, tree, service, spec, baseline_queries, initial, modules)
+        maximum = batch_limit(peer, spec, trace)
+        result["restart"] = read_index(args, peer, trace, tree, service, spec, baseline_queries, initial, modules, maximum)
     result["restartRuntime"] = trace.record()
 
 
-def edits_match_anchors(answers, control, generated):
-    api, generated_id = control["apiQuery"]["id"], control["query"]
-    if (set(answers) != {api, generated_id} or set(answers[api]) != {"definition", "references"}
-            or set(answers[generated_id]) != {"definition"} or len(answers[api]["references"]) != control["expectedReferences"]):
+def edits_match_anchors(answers, control, positives, definitions):
+    api = control["apiQuery"]["id"]
+    operations = {query["id"]: set(query["operations"]) for query in [control["apiQuery"], *positives]}
+    if ({key: set(result) for key, result in answers.items()} != operations
+            or len(answers[api]["references"]) != control["expectedReferences"]):
         return False
     try:
-        navigation.verify_definition_files({api: control["apiDefinitionFile"], generated_id: generated}, answers)
+        navigation.verify_definition_files(dict(definitions, **{api: control["apiDefinitionFile"]}), answers)
     except ValueError:
         return False
     for operations in answers.values():
         for locations in operations.values():
+            if not locations or len({tuple(span) for span in locations}) != len(locations):
+                return False
             for span in locations:
-                if (len(span) != 6 or span[0] != "checkout" or Path(span[1]).is_absolute() or ".." in Path(span[1]).parts
+                if (len(span) != 6 or span[0] not in {"checkout", "sdk"} or Path(span[1]).is_absolute() or ".." in Path(span[1]).parts
                         or any(type(value) is not int or value < 0 for value in span[2:]) or span[2:4] >= span[4:]):
                     return False
     return True
@@ -254,12 +273,13 @@ def verify_passing_edits(proof, control):
     expected = proof["oracle"]
     if (set(expected) != {"baseline", *PHASES} or set(proof["phases"]) != set(PHASES)
             or proof["editPatches"] != {phase: control["editPhases"][phase]["sha256"] for phase in PHASES}
-            or proof["controlsManifestSHA256"] != scale.digest(acceptance_control.CONTROLS)):
+            or proof["controlsManifestSHA256"] != scale.digest(acceptance_control.CONTROLS)
+            or proof["queryCatalogSHA256"] != scale.digest(oracle.ACCEPTANCE_QUERIES)):
         return False
     original = expected["baseline"]
-    recipe, _, _ = profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
-    generated = recipe["definitionFiles"][control["query"]]
-    if not edits_match_anchors(original["answers"], control, generated):
+    recipe, _, positives = profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
+    definitions = recipe["definitionFiles"]
+    if not edits_match_anchors(original["answers"], control, positives, definitions):
         return False
 
     def matches(row, wanted):
@@ -276,7 +296,7 @@ def verify_passing_edits(proof, control):
         if (native["diagnostics"] != {"checkedFiles": files, "errorDiagnostics": 0}
                 or [item["path"] for item in native["changes"]] != files
                 or not all(item["change"] == "changed" and item["allowed"] for item in native["changes"])
-                or not edits_match_anchors(native["answers"], control, generated)
+                or not edits_match_anchors(native["answers"], control, positives, definitions)
                 or (native["answers"] == original["answers"]) != (phase == "leaf")
                 or not matches(patched, native) or not matches(restored, original)
                 or patched["identity"]["contextId"] != preceding["contextId"]
@@ -304,12 +324,13 @@ def run(args, work, result, control):
     spec = profiles.load(directory / "scope.json")
     if len(prep["mainModules"]) != control["mainModules"]:
         raise ValueError("saved edits must use the complete workspace profile")
-    _, scheduler = oracle.read_campaign_queries(prepared, [control["query"]])
-    baseline, renamed = queries_for(control, scheduler[0])
+    _, positives = oracle.read_campaign_queries(prepared, prep["queries"])
+    baseline, renamed = queries_for(control, positives)
     patches = {phase: oracle.fixture_asset(control["editPhases"][phase], "saved edit") for phase in PHASES}
     result.update(sourceRevision=source["revision"], target=spec["target"],
                   backend=navigation.native_tools(go, args.backend, args.backend_manifest),
-                  controlsManifestSHA256=scale.digest(acceptance_control.CONTROLS), editPatches={phase: control["editPhases"][phase]["sha256"] for phase in PHASES}, phases={})
+                  queryCatalogSHA256=source["queryCatalogSHA256"], controlsManifestSHA256=scale.digest(acceptance_control.CONTROLS),
+                  editPatches={phase: control["editPhases"][phase]["sha256"] for phase in PHASES}, phases={})
     native = SimpleNamespace(backend=args.backend, timeout=args.timeout)
     root_work = work / "native"
     repository = prepared / "repository"
