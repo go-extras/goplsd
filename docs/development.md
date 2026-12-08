@@ -363,14 +363,28 @@ tree. Use `--calibrate` to run only the independent private gopls oracle with
 five additional identical navigation rounds. Its report records baseline
 digests and timing and resource metrics. `--warm-repeats` sets the number of
 additional rounds. The suite also calibrates the pinned recovery controls
-with direct gopls. Its prepared trees are temporary. To run a frozen
-performance cell, retain the prepared profile and its caches in an owned
-directory. Run `campaign-oracle
---calibrate` with that profile's scope and every positive query planned for
-the cell. Freeze the plan before timing the candidate. Use the same raw result
-as both `campaign-cell --oracle` and `--baseline`. The cell checks its digest,
-workload, toolchain, cache states,
-host configuration, and capture time before running the candidate. Both
+with direct gopls. To retain its prepared profiles for later performance
+cells, give the calibration a new private workspace outside the evidence
+directory.
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-suite --calibrate \
+  --archive "$archive" --sha256 "$archive_sha256" --go "$go" \
+  --keep-prepared "$workspace" --output "$calibration"
+```
+
+On success, `report.json` names the workspace and each baseline's prepared
+source directory, scope, and oracle under `replayInputs`. Resolve `prepared`
+and `scope` from `preparedWorkspace` and `oracle` from the evidence directory.
+Keep the workspace at its original path, because the frozen scope names its
+checkout and module cache. A calibration that returns `BLOCKED` removes the
+workspace it created. Delete a successful workspace after completing replay.
+
+For standalone calibration, use `prepare-profile` and run `campaign-oracle
+--calibrate` with every positive query planned for the cell. Freeze the plan
+before timing the candidate. Use the same raw result as both
+`campaign-cell --oracle` and `--baseline`. The cell checks its digest,
+workload, toolchain, cache states, host configuration, and capture time. Both
 arms record host load around the observation and start with separate empty
 Go build caches after preflight. The semantic sweep carries no default
 performance or recovery limits.

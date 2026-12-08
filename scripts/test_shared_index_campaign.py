@@ -666,6 +666,49 @@ class PackagedCellTests(unittest.TestCase):
         exclusions = acceptance_suite.excluded_cells(catalog, complete, acceptance_suite.FRONTENDS)
         self.assertEqual(set(exclusions), {"x-tools-current/tools-without-tests/lsp"})
 
+    def test_calibration_keeps_only_a_complete_owned_workspace(self):
+        profiles = ["x-tools-current/tools"]
+        with tempfile.TemporaryDirectory(prefix="acceptance-retained-") as temporary:
+            root = Path(temporary).resolve()
+
+            def execute(args, work, selection, frontends, excluded):
+                self.assertEqual((selection, frontends, excluded), (profiles, ["indexed"], {}))
+                cache = work / "modcache"
+                cache.mkdir()
+                (cache / "fixture").write_bytes(b"pinned module")
+                if args.result != "PASS":
+                    cache.chmod(0o500)
+                if args.result == "error":
+                    raise ValueError("could not prepare profile")
+                return {"status": args.result, "baselines": {"profile": {"replayInputs": {"prepared": "modcache"}}}}
+
+            with patch.object(acceptance_suite, "run", side_effect=execute):
+                for status in ("PASS", "BLOCKED", "error"):
+                    work = root / status
+                    args = SimpleNamespace(keep_prepared=work, result=status)
+                    with self.subTest(status=status):
+                        if status == "error":
+                            with self.assertRaisesRegex(ValueError, "could not prepare profile"):
+                                acceptance_suite.run_in_workspace(args, profiles, ["indexed"], {})
+                        else:
+                            result = acceptance_suite.run_in_workspace(args, profiles, ["indexed"], {})
+                            self.assertEqual(result.get("preparedWorkspace"), str(work) if status == "PASS" else None)
+                            self.assertEqual("replayInputs" in result["baselines"]["profile"], status == "PASS")
+                        self.assertEqual(work.exists(), status == "PASS")
+
+                owned = root / "PASS"
+                with self.assertRaises(FileExistsError):
+                    acceptance_suite.run_in_workspace(SimpleNamespace(keep_prepared=owned), profiles, ["indexed"], {})
+                self.assertEqual((owned / "modcache" / "fixture").read_bytes(), b"pinned module")
+
+    def test_calibration_requires_an_exact_clean_archive(self):
+        args = SimpleNamespace(archive=Path("fixture.zip"), sha256="a" * 64)
+        with (patch.object(acceptance_suite.release, "verify_archive", return_value={"dirty": True}),
+              patch.object(acceptance_suite.release, "extract_archive") as extract):
+            with self.assertRaisesRegex(ValueError, "exact clean revision"):
+                acceptance_suite.run(args, Path("workspace"), ["x-tools-current/tools"], ["indexed"], {})
+            extract.assert_not_called()
+
     def test_native_cgo_probes_preregister_the_profile_refusal_and_native_route(self):
         profile, _, queries = acceptance_profiles.load_recipe({"corpus": "go-ethereum"}, "native-cgo")
         query_ids = [query["id"] for query in queries]

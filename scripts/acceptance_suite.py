@@ -3,8 +3,10 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -119,6 +121,8 @@ def run_controls(args, go, work, profiles):
 
 def run(args, work, profiles, frontends, excluded):
     manifest = release.verify_archive(args.archive, args.sha256)
+    if manifest["dirty"]:
+        raise ValueError("a campaign needs an archive from an exact clean revision")
     go = scale.resolve_go(scale.absolute_program(args.go))
     unpack = work / "package"
     release.extract_archive(args.archive, args.sha256, unpack)
@@ -174,9 +178,15 @@ def run(args, work, profiles, frontends, excluded):
             continue
         if args.calibrate:
             baseline = acceptance_profiles.load(native)
-            calibrations[name] = {"status": "PASS", "baselineSHA256": scale.digest(native),
-                                  "target": baseline["analysisTarget"], "tools": baseline["tools"],
-                                  "sourceRevision": preparation["sourceRevision"], "metrics": baseline["metrics"]}
+            row = {"status": "PASS", "baselineSHA256": scale.digest(native),
+                   "target": baseline["analysisTarget"], "tools": baseline["tools"],
+                   "sourceRevision": preparation["sourceRevision"], "metrics": baseline["metrics"]}
+            if args.keep_prepared:
+                row["replayInputs"] = {"prepared": prepared.relative_to(work).as_posix(),
+                                       "scope": scope.relative_to(work).as_posix(),
+                                       "oracle": native.relative_to(args.output).as_posix(),
+                                       "scopeSHA256": scale.digest(scope), "fixtureSHA256": scale.digest(prepared / "source.json")}
+            calibrations[name] = row
             continue
         for frontend, key in keys.items():
             native_check = preparation["nativePreflight"]
@@ -194,6 +204,7 @@ def run(args, work, profiles, frontends, excluded):
         statuses = {row["status"] for row in (*calibrations.values(), *recovery.values())}
         return {"status": "PASS" if statuses == {"PASS"} else "BLOCKED",
                 "scope": "independent oracle calibration", "host": host, "warmRepeats": args.warm_repeats,
+                "candidateRevision": manifest["revision"], "archiveSHA256": args.sha256,
                 "profiles": profiles, "system": system, "baselines": calibrations, "recoveryBaselines": recovery}
     plan["frozenAt"] = datetime.now(timezone.utc).isoformat()
     scale.dump(plan_path, plan)
@@ -217,6 +228,32 @@ def run(args, work, profiles, frontends, excluded):
             "byCorpusProfile": acceptance_verdict.profile_summaries(expected_cells, verdicts)}
 
 
+def run_in_workspace(args, profiles, frontends, excluded):
+    retained = args.keep_prepared
+    if retained is None:
+        with tempfile.TemporaryDirectory(prefix="si-campaign-") as directory:
+            return run(args, Path(directory).resolve(), profiles, frontends, excluded)
+
+    retained.mkdir(mode=0o700)
+    keep = False
+    try:
+        result = run(args, retained, profiles, frontends, excluded)
+        if result["status"] == "PASS":
+            result["preparedWorkspace"] = str(retained)
+            keep = True
+        else:
+            for baseline in result["baselines"].values():
+                baseline.pop("replayInputs", None)
+        return result
+    finally:
+        if not keep:
+            # Go module directories can be read-only even in this owned tree.
+            for directory, _, _ in os.walk(retained, followlinks=False):
+                path = Path(directory)
+                path.chmod(stat.S_IMODE(path.stat().st_mode) | stat.S_IWUSR)
+            shutil.rmtree(retained)
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path)
@@ -226,6 +263,7 @@ def main(argv):
     parser.add_argument("--profile", action="append", help="limit the semantic sweep to a pinned corpus/profile")
     parser.add_argument("--frontend", action="append", choices=FRONTENDS, help="limit the semantic sweep to one frontend")
     parser.add_argument("--calibrate", action="store_true", help="run only the independent private gopls oracle")
+    parser.add_argument("--keep-prepared", type=Path, help="new private workspace to retain after successful calibration")
     parser.add_argument("--warm-repeats", type=int, help="additional identical navigation rounds, from zero to twenty")
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=120)
@@ -236,17 +274,22 @@ def main(argv):
         parser.error("--timeout must be positive and each frontend must be distinct")
     if not 0 <= args.warm_repeats <= 20 or args.calibrate and args.frontend:
         parser.error("--warm-repeats must be between zero and twenty and --calibrate takes no frontend")
+    args.output = args.output.resolve()
+    if args.keep_prepared is not None:
+        if not args.calibrate or args.keep_prepared.is_symlink():
+            parser.error("--keep-prepared requires --calibrate and a new workspace directory")
+        args.keep_prepared = args.keep_prepared.resolve()
+        if args.keep_prepared.is_relative_to(args.output) or args.output.is_relative_to(args.keep_prepared):
+            parser.error("the retained workspace and evidence directory must be disjoint")
     try:
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
         profiles = matrix(catalog, args.profile)
     except ERRORS as error:
         parser.error(str(error))
-    args.output = args.output.resolve()
     args.output.mkdir()
     try:
         frontends = args.frontend or list(FRONTENDS)
-        with tempfile.TemporaryDirectory(prefix="si-campaign-") as directory:
-            result = run(args, Path(directory).resolve(), profiles, frontends, excluded_cells(catalog, profiles, frontends))
+        result = run_in_workspace(args, profiles, frontends, excluded_cells(catalog, profiles, frontends))
     except ERRORS as error:
         result = {"status": "BLOCKED", "stage": "suite", "reason": str(error)}
     scale.dump(args.output / "report.json", dict(result, selection="partial" if args.profile or args.frontend else "pinned",
