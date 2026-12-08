@@ -125,6 +125,22 @@ class VerdictTests(unittest.TestCase):
         self.assertIn("correct", capacity.disconnect_verdict(holding, True, idle, None, False, 0)[1])
         self.assertIn("graph loads", capacity.disconnect_verdict(holding, True, idle, None, True, 2)[1])
 
+    def test_hybrid_keeper(self):
+        load, idle = {"pending": 1, "active": 0, "deliveries": 0}, {"pending": 0, "active": 0, "deliveries": 0}
+        timeout, ok = ("error", "timeout"), ("ok", None)
+        verdict = capacity.keeper_verdict
+        self.assertEqual(verdict(1, timeout, 10.2, True, load, {}, True, ok)[0], "PASS")
+        self.assertEqual(verdict(0, timeout, 10.2, True, load, {}, True, ok)[0], "BLOCKED")
+        self.assertIn("no reply", verdict(1, None, 30, False, load, {}, True, ok)[1])
+        self.assertIn("answered", verdict(1, ok, 1, True, load, {}, True, ok)[1])
+        self.assertIn("not timeout", verdict(1, ("error", "backend_failure"), 10, True, load, {}, True, ok)[1])
+        self.assertIn("deadline", verdict(1, timeout, 29, True, load, {}, True, ok)[1])
+        self.assertIn("timed-out", verdict(1, timeout, 10, False, load, {}, True, ok)[1])
+        self.assertEqual(verdict(1, timeout, 10, True, idle, {}, True, ok)[0], "BLOCKED")
+        self.assertIn("suppresses", verdict(1, timeout, 10, True, load, {5: {}}, True, ok)[1])
+        self.assertIn("cancelled", verdict(1, timeout, 10, True, load, {}, False, ok)[1])
+        self.assertIn("after the load", verdict(1, timeout, 10, True, load, {}, True, ("error", "timeout"))[1])
+
     def test_slow_client(self):
         self.assertEqual(capacity.slow_verdict([10.0, 12.0], True, 2, 8, True)[0], "PASS")
         self.assertEqual(capacity.slow_verdict([10.0, None], True, 2, 8, True)[0], "FAIL")
@@ -225,6 +241,28 @@ class BarrierTests(unittest.TestCase):
                 barrier.release()
                 again.wait(timeout=60)
             self.assertEqual(again.returncode, 0)
+
+    def test_a_keeper_barrier_holds_only_package_loader_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            env = dict(os.environ, GOTOOLCHAIN="local", GOWORK="off", GOFLAGS="-mod=readonly", GOPROXY="off",
+                       GOCACHE=str(work / "cache"), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+            root = capacity.make_fixture(work / "f1", env)
+            barrier = capacity.Barrier(work / "barrier", shutil.which("go"), env, hold="-deps=true")
+            # The shared index's form passes; the package loader's form is held.
+            subprocess.run([barrier.go, "list", "-deps", "./..."], cwd=root, env=env, capture_output=True,
+                           timeout=60, check=True)
+            held = subprocess.Popen([barrier.go, "list", "-deps=true", "./..."], cwd=root, env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                deadline = time.monotonic() + 30
+                while not barrier.held() and time.monotonic() < deadline:
+                    time.sleep(.05)
+                self.assertEqual((barrier.held(), held.poll()), (1, None))
+            finally:
+                barrier.release()
+                held.wait(timeout=60)
+            self.assertEqual(held.returncode, 0)
 
 
 class SearchVerdictTests(unittest.TestCase):

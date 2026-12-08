@@ -37,7 +37,7 @@ import shared_index_oracle as oracle
 
 
 SCENARIOS = ("admission-default", "admission-raised", "pending-per-client", "cancel-early", "cancel-held",
-             "disconnect-initializing", "slow-client",
+             "disconnect-initializing", "hybrid-keeper", "slow-client",
              "malformed-frame", "oversized-frame", "cold-start-retry", "multi-project-search")
 DEFAULT_CONTEXTS = 8
 # Documented in docs/runtime.md: a slow socket writer has five seconds to accept a result.
@@ -74,7 +74,7 @@ GOROOT='{root}'; export GOROOT
 if [ "$1" = list ]; then
   printf '%s\\n' "$*" >> '{log}'
   case " $* " in
-  *" -deps "*) while [ ! -e '{gate}' ]; do sleep 0.05; done ;;
+  *" {hold} "*) while [ ! -e '{gate}' ]; do sleep 0.05; done ;;
   esac
 fi
 exec '{go}' "$@"
@@ -219,6 +219,37 @@ def disconnect_verdict(holding, left, load, code, correct, graph_loads):
     return "PASS", None
 
 
+def keeper_verdict(held, timed, waited, timed_released, load, early, cancel_released, follow):
+    """Judge a hybrid native request while its keeper's package load is held.
+
+    timed is the classified reply to an uncancelled held request, waited its
+    seconds; early holds replies to the cancelled one before the release;
+    follow is the classified reply after the release.
+    """
+    if not held:
+        return "BLOCKED", "the native keeper's package load was never held"
+    if timed is None:
+        return "FAIL", "a held native request got no reply within three request budgets"
+    if timed[0] == "ok":
+        return "FAIL", "a native request was answered while its keeper's load was held"
+    if timed[1] != "timeout":
+        return "FAIL", f"a held native request returned {timed[1]}, not timeout"
+    if waited > SEPARATE_REQUEST_SECONDS + 5:
+        return "FAIL", (f"a held native request failed after {waited:.0f} s; one {SEPARATE_REQUEST_SECONDS} s "
+                        "deadline must cover keeper acquisition")
+    if not timed_released:
+        return "FAIL", "the timed-out native request stayed pending or pinned"
+    if load["pending"] + load["active"] == 0:
+        return "BLOCKED", "the cancelled native request was never admitted to the manager"
+    if early:
+        return "FAIL", "a cancelled native request got a reply; MCP suppresses a cancelled response"
+    if not cancel_released:
+        return "FAIL", "the cancelled native request stayed pending or pinned while its keeper's load was held"
+    if follow is None or follow[0] != "ok":
+        return "FAIL", f"the native tool failed after the load was released: {follow and follow[1]}"
+    return "PASS", None
+
+
 def slow_verdict(probes, released, delivered, sent, closed):
     """Judge a client that stops reading while a responsive client keeps working."""
     if not probes or not all(probes):
@@ -343,7 +374,10 @@ class Barrier:
     GOROOT to a tree of links to the real SDK. Every go list call is logged.
     """
 
-    def __init__(self, directory, go, env):
+    def __init__(self, directory, go, env, hold="-deps"):
+        """hold is the go list argument that marks a held load: -deps for the shared
+        index, -deps=true for the package loader a native gopls keeper uses."""
+        self.hold = hold
         real = Path(subprocess.run([go, "env", "GOROOT"], env=dict(env, GOFLAGS=""), capture_output=True, text=True,
                                    timeout=60, check=True).stdout.strip()).resolve()
         root = directory.resolve() / "goroot"
@@ -355,7 +389,7 @@ class Barrier:
             if entry.name != "go":
                 (root / "bin" / entry.name).symlink_to(entry)
         self.log, self.gate, self.mark = root.parent / "invocations.log", root.parent / "release", None
-        names = {"root": root, "log": self.log, "gate": self.gate, "go": real / "bin" / "go"}
+        names = {"root": root, "log": self.log, "gate": self.gate, "go": real / "bin" / "go", "hold": hold}
         if any("'" in str(value) for value in names.values()):
             raise Blocked("an owned barrier path contains a quote")
         self.go = root / "bin" / "go"
@@ -366,7 +400,7 @@ class Barrier:
         return self.log.read_text().splitlines() if self.log.exists() else []
 
     def held(self, since=0):
-        return sum(1 for line in self.lines()[since:] if " -deps " in f" {line} ")
+        return sum(1 for line in self.lines()[since:] if f" {self.hold} " in f" {line} ")
 
     def release(self):
         self.mark = len(self.lines())
@@ -415,10 +449,15 @@ def daemon(args, directory, env, contexts, trace, inventory_bytes=None, request_
 class Client:
     """One indexed MCP frontend. A refused attach exits before the MCP handshake."""
 
-    def __init__(self, args, directory, env, root, multi=False):
+    def __init__(self, args, directory, env, root, multi=False, hybrid=False):
         self.root = root
         self.log = tempfile.TemporaryFile()
-        selection = ["--multi"] if multi else ["--root", root, "--indexed"]
+        if multi:
+            selection = ["--multi"]
+        elif hybrid:
+            selection = ["--root", root, "--hybrid", "--profile", "default"]
+        else:
+            selection = ["--root", root, "--indexed"]
         self.proc = subprocess.Popen([args.broker, "mcp", *selection, "--runtime-dir", directory],
                                      env=env, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
                                      start_new_session=True)
@@ -556,8 +595,8 @@ class Scenarios:
             project_config(config, root, self.fixture_env, go=go)
         return scale_request_path.control(self.args, directory, self.env, "project", "add", "--config", config)["id"]
 
-    def client(self, stack, directory, root, responsive=False, multi=False):
-        client = Client(self.args, directory, self.env if responsive else self.fixture_env, root, multi)
+    def client(self, stack, directory, root, responsive=False, multi=False, hybrid=False):
+        client = Client(self.args, directory, self.env if responsive else self.fixture_env, root, multi, hybrid)
         stack.callback(client.close)
         return client
 
@@ -815,6 +854,47 @@ class Scenarios:
                     "loadAfterDisconnect": load, "graphLoadsAfterRelease": graph_loads,
                     "responsiveMs": {"baseline": run.baselineMs, "recovered": afterMs}, "runtime": run.trace.record()}
 
+    def hybrid_keeper(self):
+        """Hold a native keeper's package load: one deadline must bound it, and cancellation must release it."""
+        if os.name == "nt":
+            raise Blocked("the go barrier needs a POSIX shell")
+        barrier = Barrier(self.work / "barrier-keeper", self.args.go, self.fixture_env, hold="-deps=true")
+        search = {"name": "go_search", "arguments": {"query": "F"}}
+        with self.service(request_timeout=SEPARATE_REQUEST_SECONDS) as run:
+            root = self.fixture()
+            self.register(run.directory, root, go=barrier.go)
+            client = self.client(run.stack, run.directory, root, hybrid=True)
+            try:
+                if (code := client.open()) is not None:
+                    raise Blocked(f"the hybrid client was refused: {code}")
+                started = time.monotonic()
+                timed_id = send_request(client.peer, "tools/call", search)
+                replies, closed = await_replies(client.peer, [timed_id], 3 * SEPARATE_REQUEST_SECONDS)
+                waited = time.monotonic() - started
+                timed = classify(replies[timed_id])[:2] if timed_id in replies else None
+                held = barrier.held()
+                timed_released = not closed and await_released(self.args, run.directory, self.env, 2 * SLOW_WRITER_SECONDS)
+                cancelled = send_request(client.peer, "tools/call", search)
+                time.sleep(1)
+                load = manager_load(self.args, run.directory, self.env)
+                client.peer.send(method="notifications/cancelled", params={"requestId": cancelled, "reason": "acceptance"})
+                early, closed = await_replies(client.peer, [cancelled], SLOW_WRITER_SECONDS)
+                cancel_released = not closed and await_released(self.args, run.directory, self.env,
+                                                                2 * SLOW_WRITER_SECONDS)
+            finally:
+                barrier.release()
+            follow = None
+            if not closed:
+                number = send_request(client.peer, "tools/call", search)
+                replies, _ = await_replies(client.peer, [number], self.args.timeout)
+                follow = classify(replies[number])[:2] if number in replies else None
+            afterMs = self.probe(run.responsive, run.trace, run.directory, "after the phase")
+            status, reason = keeper_verdict(held, timed, waited, timed_released, load, early, cancel_released, follow)
+            return {"status": status, "reason": reason, "heldLoads": held, "timedOut": timed, "waitedSeconds": waited,
+                    "loadWhileCancelled": load, "followUp": follow,
+                    "limits": {"requestSeconds": SEPARATE_REQUEST_SECONDS},
+                    "responsiveMs": {"baseline": run.baselineMs, "recovered": afterMs}, "runtime": run.trace.record()}
+
     def slow_client(self):
         """A client stops reading large results; others keep working and its requests are released."""
         with self.service() as run:
@@ -995,6 +1075,7 @@ def run(args, work, result):
                    "admission-raised": lambda: scenarios.admission(args.raised_contexts),
                    "pending-per-client": scenarios.pending_per_client, "cancel-early": scenarios.cancel_early,
                    "cancel-held": scenarios.cancel_held, "disconnect-initializing": scenarios.disconnect_initializing,
+                   "hybrid-keeper": scenarios.hybrid_keeper,
                    "slow-client": scenarios.slow_client, "malformed-frame": scenarios.malformed_frame,
                    "oversized-frame": scenarios.oversized_frame, "cold-start-retry": scenarios.cold_start_retry,
                    "multi-project-search": scenarios.multi_project_search}

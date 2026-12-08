@@ -696,6 +696,12 @@ pin.
   holds its first build. The context must drop that client before the
   build is released, nothing may stay pending or pinned, and a new client
   must then get a correct answer with at most one new package graph load.
+- `hybrid-keeper` attaches `goplsd mcp --hybrid` with the wrapper holding
+  only `go list -deps=true`, the package loader a native gopls keeper
+  uses. With `--request-timeout 10s`, a held `go_search` must fail with
+  `timeout` within that one deadline and be released. A second held call
+  is canceled and must get no reply and be released while the load is
+  still held. After the release, `go_search` must succeed.
 - A client that stops reading large results must not delay the responsive
   profile. Its requests must be released within twice the five-second
   slow-writer budget.
@@ -718,8 +724,8 @@ pin.
   failure code, and `complete` must be false. A strict indexed batch that
   mixes a valid and an invalid query must fail as a whole.
 
-Keeper cancellation and a disconnect while a response is written are not
-covered yet.
+A disconnect while a response is written is covered only through the
+client that stops reading.
 
 ```sh
 python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \
