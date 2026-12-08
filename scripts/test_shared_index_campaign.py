@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import acceptance_cell
+import acceptance_control
 import acceptance_navigation
 import acceptance_profiles
 import acceptance_runtime
@@ -666,6 +667,46 @@ class PackagedCellTests(unittest.TestCase):
             _, _, queries = acceptance_profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
             self.assertIn(control["query"], {query["id"] for query in queries})
             self.assertEqual(control["indexedError"], "workspace_load_failed")
+
+    def test_recovery_budget_requires_earlier_calibration_and_the_same_host(self):
+        identity = {"control": "test-control", "system": {"target": "darwin/arm64"}, "sourceRevision": "a" * 40,
+                    "checkoutSHA256": "a" * 64, "originalFileSHA256": "b" * 64}
+        candidate = "b" * 64
+        started = "2026-01-01T03:00:00Z"
+        native = {"status": "PASS", "mode": "calibration", "recoveryIdentity": identity,
+                  "recordedAt": "2026-01-01T01:00:00Z", "repairedAttach": {"firstCorrectAfterRestoreMs": 120},
+                  "restoredCheckout": {"beforeSHA256": "a" * 64, "afterSHA256": "a" * 64}, "restoredFileSHA256": "b" * 64}
+        with tempfile.TemporaryDirectory(prefix="acceptance-recovery-plan-") as temporary:
+            baseline = Path(temporary) / "baseline.json"
+            plan = Path(temporary) / "plan.json"
+            scale.dump(baseline, native)
+            frozen = {"format": 1, "candidateSHA256": candidate, "baselineSHA256": scale.digest(baseline),
+                      "frozenAt": "2026-01-01T02:00:00Z", "maxFirstCorrectAfterRestoreMs": 150}
+            scale.dump(plan, frozen)
+
+            def verify():
+                return acceptance_control.verify_recovery_plan(plan, baseline, identity, candidate, started)
+
+            self.assertEqual(verify()["baselineFirstCorrectAfterRestoreMs"], 120)
+            self.assertEqual(verify()["maxFirstCorrectAfterRestoreMs"], 150)
+            for field, value, reason in (("baselineSHA256", "c" * 64, "different candidate or baseline bytes"),
+                                         ("candidateSHA256", "c" * 64, "different candidate or baseline bytes"),
+                                         ("frozenAt", started, "frozen after calibration and before"),
+                                         ("frozenAt", native["recordedAt"], "frozen after calibration and before"),
+                                         ("maxFirstCorrectAfterRestoreMs", -1, "nonnegative and finite")):
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, reason):
+                    scale.dump(plan, dict(frozen, **{field: value}))
+                    verify()
+            for wrong in (dict(native, mode="indexed"), dict(native, status="BLOCKED"),
+                          dict(native, recoveryIdentity=dict(identity, system={"target": "linux/amd64"}))):
+                scale.dump(baseline, wrong)
+                scale.dump(plan, dict(frozen, baselineSHA256=scale.digest(baseline)))
+                with self.assertRaisesRegex(ValueError, "same control and host"):
+                    verify()
+            scale.dump(baseline, dict(native, restoredFileSHA256="c" * 64))
+            scale.dump(plan, dict(frozen, baselineSHA256=scale.digest(baseline)))
+            with self.assertRaisesRegex(ValueError, "did not restore the frozen checkout"):
+                verify()
 
     def test_native_host_verdict_requires_both_hosts_on_the_same_inputs(self):
         revision, source, profiles = "a" * 40, "b" * 64, "c" * 64

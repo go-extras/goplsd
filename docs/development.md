@@ -362,7 +362,8 @@ The raw records include request durations and samples of the owned process
 tree. Use `--calibrate` to run only the independent private gopls oracle with
 five additional identical navigation rounds. Its report records baseline
 digests and timing and resource metrics. `--warm-repeats` sets the number of
-additional rounds. Freeze each performance plan against the calibration
+additional rounds. The suite also calibrates the pinned recovery controls
+with direct gopls. Freeze each performance plan against the calibration
 before timing its candidate. For a performance cell, retain the prepared
 profile across both runs and pass the raw `campaign-oracle` result to
 `campaign-cell --baseline`. The cell checks the baseline digest, profile,
@@ -394,6 +395,26 @@ It records the patch digest, restoration proof, and time to the repaired
 answer. Run this control alone with `campaign-control --control
 x-tools-analysis-type-error` and the same SDK, broker, backend manifest, and
 output arguments used by the smoke driver.
+
+For a recovery budget, first run the control with `--calibrate` and omit
+`--broker`. The baseline repairs the same fixture and records the first
+correct answer from an independent private gopls connection. Then freeze a JSON
+plan with `format` set to `1`, the SHA-256 of the raw calibration JSON under
+`baselineSHA256`, the broker's `candidateSHA256`, a time-zone-qualified
+`frozenAt`, and `maxFirstCorrectAfterRestoreMs`. The runner checks the recorded
+host configuration, profile, SDK, backend, and fixture before timing the
+candidate. A semantic control without a frozen budget reports a blocked recovery
+verdict alongside its semantic result.
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-control \
+  --control x-tools-analysis-type-error --go "$go" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --calibrate --output "$baseline"
+python3 scripts/shared_index_oracle.py campaign-control \
+  --control x-tools-analysis-type-error --go "$go" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --broker "$broker" \
+  --baseline "$baseline" --recovery-plan "$recovery_plan" --output "$result"
+```
 
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens

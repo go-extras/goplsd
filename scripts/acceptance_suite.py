@@ -99,9 +99,10 @@ def run_controls(args, go, work, profiles):
     for name, control in controls_for(profiles).items():
         path = args.output / "controls" / (name + ".json")
         path.parent.mkdir(exist_ok=True)
-        invocation = ["--control", name, "--broker", str(args.broker), "--backend", str(args.backend),
+        invocation = ["--control", name, "--backend", str(args.backend),
                       "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
                       "--output", str(path)]
+        invocation.extend(["--calibrate"] if args.calibrate else ["--broker", str(args.broker)])
         local = work / control["corpus"] / "source" / "repository"
         if local.is_dir():
             invocation.extend(("--source", str(local)))
@@ -186,9 +187,11 @@ def run(args, work, profiles, frontends, excluded):
                                            prepared=prepared, scope=scope, oracle=native, frontend=frontend,
                                            raw=evidence / (frontend + "-replay.json"), plan=plan_path)
     if args.calibrate:
-        return {"status": "PASS" if all(row["status"] == "PASS" for row in calibrations.values()) else "BLOCKED",
+        recovery = run_controls(args, go, work, profiles)
+        statuses = {row["status"] for row in (*calibrations.values(), *recovery.values())}
+        return {"status": "PASS" if statuses == {"PASS"} else "BLOCKED",
                 "scope": "independent oracle calibration", "host": host, "warmRepeats": args.warm_repeats,
-                "profiles": profiles, "system": system, "baselines": calibrations}
+                "profiles": profiles, "system": system, "baselines": calibrations, "recoveryBaselines": recovery}
     plan["frozenAt"] = datetime.now(timezone.utc).isoformat()
     scale.dump(plan_path, plan)
     records = []
