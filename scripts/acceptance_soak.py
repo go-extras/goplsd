@@ -22,6 +22,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -41,6 +42,7 @@ import acceptance_runtime as runtime_info
 import acceptance_navigation as navigation
 import acceptance_overlays as overlays
 import acceptance_restart as restart
+import acceptance_verdict
 import oracle_test_scope
 import scale
 import scale_indexed_churn as churn
@@ -92,6 +94,9 @@ REVISION_ENV = {"GIT_AUTHOR_NAME": "soak", "GIT_AUTHOR_EMAIL": "soak@example.inv
 # zero-tolerance gate.
 SLOPE_FLOOR_FRACTION = .02
 ENVELOPE_METRICS = ("memoryBytes", "processes", "indexSnapshots")
+ENVELOPE_LIMITS = ("maxSlopePerHour", "maxPlateau", "maxIdle")
+# A slope needs this many equivalent cycle medians, in the matched run and in the judged one.
+MIN_CYCLES = 3
 # Absolute tolerances, so that one process or snapshot more in a median, or
 # ordinary memory variance between matched runs, is not growth.
 ABSOLUTE_FLOORS = {"memoryBytes": 64 << 20, "processes": 2, "indexSnapshots": 4}
@@ -247,11 +252,42 @@ def observed_envelope(samples, idle, cycles=None):
     return rows
 
 
+def series_problem(observed):
+    """Why a run's resource series can neither freeze nor be judged by an envelope, or None."""
+    for metric in ENVELOPE_METRICS:
+        row = (observed or {}).get(metric) or {}
+        if type(row.get("cycles")) is not int or row["cycles"] < MIN_CYCLES:
+            return f"too few equivalent cycles in the {metric} series"
+        slope = row.get("slopePerHour")
+        if type(slope) not in (int, float) or not math.isfinite(slope):
+            return f"the {metric} slope is missing or not finite"
+        if not acceptance_verdict.metric(row.get("plateau")) or not acceptance_verdict.metric(row.get("idle")):
+            return f"the {metric} plateau or idle value is missing, negative or not finite"
+    return None
+
+
+def envelope_problem(envelope):
+    """Why an envelope cannot judge a run, or None; it must limit exactly the envelope metrics."""
+    if not isinstance(envelope, dict):
+        return "the envelope is not an object"
+    if not all(isinstance(envelope.get(key), str) and envelope[key] for key in ("workloadSHA256", "memoryMetric")):
+        return "the envelope names no workload or memory metric"
+    metrics = envelope.get("metrics")
+    if not isinstance(metrics, dict) or set(metrics) != set(ENVELOPE_METRICS):
+        return "the envelope must limit exactly " + ", ".join(ENVELOPE_METRICS)
+    for metric, limit in metrics.items():
+        if not isinstance(limit, dict) or not all(acceptance_verdict.metric(limit.get(key)) for key in ENVELOPE_LIMITS):
+            return f"the envelope's {metric} maxima are missing, negative or not finite"
+    return None
+
+
 def envelope_from(observed, digest, metric_kind, margin):
+    problem = series_problem(observed)
+    if problem or not isinstance(metric_kind, str) or not metric_kind:
+        raise Blocked(f"the matched run cannot freeze an envelope: {problem or 'no memory metric was sampled'}")
     limits = {}
-    for metric, row in observed.items():
-        if row["plateau"] is None or row["slopePerHour"] is None or row["idle"] is None:
-            raise Blocked(f"the matched run lacks a {metric} series")
+    for metric in ENVELOPE_METRICS:
+        row = observed[metric]
         floor = ABSOLUTE_FLOORS[metric]
         limits[metric] = {"maxSlopePerHour": max(row["slopePerHour"], 0) * margin
                           + max(row["plateau"] * SLOPE_FLOOR_FRACTION, floor),
@@ -261,21 +297,26 @@ def envelope_from(observed, digest, metric_kind, margin):
 
 
 def resource_verdict(observed, envelope, digest, metric_kind):
+    """Judge the series against a frozen envelope; anything malformed or incomplete is BLOCKED, never PASS."""
     if envelope is None:
         return "BLOCKED", "no frozen resource envelope"
-    if envelope.get("workloadSHA256") != digest or envelope.get("memoryMetric") != metric_kind:
+    problem = envelope_problem(envelope)
+    if problem:
+        return "BLOCKED", problem
+    if envelope["workloadSHA256"] != digest or envelope["memoryMetric"] != metric_kind:
         return "BLOCKED", "the envelope was frozen for another workload or memory metric"
+    problem = series_problem(observed)
+    if problem:
+        return "BLOCKED", problem
     problems = []
-    for metric, limit in envelope["metrics"].items():
-        row = observed.get(metric) or {}
-        if row.get("cycles", 0) < 3 or row.get("slopePerHour") is None:
-            return "BLOCKED", f"too few equivalent cycles to judge {metric}"
+    for metric in ENVELOPE_METRICS:
+        row, limit = observed[metric], envelope["metrics"][metric]
         if row["slopePerHour"] > limit["maxSlopePerHour"]:
             problems.append(f"{metric} grows {row['slopePerHour']:.0f}/h, over {limit['maxSlopePerHour']:.0f}/h")
         if row["plateau"] > limit["maxPlateau"]:
             problems.append(f"{metric} plateau {row['plateau']:.0f} exceeds {limit['maxPlateau']:.0f}")
-        if row["idle"] is None or row["idle"] > limit["maxIdle"]:
-            problems.append(f"{metric} after idle {row['idle']} exceeds {limit['maxIdle']:.0f}")
+        if row["idle"] > limit["maxIdle"]:
+            problems.append(f"{metric} after idle {row['idle']:.0f} exceeds {limit['maxIdle']:.0f}")
     return ("FAIL", "; ".join(problems)) if problems else ("PASS", None)
 
 

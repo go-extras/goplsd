@@ -946,6 +946,10 @@ processes or four snapshots, so ordinary variance between runs is not growth.
 An envelope binds one platform, store mode and set of inputs. The envelope's
 limits are recorded with the verdict as the detection limits: with three
 cycle medians, a drift below roughly 2% of the plateau per hour passes.
+An envelope must limit exactly memory, processes and snapshots, each with a
+finite, nonnegative slope, plateau and idle maximum, and a run needs three
+cycle medians and an idle value for each series. Anything less is BLOCKED,
+and no envelope is frozen from such a run.
 Slow leaks in the daemon are caught by a second gate instead: the broker
 process's own memory after the final idle may exceed the baseline idle by at
 most 32 MiB plus the growth of the index's reported retained bytes. The

@@ -1,5 +1,7 @@
 """Regressions for the mixed-project soak driver."""
 
+import copy
+import math
 import os
 from pathlib import Path
 import shutil
@@ -125,6 +127,63 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(soak.resource_verdict(noisy, envelope, "w", "pssBytes"), ("PASS", None))
         short = soak.observed_envelope(self.series(0)[:40], idle, 4)
         self.assertEqual(soak.resource_verdict(short, envelope, "w", "pssBytes")[0], "BLOCKED")
+
+    def judged(self):
+        idle = [{"memoryBytes": 900 << 20, "processes": 3, "indexSnapshots": 0}] * 3
+        flat = soak.observed_envelope(self.series(0), idle, 4)
+        return flat, soak.envelope_from(flat, "w", "pssBytes", 1.25), idle
+
+    def test_a_malformed_envelope_or_an_incomplete_run_is_blocked(self):
+        flat, envelope, idle = self.judged()
+        self.assertEqual(soak.resource_verdict(flat, envelope, "w", "pssBytes")[0], "PASS")
+        # The reviewer's reproduction: matched identities, no limits, no samples.
+        self.assertEqual(soak.resource_verdict({}, dict(envelope, metrics={}), "w", "pssBytes")[0], "BLOCKED")
+        limits = envelope["metrics"]
+        malformed = {
+            "no metrics": {"metrics": {}},
+            "a missing metric": {"metrics": {key: limits[key] for key in ("memoryBytes", "processes")}},
+            "an extra metric": {"metrics": dict(limits, goroutines=limits["processes"])},
+            "a NaN limit": {"metrics": dict(limits, memoryBytes=dict(limits["memoryBytes"], maxPlateau=math.nan))},
+            "an infinite limit": {"metrics": dict(limits, processes=dict(limits["processes"], maxSlopePerHour=math.inf))},
+            "a negative limit": {"metrics": dict(limits, indexSnapshots=dict(limits["indexSnapshots"], maxIdle=-1))},
+            "a missing limit": {"metrics": dict(limits, processes={"maxSlopePerHour": 1, "maxPlateau": 1})},
+            "a boolean limit": {"metrics": dict(limits, processes=dict(limits["processes"], maxPlateau=True))},
+            "no metrics object": {"metrics": None},
+        }
+        for name, change in malformed.items():
+            with self.subTest(name):
+                status, reason = soak.resource_verdict(flat, dict(envelope, **change), "w", "pssBytes")
+                self.assertEqual(status, "BLOCKED", reason)
+        self.assertEqual(soak.resource_verdict(flat, [envelope], "w", "pssBytes")[0], "BLOCKED")
+        unnamed = dict(envelope, memoryMetric=None)
+        self.assertEqual(soak.resource_verdict(flat, unnamed, "w", None)[0], "BLOCKED")
+        nan_plateau = copy.deepcopy(flat)
+        nan_plateau["memoryBytes"]["plateau"] = math.nan
+        missing = {key: row for key, row in flat.items() if key != "indexSnapshots"}
+        incomplete = {"no samples": soak.observed_envelope([], [], 4),
+                      "no idle samples": soak.observed_envelope(self.series(0), [], 4),
+                      "a NaN plateau": nan_plateau, "a missing series": missing, "no series": None}
+        for name, observed in incomplete.items():
+            with self.subTest(name):
+                status, reason = soak.resource_verdict(observed, envelope, "w", "pssBytes")
+                self.assertEqual(status, "BLOCKED", reason)
+
+    def test_an_envelope_is_never_frozen_from_missing_or_invalid_values(self):
+        flat, _, idle = self.judged()
+        nan_slope, negative = copy.deepcopy(flat), copy.deepcopy(flat)
+        nan_slope["processes"]["slopePerHour"] = math.nan
+        negative["memoryBytes"]["plateau"] = -1
+        cases = {"no samples": soak.observed_envelope([], [], 4),
+                 "no idle samples": soak.observed_envelope(self.series(0), [], 4),
+                 "two cycles": soak.observed_envelope(self.series(0), idle, 3),
+                 "a NaN slope": nan_slope, "a negative plateau": negative,
+                 "a missing series": {key: row for key, row in flat.items() if key != "processes"}}
+        for name, observed in cases.items():
+            with self.subTest(name), self.assertRaises(soak.Blocked):
+                soak.envelope_from(observed, "w", "pssBytes", 1.25)
+        for metric_kind in (None, ""):
+            with self.subTest(metric_kind=metric_kind), self.assertRaises(soak.Blocked):
+                soak.envelope_from(flat, "w", metric_kind, 1.25)
 
     def test_broker_retention_compares_two_idle_states(self):
         self.assertEqual(soak.broker_bytes({"pssByRoleBytes": {"broker": 5, "broker-descendants": 900}}), 5)
