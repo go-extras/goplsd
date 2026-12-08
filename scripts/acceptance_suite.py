@@ -53,6 +53,12 @@ def excluded_cells(catalog, profiles, frontends):
     return excluded
 
 
+def blocked_profiles(profiles, excluded, reason, *, frontends=FRONTENDS, stage="aggregation"):
+    blocked = {"status": "BLOCKED", "stage": stage, "reason": reason}
+    keys = (f"{profile}/{frontend}" for profile in profiles for frontend in frontends)
+    return dict(blocked, cells={key: excluded.get(key, blocked) for key in keys})
+
+
 def prepare_oracle(args, go, prepared, profile, work, evidence, *, native_preflight):
     work.mkdir()
     preparation = acceptance_profiles.prepare(go, prepared, work, acceptance_profiles.load(prepared / "source.json"),
@@ -495,11 +501,13 @@ def main(argv):
     except ERRORS as error:
         parser.error(str(error))
     args.output.mkdir()
+    frontends = args.frontend or list(FRONTENDS)
+    excluded = excluded_cells(catalog, profiles, frontends)
     try:
-        frontends = args.frontend or list(FRONTENDS)
-        result = run_in_workspace(args, profiles, frontends, excluded_cells(catalog, profiles, frontends))
+        result = run_in_workspace(args, profiles, frontends, excluded)
     except ERRORS as error:
-        result = {"status": "BLOCKED", "stage": "suite", "reason": str(error), "cells": {}, "controls": {}}
+        result = dict(blocked_profiles(profiles, excluded, str(error), frontends=frontends, stage="suite"),
+                      host=acceptance_runtime.host_target(), controls={})
     if args.corpus is not None:
         result.update(corpus=args.corpus, selection="corpus")
     else:
@@ -513,16 +521,17 @@ def main(argv):
 def summarize_host(report, profiles, revision, source_digest, profile_digest, excluded, selection):
     expected_cells = {f"{profile}/{frontend}" for profile in profiles for frontend in FRONTENDS}
     if error := report.get("verificationError"):
-        return {"status": "BLOCKED", "reason": error}
+        stage = "suite" if report.get("stage") == "suite" else "aggregation"
+        return blocked_profiles(profiles, excluded, error, stage=stage)
     cells = report.get("cells", {})
     if (report.get("candidateRevision") != revision or report.get("selection") != selection
             or report.get("profileManifestSHA256") != profile_digest or report.get("sourceManifestSHA256") != source_digest
             or not acceptance_verdict.DIGEST.fullmatch(report.get("archiveSHA256", "")) or cells.keys() != expected_cells):
-        return {"status": "BLOCKED", "reason": "host evidence does not cover the frozen candidate and profile matrix"}
+        return blocked_profiles(profiles, excluded, "host evidence does not cover the frozen candidate and profile matrix")
     statuses = {cell.get("status") for cell in cells.values()}
     actual_exclusions = {name: cell for name, cell in cells.items() if cell.get("status") == "NOT APPLICABLE"}
     if not statuses <= {"PASS", "FAIL", "BLOCKED", "NOT APPLICABLE"} or actual_exclusions != excluded:
-        return {"status": "BLOCKED", "reason": "host evidence contains an unknown semantic verdict"}
+        return blocked_profiles(profiles, excluded, "host evidence contains an unknown semantic verdict")
     statuses.update(row["status"] for row in report.get("controls", {}).values())
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
     return {"status": status, "cells": cells, "archiveSHA256": report["archiveSHA256"]}
@@ -531,23 +540,23 @@ def summarize_host(report, profiles, revision, source_digest, profile_digest, ex
 def summarize_corpora(rows, profiles, revision, source_digest, profile_digest, excluded):
     groups = profiles_by_corpus(profiles)
     if any(row.get("selection") != "corpus" or row.get("corpus") not in groups for row in rows):
-        return {"status": "BLOCKED", "reason": "host evidence mixes corpus reports with unknown or whole-host evidence"}
+        return blocked_profiles(profiles, excluded, "host evidence mixes corpus reports with unknown or whole-host evidence")
     corpora, cells, identities = {}, {}, set()
     identity_keys = ("archiveSHA256", "candidateSHA256", "backendSHA256", "sdkSHA256")
     for name, pinned in groups.items():
         matching = [row for row in rows if row["corpus"] == name]
-        if len(matching) != 1:
-            corpora[name] = {"status": "BLOCKED", "reason": "missing or repeated corpus evidence"}
-            continue
-        report = matching[0]
-        identity = tuple(report.get(key, "") for key in identity_keys)
-        if not all(isinstance(digest, str) and acceptance_verdict.DIGEST.fullmatch(digest) for digest in identity):
-            corpora[name] = {"status": "BLOCKED", "reason": "corpus evidence lacks an archive, executable, or SDK digest"}
-            continue
-        identities.add(identity)
         exclusions = {key: value for key, value in excluded.items() if key.startswith(name + "/")}
-        summary = summarize_host(report, pinned, revision, source_digest, profile_digest, exclusions, "corpus")
-        cells.update(summary.pop("cells", {}))
+        if len(matching) != 1:
+            summary = blocked_profiles(pinned, exclusions, "missing or repeated corpus evidence")
+        else:
+            report = matching[0]
+            identity = tuple(report.get(key, "") for key in identity_keys)
+            if all(isinstance(digest, str) and acceptance_verdict.DIGEST.fullmatch(digest) for digest in identity):
+                identities.add(identity)
+            elif not report.get("verificationError"):
+                report = dict(report, verificationError="corpus evidence lacks an archive, executable, or SDK digest")
+            summary = summarize_host(report, pinned, revision, source_digest, profile_digest, exclusions, "corpus")
+        cells.update(summary.pop("cells"))
         corpora[name] = summary
     statuses = {row["status"] for row in corpora.values()}
     result = {"status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS",
@@ -570,7 +579,7 @@ def combine(revision, profiles, observations, source_digest, profile_digest, exc
         if any(report.get("selection") == "corpus" for report in rows):
             hosts[host] = summarize_corpora(rows, profiles, revision, source_digest, profile_digest, excluded)
         elif len(rows) != 1:
-            hosts[host] = {"status": "BLOCKED", "reason": "missing or repeated host evidence"}
+            hosts[host] = blocked_profiles(profiles, excluded, "missing or repeated host evidence")
         else:
             hosts[host] = summarize_host(rows[0], profiles, revision, source_digest, profile_digest, excluded, "pinned")
     statuses = {report["status"] for report in hosts.values()}
@@ -827,11 +836,15 @@ def host_report(argv):
             report = acceptance_profiles.load(path)
             if not isinstance(report, dict) or not isinstance(report.get("cells"), dict) or not isinstance(report.get("controls"), dict):
                 raise ValueError("a native host report needs cell and mutation control verdicts keyed by id")
-            try:
-                scope = groups[report["corpus"]] if report.get("selection") == "corpus" else profiles
-                verify_host_evidence(path, report, scope, sources, digest)
-            except ERRORS as error:
-                report["verificationError"] = str(error)
+            reason = report.get("reason")
+            if report.get("status") == "BLOCKED" and report.get("stage") == "suite" and isinstance(reason, str) and reason:
+                report["verificationError"] = reason
+            else:
+                try:
+                    scope = groups[report["corpus"]] if report.get("selection") == "corpus" else profiles
+                    verify_host_evidence(path, report, scope, sources, digest)
+                except ERRORS as error:
+                    report["verificationError"] = str(error)
             reports.append(report)
         verdict = combine(args.revision, profiles, reports, digest, scale.digest(acceptance_profiles.PROFILES),
                           excluded_cells(catalog, profiles, FRONTENDS), matrix_result=args.matrix_result)

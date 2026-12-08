@@ -1266,6 +1266,40 @@ class PackagedCellTests(unittest.TestCase):
                 with self.subTest(added=added), patch("sys.stderr"), self.assertRaises(SystemExit) as error:
                     acceptance_suite.main([*command, *added])
                 self.assertEqual(error.exception.code, 2)
+
+    def test_suite_setup_failure_reaches_every_required_cell_in_the_host_report(self):
+        catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
+        profiles = acceptance_suite.matrix(catalog, None)
+        expected = {f"{profile}/{frontend}" for profile in profiles for frontend in acceptance_suite.FRONTENDS}
+        exclusions = acceptance_suite.excluded_cells(catalog, profiles, acceptance_suite.FRONTENDS)
+        selected = {key for key in expected if key.startswith("x-tools-current/")}
+        with tempfile.TemporaryDirectory(prefix="acceptance-unavailable-archive-") as directory:
+            root = Path(directory)
+            output = root / "corpus"
+            args = ["--archive", str(root / "missing.zip"), "--sha256", "d" * 64, "--output", str(output),
+                    "--corpus", "x-tools-current"]
+            with patch.object(acceptance_runtime, "host_target", return_value="darwin/arm64"):
+                self.assertEqual(acceptance_suite.main(args), 1)
+            report = acceptance_profiles.load(output / "report.json")
+            self.assertEqual(set(report["cells"]), selected)
+            self.assertEqual(report["stage"], "suite")
+            self.assertIn("missing.zip", report["reason"])
+            aggregate = root / "report.json"
+            self.assertEqual(acceptance_suite.host_report(["--revision", "a" * 40, "--output", str(aggregate),
+                                                           "--report", str(output / "report.json")]), 1)
+            summary = acceptance_profiles.load(aggregate)
+            mac = summary["hosts"]["darwin/arm64"]
+            self.assertEqual(mac["corpora"]["x-tools-current"]["reason"], report["reason"])
+            self.assertEqual({key: mac["cells"][key] for key in selected}, report["cells"])
+            for host in summary["hosts"].values():
+                self.assertEqual(set(host["cells"]), expected)
+                for key, cell in host["cells"].items():
+                    if key in exclusions:
+                        self.assertEqual(cell, exclusions[key])
+                    else:
+                        self.assertEqual(cell["status"], "BLOCKED")
+                        self.assertTrue(cell["reason"])
+
     def test_calibration_keeps_only_a_complete_owned_workspace(self):
         profiles = ["x-tools-current/tools"]
         with tempfile.TemporaryDirectory(prefix="acceptance-retained-") as temporary:

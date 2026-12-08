@@ -16,15 +16,19 @@ MAX_RESOURCE_SAMPLES = 4096
 CACHE_STATES = {"module": "prepared", "goBuild": "empty", "memoryIndex": "empty", "sqlite": "off"}
 
 
+def host_target():
+    architecture = platform.machine().lower()
+    architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(architecture, architecture)
+    return platform.system().lower() + "/" + architecture
+
+
 def observed_system(go, repository, *, reference=False):
     from scale_indexed_binary_ab import filesystem_type
 
     host = scale.host_info()
-    architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(host["architecture"], host["architecture"])
-    actual = host["system"].lower() + "/" + architecture
     target = "/".join(scale.run(go, "env", "GOHOSTOS", "GOHOSTARCH").splitlines())
     filesystem = filesystem_type(repository)
-    if target != actual or filesystem == "unknown" or not host["memoryBytes"]:
+    if target != host_target() or filesystem == "unknown" or not host["memoryBytes"]:
         raise ValueError("missing native host identity, filesystem, or memory evidence")
     system = {"target": target, "filesystem": filesystem, "logicalCPUs": host["logicalCPUs"],
               "memoryBytes": host["memoryBytes"], "processor": host["processor"]}

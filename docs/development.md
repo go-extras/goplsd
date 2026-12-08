@@ -500,7 +500,10 @@ evidence must report the expected scope, engine, profile key, and generation.
 The host reducer also checks the captured MCP tool catalogs and schemas for
 native, indexed, and hybrid cells against the same rules as live replay.
 A passing release report requires the native matrix job to finish
-successfully, even when both host artifacts are present.
+successfully, even when both host artifacts are present. When a suite stops
+before it writes a plan, its report retains the failure reason and marks the
+applicable cells as `BLOCKED`. Missing host and corpus reports also produce
+explicit `BLOCKED` cells. Pinned exclusions remain `NOT APPLICABLE`.
 Release candidate qualification reuses this workflow with the archives
 from the native package jobs. The release inventory records the semantic
 matrix report's digest after matching both archive hashes. The native
