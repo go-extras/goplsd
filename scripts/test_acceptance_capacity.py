@@ -63,6 +63,19 @@ class AnswerTests(unittest.TestCase):
         refused = {"isError": True, "_meta": {indexed_scale.ERROR_META: {"code": "overloaded"}}}
         self.assertIn("overloaded", capacity.definition_outcome(refused, self.root)["reason"])
 
+    def test_a_seeded_cohort_needs_every_reply_correct(self):
+        line, character = capacity.DEFINITION
+        good = {"jsonrpc": "2.0", "id": 1, "result": result([location(self.root / "a.go", line, character)])}
+        refs = {"jsonrpc": "2.0", "id": 2,
+                "result": result([location(self.root / "a.go", 5, 12)] * (capacity.REFERENCES + 1))}
+        kinds = [(1, "definition"), (2, "references")]
+        self.assertIsNone(capacity.mix_failure(8, kinds, {1: good, 2: refs}, self.root))
+        self.assertIn("no reply", capacity.mix_failure(8, kinds, {1: good}, self.root))
+        refused = {"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "data": {"code": "overloaded"}}}
+        self.assertIn("overloaded", capacity.mix_failure(8, kinds, {1: good, 2: refused}, self.root))
+        short = {"jsonrpc": "2.0", "id": 2, "result": result([location(self.root / "a.go", 5, 12)])}
+        self.assertIn("wrong", capacity.mix_failure(8, kinds, {1: good, 2: short}, self.root))
+
     def test_references_need_every_location_inside_the_fixture(self):
         inside = [location(self.root / "a.go", 5, 12)] * (capacity.REFERENCES + 1)
         self.assertTrue(capacity.references_outcome(result(inside), self.root))

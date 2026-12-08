@@ -676,9 +676,11 @@ pin.
   After one client disconnects, the attach must be admitted with the
   documented 250 ms retry spacing. The result records registered and
   resident counts and the time admission took to resume.
-- One client pipelines 32 large reads past its pending budget. The excess
-  must be refused as `overloaded`, every other reply must be complete, and
-  every request must be released.
+- One client first sends a seeded mix of definition and reference reads
+  with one and then eight in flight. Every reply must be correct. It then
+  pipelines 32 large reads past its pending budget. The excess must be
+  refused as `overloaded`, every other reply must be complete, and every
+  request must be released.
 - `cancel-early` cancels reads as soon as they are sent. Each must get no
   reply, or a complete success that was delivered first, and never a
   `cancelled` error. The cancellation may arrive before admission. A run
@@ -716,8 +718,8 @@ pin.
   failure code, and `complete` must be false. A strict indexed batch that
   mixes a valid and an invalid query must fail as a whole.
 
-Keeper cancellation, a disconnect while a response is written, and the
-seeded one- and eight-in-flight request mix are not covered yet.
+Keeper cancellation and a disconnect while a response is written are not
+covered yet.
 
 ```sh
 python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \

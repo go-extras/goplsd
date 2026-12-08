@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import random
 import re
 import select
 import shutil
@@ -51,6 +52,9 @@ func F() int { return 1 }
 var value = F()
 """
 DEFINITION = (3, 5)
+# In-flight levels below the per-client budget; every request must succeed.
+LEVELS = (1, 8)
+MIX_SEED = 255
 # Enough references that a few pipelined results exceed every transport buffer.
 REFERENCES = 4000
 CODES = re.compile(r"\b(overloaded|resource_exhausted|timeout|cancelled|not_ready|backend_failure|unavailable_root)\b")
@@ -127,6 +131,21 @@ def references_outcome(result, root):
     inside = all(location_path(location).resolve().is_relative_to(root.resolve()) for location in locations)
     # REFERENCES blank variables plus the use in a.go.
     return inside and len(locations) == REFERENCES + 1
+
+
+def mix_failure(level, kinds, replies, root):
+    """Return why a seeded in-flight cohort below the budget failed, or None."""
+    for (number, kind) in kinds:
+        if number not in replies:
+            return f"a {kind} request at {level} in flight got no reply"
+        reply_kind, code, result = classify(replies[number])
+        if reply_kind != "ok":
+            return f"a {kind} request at {level} in flight failed with {code}"
+        correct = (definition_outcome(result, root)["correct"] if kind == "definition"
+                   else references_outcome(result, root))
+        if not correct:
+            return f"a {kind} answer at {level} in flight was wrong"
+    return None
 
 
 def pending_verdict(outcomes):
@@ -645,6 +664,18 @@ class Scenarios:
             client = self.client(run.stack, run.directory, root)
             if (code := client.open()) is not None:
                 raise Blocked(f"the fixture client was refused: {code}")
+            rng, levels = random.Random(MIX_SEED), {}
+            for level in LEVELS:
+                started = time.monotonic()
+                kinds = []
+                for _ in range(level):
+                    kind = rng.choice(("definition", "references"))
+                    request = definition_request(root) if kind == "definition" else references_request(root)
+                    kinds.append((send_request(client.peer, "tools/call", request), kind))
+                replies, _ = await_replies(client.peer, [number for number, _ in kinds], self.args.timeout)
+                levels[level] = {"ms": (time.monotonic() - started) * 1000, "kinds": [kind for _, kind in kinds]}
+                if failure := mix_failure(level, kinds, replies, root):
+                    return {"status": "FAIL", "reason": failure, "levels": levels}
             ids = [send_request(client.peer, "tools/call", references_request(root)) for _ in range(32)]
             replies, _ = await_replies(client.peer, ids, self.args.timeout)
             if len(replies) != len(ids):
@@ -658,7 +689,7 @@ class Scenarios:
             status, reason = pending_verdict(outcomes)
             if status == "PASS" and not released:
                 status, reason = "FAIL", "the pipelined requests stayed pending"
-            return {"status": status, "reason": reason, "sent": len(ids),
+            return {"status": status, "reason": reason, "levels": levels, "sent": len(ids),
                     "overloaded": sum(1 for kind, _, _ in outcomes if kind == "error"),
                     "responsiveMs": {"baseline": run.baselineMs, "recovered": afterMs}, "runtime": run.trace.record()}
 
