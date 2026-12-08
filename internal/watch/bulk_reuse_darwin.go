@@ -26,6 +26,7 @@ const (
 	supportsShallowBulk = true
 
 	bulkMaxChildren    = 2048
+	bulkSubtreeWork    = 32
 	bulkNameAttributes = unix.ATTR_CMN_RETURNED_ATTRS | unix.ATTR_CMN_NAME
 	bulkFileAttributes = bulkNameAttributes | unix.ATTR_CMN_DEVID | unix.ATTR_CMN_OBJTYPE |
 		unix.ATTR_CMN_CRTIME | unix.ATTR_CMN_MODTIME | unix.ATTR_CMN_ACCESSMASK |
@@ -59,7 +60,13 @@ func (proof *bulkDirectoryProof) setDirectoryCursors(cursors *checkoutDirectoryC
 // Partial proofs run from the serial inventory walk, so they have no outer
 // worker group. Share a bounded set of workers across their large subtrees.
 func (proof *bulkDirectoryProof) enableSubtreeWorkers() {
-	count := min(runtime.GOMAXPROCS(0), 16) - 1
+	workers := runtime.GOMAXPROCS(0)
+	// These jobs wait in directory syscalls. On wider hosts, extra jobs
+	// keep workers available when another subtree is waiting for its children.
+	if workers > 16 {
+		workers = 32
+	}
+	count := workers - 1
 	if count <= 0 {
 		return
 	}
@@ -108,7 +115,7 @@ func (s *scanner) walkBulkRoot(directory *os.Root, opened fs.FileInfo, logical, 
 		default:
 		}
 		index, found := s.bulkSubtreeIndex(filepath.Join(logical, name))
-		if !found || s.subtrees.nodes[index].subtreeSize < 128 {
+		if !found || s.subtrees.nodes[index].subtreeSize < bulkSubtreeWork {
 			return walk(name)
 		}
 		select {
@@ -419,7 +426,7 @@ func (proof *bulkDirectoryProof) verifyDeepFilesystem(directory *os.File, opened
 func (proof *bulkDirectoryProof) walkDeepChildren(ctx context.Context, parent *os.File,
 	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
 ) bool {
-	if proof.workers == nil || manifest.nodes[index].subtreeSize < 256 {
+	if proof.workers == nil || manifest.nodes[index].subtreeSize < 2*bulkSubtreeWork {
 		for child := manifest.nodes[index].firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
 			if entries[manifest.nodes[child].path].Mode.IsDir() &&
 				!proof.walkDeepChild(ctx, parent, manifest, entries, int(child), cutoff, proof) {
@@ -435,7 +442,7 @@ func (proof *bulkDirectoryProof) walkDeepChildren(ctx context.Context, parent *o
 		if !entry.Mode.IsDir() {
 			continue
 		}
-		if manifest.nodes[child].subtreeSize >= 128 {
+		if manifest.nodes[child].subtreeSize >= bulkSubtreeWork {
 			select {
 			case worker := <-proof.workers:
 				index := int(child)

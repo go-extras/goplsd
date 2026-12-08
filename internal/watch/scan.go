@@ -174,9 +174,9 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
 	if !equivalent && journal == nil && bulkSubtreeLayout(options, previous) {
 		s.subtrees = previous.reuseTree
-		// A single unfiltered deep root has disjoint verified subtrees. An
-		// explicit path may revisit one but cannot add it a second time.
-		if s.subtrees != nil && len(options.Roots) == 1 && len(filters) == 0 && len(options.ShallowRoots) == 0 {
+		// The first unfiltered deep traversal proves disjoint subtrees.
+		// Later scopes can refer to an already proven entry.
+		if s.subtrees != nil && len(filters) == 0 && s.rootsShareDeepTraversal() {
 			s.deferredSubtrees = make(map[string]int)
 		}
 		if s.subtrees != nil && previous.HasAliases && len(previous.Entries) >= 16384 {
@@ -493,6 +493,26 @@ func (s *scanner) retainVerifiedSubtree(index int) error {
 		s.result.ReusedBytes += entry.Size
 	}
 	return nil
+}
+
+// rootsShareDeepTraversal allows the full checkout and its ordinary
+// nested module roots to share the same inventory entries. Their pinned
+// directory bindings still have to pass the normal before and after checks.
+func (s *scanner) rootsShareDeepTraversal() bool {
+	if len(s.options.Roots) == 0 || len(s.options.ShallowRoots) != 0 {
+		return false
+	}
+	root := filepath.Clean(s.options.Roots[0])
+	physical := s.options.bindings[root].physical
+	for _, path := range s.options.Roots[1:] {
+		path = filepath.Clean(path)
+		relative, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsLocal(relative) ||
+			filepath.Join(physical, relative) != s.options.bindings[path].physical {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *scanner) observedEntryCount() int { return len(s.result.Entries) + s.deferredEntries }

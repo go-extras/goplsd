@@ -42,7 +42,7 @@ func TestBulkSubtreeReuseWithAnIndependentAlias(t *testing.T) {
 	if err := os.Symlink("one.go", alias); err != nil {
 		t.Fatal(err)
 	}
-	options, err := Pin(Options{Roots: []string{root}, Files: []string{subtree, filepath.Join(subtree, "a", "file-000.go")},
+	options, err := Pin(Options{Roots: []string{root, subtree, filepath.Join(subtree, "a")}, Files: []string{subtree, filepath.Join(subtree, "a", "file-000.go")},
 		MaxFiles: minimumParallelReuseEntries + 32, MaxBytes: 1 << 20, MaxRegistrations: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +75,9 @@ func TestBulkSubtreeReuseWithAnIndependentAlias(t *testing.T) {
 		cutoff: time.Now().Add(-sourceModTimeCutoff), traversed: make(map[string]bool),
 		result: Snapshot{Entries: make(map[string]Fingerprint)}, deferredSubtrees: make(map[string]int)}
 	s.bulk.enableSubtreeWorkers()
+	if !s.rootsShareDeepTraversal() {
+		t.Fatal("ordinary nested roots should share the unfiltered checkout traversal")
+	}
 	index, found := s.bulkSubtreeIndex(subtree)
 	if !found {
 		t.Fatal("could not find the fully selected subtree")
