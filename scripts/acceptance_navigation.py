@@ -180,13 +180,35 @@ def mcp_answers(peer, profile, frontend, scope, selected, root, queries):
     return result, provenance
 
 
-def product_answers(args, profile, environment, scope, selected, root, queries, native_reference=None):
+def indexed_refusals(peer, scope, selected, root, queries):
+    import scale_indexed_mcp
+
+    observed = {}
+    for spec in queries:
+        source = root / spec["file"]
+        if scope.identify(source) in selected:
+            raise ValueError(f"refusal probe is inside the selected source profile: {spec['id']}")
+        offset, _ = oracle.query_point(root, spec)
+        response = peer.call("tools/call", {"name": "goplsd_index_definition",
+                                           "arguments": {"uri": source.as_uri(), "byteOffset": offset}})
+        refused = response.get("isError") is True
+        payload = response.get("structuredContent") or {}
+        meta = response.get("_meta", {})
+        observed[spec["id"]] = {
+            "outcome": "REFUSED" if refused and not payload.get("locations") else "ACCEPTED",
+            "errorCode": meta.get(scale_indexed_mcp.ERROR_META, {}).get("code"),
+            "fallback": payload.get("engine") == "native-gopls",
+        }
+    return observed
+
+
+def product_answers(args, profile, environment, scope, selected, root, queries, native_reference=None, refusals=()):
     with product_peer(args, profile, environment, root) as peer:
         if args.frontend == "lsp":
             answers = {spec["id"]: query(peer, root, spec, scope, selected) for spec in queries}
-            return answers, None, {"engine": "native-gopls"}
+            return answers, None, {"engine": "native-gopls"}, {}
         catalog = mcp_catalog(peer, profile, args.frontend, native_reference)
         if args.frontend == "native":
-            return None, catalog, None
+            return None, catalog, None, {}
         answers, provenance = mcp_answers(peer, profile, args.frontend, scope, selected, root, queries)
-        return answers, catalog, provenance
+        return answers, catalog, provenance, indexed_refusals(peer, scope, selected, root, refusals)

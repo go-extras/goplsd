@@ -96,6 +96,24 @@ class TestScopeTests(unittest.TestCase):
         with self.assertRaisesRegex(oracle_test_scope.TestScopeBlocked, "still includes selected tests"):
             self.verify()
 
+    def test_build_mirror_removes_only_the_selected_tests(self):
+        extra = "app/ignored_test.go"
+        self.file(self.original, extra, "//go:build outofscope\n\npackage app\n")
+        self.file(self.original, "app/testonly/probe_test.go", "package testonly\n")
+        root = self.original / "app"
+        original = {"checkout": root}, self.env, ["./..."]
+        fixed = {"sdk": self.sdk, "modcache": self.cache}
+        graph = oracle_test_scope.graph(self.go, root, self.env, original[2], [], 30)
+        mirror, proof = oracle_test_scope.build_mirror(self.go, self.original, self.mirror, original, fixed, graph, [], 30)
+        self.assertEqual(mirror["roots"]["checkout"], str(self.mirror / "app"))
+        self.assertEqual(proof["packages"], 1)
+        self.assertEqual(proof["removedTestOnlyPackages"], ["example.test/app/testonly"])
+        self.assertEqual(proof["removedTests"], [{"root": "checkout", "file": "app_test.go"},
+                                                 {"root": "checkout", "file": "testonly/probe_test.go"}])
+        self.assertTrue((root / "app_test.go").is_file())
+        self.assertFalse((self.mirror / "app/app_test.go").exists())
+        self.assertTrue((self.mirror / extra).is_file())
+
     def test_existing_oracle_driver_emits_the_mirror_verdict(self):
         self.copy_mirror()
         spec = self.scratch / "scope.json"
@@ -499,6 +517,8 @@ class PackagedCellTests(unittest.TestCase):
         for invalid in (["x-tools-current/unknown"], ["tailscale/linux-amd64", "tailscale/linux-amd64"]):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "distinct pinned corpus profiles"):
                 acceptance_suite.matrix(catalog, invalid)
+        exclusions = acceptance_suite.excluded_cells(catalog, complete, acceptance_suite.FRONTENDS)
+        self.assertEqual(set(exclusions), {"x-tools-current/tools-without-tests/lsp"})
 
     def test_native_host_verdict_requires_both_hosts_on_the_same_inputs(self):
         revision, source, profiles = "a" * 40, "b" * 64, "c" * 64

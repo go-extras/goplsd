@@ -72,6 +72,11 @@ def load_recipe(source, name):
                 (recipe["indexTests"] or q["scope"] != "test")]
     if not selected or recipe["selection"] not in ("anchor-packages", "main-modules"):
         raise ValueError("invalid campaign package selection")
+    if refusals := recipe.get("indexedRefusals"):
+        excluded_tests = {q["id"] for q in queries if not recipe["indexTests"] and
+                          q["module"] in modules and q["scope"] == "test"}
+        if not refusals.keys() <= excluded_tests or any(code != "unsupported_index_query" for code in refusals.values()):
+            raise ValueError("the profile cannot prove its declared test-source refusals")
     return recipe, modules, selected
 
 
@@ -121,6 +126,7 @@ def prepare(go, prepared, directory, source, name, timeout):
     if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
         raise ValueError("profile preparation requires unmodified pinned source")
     tags, tests = recipe["tags"], recipe["indexTests"]
+    mirror, mirror_proof = None, None
     with acceptance_guard.read_only_checkout(repository) as observed:
         if recipe["selection"] == "main-modules":
             patterns = package_patterns({Path(module).relative_to(recipe["root"]) for module in modules})
@@ -131,6 +137,8 @@ def prepare(go, prepared, directory, source, name, timeout):
             origins = {Path(q["file"]).parent.relative_to(recipe["root"]) for q in queries}
             patterns, selected = local_dependency_scope(go, root, env, origins, timeout, tags=tags,
                                                         vendor=recipe["moduleMode"] == "vendor", tests=tests)
+        if not tests and recipe["moduleMode"] != "vendor":
+            list(oracle_test_scope.go_json(go, ["list", "-m", "-json", "all"], root, env, timeout, "module graph"))
         offline = dict(env, **oracle_test_scope.OFFLINE, GOVCS="*:off", GOCACHE=str(directory / "verification-cache"))
         graph = oracle_test_scope.graph(go, root, offline, patterns, tags, timeout, tests=tests)
         observed_modules = main_modules(go, root, repository, offline, modules, timeout)
@@ -140,16 +148,25 @@ def prepare(go, prepared, directory, source, name, timeout):
         inactive = [q["id"] for q in queries if scope.identify(repository / q["file"]) not in files]
         if inactive:
             raise ValueError(f"profile does not include frozen query sources: {', '.join(inactive)}")
+        if not tests:
+            mirror, mirror_proof = oracle_test_scope.build_mirror(go, repository, directory / "test-free-source",
+                                                                  ({name: Path(path) for name, path in targets.items()}, offline, patterns),
+                                                                  scope.fixed, graph, tags, timeout)
     filters = ["-", *(f"+{item}" for item in selected)] if selected and selected != ["."] else []
     spec = {key: recipe[key] for key in ("target", "moduleMode", "indexTests", "cgo", "tags")}
     spec.update(profileID=name, profileManifestSHA256=scale.digest(PROFILES), moduleCache=str(cache),
                 directoryFilters=filters, captureNativeCatalog=True,
                 original={"roots": targets, "workspace": workspace, "patterns": patterns})
+    if mirror is not None:
+        spec["mirror"] = mirror
+    if refusals := recipe.get("indexedRefusals"):
+        spec["indexedRefusals"] = refusals
     scale.dump(directory / "scope.json", spec)
     return {"status": "PASS", "stage": "preparation", "corpus": source["corpus"], "profile": name,
             "sourceRevision": source["revision"], "queries": query_ids, "mainModules": observed_modules,
             "scopeSHA256": scale.digest(directory / "scope.json"), "sdkSHA256": scale.digest(go),
-            "inventory": inventory, "checkout": observed, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
+            "inventory": inventory, "checkout": observed, "testExcludedProof": mirror_proof,
+            "offlineGoEnvironment": oracle_test_scope.OFFLINE}
 
 
 def main(argv):

@@ -664,6 +664,12 @@ def campaign_replay(argv):
         spec = json.loads(args.scope.read_text(encoding="utf-8"))
         if expected["analysisTarget"] != spec["target"] or expected["indexTests"] is not spec["indexTests"]:
             raise ValueError("the independent oracle reports a different source profile")
+        refusal_codes = spec.get("indexedRefusals", {}) if args.frontend == "indexed" else {}
+        refusal_queries = []
+        if refusal_codes:
+            if refusal_codes.keys() & expected["answers"].keys():
+                raise ValueError("a frozen query cannot be both positive and refused in the same profile")
+            _, refusal_queries = read_campaign_queries(prepared, list(refusal_codes))
         native_navigation = args.frontend == "lsp" or args.frontend == "hybrid" and not spec.get("hybridIndexAvailable", True)
         if native_navigation and not spec["indexTests"]:
             raise ValueError("broker native-workspace replay requires the test-inclusive oracle scope")
@@ -675,7 +681,7 @@ def campaign_replay(argv):
             roots, env, patterns = campaign_scope(spec["original"], env, work / "build")
             root = roots["checkout"]
             prefix = root.relative_to(repository)
-            for query in queries:
+            for query in [*queries, *refusal_queries]:
                 query["file"] = Path(query["file"]).relative_to(prefix).as_posix()
             if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
                 raise ValueError("candidate requires unmodified prepared source")
@@ -689,18 +695,22 @@ def campaign_replay(argv):
                                                        tests=spec["indexTests"])
                     files = scope.selected_sources(packages, spec["indexTests"])
                     try:
-                        answers, catalog, provenance = acceptance_navigation.product_answers(
-                            args, spec, env, scope, files, root, queries, expected.get("nativeToolCatalog"))
+                        answers, catalog, provenance, refusals = acceptance_navigation.product_answers(
+                            args, spec, env, scope, files, root, queries, expected.get("nativeToolCatalog"), refusal_queries)
                     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                         raise acceptance_navigation.CandidateFailure(str(error)) from error
             except acceptance_guard.EvidenceError as error:
                 raise acceptance_navigation.CandidateFailure(str(error)) from error
         differences = {name: {"expected": expected["answers"][name], "actual": answer}
                        for name, answer in (answers or {}).items() if answer != expected["answers"][name]}
+        for name, code in refusal_codes.items():
+            wanted = {"outcome": "REFUSED", "errorCode": code, "fallback": False}
+            if refusals.get(name) != wanted:
+                differences[name] = {"expected": wanted, "actual": refusals.get(name)}
         result = {"status": "FAIL" if differences else "PASS", "corpus": source["corpus"], "scopeSHA256": scope_digest,
                   "analysisTarget": spec["target"], "candidateSHA256": scale.digest(args.broker),
                   "check": "tool-catalog" if args.frontend == "native" else "navigation", "checkout": observed,
-                  "answers": answers, "differences": differences, "toolCatalog": catalog, "context": provenance}
+                  "answers": answers, "refusals": refusals, "differences": differences, "toolCatalog": catalog, "context": provenance}
     except acceptance_navigation.CandidateFailure as error:
         result = {"status": "FAIL", "reason": str(error)}
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:

@@ -278,9 +278,8 @@ either offline connection, then removes its owned temporary directories.
 It checks the released Ptah SQL parser and the target-specific Tailscale
 definition. Its results cover those two probes.
 
-For a corpus profile, select a name from
-[acceptance-profiles.json](../research/qualification/acceptance-profiles.json)
-and prepare it after `prepare-source`:
+After `prepare-source`, select a profile from
+[acceptance-profiles.json](../research/qualification/acceptance-profiles.json).
 
 ```sh
 python3 scripts/shared_index_oracle.py prepare-profile --prepared "$source" \
@@ -298,6 +297,15 @@ filters. Use the same frozen scope for replay. A profile that cannot produce
 its selected graph offline or include its frozen anchors is blocked during
 preparation.
 
+For `x-tools-current/tools-without-tests`, preparation also constructs an
+owned mirror and verifies that removing the selected tests preserves its
+production graph. The proof records any removed packages made up entirely of
+test files. Direct gopls answers the positive probes from that mirror.
+The indexed broker reads the original checkout and must refuse the pinned
+test-file probe with `unsupported_index_query`. The report lists that refusal
+separately. Native-workspace LSP uses its test-inclusive graph, so its cell is
+explicitly inapplicable to this profile.
+
 Use `campaign-cell` to replay a packaged candidate for one cell in a frozen
 plan. It takes the replay inputs plus `--plan`, `--cell`, `--archive`, and
 `--raw`. It verifies the archive digest, source revision, target, and both
@@ -312,7 +320,7 @@ its candidate and fixture digests, profile, target, cache states, and expected
 probes. Evidence with a different plan digest, an unexpected refusal or
 fallback, or a missing required observation cannot pass.
 
-To run the pinned semantic profile matrix against an actual native package:
+Run the pinned semantic profile matrix against a native package.
 
 ```sh
 python3 scripts/shared_index_oracle.py campaign-suite --archive "$archive" \

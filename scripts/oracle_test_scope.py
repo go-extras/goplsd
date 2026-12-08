@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 import scale
@@ -179,8 +180,12 @@ def verify(go, original, mirror, fixed_roots, tags=(), timeout=120):
         raise TestScopeBlocked("the original and mirror must use separate owned roots")
     before = graph(go, left.owned["checkout"], original_env, original_patterns, tags, timeout)
     after = graph(go, right.owned["checkout"], mirror_env, mirror_patterns, tags, timeout)
-    if before.keys() != after.keys():
-        raise TestScopeBlocked("the mirror changes package selection")
+    test_only = {name for name, row in before.items() if not any(row.get(field) for field in SOURCE_FIELDS)
+                 and any(row.get(field) for field in TEST_FIELDS)}
+    production = before.keys() - test_only
+    if production != after.keys():
+        missing, added = production - after.keys(), after.keys() - production
+        raise TestScopeBlocked(f"the mirror changes package selection: missing {sorted(missing)[:4]}, added {sorted(added)[:4]}")
     configuration = left.configuration(original_env)
     modules = left.modules(go, original_env, timeout)
     if configuration != right.configuration(mirror_env) or modules != right.modules(go, mirror_env, timeout):
@@ -192,11 +197,35 @@ def verify(go, original, mirror, fixed_roots, tags=(), timeout=120):
     proof = hashlib.sha256()
     proof.update(json.dumps([sorted(configuration.items()), modules], sort_keys=True).encode("utf-8"))
     proof.update(b"\n")
-    for name in sorted(before):
+    for name in sorted(production):
         original_package = left.package(before[name])
         if original_package != right.package(after[name]):
             raise TestScopeBlocked(f"the mirror changes selected production inputs for {name}")
         proof.update(json.dumps([name, original_package], sort_keys=True).encode("utf-8"))
         proof.update(b"\n")
-    return {"packages": len(before), "productionGraphSHA256": proof.hexdigest(),
+    return {"packages": len(production), "productionGraphSHA256": proof.hexdigest(),
+            "removedTestOnlyPackages": sorted(test_only),
             "removedTests": [{"root": root, "file": file} for root, file in sorted(removed)]}
+
+
+def build_mirror(go, repository, directory, original, fixed_roots, packages, tags, timeout):
+    """Construct an owned mirror and prove its production graph before use."""
+    roots, environment, patterns = original
+    workspace = environment["GOWORK"]
+    named_paths = list(roots.values()) + ([Path(workspace)] if workspace != "off" else [])
+    if any(not path.resolve(strict=True).is_relative_to(repository) for path in named_paths):
+        raise TestScopeBlocked("the test-free profile needs explicit mirror mappings for external replacements")
+    mirror_roots = {name: directory / path.relative_to(repository) for name, path in roots.items()}
+    mirror_work = workspace if workspace == "off" else str(directory / Path(workspace).relative_to(repository))
+    scope = Scope(roots, fixed_roots)
+    shutil.copytree(repository, directory, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+    removed = sorted(scope.tests(packages))
+    for name, file in removed:
+        target = mirror_roots[name] / file
+        if target.resolve(strict=True) != target or not target.is_file():
+            raise TestScopeBlocked("the test-free mirror cannot remove an aliased test input")
+        target.unlink()
+    mirror_env = dict(environment, GOWORK=mirror_work, GOCACHE=str(directory.parent / "mirror-proof-cache"))
+    proof = verify(go, original, (mirror_roots, mirror_env, patterns), fixed_roots, tags, timeout)
+    section = {"roots": {name: str(path) for name, path in mirror_roots.items()}, "workspace": mirror_work, "patterns": patterns}
+    return section, proof
