@@ -318,6 +318,16 @@ both `labels.Labels` and `labels.ImplementationName` to the implementation
 selected by the tags and verify navigation into the generated PromQL parser.
 The test-excluded string-labels profile queries a verified mirror and requires
 an explicit indexed and hybrid refusal for the original test-file probe.
+The Kubernetes profiles use the committed 36-module `go.work` in vendor
+mode. The archive verifier checks the main-module count reported by both
+navigation frontends against the pinned workspace. Scheduler definitions
+resolve to staging API, apimachinery, and
+client-go files, including the generated `Pod.DeepCopy` declaration. One
+scheduler probe resolves to the vendored klog source. A query originating
+in that vendor file must return `unsupported_index_query` through the
+indexed frontend. The test-excluded profile keeps the full main-module
+scope, verifies the production graph in a test-free mirror, and requires
+both indexed and hybrid to refuse the original test-origin probe.
 The Cilium profile uses the upstream `osusergo` tag with the Linux target and
 cgo disabled. Its probes pin generated Kubernetes and Swagger definitions and
 the vendored Kubernetes `runtime.Object` declaration. Both indexed operations

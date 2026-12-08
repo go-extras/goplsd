@@ -633,7 +633,8 @@ class CampaignVerdictTests(unittest.TestCase):
                       "candidateSHA256": identity["candidateSHA256"], "scopeSHA256": identity["scopeSHA256"],
                       "nativeOracleSHA256": scale.digest(oracle_path), "check": "navigation", "differences": {},
                       "answers": deepcopy(native["answers"]), "refusals": {"refusal": self.evidence["probes"]["refusal"]},
-                      "context": {"engine": "shared-index"}, "checkout": checkout, "packageMembership": membership}
+                      "context": {"engine": "shared-index", "scope": {"mainModules": 1}},
+                      "checkout": checkout, "packageMembership": membership}
             record = dict(self.evidence, cell=key, frontend="indexed", identity=identity, planSHA256=scale.digest(plan_path),
                           probes=acceptance_cell.observed_probes(replay, native))
             report_path = root / "report.json"
@@ -659,7 +660,8 @@ class CampaignVerdictTests(unittest.TestCase):
                 different["answers"]["definition"]["definition"][0][-1] += 1
                 for malformed in (different, dict(replay, answers={}), dict(replay, answers=[]),
                                   dict(replay, checkout={**checkout, "afterSHA256": "d" * 64}),
-                                  dict(replay, packageMembership={})):
+                                  dict(replay, packageMembership={}),
+                                  dict(replay, context={"engine": "shared-index", "scope": {"mainModules": 0}})):
                     with self.subTest(replay=malformed):
                         pack(malformed)
                         with self.assertRaisesRegex(ValueError, "raw replay .*cell"):
@@ -912,6 +914,36 @@ class PackagedCellTests(unittest.TestCase):
                 covered.update(profile.get("indexedRefusals", {}))
             self.assertEqual(covered, {query["id"] for query in queries[corpus]["queries"]}, corpus)
 
+    def test_kubernetes_profiles_keep_the_full_vendored_workspace(self):
+        definitions = {
+            "deployment-api": ["checkout", "staging/src/k8s.io/api/apps/v1/types.go"],
+            "scheduler-pod-type": ["checkout", "staging/src/k8s.io/api/core/v1/types.go"],
+            "scheduler-pod-deepcopy": ["checkout", "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go"],
+            "scheduler-client-interface": ["checkout", "staging/src/k8s.io/client-go/kubernetes/clientset.go"],
+            "scheduler-object-metadata": ["checkout", "staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/types.go"],
+            "scheduler-vendor-klog": ["checkout", "vendor/k8s.io/klog/v2/contextual.go"],
+        }
+        profiles = (("staging-vendor", True), ("staging-vendor-without-tests", False))
+        for name, tests in profiles:
+            with self.subTest(profile=name):
+                recipe, modules, queries = acceptance_profiles.load_recipe({"corpus": "kubernetes"}, name)
+                self.assertEqual((recipe["workspace"], recipe["selection"], recipe["moduleMode"], recipe["indexTests"]),
+                                 ("committed", "main-modules", "vendor", tests))
+                self.assertEqual(len(modules), 36)
+                for module in (".", "staging/src/k8s.io/api", "staging/src/k8s.io/apimachinery", "staging/src/k8s.io/client-go"):
+                    self.assertIn(module, modules)
+                self.assertEqual(recipe["definitionFiles"], definitions)
+                by_id = {probe["id"]: probe for probe in queries}
+                self.assertEqual(by_id["scheduler-pod-deepcopy"]["operations"], ["definition", "references"])
+                self.assertIn("scheduler-vendor-klog", by_id)
+                self.assertNotIn("vendor-klog-origin", by_id)
+                self.assertEqual("set-generic-test" in by_id, tests)
+                refusals = {"vendor-klog-origin": "unsupported_index_query"}
+                if not tests:
+                    refusals["set-generic-test"] = "unsupported_index_query"
+                    self.assertEqual(recipe["hybridRefusals"], {"set-generic-test": "unsupported_index_query"})
+                self.assertEqual(recipe["indexedRefusals"], refusals)
+
     def test_cilium_profile_pins_generated_definitions_and_admitted_vendor_sources(self):
         recipe, _, queries = acceptance_profiles.load_recipe({"corpus": "cilium"}, "linux-vendor")
         self.assertEqual((recipe["target"], recipe["cgo"], recipe["moduleMode"], recipe["tags"]),
@@ -1009,7 +1041,8 @@ class PackagedCellTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "distinct pinned corpus profiles"):
                 acceptance_suite.matrix(catalog, invalid)
         exclusions = acceptance_suite.excluded_cells(catalog, complete, acceptance_suite.FRONTENDS)
-        self.assertEqual(set(exclusions), {"x-tools-current/tools-without-tests/lsp", "prometheus/string-labels-without-tests/lsp"})
+        self.assertEqual(set(exclusions), {"x-tools-current/tools-without-tests/lsp", "prometheus/string-labels-without-tests/lsp",
+                                           "kubernetes/staging-vendor-without-tests/lsp"})
 
     def test_calibration_keeps_only_a_complete_owned_workspace(self):
         profiles = ["x-tools-current/tools"]

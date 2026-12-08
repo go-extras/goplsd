@@ -20,7 +20,32 @@
       "provider-sdk": {"root": "provider-sdk", "workspace": "off", "selection": "anchor-packages"}
     },
     "kubernetes": {
-      "staging-vendor": {"root": ".", "workspace": "committed", "selection": "main-modules", "moduleMode": "vendor"}
+      "staging-vendor": {
+        "root": ".", "workspace": "committed", "selection": "main-modules", "moduleMode": "vendor",
+        "definitionFiles": {
+          "deployment-api": ["checkout", "staging/src/k8s.io/api/apps/v1/types.go"],
+          "scheduler-pod-type": ["checkout", "staging/src/k8s.io/api/core/v1/types.go"],
+          "scheduler-pod-deepcopy": ["checkout", "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go"],
+          "scheduler-client-interface": ["checkout", "staging/src/k8s.io/client-go/kubernetes/clientset.go"],
+          "scheduler-object-metadata": ["checkout", "staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/types.go"],
+          "scheduler-vendor-klog": ["checkout", "vendor/k8s.io/klog/v2/contextual.go"]
+        },
+        "indexedRefusals": {"vendor-klog-origin": "unsupported_index_query"}
+      },
+      "staging-vendor-without-tests": {
+        "root": ".", "workspace": "committed", "selection": "main-modules", "moduleMode": "vendor",
+        "indexTests": false,
+        "definitionFiles": {
+          "deployment-api": ["checkout", "staging/src/k8s.io/api/apps/v1/types.go"],
+          "scheduler-pod-type": ["checkout", "staging/src/k8s.io/api/core/v1/types.go"],
+          "scheduler-pod-deepcopy": ["checkout", "staging/src/k8s.io/api/core/v1/zz_generated.deepcopy.go"],
+          "scheduler-client-interface": ["checkout", "staging/src/k8s.io/client-go/kubernetes/clientset.go"],
+          "scheduler-object-metadata": ["checkout", "staging/src/k8s.io/apimachinery/pkg/apis/meta/v1/types.go"],
+          "scheduler-vendor-klog": ["checkout", "vendor/k8s.io/klog/v2/contextual.go"]
+        },
+        "indexedRefusals": {"vendor-klog-origin": "unsupported_index_query", "set-generic-test": "unsupported_index_query"},
+        "hybridRefusals": {"set-generic-test": "unsupported_index_query"}
+      }
     },
     "etcd": {
       "committed-workspace": {

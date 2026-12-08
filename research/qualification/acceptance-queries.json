@@ -345,6 +345,80 @@
     "kubernetes": {
       "queries": [
         {
+          "id": "scheduler-pod-type",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "func (sched *Scheduler) frameworkForPod(pod *v1.Pod) (framework.Framework, error)",
+          "token": "Pod)",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-pod-deepcopy",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "sched.SchedulingQueue.Update(ctx, assumedPod, cachedPod.DeepCopy())",
+          "token": "DeepCopy",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-client-interface",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "func updatePod(ctx context.Context, client clientset.Interface, apiCacher fwk.APICacher",
+          "token": "Interface",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-object-metadata",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "ObjectMeta: metav1.ObjectMeta{Namespace: pod.Namespace, Name: pod.Name, UID: pod.UID}",
+          "token": "ObjectMeta{",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "scheduler-vendor-klog",
+          "file": "pkg/scheduler/schedule_one.go",
+          "anchor": "logger := klog.FromContext(ctx)\n\tlogValues := []any{\"pod\", klog.KObj(pod)}",
+          "token": "FromContext",
+          "module": ".",
+          "scope": "dependency",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "vendor-klog-origin",
+          "file": "vendor/k8s.io/klog/v2/contextual.go",
+          "anchor": "func FromContext(ctx context.Context) Logger {",
+          "token": "FromContext",
+          "module": ".",
+          "scope": "vendor-origin",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
           "id": "deployment-api",
           "file": "pkg/controller/deployment/deployment_controller.go",
           "anchor": "enqueueDeployment func(deployment *apps.Deployment)",

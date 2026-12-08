@@ -372,8 +372,9 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
                         or not reference.is_relative_to(root) or replay["nativeOracleSHA256"] != scale.digest(reference)):
                     raise ValueError(f"the replay or oracle does not match the passing cell: {key}")
                 scope = (root / directory / "scope.json").resolve(strict=True)
-                frozen_scope, native = verify_frozen_scope(root, scope, reference, cell)
-                verify_passing_replay(replay, native, cell, record, inventory_bytes=frozen_scope.get("maxInventoryBytes"))
+                frozen_scope, native, main_modules = verify_frozen_scope(root, scope, reference, cell)
+                verify_passing_replay(replay, native, cell, record, inventory_bytes=frozen_scope.get("maxInventoryBytes"),
+                                      main_modules=main_modules)
         records.append(record)
     actual = (acceptance_verdict.reduce(plan, scale.digest(plan_path), records, sources, source_digest)["cells"]
               if plan["cells"] else {})
@@ -412,7 +413,7 @@ def verify_frozen_scope(root, scope_file, reference, cell):
     if not scope_file.is_relative_to(root) or scale.digest(scope_file) != identity["scopeSHA256"]:
         raise ValueError(f"the passing cell lacks its recorded scope: {cell['id']}")
     scope = acceptance_profiles.load(scope_file)
-    recipe, _, queries = acceptance_profiles.load_recipe({"corpus": identity["corpus"]}, identity["profile"])
+    recipe, modules, queries = acceptance_profiles.load_recipe({"corpus": identity["corpus"]}, identity["profile"])
     fields = ("moduleMode", "indexTests", "cgo", "tags", "indexedAdmission", "indexedRefusals", "hybridRefusals", "definitionFiles",
               "embedFiles", "packageMembership", "maxInventoryBytes", "cgoCompilePackages")
     target = identity["host"] if recipe["target"] == "host" else recipe["target"]
@@ -451,10 +452,10 @@ def verify_frozen_scope(root, scope_file, reference, cell):
         raise ValueError(f"the independent oracle lacks the pinned embedded inputs: {cell['id']}")
     if native.get("packageMembership", {}) != recipe.get("packageMembership", {}):
         raise ValueError(f"the independent oracle lacks the pinned package membership: {cell['id']}")
-    return scope, native
+    return scope, native, len(modules)
 
 
-def verify_passing_replay(replay, native, cell, record, *, inventory_bytes=None):
+def verify_passing_replay(replay, native, cell, record, *, inventory_bytes=None, main_modules=None):
     identity = cell["identity"]
     check = "navigation"
     if cell["frontend"] == "native":
@@ -472,6 +473,12 @@ def verify_passing_replay(replay, native, cell, record, *, inventory_bytes=None)
         raise ValueError(f"the raw replay embedded inputs differ from the oracle for the passing cell: {cell['id']}")
     if replay.get("packageMembership", {}) != native.get("packageMembership", {}):
         raise ValueError(f"the raw replay package membership differs from the oracle for the passing cell: {cell['id']}")
+    if main_modules is not None and check == "navigation" and cell["frontend"] in ("indexed", "hybrid"):
+        context = replay.get("context")
+        scope = context.get("scope") if isinstance(context, dict) else None
+        reported = scope.get("mainModules") if isinstance(scope, dict) else None
+        if type(reported) is not int or reported != main_modules:
+            raise ValueError(f"the raw replay main-module count differs from the frozen cell: {cell['id']}")
     if inventory_bytes is not None and replay["runtime"]["inventoryLimitBytes"] != inventory_bytes:
         raise ValueError(f"the raw replay broker inventory limit differs from the frozen cell: {cell['id']}")
     if check == "tool-catalog":
