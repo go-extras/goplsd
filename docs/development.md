@@ -307,9 +307,10 @@ owned mirror and verifies that removing the selected tests preserves its
 production graph. The proof records any removed packages made up entirely of
 test files. Direct gopls answers the positive probes from that mirror.
 The indexed broker reads the original checkout and must refuse the pinned
-test-file probe with `unsupported_index_query`. The report lists that refusal
-separately. Native-workspace LSP uses its test-inclusive graph, so its cell is
-explicitly inapplicable to this profile.
+test-file probe with `unsupported_index_query`. The hybrid route must return
+that same refusal for both definition and references. The report lists the
+refusals separately. Native-workspace LSP uses its test-inclusive graph, so
+its cell is explicitly inapplicable to this profile.
 
 The go-ethereum cgo profile uses the native host target and records the
 resolved C compiler's hash and version. Its strict indexed cell expects
@@ -365,7 +366,9 @@ the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a
 schedule or by manual dispatch. The final job checks the required cells
 from both hosts against the same candidate revision and fixture manifests.
 Release candidate qualification reuses this workflow with the archives
-from the native package jobs. The native qualification jobs also replay
+from the native package jobs. The release inventory records the semantic
+matrix report's digest after matching both archive hashes. The native
+qualification jobs also replay
 short Ptah, Tailscale, and x/tools probes from each of the five extracted
 packages and run the existing sustained workload.
 The report includes expected and observed probe counts by corpus and profile.

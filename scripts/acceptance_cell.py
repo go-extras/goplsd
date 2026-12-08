@@ -101,6 +101,8 @@ def record(args, plan, cell):
                 expected_probes = {"profile-admission"}
             else:
                 expected_probes.update(spec.get("indexedRefusals", {}))
+        if args.frontend == "hybrid":
+            expected_probes.update(spec.get("hybridRefusals", {}))
         if expected_probes != cell["probes"].keys():
             raise ValueError("the independent oracle does not cover the frozen cell's probes")
         system = observed_system(go, (args.prepared / "repository").resolve(strict=True))
@@ -131,7 +133,7 @@ def record(args, plan, cell):
                 positive = {name for name, row in cell["probes"].items() if row["outcome"] != "REFUSE"}
                 record["metrics"] = acceptance_runtime.metrics(result["runtime"], positive)
         else:
-            record["reason"] = result.get("reason", "candidate navigation differs from the independent oracle")
+            record["reason"] = result.get("reason", "a candidate probe differs from its frozen expectation")
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         record.update(status="BLOCKED", reason=str(error))
     record["finishedAt"] = datetime.now(timezone.utc).isoformat()

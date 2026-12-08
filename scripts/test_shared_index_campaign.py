@@ -414,11 +414,16 @@ class CampaignVerdictTests(unittest.TestCase):
 
     def test_host_evidence_rejects_an_edited_replay(self):
         key = "fixture/single/indexed"
-        cell = dict(self.case, id=key)
+        recipe = {"target": "linux/arm64", "moduleMode": "readonly", "cgo": False, "indexTests": False, "tags": [],
+                  "indexedRefusals": {"refusal": "unsupported_index_query"}}
+        cell = dict(self.case, id=key, frontend="indexed",
+                    identity=dict(self.case["identity"], profile="single"),
+                    probes=acceptance_suite.expected_probes(["definition"], "indexed", recipe))
         plan = dict(self.plan, cells=[cell])
         identity = cell["identity"]
         report = {"host": identity["host"], "archiveSHA256": identity["archiveSHA256"],
-                  "candidateSHA256": identity["candidateSHA256"], "candidateRevision": self.revision, "controls": {}}
+                  "candidateSHA256": identity["candidateSHA256"], "backendSHA256": identity["backendSHA256"],
+                  "candidateRevision": self.revision, "controls": {}}
         with tempfile.TemporaryDirectory(prefix="acceptance-host-audit-") as directory:
             root = Path(directory)
             scope = root / "fixture/single"
@@ -426,20 +431,31 @@ class CampaignVerdictTests(unittest.TestCase):
             plan_path = root / "plan.json"
             oracle_path = scope / "oracle.json"
             replay_path = scope / "indexed-replay.json"
+            scope_path = scope / "scope.json"
+            scale.dump(scope_path, dict(recipe, profileID="single",
+                                        profileManifestSHA256=scale.digest(acceptance_profiles.PROFILES)))
+            identity["scopeSHA256"] = scale.digest(scope_path)
             scale.dump(plan_path, plan)
-            scale.dump(oracle_path, {"status": "PASS"})
+            scale.dump(oracle_path, {"status": "PASS", "scopeSHA256": identity["scopeSHA256"], "corpus": "fixture",
+                                     "sourceRevision": identity["fixtureRevision"], "analysisTarget": identity["target"],
+                                     "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
+                                     "queries": ["definition"], "indexTests": False,
+                                     "tools": {name: identity[name] for name in ("backendSHA256", "sdkSHA256")}})
             scale.dump(replay_path, {"status": "PASS", "frontend": "indexed", "candidateSHA256": identity["candidateSHA256"],
                                      "scopeSHA256": identity["scopeSHA256"], "nativeOracleSHA256": scale.digest(oracle_path)})
-            record = dict(self.evidence, cell=key, planSHA256=scale.digest(plan_path), rawSHA256=scale.digest(replay_path))
+            record = dict(self.evidence, cell=key, frontend="indexed", identity=identity, planSHA256=scale.digest(plan_path),
+                          rawSHA256=scale.digest(replay_path))
+            record["probes"]["definition"]["engine"] = "shared-index"
             scale.dump(scope / "indexed-cell.json", record)
             report["cells"] = acceptance_verdict.reduce(plan, scale.digest(plan_path), [record],
                                                        self.source, self.digest)["cells"]
             report_path = root / "report.json"
             scale.dump(report_path, report)
-            acceptance_suite.verify_host_evidence(report_path, report, ["fixture/single"], self.source, self.digest)
-            replay_path.write_text("{}", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "missing or changed raw replay evidence"):
+            with patch.object(acceptance_profiles, "load_recipe", return_value=(recipe, ["."], [{"id": "definition"}])):
                 acceptance_suite.verify_host_evidence(report_path, report, ["fixture/single"], self.source, self.digest)
+                replay_path.write_text("{}", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "missing or changed raw replay evidence"):
+                    acceptance_suite.verify_host_evidence(report_path, report, ["fixture/single"], self.source, self.digest)
 
     def test_performance_requires_frozen_budget_and_actual_measurement(self):
         self.case["performanceRequired"] = True

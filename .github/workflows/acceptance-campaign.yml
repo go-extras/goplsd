@@ -79,7 +79,7 @@ jobs:
           name: acceptance-campaign-${{ matrix.target }}
           path: campaign-evidence/
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 90
 
   aggregate:
     name: Verify the native semantic matrix

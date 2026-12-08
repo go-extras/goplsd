@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -48,6 +49,7 @@ def prepare_oracle(args, go, prepared, profile, work, evidence, *, native_prefli
                                                profile, args.timeout, native=native_preflight, warm_repeats=args.warm_repeats)
     scale.dump(evidence / "preparation.json", preparation)
     scope = work / "scope.json"
+    shutil.copyfile(scope, evidence / "scope.json")
     native = evidence / "oracle.json"
     command = ["campaign-oracle", "--prepared", str(prepared), "--scope", str(scope), "--go", str(go),
                "--backend", str(args.backend), "--backend-manifest", str(args.backend_manifest),
@@ -137,7 +139,9 @@ def run(args, work, profiles, frontends, excluded):
         if not keys:
             continue
         recipe, _, queries = acceptance_profiles.load_recipe({"corpus": corpus}, profile)
-        native_frontends = {"lsp", "native"} | ({"hybrid"} if recipe.get("indexedAdmission") else set())
+        native_frontends = {"lsp", "native"}
+        if recipe.get("indexedAdmission") or recipe.get("hybridRefusals"):
+            native_frontends.add("hybrid")
         for frontend, key in keys.items():
             probe_ids = ["tool-catalog"] if frontend == "native" else [query["id"] for query in queries]
             expected_cells[key] = {"identity": {"corpus": corpus, "profile": profile},
@@ -199,7 +203,8 @@ def run(args, work, profiles, frontends, excluded):
     statuses = ({row["status"] for row in verdicts.values()} - {"NOT APPLICABLE"}) | {row["status"] for row in controls.values()}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
     return {"status": status, "scope": "pinned semantic profiles", "candidateRevision": manifest["revision"], "host": host,
-            "archiveSHA256": args.sha256, "candidateSHA256": archive["candidateSHA256"], "profiles": profiles,
+            "archiveSHA256": args.sha256, "candidateSHA256": archive["candidateSHA256"], "backendSHA256": archive["backendSHA256"],
+            "profiles": profiles,
             "frontends": frontends, "cells": verdicts, "controls": controls,
             "byCorpusProfile": acceptance_verdict.profile_summaries(expected_cells, verdicts)}
 
@@ -288,7 +293,7 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
             raise ValueError(f"unrecognized packed cell in host evidence: {key}")
         identity = cell["identity"]
         if (identity["host"] != report["host"] or identity["archiveSHA256"] != report["archiveSHA256"]
-                or identity["candidateSHA256"] != report["candidateSHA256"]):
+                or identity["candidateSHA256"] != report["candidateSHA256"] or identity["backendSHA256"] != report["backendSHA256"]):
             raise ValueError(f"the packed cell uses a different native archive: {key}")
         directory, frontend = key.rsplit("/", 1)
         cell_path = (root / directory / (frontend + "-cell.json")).resolve(strict=True)
@@ -308,6 +313,8 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
                         replay["candidateSHA256"] != identity["candidateSHA256"] or replay["scopeSHA256"] != identity["scopeSHA256"]
                         or not reference.is_relative_to(root) or replay["nativeOracleSHA256"] != scale.digest(reference)):
                     raise ValueError(f"the replay or oracle does not match the passing cell: {key}")
+                scope = (root / directory / "scope.json").resolve(strict=True)
+                verify_frozen_scope(root, scope, reference, cell)
         records.append(record)
     actual = (acceptance_verdict.reduce(plan, scale.digest(plan_path), records, sources, source_digest)["cells"]
               if plan["cells"] else {})
@@ -332,12 +339,35 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
         if row["status"] == "PASS":
             patch_digest = hashlib.sha256(control["append"].encode("utf-8")).hexdigest()
             if (proof["candidateSHA256"] != report["candidateSHA256"] or proof["sourceRevision"] != revisions[control["corpus"]]
+                    or proof["backend"]["backendSHA256"] != report["backendSHA256"]
                     or proof["fixturePatchSHA256"] != patch_digest or proof["controlsManifestSHA256"] != scale.digest(acceptance_control.CONTROLS)
                     or proof["invalidStateCode"] != control["indexedError"] or proof["nativeDiagnostic"]["severity"] != 1
                     or control["diagnosticText"] not in proof["nativeDiagnostic"]["message"]
                     or proof["restoredCheckout"]["beforeSHA256"] != proof["restoredCheckout"]["afterSHA256"]
                     or proof["originalFileSHA256"] != proof["restoredFileSHA256"]):
                 raise ValueError(f"the passing mutation control does not prove the frozen error and restoration: {name}")
+
+
+def verify_frozen_scope(root, scope_file, reference, cell):
+    identity = cell["identity"]
+    if not scope_file.is_relative_to(root) or scale.digest(scope_file) != identity["scopeSHA256"]:
+        raise ValueError(f"the passing cell lacks its recorded scope: {cell['id']}")
+    scope = acceptance_profiles.load(scope_file)
+    recipe, _, queries = acceptance_profiles.load_recipe({"corpus": identity["corpus"]}, identity["profile"])
+    fields = ("moduleMode", "indexTests", "cgo", "tags", "indexedAdmission", "indexedRefusals", "hybridRefusals")
+    target = identity["host"] if recipe["target"] == "host" else recipe["target"]
+    query_ids = [query["id"] for query in queries]
+    if (scope["profileID"] != identity["profile"] or scope["profileManifestSHA256"] != scale.digest(acceptance_profiles.PROFILES)
+            or scope["target"] != target or identity["target"] != target or any(scope.get(key) != recipe.get(key) for key in fields)
+            or cell["probes"] != expected_probes(["tool-catalog"] if cell["frontend"] == "native" else query_ids, cell["frontend"], recipe)):
+        raise ValueError(f"the passing scope differs from its pinned profile: {cell['id']}")
+    native = acceptance_profiles.load(reference)
+    if (native["status"] != "PASS" or native["scopeSHA256"] != identity["scopeSHA256"]
+            or native["sourceRevision"] != identity["fixtureRevision"] or native["corpus"] != identity["corpus"]
+            or native["queryCatalogSHA256"] != scale.digest(oracle.ACCEPTANCE_QUERIES) or native["queries"] != query_ids
+            or native["analysisTarget"] != target or native["indexTests"] != scope["indexTests"]
+            or any(native["tools"][key] != identity[key] for key in ("backendSHA256", "sdkSHA256"))):
+        raise ValueError(f"the independent oracle differs from the passing profile: {cell['id']}")
 
 
 def host_report(argv):

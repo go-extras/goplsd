@@ -29,7 +29,8 @@
         "workspace": "off",
         "selection": "anchor-packages",
         "indexTests": false,
-        "indexedRefusals": {"packages-external-tests": "unsupported_index_query"}
+        "indexedRefusals": {"packages-external-tests": "unsupported_index_query"},
+        "hybridRefusals": {"packages-external-tests": "unsupported_index_query"}
       },
       "gopls-source": {"root": "gopls", "workspace": "off", "selection": "anchor-packages"}
     },

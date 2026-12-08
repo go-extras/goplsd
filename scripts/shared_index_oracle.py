@@ -686,10 +686,13 @@ def campaign_replay(argv):
             if args.frontend == "indexed" and refusal_codes.keys() & expected["answers"].keys():
                 raise ValueError("a frozen query cannot be both positive and refused in the same profile")
             if args.frontend == "hybrid":
-                for name in refusal_codes:
-                    definition = expected["answers"][name]["definition"]
-                    if not definition or any(span[0] not in ("sdk", "modcache") for span in definition):
-                        raise ValueError(f"the native dependency refusal needs an out-of-scope oracle target: {name}")
+                for name, code in refusal_codes.items():
+                    if code == "permission_denied":
+                        definition = expected["answers"][name]["definition"]
+                        if not definition or any(span[0] not in ("sdk", "modcache") for span in definition):
+                            raise ValueError(f"the native dependency refusal needs an out-of-scope oracle target: {name}")
+                    elif name in expected["answers"]:
+                        raise ValueError("a frozen query cannot be both positive and refused in the same profile")
                 queries = [query for query in queries if query["id"] not in refusal_codes]
             _, refusal_queries = read_campaign_queries(prepared, list(refusal_codes))
         native_navigation = args.frontend == "lsp" or args.frontend == "hybrid" and not spec.get("hybridIndexAvailable", True)
@@ -730,8 +733,9 @@ def campaign_replay(argv):
             refusal_codes = {"profile-admission": admission}
         for name, code in refusal_codes.items():
             wanted = {"outcome": "REFUSED", "errorCode": code, "fallback": False}
-            if refusals.get(name) != wanted:
-                differences[name] = {"expected": wanted, "actual": refusals.get(name)}
+            actual = refusals.get(name, {})
+            if any(actual.get(key) != value for key, value in wanted.items()):
+                differences[name] = {"expected": wanted, "actual": actual}
         check = "tool-catalog" if args.frontend == "native" else "profile-admission" if admission else "navigation"
         result = {"status": "FAIL" if differences else "PASS", "corpus": source["corpus"], "scopeSHA256": scope_digest,
                   "analysisTarget": spec["target"], "candidateSHA256": scale.digest(args.broker),

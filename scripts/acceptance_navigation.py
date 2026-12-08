@@ -191,27 +191,33 @@ def mcp_answers(peer, profile, frontend, scope, selected, root, queries, trace):
     return result, provenance
 
 
-def navigation_refusals(peer, scope, selected, root, queries, frontend, trace):
+def navigation_refusals(peer, scope, selected, root, queries, profile, frontend, trace):
     import scale_indexed_mcp
 
     observed = {}
     for spec in queries:
         source = root / spec["file"]
-        if (scope.identify(source) in selected) != (frontend == "hybrid"):
+        expected_code = profile[frontend + "Refusals"][spec["id"]]
+        if (scope.identify(source) in selected) != (expected_code == "permission_denied"):
             raise ValueError(f"refusal probe has an unexpected origin scope: {spec['id']}")
         offset, _ = oracle.query_point(root, spec)
-        tool = "goplsd_index_definition" if frontend == "indexed" else "goplsd_definition"
-        response = trace.call("definition", peer.call, "tools/call",
-                              {"name": tool, "arguments": {"uri": source.as_uri(), "byteOffset": offset}},
-                              probe=spec["id"])
-        refused = response.get("isError") is True
-        payload = response.get("structuredContent") or {}
-        meta = response.get("_meta", {})
-        observed[spec["id"]] = {
-            "outcome": "REFUSED" if refused and not payload.get("locations") else "ACCEPTED",
-            "errorCode": meta.get(scale_indexed_mcp.ERROR_META, {}).get("code"),
-            "fallback": payload.get("engine") == "native-gopls",
-        }
+        prefix = "goplsd_index_" if frontend == "indexed" else "goplsd_"
+        responses = {}
+        for operation in spec["operations"]:
+            arguments = {"uri": source.as_uri(), "byteOffset": offset}
+            if operation == "references":
+                arguments["includeDeclaration"] = spec["includeDeclaration"]
+            response = trace.call(operation, peer.call, "tools/call", {"name": prefix + operation, "arguments": arguments},
+                                  probe=spec["id"])
+            payload = response.get("structuredContent") or {}
+            meta = response.get("_meta", {})
+            responses[operation] = {"outcome": "REFUSED" if response.get("isError") is True and not payload.get("locations") else "ACCEPTED",
+                                    "errorCode": meta.get(scale_indexed_mcp.ERROR_META, {}).get("code"),
+                                    "fallback": payload.get("engine") == "native-gopls"}
+        outcome = next(iter(responses.values()))
+        if any(response != outcome for response in responses.values()):
+            outcome = {"outcome": "MIXED", "errorCode": None, "fallback": any(row["fallback"] for row in responses.values())}
+        observed[spec["id"]] = dict(outcome, operations=responses)
     return observed
 
 
@@ -239,4 +245,4 @@ def product_answers(args, profile, environment, scope, selected, root, queries, 
 
         answers, provenance = navigation()
         repeat_navigation(profile.get("warmRepeats", 0), trace, (answers, provenance), navigation)
-        return answers, catalog, provenance, navigation_refusals(peer, scope, selected, root, refusals, args.frontend, trace)
+        return answers, catalog, provenance, navigation_refusals(peer, scope, selected, root, refusals, profile, args.frontend, trace)

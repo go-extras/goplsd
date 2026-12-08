@@ -601,7 +601,8 @@ def record_evidence(args):
     print(args.output)
 
 
-def collect_evidence(directory, jobs, expected_revision, require_macos_signing=False, windows_publisher_subject=None):
+def collect_evidence(directory, jobs, expected_revision, require_macos_signing=False, windows_publisher_subject=None,
+                     campaign=None):
     if not isinstance(jobs, dict) or set(jobs) != {"native", "quality"} or any(value.get("result") != "success" for value in jobs.values()):
         raise ValueError("Every mandatory workflow job must succeed")
     reports = [read_json(path) for path in sorted(Path(directory).glob("qualification-*.json"))]
@@ -670,7 +671,22 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
         identities.add((manifest["version"], manifest["revision"], manifest["goVersion"], manifest["backend"]["variant"], manifest["backend"]["patchSHA256"]))
     if len(identities) != 1:
         raise ValueError("Platform evidence describes different release candidates")
-    return {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"], "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports}, "signing": signing, "supportingArtifacts": supporting, "publication": "not-performed"}
+    accepted = {"format": 1, "qualified": True, "revision": expected_revision, "version": reports[0]["version"],
+                "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports},
+                "signing": signing, "supportingArtifacts": supporting, "publication": "not-performed"}
+    if campaign is not None:
+        campaign_bytes = Path(campaign).read_bytes()
+        summary = json.loads(campaign_bytes)
+        hosts = {"linux/amd64", "darwin/arm64"}
+        observed = summary.get("hosts", {})
+        archives = {report["target"]: report["sha256"] for report in reports}
+        if (summary.get("scope") != "native host semantic matrix" or summary.get("status") != "PASS"
+                or summary.get("candidateRevision") != expected_revision or not isinstance(observed, dict) or observed.keys() != hosts
+                or any(row.get("status") != "PASS" or row.get("archiveSHA256") != archives[host] or not row.get("cells")
+                       for host, row in observed.items())):
+            raise ValueError("Semantic campaign evidence differs from the qualified release archives")
+        accepted["semanticCampaign"] = {"file": Path(campaign).name, "sha256": hashlib.sha256(campaign_bytes).hexdigest()}
+    return accepted
 
 
 def changelog_section(text, version):
@@ -709,8 +725,9 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
     accepted = read_json(acceptance_path)
     # Recompute the inventory from the retained evidence instead of trusting
     # the stored summary: logs, soak reports and archives are checked again.
+    campaign = sibling(directory, accepted["semanticCampaign"]["file"]) if "semanticCampaign" in accepted else None
     recomputed = collect_evidence(directory, {"native": {"result": "success"}, "quality": {"result": "success"}},
-                                  revision, require_macos_signing, windows_publisher_subject)
+                                  revision, require_macos_signing, windows_publisher_subject, campaign)
     if accepted != recomputed:
         raise ValueError("Stored acceptance inventory differs from the retained qualification evidence")
     if accepted["version"] != version:
@@ -806,6 +823,7 @@ def main():
     collect.add_argument("--output", required=True)
     collect.add_argument("--require-macos-signing", action="store_true")
     collect.add_argument("--windows-publisher-subject")
+    collect.add_argument("--campaign")
     stage = commands.add_parser("stage")
     stage.add_argument("--directory", required=True)
     stage.add_argument("--acceptance", required=True)
@@ -830,7 +848,7 @@ def main():
                                        args.require_macos_signing, args.windows_publisher_subject)))
     else:
         result = collect_evidence(args.directory, json.loads(args.jobs_json), args.revision,
-                                  args.require_macos_signing, args.windows_publisher_subject)
+                                  args.require_macos_signing, args.windows_publisher_subject, args.campaign)
         Path(args.output).write_bytes(encoded(result))
         print(json.dumps(result))
 

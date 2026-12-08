@@ -74,9 +74,9 @@ def load_recipe(source, name):
                 (recipe["indexTests"] or q["scope"] != "test")]
     if not selected or recipe["selection"] not in ("anchor-packages", "main-modules"):
         raise ValueError("invalid campaign package selection")
+    excluded_tests = {q["id"] for q in queries if not recipe["indexTests"] and
+                      q["module"] in modules and q["scope"] == "test"}
     if refusals := recipe.get("indexedRefusals"):
-        excluded_tests = {q["id"] for q in queries if not recipe["indexTests"] and
-                          q["module"] in modules and q["scope"] == "test"}
         if not refusals.keys() <= excluded_tests or any(code != "unsupported_index_query" for code in refusals.values()):
             raise ValueError("the profile cannot prove its declared test-source refusals")
     if "indexedAdmission" in recipe and (recipe["indexedAdmission"] != "unsupported_index_profile"
@@ -84,9 +84,11 @@ def load_recipe(source, name):
         raise ValueError("the declared profile refusal requires native cgo")
     if refusals := recipe.get("hybridRefusals"):
         dependencies = {q["id"] for q in selected if q["scope"] == "dependency" and q["operations"] == ["definition"]}
-        if not recipe.get("indexedAdmission") or not refusals.keys() <= dependencies or any(
-                code != "permission_denied" for code in refusals.values()):
-            raise ValueError("native dependency refusals require pinned out-of-scope definitions")
+        allowed = {query: "unsupported_index_query" for query in excluded_tests}
+        if recipe.get("indexedAdmission"):
+            allowed.update({query: "permission_denied" for query in dependencies})
+        if any(allowed.get(query) != code for query, code in refusals.items()):
+            raise ValueError("hybrid refusals require pinned out-of-scope origins or definitions")
     return recipe, modules, selected
 
 
