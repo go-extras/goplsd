@@ -5,7 +5,9 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -16,6 +18,7 @@ import scale_worktrees
 
 BASE_MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
 MANIFEST = Path(os.environ.get("GOPLSD_QUALIFICATION_MANIFEST", BASE_MANIFEST)).resolve()
+ACCEPTANCE_SOURCES = BASE_MANIFEST.parents[1] / "qualification/acceptance-sources.json"
 OPERATIONS = ("definition", "references")
 ANALYSIS_TARGETS = ("linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64")
 LAYOUT_PROBE = BASE_MANIFEST.with_name("layout-probe.json")
@@ -182,6 +185,15 @@ def workspace_patterns(go, root, env, timeout, workspace):
     return env, [str(module / "...") for module in modules]
 
 
+def checkout_frozen_repository(repository, revision, remote, env):
+    repository.mkdir()
+    scale.git(repository, "init", "--quiet", env=env)
+    scale.git(repository, "fetch", "--quiet", "--depth=1", remote, revision, env=env)
+    scale.git(repository, "checkout", "--quiet", "--detach", "FETCH_HEAD", env=env)
+    if scale.git(repository, "rev-parse", "HEAD", env=env) != revision:
+        raise ValueError("prepared repository differs from the frozen revision")
+
+
 def prepare(args):
     protocol = manifest()
     fixture = protocol["corpora"][args.corpus]
@@ -200,13 +212,8 @@ def prepare(args):
         revision = scale.git(repository, "rev-parse", "HEAD", env=env)
     else:
         revision = fixture["revision"]
-        repository.mkdir()
-        scale.git(repository, "init", "--quiet", env=env)
         remote = str(args.source.resolve()) if args.source else fixture["repository"]
-        scale.git(repository, "fetch", "--quiet", "--depth=1", remote, revision, env=env)
-        scale.git(repository, "checkout", "--quiet", "--detach", "FETCH_HEAD", env=env)
-        if scale.git(repository, "rev-parse", "HEAD", env=env) != revision:
-            raise ValueError("prepared repository differs from the frozen revision")
+        checkout_frozen_repository(repository, revision, remote, env)
     def prepare_exports(root):
         selected_env, pattern = workspace_patterns(args.go, root, env, args.timeout, workspace)
         scale.run(args.go, "list", "-deps", "-export", *pattern, cwd=root, env=selected_env, timeout=args.timeout)
@@ -475,7 +482,91 @@ def precompute(args, run):
     return result
 
 
-def main():
+def verify_mirror(argv):
+    import oracle_test_scope
+
+    parser = argparse.ArgumentParser(description="Verify an owned test-excluded native oracle mirror")
+    parser.add_argument("--scope", type=Path, required=True)
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    go = scale.resolve_go(scale.absolute_program(args.go))
+    spec = json.loads(args.scope.read_text(encoding="utf-8"))
+    target, mode, cgo = spec["target"], spec["moduleMode"], spec["cgo"]
+    if target not in ANALYSIS_TARGETS or mode not in ("readonly", "vendor") or type(cgo) is not bool:
+        raise ValueError("unsupported mirror build profile")
+    goos, goarch = target.split("/")
+    module_cache = Path(spec["moduleCache"]).resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="si-mirror-proof-") as scratch:
+        work = Path(scratch)
+        env = scale.environment(work, go, offline=True)
+        env.update(GOOS=goos, GOARCH=goarch, GOFLAGS="-mod=" + mode, CGO_ENABLED=str(int(cgo)),
+                   GOMODCACHE=str(module_cache))
+        Path(env["HOME"]).mkdir()
+        sdk = Path(scale.run(go, "env", "GOROOT", env=env, timeout=args.timeout))
+
+        def scope(name):
+            section = spec[name]
+            roots = {identity: Path(path).resolve(strict=True) for identity, path in section["roots"].items()}
+            return roots, dict(env, GOWORK=section["workspace"], GOCACHE=str(work / (name + "-build"))), section["patterns"]
+
+        try:
+            proof = oracle_test_scope.verify(go, scope("original"), scope("mirror"), {"sdk": sdk, "modcache": module_cache},
+                                             spec["tags"], args.timeout)
+        except oracle_test_scope.TestScopeBlocked as error:
+            scale.dump(args.output, {"status": "BLOCKED", "reason": str(error)})
+            return 1
+    scale.dump(args.output, {"status": "PASS", "goExecutableSHA256": scale.digest(go), **proof})
+    return 0
+
+
+def prepare_acceptance_source(argv):
+    sources = json.loads(ACCEPTANCE_SOURCES.read_text(encoding="utf-8"))
+    corpora = {fixture["id"]: fixture for fixture in sources["corpora"]}
+    if sources["format"] != 1 or len(corpora) != len(sources["corpora"]):
+        raise ValueError("unsupported or ambiguous acceptance source manifest")
+    parser = argparse.ArgumentParser(description="Prepare a pinned acceptance source checkout")
+    parser.add_argument("corpus", choices=corpora)
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--source", type=Path, help="existing Git repository holding the pinned commit")
+    parser.add_argument("--go", default="go")
+    args = parser.parse_args(argv)
+    go = scale.resolve_go(scale.absolute_program(args.go))
+    fixture = corpora[args.corpus]
+    wanted = {item["path"]: item["gitBlob"] for item in fixture["licenseFiles"]}
+    wanted["go.mod"] = fixture["rootModule"]["gitBlob"]
+    if "committedWorkspace" in fixture:
+        wanted["go.work"] = fixture["committedWorkspace"]["gitBlob"]
+    prepared = args.prepared.resolve()
+    prepared.mkdir(parents=True)
+    try:
+        env = scale.environment(prepared, go, offline=True)
+        Path(env["HOME"]).mkdir()
+        repository = prepared / "repository"
+        remote = str(args.source.resolve(strict=True)) if args.source else fixture["repository"]
+        checkout_frozen_repository(repository, fixture["revision"], remote, env)
+        for path, digest in sorted(wanted.items()):
+            if scale.git(repository, "rev-parse", "HEAD:" + path, env=env) != digest:
+                raise ValueError("source manifest does not match the pinned " + path)
+        files = scale.git(repository, "ls-files", "-z", env=env).split("\0")[:-1]
+        scale.dump(prepared / "source.json", {"corpus": args.corpus, "revision": fixture["revision"],
+                   "sourceManifestSHA256": scale.digest(ACCEPTANCE_SOURCES), "gitBlobs": wanted,
+                   "trackedFiles": len(files), "trackedGoFiles": sum(path.endswith(".go") for path in files)})
+    except BaseException:
+        shutil.rmtree(prepared)
+        raise
+    return 0
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["verify-mirror"]:
+        return verify_mirror(argv[1:])
+    if argv[:1] == ["prepare-source"]:
+        return prepare_acceptance_source(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "oracle"))
     parser.add_argument("corpus", choices=manifest()["corpora"])
@@ -491,7 +582,7 @@ def main():
     parser.add_argument("--layout-study", action="store_true", help="add the fixed frequent-reference probe")
     parser.add_argument("--index-tests", action="store_true",
                         help="retain selected test files and native references in the independent oracle")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.prepared = args.prepared.resolve()
     args.go = scale.resolve_go(scale.absolute_program(args.go))
     if args.action == "prepare":
@@ -514,4 +605,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -204,6 +204,40 @@ python3 scripts/shared_index_oracle.py oracle x-tools --prepared "$fixture" \
   --backend "$backend" --go "$go" --output "$oracle"
 ```
 
+The [campaign source pins](../research/qualification/acceptance-sources.json)
+are separate from the historical Ptah and x/tools inputs. To fetch a source
+pin into a disposable directory and record its checked Git blobs and tracked
+file counts, run:
+
+```sh
+python3 scripts/shared_index_oracle.py prepare-source ptah-current \
+  --prepared "$fixture" --go "$go"
+```
+
+`--source` can point at a local Git repository containing the pinned commit.
+`source.json` is source-preparation evidence. Profile setup, dependency caches,
+and the native oracle are separate stages.
+
+Before a new test-excluded probe uses a native oracle mirror, verify that
+removing the selected `_test.go` files preserves the production package and
+replacement graphs, source bytes, and embedded or other non-Go inputs. This
+requires two owned trees and a scope JSON with `original` and `mirror`
+sections. Each section supplies `roots` keyed by `checkout` and any declared
+replacement names, `patterns` for its `go list`, and `workspace` as an
+absolute `go.work` path or `off`. The shared settings are `target`, `tags`,
+`cgo`, `moduleMode`, and an absolute prepared `moduleCache`.
+
+```sh
+python3 scripts/shared_index_oracle.py verify-mirror --scope "$scope_json" \
+  --go "$go" --output "$mirror_proof"
+```
+
+The comparison uses offline Go download settings. A graph change yields
+`BLOCKED`, including when the removal changes a production `go:embed` input.
+A `PASS` records the removal manifest and establishes only that the mirror
+represents the declared scope. Product answers still need independent native
+LSP comparison.
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
