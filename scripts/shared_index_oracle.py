@@ -552,13 +552,33 @@ def prepare_acceptance_source(argv):
             if scale.git(repository, "rev-parse", "HEAD:" + path, env=env) != digest:
                 raise ValueError("source manifest does not match the pinned " + path)
         files = scale.git(repository, "ls-files", "-z", env=env).split("\0")[:-1]
+        counts = {"trackedFiles": len(files), "trackedGoFiles": sum(path.endswith(".go") for path in files)}
+        if counts != fixture["sourceCounts"]:
+            raise ValueError("source manifest does not match the pinned file counts")
         scale.dump(prepared / "source.json", {"corpus": args.corpus, "revision": fixture["revision"],
-                   "sourceManifestSHA256": scale.digest(ACCEPTANCE_SOURCES), "gitBlobs": wanted,
-                   "trackedFiles": len(files), "trackedGoFiles": sum(path.endswith(".go") for path in files)})
+                   "sourceManifestSHA256": scale.digest(ACCEPTANCE_SOURCES), "gitBlobs": wanted, **counts})
     except BaseException:
         shutil.rmtree(prepared)
         raise
     return 0
+
+
+def report_campaign(argv):
+    import acceptance_verdict
+
+    parser = argparse.ArgumentParser(description="Check required cells against a frozen acceptance plan")
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--cell", nargs="*", type=Path, default=[])
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        plan = json.loads(args.plan.read_text(encoding="utf-8"))
+        records = [json.loads(path.read_text(encoding="utf-8")) for path in args.cell]
+        verdict = acceptance_verdict.reduce(plan, scale.digest(args.plan), records)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        verdict = {"status": "BLOCKED", "reason": str(error)}
+    scale.dump(args.output, verdict)
+    return 0 if verdict["status"] == "PASS" else 1
 
 
 def main(argv=None):
@@ -567,6 +587,8 @@ def main(argv=None):
         return verify_mirror(argv[1:])
     if argv[:1] == ["prepare-source"]:
         return prepare_acceptance_source(argv[1:])
+    if argv[:1] == ["campaign-report"]:
+        return report_campaign(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "oracle"))
     parser.add_argument("corpus", choices=manifest()["corpora"])

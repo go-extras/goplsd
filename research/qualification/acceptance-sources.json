@@ -18,6 +18,10 @@
         "go": "1.26.7",
         "gitBlob": "e22e45dae81a63e2b6ed03f654a4ff3e6cdff348",
         "toolchain": "go1.27.4"
+      },
+      "sourceCounts": {
+        "trackedFiles": 12715,
+        "trackedGoFiles": 11306
       }
     },
     {
@@ -77,6 +81,10 @@
           "staging/src/k8s.io/sample-controller",
           "staging/src/k8s.io/streaming"
         ]
+      },
+      "sourceCounts": {
+        "trackedFiles": 32103,
+        "trackedGoFiles": 18376
       }
     },
     {
@@ -115,6 +123,10 @@
           "tools/rw-heatmaps",
           "tools/testgrid-analysis"
         ]
+      },
+      "sourceCounts": {
+        "trackedFiles": 1518,
+        "trackedGoFiles": 1107
       }
     },
     {
@@ -182,6 +194,10 @@
           "pkg/storage/unified/resourcepb",
           "pkg/util/sqlite"
         ]
+      },
+      "sourceCounts": {
+        "trackedFiles": 25609,
+        "trackedGoFiles": 7785
       }
     },
     {
@@ -200,6 +216,10 @@
         "path": "golang.org/x/tools",
         "go": "1.26.0",
         "gitBlob": "5a254784858aed929286a2fe5b7f90111e6572ef"
+      },
+      "sourceCounts": {
+        "trackedFiles": 2964,
+        "trackedGoFiles": 1989
       }
     },
     {
@@ -228,6 +248,10 @@
           "internal/tools",
           "web/ui/mantine-ui/src/promql/tools"
         ]
+      },
+      "sourceCounts": {
+        "trackedFiles": 1782,
+        "trackedGoFiles": 773
       }
     },
     {
@@ -246,6 +270,10 @@
         "path": "github.com/cilium/cilium",
         "go": "1.27",
         "gitBlob": "0334b43f4ff6b290e30996ac2f47c18816da5d71"
+      },
+      "sourceCounts": {
+        "trackedFiles": 28014,
+        "trackedGoFiles": 20919
       }
     },
     {
@@ -264,6 +292,10 @@
         "path": "tailscale.com",
         "go": "1.27.4",
         "gitBlob": "811596b2b63ace1c2c8c56cdc0d17d49ad1878bd"
+      },
+      "sourceCounts": {
+        "trackedFiles": 3221,
+        "trackedGoFiles": 2738
       }
     },
     {
@@ -287,6 +319,10 @@
         "path": "github.com/ethereum/go-ethereum",
         "go": "1.25.0",
         "gitBlob": "1f2e76ff451a82083c249d5cc8af0f5eccf2cc45"
+      },
+      "sourceCounts": {
+        "trackedFiles": 2476,
+        "trackedGoFiles": 1491
       }
     },
     {
@@ -305,6 +341,10 @@
         "path": "github.com/gohugoio/hugo",
         "go": "1.27.0",
         "gitBlob": "e957ac67ab8a6eaed86b99b08659fe54204badc9"
+      },
+      "sourceCounts": {
+        "trackedFiles": 2628,
+        "trackedGoFiles": 919
       }
     }
   ]

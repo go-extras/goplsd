@@ -238,6 +238,13 @@ A `PASS` records the removal manifest and establishes only that the mirror
 represents the declared scope. Product answers still need independent native
 LSP comparison.
 
+Reduce the recorded cell files against their preregistered plan with
+`shared_index_oracle.py campaign-report --plan "$plan" --cell "$raw" --output "$report"`.
+Only a complete `PASS` returns zero. The plan binds each applicable cell to
+its candidate and fixture digests, profile, target, cache states, and expected
+probes. Evidence with a different plan digest, an unexpected refusal or
+fallback, or a missing required observation cannot pass.
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies

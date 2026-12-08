@@ -1,5 +1,6 @@
 """Exercise the acceptance stages against owned Git and Go fixtures."""
 
+from copy import deepcopy
 import json
 from pathlib import Path
 import shutil
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import acceptance_verdict
 import oracle_test_scope
 import scale
 import shared_index_oracle
@@ -136,6 +138,7 @@ class AcceptanceSourcesTests(unittest.TestCase):
                       "Test acceptance source", env=env)
             revision = scale.git(repo, "rev-parse", "HEAD", env=env)
             fixture = {"id": "fixture", "repository": "https://example.invalid/repository.git", "revision": revision,
+                       "sourceCounts": {"trackedFiles": 3, "trackedGoFiles": 1},
                        "rootModule": {"gitBlob": scale.git(repo, "rev-parse", "HEAD:go.mod", env=env)},
                        "licenseFiles": [{"path": "LICENSE", "gitBlob": scale.git(repo, "rev-parse", "HEAD:LICENSE", env=env)}]}
             manifest = root / "sources.json"
@@ -149,12 +152,95 @@ class AcceptanceSourcesTests(unittest.TestCase):
                 self.assertEqual(prepared["trackedGoFiles"], 1)
                 self.assertEqual(prepared["trackedFiles"], 3)
 
+                fixture["sourceCounts"]["trackedGoFiles"] = 0
+                scale.dump(manifest, {"format": 1, "corpora": [fixture]})
+                with self.assertRaisesRegex(ValueError, "does not match the pinned file counts"):
+                    shared_index_oracle.main(args + ["--prepared", str(root / "rejected")])
+                fixture["sourceCounts"]["trackedGoFiles"] = 1
                 fixture["rootModule"]["gitBlob"] = "0" * 40
                 scale.dump(manifest, {"format": 1, "corpora": [fixture]})
                 with self.assertRaisesRegex(ValueError, "does not match the pinned go.mod"):
                     shared_index_oracle.main(args + ["--prepared", str(root / "rejected")])
                 self.assertFalse((root / "rejected").exists())
                 self.assertTrue((output / "source.json").is_file())
+
+
+class CampaignVerdictTests(unittest.TestCase):
+    def setUp(self):
+        self.digest = "a" * 64
+        self.revision = "b" * 40
+        identity = {key: self.digest for key in acceptance_verdict.IDENTITY_DIGESTS}
+        identity.update(fixtureRevision="c" * 40, patches=[], corpus="fixture", profile={"indexTests": False},
+                        host="linux/amd64", target="linux/arm64",
+                        cacheStates={key: "empty" for key in acceptance_verdict.CACHE_KINDS})
+        self.case = {"id": "fixture/indexed", "identity": identity,
+                     "probes": {"definition": {"outcome": "ACCEPT", "engine": "indexed"},
+                                "refusal": {"outcome": "REFUSE", "errorCode": "unsupported_index_query"}}}
+        self.plan = {"format": 1, "candidateRevision": self.revision, "frozenAt": "2026-01-01T00:00:00Z",
+                     "cells": [self.case, {"id": "fixture/excluded", "notApplicable": "requires a native cgo host"}]}
+        self.evidence = {"cell": self.case["id"], "status": "PASS", "identity": deepcopy(identity),
+                         "candidateRevision": self.revision, "planSHA256": self.digest,
+                         "startedAt": "2026-01-01T01:00:00Z", "finishedAt": "2026-01-01T01:01:00Z",
+                         "system": {"target": "linux/amd64", "filesystem": "ext4", "logicalCPUs": 8, "memoryBytes": 1000},
+                         "seed": 42, "command": ["fixture-run"],
+                         "probes": {"definition": {"outcome": "ACCEPTED", "oracleMatch": True, "answerCount": 2,
+                                                   "engine": "indexed", "fallback": False},
+                                    "refusal": {"outcome": "REFUSED", "errorCode": "unsupported_index_query", "fallback": False}}}
+
+    def verdict(self, *records):
+        return acceptance_verdict.reduce(self.plan, self.digest, list(records))
+
+    def test_complete_match_distinguishes_success_and_expected_refusal(self):
+        result = self.verdict(self.evidence)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["cells"][self.case["id"]]["probes"],
+                         {"accepted": 1, "refused": 1, "failed": 0, "fallbacks": 0, "total": 2})
+        self.assertEqual(result["cells"]["fixture/excluded"]["status"], "NOT APPLICABLE")
+
+    def test_absence_stale_identity_and_duplicates_cannot_pass(self):
+        self.assertEqual(self.verdict()["status"], "BLOCKED")
+        for field in ("candidateRevision", "planSHA256", "startedAt"):
+            with self.subTest(field=field):
+                stale = deepcopy(self.evidence)
+                stale[field] = "2025-01-01T00:00:00Z" if field == "startedAt" else "0" * len(stale[field])
+                self.assertEqual(self.verdict(stale)["status"], "BLOCKED")
+        self.evidence["identity"]["cacheStates"]["sqlite"] = "restored"
+        self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
+        with self.assertRaisesRegex(ValueError, "duplicate cell evidence"):
+            self.verdict(self.evidence, self.evidence)
+
+    def test_wrong_refusal_or_shrunk_answer_cannot_pass(self):
+        self.evidence["probes"]["refusal"]["errorCode"] = "not_ready"
+        self.assertEqual(self.verdict(self.evidence)["status"], "FAIL")
+        self.evidence["probes"]["refusal"]["errorCode"] = "unsupported_index_query"
+        self.evidence["probes"]["definition"]["fallback"] = True
+        self.assertEqual(self.verdict(self.evidence)["status"], "FAIL")
+        self.evidence["probes"]["definition"]["fallback"] = False
+        self.evidence["probes"]["definition"]["answerCount"] = 0
+        self.assertEqual(self.verdict(self.evidence)["status"], "FAIL")
+        self.evidence["probes"].pop("definition")
+        self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
+
+    def test_performance_requires_frozen_budget_and_actual_measurement(self):
+        self.case["performanceRequired"] = True
+        self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
+        self.case["budget"] = {"baselineSHA256": self.digest, "max": {"warmP50Ms": 110}}
+        self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
+        self.evidence["metrics"] = {"warmP50Ms": 111}
+        self.assertEqual(self.verdict(self.evidence)["status"], "FAIL")
+        self.evidence["metrics"]["warmP50Ms"] = 110
+        self.assertEqual(self.verdict(self.evidence)["status"], "PASS")
+
+    def test_cli_writes_blocked_verdict_when_required_evidence_is_missing(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-report-") as temporary:
+            root = Path(temporary)
+            plan, report = root / "plan.json", root / "report.json"
+            scale.dump(plan, self.plan)
+            result = shared_index_oracle.main(["campaign-report", "--plan", str(plan), "--output", str(report)])
+            self.assertEqual(result, 1)
+            verdict = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(verdict["status"], "BLOCKED")
+            self.assertIn("missing required cell evidence", verdict["cells"][self.case["id"]]["reason"])
 
 
 if __name__ == "__main__":
