@@ -496,7 +496,9 @@ at the same point using the frozen `maxReferenceLoad1Before` limit. Each wait
 is bounded by `--timeout` and occurs before the navigation timer starts. The
 frozen plan checks the starting load of both arms. The final load is diagnostic and
 includes the workload itself. A missing load limit blocks the performance
-measurement. Both traces must contain one timed response per positive probe
+measurement. Recovery controls wait for the same load ceiling before the
+scenario starts, apart from the recorded interval from repair to a correct
+answer. Both navigation traces must contain one timed response per positive probe
 operation in the first round and in every frozen warm round. Missing or
 repeated measurements block the result. The semantic sweep carries no default
 performance or recovery limits.

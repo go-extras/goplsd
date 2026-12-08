@@ -334,6 +334,7 @@ def main(argv):
     parser.add_argument("--go", default="go")
     parser.add_argument("--broker", type=scale.absolute_program)
     parser.add_argument("--calibrate", action="store_true", help="measure repaired navigation using independent private gopls")
+    parser.add_argument("--max-reference-load1", type=float, help="starting load limit before calibration of the recovery scenario")
     parser.add_argument("--recovery-plan", type=Path, help="frozen candidate and recovery budget JSON")
     parser.add_argument("--baseline", type=Path, help="raw campaign-control calibration report")
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
@@ -344,6 +345,8 @@ def main(argv):
     args = parser.parse_args(argv)
     if args.timeout <= 0 or not 0 <= args.warm_repeats <= 20:
         parser.error("--timeout must be positive and --warm-repeats must be between zero and twenty")
+    if args.max_reference_load1 is not None and (not args.calibrate or not acceptance_verdict.metric(args.max_reference_load1)):
+        parser.error("--max-reference-load1 requires calibration and a nonnegative, finite load limit")
     if args.calibrate and (args.broker or args.recovery_plan or args.baseline) or not args.calibrate and not args.broker:
         parser.error("calibration takes only oracle inputs and indexed replay requires --broker")
     result = {"status": "BLOCKED", "stage": "preflight", "control": args.control,
@@ -352,7 +355,15 @@ def main(argv):
         with tempfile.TemporaryDirectory(prefix="si-control-") as directory:
             record_load = args.calibrate or args.recovery_plan is not None or args.baseline is not None
             if record_load:
-                result["referenceLoadBefore"] = os.getloadavg()
+                arm = "recovery calibration" if args.calibrate else "recovery candidate"
+                limit = args.max_reference_load1
+                if not args.calibrate:
+                    if args.recovery_plan is None or args.baseline is None:
+                        raise ValueError("recovery qualification needs a frozen plan and oracle baseline")
+                    limit = acceptance_profiles.load(args.recovery_plan).get("maxReferenceLoad1Before")
+                    if not acceptance_verdict.metric(limit):
+                        raise ValueError("missing or invalid frozen recovery reference host load1 limit")
+                result["referenceLoadBefore"] = acceptance_runtime.reference_start(limit, args.timeout, arm)
             run(args, Path(directory).resolve(), result)
             if record_load:
                 result["referenceLoadAfter"] = os.getloadavg()

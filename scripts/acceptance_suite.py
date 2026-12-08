@@ -130,6 +130,8 @@ def run_controls(args, go, work, profiles):
         path.parent.mkdir(exist_ok=True)
         invocation = control_invocation(args, go, name, path, args.warm_repeats)
         invocation.extend(["--calibrate"] if args.calibrate else ["--broker", str(args.broker)])
+        if args.calibrate and (limit := getattr(args, "max_reference_load1", None)) is not None:
+            invocation.extend(("--max-reference-load1", str(limit)))
         local = work / control["corpus"] / "source" / "repository"
         if local.is_dir():
             invocation.extend(("--source", str(local)))

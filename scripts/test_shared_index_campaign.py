@@ -976,6 +976,23 @@ class PackagedCellTests(unittest.TestCase):
                 acceptance_runtime.reference_start(3, 5, "candidate")
             sleep.assert_called_once_with(5)
 
+    def test_recovery_waits_for_reference_load_before_starting_the_control(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-recovery-load-") as temporary:
+            root = Path(temporary).resolve()
+            output, plan, baseline = (root / name for name in ("result.json", "plan.json", "baseline.json"))
+            scale.dump(plan, {"maxReferenceLoad1Before": 3})
+            command = ["--control", "x-tools-analysis-type-error", "--backend", str(root / "gopls"),
+                       "--backend-manifest", str(root / "manifest.json"), "--output", str(output), "--timeout", "10"]
+            for arm, flags in (("calibration", ["--calibrate", "--max-reference-load1", "3"]),
+                               ("candidate", ["--broker", str(root / "goplsd"), "--recovery-plan", str(plan),
+                                              "--baseline", str(baseline)])):
+                with (self.subTest(arm=arm), patch.object(acceptance_control, "run") as run,
+                      patch.object(acceptance_runtime, "reference_start", side_effect=ValueError("reference host stayed busy")) as wait):
+                    self.assertEqual(acceptance_control.main(command + flags), 1)
+                    wait.assert_called_once_with(3, 10, "recovery " + arm)
+                    run.assert_not_called()
+                    self.assertEqual(acceptance_profiles.load(output)["status"], "BLOCKED")
+
     def test_native_compiler_preserves_the_macos_sdk_when_resolving_clang(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-cgo-compiler-") as temporary:
             work = Path(temporary).resolve()
