@@ -1,0 +1,189 @@
+{
+  "format": 1,
+  "corpus": "prometheus",
+  "revision": "24980420784ae1e9a04e1b0ba8269181ae726984",
+  "note": "Anchors are frozen before any oracle or candidate run. Expected locations come from the native LSP oracle of the qualified gopls executable. model/labels has three mutually exclusive Labels implementations: the default profile selects labels_stringlabels.go, the slicelabels tag selects labels_slicelabels.go. Queries without a profile use the default build.",
+  "queries": [
+    {
+      "id": "build-tag-method-default",
+      "category": "build-profile",
+      "file": "promql/functions.go",
+      "anchor": "hq, hqAnnos := HistogramQuantile(q, sample.H, sample.Metric.Get(",
+      "token": "Get",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "definitionFile": "model/labels/labels_stringlabels.go"
+      }
+    },
+    {
+      "id": "build-tag-method-slicelabels",
+      "category": "build-profile",
+      "file": "promql/functions.go",
+      "anchor": "hq, hqAnnos := HistogramQuantile(q, sample.H, sample.Metric.Get(",
+      "token": "Get",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "profile": {
+        "tags": [
+          "slicelabels"
+        ]
+      },
+      "boundary": {
+        "definitionFile": "model/labels/labels_slicelabels.go"
+      }
+    },
+    {
+      "id": "dependency-constant",
+      "category": "dependency",
+      "file": "promql/functions.go",
+      "anchor": "sample.Metric.Get(model.MetricNameLabel), args[0].PositionRange())",
+      "token": "MetricNameLabel",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "dependencyModule": "github.com/prometheus/common"
+      }
+    },
+    {
+      "id": "build-tag-constructor",
+      "category": "cross-package",
+      "file": "storage/interface.go",
+      "anchor": "return labels.FromStrings(s.labelSet...)",
+      "token": "FromStrings",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "definitionFile": "model/labels/labels_stringlabels.go"
+      }
+    },
+    {
+      "id": "cross-package-func",
+      "category": "cross-package",
+      "file": "promql/parser/parse.go",
+      "anchor": "nameMatcher, err := labels.NewMatcher(labels.MatchEqual, labels.MetricName, vs.Name)",
+      "token": "NewMatcher",
+      "operations": [
+        "definition",
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "generic-type-instantiation",
+      "category": "generic",
+      "file": "promql/engine.go",
+      "anchor": "zeropool.Pool[[]FPoint]",
+      "token": "Pool",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "field-references",
+      "category": "field",
+      "file": "promql/engine.go",
+      "anchor": "fPointPool zeropool.Pool[[]FPoint]",
+      "token": "fPointPool",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "interface-references",
+      "category": "interface",
+      "file": "storage/interface.go",
+      "anchor": "type Queryable interface",
+      "token": "Queryable",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "interface-method-call",
+      "category": "method",
+      "file": "scrape/scrape.go",
+      "anchor": "ref, err = app.Append(ref, lset, t, val)",
+      "token": "Append",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "engine-method-call",
+      "category": "method",
+      "file": "web/api/v1/api.go",
+      "anchor": "qry, err := api.QueryEngine.NewInstantQuery(ctx, api.Queryable, opts, r.FormValue(\"query\"), ts)",
+      "token": "NewInstantQuery",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "engine-method-references",
+      "category": "method",
+      "file": "promql/engine.go",
+      "anchor": "func (ng *Engine) NewInstantQuery(",
+      "token": "NewInstantQuery",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true,
+      "testScope": "included"
+    },
+    {
+      "id": "cross-package-struct",
+      "category": "type",
+      "file": "promql/functions.go",
+      "anchor": "prev = &histogram.FloatHistogram{}",
+      "token": "FloatHistogram",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "test-call",
+      "category": "test",
+      "file": "model/labels/labels_test.go",
+      "anchor": "lbls:            FromStrings(\"aaa\", \"111\", \"xx\", s254),",
+      "token": "FromStrings",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "testScope": "included",
+      "boundary": {
+        "definitionFile": "model/labels/labels_stringlabels.go"
+      }
+    }
+  ],
+  "boundaryProbes": [
+    {
+      "id": "slicelabels-file-under-default",
+      "category": "build-profile",
+      "file": "model/labels/labels_slicelabels.go",
+      "anchor": "func (ls Labels) Get(name string) string",
+      "token": "Get",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "expect": "refused",
+      "reason": "The default profile does not select files behind the slicelabels tag; the indexed engine must refuse rather than answer from another build. The exact error code is recorded at oracle preflight, before any candidate run."
+    }
+  ]
+}

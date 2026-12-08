@@ -4,20 +4,169 @@
   "revision": "50a41e40367f8b878350cbbd9951ff2a823edf1c",
   "note": "Anchors are frozen before any oracle or candidate run. Expected locations come from the native LSP oracle of the qualified gopls executable; this file fixes only the query positions, their purpose and the dependency boundary each one must respect.",
   "queries": [
-    {"id": "dependency-sdk-type", "category": "dependency", "file": "internal/embedrpc/backend.go", "anchor": "Store provider.EmbeddingStore", "token": "EmbeddingStore", "operations": ["definition"], "includeDeclaration": true, "boundary": {"dependencyModule": "ptah.run/provider-sdk", "notUnder": "provider-sdk/"}},
-    {"id": "dependency-syntax-func", "category": "dependency", "file": "internal/lexer/lexer.go", "anchor": "pgsyntax.Next(l.input[l.start:]", "token": "Next", "operations": ["definition"], "includeDeclaration": true, "boundary": {"dependencyModule": "ptah.run/sqlsyntax", "notUnder": "sqlsyntax/"}},
-    {"id": "dependency-syntax-const", "category": "dependency", "file": "internal/lexer/lexer.go", "anchor": "token.Kind != pgsyntax.BlockComment", "token": "BlockComment", "operations": ["definition"], "includeDeclaration": true, "boundary": {"dependencyModule": "ptah.run/sqlsyntax", "notUnder": "sqlsyntax/"}},
-    {"id": "cross-package-func", "category": "cross-package", "file": "internal/cli/compare/compare.go", "anchor": "planner.GenerateSchemaDiffTextPlan(", "token": "GenerateSchemaDiffTextPlan", "operations": ["definition", "references"], "includeDeclaration": true},
-    {"id": "cross-package-options-func", "category": "cross-package", "file": "internal/cli/migrate/migrate.go", "anchor": "planner.GenerateSchemaDiffASTWithOptions(cmd.Context()", "token": "GenerateSchemaDiffASTWithOptions", "operations": ["definition"], "includeDeclaration": true},
-    {"id": "interface-method-call", "category": "method", "file": "core/annotation/encode.go", "anchor": "extension.Encoder.EncodeAnnotations(ctx, request)", "token": "EncodeAnnotations", "operations": ["definition", "references"], "includeDeclaration": true},
-    {"id": "interface-declaration", "category": "interface", "file": "core/annotation/encode.go", "anchor": "type Encoder interface", "token": "Encoder", "operations": ["references"], "includeDeclaration": true},
-    {"id": "field-assignment", "category": "field", "file": "core/annotation/encode.go", "anchor": "request.Objects = append(", "token": "Objects", "operations": ["definition", "references"], "includeDeclaration": false},
-    {"id": "struct-literal", "category": "type", "file": "core/annotation/encode.go", "anchor": "request := EncodeRequest{Tables: slices.Clone(schema.Tables)", "token": "EncodeRequest", "operations": ["definition"], "includeDeclaration": true},
-    {"id": "cross-package-struct", "category": "cross-package", "file": "core/schemaproperties/export.go", "anchor": "schemaext.PropertyEncodeRequest{", "token": "PropertyEncodeRequest", "operations": ["definition"], "includeDeclaration": true},
-    {"id": "generic-declaration-test-references", "category": "generic", "file": "core/plangraph/schedule.go", "anchor": "func Schedule[T any](ctx context.Context, contributions ...Contribution[T])", "token": "Schedule", "operations": ["references"], "includeDeclaration": true, "testScope": "included"},
-    {"id": "generic-instantiation-in-test", "category": "test", "file": "core/annotation/set_test.go", "anchor": "return schemaext.DecodeJSON[*level](data)", "token": "DecodeJSON", "operations": ["definition"], "includeDeclaration": true, "testScope": "included"}
+    {
+      "id": "dependency-sdk-type",
+      "category": "dependency",
+      "file": "internal/embedrpc/backend.go",
+      "anchor": "Store provider.EmbeddingStore",
+      "token": "EmbeddingStore",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "dependencyModule": "ptah.run/provider-sdk",
+        "notUnder": "provider-sdk/"
+      }
+    },
+    {
+      "id": "dependency-syntax-func",
+      "category": "dependency",
+      "file": "internal/lexer/lexer.go",
+      "anchor": "pgsyntax.Next(l.input[l.start:]",
+      "token": "Next",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "dependencyModule": "ptah.run/sqlsyntax",
+        "notUnder": "sqlsyntax/"
+      }
+    },
+    {
+      "id": "dependency-syntax-const",
+      "category": "dependency",
+      "file": "internal/lexer/lexer.go",
+      "anchor": "token.Kind != pgsyntax.BlockComment",
+      "token": "BlockComment",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "dependencyModule": "ptah.run/sqlsyntax",
+        "notUnder": "sqlsyntax/"
+      }
+    },
+    {
+      "id": "cross-package-func",
+      "category": "cross-package",
+      "file": "internal/cli/compare/compare.go",
+      "anchor": "planner.GenerateSchemaDiffTextPlan(",
+      "token": "GenerateSchemaDiffTextPlan",
+      "operations": [
+        "definition",
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "cross-package-options-func",
+      "category": "cross-package",
+      "file": "internal/cli/migrate/migrate.go",
+      "anchor": "planner.GenerateSchemaDiffASTWithOptions(cmd.Context()",
+      "token": "GenerateSchemaDiffASTWithOptions",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "interface-method-call",
+      "category": "method",
+      "file": "core/annotation/encode.go",
+      "anchor": "extension.Encoder.EncodeAnnotations(ctx, request)",
+      "token": "EncodeAnnotations",
+      "operations": [
+        "definition",
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "interface-declaration",
+      "category": "interface",
+      "file": "core/annotation/encode.go",
+      "anchor": "type Encoder interface",
+      "token": "Encoder",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "field-assignment",
+      "category": "field",
+      "file": "core/annotation/encode.go",
+      "anchor": "request.Objects = append(",
+      "token": "Objects",
+      "operations": [
+        "definition",
+        "references"
+      ],
+      "includeDeclaration": false
+    },
+    {
+      "id": "struct-literal",
+      "category": "type",
+      "file": "core/annotation/encode.go",
+      "anchor": "request := EncodeRequest{Tables: slices.Clone(schema.Tables)",
+      "token": "EncodeRequest",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "cross-package-struct",
+      "category": "cross-package",
+      "file": "core/schemaproperties/export.go",
+      "anchor": "schemaext.PropertyEncodeRequest{",
+      "token": "PropertyEncodeRequest",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "generic-declaration-test-references",
+      "category": "generic",
+      "file": "core/plangraph/schedule.go",
+      "anchor": "func Schedule[T any](ctx context.Context, contributions ...Contribution[T])",
+      "token": "Schedule",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true,
+      "testScope": "included"
+    },
+    {
+      "id": "generic-instantiation-in-test",
+      "category": "test",
+      "file": "core/annotation/set_test.go",
+      "anchor": "return schemaext.DecodeJSON[*level](data)",
+      "token": "DecodeJSON",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "testScope": "included"
+    }
   ],
   "boundaryProbes": [
-    {"id": "nested-sdk-origin", "category": "scope", "file": "provider-sdk/provider/embeddings.go", "anchor": "type EmbeddingStore interface", "token": "EmbeddingStore", "operations": ["definition"], "includeDeclaration": true, "expect": "refused", "reason": "The root profile selects only the ptah.run main module; the nested provider-sdk module is a separate checkout scope. The exact error code is recorded at oracle preflight, before any candidate run."}
+    {
+      "id": "nested-sdk-origin",
+      "category": "scope",
+      "file": "provider-sdk/provider/embeddings.go",
+      "anchor": "type EmbeddingStore interface",
+      "token": "EmbeddingStore",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "expect": "refused",
+      "reason": "The root profile selects only the ptah.run main module; the nested provider-sdk module is a separate checkout scope. The exact error code is recorded at oracle preflight, before any candidate run."
+    }
   ]
 }

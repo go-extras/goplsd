@@ -4,21 +4,177 @@
   "revision": "6081a9209617fdb44ed6549bede042162f2814da",
   "note": "Anchors are frozen before any oracle or candidate run. Expected locations come from the native LSP oracle of the qualified gopls executable; this file fixes only the query positions, their purpose and the profile each one depends on. Queries without a profile hold for every selected target.",
   "queries": [
-    {"id": "interface-method-call", "category": "method", "file": "net/dns/manager.go", "anchor": "if err := m.os.SetDNS(ocfg); err != nil", "token": "SetDNS", "operations": ["definition", "references"], "includeDeclaration": true},
-    {"id": "interface-declaration", "category": "interface", "file": "net/dns/osconfig.go", "anchor": "type OSConfigurator interface", "token": "OSConfigurator", "operations": ["references"], "includeDeclaration": true},
-    {"id": "field-use", "category": "field", "file": "net/dns/manager.go", "anchor": "err := m.os.SetDNS", "token": "os", "operations": ["definition", "references"], "includeDeclaration": false},
-    {"id": "generic-cross-package", "category": "generic", "file": "tsnet/tsnet.go", "anchor": "bools.IfElse(dst.Addr().Is6(), v6, v4)\n\t\ttcpConn, err := ns.DialContextTCPWithBind", "token": "IfElse", "operations": ["definition"], "includeDeclaration": true},
-    {"id": "generic-declaration-test-references", "category": "generic", "file": "types/bools/bools.go", "anchor": "func IfElse[T any](condExpr bool, trueVal T, falseVal T) T", "token": "IfElse", "operations": ["references"], "includeDeclaration": true, "testScope": "included"},
-    {"id": "cross-package-type", "category": "cross-package", "file": "net/dns/manager.go", "anchor": "func NewManager(logf logger.Logf, oscfg OSConfigurator", "token": "Logf", "operations": ["definition"], "includeDeclaration": true},
-    {"id": "cross-package-interface-type", "category": "cross-package", "file": "net/dns/manager.go", "anchor": "linkSel resolver.ForwardLinkSelector", "token": "ForwardLinkSelector", "operations": ["definition"], "includeDeclaration": true},
-    {"id": "cross-package-call", "category": "cross-package", "file": "wgengine/userspace.go", "anchor": "e.dns = dns.NewManager(logf, conf.DNS", "token": "NewManager", "operations": ["definition", "references"], "includeDeclaration": true},
-    {"id": "dependency-generic-type", "category": "dependency", "file": "wgengine/userspace.go", "anchor": "routes *bart.Table[*routemanager.PeerRoute]", "token": "Table", "operations": ["definition"], "includeDeclaration": true, "boundary": {"dependencyModule": "github.com/gaissmai/bart"}},
-    {"id": "concrete-method-declaration", "category": "method", "file": "net/dns/manager.go", "anchor": "func (m *Manager) Set(cfg Config) error", "token": "Set", "operations": ["references"], "includeDeclaration": true},
-    {"id": "engine-interface", "category": "interface", "file": "wgengine/wgengine.go", "anchor": "type Engine interface", "token": "Engine", "operations": ["references"], "includeDeclaration": true},
-    {"id": "linux-platform-file", "category": "platform", "file": "net/dns/manager_linux.go", "anchor": "func NewOSConfigurator(logf logger.Logf, health *health.Tracker", "token": "NewOSConfigurator", "operations": ["references"], "includeDeclaration": true, "profile": {"goos": "linux"}},
-    {"id": "generic-call-in-test", "category": "test", "file": "types/bools/bools_test.go", "anchor": "if got := IfElse(true, 0, 1); got != 0", "token": "IfElse", "operations": ["definition"], "includeDeclaration": true, "testScope": "included"}
+    {
+      "id": "interface-method-call",
+      "category": "method",
+      "file": "net/dns/manager.go",
+      "anchor": "if err := m.os.SetDNS(ocfg); err != nil",
+      "token": "SetDNS",
+      "operations": [
+        "definition",
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "interface-declaration",
+      "category": "interface",
+      "file": "net/dns/osconfig.go",
+      "anchor": "type OSConfigurator interface",
+      "token": "OSConfigurator",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "field-use",
+      "category": "field",
+      "file": "net/dns/manager.go",
+      "anchor": "err := m.os.SetDNS",
+      "token": "os",
+      "operations": [
+        "definition",
+        "references"
+      ],
+      "includeDeclaration": false
+    },
+    {
+      "id": "generic-cross-package",
+      "category": "generic",
+      "file": "tsnet/tsnet.go",
+      "anchor": "bools.IfElse(dst.Addr().Is6(), v6, v4)\n\t\ttcpConn, err := ns.DialContextTCPWithBind",
+      "token": "IfElse",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "generic-declaration-test-references",
+      "category": "generic",
+      "file": "types/bools/bools.go",
+      "anchor": "func IfElse[T any](condExpr bool, trueVal T, falseVal T) T",
+      "token": "IfElse",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true,
+      "testScope": "included"
+    },
+    {
+      "id": "cross-package-type",
+      "category": "cross-package",
+      "file": "net/dns/manager.go",
+      "anchor": "func NewManager(logf logger.Logf, oscfg OSConfigurator",
+      "token": "Logf",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "cross-package-interface-type",
+      "category": "cross-package",
+      "file": "net/dns/manager.go",
+      "anchor": "linkSel resolver.ForwardLinkSelector",
+      "token": "ForwardLinkSelector",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "cross-package-call",
+      "category": "cross-package",
+      "file": "wgengine/userspace.go",
+      "anchor": "e.dns = dns.NewManager(logf, conf.DNS",
+      "token": "NewManager",
+      "operations": [
+        "definition",
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "dependency-generic-type",
+      "category": "dependency",
+      "file": "wgengine/userspace.go",
+      "anchor": "routes *bart.Table[*routemanager.PeerRoute]",
+      "token": "Table",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "boundary": {
+        "dependencyModule": "github.com/gaissmai/bart"
+      }
+    },
+    {
+      "id": "concrete-method-declaration",
+      "category": "method",
+      "file": "net/dns/manager.go",
+      "anchor": "func (m *Manager) Set(cfg Config) error",
+      "token": "Set",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "engine-interface",
+      "category": "interface",
+      "file": "wgengine/wgengine.go",
+      "anchor": "type Engine interface",
+      "token": "Engine",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true
+    },
+    {
+      "id": "linux-platform-file",
+      "category": "platform",
+      "file": "net/dns/manager_linux.go",
+      "anchor": "func NewOSConfigurator(logf logger.Logf, health *health.Tracker",
+      "token": "NewOSConfigurator",
+      "operations": [
+        "references"
+      ],
+      "includeDeclaration": true,
+      "profile": {
+        "goos": "linux"
+      }
+    },
+    {
+      "id": "generic-call-in-test",
+      "category": "test",
+      "file": "types/bools/bools_test.go",
+      "anchor": "if got := IfElse(true, 0, 1); got != 0",
+      "token": "IfElse",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "testScope": "included"
+    }
   ],
   "boundaryProbes": [
-    {"id": "darwin-file-under-linux", "category": "platform", "file": "net/dns/manager_darwin.go", "anchor": "func NewOSConfigurator(logf logger.Logf, _ *health.Tracker", "token": "NewOSConfigurator", "operations": ["definition"], "includeDeclaration": true, "profile": {"goos": "linux"}, "expect": "refused", "reason": "A linux profile does not select darwin files; the indexed engine must refuse rather than answer from another target. The exact error code is recorded at oracle preflight, before any candidate run."}
+    {
+      "id": "darwin-file-under-linux",
+      "category": "platform",
+      "file": "net/dns/manager_darwin.go",
+      "anchor": "func NewOSConfigurator(logf logger.Logf, _ *health.Tracker",
+      "token": "NewOSConfigurator",
+      "operations": [
+        "definition"
+      ],
+      "includeDeclaration": true,
+      "profile": {
+        "goos": "linux"
+      },
+      "expect": "refused",
+      "reason": "A linux profile does not select darwin files; the indexed engine must refuse rather than answer from another target. The exact error code is recorded at oracle preflight, before any candidate run."
+    }
   ]
 }
