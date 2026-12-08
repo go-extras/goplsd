@@ -638,20 +638,41 @@ def verify_prepared_checkout(repository, source, environment):
             raise ValueError("prepared checkout differs from the pinned source and fixture inputs")
 
 
+def acceptance_source_blobs(fixture):
+    blobs = {item["path"]: item["gitBlob"] for item in fixture["licenseFiles"]}
+    blobs["go.mod"] = fixture["rootModule"]["gitBlob"]
+    if "committedWorkspace" in fixture:
+        blobs["go.work"] = fixture["committedWorkspace"]["gitBlob"]
+    return blobs
+
+
+def verify_campaign_source(source, fixture, source_digest, queries):
+    checksum = fixture.get("workspaceChecksumFile", {}).get("sha256")
+    if (source["corpus"] != fixture["id"] or source["revision"] != fixture["revision"]
+            or source["sourceManifestSHA256"] != source_digest or source["queryCatalogSHA256"] != scale.digest(ACCEPTANCE_QUERIES)
+            or source["gitBlobs"] != acceptance_source_blobs(fixture)
+            or any(type(source.get(key)) is not int or source[key] != count for key, count in fixture["sourceCounts"].items())
+            or source.get("workspaceChecksumSHA256") != checksum
+            or source.get("sourcePatchFiles", {}) != fixture.get("sourcePatch", {}).get("files", {})
+            or source.get("patches", []) != acceptance_verdict.fixture_input_digests(fixture)):
+        raise ValueError("prepared source record differs from the pinned revision, manifests, or fixture inputs")
+    points = source["queryPoints"]
+    if not isinstance(points, dict) or points.keys() != {query["id"] for query in queries}:
+        raise ValueError("prepared source record lacks the pinned query anchors")
+    for query in queries:
+        point = points[query["id"]]
+        if point["file"] != query["file"] or any(type(value) is not int or value < 0 for value in (
+                point["byteOffset"], point["position"]["line"], point["position"]["character"])):
+            raise ValueError(f"prepared source record has an invalid query anchor: {query['id']}")
+
+
 def read_campaign_queries(prepared, names):
     source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
     catalog = json.loads(ACCEPTANCE_QUERIES.read_text(encoding="utf-8"))["corpora"]
-    if (source["sourceManifestSHA256"] != scale.digest(ACCEPTANCE_SOURCES)
-            or source["queryCatalogSHA256"] != scale.digest(ACCEPTANCE_QUERIES)):
-        raise ValueError("prepared source differs from the current acceptance manifests")
     fixtures = {fixture["id"]: fixture for fixture in json.loads(ACCEPTANCE_SOURCES.read_text(encoding="utf-8"))["corpora"]}
-    fixture = fixtures[source["corpus"]]
-    checksum = fixture.get("workspaceChecksumFile", {}).get("sha256")
-    if (source["revision"] != fixture["revision"] or source.get("workspaceChecksumSHA256") != checksum
-            or source.get("sourcePatchFiles", {}) != fixture.get("sourcePatch", {}).get("files", {})
-            or source.get("patches", []) != acceptance_verdict.fixture_input_digests(fixture)):
-        raise ValueError("prepared source differs from the pinned revision or fixture inputs")
-    specifications = {q["id"]: q for q in catalog[source["corpus"]]["queries"]}
+    queries = catalog[source["corpus"]]["queries"]
+    verify_campaign_source(source, fixtures[source["corpus"]], scale.digest(ACCEPTANCE_SOURCES), queries)
+    specifications = {q["id"]: q for q in queries}
     if not names or not set(names) <= specifications.keys() or len(set(names)) != len(names):
         raise ValueError("missing, unknown, or repeated campaign query")
     git_env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
@@ -881,10 +902,7 @@ def prepare_acceptance_source(argv):
     args = parser.parse_args(argv)
     go = scale.resolve_go(scale.absolute_program(args.go))
     fixture = corpora[args.corpus]
-    wanted = {item["path"]: item["gitBlob"] for item in fixture["licenseFiles"]}
-    wanted["go.mod"] = fixture["rootModule"]["gitBlob"]
-    if "committedWorkspace" in fixture:
-        wanted["go.work"] = fixture["committedWorkspace"]["gitBlob"]
+    wanted = acceptance_source_blobs(fixture)
     prepared = args.prepared.resolve()
     prepared.mkdir(parents=True)
     try:

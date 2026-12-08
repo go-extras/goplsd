@@ -488,11 +488,13 @@ schedule or by manual dispatch. Each native job runs one corpus at a time
 with `campaign-suite --corpus`, which removes its private module caches and
 other temporary inputs before the next corpus starts. The aggregate requires
 every corpus on both hosts and checks that all reports on a host use the same
-archive, executables, SDK, and fixture manifests. For each passing cell, it checks
-the pinned profile and recomputes the probe results from the saved replay and
-oracle. Test-excluded profiles must retain matching production-graph and
-removal proofs from preparation and oracle capture, plus an unchanged
-mirror checkout. Refusal evidence must include the expected error and
+archive, executables, SDK, and fixture manifests. Each corpus retains its
+prepared `source.json` with the checked Git blobs, file counts, fixture inputs,
+and resolved query anchors. For each passing cell, the reducer checks that
+record against the source pins and the cell's fixture digest, checks the pinned
+profile, and recomputes the probe results from the saved replay and oracle.
+Test-excluded profiles must retain matching production-graph and removal
+proofs from preparation and oracle capture, plus an unchanged mirror checkout. Refusal evidence must include the expected error and
 fallback disposition for each pinned operation. Saved MCP navigation
 evidence must report the expected scope, engine, profile key, and generation.
 The host reducer also checks the captured MCP tool catalogs and schemas for

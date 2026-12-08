@@ -663,6 +663,17 @@ class CampaignVerdictTests(unittest.TestCase):
                     probes=acceptance_suite.expected_probes(["definition"], "indexed", recipe))
         plan = dict(self.plan, cells=[cell])
         identity = cell["identity"]
+        query = {"id": "definition", "file": "source.go", "operations": ["definition"]}
+        refused_query = {"id": "refusal", "file": "query_test.go", "operations": ["definition", "references"]}
+        points = {row["id"]: {"file": row["file"], "byteOffset": 10, "position": {"line": 1, "character": 0}}
+                  for row in (query, refused_query)}
+        fixture = self.source["corpora"][0]
+        counts = {"trackedFiles": 4, "trackedGoFiles": 2}
+        fixture.update(sourceCounts=counts, rootModule={"gitBlob": "4" * 40},
+                       licenseFiles=[{"path": "LICENSE", "gitBlob": "5" * 40}])
+        source = {"corpus": "fixture", "revision": identity["fixtureRevision"], "sourceManifestSHA256": self.digest,
+                  "gitBlobs": {"go.mod": "4" * 40, "LICENSE": "5" * 40}, "queryPoints": points,
+                  "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES), **counts}
         report = {"host": identity["host"], "archiveSHA256": identity["archiveSHA256"],
                   "candidateSHA256": identity["candidateSHA256"], "backendSHA256": identity["backendSHA256"],
                   "candidateRevision": self.revision, "controls": {}}
@@ -670,6 +681,9 @@ class CampaignVerdictTests(unittest.TestCase):
             root = Path(directory).resolve()
             scope = root / "fixture/single"
             scope.mkdir(parents=True)
+            source_path = scope.parent / "source.json"
+            scale.dump(source_path, source)
+            identity["fixtureSHA256"] = scale.digest(source_path)
             plan_path = root / "plan.json"
             oracle_path = scope / "oracle.json"
             replay_path = scope / "indexed-replay.json"
@@ -726,11 +740,20 @@ class CampaignVerdictTests(unittest.TestCase):
                 acceptance_suite.verify_host_evidence(report_path, report, profiles, self.source, self.digest)
 
             pack(replay)
-            query = {"id": "definition", "operations": ["definition"]}
-            refused_query = {"id": "refusal", "operations": ["definition", "references"]}
             with (patch.object(acceptance_profiles, "load_recipe", return_value=(recipe, ["."], [query])),
                   patch.object(acceptance_profiles, "corpus_queries", return_value=[query, refused_query])):
                 verify()
+                source_path.unlink()
+                with self.assertRaisesRegex(ValueError, "missing prepared source record"):
+                    verify()
+                scale.dump(source_path, dict(source, trackedGoFiles=1))
+                with self.assertRaisesRegex(ValueError, "source record differs from the pinned"):
+                    verify()
+                moved = dict(points, definition=dict(points["definition"], byteOffset=11))
+                scale.dump(source_path, dict(source, queryPoints=moved))
+                with self.assertRaisesRegex(ValueError, "recorded fixture digest"):
+                    verify()
+                scale.dump(source_path, source)
                 report.update(selection="corpus", sdkSHA256="f" * 64)
                 with self.assertRaisesRegex(ValueError, "different native archive"):
                     verify()

@@ -179,6 +179,7 @@ def run(args, work, profiles, frontends, excluded):
                     command.extend(("--source", str(args.sources / corpus)))
                 try:
                     oracle.main(command)
+                    shutil.copyfile(prepared / "source.json", evidence.parent / "source.json")
                 except ERRORS as error:
                     source_failures[corpus] = str(error)
                     raise
@@ -590,7 +591,8 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
     digests = ("archiveSHA256", "candidateSHA256", "backendSHA256")
     if report.get("selection") == "corpus":
         digests += ("sdkSHA256",)
-    records = []
+    fixtures = {fixture["id"]: fixture for fixture in sources["corpora"]}
+    source_digests, records = {}, []
     for cell in plan["cells"]:
         key = cell["id"]
         if key not in valid_ids:
@@ -612,6 +614,17 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
             if not raw.is_relative_to(root) or scale.digest(raw) != record.get("rawSHA256"):
                 raise ValueError(f"missing or changed raw replay evidence for {key}")
             if record["status"] == "PASS":
+                corpus = identity["corpus"]
+                if corpus not in source_digests:
+                    try:
+                        source_path = contained_path(root, Path(corpus) / "source.json")
+                    except FileNotFoundError as error:
+                        raise ValueError(f"missing prepared source record: {corpus}") from error
+                    source = acceptance_profiles.load(source_path)
+                    oracle.verify_campaign_source(source, fixtures[corpus], source_digest, acceptance_profiles.corpus_queries(corpus))
+                    source_digests[corpus] = scale.digest(source_path)
+                if source_digests[corpus] != identity["fixtureSHA256"]:
+                    raise ValueError(f"the passing cell lacks its recorded fixture digest: {key}")
                 replay = acceptance_profiles.load(raw)
                 reference = (root / directory / "oracle.json").resolve(strict=True)
                 if (replay["status"] != "PASS" or replay["frontend"] != frontend or
