@@ -86,6 +86,25 @@ def store_state_verdict(state, report, counters):
     return "PASS", None
 
 
+def stale_graph_precondition(saved, spec):
+    """Return the verdict and reason when a filled store holds no package graph to make stale.
+
+    saved is the first lifetime's drained writer counters. The service keeps
+    a package graph only for a context without profile settings, among other
+    conditions (internal/workspace/resolve.go, internal/semanticindex
+    storesGraphs); directoryFilters are such a setting, so a profile that
+    selects packages with them cannot reach this state.
+    """
+    if saved.get("graphsSaved", 0):
+        return None
+    if saved.get("graphsFailed", 0):
+        return "BLOCKED", "the first lifetime failed to save its package graph"
+    if spec.get("directoryFilters"):
+        return "NOT APPLICABLE", ("the service keeps no package graph for a profile with directoryFilters; "
+                                  "the first lifetime saved and failed none")
+    return "BLOCKED", "the first lifetime saved no package graph"
+
+
 def startup_refusal(returncode, bound, stderr):
     """An explicitly configured unusable store must stop startup before the socket exists.
 
@@ -529,6 +548,9 @@ class Scenarios:
         shutil.copytree(store, full)
         for state in stores.STORE_STATES:
             name = "store-" + state
+            if state == STALE_GRAPH and (skipped := stale_graph_precondition(saved, self.spec)):
+                results[name] = {"status": skipped[0], "reason": skipped[1], "filled": life_evidence(filled, full)}
+                continue
             shutil.rmtree(store)
             shutil.copytree(full, store)
             try:
@@ -585,6 +607,21 @@ class Scenarios:
             self.answers(peer, trace, first)
         return result
 
+    def cache_tree(self, cache, env):
+        """Return the scenario tree over a copy of the module cache.
+
+        Answers then resolve into the copy, so the scope maps it as the
+        module-cache root the oracle names. The copy must select the same
+        sources as the prepared cache.
+        """
+        scope = oracle_test_scope.Scope(self.layout.roots, dict(self.layout.fixed, modcache=cache))
+        packages = oracle_test_scope.graph(self.args.go, self.tree[0], dict(env, GOCACHE=str(self.work / "modcache-scope")),
+                                           self.layout.patterns, self.spec["tags"], self.args.timeout,
+                                           tests=self.spec["indexTests"])
+        if scope.selected_sources(packages, self.spec["indexTests"]) != self.tree[3]:
+            raise Blocked("the copied module cache selects different sources")
+        return self.tree[0], env, scope, self.tree[3]
+
     def offline_missing_module(self):
         """A missing dependency fails offline without a download; external repair restores service."""
         module = module_root(self.expected["answers"])
@@ -593,13 +630,14 @@ class Scenarios:
         cache = self.work / "modcache"
         shutil.copytree(Path(self.spec["moduleCache"]), cache, symlinks=True)
         env = dict(self.env, GOMODCACHE=str(cache))
+        tree = self.cache_tree(cache, env)
         renamed = hide_module(cache, module)
         before = cache_manifest(cache)
         try:
             with owned_runtime() as directory, runtime.Trace() as trace:
                 try:
                     with service(self.args, self.spec, env, self.tree[0], trace, directory) as (peer, _, _):
-                        self.answers(peer, trace, directory, env)
+                        self.answers(peer, trace, directory, tree=tree)
                     code = None
                 except scale.RPCError as error:
                     code = error.failure
@@ -612,7 +650,7 @@ class Scenarios:
         finally:
             restore_module(renamed)
         with owned_runtime() as directory:
-            self.life(directory, env=env)
+            self.life(directory, tree=tree)
         return {"status": "PASS", "reason": None, "module": module.as_posix(), "refusal": code}
 
     def begin_shutdown(self, directory, daemon, seconds=SHUTDOWN_SECONDS):

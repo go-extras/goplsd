@@ -1,5 +1,6 @@
 """Regressions for the restart and artifact-store fault scenarios."""
 
+from contextlib import contextmanager, nullcontext
 import errno
 import os
 from pathlib import Path
@@ -50,6 +51,38 @@ class StoreStateVerdictTests(unittest.TestCase):
         for state in (restart.EVICTED, restart.CORRUPT):
             with self.subTest(state=state):
                 self.assertEqual(self.verdict(state, counters(hits=4), changed=0), "BLOCKED")
+
+
+class StaleGraphPreconditionTests(unittest.TestCase):
+    def test_only_a_saved_graph_can_be_made_stale(self):
+        filtered = {"directoryFilters": ["-", "+pkg"]}
+        self.assertIsNone(restart.stale_graph_precondition({"graphsSaved": 1}, filtered))
+        self.assertEqual(restart.stale_graph_precondition({"graphsSaved": 0, "graphsFailed": 0}, filtered)[0],
+                         "NOT APPLICABLE")
+        self.assertEqual(restart.stale_graph_precondition({"graphsSaved": 0, "graphsFailed": 1}, filtered)[0], "BLOCKED")
+        self.assertEqual(restart.stale_graph_precondition({"graphsSaved": 0}, {"directoryFilters": []})[0], "BLOCKED")
+
+    def test_store_states_report_a_profile_that_keeps_no_graph(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        scenarios = restart.Scenarios.__new__(restart.Scenarios)
+        scenarios.work, scenarios.spec = Path(temporary.name), {"directoryFilters": ["-", "+pkg"]}
+
+        def life(directory, store=None, **_):
+            return {"answers": {"counters": counters(hits=3), "firstCorrectAtMs": 1, "elapsedMs": 1, "retries": []},
+                    "saved": {"saved": 3, "graphsSaved": 0, "graphsFailed": 0}, "index": {}, "project": "p-1"}
+
+        def prepare(store, state):
+            if state == restart.STALE_GRAPH:
+                raise RuntimeError("the previous life left no package graph to make stale")
+            return {"state": state, "changed": 1}
+
+        scenarios.life = life
+        with mock.patch.object(restart.stores, "prepare_store", side_effect=prepare):
+            results = scenarios.store_states()
+        self.assertEqual(results["store-stale-graph"]["status"], "NOT APPLICABLE")
+        self.assertIn("directoryFilters", results["store-stale-graph"]["reason"])
+        self.assertEqual(results["store-full"]["status"], "PASS")
 
 
 class StartupRefusalTests(unittest.TestCase):
@@ -269,6 +302,73 @@ class BeginShutdownTests(unittest.TestCase):
         self.daemon.kill()
         self.daemon.wait()
         self.assertFalse(self.begin('(runtime / "broker.sock").unlink()')["began"])
+
+
+class OfflineMissingModuleTests(unittest.TestCase):
+    """The copied module cache is the module-cache root of both lifetimes."""
+
+    module = Path("example.test/dep@v1.0.0")
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name).resolve()
+        checkout, sdk, cache, work = (base / name for name in ("checkout", "sdk", "modcache", "work"))
+        for directory in (checkout, sdk, cache / self.module, cache / "cache/download/example.test/dep/@v", work):
+            directory.mkdir(parents=True)
+        (checkout / "main.go").write_text("package main\n")
+        (cache / self.module / "dep.go").write_text("package dep\n")
+        (cache / "cache/download/example.test/dep/@v/v1.0.0.zip").write_text("zip")
+        roots, fixed = {"checkout": checkout}, {"sdk": sdk, "modcache": cache}
+        files = {("checkout", "main.go"), ("modcache", (self.module / "dep.go").as_posix())}
+        env = {"GOMODCACHE": str(cache)}
+        spec = {"moduleCache": str(cache), "tags": [], "indexTests": False}
+        expected = {"queries": [], "answers": {"q": {"definition": [["modcache", (self.module / "dep.go").as_posix(), 0, 0, 0, 3]]}}}
+        layout = SimpleNamespace(roots=roots, fixed=fixed, patterns=["./..."])
+        tree = (checkout, env, restart.oracle_test_scope.Scope(roots, fixed), files)
+        self.scenarios = restart.Scenarios(SimpleNamespace(go="go", timeout=5), spec, env, tree, expected, 1, work, layout)
+        self.copy = work / "modcache"
+
+    def graph(self, go, root, env, patterns, tags, timeout, tests=False):
+        cache = Path(env["GOMODCACHE"])
+        return {"main": {"Dir": str(root), "GoFiles": ["main.go"]},
+                "dep": {"Dir": str(cache / self.module), "GoFiles": ["dep.go"]}}
+
+    def test_both_lifetimes_map_answers_in_the_copied_cache(self):
+        trees = []
+
+        def answers(peer, trace, directory, env=None, *, tree=None, **_):
+            trees.append(tree)
+            raise restart.scale.RPCError("tools/call", -32000, {"code": restart.LOAD_FAILURE})
+
+        def life(directory, store=None, env=None, saves=False, *, tree=None, **_):
+            trees.append(tree)
+
+        @contextmanager
+        def service(*_):
+            yield None, None, "p-1"
+
+        self.scenarios.answers, self.scenarios.life = answers, life
+        with mock.patch.object(restart.oracle_test_scope, "graph", self.graph), \
+                mock.patch.object(restart, "service", service), mock.patch.object(restart.runtime, "Trace", nullcontext):
+            result = self.scenarios.offline_missing_module()
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(len(trees), 2)
+        for tree in trees:
+            self.assertIsNotNone(tree)
+            self.assertEqual(tree[1]["GOMODCACHE"], str(self.copy))
+            self.assertEqual(tree[2].identify(self.copy / self.module / "dep.go"),
+                             ("modcache", (self.module / "dep.go").as_posix()))
+
+    def test_a_copy_that_selects_other_sources_is_blocked(self):
+        def graph(*arguments, **keywords):
+            packages = self.graph(*arguments, **keywords)
+            packages["dep"]["GoFiles"] = []
+            return packages
+        restart.shutil.copytree(self.scenarios.spec["moduleCache"], self.copy)
+        with mock.patch.object(restart.oracle_test_scope, "graph", graph):
+            with self.assertRaises(restart.Blocked):
+                self.scenarios.cache_tree(self.copy, {"GOMODCACHE": str(self.copy)})
 
 
 class StaleSocketTests(unittest.TestCase):

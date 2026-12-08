@@ -610,6 +610,9 @@ store's database and WAL bytes, and owned process samples:
   under unrelated keys, or with a stale package graph. Every restart must
   return the oracle's answers, and its `storeHits`, `storeMisses`,
   `storeErrors`, and stored-graph counters must show that it saw that state.
+  The service keeps a package graph only for a profile without settings, so
+  a profile with `directoryFilters` reports the stale graph as not
+  applicable.
 - A non-private default store gives memory-only analysis with
   `artifactStoreUnavailable`. The next start uses the repaired store.
 - An explicit store that is not private, or that another service owns,
