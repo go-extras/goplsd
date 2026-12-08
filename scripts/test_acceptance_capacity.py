@@ -76,6 +76,8 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(capacity.pending_verdict([("ok", None, True)] * 3)[0], "BLOCKED")
         self.assertEqual(capacity.pending_verdict([("ok", None, False), ("error", "overloaded", False)])[0], "FAIL")
         self.assertEqual(capacity.pending_verdict([("error", "timeout", False)])[0], "FAIL")
+        mixed = capacity.pending_verdict([("error", -32603, False), ("error", "timeout", False)])
+        self.assertEqual(mixed[0], "FAIL")
 
     def test_cancel(self):
         suppressed, delivered = {"outcome": "suppressed"}, {"outcome": "ok", "correct": True}
@@ -83,6 +85,20 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(capacity.cancel_verdict([delivered])[0], "BLOCKED")
         self.assertEqual(capacity.cancel_verdict([suppressed, {"outcome": "error", "code": "cancelled"}])[0], "FAIL")
         self.assertEqual(capacity.cancel_verdict([suppressed, {"outcome": "ok", "correct": False}])[0], "FAIL")
+
+    def test_cancel_held(self):
+        held = {"pending": 2, "active": 1, "deliveries": 0}
+        ok = {"jsonrpc": "2.0", "id": 4, "result": {"structuredContent": {}}}
+        refused = {"jsonrpc": "2.0", "id": 4, "error": {"code": -32603, "data": {"code": "cancelled"}}}
+        self.assertEqual(capacity.cancel_held_verdict(held, {}, False, True, {}, True)[0], "PASS")
+        idle = {"pending": 0, "active": 0, "deliveries": 0}
+        self.assertEqual(capacity.cancel_held_verdict(idle, {}, False, True, {}, True)[0], "BLOCKED")
+        self.assertIn("closed", capacity.cancel_held_verdict(held, {}, True, False, {}, False)[1])
+        self.assertIn("cancelled", capacity.cancel_held_verdict(held, {4: refused}, False, True, {}, True)[1])
+        self.assertIn("ok", capacity.cancel_held_verdict(held, {4: ok}, False, True, {}, True)[1])
+        self.assertIn("pending", capacity.cancel_held_verdict(held, {}, False, False, {}, True)[1])
+        self.assertIn("resumed", capacity.cancel_held_verdict(held, {}, False, True, {4: ok}, True)[1])
+        self.assertIn("after the cancellations", capacity.cancel_held_verdict(held, {}, False, True, {}, False)[1])
 
     def test_slow_client(self):
         self.assertEqual(capacity.slow_verdict([10.0, 12.0], True, 2, 8, True)[0], "PASS")
@@ -101,6 +117,19 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(capacity.oversized_verdict({"error": {"code": -32600}}, True)[0], "PASS")
         self.assertEqual(capacity.oversized_verdict({"result": {"structuredContent": {}}}, True)[0], "FAIL")
         self.assertEqual(capacity.oversized_verdict(None, False)[0], "FAIL")
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_a_delivery_pin_keeps_a_request_unreleased(self):
+        loads = iter([{"pending": 0, "active": 0, "deliveries": 1}] * 3 + [{"pending": 0, "active": 0, "deliveries": 0}])
+        original = capacity.manager_load
+        capacity.manager_load = lambda *_: next(loads)
+        try:
+            self.assertTrue(capacity.await_released(None, None, None, 5))
+            loads = iter([{"pending": 0, "active": 0, "deliveries": 1}] * 1000)
+            self.assertFalse(capacity.await_released(None, None, None, .3))
+        finally:
+            capacity.manager_load = original
 
 
 class ColdStartVerdictTests(unittest.TestCase):
@@ -135,7 +164,7 @@ class BarrierTests(unittest.TestCase):
     def test_dependency_loads_wait_for_the_release_and_are_counted(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory).resolve()
-            env = dict(os.environ, GOTOOLCHAIN="local", GOWORK="off", GOFLAGS="-mod=mod", GOPROXY="off",
+            env = dict(os.environ, GOTOOLCHAIN="local", GOWORK="off", GOFLAGS="-mod=readonly", GOPROXY="off",
                        GOCACHE=str(work / "cache"), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
             root = capacity.make_fixture(work / "f1", env)
             barrier = capacity.Barrier(work / "barrier", shutil.which("go"), env)
@@ -160,6 +189,55 @@ class BarrierTests(unittest.TestCase):
             subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=60, check=True)
             subprocess.run([barrier.go, "list", "-m"], cwd=root, env=env, capture_output=True, timeout=60, check=True)
             self.assertEqual(barrier.graph_loads_after_release(), 1)
+            mark = barrier.close()
+            again = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                deadline = time.monotonic() + 30
+                while not barrier.held(mark) and time.monotonic() < deadline:
+                    time.sleep(.05)
+                self.assertEqual((barrier.held(mark), again.poll()), (1, None))
+            finally:
+                barrier.release()
+                again.wait(timeout=60)
+            self.assertEqual(again.returncode, 0)
+
+
+class SearchVerdictTests(unittest.TestCase):
+    def setUp(self):
+        self.one, self.two, self.gone = Path("/tmp/f1"), Path("/tmp/f2"), Path("/tmp/f3")
+        self.expected = {"c1": ("p1", self.one, "completed"), "c2": ("p2", self.two, "completed"),
+                         "c3": ("p3", self.gone, "failed")}
+        provenance = {"backendEpoch": "7", "generation": "1", "sequence": "3", "revision": "r"}
+        self.report = {"complete": False, "contexts": [
+            {"contextId": "c1", "projectId": "p1", "root": str(self.one), "state": "completed",
+             "nativeResult": {"content": []}, "provenance": provenance},
+            {"contextId": "c2", "projectId": "p2", "root": str(self.two), "state": "completed",
+             "nativeResult": {"content": []}, "provenance": provenance},
+            {"contextId": "c3", "projectId": "p3", "root": str(self.gone), "state": "failed",
+             "failure": {"code": "unavailable_root"}}]}
+
+    def verdict(self, report=None, strict=("error", "invalid_configuration", None)):
+        return capacity.search_verdict(report or self.report, self.expected, strict)
+
+    def test_an_explicit_partial_search_and_a_failed_strict_batch_pass(self):
+        self.assertEqual(self.verdict()[0], "PASS")
+
+    def test_each_hidden_or_merged_result_fails(self):
+        swapped = dict(self.report, contexts=[self.report["contexts"][1], self.report["contexts"][0], self.report["contexts"][2]])
+        self.assertIn("order", self.verdict(swapped)[1])
+        merged = json.loads(json.dumps(self.report))
+        merged["contexts"][1]["root"] = str(self.one)
+        self.assertIn("another project", self.verdict(merged)[1])
+        claimed = json.loads(json.dumps(self.report))
+        claimed["complete"] = True
+        self.assertIn("incomplete", self.verdict(claimed)[1])
+        silent = json.loads(json.dumps(self.report))
+        del silent["contexts"][2]["failure"]
+        self.assertIn("failure code", self.verdict(silent)[1])
+        bare = json.loads(json.dumps(self.report))
+        del bare["contexts"][0]["provenance"]
+        self.assertIn("provenance", self.verdict(bare)[1])
+        self.assertIn("strict", self.verdict(strict=("ok", None, {}))[1])
 
 
 class FrameTests(unittest.TestCase):
