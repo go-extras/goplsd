@@ -111,6 +111,31 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(freshness.declaration(sources, "Leaf"), ("leaf/sub.go", 2, 5))
             self.assertFalse(any(name.startswith(".save-") for name in os.listdir(tree.root)))
 
+    def test_replacement_states_compile_and_move_the_definition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = git_env(directory)
+            tree = freshness.Tree(Path(directory) / "t", env, freshness.REPLACED)
+            self.build(tree.root, env)
+            sources = tree.sources(("dep2/",))
+            self.assertEqual(freshness.declaration(sources, "Thing"), ("dep/thing.go", 2, 5))
+            tree.write("go.mod", freshness.REPLACED["go.mod"].replace("=> ./dep\n", "=> ./dep2\n"))
+            self.build(tree.root, env)
+            self.assertEqual(freshness.declaration(tree.sources(("dep/",)), "Thing"), ("dep2/thing.go", 4, 5))
+
+    def test_nested_checkouts_build_and_are_excluded_from_the_parent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = git_env(directory)
+            parent = freshness.Tree(Path(directory) / "t", env, freshness.BASE)
+            freshness.Tree(parent.root / "inner", env, {"x.go": f'package inner\n\nimport "{freshness.MODULE}"\n\n'
+                                                               'var _ = fresh.Aaa()\n'})
+            own = freshness.Tree(parent.root / "own", env, dict(freshness.BASE, **{"a.go": freshness.STATE_B}))
+            self.build(parent.root, env)
+            self.build(own.root, env)
+            # Go itself would count inner/x.go; the parent context must not.
+            self.assertIn("inner/x.go", {entry[0] for entry in freshness.references(parent.sources(), "Aaa")})
+            self.assertNotIn("inner/x.go", {entry[0] for entry in freshness.references(parent.sources(("inner/", "own/")), "Aaa")})
+            self.assertEqual(freshness.declaration(own.sources(), "Aaa"), ("a.go", 7, 5))
+
     def test_branch_and_batch_states_compile(self):
         with tempfile.TemporaryDirectory() as directory:
             env = git_env(directory)

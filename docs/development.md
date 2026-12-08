@@ -770,8 +770,18 @@ budget, and generations must not go back.
   A new client must reach the recreated checkout under a new context
   identity.
 
-The real-corpus profiles, `go.mod` and `go.work` changes, symlink aliases,
-nested checkouts, and the Linux journal lanes are not covered yet.
+- `local-replacement` edits a source file inside a local `replace`
+  directory, then points the `replace` directive at another directory
+  with the same module path. The same client must follow both changes.
+- `nested-checkout` places two Git checkouts inside the parent. One has no
+  `go.mod`, so Go alone would load it as part of the parent module. The
+  other has the parent's module path and is registered separately. The
+  parent's references must exclude both. The nested project must answer
+  inside its own root under its own context identity, and its edit must
+  not change the parent's answers.
+
+The real-corpus profiles, `go.work` membership changes, checksum repair,
+symlink aliases, and the Linux journal lanes are not covered yet.
 
 ```sh
 python3 scripts/acceptance_freshness.py --broker "$broker" --backend "$backend" \
