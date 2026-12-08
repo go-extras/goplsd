@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import random
 import re
-import signal
 import subprocess
 import tempfile
 import time
@@ -55,7 +54,7 @@ def serve(args, runtime, env, log):
                     control(args, runtime, env, "shutdown")
                 except scale.MEASUREMENT_ERRORS:
                     try:
-                        os.killpg(service.pid, signal.SIGTERM)
+                        scale.stop_process(service)
                     except (PermissionError, ProcessLookupError):
                         pass
         finally:

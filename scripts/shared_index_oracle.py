@@ -832,6 +832,12 @@ def main(argv=None):
     if argv[:1] == ["campaign-cell"]:
         import acceptance_cell
         return acceptance_cell.main(argv[1:])
+    if argv[:1] == ["campaign-suite"]:
+        import acceptance_suite
+        return acceptance_suite.main(argv[1:])
+    if argv[:1] == ["campaign-host-report"]:
+        import acceptance_suite
+        return acceptance_suite.host_report(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "oracle"))
     parser.add_argument("corpus", choices=manifest()["corpora"])

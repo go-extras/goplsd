@@ -311,6 +311,31 @@ Only a complete `PASS` returns zero. The plan binds each applicable cell to
 its candidate and fixture digests, profile, target, cache states, and expected
 probes. Evidence with a different plan digest, an unexpected refusal or
 fallback, or a missing required observation cannot pass.
+
+To run the pinned semantic profile matrix against an actual native package:
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-suite --archive "$archive" \
+  --sha256 "$archive_sha256" --go "$go" --output "$results"
+```
+
+The host run prepares the sources and direct gopls oracles before freezing
+the candidate cells. It leaves `report.json`, the plan, and per-profile
+evidence in the new results directory, and removes its owned source and
+runtime directories. The report retains cells blocked in preparation or
+oracle collection. Use `--profile x-tools-current/tools --frontend indexed`
+for a bounded subset. Its verdict is labeled as a partial selection. This
+command covers semantic agreement on the running host. Performance budgets
+and native multi-host qualification require separate evidence.
+
+[Acceptance campaign](../.github/workflows/acceptance-campaign.yml) runs
+the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a
+schedule or by manual dispatch. The final job checks the required cells
+from both hosts against the same candidate revision and fixture manifests.
+Release candidate qualification reuses this workflow with the archives
+from the native package jobs. The native qualification jobs also replay
+short Ptah, Tailscale, and x/tools probes from each of the five extracted
+packages and run the existing sustained workload.
 The report includes expected and observed probe counts by corpus and profile.
 
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and

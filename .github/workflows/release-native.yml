@@ -352,6 +352,24 @@ jobs:
           path: ${{ env.GOPLSD_NATIVE_PROBE_SAMPLES }}
           if-no-files-found: warn
           retention-days: 30
+      - name: Check real-source navigation through the extracted candidate
+        if: inputs.qualification
+        run: |
+          python - <<'PY'
+          import os, subprocess, sys
+          backend = os.environ["GOPLSD_TEST_PRIVATE_GOPLS"]
+          command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-smoke",
+                     "--go", os.environ["GO"], "--broker", os.environ["GOPLSD_TEST_BINARY"],
+                     "--backend", backend, "--backend-manifest", backend + ".manifest.json", "--timeout", "180"]
+          target = os.environ["TARGET"]
+          result = subprocess.run([*command, "--corpus", "ptah-current", "--corpus", "tailscale",
+                                   "--corpus", "x-tools-current", "--output", f"dist/semantic-smoke-{target}.json"])
+          if target == "windows-amd64":
+              windows = subprocess.run([*command, "--corpus", "tailscale", "--target", "windows/amd64",
+                                        "--output", f"dist/semantic-smoke-{target}-windows-analysis.json"])
+              raise SystemExit(result.returncode or windows.returncode)
+          raise SystemExit(result.returncode)
+          PY
       - name: Run the sustained workload for one minute
         # Qualification runs this workload for at least 900 seconds, but only
         # on a schedule or a dispatch. One minute on every pull request makes

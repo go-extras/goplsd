@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -14,6 +15,7 @@ import acceptance_cell
 import acceptance_navigation
 import acceptance_profiles
 import acceptance_smoke
+import acceptance_suite
 import acceptance_verdict
 import oracle_test_scope
 import scale
@@ -487,6 +489,50 @@ class PackagedCellTests(unittest.TestCase):
                 self.assertTrue(all(query["module"] in modules for query in selected))
                 covered.update(query["id"] for query in selected)
             self.assertEqual(covered, {query["id"] for query in queries[corpus]["queries"]}, corpus)
+
+    def test_suite_selection_cannot_drop_cells_from_the_default_matrix(self):
+        catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
+        complete = acceptance_suite.matrix(catalog, None)
+        self.assertEqual({name.split("/")[0] for name in complete}, set(catalog["corpora"]))
+        self.assertEqual(len(complete), sum(len(profiles) for profiles in catalog["corpora"].values()))
+        self.assertEqual(acceptance_suite.matrix(catalog, ["x-tools-current/tools"]), ["x-tools-current/tools"])
+        for invalid in (["x-tools-current/unknown"], ["tailscale/linux-amd64", "tailscale/linux-amd64"]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "distinct pinned corpus profiles"):
+                acceptance_suite.matrix(catalog, invalid)
+
+    def test_native_host_verdict_requires_both_hosts_on_the_same_inputs(self):
+        revision, source, profiles = "a" * 40, "b" * 64, "c" * 64
+        pinned = ["x-tools-current/tools"]
+        cells = {f"{pinned[0]}/{frontend}": {"status": "PASS"} for frontend in acceptance_suite.FRONTENDS}
+        reports = [{"host": host, "archiveSHA256": "d" * 64, "candidateRevision": revision, "selection": "pinned",
+                    "profileManifestSHA256": profiles, "sourceManifestSHA256": source, "cells": deepcopy(cells)}
+                   for host in acceptance_suite.CAMPAIGN_HOSTS]
+
+        def result(observations):
+            return acceptance_suite.combine(revision, pinned, observations, source, profiles)["status"]
+
+        self.assertEqual(result(reports), "PASS")
+        self.assertEqual(result(reports[:1]), "BLOCKED")
+        self.assertEqual(result([*reports, reports[0]]), "BLOCKED")
+        for field, wrong in (("candidateRevision", "e" * 40), ("profileManifestSHA256", "e" * 64),
+                             ("selection", "partial"), ("cells", {})):
+            with self.subTest(field=field):
+                self.assertEqual(result([reports[0], dict(reports[1], **{field: wrong})]), "BLOCKED")
+        reports[1]["cells"][f"{pinned[0]}/indexed"] = {"status": "FAIL", "reason": "incorrect definition"}
+        self.assertEqual(result(reports), "FAIL")
+
+    def test_windows_pipe_io_has_a_deadline_and_preserves_owned_descriptors(self):
+        reader, writer = os.pipe()
+        try:
+            written = scale.windows_pipe_io(lambda fd: os.write(fd, b"ready"), writer, time.monotonic() + 2, "pipe timeout")
+            self.assertEqual(written, 5)
+            self.assertEqual(scale.windows_pipe_io(lambda fd: os.read(fd, 5), reader, time.monotonic() + 2, "pipe timeout"),
+                             b"ready")
+            with self.assertRaisesRegex(TimeoutError, "pipe timeout"):
+                scale.windows_pipe_io(lambda fd: os.read(fd, 1), reader, time.monotonic() + 0.05, "pipe timeout")
+        finally:
+            os.close(writer)
+            os.close(reader)
 
 
 if __name__ == "__main__":

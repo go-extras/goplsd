@@ -15,7 +15,9 @@ import shared_index_oracle as oracle
 SMOKE = {
     "ptah-current": ("internal/devclean/postgresreplay", "postgres-dependency-scan"),
     "tailscale": ("atomicfile", "atomic-platform-rename"),
+    "x-tools-current": ("go/analysis", "analysis-ast-dependency"),
 }
+PR_CORPORA = ("ptah-current", "tailscale")
 
 
 def assert_scope(corpus, target, result):
@@ -25,10 +27,12 @@ def assert_scope(corpus, target, result):
         released = "ptah.run/sqlsyntax@v0.2.0/pgsyntax/"
         if not paths or any(root != "modcache" or not path.startswith(released) for root, path in paths):
             raise ValueError("Ptah definition did not resolve to the pinned released SQL parser")
-    else:
+    elif corpus == "tailscale":
         platform = "windows" if target.startswith("windows/") else "notwindows"
         if paths != [("checkout", f"atomicfile/atomicfile_{platform}.go")]:
             raise ValueError("Tailscale definition did not resolve to the selected platform source")
+    elif paths != [("sdk", "src/go/ast/ast.go")]:
+        raise ValueError("x/tools definition did not resolve to the selected SDK's AST")
 
 
 def run_corpus(args, go, corpus, scratch):
@@ -89,7 +93,7 @@ def main(argv):
     args.backend_manifest = args.backend_manifest.resolve(strict=True)
     results = {}
     with tempfile.TemporaryDirectory(prefix="si-smoke-") as temporary:
-        for corpus in args.corpus or SMOKE:
+        for corpus in args.corpus or PR_CORPORA:
             try:
                 results[corpus] = run_corpus(args, go, corpus, Path(temporary).resolve() / corpus)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
