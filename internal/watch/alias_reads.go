@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,13 @@ func (a *observedFileAliases) target(path string) string {
 		return ""
 	}
 	return a.targets[path]
+}
+
+func (a *observedFileAliases) sameTargets(other *observedFileAliases) bool {
+	if a == nil || other == nil {
+		return a == other
+	}
+	return maps.Equal(a.targets, other.targets)
 }
 
 func (s *scanner) recordFileAlias(logical, physical string) {

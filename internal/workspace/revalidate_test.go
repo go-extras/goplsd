@@ -199,6 +199,46 @@ func BenchmarkRevalidateIndexedResolution(b *testing.B) {
 	}
 }
 
+func TestExplicitVendoredCheckoutKeepsIndexedBindingEvidence(t *testing.T) {
+	c := qt.New(t)
+	r := testResolver(t)
+	_, program := testDirectSDK(t, r)
+	root := repository(t)
+	singleModule(t, filepath.Join(root, "submodule"), "example.com/submodule")
+	work := filepath.Join(root, "go.work")
+	writeFixture(t, work, "go 1.26.0\nuse (\n .\n ./submodule\n)\n")
+	writeFixture(t, filepath.Join(root, "vendor", "modules.txt"), "")
+	p := registration(t, root)
+	p.Profiles["default"] = project.Profile{Go: program, GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: work,
+		BuildFlags: []string{"-mod=vendor"}}
+	bound, err := r.ResolveIndexed(t.Context(), p, root, "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(bound.evidence, qt.IsNotNil)
+	c.Assert(bound.Modules, qt.HasLen, 2)
+	c.Assert(bound.HasDirectGoSDK(), qt.IsFalse)
+
+	var goCalls int
+	run := r.Run
+	r.Run = func(ctx context.Context, exe, dir string, env, args []string) ([]byte, error) {
+		if exe == program {
+			goCalls++
+		}
+		return run(ctx, exe, dir, env, args)
+	}
+	c.Assert(r.Revalidate(t.Context(), p, bound, "backend"), qt.IsNil)
+	c.Assert(goCalls, qt.Equals, 0)
+
+	// A workspace alias needs the ordinary resolver to check its loader path.
+	alias := filepath.Join(root, "aliased.go.work")
+	workspaceSymlink(t, work, alias)
+	profile := p.Profiles["default"]
+	profile.GOWORK = alias
+	p.Profiles["default"] = profile
+	got, err := r.ResolveIndexed(t.Context(), p, root, "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.evidence, qt.IsNil)
+}
+
 func testDirectSDK(t *testing.T, r *Resolver) (root, program string) {
 	t.Helper()
 	c := qt.New(t)

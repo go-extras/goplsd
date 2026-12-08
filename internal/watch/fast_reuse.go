@@ -29,6 +29,7 @@ const (
 
 type reuseManifest struct {
 	scope       Options // Pin owns the maps and slices for this immutable observation.
+	subtrees    bool
 	nodes       []reuseManifestNode
 	children    []int32
 	roots       []int
@@ -41,6 +42,7 @@ type reuseManifest struct {
 type reuseManifestNode struct {
 	path        string
 	base        string
+	alias       bool
 	nameOffset  int32
 	childStart  int32
 	firstChild  int32
@@ -80,11 +82,11 @@ func PrepareReuse(options Options, snapshot Snapshot) Snapshot {
 // fingerprints remain canonical in Snapshot.Entries, so an unchanged
 // generation does not duplicate content identities or semantic input hashes.
 func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reuseManifest {
-	if (!parallelReuseLayout(options, snapshot) && !filteredBulkLayout(options, snapshot)) ||
+	if (!parallelReuseLayout(options, snapshot) && !bulkSubtreeLayout(options, snapshot)) ||
 		len(paths) < minimumParallelReuseEntries || len(paths) > math.MaxInt32 {
 		return nil
 	}
-	manifest := &reuseManifest{scope: options, nodes: make([]reuseManifestNode, len(paths))}
+	manifest := &reuseManifest{scope: options, subtrees: !parallelReuseLayout(options, snapshot), nodes: make([]reuseManifestNode, len(paths))}
 	indexByPath := make(map[string]int, len(paths))
 	lastChild := make([]int32, len(paths))
 	for index := range lastChild {
@@ -97,7 +99,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 			return nil
 		}
 		name := filepath.Base(path)
-		manifest.nodes[index] = reuseManifestNode{path: path, base: base,
+		manifest.nodes[index] = reuseManifestNode{path: path, base: base, alias: snapshot.fileAliases.target(path) != "",
 			nameOffset: int32(len(path) - len(name)), childStart: -1, firstChild: -1, nextSibling: -1} // #nosec G115 -- path length is bounded by the platform.
 		indexByPath[path] = index
 		if !entry.Mode.IsDir() {
@@ -133,6 +135,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		size := int32(1)
 		for child := manifest.nodes[index].firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
 			size += manifest.nodes[child].subtreeSize
+			manifest.nodes[index].alias = manifest.nodes[index].alias || manifest.nodes[child].alias
 		}
 		manifest.nodes[index].subtreeSize = size
 	}
@@ -168,11 +171,17 @@ func parallelReuseLayout(options Options, snapshot Snapshot) bool {
 	return parallelReuseSupported() && !snapshot.HasAliases && len(options.ExcludedRoots) == 0 && len(options.Filters) == 0
 }
 
-// A literal allowlist never excludes part of a selected subtree. The scanner
-// still walks the prefixes between allowlisted subtrees and the bound root.
-func filteredBulkLayout(options Options, snapshot Snapshot) bool {
-	if !supportsShallowBulk || snapshot.HasAliases || len(options.ExcludedRoots) != 0 ||
-		len(options.Filters) < 2 || options.Filters[0] != "-" {
+// The scanner can prove unchanged subtrees alongside aliases in an unfiltered
+// checkout. A literal allowlist also permits subtree proofs, with ordinary
+// traversal of the prefixes leading to the included paths.
+func bulkSubtreeLayout(options Options, snapshot Snapshot) bool {
+	if !supportsShallowBulk || len(options.ExcludedRoots) != 0 {
+		return false
+	}
+	if len(options.Filters) == 0 {
+		return snapshot.HasAliases
+	}
+	if len(options.Filters) < 2 || options.Filters[0] != "-" {
 		return false
 	}
 	for _, filter := range options.Filters[1:] {

@@ -717,9 +717,17 @@ literal paths lets the scanner verify a fully included subtree with directory
 attributes in bulk. It still traverses the ancestors of the included paths and
 verifies each subtree's directory identity and membership. A mismatch or a
 file in the recent modification window takes the ordinary filtered traversal.
+Unfiltered checkouts with aliases can use the same bulk proof for ordinary
+subtrees. The scanner follows and verifies aliases through the usual rooted
+resolver. Large inventories can verify independent subtrees concurrently
+within a fixed worker limit. An unfiltered directory already covered by a
+deep read does not need a second traversal when named as an explicit input.
+
 The registration digest binds project directory filters to retained routing
-evidence, so those filters alone do not force the broker to resolve the Go
-profile again.
+evidence. An explicitly configured vendored workspace can also reuse routing
+evidence when its declarations, module roots, and vendor directory belong to
+one checkout and their configured paths have no aliases. Each request still
+checks the selected source scope.
 
 Editor-attached MCP calls use the same coordinated checkout observation.
 Callers that enroll before an observation starts share its physical work, while

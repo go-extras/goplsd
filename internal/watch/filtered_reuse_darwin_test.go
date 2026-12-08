@@ -52,10 +52,10 @@ func TestFilteredBulkProofKeepsTheSelectedScopeCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := scanner{ctx: t.Context(), options: options, previous: before.Entries, filtered: before.reuseTree,
+	s := scanner{ctx: t.Context(), options: options, previous: before.Entries, subtrees: before.reuseTree,
 		cutoff: time.Now().Add(-sourceModTimeCutoff), traversed: make(map[string]bool),
 		result: Snapshot{Entries: make(map[string]Fingerprint)}}
-	if reused, err := s.reuseFilteredSubtree(parent, "included", selected, info, nil); !reused || err != nil ||
+	if reused, err := s.reuseBulkSubtree(parent, "included", selected, info, nil); !reused || err != nil ||
 		len(s.result.Entries) != minimumParallelReuseEntries+1 {
 		t.Fatalf("stable selected subtree: reused=%v entries=%d error=%v", reused, len(s.result.Entries), err)
 	}

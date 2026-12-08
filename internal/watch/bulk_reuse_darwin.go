@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -28,21 +30,104 @@ const (
 	bulkFileAttributes = bulkNameAttributes | unix.ATTR_CMN_DEVID | unix.ATTR_CMN_OBJTYPE |
 		unix.ATTR_CMN_CRTIME | unix.ATTR_CMN_MODTIME | unix.ATTR_CMN_ACCESSMASK |
 		unix.ATTR_CMN_FLAGS | unix.ATTR_CMN_GEN_COUNT | unix.ATTR_CMN_FILEID
-	bulkHeaderBytes = 24 // Record length and five returned attribute masks.
-	bulkRegularFile = 1  // Darwin VREG.
+	deepFileAttributes = bulkFileAttributes &^ (unix.ATTR_CMN_CRTIME | unix.ATTR_CMN_GEN_COUNT)
+	bulkHeaderBytes    = 24 // Record length and five returned attribute masks.
+	bulkRegularFile    = 1  // Darwin VREG.
 )
 
 type bulkDirectoryProof struct {
-	page      []byte
-	remaining map[string]int
-	unmatched int
-	seen      []uint64
-	dirDev    []uint32
-	dirIno    []uint64
+	page           []byte
+	remaining      map[string]int
+	unmatched      int
+	seen           []uint64
+	dirDev         []uint32
+	dirIno         []uint64
+	device         int32
+	verifiedDevice bool
+	workers        chan *bulkDirectoryProof
 	// equivalentIndex is attach-only evidence from a narrow Git index reader.
 	// Ordinary freshness verification leaves both fields empty.
 	equivalentRoot  string
 	equivalentIndex *gitindex.Index
+}
+
+// Partial proofs run from the serial inventory walk, so they have no outer
+// worker group. Share a bounded set of workers across their large subtrees.
+func (proof *bulkDirectoryProof) enableSubtreeWorkers() {
+	count := min(runtime.GOMAXPROCS(0), 16) - 1
+	if count <= 0 {
+		return
+	}
+	proof.workers = make(chan *bulkDirectoryProof, count)
+	for range count {
+		proof.workers <- &bulkDirectoryProof{workers: proof.workers}
+	}
+}
+
+// Prove normal sibling subtrees concurrently from their live parent. The
+// inventory itself is updated only by the caller, after each proof returns.
+func (s *scanner) walkBulkRoot(directory *os.Root, opened fs.FileInfo, logical, physical string,
+	ancestors []fs.FileInfo, forced bool,
+) (bool, error) {
+	if s.bulk.workers == nil || forced || len(ancestors) != 0 || logical != physical || len(s.filters) != 0 {
+		return false, nil
+	}
+	type result struct {
+		name    string
+		index   int
+		matched bool
+		worker  *bulkDirectoryProof
+	}
+	results := make(chan result, cap(s.bulk.workers))
+	var group sync.WaitGroup
+	parents := []fs.FileInfo{opened}
+	walk := func(name string) error {
+		return s.walk(directory, name, filepath.Join(logical, name), filepath.Join(physical, name), parents, false, 0)
+	}
+	accept := func(r result) error {
+		if r.matched {
+			return s.retainVerifiedSubtree(r.index)
+		}
+		return walk(r.name)
+	}
+	err := readDirectory(directory, func(name string) error {
+		if name == ".git" {
+			return nil
+		}
+		select {
+		case r := <-results:
+			s.bulk.workers <- r.worker
+			if err := accept(r); err != nil {
+				return err
+			}
+		default:
+		}
+		index, found := s.bulkSubtreeIndex(filepath.Join(logical, name))
+		if !found || s.subtrees.nodes[index].subtreeSize < 128 {
+			return walk(name)
+		}
+		select {
+		case worker := <-s.bulk.workers:
+			group.Go(func() {
+				info, err := directory.Lstat(name)
+				ok := err == nil && info.Mode() == s.previous[s.subtrees.nodes[index].path].Mode &&
+					!os.SameFile(opened, info) && s.verifyBulkSubtree(directory, name, info, index, worker)
+				results <- result{name, index, ok, worker}
+			})
+			return nil
+		default:
+			return walk(name)
+		}
+	})
+	group.Wait()
+	close(results)
+	for r := range results {
+		s.bulk.workers <- r.worker
+		if err == nil {
+			err = accept(r)
+		}
+	}
+	return true, err
 }
 
 func bulkShallowFileCount(count int) bool {
@@ -280,13 +365,18 @@ func (proof *bulkDirectoryProof) matchDeepStream(ctx context.Context, stream *os
 		proof.dirDev = make([]uint32, len(manifest.nodes))
 		proof.dirIno = make([]uint64, len(manifest.nodes))
 	}
+	clear(proof.seen)
+	proof.verifiedDevice = false
 	return proof.walkDeep(ctx, stream, opened, manifest, entries, index, cutoff)
 }
 
 func (proof *bulkDirectoryProof) walkDeep(ctx context.Context, directory *os.File, opened fs.FileInfo,
 	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
 ) bool {
-	if len(manifest.scope.Filters) != 0 {
+	if !proof.verifyDeepFilesystem(directory, opened) {
+		return false
+	}
+	if manifest.subtrees {
 		identity, err := directoryIdentity(nil, opened)
 		if err != nil || identity != entries[manifest.nodes[index].path].DirectoryIdentity {
 			return false
@@ -295,33 +385,89 @@ func (proof *bulkDirectoryProof) walkDeep(ctx context.Context, directory *os.Fil
 	if !proof.readDeep(ctx, directory, manifest, entries, index, cutoff) {
 		return false
 	}
-	node := manifest.nodes[index]
-	for child := node.firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
-		entry := entries[manifest.nodes[child].path]
-		if !entry.Mode.IsDir() {
-			continue
-		}
-		if !proof.canMatchDeep(manifest, int(child)) {
-			return false
-		}
-		childNode := manifest.nodes[child]
-		name := childNode.path[childNode.nameOffset:]
-		nested, childInfo, err := openBulkDirectory(directory, name)
-		if err != nil || childInfo.Mode() != entry.Mode || !proof.sameDeepDirectory(int(child), childInfo) ||
-			!proof.walkDeep(ctx, nested, childInfo, manifest, entries, int(child), cutoff) {
-			if nested != nil {
-				//nolint:errcheck // Validation already fails; a close failure cannot make the proof acceptable.
-				_ = nested.Close()
-			}
-			return false
-		}
-		if nested.Close() != nil {
-			return false
-		}
+	if !proof.walkDeepChildren(ctx, directory, manifest, entries, index, cutoff) {
+		return false
 	}
 	after, err := directory.Stat()
 	return err == nil && os.SameFile(opened, after) && after.Mode() == opened.Mode() &&
 		after.Size() == opened.Size() && after.ModTime().Equal(opened.ModTime())
+}
+
+func (proof *bulkDirectoryProof) verifyDeepFilesystem(directory *os.File, opened fs.FileInfo) bool {
+	stat, ok := opened.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	if proof.verifiedDevice {
+		return proof.device == stat.Dev
+	}
+	var filesystem unix.Statfs_t
+	if err := unix.Fstatfs(int(directory.Fd()), &filesystem); err != nil || unix.ByteSliceToString(filesystem.Fstypename[:]) != "apfs" {
+		return false
+	}
+	proof.device, proof.verifiedDevice = stat.Dev, true
+	return true
+}
+
+func (proof *bulkDirectoryProof) walkDeepChildren(ctx context.Context, parent *os.File,
+	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
+) bool {
+	if proof.workers == nil || manifest.nodes[index].subtreeSize < 256 {
+		for child := manifest.nodes[index].firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
+			if entries[manifest.nodes[child].path].Mode.IsDir() &&
+				!proof.walkDeepChild(ctx, parent, manifest, entries, int(child), cutoff, proof) {
+				return false
+			}
+		}
+		return true
+	}
+	var work sync.WaitGroup
+	var failed atomic.Bool
+	for child := manifest.nodes[index].firstChild; child >= 0 && !failed.Load(); child = manifest.nodes[child].nextSibling {
+		entry := entries[manifest.nodes[child].path]
+		if !entry.Mode.IsDir() {
+			continue
+		}
+		if manifest.nodes[child].subtreeSize >= 128 {
+			select {
+			case worker := <-proof.workers:
+				index := int(child)
+				work.Go(func() {
+					defer func() { proof.workers <- worker }()
+					if !proof.walkDeepChild(ctx, parent, manifest, entries, index, cutoff, worker) {
+						failed.Store(true)
+					}
+				})
+				continue
+			default:
+			}
+		}
+		if !proof.walkDeepChild(ctx, parent, manifest, entries, int(child), cutoff, proof) {
+			failed.Store(true)
+		}
+	}
+	work.Wait()
+	return !failed.Load()
+}
+
+func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.File,
+	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time, worker *bulkDirectoryProof,
+) bool {
+	if ctx.Err() != nil || !proof.canMatchDeep(manifest, index) {
+		return false
+	}
+	child := manifest.nodes[index]
+	nested, opened, err := openBulkDirectory(parent, child.path[child.nameOffset:])
+	if err != nil {
+		return false
+	}
+	valid := opened.Mode() == entries[child.path].Mode && proof.sameDeepDirectory(index, opened)
+	if valid && worker == proof {
+		valid = worker.walkDeep(ctx, nested, opened, manifest, entries, index, cutoff)
+	} else if valid {
+		valid = worker.matchDeepStream(ctx, nested, opened, manifest, entries, index, cutoff)
+	}
+	return nested.Close() == nil && valid
 }
 
 func openBulkDirectory(parent *os.File, name string) (*os.File, fs.FileInfo, error) {
@@ -340,13 +486,9 @@ func openBulkDirectory(parent *os.File, name string) (*os.File, fs.FileInfo, err
 func (proof *bulkDirectoryProof) readDeep(ctx context.Context, stream *os.File, manifest *reuseManifest,
 	entries map[string]Fingerprint, index int, cutoff time.Time,
 ) bool {
-	var filesystem unix.Statfs_t
-	if err := unix.Fstatfs(int(stream.Fd()), &filesystem); err != nil || unix.ByteSliceToString(filesystem.Fstypename[:]) != "apfs" {
-		return false
-	}
 	attributes := unix.Attrlist{
 		Bitmapcount: unix.ATTR_BIT_MAP_COUNT,
-		Commonattr:  bulkFileAttributes | unix.ATTR_CMN_ERROR,
+		Commonattr:  deepFileAttributes | unix.ATTR_CMN_ERROR,
 		Fileattr:    unix.ATTR_FILE_DATALENGTH,
 	}
 	node := manifest.nodes[index]
@@ -393,7 +535,7 @@ func (proof *bulkDirectoryProof) readDeep(ctx context.Context, stream *os.File, 
 			}
 			if entry.Mode.IsDir() {
 				proof.dirDev[child] = binary.NativeEndian.Uint32(record[field : field+4])
-				proof.dirIno[child] = binary.NativeEndian.Uint64(record[field+52 : field+60])
+				proof.dirIno[child] = binary.NativeEndian.Uint64(record[field+32 : field+40])
 			}
 			proof.deepMark(child)
 			matched++
@@ -430,6 +572,9 @@ func deepRecordName(record []byte) ([]byte, int, uint32, bool) {
 
 func deepChild(manifest *reuseManifest, parent int, name []byte) (int, bool) {
 	node := manifest.nodes[parent]
+	if node.childCount == 0 {
+		return 0, false
+	}
 	start, count := int(node.childStart), int(node.childCount)
 	position, found := slices.BinarySearchFunc(manifest.children[start:start+count], name, func(index int32, target []byte) int {
 		child := manifest.nodes[index]
@@ -455,13 +600,13 @@ func compareDeepName(value string, target []byte) int {
 }
 
 func deepRecordMatches(record []byte, field int, common uint32, entry Fingerprint, cutoff time.Time) bool {
-	const commonBytes = 60
-	if common&^unix.ATTR_CMN_ERROR != bulkFileAttributes || len(record) < field+commonBytes ||
-		binary.NativeEndian.Uint32(record[field+44:field+48])&unix.SF_FIRMLINK != 0 {
+	const commonBytes = 40
+	if common&^unix.ATTR_CMN_ERROR != deepFileAttributes || len(record) < field+commonBytes ||
+		binary.NativeEndian.Uint32(record[field+28:field+32])&unix.SF_FIRMLINK != 0 {
 		return false
 	}
 	objectType := binary.NativeEndian.Uint32(record[field+4 : field+8])
-	mode := binary.NativeEndian.Uint32(record[field+40 : field+44])
+	mode := binary.NativeEndian.Uint32(record[field+24 : field+28])
 	if mode&0o7777 != bulkFileMode(entry.Mode) {
 		return false
 	}
@@ -469,13 +614,13 @@ func deepRecordMatches(record []byte, field int, common uint32, entry Fingerprin
 		return objectType == 2 // Darwin VDIR.
 	}
 	if !entry.Mode.IsRegular() || entry.HeaderBytes != 0 || objectType != bulkRegularFile ||
-		binary.NativeEndian.Uint32(record[16:20]) != unix.ATTR_FILE_DATALENGTH || len(record) < field+68 {
+		binary.NativeEndian.Uint32(record[16:20]) != unix.ATTR_FILE_DATALENGTH || len(record) < field+48 {
 		return false
 	}
 	// #nosec G115 -- Darwin timespec seconds use a signed int64 bit representation.
-	modifiedSeconds := int64(binary.NativeEndian.Uint64(record[field+24 : field+32]))
-	modifiedNanos := binary.NativeEndian.Uint64(record[field+32 : field+40])
-	size := binary.NativeEndian.Uint64(record[field+60 : field+68])
+	modifiedSeconds := int64(binary.NativeEndian.Uint64(record[field+8 : field+16]))
+	modifiedNanos := binary.NativeEndian.Uint64(record[field+16 : field+24])
+	size := binary.NativeEndian.Uint64(record[field+40 : field+48])
 	// #nosec G115 -- time.Time.Nanosecond returns a value in [0, 999999999].
 	return !entry.Modified.After(cutoff) && entry.Size >= 0 && size == uint64(entry.Size) &&
 		modifiedSeconds == entry.Modified.Unix() && modifiedNanos == uint64(entry.Modified.Nanosecond())
@@ -491,7 +636,7 @@ func (proof *bulkDirectoryProof) deepMark(index int) {
 
 func (*bulkDirectoryProof) canMatchDeep(manifest *reuseManifest, index int) bool {
 	node := manifest.nodes[index]
-	return node.childCount >= 1 && node.childCount <= bulkMaxChildren && node.childStart >= 0
+	return node.childCount <= bulkMaxChildren && (node.childCount == 0 || node.childStart >= 0)
 }
 
 func (proof *bulkDirectoryProof) sameDeepDirectory(index int, info fs.FileInfo) bool {

@@ -13,6 +13,12 @@ type bulkDirectoryProof struct{}
 
 const supportsShallowBulk = false
 
+func (*bulkDirectoryProof) enableSubtreeWorkers() {}
+
+func (*scanner) walkBulkRoot(*os.Root, fs.FileInfo, string, string, []fs.FileInfo, bool) (bool, error) {
+	return false, nil
+}
+
 func (*bulkDirectoryProof) matchesShallow(context.Context, *os.Root, *reuseManifest, map[string]Fingerprint, []int) bool {
 	return false
 }
