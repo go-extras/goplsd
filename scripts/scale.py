@@ -116,9 +116,12 @@ def prepare(args):
 
 
 class RPCError(ValueError):
-    def __init__(self, method, code):
+    def __init__(self, method, code, data=None):
         self.code = code
-        super().__init__(f"{method}: {code}")
+        value = data.get("code") if isinstance(data, dict) else None
+        self.failure = value if isinstance(value, str) and value.isascii() and value.replace("_", "").isalnum() else None
+        detail = f" ({self.failure})" if self.failure else ""
+        super().__init__(f"{method}: {code}{detail}")
 
 
 class Peer:
@@ -204,7 +207,8 @@ class Peer:
             message = self.receive(deadline)
             if message.get("id") == mid and "method" not in message:
                 if "error" in message:
-                    raise RPCError(method, message["error"].get("code"))
+                    error = message["error"]
+                    raise RPCError(method, error.get("code"), error.get("data"))
                 return message.get("result")
             self.observe(message)
 
@@ -229,7 +233,8 @@ class Peer:
             if mid in pending and "method" not in message:
                 method, started = pending.pop(mid)
                 if "error" in message:
-                    raise RPCError(method, message["error"].get("code"))
+                    error = message["error"]
+                    raise RPCError(method, error.get("code"), error.get("data"))
                 replies[mid] = (message.get("result"), (time.monotonic_ns() - started) / 1e6)
                 continue
             self.observe(message)

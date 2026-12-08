@@ -1,7 +1,7 @@
 """Prepare the frozen shared-index fixtures and verify saved-file answers."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -536,6 +536,7 @@ def verify_mirror(argv):
 
 
 def capture_campaign_oracle(args, spec, prepared, queries, go, work):
+    import acceptance_guard
     import acceptance_navigation
     import oracle_test_scope
 
@@ -553,27 +554,32 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
     selected = original
     if not spec["indexTests"]:
         selected = campaign_scope(spec["mirror"], env, work / "mirror-build")
-        proof = oracle_test_scope.verify(go, original, selected, fixed, spec["tags"], args.timeout)
     roots, oracle_env, patterns = selected
     scope = oracle_test_scope.Scope(roots, fixed)
-    packages = oracle_test_scope.graph(go, roots["checkout"], oracle_env, patterns, spec["tags"], args.timeout,
-                                       tests=spec["indexTests"])
-    files = scope.selected_sources(packages, spec["indexTests"])
     build_options = {"buildFlags": ["-tags=" + ",".join(spec["tags"])],
                      "directoryFilters": spec.get("directoryFilters", [])}
-    def unchanged():
-        if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
-            raise ValueError("native oracle requires unmodified prepared source")
-    unchanged()
-    try:
+    if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
+        raise ValueError("native oracle requires unmodified prepared source")
+    native_catalog = None
+    with ExitStack() as stack:
+        observed = {"source": stack.enter_context(acceptance_guard.read_only_checkout(repository))}
+        if spec.get("captureNativeCatalog"):
+            if spec.get("mcpTools"):
+                raise ValueError("native catalog preflight requires the default private-backend tool settings")
+            native_catalog = acceptance_navigation.native_mcp_catalog(args, original[1], root)
+        if not spec["indexTests"]:
+            observed["mirror"] = stack.enter_context(acceptance_guard.read_only_checkout(roots["checkout"]))
+            proof = oracle_test_scope.verify(go, original, selected, fixed, spec["tags"], args.timeout)
+        packages = oracle_test_scope.graph(go, roots["checkout"], oracle_env, patterns, spec["tags"], args.timeout,
+                                           tests=spec["indexTests"])
+        files = scope.selected_sources(packages, spec["indexTests"])
         with scale.lsp(args, oracle_env, roots["checkout"], "independent", work, None, profile_env={}) as peer:
             peer.initialize(roots["checkout"], options=build_options)
             answers = {query["id"]: acceptance_navigation.query(peer, roots["checkout"], query, scope, files)
                        for query in queries}
-    finally:
-        unchanged()
     return {"status": "PASS", "tools": tools, "analysisTarget": spec["target"], "indexTests": spec["indexTests"],
-            "testExcludedProof": proof, "packages": len(packages), "selectedGoFiles": len(files), "answers": answers}
+            "testExcludedProof": proof, "checkouts": observed, "packages": len(packages),
+            "selectedGoFiles": len(files), "answers": answers, "nativeToolCatalog": native_catalog}
 
 
 def read_campaign_queries(prepared, names):
@@ -619,11 +625,13 @@ def campaign_oracle(argv):
     return 0 if result["status"] == "PASS" else 1
 
 
-def campaign_indexed(argv):
+def campaign_replay(argv):
+    import acceptance_guard
     import acceptance_navigation
     import oracle_test_scope
 
-    parser = argparse.ArgumentParser(description="Compare indexed MCP against a campaign oracle")
+    parser = argparse.ArgumentParser(description="Check a broker frontend against a campaign oracle and tool catalog")
+    parser.add_argument("--frontend", choices=("indexed", "hybrid", "lsp", "native"), default="indexed")
     parser.add_argument("--prepared", type=Path, required=True)
     parser.add_argument("--scope", type=Path, required=True)
     parser.add_argument("--oracle", type=Path, required=True)
@@ -656,7 +664,12 @@ def campaign_indexed(argv):
         spec = json.loads(args.scope.read_text(encoding="utf-8"))
         if expected["analysisTarget"] != spec["target"] or expected["indexTests"] is not spec["indexTests"]:
             raise ValueError("the independent oracle reports a different source profile")
-        with tempfile.TemporaryDirectory(prefix="si-indexed-profile-") as scratch:
+        native_navigation = args.frontend == "lsp" or args.frontend == "hybrid" and not spec.get("hybridIndexAvailable", True)
+        if native_navigation and not spec["indexTests"]:
+            raise ValueError("broker native-workspace replay requires the test-inclusive oracle scope")
+        if args.frontend == "native" and not expected.get("nativeToolCatalog"):
+            raise ValueError("native MCP replay requires the independent native catalog")
+        with tempfile.TemporaryDirectory(prefix="si-product-profile-") as scratch:
             work = Path(scratch).resolve()
             env, fixed = campaign_environment(args.go, spec, work, args.timeout)
             roots, env, patterns = campaign_scope(spec["original"], env, work / "build")
@@ -666,26 +679,33 @@ def campaign_indexed(argv):
                 query["file"] = Path(query["file"]).relative_to(prefix).as_posix()
             if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
                 raise ValueError("candidate requires unmodified prepared source")
-            scope = oracle_test_scope.Scope(roots, fixed)
-            packages = oracle_test_scope.graph(args.go, root, env, patterns, spec["tags"], args.timeout, tests=spec["indexTests"])
-            files = scope.selected_sources(packages, spec["indexTests"])
             try:
-                answers, catalog, provenance = acceptance_navigation.indexed_answers(args, spec, env, scope, files, root, queries)
-            except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                with acceptance_guard.read_only_checkout(repository) as observed:
+                    if observed["beforeSHA256"] != expected["checkouts"]["source"]["afterSHA256"]:
+                        raise ValueError("source bytes do not match the independent oracle")
+                    scope = oracle_test_scope.Scope(roots, fixed)
+                    preflight_env = dict(env, GOCACHE=str(work / "scope-build"))
+                    packages = oracle_test_scope.graph(args.go, root, preflight_env, patterns, spec["tags"], args.timeout,
+                                                       tests=spec["indexTests"])
+                    files = scope.selected_sources(packages, spec["indexTests"])
+                    try:
+                        answers, catalog, provenance = acceptance_navigation.product_answers(
+                            args, spec, env, scope, files, root, queries, expected.get("nativeToolCatalog"))
+                    except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                        raise acceptance_navigation.CandidateFailure(str(error)) from error
+            except acceptance_guard.EvidenceError as error:
                 raise acceptance_navigation.CandidateFailure(str(error)) from error
-            finally:
-                if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
-                    raise acceptance_navigation.CandidateFailure("candidate changed the prepared source")
         differences = {name: {"expected": expected["answers"][name], "actual": answer}
-                       for name, answer in answers.items() if answer != expected["answers"][name]}
+                       for name, answer in (answers or {}).items() if answer != expected["answers"][name]}
         result = {"status": "FAIL" if differences else "PASS", "corpus": source["corpus"], "scopeSHA256": scope_digest,
                   "analysisTarget": spec["target"], "candidateSHA256": scale.digest(args.broker),
-                  "answers": answers, "differences": differences, "toolCatalog": catalog, "indexedContext": provenance}
+                  "check": "tool-catalog" if args.frontend == "native" else "navigation", "checkout": observed,
+                  "answers": answers, "differences": differences, "toolCatalog": catalog, "context": provenance}
     except acceptance_navigation.CandidateFailure as error:
         result = {"status": "FAIL", "reason": str(error)}
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result = {"status": "BLOCKED", "reason": str(error)}
-    scale.dump(args.output, dict(result, nativeOracleSHA256=scale.digest(args.oracle)))
+    scale.dump(args.output, dict(result, frontend=args.frontend, nativeOracleSHA256=scale.digest(args.oracle)))
     return 0 if result["status"] == "PASS" else 1
 
 
@@ -783,7 +803,8 @@ def report_campaign(argv):
     try:
         plan = json.loads(args.plan.read_text(encoding="utf-8"))
         records = [json.loads(path.read_text(encoding="utf-8")) for path in args.cell]
-        verdict = acceptance_verdict.reduce(plan, scale.digest(args.plan), records)
+        sources = json.loads(ACCEPTANCE_SOURCES.read_text(encoding="utf-8"))
+        verdict = acceptance_verdict.reduce(plan, scale.digest(args.plan), records, sources, scale.digest(ACCEPTANCE_SOURCES))
     except (OSError, KeyError, TypeError, ValueError) as error:
         verdict = {"status": "BLOCKED", "reason": str(error)}
     scale.dump(args.output, verdict)
@@ -800,8 +821,14 @@ def main(argv=None):
         return report_campaign(argv[1:])
     if argv[:1] == ["campaign-oracle"]:
         return campaign_oracle(argv[1:])
-    if argv[:1] == ["campaign-indexed"]:
-        return campaign_indexed(argv[1:])
+    if argv[:1] == ["campaign-replay"]:
+        return campaign_replay(argv[1:])
+    if argv[:1] == ["campaign-smoke"]:
+        import acceptance_smoke
+        return acceptance_smoke.main(argv[1:])
+    if argv[:1] == ["campaign-cell"]:
+        import acceptance_cell
+        return acceptance_cell.main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "oracle"))
     parser.add_argument("corpus", choices=manifest()["corpora"])

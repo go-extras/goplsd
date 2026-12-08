@@ -10,7 +10,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import acceptance_cell
 import acceptance_navigation
+import acceptance_smoke
 import acceptance_verdict
 import oracle_test_scope
 import scale
@@ -156,11 +158,11 @@ class NativeNavigationTests(unittest.TestCase):
                                   "sourceRevision": source["revision"], "queryCatalogSHA256": source["queryCatalogSHA256"],
                                   "scopeSHA256": "d" * 64, "tools": tools, "answers": {"definition": {}}})
             go = str(scale.absolute_program("go"))
-            args = ["campaign-indexed", "--prepared", str(root), "--scope", str(scope), "--oracle", str(expected),
+            args = ["campaign-replay", "--prepared", str(root), "--scope", str(scope), "--oracle", str(expected),
                     "--broker", go, "--backend", go, "--backend-manifest", str(expected), "--go", go, "--output", str(output)]
             with (patch.object(shared_index_oracle, "read_campaign_queries", return_value=(source, [{"id": "definition"}])),
                   patch.object(acceptance_navigation, "native_tools", return_value=tools),
-                  patch.object(acceptance_navigation, "indexed_answers") as launch):
+                  patch.object(acceptance_navigation, "product_answers") as launch):
                 self.assertEqual(shared_index_oracle.main(args), 1)
                 launch.assert_not_called()
             result = json.loads(output.read_text(encoding="utf-8"))
@@ -209,8 +211,8 @@ class NativeNavigationTests(unittest.TestCase):
                     peer.initialize(root)
                     answer = acceptance_navigation.query(peer, root, spec, scope, selected)
                 results.append(answer["references"])
-        declaration = ("checkout", "selected.go", 1, 23, 1, 27)
-        self.assertEqual(results, [[declaration, ("checkout", "selected.go", 6, 18, 6, 22)], [declaration]])
+        declaration = ["checkout", "selected.go", 1, 23, 1, 27]
+        self.assertEqual(results, [[declaration, ["checkout", "selected.go", 6, 18, 6, 22]], [declaration]])
 
 
 class AcceptanceSourcesTests(unittest.TestCase):
@@ -314,6 +316,7 @@ class CampaignVerdictTests(unittest.TestCase):
     def setUp(self):
         self.digest = "a" * 64
         self.revision = "b" * 40
+        self.source = {"format": 1, "corpora": [{"id": "fixture", "revision": "c" * 40}]}
         identity = {key: self.digest for key in acceptance_verdict.IDENTITY_DIGESTS}
         identity.update(fixtureRevision="c" * 40, patches=[], corpus="fixture", profile={"indexTests": False},
                         host="linux/amd64", target="linux/arm64",
@@ -333,7 +336,7 @@ class CampaignVerdictTests(unittest.TestCase):
                                     "refusal": {"outcome": "REFUSED", "errorCode": "unsupported_index_query", "fallback": False}}}
 
     def verdict(self, *records):
-        return acceptance_verdict.reduce(self.plan, self.digest, list(records))
+        return acceptance_verdict.reduce(self.plan, self.digest, list(records), self.source, self.digest)
 
     def test_complete_match_distinguishes_success_and_expected_refusal(self):
         result = self.verdict(self.evidence)
@@ -366,6 +369,27 @@ class CampaignVerdictTests(unittest.TestCase):
         self.evidence["probes"].pop("definition")
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
 
+    def test_malformed_probe_evidence_blocks_only_its_cell(self):
+        second = dict(deepcopy(self.case), id="fixture/second")
+        self.plan["cells"].append(second)
+        malformed = dict(deepcopy(self.evidence), cell=second["id"], probes=[])
+        result = self.verdict(self.evidence, malformed)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["cells"][self.case["id"]]["status"], "PASS")
+        self.assertIn("keyed by probe id", result["cells"][second["id"]]["reason"])
+        summary, = result["byCorpusProfile"]
+        self.assertEqual(summary["cellsWithProbeEvidence"], 1)
+        self.assertEqual(summary["requiredCells"], 2)
+        self.assertEqual(summary["expectedProbes"], 4)
+        self.assertEqual(summary["probes"]["total"], 2)
+        self.assertEqual(summary["fallbackRate"], 0)
+
+    def test_plan_cannot_substitute_a_different_fixture_pin(self):
+        self.case["identity"]["fixtureRevision"] = "0" * 40
+        self.evidence["identity"] = deepcopy(self.case["identity"])
+        with self.assertRaisesRegex(ValueError, "does not match the pinned acceptance source"):
+            self.verdict(self.evidence)
+
     def test_performance_requires_frozen_budget_and_actual_measurement(self):
         self.case["performanceRequired"] = True
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
@@ -380,12 +404,52 @@ class CampaignVerdictTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="acceptance-report-") as temporary:
             root = Path(temporary)
             plan, report = root / "plan.json", root / "report.json"
+            sources = root / "sources.json"
+            scale.dump(sources, self.source)
+            self.case["identity"]["sourceManifestSHA256"] = scale.digest(sources)
             scale.dump(plan, self.plan)
-            result = shared_index_oracle.main(["campaign-report", "--plan", str(plan), "--output", str(report)])
+            with patch.object(shared_index_oracle, "ACCEPTANCE_SOURCES", sources):
+                result = shared_index_oracle.main(["campaign-report", "--plan", str(plan), "--output", str(report)])
             self.assertEqual(result, 1)
             verdict = json.loads(report.read_text(encoding="utf-8"))
             self.assertEqual(verdict["status"], "BLOCKED")
             self.assertIn("missing required cell evidence", verdict["cells"][self.case["id"]]["reason"])
+
+
+class PackagedCellTests(unittest.TestCase):
+    def test_candidate_archive_revision_and_both_executables_are_bound(self):
+        args = SimpleNamespace(archive=Path("fixture.zip"), broker=Path("goplsd"), backend=Path("gopls"),
+                               backend_manifest=Path("gopls.manifest.json"))
+        plan = {"candidateRevision": "b" * 40}
+        identity = {"archiveSHA256": "a" * 64, "host": "darwin/arm64"}
+        manifest = {"goos": "darwin", "goarch": "arm64", "dirty": False, "revision": plan["candidateRevision"],
+                    "backend": {"binarySHA256": "d" * 64}, "files": {"bin/goplsd": {"sha256": "c" * 64}}}
+        tools = {"backendSHA256": "d" * 64, "sdkSHA256": "e" * 64}
+        with (patch.object(acceptance_cell.release, "verify_archive", return_value=manifest) as verify,
+              patch.object(acceptance_cell.scale, "digest", return_value="c" * 64),
+              patch.object(acceptance_navigation, "native_tools", return_value=tools)):
+            self.assertEqual(acceptance_cell.package_identity(args, plan, identity, Path("go")),
+                             dict(tools, candidateSHA256="c" * 64))
+            verify.assert_called_once_with(args.archive, identity["archiveSHA256"])
+            mismatches = {"revision": "0" * 40, "backend": {"binarySHA256": "0" * 64},
+                          "files": {"bin/goplsd": {"sha256": "0" * 64}}}
+            for field, value in mismatches.items():
+                with self.subTest(field=field):
+                    with patch.dict(manifest, {field: value}), self.assertRaisesRegex(ValueError, "differ from the pinned native package"):
+                        acceptance_cell.package_identity(args, plan, identity, Path("go"))
+
+    def test_smoke_checks_the_released_parser_and_selected_platform_file(self):
+        _, ptah = acceptance_smoke.SMOKE["ptah-current"]
+        result = {"answers": {ptah: {"definition": [["modcache", "ptah.run/sqlsyntax@v0.2.0/pgsyntax/example.go", 1, 0, 1, 4]]}}}
+        acceptance_smoke.assert_scope("ptah-current", "linux/amd64", result)
+        result["answers"][ptah]["definition"][0] = ["checkout", "sqlsyntax/pgsyntax/example.go", 1, 0, 1, 4]
+        with self.assertRaisesRegex(ValueError, "pinned released SQL parser"):
+            acceptance_smoke.assert_scope("ptah-current", "linux/amd64", result)
+        _, tailscale = acceptance_smoke.SMOKE["tailscale"]
+        result = {"answers": {tailscale: {"definition": [["checkout", "atomicfile/atomicfile_windows.go", 1, 0, 1, 6]]}}}
+        acceptance_smoke.assert_scope("tailscale", "windows/amd64", result)
+        with self.assertRaisesRegex(ValueError, "selected platform source"):
+            acceptance_smoke.assert_scope("tailscale", "linux/amd64", result)
 
 
 if __name__ == "__main__":

@@ -92,6 +92,21 @@ class CheckoutGuardTests(unittest.TestCase):
         manifest = guard.snapshot_checkout(self.root)
         self.assertNotIn(str(self.root), json.dumps(manifest))
 
+    def test_read_only_checkout_reports_an_ignored_file_change(self):
+        path = self.root / "ignored"
+        path.write_text("first")
+        (self.root / ".gitignore").write_text("ignored\n")
+        with self.assertRaisesRegex(guard.EvidenceError, "changed 1 checkout files:.*ignored"):
+            with guard.read_only_checkout(self.root):
+                path.write_text("second")
+
+    def test_compare_rejects_a_modified_checkout_manifest(self):
+        before = guard.snapshot_checkout(self.root)
+        after = guard.snapshot_checkout(self.root)
+        after["entries"].pop("go.mod")
+        with self.assertRaisesRegex(guard.EvidenceError, "digest does not match"):
+            guard.compare_checkouts(before, after)
+
     def test_allowances_must_stay_inside_the_checkout(self):
         before = guard.snapshot_checkout(self.root)
         for allowance in ("/etc/passwd", "../other", ""):

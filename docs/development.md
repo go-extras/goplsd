@@ -251,11 +251,39 @@ relative to the declared source, dependency, and SDK roots. Missing answers or
 locations outside `go list`'s selected files block the oracle. The output is
 the expected navigation input for the broker comparison.
 
-`campaign-indexed` takes the same source, scope, backend, and SDK inputs, plus
-`--broker` and `--oracle`. It starts an owned broker, records the indexed MCP
-tool catalog, and compares the candidate's exact ranges against the oracle.
-An oracle or fixture preflight error blocks the cell. An unexpected indexed
-refusal or semantic difference fails the cell.
+`campaign-replay` takes the same source, scope, backend, and SDK inputs, plus
+`--broker`, `--oracle`, and `--frontend`. It starts an owned broker and checks
+the observed MCP catalog for `indexed`, `hybrid`, and `native`. The `indexed`,
+`hybrid`, and `lsp` lanes also compare exact navigation ranges against the
+oracle. The LSP lane requires a test-inclusive oracle profile. An oracle or
+fixture preflight error blocks the cell. An unexpected refusal or semantic
+difference fails the cell. Each lane verifies the checkout contents before
+and after the request sequence.
+
+Set `captureNativeCatalog` to true in a default native profile to collect
+the independent MCP schema reference. The hybrid lane uses the repo's
+admitted catalog. Native MCP catalog validation reports a `tool-catalog`
+check. Definition and reference results come from the navigation lanes.
+
+Run the short pinned controls on Ptah and Tailscale with:
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-smoke --go "$go" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --timeout 180 --output "$smoke_report"
+```
+
+The smoke driver prepares source and dependency caches before opening
+either offline connection, then removes its owned temporary directories.
+It checks the released Ptah SQL parser and the target-specific Tailscale
+definition. Its results cover those two probes.
+
+Use `campaign-cell` to replay a packaged candidate for one cell in a frozen
+plan. It takes the replay inputs plus `--plan`, `--cell`, `--archive`, and
+`--raw`. It verifies the archive digest, source revision, target, and both
+executables, then writes the cell record to `--output`. Record the scope
+digest, frontend, host, analysis target, cache states, and seed in the plan.
+Keep the raw command and cell artifacts private until publication review.
 
 Reduce the recorded cell files against their preregistered plan with
 `shared_index_oracle.py campaign-report --plan "$plan" --cell "$raw" --output "$report"`.
@@ -263,6 +291,7 @@ Only a complete `PASS` returns zero. The plan binds each applicable cell to
 its candidate and fixture digests, profile, target, cache states, and expected
 probes. Evidence with a different plan digest, an unexpected refusal or
 fallback, or a missing required observation cannot pass.
+The report includes expected and observed probe counts by corpus and profile.
 
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens

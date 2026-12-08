@@ -2,6 +2,7 @@
 
 from collections import Counter
 from datetime import datetime
+import json
 import math
 import re
 
@@ -9,7 +10,7 @@ import re
 DIGEST = re.compile(r"[0-9a-f]{64}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 IDENTITY_DIGESTS = ("sourceManifestSHA256", "fixtureSHA256", "candidateSHA256", "archiveSHA256",
-                    "backendSHA256", "sdkSHA256")
+                    "backendSHA256", "sdkSHA256", "scopeSHA256")
 CACHE_KINDS = {"module", "goBuild", "memoryIndex", "sqlite"}
 PROBE_OUTCOMES = {"ACCEPT", "REFUSE", "NATIVE_ONLY"}
 VERDICTS = {"PASS", "FAIL", "BLOCKED", "NOT APPLICABLE"}
@@ -30,7 +31,7 @@ def metric(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
-def validate_case(cell):
+def validate_case(cell, revisions, source_digest):
     require(type(cell["id"]) is str and cell["id"], "cell id is missing")
     if "notApplicable" in cell:
         require(type(cell["notApplicable"]) is str and cell["notApplicable"].strip(), "missing exclusion reason")
@@ -40,10 +41,14 @@ def validate_case(cell):
     require(all(DIGEST.fullmatch(identity[key]) for key in IDENTITY_DIGESTS), "invalid evidence digest")
     require(all(DIGEST.fullmatch(patch) for patch in identity["patches"]), "invalid fixture patch digest")
     require(all(identity[key] for key in ("corpus", "profile", "host", "target")), "incomplete cell identity")
-    require(identity["cacheStates"].keys() == CACHE_KINDS and all(identity["cacheStates"].values()),
+    require(revisions.get(identity["corpus"]) == identity["fixtureRevision"] and identity["sourceManifestSHA256"] == source_digest,
+            "cell does not match the pinned acceptance source")
+    caches = identity["cacheStates"]
+    require(isinstance(caches, dict) and caches.keys() == CACHE_KINDS and all(caches.values()),
             "all four cache states must be declared")
     expectations = cell["probes"]
-    require(expectations and any(p["outcome"] != "REFUSE" for p in expectations.values()), "missing positive probe")
+    require(isinstance(expectations, dict) and any(p["outcome"] != "REFUSE" for p in expectations.values()),
+            "missing positive probe")
     for probe in expectations.values():
         require(probe["outcome"] in PROBE_OUTCOMES, "unknown expected probe outcome")
         if probe["outcome"] == "REFUSE":
@@ -51,6 +56,7 @@ def validate_case(cell):
 
 
 def probe_counts(expected, actual):
+    require(isinstance(actual, dict), "probe results must be keyed by probe id")
     require(expected.keys() == actual.keys(), "missing or unexpected probe results")
     counts = Counter({"accepted": 0, "refused": 0, "failed": 0, "fallbacks": 0})
     for name, result in actual.items():
@@ -66,7 +72,7 @@ def probe_counts(expected, actual):
                    and type(result.get("answerCount")) is int and result["answerCount"] > 0
                    and (not fallback or want.get("allowFallback") is True))
         if want["outcome"] == "NATIVE_ONLY":
-            correct = correct and result.get("engine") == "native"
+            correct = correct and result.get("engine") == "native-gopls"
         if "engine" in want:
             correct = correct and result.get("engine") == want["engine"]
         counts["accepted" if correct else "failed"] += 1
@@ -87,12 +93,20 @@ def cell_verdict(cell, evidence, candidate, plan_digest, frozen):
     require(status in VERDICTS - {"NOT APPLICABLE"}, "unsupported verdict for a required cell")
     if status != "PASS":
         require(type(evidence["reason"]) is str and evidence["reason"].strip(), "missing failure reason")
-        return {"status": status, "reason": evidence["reason"]}
+        result = {"status": status, "reason": evidence["reason"]}
+        if "probes" in evidence:
+            counts = probe_counts(cell["probes"], evidence["probes"])
+            result.update(probes=counts, fallbackRate=counts["fallbacks"] / counts["total"])
+        return result
     system = evidence["system"]
     require(system["target"] == cell["identity"]["host"] and system["filesystem"], "missing or mismatched host observation")
     require(all(type(system[k]) is int and system[k] > 0 for k in ("logicalCPUs", "memoryBytes")),
             "missing host capacity")
     require(type(evidence["seed"]) is int and evidence["command"], "missing invocation evidence")
+    if "frontend" in cell:
+        require(evidence["frontend"] == cell["frontend"], "frontend differs from the frozen cell")
+    if "seed" in cell:
+        require(evidence["seed"] == cell["seed"], "experiment seed differs from the frozen cell")
     counts = probe_counts(cell["probes"], evidence["probes"])
     fallback_rate = counts["fallbacks"] / counts["total"]
     result = {"status": "PASS", "probes": counts, "fallbackRate": fallback_rate}
@@ -112,15 +126,42 @@ def cell_verdict(cell, evidence, candidate, plan_digest, frozen):
     return result
 
 
-def reduce(plan, plan_digest, records):
+def profile_summaries(cells, verdicts):
+    groups = {}
+    for key, cell in cells.items():
+        if "notApplicable" in cell:
+            continue
+        identity = cell["identity"]
+        corpus, profile = identity["corpus"], identity["profile"]
+        group_key = corpus, json.dumps(profile, sort_keys=True)
+        row = groups.setdefault(group_key, {"corpus": corpus, "profile": profile, "requiredCells": 0,
+                                             "cellsWithProbeEvidence": 0, "expectedProbes": 0, "counts": Counter()})
+        row["requiredCells"] += 1
+        row["expectedProbes"] += len(cell["probes"])
+        if counts := verdicts[key].get("probes"):
+            row["cellsWithProbeEvidence"] += 1
+            row["counts"].update(counts)
+    summaries = []
+    for _, row in sorted(groups.items()):
+        counts = row.pop("counts")
+        totals = {key: counts[key] for key in ("total", "accepted", "refused", "failed", "fallbacks")}
+        rate = totals["fallbacks"] / totals["total"] if totals["total"] else None
+        summaries.append(dict(row, probes=totals, fallbackRate=rate))
+    return summaries
+
+
+def reduce(plan, plan_digest, records, source_manifest, source_digest):
     require(plan["format"] == 1 and plan["cells"], "missing or unsupported acceptance plan")
     candidate, frozen = plan["candidateRevision"], parse_timestamp(plan["frozenAt"])
     require(REVISION.fullmatch(candidate) and DIGEST.fullmatch(plan_digest), "invalid campaign identity")
+    require(source_manifest["format"] == 1 and DIGEST.fullmatch(source_digest), "invalid acceptance source manifest")
+    revisions = {fixture["id"]: fixture["revision"] for fixture in source_manifest["corpora"]}
+    require(len(revisions) == len(source_manifest["corpora"]), "duplicate acceptance source id")
     cells = {cell["id"]: cell for cell in plan["cells"]}
     require(len(cells) == len(plan["cells"]), "duplicate required cell id")
     require(any("notApplicable" not in cell for cell in cells.values()), "campaign has no applicable cell")
     for cell in cells.values():
-        validate_case(cell)
+        validate_case(cell, revisions, source_digest)
     observed = {record["cell"]: record for record in records}
     require(len(observed) == len(records), "duplicate cell evidence")
     require(observed.keys() <= cells.keys(), "unexpected cell evidence")
@@ -132,4 +173,5 @@ def reduce(plan, plan_digest, records):
             verdicts[key] = {"status": "BLOCKED", "reason": str(error)}
     statuses = {row["status"] for row in verdicts.values()}
     verdict = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
-    return {"status": verdict, "candidateRevision": candidate, "planSHA256": plan_digest, "cells": verdicts}
+    return {"status": verdict, "candidateRevision": candidate, "planSHA256": plan_digest,
+            "sourceManifestSHA256": source_digest, "cells": verdicts, "byCorpusProfile": profile_summaries(cells, verdicts)}

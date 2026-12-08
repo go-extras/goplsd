@@ -9,6 +9,7 @@ catalog that the selected mode and profile admit.
 """
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -38,12 +39,23 @@ class EvidenceError(ValueError):
     """Input that cannot be checked at all."""
 
 
-def hash_file(path):
+def hash_file(path, observed):
     digest = hashlib.sha256()
-    with open(path, "rb") as file:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as file:
+        opened = os.fstat(file.fileno())
+        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(opened, observed):
+            raise EvidenceError("checkout file binding changed during manifest capture")
         for block in iter(lambda: file.read(1 << 20), b""):
             digest.update(block)
+        after = os.fstat(file.fileno())
+        if (opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise EvidenceError("checkout file changed during manifest capture")
     return digest.hexdigest()
+
+
+def manifest_digest(entries):
+    return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
 
 
 def snapshot_checkout(root):
@@ -55,8 +67,11 @@ def snapshot_checkout(root):
     root = Path(root)
     if not root.is_dir():
         raise EvidenceError(f"checkout is not a directory: {root.name}")
+    def unreadable(error):
+        raise EvidenceError("checkout directory could not be enumerated") from error
+
     entries = {}
-    for directory, names, files in os.walk(root, followlinks=False):
+    for directory, names, files in os.walk(root, followlinks=False, onerror=unreadable):
         names[:] = sorted(name for name in names if name != ".git")
         base = Path(directory)
         for name in sorted(files) + [name for name in names if (base / name).is_symlink()]:
@@ -68,13 +83,12 @@ def snapshot_checkout(root):
             if stat.S_ISLNK(info.st_mode):
                 entries[relative] = {"type": "symlink", "target": os.readlink(path)}
             elif stat.S_ISREG(info.st_mode):
-                entries[relative] = {"type": "file", "sha256": hash_file(path),
+                entries[relative] = {"type": "file", "sha256": hash_file(path, info),
                                      "executable": bool(info.st_mode & stat.S_IXUSR)}
             else:
                 entries[relative] = {"type": "other"}
         names[:] = [name for name in names if not (base / name).is_symlink()]
-    digest = hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
-    return {"format": FORMAT, "entries": entries, "sha256": digest}
+    return {"format": FORMAT, "entries": entries, "sha256": manifest_digest(entries)}
 
 
 def protected(relative):
@@ -95,6 +109,8 @@ def compare_checkouts(before, after, allowances=()):
     for manifest in (before, after):
         if manifest.get("format") != FORMAT or not isinstance(manifest.get("entries"), dict):
             raise EvidenceError("checkout manifest has an unsupported format")
+        if manifest.get("sha256") != manifest_digest(manifest["entries"]):
+            raise EvidenceError("checkout manifest digest does not match its entries")
     allowances = set(allowances)
     for entry in allowances:
         if entry.startswith("/") or ".." in entry.split("/") or not entry:
@@ -110,6 +126,21 @@ def compare_checkouts(before, after, allowances=()):
     violations = [change for change in changes if not change["allowed"]]
     return {"format": FORMAT, "status": "FAIL" if violations else "PASS",
             "changes": changes, "violations": len(violations)}
+
+
+@contextmanager
+def read_only_checkout(root):
+    before = snapshot_checkout(root)
+    evidence = {"beforeSHA256": before["sha256"]}
+    try:
+        yield evidence
+    finally:
+        after = snapshot_checkout(root)
+        evidence["afterSHA256"] = after["sha256"]
+        comparison = compare_checkouts(before, after)
+        if comparison["violations"]:
+            paths = [entry["path"] for entry in comparison["changes"][:5]]
+            raise EvidenceError(f"read-only check changed {comparison['violations']} checkout files: {paths}")
 
 
 def native_catalog(path=NATIVE_CATALOG):
@@ -175,7 +206,7 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
             problems.append({"problem": "unexpected", "tools": unexpected})
     own = set(INDEXED_TOOLS) | set(HYBRID_TOOLS)
     if mode == "native":
-        if foreign := sorted(present & own):
+        if foreign := sorted(name for name in present if name.startswith("goplsd_")):
             problems.append({"problem": "goplsd tool in the native catalog", "tools": foreign})
         if unknown := sorted(present - set(catalog) - own):
             problems.append({"problem": "outside the captured catalog", "tools": unknown})
