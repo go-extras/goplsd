@@ -160,10 +160,18 @@ func newNativeInstallation(t *testing.T, ctx context.Context, goPath string, pro
 		if !n.installed {
 			return
 		}
-		cleanup, stop := context.WithTimeout(context.Background(), 60*time.Second)
+		cleanup, stop := context.WithTimeout(context.Background(), 3*operationTimeout)
 		defer stop()
 		var failures []string
 		for _, binary := range uninstallers {
+			// An interrupted update leaves its journal and possibly the
+			// candidate's definition, which uninstall refuses to remove before
+			// recovery restores the definition it owns.
+			if _, err := os.Stat(filepath.Join(n.installDir, journalName)); err == nil {
+				if data, err := nativeCLI(cleanup, binary, "daemon", "rollback", "--install-dir", n.installDir); err != nil {
+					failures = append(failures, fmt.Sprintf("%s rollback: %v: %s", binary, err, data))
+				}
+			}
 			data, err := nativeCLI(cleanup, binary, "daemon", "uninstall", "--install-dir", n.installDir)
 			if err == nil {
 				return
