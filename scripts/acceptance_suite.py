@@ -414,7 +414,7 @@ def verify_frozen_scope(root, scope_file, reference, cell):
     scope = acceptance_profiles.load(scope_file)
     recipe, _, queries = acceptance_profiles.load_recipe({"corpus": identity["corpus"]}, identity["profile"])
     fields = ("moduleMode", "indexTests", "cgo", "tags", "indexedAdmission", "indexedRefusals", "hybridRefusals", "definitionFiles",
-              "embedFiles", "packageMembership", "maxInventoryBytes")
+              "embedFiles", "packageMembership", "maxInventoryBytes", "cgoCompilePackages")
     target = identity["host"] if recipe["target"] == "host" else recipe["target"]
     query_ids = [query["id"] for query in queries]
     if (scope["profileID"] != identity["profile"] or scope["profileManifestSHA256"] != scale.digest(acceptance_profiles.PROFILES)
@@ -422,6 +422,15 @@ def verify_frozen_scope(root, scope_file, reference, cell):
             or "directoryFilters" in recipe and scope.get("directoryFilters") != recipe["directoryFilters"]
             or cell["probes"] != expected_probes(["tool-catalog"] if cell["frontend"] == "native" else query_ids, cell["frontend"], recipe)):
         raise ValueError(f"the passing scope differs from its pinned profile: {cell['id']}")
+    if packages := recipe.get("cgoCompilePackages"):
+        preparation_path = (scope_file.parent / "preparation.json").resolve(strict=True)
+        if not preparation_path.is_relative_to(root):
+            raise ValueError("the cgo preparation record escapes its host evidence")
+        preparation = acceptance_profiles.load(preparation_path)
+        if (preparation.get("scopeSHA256") != identity["scopeSHA256"]
+                or preparation.get("compiler") != scope.get("compiler") or not scope.get("compiler")
+                or preparation.get("cgoCompile") != {"status": "PASS", "packages": packages}):
+            raise ValueError(f"the passing cell lacks its offline cgo compilation: {cell['id']}")
     native = acceptance_profiles.load(reference)
     if (native["status"] != "PASS" or native["scopeSHA256"] != identity["scopeSHA256"]
             or native["sourceRevision"] != identity["fixtureRevision"] or native["corpus"] != identity["corpus"]

@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -77,6 +78,7 @@ def load_recipe(source, name):
     selected = [q for q in queries if q["module"] in modules and
                 q["scope"] != "vendor-origin" and
                 recipe["target"] in q.get("targets", [recipe["target"]]) and
+                name in q.get("profiles", [name]) and
                 (recipe["indexTests"] or q["scope"] != "test")]
     if not selected or recipe["selection"] not in ("anchor-packages", "main-modules"):
         raise ValueError("invalid campaign package selection")
@@ -118,6 +120,12 @@ def load_recipe(source, name):
                           and Path(q["file"]).is_relative_to(checkout / "vendor") and recipe["moduleMode"] == "vendor"}
         if not refusals.keys() <= excluded_tests | vendor_origins or any(code != "unsupported_index_query" for code in refusals.values()):
             raise ValueError("the profile cannot prove its declared test-source or vendor-origin refusals")
+    if "cgoCompilePackages" in recipe:
+        packages = recipe["cgoCompilePackages"]
+        if (not recipe["cgo"] or recipe["target"] != "host" or not isinstance(packages, list) or not packages
+                or any(not isinstance(item, str) or not item or Path(item).is_absolute() or ".." in Path(item).parts
+                       or Path(item).as_posix() != item for item in packages) or len(set(packages)) != len(packages)):
+            raise ValueError("a cgo compile check requires named packages on the native host")
     if "indexedAdmission" in recipe and (recipe["indexedAdmission"] != "unsupported_index_profile"
                                          or not recipe["cgo"] or recipe["target"] != "host"):
         raise ValueError("the declared profile refusal requires native cgo")
@@ -229,6 +237,45 @@ def prepare_native_inputs(go, repository, modules, env, offline, tags, timeout):
     return {"status": "PASS", "packagesByModule": counts}
 
 
+def native_compiler(go, env, name, timeout):
+    program = shutil.which(name, path=env["PATH"])
+    if not program:
+        raise ValueError("the native cgo profile requires the compiler selected by Go")
+    settings = None
+    if sys.platform == "darwin" and Path(program).parent == Path("/usr/bin"):
+        # Resolving Apple's clang shim bypasses its implicit macOS sysroot.
+        program = scale.run("/usr/bin/xcrun", "--find", Path(program).name, env=env, timeout=timeout)
+        sysroot = Path(scale.run("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path", env=env, timeout=timeout)).resolve(strict=True)
+        settings = sysroot / "SDKSettings.json"
+    executable = Path(program).resolve(strict=True)
+    compiler_environment = {"CC": str(executable)}
+    compile_flags = ("CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS")
+    flags = json.loads(scale.run(go, "env", "-json", *compile_flags, env=env, timeout=timeout))
+    if settings is not None:
+        flag = "-isysroot " + shlex.quote(str(settings.parent))
+        for name in ("CGO_CPPFLAGS", "CGO_LDFLAGS"):
+            flags[name] = (flags[name] + " " + flag).strip()
+    compiler_environment.update(flags)
+    proof = {"sha256": scale.digest(executable), "flags": flags,
+             "version": scale.run(executable, "--version", env=env, timeout=timeout).splitlines()[0]}
+    if settings is not None:
+        proof["sysroot"] = {"settings": str(settings), "sha256": scale.digest(settings)}
+    return compiler_environment, proof
+
+
+def compile_cgo(go, directory, root, env, tags, packages, timeout):
+    binaries = directory / "cgo-check"
+    binaries.mkdir()
+    command = [go, "test", "-c", "-p=2", "-pgo=off", "-tags=" + ",".join(tags), "-o", str(binaries) + "/",
+               *("./" + package for package in packages)]
+    result = subprocess.run(command, cwd=root, env=dict(env, GOCACHE=str(directory / "cgo-build-cache")),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout, check=False)
+    if result.returncode:
+        details = "\n".join(result.stdout.splitlines()[:8])
+        raise ValueError(f"offline cgo compilation failed (exit {result.returncode}): {details}")
+    return {"status": "PASS", "packages": packages}
+
+
 def prepare(go, prepared, directory, source, name, timeout, *, native=False, warm_repeats=0):
     recipe, modules, queries = load_recipe(source, name)
     query_ids = [q["id"] for q in queries]
@@ -254,18 +301,11 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
     env["GOOS"], env["GOARCH"] = target.split("/")
     compiler, compiler_environment = None, {}
     if recipe["cgo"]:
-        program = shutil.which(toolchain["CC"], path=env["PATH"])
-        if not program:
-            raise ValueError("the native cgo profile requires the compiler selected by Go")
-        executable = Path(program).resolve(strict=True)
-        if sys.platform == "darwin" and executable.parent == Path("/usr/bin"):
-            executable = Path(scale.run("/usr/bin/xcrun", "--find", executable.name, env=env, timeout=timeout)).resolve(strict=True)
-        compiler_environment["CC"] = str(executable)
+        compiler_environment, compiler = native_compiler(go, env, toolchain["CC"], timeout)
         env.update(compiler_environment)
-        compiler = {"sha256": scale.digest(executable), "version": scale.run(executable, "--version", env=env, timeout=timeout).splitlines()[0]}
     oracle.verify_prepared_checkout(repository, source, env)
     tags, tests = recipe["tags"], recipe["indexTests"]
-    mirror, mirror_proof, native_preflight = None, None, None
+    mirror, mirror_proof, native_preflight, cgo_compile = None, None, None, None
     with acceptance_guard.read_only_checkout(repository) as observed:
         if recipe["selection"] == "main-modules":
             patterns = package_patterns({Path(module).relative_to(recipe["root"]) for module in modules})
@@ -282,6 +322,8 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
         if native:
             native_preflight = prepare_native_inputs(go, repository, modules, env, offline, tags, timeout)
         graph = oracle_test_scope.graph(go, root, offline, patterns, tags, timeout, tests=tests)
+        if packages := recipe.get("cgoCompilePackages"):
+            cgo_compile = compile_cgo(go, directory, root, offline, tags, packages, timeout)
         observed_modules = main_modules(go, root, repository, offline, modules, timeout)
         scope = oracle_test_scope.Scope(targets, {"sdk": toolchain["GOROOT"], "modcache": str(cache)})
         files = scope.selected_sources(graph, tests)
@@ -318,7 +360,9 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
     if "maxInventoryBytes" in recipe:
         spec["maxInventoryBytes"] = recipe["maxInventoryBytes"]
     if compiler:
-        spec["compilerEnvironment"] = compiler_environment
+        spec.update(compilerEnvironment=compiler_environment, compiler=compiler)
+    if cgo_compile:
+        spec["cgoCompilePackages"] = cgo_compile["packages"]
     if admission := recipe.get("indexedAdmission"):
         spec.update(indexedAdmission=admission, hybridIndexAvailable=False)
     if mirror is not None:
@@ -333,7 +377,8 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
             "scopeSHA256": scale.digest(directory / "scope.json"), "sdkSHA256": scale.digest(go),
             "inventory": inventory, "moduleMetadataCount": metadata_modules, "checkout": observed, "testExcludedProof": mirror_proof,
             "embeddedInputs": embeds, "packageMembership": membership, "directoryFilters": filters,
-            "nativePreflight": native_preflight, "compiler": compiler, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
+            "nativePreflight": native_preflight, "compiler": compiler, "cgoCompile": cgo_compile,
+            "offlineGoEnvironment": oracle_test_scope.OFFLINE}
 
 
 def main(argv):

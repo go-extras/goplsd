@@ -503,6 +503,15 @@ def campaign_environment(go, spec, work, timeout):
                "GOAMD64", "GOARM64", "GOARM"}
     if not compiler.keys() <= allowed or not all(isinstance(value, str) for value in compiler.values()):
         raise ValueError("unsupported campaign compiler setting")
+    if proof := spec.get("compiler"):
+        executable = Path(compiler["CC"])
+        if (not cgo or not executable.is_absolute() or scale.digest(executable) != proof["sha256"]
+                or any(compiler.get(name) != value for name, value in proof["flags"].items())):
+            raise ValueError("the native C compiler or flags differ from the prepared profile")
+        if sysroot := proof.get("sysroot"):
+            settings = Path(sysroot["settings"])
+            if not settings.is_absolute() or scale.digest(settings) != sysroot["sha256"]:
+                raise ValueError("the native macOS SDK differs from the prepared profile")
     env.update(compiler)
     Path(env["HOME"]).mkdir()
     sdk = Path(scale.run(go, "env", "GOROOT", env=env, timeout=timeout))
@@ -830,6 +839,12 @@ def acceptance_query_points(repository, queries, tracked):
             if (not isinstance(targets, list) or not targets or any(target not in ANALYSIS_TARGETS for target in targets)
                     or len(set(targets)) != len(targets)):
                 raise ValueError(f"invalid acceptance query targets: {query['id']}")
+        if "profiles" in query:
+            profiles = query["profiles"]
+            if (not isinstance(profiles, list) or not profiles
+                    or any(not isinstance(profile, str) or not profile for profile in profiles)
+                    or len(set(profiles)) != len(profiles)):
+                raise ValueError(f"invalid acceptance query profiles: {query['id']}")
         try:
             offset, position = query_point(repository, query)
         except ValueError as error:

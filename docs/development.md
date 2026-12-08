@@ -357,13 +357,24 @@ that same refusal for both definition and references. The report lists the
 refusals separately. Native-workspace LSP uses its test-inclusive graph, so
 its cell is explicitly inapplicable to this profile.
 
-The go-ethereum cgo profile uses the native host target and records the
-resolved C compiler's hash and version. Its strict indexed cell expects
-`unsupported_index_profile` at initialization. Hybrid navigation requires
-the native-workspace route and compares in-scope ranges with the direct
-oracle. The standard-library dependency probe exercises the native read
-boundary and expects `permission_denied` after the oracle confirms its
-target is outside the profile's read roots.
+The go-ethereum profiles select the root module. The nested `cmd/keeper`
+modules have separate Go declarations. The pure-Go and native cgo profiles
+pin the definition files for `Ecrecover`, `SigToPub`, and `VerifySignature`.
+The cgo profiles also verify navigation into `crypto/secp256k1/secp256.go`.
+The host-native `ckzg` profile selects `kzg4844_ckzg_cgo.go`, and the default
+profiles select `kzg4844_ckzg_nocgo.go`. All three verify the selected
+`trusted_setup.json` embedded bytes.
+
+The cgo profiles record the resolved C compiler's hash, version, and flags.
+On macOS they set the Xcode SDK sysroot explicitly after resolving the Clang
+shim. Before collecting navigation, they compile the crypto and KZG test
+packages offline in a separate Go build cache. A compiler or header error
+blocks preparation. Their strict indexed cells expect
+`unsupported_index_profile` at initialization.
+Hybrid navigation requires the native-workspace route and matches in-scope
+ranges with the direct oracle. The standard-library dependency probe expects
+`permission_denied` after the oracle confirms its target is outside the
+profile's read roots.
 
 Use `campaign-cell` to replay a packaged candidate for one cell in a frozen
 plan. It takes the replay inputs plus `--plan`, `--cell`, `--archive`, and

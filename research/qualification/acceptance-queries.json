@@ -1372,6 +1372,70 @@
     "go-ethereum": {
       "queries": [
         {
+          "id": "crypto-ecrecover",
+          "file": "core/types/transaction_signing.go",
+          "anchor": "pub, err := crypto.Ecrecover(sighash[:], sig)",
+          "token": "Ecrecover",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "crypto-public-key-recovery",
+          "file": "crypto/crypto_test.go",
+          "anchor": "recoveredPub2, err := SigToPub(msg, sig)",
+          "token": "SigToPub",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "crypto-verify-signature",
+          "file": "crypto/signature_test.go",
+          "anchor": "if !VerifySignature(testpubkeyc, testmsg, sig) {",
+          "token": "VerifySignature",
+          "module": ".",
+          "scope": "test",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "kzg-commitment-wrapper",
+          "file": "crypto/kzg4844/kzg4844.go",
+          "anchor": "return ckzgBlobToCommitment(blob)",
+          "token": "ckzgBlobToCommitment",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "secp256k1-cgo-wrapper",
+          "file": "crypto/recover_cgo.go",
+          "anchor": "return secp256k1.VerifySignature(pubkey, digestHash, signature)",
+          "token": "VerifySignature",
+          "module": ".",
+          "scope": "workspace",
+          "operations": [
+            "definition"
+          ],
+          "includeDeclaration": true,
+          "profiles": [
+            "native-cgo",
+            "native-cgo-ckzg"
+          ]
+        },
+        {
           "id": "crypto-ecdsa-conversion",
           "file": "crypto/crypto.go",
           "anchor": "func ToECDSA(d []byte) (*ecdsa.PrivateKey, error)",

@@ -490,6 +490,8 @@ class AcceptanceSourcesTests(unittest.TestCase):
                 shared_index_oracle.acceptance_query_points(root, [dict(queries[0], anchor="absent"), *queries[1:]], tracked)
             with self.assertRaisesRegex(ValueError, "invalid acceptance query targets: aX"):
                 shared_index_oracle.acceptance_query_points(root, [dict(queries[0], targets=["windows/arm64"]), *queries[1:]], tracked)
+            with self.assertRaisesRegex(ValueError, "invalid acceptance query profiles: aX"):
+                shared_index_oracle.acceptance_query_points(root, [dict(queries[0], profiles=["pure", "pure"]), *queries[1:]], tracked)
             (root / "a" / "go.mod").write_text("module example.test/nested\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "crosses a nested module: aX"):
                 shared_index_oracle.acceptance_query_points(root, queries, tracked)
@@ -730,6 +732,54 @@ class CampaignVerdictTests(unittest.TestCase):
 
 
 class PackagedCellTests(unittest.TestCase):
+    def test_native_compiler_preserves_the_macos_sdk_when_resolving_clang(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-cgo-compiler-") as temporary:
+            work = Path(temporary).resolve()
+            clang = work / "clang"
+            clang.write_bytes(b"selected compiler")
+            sysroot = work / "macOS SDK"
+            sysroot.mkdir()
+            settings = sysroot / "SDKSettings.json"
+            settings.write_bytes(b"sdk identity")
+            default_flags = {"CGO_CFLAGS": "-O2 -g", "CGO_CPPFLAGS": "", "CGO_CXXFLAGS": "-O2 -g", "CGO_LDFLAGS": "-O2 -g"}
+            commands = {
+                ("/usr/bin/xcrun", "--find", "clang"): str(clang),
+                ("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"): str(sysroot),
+                (work / "go", "env", "-json", *default_flags): json.dumps(default_flags),
+                (clang, "--version"): "Test clang",
+                (work / "go", "env", "GOROOT"): str(work),
+            }
+            with (patch.object(acceptance_profiles.sys, "platform", "darwin"),
+                  patch.object(acceptance_profiles.shutil, "which", return_value="/usr/bin/clang"),
+                  patch.object(acceptance_profiles.scale, "run", side_effect=lambda *args, **kwargs: commands[args])):
+                env, proof = acceptance_profiles.native_compiler(work / "go", {"PATH": "/usr/bin"}, "clang", 30)
+                self.assertEqual(env["CC"], str(clang))
+                self.assertEqual(env["CGO_CPPFLAGS"], f"-isysroot '{sysroot}'")
+                self.assertEqual(env["CGO_LDFLAGS"], f"-O2 -g -isysroot '{sysroot}'")
+                self.assertEqual(proof["sysroot"], {"settings": str(settings), "sha256": scale.digest(settings)})
+                spec = {"target": "darwin/arm64", "moduleMode": "readonly", "cgo": True, "moduleCache": str(work),
+                        "compilerEnvironment": env, "compiler": proof}
+                actual, _ = shared_index_oracle.campaign_environment(work / "go", spec, work, 30)
+                self.assertEqual(actual["CGO_CPPFLAGS"], env["CGO_CPPFLAGS"])
+                settings.write_bytes(b"different sdk")
+                with self.assertRaisesRegex(ValueError, "macOS SDK differs"):
+                    shared_index_oracle.campaign_environment(work / "go", spec, work, 30)
+
+    def test_cgo_preparation_stops_on_a_failed_offline_compile(self):
+        packages = ["crypto", "crypto/kzg4844"]
+        offline = {"GOPROXY": "off", "GOTOOLCHAIN": "local"}
+        failure = SimpleNamespace(returncode=1, stdout="fatal error: 'stdlib.h' file not found\n")
+        with tempfile.TemporaryDirectory(prefix="acceptance-cgo-preflight-") as temporary:
+            root = Path(temporary)
+            with patch.object(acceptance_profiles.subprocess, "run", return_value=failure) as run:
+                with self.assertRaisesRegex(ValueError, "offline cgo compilation failed.*") as error:
+                    acceptance_profiles.compile_cgo(root / "go", root, root, offline, ["ckzg"], packages, 30)
+                self.assertIn("'stdlib.h' file not found", str(error.exception))
+                command = run.call_args.args[0]
+                self.assertEqual(command[1:3], ["test", "-c"])
+                self.assertEqual(command[-2:], ["./crypto", "./crypto/kzg4844"])
+                self.assertEqual(run.call_args.kwargs["env"]["GOPROXY"], "off")
+
     def test_native_barrier_admits_a_tool_only_workspace_module(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-tool-module-") as temporary:
             work = Path(temporary).resolve()
@@ -1004,15 +1054,35 @@ class PackagedCellTests(unittest.TestCase):
                 acceptance_suite.run(args, Path("workspace"), ["x-tools-current/tools"], ["indexed"], {})
             extract.assert_not_called()
 
-    def test_native_cgo_probes_preregister_the_profile_refusal_and_native_route(self):
-        profile, _, queries = acceptance_profiles.load_recipe({"corpus": "go-ethereum"}, "native-cgo")
-        query_ids = [query["id"] for query in queries]
-        self.assertEqual(acceptance_suite.expected_probes(query_ids, "indexed", profile),
-                         {"profile-admission": {"outcome": "REFUSE", "errorCode": "unsupported_index_profile"}})
-        hybrid = acceptance_suite.expected_probes(query_ids, "hybrid", profile)
-        self.assertEqual(list(hybrid), query_ids)
-        self.assertEqual(hybrid.pop("crypto-ecdsa-dependency"), {"outcome": "REFUSE", "errorCode": "permission_denied"})
-        self.assertTrue(all(probe == {"outcome": "NATIVE_ONLY", "engine": "native-gopls"} for probe in hybrid.values()))
+    def test_go_ethereum_profiles_separate_crypto_and_native_cgo_coverage(self):
+        variants = (("pure-go", False, []), ("native-cgo", True, []), ("native-cgo-ckzg", True, ["ckzg"]))
+        for name, cgo, tags in variants:
+            with self.subTest(profile=name):
+                profile, modules, queries = acceptance_profiles.load_recipe({"corpus": "go-ethereum"}, name)
+                self.assertEqual((profile["workspace"], modules, profile["cgo"], profile["tags"]), ("off", ["."], cgo, tags))
+                self.assertEqual(profile["target"], "host" if cgo else "linux/amd64")
+                crypto = ["checkout", f"crypto/recover_{'cgo' if cgo else 'nocgo'}.go"]
+                definitions = profile["definitionFiles"]
+                for query in ("crypto-ecrecover", "crypto-public-key-recovery", "crypto-verify-signature"):
+                    self.assertEqual(definitions[query], crypto)
+                self.assertEqual(definitions["kzg-commitment-wrapper"],
+                                 ["checkout", f"crypto/kzg4844/kzg4844_ckzg_{'cgo' if tags else 'nocgo'}.go"])
+                self.assertEqual(profile["embedFiles"], {"github.com/ethereum/go-ethereum/crypto/kzg4844": ["trusted_setup.json"]})
+                query_ids = [query["id"] for query in queries]
+                self.assertEqual("secp256k1-cgo-wrapper" in query_ids, cgo)
+                indexed = acceptance_suite.expected_probes(query_ids, "indexed", profile)
+                if cgo:
+                    self.assertEqual(definitions["secp256k1-cgo-wrapper"], ["checkout", "crypto/secp256k1/secp256.go"])
+                    self.assertEqual(profile["cgoCompilePackages"], ["crypto", "crypto/kzg4844"])
+                    self.assertEqual(indexed, {"profile-admission": {"outcome": "REFUSE", "errorCode": "unsupported_index_profile"}})
+                    hybrid = acceptance_suite.expected_probes(query_ids, "hybrid", profile)
+                    self.assertEqual(list(hybrid), query_ids)
+                    self.assertEqual(hybrid.pop("crypto-ecdsa-dependency"),
+                                     {"outcome": "REFUSE", "errorCode": "permission_denied"})
+                    self.assertTrue(all(probe == {"outcome": "NATIVE_ONLY", "engine": "native-gopls"} for probe in hybrid.values()))
+                else:
+                    self.assertEqual(list(indexed), query_ids)
+                    self.assertTrue(all(probe == {"outcome": "ACCEPT", "engine": "shared-index"} for probe in indexed.values()))
 
     def test_pinned_mutation_controls_are_bound_to_qualified_queries(self):
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
