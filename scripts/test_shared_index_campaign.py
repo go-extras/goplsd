@@ -451,6 +451,27 @@ class PackagedCellTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "selected platform source"):
             acceptance_smoke.assert_scope("tailscale", "linux/amd64", result)
 
+    def test_smoke_selects_dependencies_of_newly_included_children(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-smoke-scope-") as temporary:
+            scratch = Path(temporary).resolve()
+            root = scratch / "source"
+            root.mkdir()
+            (root / "go.mod").write_text("module example.test/closure\n\ngo 1.26.11\n", encoding="utf-8")
+            packages = {"probe": ("probe", 'import _ "example.test/closure/dep"'), "dep": ("dep", ""),
+                        "dep/child": ("child", 'import _ "example.test/closure/more"'), "more": ("more", ""),
+                        "unrelated": ("unrelated", "")}
+            for path, (name, imports) in packages.items():
+                directory = root / path
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / "file.go").write_text(f"package {name}\n{imports}\n", encoding="utf-8")
+            go = scale.resolve_go(scale.absolute_program("go"))
+            env = scale.environment(scratch, go, offline=True)
+            env.update(GOWORK="off", GOFLAGS="-mod=readonly")
+            Path(env["HOME"]).mkdir()
+            patterns, directories = acceptance_smoke.local_dependency_scope(go, root, env, "probe", 30)
+            self.assertEqual(directories, ["dep", "more", "probe"])
+            self.assertEqual(patterns, ["./dep/...", "./more/...", "./probe/..."])
+
 
 if __name__ == "__main__":
     unittest.main()

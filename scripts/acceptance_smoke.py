@@ -3,11 +3,12 @@
 import argparse
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
+import time
 
 import acceptance_guard
+import oracle_test_scope
 import scale
 import shared_index_oracle as oracle
 
@@ -31,6 +32,31 @@ def assert_scope(corpus, target, result):
             raise ValueError("Tailscale definition did not resolve to the selected platform source")
 
 
+def local_dependency_scope(go, root, env, package, timeout):
+    """Close the package selection under local dependencies and filter prefixes."""
+    directories = {Path(package)}
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("smoke package-scope preparation timed out")
+        patterns = [f"./{directory.as_posix()}/..." for directory in sorted(directories)]
+        command = ["list", "-deps", "-test", "-pgo=off", "-json=Dir", *patterns]
+        closure = set(directories)
+        for item in oracle_test_scope.go_json(go, command, root, env, remaining, "smoke dependency graph"):
+            if not item.get("Dir"):
+                continue
+            directory = Path(item["Dir"]).resolve(strict=True)
+            if directory.is_relative_to(root):
+                closure.add(directory.relative_to(root))
+        # A filter includes package directories below it. List those patterns
+        # in the next pass as well, so additional packages retain their imports.
+        reduced = {directory for directory in closure if not any(parent in closure for parent in directory.parents)}
+        if reduced == directories:
+            return patterns, sorted(directory.as_posix() for directory in directories)
+        directories = reduced
+
+
 def run_corpus(args, go, corpus, scratch):
     package, query = SMOKE[corpus]
     scratch.mkdir()
@@ -46,19 +72,11 @@ def run_corpus(args, go, corpus, scratch):
     goos, goarch = args.target.split("/")
     setup.update(GOOS=goos, GOARCH=goarch, GOWORK="off", GOFLAGS="-mod=readonly")
     with acceptance_guard.read_only_checkout(root):
-        if corpus == "ptah-current":
-            module = scratch / "module-preparation"
-            module.mkdir()
-            for name in ("go.mod", "go.sum"):
-                shutil.copyfile(root / name, module / name)
-            # Indexed discovery checks package selection across the main
-            # module before retaining the configured directory scope.
-            scale.run(go, "mod", "download", "all", cwd=module, env=setup, timeout=args.timeout)
-        scale.run(go, "list", "-deps", "-test", "./" + package, cwd=root, env=setup, timeout=args.timeout)
+        patterns, directories = local_dependency_scope(go, root, setup, package, args.timeout)
     scope_file, native_file, product_file = (scratch / name for name in ("scope.json", "oracle.json", "product.json"))
     scale.dump(scope_file, {"target": args.target, "moduleMode": "readonly", "tags": [], "cgo": False, "indexTests": True,
-                            "moduleCache": setup["GOMODCACHE"], "directoryFilters": ["-", "+" + package],
-                            "original": {"roots": {"checkout": str(root)}, "patterns": ["./" + package], "workspace": "off"}})
+                            "moduleCache": setup["GOMODCACHE"], "directoryFilters": ["-", *("+" + item for item in directories)],
+                            "original": {"roots": {"checkout": str(root)}, "patterns": patterns, "workspace": "off"}})
     common = ["--prepared", str(prepared), "--scope", str(scope_file), "--go", str(go), "--timeout", str(args.timeout),
               "--backend", str(args.backend), "--backend-manifest", str(args.backend_manifest)]
     oracle_status = oracle.main(["campaign-oracle", *common, "--query", query, "--output", str(native_file)])
@@ -74,7 +92,7 @@ def run_corpus(args, go, corpus, scratch):
     candidate = json.loads(product_file.read_text(encoding="utf-8"))
     if status:
         return {"status": candidate["status"], "stage": "indexed", "candidate": candidate}
-    return {"status": "PASS", "oracle": native, "candidate": candidate}
+    return {"status": "PASS", "selectedDirectories": directories, "oracle": native, "candidate": candidate}
 
 
 def main(argv):
