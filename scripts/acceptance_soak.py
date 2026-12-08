@@ -470,6 +470,11 @@ class Project:
             packages = oracle_test_scope.graph(args.go, roots["checkout"], dict(env, GOCACHE=str(work / "scope")),
                                                patterns, self.spec["tags"], args.timeout, tests=self.spec["indexTests"])
             self.selected = scope.selected_sources(packages, self.spec["indexTests"])
+            # Selected files reached through an in-checkout symlink, such as
+            # etcd's client/v3 examples that link into tests/, stay valid in
+            # every worktree. Keep them relative so each worktree can rebind them.
+            self.aliases = sorted((scope.root_relative(alias), scope.root_relative(physical))
+                                  for alias, physical in scope.selected_aliases.items())
         self.observed = observed
         self.answers = self.record["answers"]
         self.churn, self.overlay = choose_files(self.answers, self.queries)
@@ -564,6 +569,7 @@ class Worker:
                 raise Blocked(f"{self.corpus}: a soak worktree differs from the checkout the oracle saw")
             self.project.verified = True
         self.scope = oracle_test_scope.Scope({"checkout": self.root}, self.project.fixed)
+        self.scope.selected_aliases = worktree_aliases(self.root, self.project.aliases)
         self.original = self.churn_path.read_bytes()
         self.state = "original"
         if self.cycle == 0:
@@ -856,6 +862,24 @@ class Worker:
             self.attach()
         except Exception as error:  # recorded; the next event reports the state again.
             self.soak.ledger.fail("crash", self.index, "recover", f"{type(error).__name__}: {error}")
+
+
+def worktree_aliases(root, aliases):
+    """Rebind the main checkout's selected symlink aliases to one worktree.
+
+    Only aliases inside the checkout root carry over. Each must still resolve
+    to the same relative file in this worktree, so a link that escapes to the
+    main checkout is not accepted.
+    """
+    bound = {}
+    for (alias_root, alias), (physical_root, physical) in aliases:
+        if alias_root != "checkout" or physical_root != "checkout":
+            continue
+        path, target = root / alias, root / physical
+        if path.resolve(strict=True) != target.resolve(strict=True):
+            raise Blocked(f"a selected symlink resolves differently in a worktree: {alias}")
+        bound[path] = target.resolve(strict=True)
+    return bound
 
 
 class Unexpected(Exception):

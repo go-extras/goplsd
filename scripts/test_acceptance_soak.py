@@ -381,6 +381,44 @@ class WorkerTests(unittest.TestCase):
 
 
 @unittest.skipIf(shutil.which("git") is None, "needs git")
+class WorktreeAliasTests(unittest.TestCase):
+    """A selected file reached through an in-checkout symlink stays valid in every worktree."""
+
+    def tree(self, root):
+        (root / "tests/integration").mkdir(parents=True)
+        (root / "tests/integration/example_test.go").write_text("package integration\n")
+        (root / "client").mkdir()
+        (root / "client/example_test.go").symlink_to("../tests/integration/example_test.go")
+
+    def test_aliases_rebind_to_each_worktree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worktree = Path(directory).resolve() / "worktree"
+            self.tree(worktree)
+            aliases = [(("checkout", "client/example_test.go"), ("checkout", "tests/integration/example_test.go"))]
+            bound = soak.worktree_aliases(worktree, aliases)
+            self.assertEqual(bound, {worktree / "client/example_test.go": worktree / "tests/integration/example_test.go"})
+            scope = oracle_test_scope.Scope({"checkout": worktree}, {})
+            scope.selected_aliases = bound
+            selected = {("checkout", "tests/integration/example_test.go")}
+            location = {"uri": (worktree / "client/example_test.go").as_uri(),
+                        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 7}}}
+            found = soak.navigation.normalized_locations(scope, selected, [location])
+            self.assertEqual(found, [("checkout", "tests/integration/example_test.go", 0, 0, 0, 7)])
+
+    def test_alias_escaping_the_worktree_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            main, worktree = base / "main", base / "worktree"
+            self.tree(main)
+            (worktree / "tests/integration").mkdir(parents=True)
+            (worktree / "tests/integration/example_test.go").write_text("package integration\n")
+            (worktree / "client").mkdir()
+            (worktree / "client/example_test.go").symlink_to(main / "tests/integration/example_test.go")
+            aliases = [(("checkout", "client/example_test.go"), ("checkout", "tests/integration/example_test.go"))]
+            with self.assertRaises(soak.Blocked):
+                soak.worktree_aliases(worktree, aliases)
+
+
 class WorktreeTests(unittest.TestCase):
     def git(self, repository, env, *words):
         return subprocess.run(["git", "-C", str(repository), *words], env=env, check=True,
@@ -417,7 +455,7 @@ class WorktreeTests(unittest.TestCase):
             original = "//go:build !ts_omit_ssh\n\npackage p\n\nfunc Aaa() {}\n"
             (repository / "a.go").write_bytes(original.encode())
             self.git(repository, env, "add", "a.go")
-            project = SimpleNamespace(repository=repository, revision=revision, churn="a.go", fixed={}, corpus="c",
+            project = SimpleNamespace(repository=repository, revision=revision, churn="a.go", fixed={}, aliases=[], corpus="c",
                                       record={"checkouts": {"source": {
                                           "afterSHA256": soak.guard.snapshot_checkout(repository)["sha256"]}}},
                                       verified=False)
