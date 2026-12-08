@@ -289,25 +289,25 @@ gains a `lineDirective` object with a `status`. Only `mapped` adds the target
 `uri` and `range`; `columns` is `utf-16`, or `unknown` when the directive
 names no column, in which case the range starts at character zero. Targets
 resolve like `go/token` adjusted positions: a relative name is joined to the
-directory of the file that contains the directive. Every source and target
-file is read through the generation's observed read root and must be an entry
-of the inventory that the checkout proof verifies, with bytes that match it.
-Other statuses give the reason without the path: `no_filename`,
-`outside_scope` (outside the selected read roots, or inside an excluded root
-such as a nested registered checkout), `missing`, `not_regular_file`,
-`unobserved` (the file exists but the generation did not observe it, for
-example under a directory filter), `unreadable`, `outside_target` (the line or
-column is not in the target, or the column falls inside a multi-byte rune),
-`target_changed`, `source_changed` and `unsupported_source`. The scope check is
-lexical and runs before the filesystem is queried, so an outside path is
-always `outside_scope`, and a target in a sibling worktree stays outside the
-selected checkout. The resolved path must also stay inside the observed root
-and outside every excluded root, before and after the read, so an
-intermediate link cannot reach a nested checkout. An edited or deleted file cannot produce a stale location:
-it no longer matches the inventory. Dependency declarations in the module
-cache or the SDK report `unsupported_source`; their directives are not read.
-One request reads and retains at most 16 MiB of directive sources and targets,
-including a whole batch, and fails with `resource_exhausted` beyond that.
+directory of the file that contains the directive. The service uses the same
+anchored path resolver as the checkout proof. Every source and target must
+resolve to an inventory entry in a selected read root, pass the directory
+filters and exclusions, and match the observed bytes. The target URI names
+the resolved file.
+
+Other statuses give the reason without revealing the path. `outside_scope`
+includes filtered directories and excluded roots such as nested registered
+checkouts. `unobserved` reports an in-scope file that exists outside the
+observed generation. Other statuses include `no_filename`, `missing`,
+`not_regular_file`, `unreadable`, `outside_target`, `target_changed`,
+`source_changed`, and `unsupported_source`. `outside_target` means the line
+or column falls outside the target or within a multi-byte rune. An edited
+or deleted file cannot produce a stale mapping. Dependency declarations in
+the module cache or SDK report `unsupported_source`.
+
+One request, including a whole batch, budgets 16 MiB for directive reads
+and retained input data. It reserves budget for line tables before creating
+those tables and returns `resource_exhausted` when the budget is exhausted.
 Historical `snapshot` reads cannot request targets, because the files on disk
 may no longer match the snapshot. The `goplsd_definition` and
 `goplsd_references` tools do not offer the option, because their native

@@ -54,7 +54,8 @@ func (f directiveFixture) inputs(t *testing.T) *lineDirectiveInputs {
 	inventory, err := watch.Scan(t.Context(), watch.Options{Roots: []string{f.root}, ExcludedRoots: f.excluded,
 		Filters: f.filters, FilterRoot: f.root, MaxFiles: 1000, MaxBytes: 64 << 20, MaxRegistrations: 1000})
 	qt.New(t).Assert(err, qt.IsNil)
-	return newLineDirectiveInputs([]string{f.root}, f.excluded, inventory)
+	return newLineDirectiveInputs(watch.Options{Roots: []string{f.root}, ExcludedRoots: f.excluded,
+		Filters: f.filters, FilterRoot: f.root}, inventory)
 }
 
 // mapper returns a request mapper for a generation observed now.
@@ -288,10 +289,10 @@ func TestLineDirectiveReadsFollowTheGenerationInventory(t *testing.T) {
 	filtered.filters = []string{"-skipped"}
 	redirect := filepath.Join(f.root, "mapped", "redirect.go")
 	redirected, _ := physicalRange(t, redirect, "var Redirected", "Redirected")
-	c.Assert(mapTarget(t, filtered.mapper(t), redirect, redirected).Status, qt.Equals, lineDirectiveUnobserved)
+	c.Assert(mapTarget(t, filtered.mapper(t), redirect, redirected).Status, qt.Equals, lineDirectiveOutsideScope)
 	skipped := filepath.Join(f.root, "skipped", "gen.go")
 	location, _ := physicalRange(t, skipped, "func Mapped()", "Mapped")
-	c.Assert(mapTarget(t, filtered.mapper(t), skipped, location).Status, qt.Equals, lineDirectiveSourceChanged)
+	c.Assert(mapTarget(t, filtered.mapper(t), skipped, location).Status, qt.Equals, lineDirectiveUnsupportedSource)
 
 	// A nested registered checkout is excluded even below the root.
 	nested := f
@@ -330,6 +331,30 @@ func TestLineDirectiveReadsFollowTheGenerationInventory(t *testing.T) {
 	c.Assert(mapTarget(t, f.mapper(t), dependency, location).Status, qt.Equals, lineDirectiveUnsupportedSource)
 }
 
+func TestLineDirectiveReadsDeclaredSourceRoot(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	f := newDirectiveFixture(t)
+	external, err := project.CanonicalPath(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	template := filepath.Join(external, "template.tmpl")
+	c.Assert(os.WriteFile(template, []byte("named line\n"), 0o600), qt.IsNil)
+	name := template
+	if runtime.GOOS != "windows" {
+		name = filepath.Join(f.root, "mapped", "alias.tmpl")
+		c.Assert(os.Symlink(template, name), qt.IsNil)
+	}
+	f.write(t, "mapped/external.go", "package mapped\n\n//line "+name+":1\nvar External = 1\n")
+	path := filepath.Join(f.root, "mapped", "external.go")
+	location, _ := physicalRange(t, path, "var External", "External")
+	options := watch.Options{Roots: []string{f.root, external}, MaxFiles: 1000, MaxBytes: 64 << 20, MaxRegistrations: 2}
+	inventory, err := watch.Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	mapped := mapTarget(t, newLineDirectiveMapper(t.Context(), newLineDirectiveInputs(options, inventory)), path, location)
+	c.Assert(mapped.Status, qt.Equals, lineDirectiveMapped)
+	c.Assert(mapped.URI, qt.Equals, watch.PathURI(template))
+}
+
 func TestLineDirectiveReadsAreBounded(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
@@ -337,26 +362,31 @@ func TestLineDirectiveReadsAreBounded(t *testing.T) {
 	location, _ := physicalRange(t, f.gen, "func Mapped()", "Mapped")
 	inputs := f.inputs(t)
 
-	// The budget covers the source and target of the whole request.
-	source, err := os.Stat(f.gen)
+	// Size the budget so the source can finish, but the target cannot be
+	// cached. The mapper must share one budget across both reads.
+	calibration := newLineDirectiveMapper(t.Context(), inputs)
+	_, err := calibration.source(f.gen)
 	c.Assert(err, qt.IsNil)
+	sourceCharge := maxLineDirectiveRequestBytes - calibration.remaining
 	m := newLineDirectiveMapper(t.Context(), inputs)
-	m.remaining = source.Size() + 64
+	m.remaining = sourceCharge + 64
+	_, err = m.source(f.gen)
+	c.Assert(err, qt.IsNil)
 	_, err = m.target(f.gen, location)
 	c.Assert(err, qt.ErrorIs, errLineDirectiveBudget)
 	failure, ok := errors.AsType[*contract.Error](directiveError(contract.Identity{}, err))
 	c.Assert(ok, qt.IsTrue)
 	c.Assert(failure.Data().Code, qt.Equals, contract.CodeResourceExhausted)
 
-	// A target's line table is charged before it is allocated.
-	f.write(t, "mapped/template.tmpl", strings.Repeat("\n", 1<<16))
-	target, err := os.Stat(filepath.Join(f.root, "mapped", "template.tmpl"))
+	// The target bytes fit this budget, but a line-start table does not.
+	template := filepath.Join(f.root, "mapped", "template.tmpl")
+	info, err := os.Stat(template)
 	c.Assert(err, qt.IsNil)
-	m = newLineDirectiveMapper(t.Context(), f.inputs(t))
-	m.remaining = 2*source.Size() + target.Size() + 4096
-	_, err = m.target(f.gen, location)
+	m = newLineDirectiveMapper(t.Context(), inputs)
+	m.remaining = 128 + 2*int64(len(template)) + info.Size()
+	_, err = m.read(template)
 	c.Assert(err, qt.ErrorIs, errLineDirectiveBudget)
-	c.Assert(m.targets[filepath.Join(f.root, "mapped", "template.tmpl")].starts, qt.IsNil)
+	c.Assert(m.targets[template].starts, qt.IsNil)
 
 	// Cancellation stops the request instead of reporting a status.
 	ctx, cancel := context.WithCancel(t.Context())

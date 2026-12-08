@@ -7,14 +7,11 @@ import (
 	"go/scanner"
 	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
-	"slices"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -56,31 +53,12 @@ type indexLineDirective struct {
 // post-lookup checkout proof verifies. Every file a mapping reads must be an
 // inventory entry, and its bytes must match that entry's fingerprint.
 type lineDirectiveInputs struct {
-	roots    []lineDirectiveRoot
-	excluded []string
-	entries  map[string]watch.Fingerprint
+	options   watch.Options
+	inventory watch.Snapshot
 }
 
-type lineDirectiveRoot struct {
-	path     string
-	identity watch.RootIdentity
-}
-
-func newLineDirectiveInputs(readRoots, excluded []string, inventory watch.Snapshot) *lineDirectiveInputs {
-	inputs := &lineDirectiveInputs{excluded: slices.Clone(excluded), entries: inventory.Entries}
-	// Resolved paths are compared with the physical spelling of each
-	// excluded root as well.
-	for _, root := range excluded {
-		if physical, err := project.CanonicalPath(root); err == nil && physical != root {
-			inputs.excluded = append(inputs.excluded, physical)
-		}
-	}
-	for _, path := range readRoots {
-		if identity, ok := inventory.Roots[path]; ok && identity.Info != nil {
-			inputs.roots = append(inputs.roots, lineDirectiveRoot{path: path, identity: identity})
-		}
-	}
-	return inputs
+func newLineDirectiveInputs(options watch.Options, inventory watch.Snapshot) *lineDirectiveInputs {
+	return &lineDirectiveInputs{options: options, inventory: inventory}
 }
 
 // lineDirectiveMapper resolves directive targets for one request.
@@ -90,7 +68,6 @@ type lineDirectiveMapper struct {
 	remaining int64
 	sources   map[string]*directiveSource
 	targets   map[string]*directiveTarget
-	now       time.Time
 }
 
 type directiveSource struct {
@@ -100,14 +77,15 @@ type directiveSource struct {
 }
 
 type directiveTarget struct {
-	status string
-	data   []byte
-	starts []int
+	status   string
+	physical string
+	data     []byte
+	starts   []int
 }
 
 func newLineDirectiveMapper(ctx context.Context, inputs *lineDirectiveInputs) *lineDirectiveMapper {
 	return &lineDirectiveMapper{ctx: ctx, inputs: inputs, remaining: maxLineDirectiveRequestBytes,
-		sources: make(map[string]*directiveSource), targets: make(map[string]*directiveTarget), now: time.Now()}
+		sources: make(map[string]*directiveSource), targets: make(map[string]*directiveTarget)}
 }
 
 // target returns nil when no directive applies to the physical range. A
@@ -156,7 +134,7 @@ func (m *lineDirectiveMapper) target(physical string, location indexRange) (*ind
 	if !ok || !lastOK {
 		return &indexLineDirective{Status: lineDirectiveOutsideTarget}, nil
 	}
-	return &indexLineDirective{Status: lineDirectiveMapped, URI: watch.PathURI(path),
+	return &indexLineDirective{Status: lineDirectiveMapped, URI: watch.PathURI(target.physical),
 		Range: &indexRange{Start: first, End: last}, Columns: columns}, nil
 }
 
@@ -168,9 +146,12 @@ func (m *lineDirectiveMapper) source(path string) (*directiveSource, error) {
 	if source, ok := m.sources[path]; ok {
 		return source, nil
 	}
+	if err := m.charge(128 + 2*int64(len(path))); err != nil {
+		return nil, err
+	}
 	source := &directiveSource{}
 	m.sources[path] = source
-	data, status, err := m.observedRead(path)
+	_, data, status, err := m.observedRead(path)
 	switch {
 	case err != nil:
 		return nil, err
@@ -184,14 +165,17 @@ func (m *lineDirectiveMapper) source(path string) (*directiveSource, error) {
 		source.status = lineDirectiveSourceChanged
 		return source, nil
 	}
-	source.src = data
-	if !bytes.Contains(data, []byte("//line ")) && !bytes.Contains(data, []byte("/*line ")) {
+	lineComments := bytes.Count(data, []byte("//line ")) + bytes.Count(data, []byte("/*line "))
+	if lineComments == 0 {
 		return source, nil
 	}
-	// token.File retains one offset per line. Charge it before scanning.
-	if err := m.chargeLines(data); err != nil {
+	// Reserve the line table, directive entries, and copied filenames before
+	// the scanner can allocate them.
+	lines := bytes.Count(data, []byte{'\n'}) + 1
+	if err := m.charge(16*int64(lines) + 64*int64(lineComments) + int64(len(data))); err != nil {
 		return nil, err
 	}
+	source.src = data
 	file := token.NewFileSet().AddFile(path, -1, len(data))
 	var s scanner.Scanner
 	s.Init(file, data, nil, 0)
@@ -214,9 +198,12 @@ func (m *lineDirectiveMapper) read(path string) (*directiveTarget, error) {
 	if target, ok := m.targets[path]; ok {
 		return target, nil
 	}
+	if err := m.charge(128 + 2*int64(len(path))); err != nil {
+		return nil, err
+	}
 	target := &directiveTarget{}
 	m.targets[path] = target
-	data, status, err := m.observedRead(path)
+	physical, data, status, err := m.observedRead(path)
 	if err != nil {
 		return nil, err
 	}
@@ -227,12 +214,18 @@ func (m *lineDirectiveMapper) read(path string) (*directiveTarget, error) {
 		target.status = status
 		return target, nil
 	}
-	if err := m.chargeLines(data); err != nil {
+	lines := bytes.Count(data, []byte{'\n'}) + 1
+	if err := m.charge(8 * int64(lines)); err != nil {
 		return nil, err
 	}
-	target.data = data
-	target.starts = make([]int, 1, bytes.Count(data, []byte("\n"))+1)
+	target.physical, target.data = physical, data
+	target.starts = make([]int, 1, lines)
 	for offset, b := range data {
+		if offset%4096 == 0 {
+			if err := m.ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		if b == '\n' {
 			target.starts = append(target.starts, offset+1)
 		}
@@ -240,83 +233,50 @@ func (m *lineDirectiveMapper) read(path string) (*directiveTarget, error) {
 	return target, nil
 }
 
-// observedRead reads an inventory file through its observed read root. A
-// path outside every read root, or inside an excluded root, is rejected
-// lexically before the filesystem is queried, so a directive cannot reveal
-// whether such a path exists. The root descriptor must still be the observed
-// directory, and the bytes must match the inventory fingerprint that the
-// post-lookup proof verifies.
-func (m *lineDirectiveMapper) observedRead(path string) (_ []byte, _ string, resultErr error) {
+// observedRead shares the inventory's root, resolved-path, and selection
+// checks. Only bytes proven against that generation can reach the mapper.
+func (m *lineDirectiveMapper) observedRead(path string) (string, []byte, string, error) {
 	if err := m.ctx.Err(); err != nil {
-		return nil, "", err
+		return "", nil, "", err
 	}
-	root, name, ok := m.inputs.within(path)
-	if !ok {
-		return nil, lineDirectiveOutsideScope, nil
+	if m.inputs == nil {
+		return "", nil, lineDirectiveOutsideScope, nil
 	}
-	expected, observed := m.inputs.entries[filepath.Join(root.path, name)]
-	// os.Root keeps the read inside the read root, but an intermediate link
-	// inside it may reach an excluded root, such as a nested registered
-	// checkout. The resolved path is checked before and after the read.
-	resolved, ok := m.inputs.resolve(root, path)
-	if !ok {
-		return nil, lineDirectiveOutsideScope, nil
+	file, err := watch.ReadSelectedSource(m.ctx, m.inputs.options, m.inputs.inventory, path, m.remaining)
+	if budgetErr := m.charge(file.ChargedBytes); budgetErr != nil {
+		return "", nil, "", budgetErr
 	}
-	directory, err := safefs.OpenRoot(root.identity.Physical)
-	if err != nil {
-		return nil, lineDirectiveUnreadable, nil
+	if err == nil {
+		return file.Physical, file.Data, "", nil
 	}
-	defer func() { resultErr = errors.Join(resultErr, directory.Close()) }()
-	if info, err := directory.Stat("."); err != nil || !os.SameFile(info, root.identity.Info) {
-		return nil, lineDirectiveUnreadable, nil
-	}
-	if !observed {
-		info, err := directory.Lstat(name)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			return nil, lineDirectiveMissing, nil
-		case err != nil:
-			return nil, lineDirectiveUnreadable, nil
-		case !info.Mode().IsRegular():
-			return nil, lineDirectiveNotRegular, nil
+	if typed, ok := errors.AsType[*contract.Error](err); ok {
+		switch typed.Data().Code {
+		case contract.CodePermissionDenied:
+			return "", nil, lineDirectiveOutsideScope, nil
+		case contract.CodeNotReady:
+			return "", nil, lineDirectiveSourceChanged, nil
+		case contract.CodeResourceExhausted:
+			return "", nil, "", errLineDirectiveBudget
 		}
-		// Filtered and otherwise unobserved files are not fenced by the
-		// checkout proof, so they are never read.
-		return nil, lineDirectiveUnobserved, nil
 	}
-	if !expected.Mode.IsRegular() {
-		return nil, lineDirectiveNotRegular, nil
-	}
-	if expected.Size > m.remaining {
-		return nil, "", errLineDirectiveBudget
-	}
-	data, info, err := safefs.ReadFile(m.ctx, directory, name, m.remaining)
+	var status string
 	switch {
 	case m.ctx.Err() != nil:
-		return nil, "", m.ctx.Err()
+		return "", nil, "", m.ctx.Err()
 	case errors.Is(err, safefs.ErrTooLarge):
-		return nil, "", errLineDirectiveBudget
-	case errors.Is(err, fs.ErrNotExist), errors.Is(err, safefs.ErrChanged):
-		return nil, lineDirectiveSourceChanged, nil
+		return "", nil, "", errLineDirectiveBudget
+	case errors.Is(err, fs.ErrNotExist):
+		status = lineDirectiveMissing
+	case errors.Is(err, safefs.ErrChanged):
+		status = lineDirectiveSourceChanged
 	case errors.Is(err, safefs.ErrNotRegular):
-		return nil, lineDirectiveNotRegular, nil
-	case err != nil:
-		return nil, lineDirectiveUnreadable, nil
-	case !expected.MatchesSavedRead(info, data, m.now):
-		return nil, lineDirectiveSourceChanged, nil
+		status = lineDirectiveNotRegular
+	case errors.Is(err, watch.ErrUnobservedSource):
+		status = lineDirectiveUnobserved
+	default:
+		status = lineDirectiveUnreadable
 	}
-	if again, ok := m.inputs.resolve(root, path); !ok || again != resolved {
-		return nil, lineDirectiveSourceChanged, nil
-	}
-	if err := m.charge(int64(len(data))); err != nil {
-		return nil, "", err
-	}
-	return data, "", nil
-}
-
-// chargeLines charges a line-offset table before it is allocated.
-func (m *lineDirectiveMapper) chargeLines(data []byte) error {
-	return m.charge(int64(bytes.Count(data, []byte("\n"))+1) * 8)
+	return "", nil, status, nil
 }
 
 func (m *lineDirectiveMapper) charge(size int64) error {
@@ -325,42 +285,6 @@ func (m *lineDirectiveMapper) charge(size int64) error {
 	}
 	m.remaining -= size
 	return nil
-}
-
-// within selects the read root that lexically contains path, under either
-// its configured or its observed physical spelling. It returns the root and
-// the path relative to it. Excluded roots never grant a read.
-func (i *lineDirectiveInputs) within(path string) (lineDirectiveRoot, string, bool) {
-	if i == nil || !filepath.IsAbs(path) {
-		return lineDirectiveRoot{}, "", false
-	}
-	for _, root := range i.roots {
-		for _, base := range []string{root.path, root.identity.Physical} {
-			relative, err := filepath.Rel(base, path)
-			if err != nil || !filepath.IsLocal(relative) {
-				continue
-			}
-			if i.excludes(filepath.Join(root.path, relative)) || i.excludes(path) {
-				return lineDirectiveRoot{}, "", false
-			}
-			return root, relative, true
-		}
-	}
-	return lineDirectiveRoot{}, "", false
-}
-
-// resolve returns the canonical path when it stays inside the observed root
-// and outside every excluded root.
-func (i *lineDirectiveInputs) resolve(root lineDirectiveRoot, path string) (string, bool) {
-	resolved, err := project.CanonicalPath(path)
-	if err != nil || !watch.Within(root.identity.Physical, resolved) || i.excludes(resolved) {
-		return "", false
-	}
-	return resolved, true
-}
-
-func (i *lineDirectiveInputs) excludes(path string) bool {
-	return slices.ContainsFunc(i.excluded, func(excluded string) bool { return watch.Within(excluded, path) })
 }
 
 // point converts a 1-based line and byte column into an LSP position using

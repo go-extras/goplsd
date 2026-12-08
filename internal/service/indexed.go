@@ -338,10 +338,11 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	session := &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root, checkout: publication.Checkout,
 		goos: spec.IndexGOOS, goarch: spec.IndexGOARCH, tags: slices.Clone(spec.IndexTags), tests: spec.IndexTests,
 		mainModules: len(spec.ModuleRoots), selection: selection,
-		readRoots: slices.Clone(spec.ReadRoots), excluded: slices.Clone(spec.ExcludedRoots),
+		directiveOptions: watch.Options{Roots: slices.Clone(spec.ReadRoots), ExcludedRoots: slices.Clone(spec.ExcludedRoots),
+			Filters: slices.Clone(spec.Filters), FilterRoot: spec.Root},
 		done: make(chan struct{}), closing: make(chan struct{}, 1)}
 	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation,
-		directives: newLineDirectiveInputs(spec.ReadRoots, spec.ExcludedRoots, inputs)})
+		directives: newLineDirectiveInputs(session.directiveOptions, inputs)})
 	p.mu.Lock()
 	group.sessions[spec.ContextID] = session
 	p.mu.Unlock()
@@ -378,22 +379,21 @@ type indexedSnapshot struct {
 }
 
 type indexedSession struct {
-	pool        *indexPool
-	group       *indexGroup
-	shard       string
-	root        string
-	checkout    string
-	goos        string
-	goarch      string
-	tags        []string
-	tests       bool
-	mainModules int
-	selection   semanticindex.Workspace
-	readRoots   []string
-	excluded    []string
-	snapshot    atomic.Pointer[indexedSnapshot]
-	done        chan struct{}
-	closing     chan struct{}
+	pool             *indexPool
+	group            *indexGroup
+	shard            string
+	root             string
+	checkout         string
+	goos             string
+	goarch           string
+	tags             []string
+	tests            bool
+	mainModules      int
+	selection        semanticindex.Workspace
+	directiveOptions watch.Options
+	snapshot         atomic.Pointer[indexedSnapshot]
+	done             chan struct{}
+	closing          chan struct{}
 }
 
 func (s *indexedSession) Identity() contract.Identity { return s.snapshot.Load().identity }
@@ -484,7 +484,7 @@ func (s *indexedSession) reconcileSnapshot(ctx context.Context, generation uint6
 	identity.Generation = generation
 	// The successor's mappings read through the successor inventory, which
 	// the manager validates after the preview.
-	directives := newLineDirectiveInputs(s.readRoots, s.excluded, before)
+	directives := newLineDirectiveInputs(s.directiveOptions, before)
 	var prepare func(context.Context, semanticindex.SnapshotLookup)
 	if inspect != nil {
 		prepare = func(ctx context.Context, lookup semanticindex.SnapshotLookup) {

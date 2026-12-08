@@ -180,7 +180,11 @@ func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contrac
 	if err := decodeIndexArguments(payload, &args); err != nil {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
-	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, false, lookup, newLineDirectiveMapper(ctx, inputs))
+	var directives *lineDirectiveMapper
+	if args.LineDirectives {
+		directives = newLineDirectiveMapper(ctx, inputs)
+	}
+	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, false, lookup, directives)
 	if err != nil {
 		return nil, err
 	}
@@ -231,11 +235,14 @@ func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contra
 	// existing exact result-size check to the complete envelope.
 	remaining := s.pool.maxResultBytes
 	// One mapper bounds directive reads across the whole batch.
-	directives := newLineDirectiveMapper(ctx, inputs)
+	var directives *lineDirectiveMapper
 	for _, query := range args.Queries {
 		references := query.Operation == "references"
 		if !references && query.Operation != "definition" {
 			return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, nil)
+		}
+		if query.LineDirectives && directives == nil {
+			directives = newLineDirectiveMapper(ctx, inputs)
 		}
 		locations, err := s.indexedLocations(ctx, identity, query.indexArguments, references, args.Snapshot != "", lookup, directives)
 		if err != nil {
