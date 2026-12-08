@@ -14,6 +14,7 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/bridge"
@@ -261,7 +262,32 @@ func waitEditor(t *testing.T, ctx context.Context, s *Service, name string) edit
 	}
 }
 
+// nativeInitializeAttempts bounds how often a native test client repeats an
+// initialize that the daemon answered with not_ready.
+const nativeInitializeAttempts = 5
+
 func selectedNativeClient(t *testing.T, ctx context.Context, runtimeDir string, selection bridge.Selection) (*mcp.ClientSession, func()) {
+	t.Helper()
+	c := qt.New(t)
+	for attempt := 1; ; attempt++ {
+		session, err := connectNativeClient(t, ctx, runtimeDir, selection)
+		// not_ready is a retryable answer (docs/contracts.md). An indexed
+		// context gives it when a file event from the fixture's own setup
+		// reaches the first load, and macOS can deliver such events late.
+		if err != nil && attempt < nativeInitializeAttempts && notReadyFailure(err) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(attempt) * 250 * time.Millisecond):
+				continue
+			}
+		}
+		c.Assert(err, qt.IsNil)
+		closeClient := ownFixtureCleanup(t, func() { c.Check(session.Close(), qt.IsNil) })
+		return session, closeClient
+	}
+}
+
+func connectNativeClient(t *testing.T, ctx context.Context, runtimeDir string, selection bridge.Selection) (*mcp.ClientSession, error) {
 	t.Helper()
 	c := qt.New(t)
 	conn, err := Dial(ctx, runtimeDir)
@@ -275,9 +301,24 @@ func selectedNativeClient(t *testing.T, ctx context.Context, runtimeDir string, 
 	c.Assert(ack.Error, qt.IsNil)
 	client := mcp.NewClient(&mcp.Implementation{Name: "editor-integration-agent", Version: "1"}, &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
 	session, err := client.Connect(ctx, bridge.NewTransport(conn, reader), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
-	c.Assert(err, qt.IsNil)
-	closeClient := ownFixtureCleanup(t, func() { c.Check(session.Close(), qt.IsNil) })
-	return session, closeClient
+	if err != nil {
+		if closeErr := conn.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			return nil, errors.Join(err, closeErr)
+		}
+		return nil, err
+	}
+	return session, nil
+}
+
+// notReadyFailure reports whether err carries the contract code not_ready in
+// its JSON-RPC error data.
+func notReadyFailure(err error) bool {
+	rpc, ok := errors.AsType[*jsonrpc.Error](err)
+	if !ok || len(rpc.Data) == 0 {
+		return false
+	}
+	var failure contract.Failure
+	return json.Unmarshal(rpc.Data, &failure) == nil && failure.Code == contract.CodeNotReady
 }
 
 func TestNativeEditorIsolation(t *testing.T) {
