@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -384,6 +385,84 @@ func TestTransportAdmissionAndCancellation(t *testing.T) {
 		c.Assert(err, qt.IsNotNil)
 	case <-time.After(time.Second):
 		t.Fatal("reader did not stop")
+	}
+}
+
+func TestSerialIndexedCallsResumeCohortsForABufferedBurst(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	left, right := net.Pipe()
+	t.Cleanup(func() { c.Check(left.Close(), qt.IsNil); c.Check(right.Close(), qt.IsNil) })
+	deadline := time.Now().Add(5 * time.Second)
+	c.Assert(left.SetDeadline(deadline), qt.IsNil)
+	c.Assert(right.SetDeadline(deadline), qt.IsNil)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	wire := NewTransport(left, nil)
+	wire.enableCallCohorts(time.Millisecond)
+	responses := bufio.NewReader(right)
+
+	incoming := func(first, count int) []*jsonrpc.Request {
+		t.Helper()
+		var payload strings.Builder
+		for id := first; id < first+count; id++ {
+			_, _ = fmt.Fprintf(&payload, `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"go_native"}}`+"\n", id)
+		}
+		written := make(chan error, 1)
+		go func() {
+			_, err := io.WriteString(right, payload.String())
+			written <- err
+		}()
+		requests := make([]*jsonrpc.Request, 0, count)
+		for range count {
+			message, err := wire.Read(ctx)
+			c.Assert(err, qt.IsNil)
+			request, ok := message.(*jsonrpc.Request)
+			c.Assert(ok, qt.IsTrue)
+			requests = append(requests, request)
+		}
+		c.Assert(<-written, qt.IsNil)
+		return requests
+	}
+	respond := func(request *jsonrpc.Request) {
+		t.Helper()
+		written := make(chan error, 1)
+		go func() {
+			written <- wire.Write(ctx, &jsonrpc.Response{ID: request.ID, Result: json.RawMessage(`{}`)})
+		}()
+		_, err := responses.ReadString('\n')
+		c.Assert(err, qt.IsNil)
+		c.Assert(<-written, qt.IsNil)
+	}
+	first := incoming(1, 1)[0]
+	extra, ok := first.Extra.(*mcp.RequestExtra)
+	c.Assert(ok, qt.IsTrue)
+	_, err := wire.waitCallCohort(ctx, &mcp.ServerRequest[*mcp.CallToolParams]{Extra: extra})
+	c.Assert(err, qt.IsNil)
+	respond(first)
+
+	second := incoming(2, 1)[0]
+	wire.mu.Lock()
+	serialCohort := wire.pending[second.ID].cohort
+	// Keep the burst's enrollment open until the maximum number of calls
+	// arrives, independent of how fast the test process is scheduled.
+	wire.cohortWindow = time.Hour
+	wire.mu.Unlock()
+	c.Assert(serialCohort, qt.IsNil)
+	respond(second)
+
+	requests := incoming(3, maxCalls)
+	wire.mu.Lock()
+	burst := wire.pending[requests[0].ID].cohort
+	for _, request := range requests[1:] {
+		c.Check(wire.pending[request.ID].cohort, qt.Equals, burst)
+	}
+	wire.mu.Unlock()
+	c.Assert(burst, qt.IsNotNil)
+	select {
+	case <-burst.ready:
+	default:
+		t.Fatal("buffered burst did not release its cohort")
 	}
 }
 
