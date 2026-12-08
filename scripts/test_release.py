@@ -332,6 +332,11 @@ class ReleaseTests(unittest.TestCase):
                              "candidateSHA256": manifest["files"][f"bin/goplsd{suffix}"]["sha256"], "scopeSHA256": oracle["scopeSHA256"],
                              "check": "navigation", "checkout": checkout, "answers": answers, "differences": {}, "refusals": {},
                              "nativeOracleSHA256": hashlib.sha256(oracle_bytes).hexdigest(),
+                             "toolCatalog": [{"name": "goplsd_index_" + name,
+                                              "inputSchema": {"properties": dict.fromkeys(fields, {})}}
+                                             for name, fields in (("definition", ("uri", "byteOffset")),
+                                                                  ("references", ("uri", "byteOffset", "includeDeclaration")),
+                                                                  ("batch", ("queries",)))],
                              "context": {"engine": "shared-index", "scope": {"goos": goos, "goarch": goarch, "tests": True,
                                                                             "cgoEnabled": False, "mainModules": 1, "savedFiles": True}}}
                 cells[corpus] = {"status": "PASS", "oracle": oracle, "candidate": candidate}
@@ -390,11 +395,12 @@ class ReleaseTests(unittest.TestCase):
         smoke = self.root / "semantic-smoke-linux-amd64.json"
         native = self.root / "qualification-linux-amd64.json"
         original, recorded = release.read_json(smoke), release.read_json(native)
-        changed_binary, changed_answer, missing_corpus = (copy.deepcopy(original) for _ in range(3))
+        changed_binary, changed_answer, changed_catalog, missing_corpus = (copy.deepcopy(original) for _ in range(4))
         changed_binary["cells"]["tailscale"]["candidate"]["candidateSHA256"] = "0" * 64
         changed_answer["cells"]["tailscale"]["candidate"]["answers"]["atomic-platform-rename"]["definition"] = []
+        changed_catalog["cells"]["tailscale"]["candidate"]["toolCatalog"].pop()
         del missing_corpus["cells"]["ptah-current"]
-        for report in (dict(original, archiveSHA256="0" * 64), changed_binary, changed_answer, missing_corpus):
+        for report in (dict(original, archiveSHA256="0" * 64), changed_binary, changed_answer, changed_catalog, missing_corpus):
             smoke.write_bytes(release.encoded(report))
             recorded["semanticSmoke"][smoke.name] = release.digest(smoke)
             native.write_bytes(release.encoded(recorded))

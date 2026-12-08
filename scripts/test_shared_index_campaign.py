@@ -705,7 +705,11 @@ class CampaignVerdictTests(unittest.TestCase):
                                                                      "goos": "linux", "goarch": "arm64", "buildTags": []},
                                   "profileKey": self.digest, "identity": {"contextId": "indexed-context",
                                                                          "backendEpoch": 1, "generation": 1}},
-                      "checkout": checkout, "packageMembership": membership}
+                      "checkout": checkout, "packageMembership": membership,
+                      "toolCatalog": [{"name": "goplsd_index_" + name, "inputSchema": {"properties": dict.fromkeys(fields, {})}}
+                                      for name, fields in (("definition", ("uri", "byteOffset")),
+                                                           ("references", ("uri", "byteOffset", "includeDeclaration")),
+                                                           ("batch", ("queries",)))]}
             record = dict(self.evidence, cell=key, frontend="indexed", identity=identity, planSHA256=scale.digest(plan_path),
                           probes=acceptance_cell.observed_probes(replay, native))
             report_path = root / "report.json"
@@ -742,6 +746,14 @@ class CampaignVerdictTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "lacks the pinned query operations"):
                     acceptance_suite.verify_frozen_scope(root, scope_path, oracle_path, cell)
                 scale.dump(oracle_path, native)
+                pack(dict(replay, toolCatalog=replay["toolCatalog"][:-1]))
+                with self.assertRaisesRegex(ValueError, "tool catalog differs from the admitted profile"):
+                    verify()
+                changed_schema = deepcopy(replay)
+                changed_schema["toolCatalog"][1]["inputSchema"]["properties"].pop("includeDeclaration")
+                pack(changed_schema)
+                with self.assertRaisesRegex(ValueError, "tool catalog does not describe the required query inputs"):
+                    verify()
                 replay_path.write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "missing or changed raw replay evidence"):
                     verify()

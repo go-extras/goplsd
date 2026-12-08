@@ -495,6 +495,8 @@ removal proofs from preparation and oracle capture, plus an unchanged
 mirror checkout. Refusal evidence must include the expected error and
 fallback disposition for each pinned operation. Saved MCP navigation
 evidence must report the expected scope, engine, profile key, and generation.
+The host reducer also checks the captured MCP tool catalogs and schemas for
+native, indexed, and hybrid cells against the same rules as live replay.
 A passing release report requires the native matrix job to finish
 successfully, even when both host artifacts are present.
 Release candidate qualification reuses this workflow with the archives
@@ -505,7 +507,8 @@ short Ptah, Tailscale, and x/tools probes from each of the five extracted
 packages and run the existing sustained workload. The release inventory
 records the per-target smoke digests, including Tailscale's Windows-analysis
 report. Collection and staging require the raw reports and check the archive
-and executable digests, source pins, selected target, and oracle agreement.
+and executable digests, source pins, selected target, indexed tool catalog,
+and oracle agreement.
 The report includes expected and observed probe counts by corpus and profile.
 
 The [mutation controls](../research/qualification/acceptance-controls.json)

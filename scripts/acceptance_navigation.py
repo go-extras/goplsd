@@ -141,8 +141,7 @@ def product_session(args, profile, environment, root, trace):
                     peer.close()
 
 
-def mcp_catalog(peer, profile, frontend, native_reference, trace):
-    catalog = trace.call("tools/list", peer.call, "tools/list", {})
+def verify_mcp_catalog(catalog, profile, frontend, native_reference=None):
     reference = ({tool["name"]: tool for tool in native_reference} if frontend == "native"
                  else acceptance_guard.native_catalog())
     checked = acceptance_guard.check_catalog(catalog, frontend, reference,
@@ -315,7 +314,8 @@ def product_answers(args, profile, environment, scope, selected, root, queries, 
             answers = navigation()
             repeat_navigation(profile.get("warmRepeats", 0), trace, answers, navigation)
             return answers, None, {"engine": "native-gopls"}, {}
-        catalog = mcp_catalog(peer, profile, args.frontend, native_reference, trace)
+        listed = trace.call("tools/list", peer.call, "tools/list", {})
+        catalog = verify_mcp_catalog(listed, profile, args.frontend, native_reference)
         if args.frontend == "native":
             return None, catalog, None, {}
         def navigation():

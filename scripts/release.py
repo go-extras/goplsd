@@ -573,6 +573,7 @@ def native_smoke_specs(host):
 
 
 def verify_smoke_cell(cell, corpus, target, manifest, fixture, catalog, queries):
+    from acceptance_navigation import verify_mcp_catalog
     from acceptance_smoke import SMOKE, assert_scope
 
     host = manifest["goos"] + "/" + manifest["goarch"]
@@ -608,6 +609,7 @@ def verify_smoke_cell(cell, corpus, target, manifest, fixture, catalog, queries)
             or checkout != candidate["checkout"] or checkout["beforeSHA256"] != checkout["afterSHA256"]
             or not HEX.fullmatch(checkout["beforeSHA256"])):
         raise ValueError(f"{corpus} lacks matching pinned oracle and replay evidence")
+    verify_mcp_catalog({"tools": candidate.get("toolCatalog")}, {}, "indexed")
     assert_scope(corpus, target, native)
     return tools["sdkSHA256"]
 

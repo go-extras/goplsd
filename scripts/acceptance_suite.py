@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import acceptance_cell
 import acceptance_control
-import acceptance_guard
 import acceptance_navigation
 import acceptance_profiles
 import acceptance_runtime
@@ -693,7 +692,7 @@ def verify_frozen_scope(root, scope_file, reference, cell):
     scope = acceptance_profiles.load(scope_file)
     recipe, modules, queries = acceptance_profiles.load_recipe({"corpus": identity["corpus"]}, identity["profile"])
     fields = ("moduleMode", "indexTests", "cgo", "tags", "indexedAdmission", "indexedRefusals", "hybridRefusals", "definitionFiles",
-              "embedFiles", "packageMembership", "maxInventoryBytes", "cgoCompilePackages")
+              "embedFiles", "packageMembership", "maxInventoryBytes", "cgoCompilePackages", "mcpTools")
     target = identity["host"] if recipe["target"] == "host" else recipe["target"]
     query_ids = [query["id"] for query in queries]
     if (scope["profileID"] != identity["profile"] or scope["profileManifestSHA256"] != scale.digest(acceptance_profiles.PROFILES)
@@ -768,12 +767,10 @@ def verify_passing_replay(replay, native, cell, record, *, profile, main_modules
             raise ValueError(f"the raw replay main-module count differs from the frozen cell: {cell['id']}")
     if (inventory_bytes := profile.get("maxInventoryBytes")) is not None and replay["runtime"]["inventoryLimitBytes"] != inventory_bytes:
         raise ValueError(f"the raw replay broker inventory limit differs from the frozen cell: {cell['id']}")
-    if check == "tool-catalog":
-        expected = {tool["name"]: tool for tool in native["nativeToolCatalog"]}
-        catalog = acceptance_guard.check_catalog({"tools": replay["toolCatalog"]}, "native", expected, expected_names=expected)
-        if catalog["status"] != "PASS":
-            raise ValueError(f"the raw replay tool schemas differ from the oracle for the passing cell: {cell['id']}")
-    elif not isinstance(replay.get("answers"), dict) or not isinstance(replay.get("refusals"), dict):
+    if check == "tool-catalog" or check == "navigation" and cell["frontend"] in ("indexed", "hybrid"):
+        acceptance_navigation.verify_mcp_catalog({"tools": replay.get("toolCatalog")}, profile, cell["frontend"],
+                                                 native.get("nativeToolCatalog"))
+    if check != "tool-catalog" and (not isinstance(replay.get("answers"), dict) or not isinstance(replay.get("refusals"), dict)):
         raise ValueError(f"the raw replay has invalid probe data for the passing cell: {cell['id']}")
     if check == "navigation":
         verify_refusal_operations(replay["refusals"], profile.get(cell["frontend"] + "Refusals", {}), identity["corpus"])
