@@ -1,5 +1,6 @@
 """Regressions for the capacity, cancellation and frame-limit scenarios."""
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import textwrap
 import time
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import acceptance_capacity as capacity
 import scale
@@ -129,17 +131,18 @@ class VerdictTests(unittest.TestCase):
         load, idle = {"pending": 1, "active": 0, "deliveries": 0}, {"pending": 0, "active": 0, "deliveries": 0}
         timeout, ok = ("error", "timeout"), ("ok", None)
         verdict = capacity.keeper_verdict
-        self.assertEqual(verdict(1, timeout, 10.2, True, load, {}, True, ok)[0], "PASS")
-        self.assertEqual(verdict(0, timeout, 10.2, True, load, {}, True, ok)[0], "BLOCKED")
-        self.assertIn("no reply", verdict(1, None, 30, False, load, {}, True, ok)[1])
-        self.assertIn("answered", verdict(1, ok, 1, True, load, {}, True, ok)[1])
-        self.assertIn("not timeout", verdict(1, ("error", "backend_failure"), 10, True, load, {}, True, ok)[1])
-        self.assertIn("deadline", verdict(1, timeout, 29, True, load, {}, True, ok)[1])
-        self.assertIn("timed-out", verdict(1, timeout, 10, False, load, {}, True, ok)[1])
-        self.assertEqual(verdict(1, timeout, 10, True, idle, {}, True, ok)[0], "BLOCKED")
-        self.assertIn("suppresses", verdict(1, timeout, 10, True, load, {5: {}}, True, ok)[1])
-        self.assertIn("cancelled", verdict(1, timeout, 10, True, load, {}, False, ok)[1])
-        self.assertIn("after the load", verdict(1, timeout, 10, True, load, {}, True, ("error", "timeout"))[1])
+        self.assertEqual(verdict(1, timeout, 10.2, True, load, {}, True, {}, ok)[0], "PASS")
+        self.assertEqual(verdict(0, timeout, 10.2, True, load, {}, True, {}, ok)[0], "BLOCKED")
+        self.assertIn("no reply", verdict(1, None, 30, False, load, {}, True, {}, ok)[1])
+        self.assertIn("answered", verdict(1, ok, 1, True, load, {}, True, {}, ok)[1])
+        self.assertIn("not timeout", verdict(1, ("error", "backend_failure"), 10, True, load, {}, True, {}, ok)[1])
+        self.assertIn("deadline", verdict(1, timeout, 29, True, load, {}, True, {}, ok)[1])
+        self.assertIn("timed-out", verdict(1, timeout, 10, False, load, {}, True, {}, ok)[1])
+        self.assertEqual(verdict(1, timeout, 10, True, idle, {}, True, {}, ok)[0], "BLOCKED")
+        self.assertIn("suppresses", verdict(1, timeout, 10, True, load, {5: {}}, True, {}, ok)[1])
+        self.assertIn("cancelled", verdict(1, timeout, 10, True, load, {}, False, {}, ok)[1])
+        self.assertIn("after its keeper's load was released", verdict(1, timeout, 10, True, load, {}, True, {5: {}}, ok)[1])
+        self.assertIn("after the load", verdict(1, timeout, 10, True, load, {}, True, {}, ("error", "timeout"))[1])
 
     def test_slow_client(self):
         self.assertEqual(capacity.slow_verdict([10.0, 12.0], True, 2, 8, True)[0], "PASS")
@@ -379,6 +382,112 @@ class ClientTests(unittest.TestCase):
         finally:
             os.close(read)
         self.assertEqual((sorted(replies), closed), ([1], True))
+
+
+class FakePeer:
+    """Queue replies from a script as requests are sent; report a timeout once the queue is empty."""
+
+    def __init__(self, respond):
+        self.number, self.timeout, self.respond = 0, 5, respond
+        self.queue, self.observed = [], []
+
+    def send(self, **message):
+        self.respond(self, message)
+
+    def receive(self, deadline):
+        if not self.queue:
+            raise TimeoutError("protocol response deadline")
+        return self.queue.pop(0)
+
+    def observe(self, message):
+        self.observed.append(message)
+
+
+class FakeBarrier:
+    def __init__(self, directory, go, env, hold="-deps"):
+        self.go = go
+
+    def held(self, since=0):
+        return 1
+
+    def release(self):
+        pass
+
+    def graph_loads_after_release(self):
+        return 0
+
+
+def ok_reply(number):
+    return {"jsonrpc": "2.0", "id": number, "result": {"structuredContent": {}}}
+
+
+def error_reply(number, code):
+    return {"jsonrpc": "2.0", "id": number, "error": {"code": -32603, "data": {"code": code}}}
+
+
+class ScenarioTests(unittest.TestCase):
+    """Drive scenario methods with stand-in clients; the product is not needed."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        work = Path(temporary.name).resolve()
+        self.root = work / "fixture"
+        self.root.mkdir()
+        (self.root / "a.go").write_text(capacity.FIXTURE_SOURCE)
+        scenarios = capacity.Scenarios.__new__(capacity.Scenarios)
+        scenarios.args, scenarios.work, scenarios.env = SimpleNamespace(timeout=5, go="go"), work, {}
+        scenarios.fixture_env = {}
+        scenarios.fixture = lambda references=0: self.root
+        scenarios.register = lambda *_, **__: "p-1"
+        scenarios.probe = lambda *_, **__: time.sleep(.01) or 1.0
+
+        @contextmanager
+        def service(contexts=capacity.DEFAULT_CONTEXTS, request_timeout=None):
+            yield SimpleNamespace(directory=work, trace=SimpleNamespace(record=dict), stack=None, responsive=None,
+                                  baselineMs=1.0, daemon=None)
+        scenarios.service = service
+        self.scenarios = scenarios
+        for name, value in (("await_released", lambda *_: True), ("Barrier", FakeBarrier)):
+            patcher = mock.patch.object(capacity, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def use(self, *clients):
+        queue = list(clients)
+        self.scenarios.client = lambda *_, **__: queue.pop(0)
+
+    def test_cancel_early_sees_a_cancelled_reply_that_precedes_the_next_read(self):
+        def respond(peer, message):
+            if message.get("method") != "tools/call":
+                return
+            if message["params"]["arguments"]["queries"][0]["operation"] == "references":
+                peer.cancelled = message["id"]
+            else:
+                peer.queue += [error_reply(peer.cancelled, "cancelled"), ok_reply(message["id"])]
+        peer = FakePeer(respond)
+        self.use(SimpleNamespace(open=lambda: None, peer=peer))
+        result = self.scenarios.cancel_early()
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("cancelled", result["reason"])
+        self.assertEqual(peer.observed, [])
+
+    def test_hybrid_keeper_rejects_a_cancelled_reply_after_the_release(self):
+        def respond(peer, message):
+            if message.get("method") != "tools/call":
+                return
+            if message["id"] == 1:
+                peer.queue.append(error_reply(1, "timeout"))
+            elif message["id"] == 3:
+                # The cancelled call is answered once the load is released, just before the next one.
+                peer.queue += [ok_reply(2), ok_reply(3)]
+        peer = FakePeer(respond)
+        self.use(SimpleNamespace(open=lambda: None, peer=peer))
+        with mock.patch.object(capacity, "manager_load", lambda *_: {"pending": 1, "active": 1, "deliveries": 0}):
+            result = self.scenarios.hybrid_keeper()
+        self.assertEqual(result["status"], "FAIL")
+        self.assertIn("after its keeper's load was released", result["reason"])
+        self.assertEqual(result["lateCancelled"], [("ok", None)])
 
 
 if __name__ == "__main__":

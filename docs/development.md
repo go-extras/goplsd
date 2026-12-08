@@ -683,8 +683,9 @@ pin.
   request must be released.
 - `cancel-early` cancels reads as soon as they are sent. Each must get no
   reply, or a complete success that was delivered first, and never a
-  `cancelled` error. The cancellation may arrive before admission. A run
-  in which every reply wins the race is blocked.
+  `cancelled` error. A reply that arrives before the next read's reply
+  counts too. The cancellation may arrive before admission. A run in which
+  every reply wins the race is blocked.
 - `cancel-held` uses an owned `go` wrapper whose GOROOT links to the real
   SDK and that holds `go list -deps` calls until the driver releases
   them. After a saved file is added, one read waits for the held rebuild
@@ -701,7 +702,8 @@ pin.
   uses. With `--request-timeout 10s`, a held `go_search` must fail with
   `timeout` within that one deadline and be released. A second held call
   is canceled and must get no reply and be released while the load is
-  still held. After the release, `go_search` must succeed.
+  still held. After the release, `go_search` must succeed, and the
+  canceled call must still get no reply before that answer.
 - A client that stops reading large results must not delay the responsive
   profile. Its requests must be released within twice the five-second
   slow-writer budget.

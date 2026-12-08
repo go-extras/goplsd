@@ -219,12 +219,13 @@ def disconnect_verdict(holding, left, load, code, correct, graph_loads):
     return "PASS", None
 
 
-def keeper_verdict(held, timed, waited, timed_released, load, early, cancel_released, follow):
+def keeper_verdict(held, timed, waited, timed_released, load, early, cancel_released, late, follow):
     """Judge a hybrid native request while its keeper's package load is held.
 
     timed is the classified reply to an uncancelled held request, waited its
-    seconds; early holds replies to the cancelled one before the release;
-    follow is the classified reply after the release.
+    seconds; early and late hold replies to the cancelled one before the
+    release and up to the reply that follows it; follow is the classified
+    reply after the release.
     """
     if not held:
         return "BLOCKED", "the native keeper's package load was never held"
@@ -245,6 +246,8 @@ def keeper_verdict(held, timed, waited, timed_released, load, early, cancel_rele
         return "FAIL", "a cancelled native request got a reply; MCP suppresses a cancelled response"
     if not cancel_released:
         return "FAIL", "the cancelled native request stayed pending or pinned while its keeper's load was held"
+    if late:
+        return "FAIL", "a cancelled native request was answered after its keeper's load was released"
     if follow is None or follow[0] != "ok":
         return "FAIL", f"the native tool failed after the load was released: {follow and follow[1]}"
     return "PASS", None
@@ -745,7 +748,8 @@ class Scenarios:
                 cancelled = send_request(client.peer, "tools/call", references_request(root))
                 client.peer.send(method="notifications/cancelled", params={"requestId": cancelled, "reason": "acceptance"})
                 sentinel = send_request(client.peer, "tools/call", definition_request(root))
-                replies, _ = await_replies(client.peer, [sentinel], self.args.timeout)
+                # A reply to the cancelled read may arrive before the sentinel's.
+                replies, _ = await_replies(client.peer, [sentinel], self.args.timeout, watched=(cancelled,))
                 if sentinel not in replies or classify(replies[sentinel])[0] != "ok":
                     return {"status": "FAIL", "reason": "the request after a cancellation did not succeed"}
                 # A late reply to the cancelled request would arrive within the slow-writer budget.
@@ -883,15 +887,19 @@ class Scenarios:
                                                                 2 * SLOW_WRITER_SECONDS)
             finally:
                 barrier.release()
-            follow = None
+            follow, late = None, {}
             if not closed:
                 number = send_request(client.peer, "tools/call", search)
-                replies, _ = await_replies(client.peer, [number], self.args.timeout)
+                # A reply to the cancelled request may arrive once the load is released.
+                replies, _ = await_replies(client.peer, [number], self.args.timeout, watched=(cancelled,))
                 follow = classify(replies[number])[:2] if number in replies else None
+                late = {key: reply for key, reply in replies.items() if key != number}
             afterMs = self.probe(run.responsive, run.trace, run.directory, "after the phase")
-            status, reason = keeper_verdict(held, timed, waited, timed_released, load, early, cancel_released, follow)
+            status, reason = keeper_verdict(held, timed, waited, timed_released, load, early, cancel_released, late,
+                                            follow)
             return {"status": status, "reason": reason, "heldLoads": held, "timedOut": timed, "waitedSeconds": waited,
                     "loadWhileCancelled": load, "followUp": follow,
+                    "lateCancelled": [classify(reply)[:2] for reply in late.values()],
                     "limits": {"requestSeconds": SEPARATE_REQUEST_SECONDS},
                     "responsiveMs": {"baseline": run.baselineMs, "recovered": afterMs}, "runtime": run.trace.record()}
 
