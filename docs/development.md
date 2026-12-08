@@ -818,20 +818,22 @@ answer that differs fails at once. Transient errors are tolerated for the
   disk. An overlay that B creates, renames and deletes stays in B.
 - `edit-proposals` requests a rename and an extract-to-new-file proposal from
   editor A, plus a rename through A's attached agent. Open documents must
-  carry the editor's version, closed files a null version, and every URI must
-  stay in the checkout. Requesting a proposal must not change any file. The
-  harness applies each proposal, checks that the source builds and that the
-  editor follows it, then restores the fixture. The stale control asks for
-  the extract command and at once inserts a line above the declaration.
-  gopls computes the proposal from the earlier version. The callback must
-  carry that earlier version, which lets the editor reject it, or the broker
-  must refuse it. A callback labeled with the current version whose edit
-  still targets the old position fails the scenario. Then up to ten attached
-  `go_rename_symbol` calls are each raced by a buffer change after a growing
-  delay. goplsd must refuse at least one with `not_ready`, every call must
-  end with a typed reply, and nothing may be written. The scenario is
-  BLOCKED if no attempt produces a stale proposal or no race reaches the
-  refusal.
+  carry the editor's version, closed files a null version, and every URI,
+  including both ends of a file rename, must stay in the checkout. Only text
+  edits and file creation are expected. Requesting a proposal must not change
+  any file. The harness applies each proposal, checks that the source builds
+  and that the editor follows it, then restores the fixture. The stale
+  control asks for the extract command and at once inserts a line above the
+  declaration. gopls computes the proposal from the earlier version. The
+  callback must carry that earlier version, which lets the editor reject it,
+  or the broker must refuse it. A callback labeled with the current version
+  whose edit still targets the old position fails the scenario. Then up to
+  ten attached `go_rename_symbol` calls are each raced by a buffer change
+  after a growing delay. goplsd must refuse at least one with `not_ready`,
+  every other call must return its proposal, and nothing may be written.
+  Any other ending, even in another attempt, fails the scenario. The
+  scenario is BLOCKED if no attempt produces a stale proposal or no race
+  reaches the refusal.
 - `edit-scope` renames a symbol of a replaced dependency outside the
   checkout through the editor and through its attached agent. The editor's
   rename must fail as a whole with the guard's -32603 workspace/version

@@ -122,6 +122,28 @@ class EditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             overlays.apply_edit(self.root, outside)
 
+    def test_a_resource_operation_must_stay_inside_and_be_expected(self):
+        digest = overlays.tree_digest(self.root)
+        inside, elsewhere = (self.root / "b.go").as_uri(), Path("/elsewhere/b.go").as_uri()
+        # A rename into the checkout from outside it names only its new URI as the entry.
+        moved_in = self.rename()
+        moved_in["documentChanges"].append({"kind": "rename", "oldUri": elsewhere, "newUri": inside})
+        self.assertIn("outside", overlays.proposal_verdict(moved_in, self.root, {"a.go": 2}, digest, digest))
+        moved_out = self.rename()
+        moved_out["documentChanges"].append({"kind": "rename", "oldUri": inside, "newUri": elsewhere})
+        self.assertIn("outside", overlays.proposal_verdict(moved_out, self.root, {"a.go": 2}, digest, digest))
+        for operation in ({"kind": "rename", "oldUri": (self.root / "use.go").as_uri(), "newUri": inside},
+                          {"kind": "delete", "uri": (self.root / "use.go").as_uri()}):
+            edit = self.rename()
+            edit["documentChanges"].append(operation)
+            self.assertIn(f"{operation['kind']} operation", overlays.proposal_verdict(edit, self.root, {"a.go": 2},
+                                                                                      digest, digest))
+        created = self.rename()
+        created["documentChanges"].append({"kind": "create", "uri": elsewhere})
+        self.assertIn("outside", overlays.proposal_verdict(created, self.root, {"a.go": 2}, digest, digest))
+        created["documentChanges"][-1]["uri"] = inside
+        self.assertIsNone(overlays.proposal_verdict(created, self.root, {"a.go": 2}, digest, digest))
+
     def test_create_then_fill_applies_in_order(self):
         created = (self.root / "moved.go").as_uri()
         edit = {"documentChanges": [
@@ -156,6 +178,13 @@ class EditTests(unittest.TestCase):
         self.assertEqual(overlays.race_verdict(["ok", "ok", "not_ready"])[0], "PASS")
         self.assertEqual(overlays.race_verdict(["ok", "ok"])[0], "BLOCKED")
         self.assertEqual(overlays.race_verdict(["ok", "none"])[0], "FAIL")
+
+    def test_a_refused_race_cannot_hide_another_ending(self):
+        for outcomes in (["backend_failure", "not_ready"], ["ok", "stale_generation", "not_ready"],
+                         ["timeout", "ok"], ["unknown", "not_ready"]):
+            status, reason = overlays.race_verdict(outcomes)
+            self.assertEqual(status, "FAIL", outcomes)
+            self.assertIn("not a proposal or not_ready", reason)
 
 
 class AnswerTests(unittest.TestCase):

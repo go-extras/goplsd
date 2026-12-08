@@ -50,6 +50,11 @@ DEADLINE_SECONDS = 8
 STALE_ATTEMPTS = 5
 # Delays between an attached rename request and the buffer change that should race it.
 RACE_DELAYS = (0, .002, .005, .01, .02, .04, .08, .16, .001, .03)
+# internal/editor/binding.go accept: a raced attached call either returns
+# before the change or fails with not_ready.
+RACE_OUTCOMES = ("ok", "not_ready")
+# The extract proposal creates its file; no fixture expects a rename or delete.
+EXPECTED_RESOURCE_OPERATIONS = ("create",)
 CONSTRAINT = ("type readConstraint interface {\n\t~int\n\tRead() int\n}\n\n"
               "func ReadValue[T readConstraint](value T) int { return value.Read() }\n")
 BASE = {
@@ -187,20 +192,26 @@ def proposal_verdict(edit, root, documents, before, after):
     """Check a proposal's URIs, document versions and that requesting it wrote nothing.
 
     documents maps the relative paths open in the requesting editor to their
-    current versions; closed files must carry a null or zero version.
+    current versions; closed files must carry a null or zero version. The
+    fixtures only expect text edits and file creation. A rename or delete
+    would move or remove source the harness cannot validate, and a rename
+    has two endpoints, so every URI of an operation must stay in the checkout.
     """
     if before != after:
         return "requesting the proposal changed files on disk"
     entries = edit_entries(edit or {})
     if not entries:
         return "the proposal is empty"
-    for kind, uri, version, _ in entries:
-        path = uri_path(uri)
-        if not path.is_relative_to(root.resolve()):
+    for kind, uri, version, payload in entries:
+        uris = [uri] if kind == "text" else [payload.get(name) for name in ("uri", "oldUri", "newUri")
+                                             if payload.get(name) is not None]
+        if not uris or not all(uri_path(item).is_relative_to(root.resolve()) for item in uris):
             return "the proposal names a file outside the checkout"
-        relative = path.relative_to(root.resolve()).as_posix()
+        if kind not in ("text",) + EXPECTED_RESOURCE_OPERATIONS:
+            return f"the proposal carries a {kind} operation the fixture does not expect"
         if kind != "text":
             continue
+        relative = uri_path(uri).relative_to(root.resolve()).as_posix()
         if relative in documents and version != documents[relative]:
             return f"an open document edit carries version {version}, not {documents[relative]}"
         if relative not in documents and version not in (None, 0):
@@ -238,9 +249,16 @@ def stale_outcome(message, callbacks, path_uri, old, new):
 
 
 def race_verdict(outcomes):
-    """Judge attached renames raced by a buffer change; goplsd's own refusal is not_ready."""
+    """Judge attached renames raced by a buffer change; goplsd's own refusal is not_ready.
+
+    A rename that finished before the change returns its proposal. Any other
+    ending, even in an attempt that is not the refused one, fails.
+    """
     if any(outcome in ("none", "closed") or outcome is None for outcome in outcomes):
         return "FAIL", "an attached rename raced by a buffer change ended without a typed reply"
+    unexpected = [outcome for outcome in outcomes if outcome not in RACE_OUTCOMES]
+    if unexpected:
+        return "FAIL", f"an attached rename raced by a buffer change ended with {unexpected[0]}, not a proposal or not_ready"
     if "not_ready" in outcomes:
         return "PASS", None
     return "BLOCKED", "no attached rename observed the buffer change during the call"
@@ -695,7 +713,8 @@ class Scenarios(freshness.Scenarios):
             before = tree_digest(tree.root)
             race = self.rename_race(editor, agent, tree)
             race_status, race_reason = race_verdict(race)
-            checks.expect("an attached rename raced by a buffer change gets a typed reply", race_status != "FAIL", race)
+            checks.expect("an attached rename raced by a buffer change returns a proposal or not_ready",
+                          race_status != "FAIL", race)
             checks.expect("raced renames write nothing", tree_digest(tree.root) == before)
             status, reason = checks.verdict()
             for other, why in ((stale_status, stale_reason), (race_status, race_reason)):
