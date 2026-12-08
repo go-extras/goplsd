@@ -316,21 +316,35 @@ func (n *nativeInstallation) unsupportedRegistry(binary, label string) {
 // failActivation updates to a distinct candidate through the production
 // manager and the real user manager, but replaces the candidate's start
 // request with an error. Recovery must restore and restart the generation that
-// was working, with identical installation state and no retained journal.
+// was working, with byte-identical installation state and service definition.
+// A candidate that starts but never becomes ready fails later, on the
+// readiness timeout; that path is not covered here.
 func (n *nativeInstallation) failActivation(binary, backend, manifest string) {
 	n.t.Helper()
 	m, err := New(Options{InstallDir: n.installDir, ServiceDir: n.serviceDir, RuntimeDir: n.runtimeDir, ConfigDir: n.configDir, Executable: binary, Backend: backend, Manifest: manifest, Go: n.goPath})
 	n.c.Assert(err, qt.IsNil)
 	working, err := m.load()
 	n.c.Assert(err, qt.IsNil)
+	files := activationFiles(n.c, m, working)
 	injected := injectStartFailure(m, working.Active.ID)
 	_, err = m.Update(n.ctx)
 	n.c.Assert(err, qt.ErrorIs, errInjectedStart)
 	n.c.Assert(err, qt.ErrorMatches, "activation failed; previous version restored: .*")
 	n.c.Assert(*injected, qt.Equals, 1)
-	restored, err := m.load()
-	n.c.Assert(err, qt.IsNil)
-	n.c.Assert(restored, qt.DeepEquals, working)
+	n.c.Assert(activationFiles(n.c, m, working), qt.DeepEquals, files)
+}
+
+// activationFiles returns the bytes an activation rewrites and recovery must
+// restore: the installation state and the service definition.
+func activationFiles(c *qt.C, m *Manager, state installation) map[string]string {
+	files := map[string]string{}
+	for _, name := range []string{filepath.Join(m.options.InstallDir, stateName), definitionPath(state)} {
+		// #nosec G304 G703 -- Reads this test's owned installation files.
+		data, err := os.ReadFile(name)
+		c.Assert(err, qt.IsNil)
+		files[name] = string(data)
+	}
+	return files
 }
 
 // sdk returns the go executable that the running service resolved for the
