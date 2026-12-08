@@ -342,6 +342,35 @@ checksum state. Use `go test ./internal/service -run
 '^TestIndexedMCPRejectsIncompleteModuleCache$'` for the offline native IPC
 regression.
 
+Acceptance scenarios for the real-codebase campaign (#239) prove that they left
+each checkout unchanged apart from named harness mutations, using
+`scripts/acceptance_guard.py`. The manifest hashes every file below the
+checkout without recording its path and keeps symlinks as links. `go.mod`,
+`go.sum`, `go.work`, `go.work.sum` and files under `vendor/` need an exact
+`--allow` entry. A directory allowance never covers them. Exit status 0 means
+no unallowed change, 1 a violation, 2 invalid input.
+
+```sh
+python3 scripts/acceptance_guard.py checkout-snapshot "$checkout" --output "$before"
+python3 scripts/acceptance_guard.py checkout-snapshot "$checkout" --output "$after"
+python3 scripts/acceptance_guard.py checkout-compare "$before" "$after" \
+  --allow internal/churn/edit.go
+```
+
+`catalog-check` compares a recorded `tools/list` result with the catalog that a
+mode admits. Indexed mode lists exactly the three `goplsd_index_*` tools.
+Hybrid mode lists `goplsd_definition`, `goplsd_references`, the index batch
+when the profile admits the index, and the native tools selected by the
+profile's `mcpTools` settings over the defaults in `internal/service/hybrid.go`.
+Native tools in every mode must keep the names and schemas captured in
+`internal/service/hybrid_catalog.json`. In native mode the backend chooses the
+default set, so pass `--expect` for each tool when a fixture freezes it.
+
+```sh
+python3 scripts/acceptance_guard.py catalog-check "$tools_list" --mode hybrid \
+  --mcp-tools "$profile_mcp_tools" --index-available
+```
+
 Every latest indexed request validates the complete saved source scope of its
 own worktree. That scope includes selected checkout packages, `go.work` modules,
 local replacements, explicit files, and directory membership where Git does not
