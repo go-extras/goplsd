@@ -740,6 +740,68 @@ python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \
   --backend-manifest "$backend_manifest" --go "$go" --output "$result"
 ```
 
+`scripts/acceptance_freshness.py` (#253) checks latest-answer freshness on
+small owned Git modules with one owned daemon and an in-memory store. The
+files on disk are the oracle: every use site asks for its definition, and
+the declaration of `Aaa` asks for its references. After each mutation the
+driver asks at once. A successful answer that differs from the files fails
+the scenario. Transient errors are tolerated for the 30-second recovery
+budget, and the correct answer must also arrive within it. Generations
+must not go back within a context. A closed stream or a missing reply is
+not a typed error.
+- `source-mutations` covers these changes in order:
+  - an ordinary write;
+  - a same-size write dated five times the two-second window in the past,
+    which only its new modification time reveals;
+  - a same-size write that restores the size and modification time of a
+    version younger than two seconds, which only the re-read of young
+    files reveals (the step retries when the service answers too slowly
+    to keep the file young, and is BLOCKED after five tries);
+  - an atomic replacement;
+  - file creation, rename and deletion, including a deleted reference;
+  - a package directory move;
+  - replacement of a generated file.
+- `branch-switch` checks out and resets between two commits. One commit
+  deletes a file with a reference and a declaration, and the other adds a
+  declaration.
+- `snapshot-token` keeps the token of a verified answer and edits the
+  file. A read with that token must return its own answers with `fresh:
+  false`, or fail with `stale_generation`, the refusal for a token that no
+  longer names an available version. Any other error fails the scenario.
+  It must never return the latest answers. The next latest read must
+  publish a newer generation.
+- `batch-generation` atomically replaces one file with one of two versions
+  every 150 ms while asking 16-entry and one-entry batches. Each successful
+  batch must hold exactly the requested number of results and equal one
+  version in full. The scenario is BLOCKED if the writer made fewer than
+  ten changes or no 16-entry batch succeeded.
+- `worktree-reuse` removes a linked worktree and recreates the same path
+  at another revision. The previous incarnation's handle must not answer
+  and must fail with a retired-binding error, such as `stale_generation`.
+  A new client must reach the recreated checkout under a new context
+  identity.
+- `local-replacement` edits a source file inside a local `replace`
+  directory, then points the `replace` directive at another directory
+  with the same module path. The same client must follow the source edit.
+  The retarget changes the context, so the old client must not answer
+  with the previous replacement and may only fail with a retired-binding
+  error; a new client must follow it.
+- `nested-checkout` adds a linked worktree of the same repository inside
+  the checkout, on a branch whose only file imports the parent and has no
+  `go.mod`. Go alone would load it as a package of the parent module. The
+  parent's references must exclude it, an edit inside it must not change
+  them, and a client attached to the nested worktree must not answer from
+  the parent's module. Independent nested repositories are not discovered
+  as exclusions and are not part of this scenario.
+
+The real-corpus profiles, `go.work` membership changes, checksum repair,
+symlink aliases, and the Linux journal lanes are not covered yet.
+
+```sh
+python3 scripts/acceptance_freshness.py --broker "$broker" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
