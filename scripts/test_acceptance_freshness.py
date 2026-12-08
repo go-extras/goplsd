@@ -68,19 +68,41 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(freshness.snapshot_verdict(("error", "stale_generation", None, {}), old, new, 5, 4)[0], "PASS")
         self.assertIn("as the latest", freshness.snapshot_verdict(("ok", None, new, {"fresh": False}), old, new, 5, 4)[1])
         self.assertIn("fresh: false", freshness.snapshot_verdict(("ok", None, old, {"fresh": True}), old, new, 5, 4)[1])
-        self.assertIn("untyped", freshness.snapshot_verdict(("error", -32603, None, {}), old, new, 5, 4)[1])
-        self.assertIn("untyped", freshness.snapshot_verdict(("missing", None, None, {}), old, new, 5, 4)[1])
+        # Only the refusal the manager documents for a retired token passes.
+        for ended in (("error", "backend_failure", None, {}), ("error", "timeout", None, {}),
+                      ("error", -32603, None, {}), ("missing", None, None, {}), ("closed", None, None, {})):
+            status, reason = freshness.snapshot_verdict(ended, old, new, 5, 4)
+            self.assertEqual(status, "FAIL", ended)
+            self.assertIn("not stale_generation", reason)
         self.assertIn("newer generation", freshness.snapshot_verdict(historical, old, new, 4, 4)[1])
 
     def test_batches(self):
         first = [[("a.go", 2, 5)], [("a.go", 4, 5)]]
         second = [[("a.go", 7, 5)], [("a.go", 4, 5)]]
         states = [first, second]
-        self.assertEqual(freshness.batch_verdict([("ok", first), ("ok", second[:1]), ("error", "timeout")], states)[0],
-                         "PASS")
+        self.assertEqual(freshness.batch_verdict([(2, "ok", first), (1, "ok", second[:1]), (2, "error", "timeout")],
+                                                 states)[0], "PASS")
         mixed = [first[0], [("a.go", 9, 5)]]
-        self.assertEqual(freshness.batch_verdict([("ok", mixed)], states)[0], "FAIL")
-        self.assertEqual(freshness.batch_verdict([("error", "timeout")], states)[0], "BLOCKED")
+        self.assertEqual(freshness.batch_verdict([(2, "ok", mixed)], states)[0], "FAIL")
+        self.assertEqual(freshness.batch_verdict([(2, "error", "timeout")], states)[0], "BLOCKED")
+
+    def test_a_batch_must_hold_every_requested_result(self):
+        first = [[("a.go", 2, 5)], [("a.go", 4, 5)]]
+        second = [[("a.go", 7, 5)], [("a.go", 4, 5)]]
+        states = [first, second]
+        for answers in ([], first[:1]):
+            status, reason = freshness.batch_verdict([(2, "ok", first), (2, "ok", answers)], states)
+            self.assertEqual(status, "FAIL", answers)
+            self.assertIn(f"2-entry batch succeeded with {len(answers)} results", reason)
+        self.assertEqual(freshness.batch_verdict([(2, "ok", first), (1, "ok", [])], states)[0], "FAIL")
+
+    def test_one_entry_batches_alone_are_blocked(self):
+        first = [[("a.go", 2, 5)], [("a.go", 4, 5)]]
+        second = [[("a.go", 7, 5)], [("a.go", 4, 5)]]
+        status, reason = freshness.batch_verdict([(1, "ok", first[:1]), (1, "ok", second[:1]),
+                                                  (2, "error", "not_ready")], [first, second])
+        self.assertEqual(status, "BLOCKED")
+        self.assertIn("no 2-entry batch succeeded", reason)
 
     def test_worktree_reuse(self):
         old, new = [[("a.go", 2, 5)]], [[("a.go", 7, 5)]]

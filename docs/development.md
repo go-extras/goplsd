@@ -766,12 +766,15 @@ not a typed error.
   declaration.
 - `snapshot-token` keeps the token of a verified answer and edits the
   file. A read with that token must return its own answers with `fresh:
-  false`, or a typed error. It must never return the latest answers. The
-  next latest read must publish a newer generation.
+  false`, or fail with `stale_generation`, the refusal for a token that no
+  longer names an available version. Any other error fails the scenario.
+  It must never return the latest answers. The next latest read must
+  publish a newer generation.
 - `batch-generation` atomically replaces one file with one of two versions
   every 150 ms while asking 16-entry and one-entry batches. Each successful
-  batch must equal one version in full. The scenario is BLOCKED if the
-  writer made fewer than ten changes or no batch succeeded.
+  batch must hold exactly the requested number of results and equal one
+  version in full. The scenario is BLOCKED if the writer made fewer than
+  ten changes or no 16-entry batch succeeded.
 - `worktree-reuse` removes a linked worktree and recreates the same path
   at another revision. The previous incarnation's handle must not answer
   and must fail with a retired-binding error, such as `stale_generation`.

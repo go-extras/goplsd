@@ -147,6 +147,11 @@ def decode(reply, root, closed=False):
     return kind, None, answers, meta
 
 
+# internal/manager/lease.go: a token that no longer names the published
+# generation, or a version the engine dropped, fails with stale_generation.
+SNAPSHOT_REFUSED = ("stale_generation",)
+
+
 def snapshot_verdict(historical, old, new, latest_generation, old_generation):
     """Judge a retained token read after an edit, then the latest read."""
     kind, code, answers, meta = historical
@@ -157,21 +162,31 @@ def snapshot_verdict(historical, old, new, latest_generation, old_generation):
             return "FAIL", "the snapshot token returned neither its own version nor the latest"
         if meta.get("fresh") is not False:
             return "FAIL", "a historical snapshot read did not report fresh: false"
-    elif not isinstance(code, str):
-        return "FAIL", f"an unavailable snapshot returned an untyped error {code}"
+    elif code not in SNAPSHOT_REFUSED:
+        return "FAIL", f"an unavailable snapshot ended with {kind} {code}, not stale_generation"
     if latest_generation is None or old_generation is None or latest_generation <= old_generation:
         return "FAIL", "the latest read after the edit did not publish a newer generation"
     return "PASS", None
 
 
 def batch_verdict(observations, states):
-    """Every successful batch must equal one state's answers in full."""
-    successes = [answers for kind, answers in observations if kind == "ok"]
-    for answers in successes:
-        if not any(answers == state[:len(answers)] for state in states):
+    """Every successful batch must equal one state's answers in full.
+
+    An observation is (requested size, kind, answers or code). A success must
+    hold exactly the requested number of results, and they must equal the
+    first that many answers of one state. One-entry batches cannot show a
+    mixed generation, so at least one full-size batch must succeed.
+    """
+    full = len(states[0])
+    successes = [(size, answers) for size, kind, answers in observations if kind == "ok"]
+    for size, answers in successes:
+        if not isinstance(answers, list) or len(answers) != size:
+            count = len(answers) if isinstance(answers, list) else answers
+            return "FAIL", f"a {size}-entry batch succeeded with {count} results"
+        if not any(answers == state[:size] for state in states):
             return "FAIL", "a successful batch mixed answers from different versions"
-    if not successes:
-        return "BLOCKED", "no batch succeeded while the file changed"
+    if not any(size == full for size, _ in successes):
+        return "BLOCKED", f"no {full}-entry batch succeeded while the file changed"
     return "PASS", None
 
 
@@ -512,9 +527,10 @@ class Scenarios:
             files[f"use{number}.go"] = f"package fresh\n\nvar a{number} = Aaa()\n\nvar b{number} = Bbb()\n"
         tree = self.tree(files)
         sources = tree.sources()
-        queries = [query for query in probes(sources) if query[0] == "definition" and query[3] in ("Aaa", "Bbb")][:16]
-        if len(queries) != 16:
-            raise Blocked(f"the fixture yields {len(queries)} batch queries, not 16")
+        queries = [query for query in probes(sources) if query[0] == "definition" and query[3] in ("Aaa", "Bbb")]
+        queries = queries[:MAX_BATCH]
+        if len(queries) != MAX_BATCH:
+            raise Blocked(f"the fixture yields {len(queries)} batch queries, not {MAX_BATCH}")
         states = [expected(dict(sources, **{"a.go": text}), queries) for text in (STATE_A, STATE_B)]
         observations, records, stop, writes, failures = [], [], threading.Event(), [0], []
 
@@ -539,9 +555,9 @@ class Scenarios:
             try:
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline:
-                    for size in (16, 1):
+                    for size in (MAX_BATCH, 1):
                         kind, code, answers, _ = self.ask(client, tree.root, sources, queries[:size])
-                        observations.append((kind, answers) if kind == "ok" else (kind, code))
+                        observations.append((size, kind, answers if kind == "ok" else code))
             finally:
                 stop.set()
                 writer.join(timeout=10)
@@ -549,11 +565,11 @@ class Scenarios:
                 raise Blocked(f"the writer did not keep changing the file: {writes[0]} writes, {failures[:1]}")
             self.settle(client, tree, "after-churn", records)
             status, reason = batch_verdict(observations, states)
-            successes = [answers for kind, answers in observations if kind == "ok"]
+            successes = [size for size, kind, _ in observations if kind == "ok"]
             return {"status": status, "reason": reason, "requests": len(observations), "successes": len(successes),
                     "writes": writes[0],
-                    "fullBatches": sum(1 for answers in successes if len(answers) == 16),
-                    "errors": sorted({str(code) for kind, code in observations if kind != "ok"}),
+                    "fullBatches": successes.count(MAX_BATCH),
+                    "errors": sorted({str(code) for _, kind, code in observations if kind != "ok"}),
                     "steps": records, "runtime": trace.record()}
 
     def worktree_reuse(self):
