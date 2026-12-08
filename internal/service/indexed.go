@@ -338,8 +338,11 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	session := &indexedSession{pool: p, group: group, shard: spec.ShardKey, root: spec.Root, checkout: publication.Checkout,
 		goos: spec.IndexGOOS, goarch: spec.IndexGOARCH, tags: slices.Clone(spec.IndexTags), tests: spec.IndexTests,
 		mainModules: len(spec.ModuleRoots), selection: selection,
+		directiveOptions: watch.Options{Roots: slices.Clone(spec.ReadRoots), ExcludedRoots: slices.Clone(spec.ExcludedRoots),
+			Filters: slices.Clone(spec.Filters), FilterRoot: spec.Root},
 		done: make(chan struct{}), closing: make(chan struct{}, 1)}
-	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
+	session.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation,
+		directives: newLineDirectiveInputs(session.directiveOptions, inputs)})
 	p.mu.Lock()
 	group.sessions[spec.ContextID] = session
 	p.mu.Unlock()
@@ -370,23 +373,27 @@ func indexLoadError(identity contract.Identity, err error) error {
 type indexedSnapshot struct {
 	identity   contract.Identity
 	generation uint64
+	// directives is the read authority that line directive mappings use. It
+	// holds the inventory that the generation's checkout proof verifies.
+	directives *lineDirectiveInputs
 }
 
 type indexedSession struct {
-	pool        *indexPool
-	group       *indexGroup
-	shard       string
-	root        string
-	checkout    string
-	goos        string
-	goarch      string
-	tags        []string
-	tests       bool
-	mainModules int
-	selection   semanticindex.Workspace
-	snapshot    atomic.Pointer[indexedSnapshot]
-	done        chan struct{}
-	closing     chan struct{}
+	pool             *indexPool
+	group            *indexGroup
+	shard            string
+	root             string
+	checkout         string
+	goos             string
+	goarch           string
+	tags             []string
+	tests            bool
+	mainModules      int
+	selection        semanticindex.Workspace
+	directiveOptions watch.Options
+	snapshot         atomic.Pointer[indexedSnapshot]
+	done             chan struct{}
+	closing          chan struct{}
 }
 
 func (s *indexedSession) Identity() contract.Identity { return s.snapshot.Load().identity }
@@ -475,11 +482,14 @@ func (s *indexedSession) reconcileSnapshot(ctx context.Context, generation uint6
 	}
 	identity := prior.identity
 	identity.Generation = generation
+	// The successor's mappings read through the successor inventory, which
+	// the manager validates after the preview.
+	directives := newLineDirectiveInputs(s.directiveOptions, before)
 	var prepare func(context.Context, semanticindex.SnapshotLookup)
 	if inspect != nil {
 		prepare = func(ctx context.Context, lookup semanticindex.SnapshotLookup) {
 			inspect(ctx, func(ctx context.Context, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
-				return s.lookupIndexedTool(ctx, identity, params, lookup)
+				return s.lookupIndexedTool(ctx, identity, directives, params, lookup)
 			})
 		}
 	}
@@ -487,7 +497,7 @@ func (s *indexedSession) reconcileSnapshot(ctx context.Context, generation uint6
 	if err != nil {
 		return indexLoadError(prior.identity, err)
 	}
-	s.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation})
+	s.snapshot.Store(&indexedSnapshot{identity: identity, generation: publication.Generation, directives: directives})
 	return nil
 }
 

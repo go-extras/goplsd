@@ -107,6 +107,8 @@ func TestIndexedMCPLineDirectives(t *testing.T) {
 	// Each checkout names a file in the other one. Neither may appear in results.
 	mainGen := lineDirectiveSource("", filepath.Join(child, "mapped", "plain.go"))
 	writeLineDirectiveSources(t, f.root, mainGen)
+	// Existing targets do not change the default physical results.
+	writeDirectiveTargets(t, f.root)
 	gitRun(t, ctx, f.root, "init", "-q")
 	gitRun(t, ctx, f.root, "add", ".")
 	gitRun(t, ctx, f.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "fixture")
