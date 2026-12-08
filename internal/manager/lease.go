@@ -784,6 +784,13 @@ func (l *Lease) retryIndexed(ctx context.Context, previous Metadata, rejected in
 	}
 	if rejected.changed.Revision != "" && sameGeneration {
 		if err := m.refreshObserved(ctx, e, rejected.changed, rejected.reconcile, replay.inspect); err != nil {
+			if ctx.Err() == context.DeadlineExceeded {
+				// The rejected inventory proved a saved change. Let maintenance
+				// retry it when this request releases the lane.
+				m.mu.Lock()
+				e.hintPending = true
+				m.mu.Unlock()
+			}
 			return nil, previous, err
 		}
 	} else if !fresh {

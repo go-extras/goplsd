@@ -2,6 +2,9 @@ package manager
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -68,4 +71,84 @@ func TestCheckoutHintSkipsActiveDelivery(t *testing.T) {
 		t.Fatal("hint entered a context during delivery")
 		return watch.Snapshot{}, nil
 	})
+}
+
+// Drive a verified checkout hint directly, without depending on OS event delivery.
+func TestCheckoutHintPublicationHasItsOwnDeadline(t *testing.T) {
+	m := newTestManager(t, &fakeFactory{}, func(options *Options) {
+		options.RequestTimeout = time.Second
+		options.InitializationTimeout = 5 * time.Second
+		options.PollInterval = time.Hour
+	})
+	spec := fixture(t, "checkout-hint-deadline")
+	lease := acquire(t, m, spec, "client")
+	before := lease.Metadata()
+	e := lease.entry
+	m.mu.Lock()
+	fake, ok := e.session.(*fakeSession)
+	if !ok {
+		m.mu.Unlock()
+		t.Fatal("fixture did not open its fake session")
+	}
+	session := &deadlineHintSession{fakeSession: fake}
+	e.session = session
+	m.mu.Unlock()
+
+	if err := os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("new generation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.refreshChangedCheckout(checkoutWake{spec.Key, e.ready}, m.scan)
+	if session.remaining <= m.options.RequestTimeout || session.remaining > m.options.InitializationTimeout {
+		t.Fatalf("publication budget = %s, want a separate initialization deadline", session.remaining)
+	}
+	if after := lease.Metadata(); !after.Fresh || after.Identity.Generation <= before.Identity.Generation {
+		t.Fatalf("checkout hint did not publish a successor: before %+v, after %+v", before, after)
+	}
+}
+
+// A foreground deadline leaves a verified source change for the idle worker.
+func TestTimedOutIndexedReconcileLeavesCheckoutHintPending(t *testing.T) {
+	m := newTestManager(t, &fakeFactory{}, func(options *Options) { options.PollInterval = time.Hour })
+	spec := fixture(t, "expired-indexed-reconcile")
+	lease := acquire(t, m, spec, "client")
+	if err := os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("new generation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := lease.Metadata()
+	next, err := m.scan(t.Context(), lease.entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected := indexedRetry{changed: next, reconcile: func(ctx context.Context, _ uint64, _, _ watch.Snapshot, _ func(context.Context, SnapshotLookup), _ func(context.Context) error) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_, _, err = lease.retryIndexed(ctx, before, rejected, &indexedReplay{})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("retry returned %v, want the original deadline", err)
+	}
+	m.mu.Lock()
+	pending := lease.entry.hintPending
+	m.mu.Unlock()
+	if !pending || lease.Metadata().Fresh {
+		t.Fatal("timed-out edit must remain pending and its old generation must not be fresh")
+	}
+}
+
+type deadlineHintSession struct {
+	*fakeSession
+	remaining time.Duration
+}
+
+func (s *deadlineHintSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, _ func(context.Context, SnapshotLookup), validate func(context.Context) error) error {
+	if deadline, ok := ctx.Deadline(); ok {
+		s.remaining = time.Until(deadline)
+	}
+	if err := validate(ctx); err != nil {
+		return err
+	}
+	s.identity.Generation = generation
+	return nil
 }
