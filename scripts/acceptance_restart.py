@@ -875,7 +875,9 @@ def verify_inputs(args, expected, prepared, spec_path):
     return source, queries
 
 
-def run(args, work, result):
+@contextmanager
+def bound_profile(args, work):
+    """Bind the prepared profile to its oracle and keep its checkout read-only while the caller runs."""
     prepared = args.prepared.resolve(strict=True)
     repository = (prepared / "repository").resolve(strict=True)
     oracle_record = json.loads(args.oracle.read_text(encoding="utf-8"))
@@ -903,7 +905,14 @@ def run(args, work, result):
                     "checkoutSHA256": guard.snapshot_checkout(root)["sha256"]}
         layout = SimpleNamespace(repository=repository, revision=source["revision"], roots=roots, fixed=fixed,
                                  patterns=patterns, checkoutSHA256=observed["beforeSHA256"], oracle=oracle_record)
-        scenarios = Scenarios(args, spec, env, (root, env, scope, files), expected, args.main_modules, work, layout)
+        yield SimpleNamespace(spec=spec, env=env, tree=(root, env, scope, files), expected=expected, layout=layout,
+                              source=source, observed=observed, repository=repository)
+
+
+def run(args, work, result):
+    with bound_profile(args, work) as bound:
+        spec, env, source, observed, repository = bound.spec, bound.env, bound.source, bound.observed, bound.repository
+        scenarios = Scenarios(args, spec, env, bound.tree, bound.expected, args.main_modules, work, bound.layout)
         selected = args.scenario or SCENARIOS
         wanted = [name for name in selected if name.startswith("store-") and name != "store-full-filesystem"]
         if wanted:

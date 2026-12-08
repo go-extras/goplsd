@@ -662,6 +662,84 @@ python3 scripts/acceptance_restart.py --prepared "$prepared" --scope "$scope" \
   --backend-manifest "$backend_manifest" --go "$go" --output "$result"
 ```
 
+`scripts/acceptance_capacity.py` (#255) checks bounded overload with one
+owned daemon. A prepared profile, bound to its oracle in the same way,
+must answer correctly at the start, during and after each scenario. Each
+answer must arrive within the default 30-second request budget without a
+transient retry. Small owned Git fixtures fill the configured capacity.
+They all use the same module path, so every answer must stay inside its
+own fixture and every context identity must be distinct. A request counts
+as released when the manager reports no pending request and no delivery
+pin.
+- With the default eight contexts, and again with `--raised-contexts`, the
+  next attach after every context is leased must return `overloaded`.
+  After one client disconnects, the attach must be admitted with the
+  documented 250 ms retry spacing. The result records registered and
+  resident counts and the time admission took to resume.
+- One client first sends a seeded mix of definition and reference reads
+  with one and then eight in flight. Every reply must be correct. It then
+  pipelines 32 large reads past its pending budget. The excess must be
+  refused as `overloaded`, every other reply must be complete, and every
+  request must be released.
+- `cancel-early` cancels reads as soon as they are sent. Each must get no
+  reply, or a complete success that was delivered first, and never a
+  `cancelled` error. A reply that arrives before the next read's reply
+  counts too. The cancellation may arrive before admission. A run in which
+  every reply wins the race is blocked.
+- `cancel-held` uses an owned `go` wrapper whose GOROOT links to the real
+  SDK and that holds `go list -deps` calls until the driver releases
+  them. After a saved file is added, one read waits for the held rebuild
+  and a second read queues behind it. Both are canceled. Neither may get a
+  reply, both must be released while the rebuild is still held, and a
+  later read must be correct. If the manager never admitted the held
+  reads, the scenario is blocked.
+- `disconnect-initializing` kills a client's frontend while the wrapper
+  holds its first build. Until the build is ready the attach is a pending
+  admission, not a client of the context, so the manager must report it
+  pending while the build is held. After the kill, and before the build is
+  released, that admission must be released with no client on the
+  context. Nothing may stay pending or pinned, and a new client must then
+  get a correct answer with at most one new package graph load.
+- `hybrid-keeper` attaches `goplsd mcp --hybrid` with the wrapper holding
+  only `go list -deps=true`, the package loader a native gopls keeper
+  uses. With `--request-timeout 10s`, a held `go_search` must fail with
+  `timeout` within that one deadline and be released. A second held call
+  is canceled and must get no reply and be released while the load is
+  still held. After the release, `go_search` must succeed, and the
+  canceled call must still get no reply before that answer.
+- A client that stops reading large results must not delay the responsive
+  profile. Its requests must be released within twice the five-second
+  slow-writer budget. Its stream must stay decodable: a result that misses
+  the slow-writer deadline must end the connection, not run into the next
+  frame.
+- Malformed JSON must get a JSON-RPC parse error, as docs/contracts.md
+  states, and the session must continue. A frame above 1 MiB must not be
+  served, and the daemon must keep accepting new clients.
+- For cold start, the same wrapper holds the first build. With
+  `--request-timeout 10s`, the first attach must fail with `timeout` after
+  the two-minute initialization deadline, not after the request deadline,
+  and the daemon must stay up. After the release, two new `goplsd mcp
+  --indexed` clients, the retry path docs/runtime.md documents, must each
+  reach a correct answer within two minutes, in one context, with at most
+  one new package graph load. The result labels this timing as injected,
+  and the scenario needs `--timeout` of at least 180 seconds.
+- `multi-project-search` registers three same-module fixtures, lists them
+  with `goplsd_contexts` under `goplsd mcp --multi`, and removes the third
+  checkout. `goplsd_search` must report the contexts in the supplied
+  order, with each entry's own project and root. The two remaining entries
+  must be completed with provenance, the removed one unsuccessful with a
+  failure code, and `complete` must be false. A strict indexed batch that
+  mixes a valid and an invalid query must fail as a whole.
+
+A disconnect while a response is written is covered only through the
+client that stops reading.
+
+```sh
+python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \
+  --oracle "$oracle" --main-modules 1 --broker "$broker" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
