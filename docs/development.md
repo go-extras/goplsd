@@ -241,6 +241,22 @@ A `PASS` records the removal manifest and establishes only that the mirror
 represents the declared scope. Product answers still need independent native
 LSP comparison.
 
+`campaign-oracle` records the independent private-gopls answers for the
+explicit `--query` identifiers in a profile. It takes the scope JSON, the
+`--prepared` source directory, the declared `--backend` and `--backend-manifest`,
+and the selected `--go` and `--output`. Set `indexTests` explicitly. A
+test-excluded run verifies the mirror before opening LSP. Test-inclusive runs
+read the unmodified fixture. Oracle output contains exact UTF-16 ranges
+relative to the declared source, dependency, and SDK roots. Missing answers or
+locations outside `go list`'s selected files block the oracle. The output is
+the expected navigation input for the broker comparison.
+
+`campaign-indexed` takes the same source, scope, backend, and SDK inputs, plus
+`--broker` and `--oracle`. It starts an owned broker, records the indexed MCP
+tool catalog, and compares the candidate's exact ranges against the oracle.
+An oracle or fixture preflight error blocks the cell. An unexpected indexed
+refusal or semantic difference fails the cell.
+
 Reduce the recorded cell files against their preregistered plan with
 `shared_index_oracle.py campaign-report --plan "$plan" --cell "$raw" --output "$report"`.
 Only a complete `PASS` returns zero. The plan binds each applicable cell to

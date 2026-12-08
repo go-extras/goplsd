@@ -2,12 +2,15 @@
 
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import acceptance_navigation
 import acceptance_verdict
 import oracle_test_scope
 import scale
@@ -109,6 +112,105 @@ class TestScopeTests(unittest.TestCase):
         proof = json.loads(output.read_text(encoding="utf-8"))
         self.assertEqual(proof["status"], "BLOCKED")
         self.assertIn("changes selected production inputs", proof["reason"])
+
+
+class NativeNavigationTests(unittest.TestCase):
+    def test_exact_unicode_locations_and_scope(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-navigation-") as temporary:
+            root = Path(temporary).resolve()
+            source = root / "source.go"
+            source.write_text('var _ = "🦫"; var Name = 1\n', encoding="utf-8")
+            other = root / "unselected.go"
+            other.write_text('var _ = "🦫"; var Name = 1\n', encoding="utf-8")
+            scope = oracle_test_scope.Scope({"checkout": root}, {})
+            selected = {("checkout", "source.go")}
+            interval = {"start": {"line": 0, "character": 18}, "end": {"line": 0, "character": 22}}
+            location = {"uri": source.as_uri(), "range": interval}
+            self.assertEqual(acceptance_navigation.normalized_locations(scope, selected, [location, location]),
+                             [("checkout", "source.go", 0, 18, 0, 22)])
+            with self.assertRaisesRegex(ValueError, "outside selected source files"):
+                acceptance_navigation.normalized_locations(scope, selected, [dict(location, uri=other.as_uri())])
+            with self.assertRaisesRegex(ValueError, "missing required native navigation answer"):
+                acceptance_navigation.normalized_locations(scope, selected, [])
+            interval["start"]["character"] = 10
+            with self.assertRaisesRegex(ValueError, "splits a UTF-16 surrogate pair"):
+                acceptance_navigation.normalized_locations(scope, selected, [location])
+
+    def test_compiler_settings_cannot_enable_network_downloads(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-profile-") as temporary:
+            root = Path(temporary).resolve()
+            spec = {"target": "linux/amd64", "moduleMode": "readonly", "cgo": False, "moduleCache": str(root),
+                    "compilerEnvironment": {"GOPROXY": "direct"}}
+            with self.assertRaisesRegex(ValueError, "unsupported campaign compiler setting"):
+                shared_index_oracle.campaign_environment(scale.absolute_program("go"), spec, root, 1)
+
+    def test_indexed_runner_rejects_an_oracle_from_another_scope(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-oracle-identity-") as temporary:
+            root = Path(temporary).resolve()
+            (root / "repository").mkdir()
+            scope, expected, output = (root / filename for filename in ("scope.json", "oracle.json", "output.json"))
+            scale.dump(scope, {"target": "windows/amd64"})
+            source = {"corpus": "fixture", "revision": "a" * 40, "queryCatalogSHA256": "b" * 64}
+            tools = {"backendSHA256": "c" * 64}
+            scale.dump(expected, {"status": "PASS", "queries": ["definition"], "corpus": source["corpus"],
+                                  "sourceRevision": source["revision"], "queryCatalogSHA256": source["queryCatalogSHA256"],
+                                  "scopeSHA256": "d" * 64, "tools": tools, "answers": {"definition": {}}})
+            go = str(scale.absolute_program("go"))
+            args = ["campaign-indexed", "--prepared", str(root), "--scope", str(scope), "--oracle", str(expected),
+                    "--broker", go, "--backend", go, "--backend-manifest", str(expected), "--go", go, "--output", str(output)]
+            with (patch.object(shared_index_oracle, "read_campaign_queries", return_value=(source, [{"id": "definition"}])),
+                  patch.object(acceptance_navigation, "native_tools", return_value=tools),
+                  patch.object(acceptance_navigation, "indexed_answers") as launch):
+                self.assertEqual(shared_index_oracle.main(args), 1)
+                launch.assert_not_called()
+            result = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(result["status"], "BLOCKED")
+            self.assertIn("does not match the candidate input identity", result["reason"])
+
+    @unittest.skipUnless(os.environ.get("GOPLSD_TEST_PRIVATE_GOPLS"), "requires the qualified private LSP oracle")
+    def test_test_only_embedding_changes_production_method_references(self):
+        backend = Path(os.environ["GOPLSD_TEST_PRIVATE_GOPLS"]).resolve(strict=True)
+        go = scale.resolve_go(scale.absolute_program("go"))
+        acceptance_navigation.native_tools(go, backend, backend.with_name(backend.name + ".manifest.json"))
+        source = ("package scope\n"
+                  "type Reader interface{ Read(); Flush() }\n"
+                  "type A struct{}\nfunc (A) Read() {}\n"
+                  "type B struct{}\nfunc (B) Flush() {}\n"
+                  "func use(a A) { a.Read() }\n")
+        # A.Read acquires a reference relationship with Reader.Read only
+        # because the test's embedded type satisfies the whole interface.
+        test = "package scope\ntype combo struct { A; B }\nvar _ Reader = combo{}\n"
+        spec = {"id": "reader", "file": "selected.go", "anchor": "interface{ Read();", "token": "Read",
+                "operations": ["references"], "includeDeclaration": True}
+        args = SimpleNamespace(backend=backend, timeout=60)
+        with tempfile.TemporaryDirectory(prefix="acceptance-method-scope-") as temporary:
+            scratch = Path(temporary).resolve()
+            env = scale.environment(scratch, go, offline=True)
+            Path(env["HOME"]).mkdir()
+            Path(env["GOMODCACHE"]).mkdir()
+            env.update(GOWORK="off", GOFLAGS="-mod=readonly")
+            fixed = {"sdk": Path(scale.run(go, "env", "GOROOT", env=env)), "modcache": Path(env["GOMODCACHE"])}
+            original, mirror = scratch / "original", scratch / "mirror"
+            for root in (original, mirror):
+                root.mkdir()
+                (root / "go.mod").write_text("module example.test/scope\n\ngo 1.26.11\n", encoding="utf-8")
+                (root / "selected.go").write_text(source, encoding="utf-8")
+            (original / "selected_test.go").write_text(test, encoding="utf-8")
+            proof = oracle_test_scope.verify(go, ({"checkout": original}, env, ("./...",)),
+                                             ({"checkout": mirror}, env, ("./...",)), fixed)
+            self.assertEqual(proof["removedTests"], [{"root": "checkout", "file": "selected_test.go"}])
+
+            results = []
+            for root, tests in ((original, True), (mirror, False)):
+                scope = oracle_test_scope.Scope({"checkout": root}, fixed)
+                packages = oracle_test_scope.graph(go, root, env, ("./...",), (), args.timeout, tests=tests)
+                selected = scope.selected_sources(packages, tests)
+                with scale.lsp(args, env, root, "independent", scratch, None, profile_env={}) as peer:
+                    peer.initialize(root)
+                    answer = acceptance_navigation.query(peer, root, spec, scope, selected)
+                results.append(answer["references"])
+        declaration = ("checkout", "selected.go", 1, 23, 1, 27)
+        self.assertEqual(results, [[declaration, ("checkout", "selected.go", 6, 18, 6, 22)], [declaration]])
 
 
 class AcceptanceSourcesTests(unittest.TestCase):

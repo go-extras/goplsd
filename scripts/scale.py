@@ -320,8 +320,8 @@ def profile(root):
 
 
 @contextmanager
-def lsp(args, env, root, mode, runtime, sampler, stderr_path=None):
-    env = dict(env, **profile(root))
+def lsp(args, env, root, mode, runtime, sampler, stderr_path=None, profile_env=None):
+    env = dict(env, **(profile(root) if profile_env is None else profile_env))
     if mode in ("transient", "retained"):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(args.timeout)

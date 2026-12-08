@@ -35,9 +35,9 @@ def go_json(go, arguments, root, env, timeout, purpose):
         yield item
 
 
-def graph(go, root, env, patterns, tags, timeout):
+def graph(go, root, env, patterns, tags, timeout, tests=False):
     flags = "-json=" + ",".join(PACKAGE_FIELDS + SOURCE_FIELDS + TEST_FIELDS)
-    arguments = ["list", "-deps", flags, "-tags=" + ",".join(tags), *patterns]
+    arguments = ["list", "-deps", *(["-test"] if tests else []), flags, "-tags=" + ",".join(tags), *patterns]
     packages = {}
     for package in go_json(go, arguments, root, env, timeout, "production graph"):
         if package["ImportPath"] in packages:
@@ -130,6 +130,20 @@ class Scope:
                 files.update((name, (Path(directory) / file).as_posix())
                              for field in TEST_FIELDS for file in package.get(field, ()))
         return files
+
+    def selected_sources(self, packages, tests):
+        fields = ("GoFiles", "CgoFiles", *TEST_FIELDS) if tests else ("GoFiles", "CgoFiles")
+        selected = set()
+        for package in packages.values():
+            if not any(package.get(key) for key in fields):
+                continue
+            directory = Path(package["Dir"])
+            for name in (name for field in fields for name in package.get(field, ())):
+                # The test main produced by Go is not indexed source.
+                if Path(name).is_absolute():
+                    continue
+                selected.add(self.identify(directory / name))
+        return selected
 
 
 def verify(go, original, mirror, fixed_roots, tags=(), timeout=120):

@@ -483,6 +483,31 @@ def precompute(args, run):
     return result
 
 
+def campaign_environment(go, spec, work, timeout):
+    target, mode, cgo = spec["target"], spec["moduleMode"], spec["cgo"]
+    if target not in ANALYSIS_TARGETS or mode not in ("readonly", "vendor") or type(cgo) is not bool:
+        raise ValueError("unsupported campaign build profile")
+    goos, goarch = target.split("/")
+    module_cache = Path(spec["moduleCache"]).resolve(strict=True)
+    env = scale.environment(work, go, offline=True)
+    env.update(GOOS=goos, GOARCH=goarch, GOFLAGS="-mod=" + mode, CGO_ENABLED=str(int(cgo)),
+               GOMODCACHE=str(module_cache))
+    compiler = spec.get("compilerEnvironment", {})
+    allowed = {"CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS", "CGO_LDFLAGS", "PKG_CONFIG",
+               "GOAMD64", "GOARM64", "GOARM"}
+    if not compiler.keys() <= allowed or not all(isinstance(value, str) for value in compiler.values()):
+        raise ValueError("unsupported campaign compiler setting")
+    env.update(compiler)
+    Path(env["HOME"]).mkdir()
+    sdk = Path(scale.run(go, "env", "GOROOT", env=env, timeout=timeout))
+    return env, {"sdk": sdk, "modcache": module_cache}
+
+
+def campaign_scope(section, env, build_cache):
+    roots = {identity: Path(path).resolve(strict=True) for identity, path in section["roots"].items()}
+    return roots, dict(env, GOWORK=section["workspace"], GOCACHE=str(build_cache)), section["patterns"]
+
+
 def verify_mirror(argv):
     import oracle_test_scope
 
@@ -496,32 +521,172 @@ def verify_mirror(argv):
         parser.error("--timeout must be positive")
     go = scale.resolve_go(scale.absolute_program(args.go))
     spec = json.loads(args.scope.read_text(encoding="utf-8"))
-    target, mode, cgo = spec["target"], spec["moduleMode"], spec["cgo"]
-    if target not in ANALYSIS_TARGETS or mode not in ("readonly", "vendor") or type(cgo) is not bool:
-        raise ValueError("unsupported mirror build profile")
-    goos, goarch = target.split("/")
-    module_cache = Path(spec["moduleCache"]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="si-mirror-proof-") as scratch:
         work = Path(scratch)
-        env = scale.environment(work, go, offline=True)
-        env.update(GOOS=goos, GOARCH=goarch, GOFLAGS="-mod=" + mode, CGO_ENABLED=str(int(cgo)),
-                   GOMODCACHE=str(module_cache))
-        Path(env["HOME"]).mkdir()
-        sdk = Path(scale.run(go, "env", "GOROOT", env=env, timeout=args.timeout))
-
-        def scope(name):
-            section = spec[name]
-            roots = {identity: Path(path).resolve(strict=True) for identity, path in section["roots"].items()}
-            return roots, dict(env, GOWORK=section["workspace"], GOCACHE=str(work / (name + "-build"))), section["patterns"]
-
+        env, fixed = campaign_environment(go, spec, work, args.timeout)
+        original = campaign_scope(spec["original"], env, work / "original-build")
+        mirror = campaign_scope(spec["mirror"], env, work / "mirror-build")
         try:
-            proof = oracle_test_scope.verify(go, scope("original"), scope("mirror"), {"sdk": sdk, "modcache": module_cache},
-                                             spec["tags"], args.timeout)
+            proof = oracle_test_scope.verify(go, original, mirror, fixed, spec["tags"], args.timeout)
         except oracle_test_scope.TestScopeBlocked as error:
             scale.dump(args.output, {"status": "BLOCKED", "reason": str(error)})
             return 1
     scale.dump(args.output, {"status": "PASS", "goExecutableSHA256": scale.digest(go), **proof})
     return 0
+
+
+def capture_campaign_oracle(args, spec, prepared, queries, go, work):
+    import acceptance_navigation
+    import oracle_test_scope
+
+    tools = acceptance_navigation.native_tools(go, args.backend, args.backend_manifest)
+    env, fixed = campaign_environment(go, spec, work, args.timeout)
+    original = campaign_scope(spec["original"], env, work / "original-build")
+    root = original[0]["checkout"]
+    repository = (prepared / "repository").resolve(strict=True)
+    if not root.is_relative_to(repository) or type(spec["indexTests"]) is not bool:
+        raise ValueError("oracle requires an owned source root and explicit test scope")
+    prefix = root.relative_to(repository)
+    for query in queries:
+        query["file"] = Path(query["file"]).relative_to(prefix).as_posix()
+    proof = None
+    selected = original
+    if not spec["indexTests"]:
+        selected = campaign_scope(spec["mirror"], env, work / "mirror-build")
+        proof = oracle_test_scope.verify(go, original, selected, fixed, spec["tags"], args.timeout)
+    roots, oracle_env, patterns = selected
+    scope = oracle_test_scope.Scope(roots, fixed)
+    packages = oracle_test_scope.graph(go, roots["checkout"], oracle_env, patterns, spec["tags"], args.timeout,
+                                       tests=spec["indexTests"])
+    files = scope.selected_sources(packages, spec["indexTests"])
+    build_options = {"buildFlags": ["-tags=" + ",".join(spec["tags"])],
+                     "directoryFilters": spec.get("directoryFilters", [])}
+    def unchanged():
+        if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
+            raise ValueError("native oracle requires unmodified prepared source")
+    unchanged()
+    try:
+        with scale.lsp(args, oracle_env, roots["checkout"], "independent", work, None, profile_env={}) as peer:
+            peer.initialize(roots["checkout"], options=build_options)
+            answers = {query["id"]: acceptance_navigation.query(peer, roots["checkout"], query, scope, files)
+                       for query in queries}
+    finally:
+        unchanged()
+    return {"status": "PASS", "tools": tools, "analysisTarget": spec["target"], "indexTests": spec["indexTests"],
+            "testExcludedProof": proof, "packages": len(packages), "selectedGoFiles": len(files), "answers": answers}
+
+
+def read_campaign_queries(prepared, names):
+    source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
+    catalog = json.loads(ACCEPTANCE_QUERIES.read_text(encoding="utf-8"))["corpora"]
+    if (source["sourceManifestSHA256"] != scale.digest(ACCEPTANCE_SOURCES)
+            or source["queryCatalogSHA256"] != scale.digest(ACCEPTANCE_QUERIES)):
+        raise ValueError("prepared source differs from the current acceptance manifests")
+    specifications = {q["id"]: q for q in catalog[source["corpus"]]["queries"]}
+    if not names or not set(names) <= specifications.keys() or len(set(names)) != len(names):
+        raise ValueError("missing, unknown, or repeated campaign query")
+    git_env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    if scale.git(prepared / "repository", "rev-parse", "HEAD", env=git_env) != source["revision"]:
+        raise ValueError("prepared repository is no longer at its recorded revision")
+    return source, [specifications[name] for name in names]
+
+
+def campaign_oracle(argv):
+    parser = argparse.ArgumentParser(description="Capture direct private-gopls navigation for a campaign profile")
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--scope", type=Path, required=True)
+    parser.add_argument("--query", action="append", required=True, help="expected query identifier in this profile")
+    parser.add_argument("--backend", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend-manifest", type=Path, required=True)
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    go = scale.resolve_go(scale.absolute_program(args.go))
+    prepared = args.prepared.resolve(strict=True)
+    source, queries = read_campaign_queries(prepared, args.query)
+    spec = json.loads(args.scope.read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory(prefix="si-campaign-oracle-") as scratch:
+        try:
+            result = capture_campaign_oracle(args, spec, prepared, queries, go, Path(scratch).resolve())
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            result = {"status": "BLOCKED", "reason": str(error)}
+    scale.dump(args.output, dict(result, corpus=source["corpus"], sourceRevision=source["revision"],
+                                 queryCatalogSHA256=source["queryCatalogSHA256"], scopeSHA256=scale.digest(args.scope),
+                                 queries=args.query))
+    return 0 if result["status"] == "PASS" else 1
+
+
+def campaign_indexed(argv):
+    import acceptance_navigation
+    import oracle_test_scope
+
+    parser = argparse.ArgumentParser(description="Compare indexed MCP against a campaign oracle")
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--scope", type=Path, required=True)
+    parser.add_argument("--oracle", type=Path, required=True)
+    parser.add_argument("--broker", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    args.go = scale.resolve_go(scale.absolute_program(args.go))
+    args.manifest = args.manifest.resolve(strict=True)
+    args.extended, args.mode = False, "wall"
+    prepared = args.prepared.resolve(strict=True)
+    repository = (prepared / "repository").resolve(strict=True)
+    expected = json.loads(args.oracle.read_text(encoding="utf-8"))
+    try:
+        if expected["status"] != "PASS":
+            raise ValueError("the independent oracle is not qualified for this cell")
+        source, queries = read_campaign_queries(prepared, expected["queries"])
+        tools = acceptance_navigation.native_tools(args.go, args.backend, args.manifest)
+        scope_digest = scale.digest(args.scope)
+        if (expected["corpus"] != source["corpus"] or expected["sourceRevision"] != source["revision"]
+                or expected["queryCatalogSHA256"] != source["queryCatalogSHA256"]
+                or expected["scopeSHA256"] != scope_digest or expected["tools"] != tools
+                or set(expected["answers"]) != {query["id"] for query in queries}):
+            raise ValueError("the independent oracle does not match the candidate input identity")
+        spec = json.loads(args.scope.read_text(encoding="utf-8"))
+        if expected["analysisTarget"] != spec["target"] or expected["indexTests"] is not spec["indexTests"]:
+            raise ValueError("the independent oracle reports a different source profile")
+        with tempfile.TemporaryDirectory(prefix="si-indexed-profile-") as scratch:
+            work = Path(scratch).resolve()
+            env, fixed = campaign_environment(args.go, spec, work, args.timeout)
+            roots, env, patterns = campaign_scope(spec["original"], env, work / "build")
+            root = roots["checkout"]
+            prefix = root.relative_to(repository)
+            for query in queries:
+                query["file"] = Path(query["file"]).relative_to(prefix).as_posix()
+            if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
+                raise ValueError("candidate requires unmodified prepared source")
+            scope = oracle_test_scope.Scope(roots, fixed)
+            packages = oracle_test_scope.graph(args.go, root, env, patterns, spec["tags"], args.timeout, tests=spec["indexTests"])
+            files = scope.selected_sources(packages, spec["indexTests"])
+            try:
+                answers, catalog, provenance = acceptance_navigation.indexed_answers(args, spec, env, scope, files, root, queries)
+            except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                raise acceptance_navigation.CandidateFailure(str(error)) from error
+            finally:
+                if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
+                    raise acceptance_navigation.CandidateFailure("candidate changed the prepared source")
+        differences = {name: {"expected": expected["answers"][name], "actual": answer}
+                       for name, answer in answers.items() if answer != expected["answers"][name]}
+        result = {"status": "FAIL" if differences else "PASS", "corpus": source["corpus"], "scopeSHA256": scope_digest,
+                  "analysisTarget": spec["target"], "candidateSHA256": scale.digest(args.broker),
+                  "answers": answers, "differences": differences, "toolCatalog": catalog, "indexedContext": provenance}
+    except acceptance_navigation.CandidateFailure as error:
+        result = {"status": "FAIL", "reason": str(error)}
+    except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        result = {"status": "BLOCKED", "reason": str(error)}
+    scale.dump(args.output, dict(result, nativeOracleSHA256=scale.digest(args.oracle)))
+    return 0 if result["status"] == "PASS" else 1
 
 
 def acceptance_query_points(repository, queries, tracked):
@@ -633,6 +798,10 @@ def main(argv=None):
         return prepare_acceptance_source(argv[1:])
     if argv[:1] == ["campaign-report"]:
         return report_campaign(argv[1:])
+    if argv[:1] == ["campaign-oracle"]:
+        return campaign_oracle(argv[1:])
+    if argv[:1] == ["campaign-indexed"]:
+        return campaign_indexed(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "oracle"))
     parser.add_argument("corpus", choices=manifest()["corpora"])
