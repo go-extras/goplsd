@@ -52,7 +52,7 @@ def normalized_locations(scope, selected, response):
     return sorted(locations)
 
 
-def query(peer, root, spec, scope, selected):
+def query(peer, root, spec, scope, selected, trace=None):
     filename = root / spec["file"]
     if scope.identify(filename) not in selected:
         raise ValueError(f"query is outside the selected source profile: {spec['id']}")
@@ -63,9 +63,18 @@ def query(peer, root, spec, scope, selected):
         arguments = params
         if operation == "references":
             arguments = dict(params, context={"includeDeclaration": spec["includeDeclaration"]})
-        response = peer.call("textDocument/" + operation, arguments)
+        method = "textDocument/" + operation
+        response = trace.call(operation, peer.call, method, arguments, probe=spec["id"]) if trace else peer.call(method, arguments)
         answers[operation] = [list(span) for span in normalized_locations(scope, selected, response)]
     return answers
+
+
+def repeat_navigation(repeat_count, trace, initial, call):
+    for round_number in range(1, repeat_count + 1):
+        trace.round = round_number
+        if call() != initial:
+            raise ValueError(f"saved navigation changed in warm round {round_number}")
+    trace.round = 0
 
 
 def native_mcp_catalog(args, environment, root):
@@ -79,7 +88,7 @@ def native_mcp_catalog(args, environment, root):
 
 
 @contextmanager
-def product_peer(args, profile, environment, root):
+def product_peer(args, profile, environment, root, trace):
     import scale_request_path
 
     # Keep the socket path short even when the fixture and its caches live far
@@ -95,23 +104,24 @@ def product_peer(args, profile, environment, root):
             candidate_profile["settings"] = {"mcpTools": profile["mcpTools"]}
         scale.dump(config, {"root": str(root), "discovery": "git", "directoryFilters": profile.get("directoryFilters", []),
                             "profiles": {"default": candidate_profile}})
-        with tempfile.TemporaryFile() as log, scale_request_path.serve(args, runtime, environment, log):
+        with (tempfile.TemporaryFile() as log, scale_request_path.serve(args, runtime, environment, log) as daemon,
+              trace.own(daemon.pid, "broker")):
             scale_request_path.control(args, runtime, environment, "project", "add", "--config", config)
             lsp = args.frontend == "lsp"
             command = [args.broker, "lsp" if lsp else "mcp", "--root", root, "--runtime-dir", runtime]
             if args.frontend in ("indexed", "hybrid"):
                 command.append("--" + args.frontend)
-            with scale.process(command, environment, root, "campaign-" + args.frontend, None) as proc:
+            with scale.process(command, environment, root, "campaign-" + args.frontend, trace.tree) as proc:
                 peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=lsp)
-                peer.initialize(root)
+                trace.call("initialize", peer.initialize, root)
                 try:
                     yield peer
                 finally:
                     peer.close()
 
 
-def mcp_catalog(peer, profile, frontend, native_reference):
-    catalog = peer.call("tools/list", {})
+def mcp_catalog(peer, profile, frontend, native_reference, trace):
+    catalog = trace.call("tools/list", peer.call, "tools/list", {})
     reference = ({tool["name"]: tool for tool in native_reference} if frontend == "native"
                  else acceptance_guard.native_catalog())
     checked = acceptance_guard.check_catalog(catalog, frontend, reference,
@@ -133,7 +143,7 @@ def mcp_catalog(peer, profile, frontend, native_reference):
     return catalog["tools"]
 
 
-def mcp_answers(peer, profile, frontend, scope, selected, root, queries):
+def mcp_answers(peer, profile, frontend, scope, selected, root, queries, trace):
     import scale_indexed_mcp
 
     client = scale_indexed_mcp.IndexedMCP(peer, root, scale_indexed_mcp.INDEXED, profile["target"])
@@ -151,7 +161,8 @@ def mcp_answers(peer, profile, frontend, scope, selected, root, queries):
             arguments = {"uri": file.as_uri(), "byteOffset": offset}
             if operation == "references":
                 arguments["includeDeclaration"] = spec["includeDeclaration"]
-            response = peer.call("tools/call", {"name": tool_prefix + operation, "arguments": arguments})
+            response = trace.call(operation, peer.call, "tools/call",
+                                  {"name": tool_prefix + operation, "arguments": arguments}, probe=spec["id"])
             if native_hybrid:
                 payload = response.get("structuredContent", {})
                 if response.get("isError") or payload.get("engine") != "native-gopls" or payload.get("coverage") != "native-workspace":
@@ -180,7 +191,7 @@ def mcp_answers(peer, profile, frontend, scope, selected, root, queries):
     return result, provenance
 
 
-def indexed_refusals(peer, scope, selected, root, queries):
+def indexed_refusals(peer, scope, selected, root, queries, trace):
     import scale_indexed_mcp
 
     observed = {}
@@ -189,8 +200,9 @@ def indexed_refusals(peer, scope, selected, root, queries):
         if scope.identify(source) in selected:
             raise ValueError(f"refusal probe is inside the selected source profile: {spec['id']}")
         offset, _ = oracle.query_point(root, spec)
-        response = peer.call("tools/call", {"name": "goplsd_index_definition",
-                                           "arguments": {"uri": source.as_uri(), "byteOffset": offset}})
+        response = trace.call("definition", peer.call, "tools/call",
+                              {"name": "goplsd_index_definition", "arguments": {"uri": source.as_uri(), "byteOffset": offset}},
+                              probe=spec["id"])
         refused = response.get("isError") is True
         payload = response.get("structuredContent") or {}
         meta = response.get("_meta", {})
@@ -202,13 +214,21 @@ def indexed_refusals(peer, scope, selected, root, queries):
     return observed
 
 
-def product_answers(args, profile, environment, scope, selected, root, queries, native_reference=None, refusals=()):
-    with product_peer(args, profile, environment, root) as peer:
+def product_answers(args, profile, environment, scope, selected, root, queries, trace, native_reference=None, refusals=()):
+    with product_peer(args, profile, environment, root, trace) as peer:
         if args.frontend == "lsp":
-            answers = {spec["id"]: query(peer, root, spec, scope, selected) for spec in queries}
+            def navigation():
+                return {spec["id"]: query(peer, root, spec, scope, selected, trace) for spec in queries}
+
+            answers = navigation()
+            repeat_navigation(profile.get("warmRepeats", 0), trace, answers, navigation)
             return answers, None, {"engine": "native-gopls"}, {}
-        catalog = mcp_catalog(peer, profile, args.frontend, native_reference)
+        catalog = mcp_catalog(peer, profile, args.frontend, native_reference, trace)
         if args.frontend == "native":
             return None, catalog, None, {}
-        answers, provenance = mcp_answers(peer, profile, args.frontend, scope, selected, root, queries)
-        return answers, catalog, provenance, indexed_refusals(peer, scope, selected, root, refusals)
+        def navigation():
+            return mcp_answers(peer, profile, args.frontend, scope, selected, root, queries, trace)
+
+        answers, provenance = navigation()
+        repeat_navigation(profile.get("warmRepeats", 0), trace, (answers, provenance), navigation)
+        return answers, catalog, provenance, indexed_refusals(peer, scope, selected, root, refusals, trace)

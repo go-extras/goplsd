@@ -14,6 +14,7 @@ from unittest.mock import patch
 import acceptance_cell
 import acceptance_navigation
 import acceptance_profiles
+import acceptance_runtime
 import acceptance_smoke
 import acceptance_suite
 import acceptance_verdict
@@ -553,6 +554,52 @@ class PackagedCellTests(unittest.TestCase):
         finally:
             os.close(writer)
             os.close(reader)
+
+    def test_trace_records_returned_and_failed_operations(self):
+        trace = acceptance_runtime.Trace()
+        trace.memory_kind = None
+        with trace:
+            self.assertEqual(trace.call("definition", len, "named", probe="reference"), 5)
+            with self.assertRaises(ValueError):
+                trace.call("initialize", int, "invalid")
+        runtime = trace.record()
+        operations = runtime["operations"]
+        self.assertEqual([(row["operation"], row["status"]) for row in operations],
+                         [("definition", "returned"), ("initialize", "error")])
+        self.assertEqual(operations[0]["probe"], "reference")
+        self.assertTrue(all(row["startMs"] >= 0 and row["elapsedMs"] >= 0 for row in operations))
+        self.assertEqual(runtime["ownedProcessSamples"], [])
+
+    def test_metrics_keep_warm_samples_and_expected_refusals_separate(self):
+        cold = {"operation": "definition", "probe": "positive", "status": "returned",
+                "round": 0, "startMs": 12, "elapsedMs": 8}
+        warm = [dict(cold, round=index + 1, elapsedMs=index + 1) for index in range(20)]
+        runtime = {"operations": [cold, dict(cold, probe="refusal", startMs=0, elapsedMs=1), *warm],
+                   "memoryKind": "pssBytes", "resourceSampleLimitReached": False,
+                   "ownedProcessSamples": [{"cpuSeconds": None, "pssBytes": None}, {"cpuSeconds": 2, "pssBytes": 40}]}
+        self.assertEqual(acceptance_runtime.metrics(runtime, {"positive"}),
+                         {"firstCorrectAnswerMs": 20, "warmDefinitionP50Ms": 10.5, "warmDefinitionP95Ms": 19,
+                          "sampledCPUSeconds": 2, "peakSampledMemoryBytes": 40})
+
+    def test_performance_baseline_matches_profile_and_predates_the_plan(self):
+        baseline = {"status": "PASS", "corpus": "tailscale", "sourceRevision": "a" * 40, "scopeSHA256": "b" * 64,
+                    "analysisTarget": "linux/amd64", "recordedAt": "2026-01-01T10:00:00Z",
+                    "tools": {"sdkSHA256": "c" * 64, "backendSHA256": "d" * 64},
+                    "metrics": {"firstCorrectAnswerMs": 100}}
+        plan = {"frozenAt": "2026-01-01T11:00:00Z"}
+        cell = {"identity": {"corpus": "tailscale", "fixtureRevision": "a" * 40, "scopeSHA256": "b" * 64,
+                             "target": "linux/amd64", **baseline["tools"]},
+                "budget": {"max": {"firstCorrectAnswerMs": 150}}}
+        with tempfile.TemporaryDirectory(prefix="acceptance-baseline-") as directory:
+            path = Path(directory) / "baseline.json"
+            scale.dump(path, baseline)
+            cell["budget"]["baselineSHA256"] = scale.digest(path)
+            acceptance_cell.verify_baseline(path, plan, cell)
+            with self.assertRaisesRegex(ValueError, "calibration did not qualify"):
+                acceptance_cell.verify_baseline(path, {"frozenAt": "2026-01-01T09:00:00Z"}, cell)
+            cell["budget"]["max"]["warmDefinitionP95Ms"] = 20
+            with self.assertRaisesRegex(ValueError, "every frozen performance metric"):
+                acceptance_cell.verify_baseline(path, plan, cell)
 
 
 if __name__ == "__main__":

@@ -40,10 +40,10 @@ def excluded_cells(catalog, profiles, frontends):
     return excluded
 
 
-def prepare_oracle(args, go, prepared, profile, work, evidence):
+def prepare_oracle(args, go, prepared, profile, work, evidence, *, native_preflight):
     work.mkdir()
     preparation = acceptance_profiles.prepare(go, prepared, work, acceptance_profiles.load(prepared / "source.json"),
-                                               profile, args.timeout)
+                                               profile, args.timeout, native=native_preflight, warm_repeats=args.warm_repeats)
     scale.dump(evidence / "preparation.json", preparation)
     scope = work / "scope.json"
     native = evidence / "oracle.json"
@@ -58,7 +58,14 @@ def prepare_oracle(args, go, prepared, profile, work, evidence):
     return scope, native, preparation
 
 
-def freeze_case(archive, prepared, scope, profile, preparation, frontend, key, seed):
+def expected_probes(queries, frontend, refusals):
+    probes = {query: {"outcome": "ACCEPT", "engine": FRONTENDS[frontend]} for query in queries}
+    if frontend == "indexed":
+        probes.update({query: {"outcome": "REFUSE", "errorCode": code} for query, code in refusals.items()})
+    return probes
+
+
+def freeze_case(archive, prepared, scope, profile, frontend, key, seed, probes):
     source_path = prepared / "source.json"
     source = acceptance_profiles.load(source_path)
     spec = acceptance_profiles.load(scope)
@@ -66,10 +73,6 @@ def freeze_case(archive, prepared, scope, profile, preparation, frontend, key, s
                     fixtureRevision=source["revision"], sourceManifestSHA256=source["sourceManifestSHA256"],
                     fixtureSHA256=scale.digest(source_path), scopeSHA256=scale.digest(scope),
                     patches=[], cacheStates=acceptance_cell.CACHE_STATES)
-    queries = ["tool-catalog"] if frontend == "native" else preparation["queries"]
-    probes = {query: {"outcome": "ACCEPT", "engine": FRONTENDS[frontend]} for query in queries}
-    if frontend == "indexed":
-        probes.update({query: {"outcome": "REFUSE", "errorCode": code} for query, code in spec.get("indexedRefusals", {}).items()})
     return {"id": key, "frontend": frontend, "seed": seed, "identity": identity, "probes": probes}
 
 
@@ -79,6 +82,9 @@ def run(args, work, profiles, frontends, excluded):
     unpack = work / "package"
     release.extract_archive(args.archive, args.sha256, unpack)
     host = manifest["goos"] + "/" + manifest["goarch"]
+    system = acceptance_cell.observed_system(go, work)
+    if system["target"] != host:
+        raise ValueError("the archive is not native to the campaign host")
     suffix = ".exe" if manifest["goos"] == "windows" else ""
     args.broker = unpack / "bin" / ("goplsd" + suffix)
     args.backend = unpack / "bin" / ("gopls" + suffix)
@@ -87,7 +93,7 @@ def run(args, work, profiles, frontends, excluded):
                "backendSHA256": scale.digest(args.backend), "sdkSHA256": scale.digest(go)}
     plan_path = args.output / "plan.json"
     plan = {"format": 1, "candidateRevision": manifest["revision"], "cells": []}
-    commands, verdicts = {}, dict(excluded)
+    expected_cells, commands, verdicts, calibrations = {}, {}, dict(excluded), {}
     source_failures = {}
     for seed, name in enumerate(profiles):
         corpus, profile = name.split("/")
@@ -97,6 +103,11 @@ def run(args, work, profiles, frontends, excluded):
         keys = {frontend: f"{name}/{frontend}" for frontend in frontends if f"{name}/{frontend}" not in excluded}
         if not keys:
             continue
+        recipe, _, queries = acceptance_profiles.load_recipe({"corpus": corpus}, profile)
+        for frontend, key in keys.items():
+            probe_ids = ["tool-catalog"] if frontend == "native" else [query["id"] for query in queries]
+            expected_cells[key] = {"identity": {"corpus": corpus, "profile": profile},
+                                   "probes": expected_probes(probe_ids, frontend, recipe.get("indexedRefusals", {}))}
         try:
             if corpus in source_failures:
                 raise ValueError(source_failures[corpus])
@@ -109,17 +120,35 @@ def run(args, work, profiles, frontends, excluded):
                 except ERRORS as error:
                     source_failures[corpus] = str(error)
                     raise
-            scope, native, preparation = prepare_oracle(args, go, prepared, profile, work / name, evidence)
+            scope, native, preparation = prepare_oracle(args, go, prepared, profile, work / name, evidence,
+                                                         native_preflight=not args.calibrate and bool(keys.keys() & {"lsp", "native"}))
         except ERRORS as error:
-            verdicts.update({key: {"status": "BLOCKED", "stage": "preflight", "reason": str(error)} for key in keys.values()})
+            if args.calibrate:
+                calibrations[name] = {"status": "BLOCKED", "reason": str(error)}
+            else:
+                verdicts.update({key: {"status": "BLOCKED", "stage": "preflight", "reason": str(error)} for key in keys.values()})
+            continue
+        if args.calibrate:
+            baseline = acceptance_profiles.load(native)
+            calibrations[name] = {"status": "PASS", "baselineSHA256": scale.digest(native),
+                                  "target": baseline["analysisTarget"], "tools": baseline["tools"],
+                                  "sourceRevision": preparation["sourceRevision"], "metrics": baseline["metrics"]}
             continue
         for frontend, key in keys.items():
-            case = freeze_case(archive, prepared, scope, profile, preparation, frontend, key, seed)
+            native_check = preparation["nativePreflight"]
+            if frontend in ("lsp", "native") and native_check["status"] != "PASS":
+                verdicts[key] = {"status": "BLOCKED", "stage": "native preflight", "reason": native_check["reason"]}
+                continue
+            case = freeze_case(archive, prepared, scope, profile, frontend, key, seed, expected_cells[key]["probes"])
             plan["cells"].append(case)
             commands[key] = SimpleNamespace(archive=args.archive, broker=args.broker, backend=args.backend, go=go,
                                            backend_manifest=args.backend_manifest, timeout=args.timeout,
                                            prepared=prepared, scope=scope, oracle=native, frontend=frontend,
                                            raw=evidence / (frontend + "-replay.json"), plan=plan_path)
+    if args.calibrate:
+        return {"status": "PASS" if all(row["status"] == "PASS" for row in calibrations.values()) else "BLOCKED",
+                "scope": "independent oracle calibration", "host": host, "warmRepeats": args.warm_repeats,
+                "profiles": profiles, "system": system, "baselines": calibrations}
     plan["frozenAt"] = datetime.now(timezone.utc).isoformat()
     scale.dump(plan_path, plan)
     records = []
@@ -128,16 +157,15 @@ def run(args, work, profiles, frontends, excluded):
         result = acceptance_cell.record(invocation, plan, case)
         scale.dump(invocation.raw.with_name(invocation.frontend + "-cell.json"), result)
         records.append(result)
-    details = {}
     if records:
         sources = acceptance_profiles.load(oracle.ACCEPTANCE_SOURCES)
         report = acceptance_verdict.reduce(plan, scale.digest(plan_path), records, sources, scale.digest(oracle.ACCEPTANCE_SOURCES))
         verdicts.update(report["cells"])
-        details["byCorpusProfile"] = report["byCorpusProfile"]
     statuses = {row["status"] for row in verdicts.values()} - {"NOT APPLICABLE"}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
-    return dict(details, status=status, scope="pinned semantic profiles", candidateRevision=manifest["revision"],
-                host=host, archiveSHA256=args.sha256, profiles=profiles, frontends=frontends, cells=verdicts)
+    return {"status": status, "scope": "pinned semantic profiles", "candidateRevision": manifest["revision"], "host": host,
+            "archiveSHA256": args.sha256, "profiles": profiles, "frontends": frontends, "cells": verdicts,
+            "byCorpusProfile": acceptance_verdict.profile_summaries(expected_cells, verdicts)}
 
 
 def main(argv):
@@ -148,11 +176,17 @@ def main(argv):
     parser.add_argument("--sources", type=Path, help="optional directory of local repositories named after corpus IDs")
     parser.add_argument("--profile", action="append", help="limit the semantic sweep to a pinned corpus/profile")
     parser.add_argument("--frontend", action="append", choices=FRONTENDS, help="limit the semantic sweep to one frontend")
+    parser.add_argument("--calibrate", action="store_true", help="run only the independent private gopls oracle")
+    parser.add_argument("--warm-repeats", type=int, help="additional identical navigation rounds, from zero to twenty")
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args(argv)
+    if args.warm_repeats is None:
+        args.warm_repeats = 5 if args.calibrate else 0
     if args.timeout <= 0 or args.frontend and len(args.frontend) != len(set(args.frontend)):
         parser.error("--timeout must be positive and each frontend must be distinct")
+    if not 0 <= args.warm_repeats <= 20 or args.calibrate and args.frontend:
+        parser.error("--warm-repeats must be between zero and twenty and --calibrate takes no frontend")
     try:
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)
         profiles = matrix(catalog, args.profile)

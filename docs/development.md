@@ -297,6 +297,11 @@ filters. Use the same frozen scope for replay. A profile that cannot produce
 its selected graph offline or include its frozen anchors is blocked during
 preparation.
 
+Use `--native-preflight` when you also intend to replay the native MCP catalog
+or the broker's LSP connection. Those frontends verify whole-module package
+metadata during attach. The profile report records their offline preflight
+separately so unavailable native inputs do not erase indexed probe coverage.
+
 For `x-tools-current/tools-without-tests`, preparation also constructs an
 owned mirror and verifies that removing the selected tests preserves its
 production graph. The proof records any removed packages made up entirely of
@@ -335,6 +340,17 @@ oracle collection. Use `--profile x-tools-current/tools --frontend indexed`
 for a bounded subset. Its verdict is labeled as a partial selection. This
 command covers semantic agreement on the running host. Performance budgets
 and native multi-host qualification require separate evidence.
+The raw records include request durations and samples of the owned process
+tree. Use `--calibrate` to run only the independent private gopls oracle with
+five additional identical navigation rounds. Its report records baseline
+digests and timing and resource metrics. `--warm-repeats` sets the number of
+additional rounds. Freeze each performance plan against the calibration
+before timing its candidate. For a performance cell, retain the prepared
+profile across both runs and pass the raw `campaign-oracle` result to
+`campaign-cell --baseline`. The cell checks the baseline digest, profile,
+toolchain, sample coverage, and time against the frozen plan before running
+the candidate. The semantic sweep carries no default performance or
+recovery limits.
 
 [Acceptance campaign](../.github/workflows/acceptance-campaign.yml) runs
 the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a

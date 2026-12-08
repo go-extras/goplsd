@@ -20,7 +20,8 @@ on:
       - scripts/build-backend.py
       - scripts/check-go.sh
       - scripts/oracle_test_scope.py
-      - scripts/scale.py
+      - scripts/scale*.py
+      - scripts/darwin_process_tree.py
       - scripts/shared_index_oracle.py
       - research/qualification/acceptance-*.json
 

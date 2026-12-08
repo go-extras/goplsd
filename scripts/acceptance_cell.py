@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 
 import acceptance_navigation
+import acceptance_runtime
 import acceptance_verdict
 import release
 import scale
@@ -58,6 +59,24 @@ def observed_probes(result, expected):
     return probes | result.get("refusals", {})
 
 
+def verify_baseline(path, plan, cell):
+    budget = cell.get("budget", {})
+    if path is None or not budget.get("max") or scale.digest(path) != budget.get("baselineSHA256"):
+        raise ValueError("the performance cell needs its frozen calibration evidence and limits")
+    if not all(acceptance_verdict.metric(value) for value in budget["max"].values()):
+        raise ValueError("the frozen performance limits must be nonnegative and finite")
+    expected = cell["identity"]
+    baseline = load(path)
+    if (baseline["status"] != "PASS" or baseline["corpus"] != expected["corpus"]
+            or baseline["sourceRevision"] != expected["fixtureRevision"] or baseline["scopeSHA256"] != expected["scopeSHA256"]
+            or baseline["analysisTarget"] != expected["target"] or baseline["tools"]["sdkSHA256"] != expected["sdkSHA256"]
+            or baseline["tools"]["backendSHA256"] != expected["backendSHA256"]
+            or acceptance_verdict.parse_timestamp(baseline["recordedAt"]) > acceptance_verdict.parse_timestamp(plan["frozenAt"])):
+        raise ValueError("the calibration did not qualify the frozen performance profile")
+    if any(not acceptance_verdict.metric(baseline["metrics"].get(key)) for key in budget["max"]):
+        raise ValueError("the calibration does not contain every frozen performance metric")
+
+
 def record(args, plan, cell):
     source_path = args.prepared / "source.json"
     sources = load(oracle.ACCEPTANCE_SOURCES)
@@ -87,6 +106,8 @@ def record(args, plan, cell):
         if actual != identity:
             mismatched = sorted(key for key in actual if actual[key] != identity[key])
             raise ValueError(f"observed cell differs from the frozen plan: {mismatched}")
+        if cell.get("performanceRequired"):
+            verify_baseline(getattr(args, "baseline", None), plan, cell)
         invocation = ["campaign-replay", "--frontend", args.frontend, "--prepared", str(args.prepared), "--scope", str(args.scope),
                       "--oracle", str(args.oracle), "--broker", str(args.broker), "--backend", str(args.backend),
                       "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
@@ -101,6 +122,9 @@ def record(args, plan, cell):
             counts = acceptance_verdict.probe_counts(cell["probes"], record["probes"])
             if counts["failed"]:
                 record.update(status="FAIL", reason="probe results do not satisfy the frozen expectation")
+            elif result.get("runtime"):
+                positive = {name for name, row in cell["probes"].items() if row["outcome"] != "REFUSE"}
+                record["metrics"] = acceptance_runtime.metrics(result["runtime"], positive)
         else:
             record["reason"] = result.get("reason", "candidate navigation differs from the independent oracle")
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -122,6 +146,7 @@ def main(argv):
     for name in ("plan", "prepared", "scope", "oracle", "archive", "backend-manifest", "raw", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--cell", required=True)
+    parser.add_argument("--baseline", type=Path, help="frozen independent calibration JSON for a performance cell")
     parser.add_argument("--frontend", choices=("native", "indexed", "hybrid", "lsp"), required=True)
     parser.add_argument("--broker", type=scale.absolute_program, required=True)
     parser.add_argument("--backend", type=scale.absolute_program, required=True)

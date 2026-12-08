@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack, contextmanager
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -487,6 +488,9 @@ def campaign_environment(go, spec, work, timeout):
     target, mode, cgo = spec["target"], spec["moduleMode"], spec["cgo"]
     if target not in ANALYSIS_TARGETS or mode not in ("readonly", "vendor") or type(cgo) is not bool:
         raise ValueError("unsupported campaign build profile")
+    repeats = spec.get("warmRepeats", 0)
+    if type(repeats) is not int or not 0 <= repeats <= 20:
+        raise ValueError("campaign warm repeats must be between zero and twenty")
     goos, goarch = target.split("/")
     module_cache = Path(spec["moduleCache"]).resolve(strict=True)
     env = scale.environment(work, go, offline=True)
@@ -538,6 +542,7 @@ def verify_mirror(argv):
 def capture_campaign_oracle(args, spec, prepared, queries, go, work):
     import acceptance_guard
     import acceptance_navigation
+    import acceptance_runtime
     import oracle_test_scope
 
     tools = acceptance_navigation.native_tools(go, args.backend, args.backend_manifest)
@@ -573,13 +578,21 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
         packages = oracle_test_scope.graph(go, roots["checkout"], oracle_env, patterns, spec["tags"], args.timeout,
                                            tests=spec["indexTests"])
         files = scope.selected_sources(packages, spec["indexTests"])
-        with scale.lsp(args, oracle_env, roots["checkout"], "independent", work, None, profile_env={}) as peer:
-            peer.initialize(roots["checkout"], options=build_options)
-            answers = {query["id"]: acceptance_navigation.query(peer, roots["checkout"], query, scope, files)
-                       for query in queries}
+        with (acceptance_runtime.Trace() as trace,
+              scale.lsp(args, oracle_env, roots["checkout"], "independent", work, trace.tree, profile_env={}) as peer):
+            trace.call("initialize", peer.initialize, roots["checkout"], options=build_options)
+
+            def navigation():
+                return {query["id"]: acceptance_navigation.query(peer, roots["checkout"], query, scope, files, trace)
+                        for query in queries}
+
+            answers = navigation()
+            acceptance_navigation.repeat_navigation(spec.get("warmRepeats", 0), trace, answers, navigation)
+    runtime = trace.record()
     return {"status": "PASS", "tools": tools, "analysisTarget": spec["target"], "indexTests": spec["indexTests"],
             "testExcludedProof": proof, "checkouts": observed, "packages": len(packages),
-            "selectedGoFiles": len(files), "answers": answers, "nativeToolCatalog": native_catalog}
+            "selectedGoFiles": len(files), "answers": answers, "nativeToolCatalog": native_catalog,
+            "runtime": runtime, "metrics": acceptance_runtime.metrics(runtime, answers)}
 
 
 def read_campaign_queries(prepared, names):
@@ -621,13 +634,14 @@ def campaign_oracle(argv):
             result = {"status": "BLOCKED", "reason": str(error)}
     scale.dump(args.output, dict(result, corpus=source["corpus"], sourceRevision=source["revision"],
                                  queryCatalogSHA256=source["queryCatalogSHA256"], scopeSHA256=scale.digest(args.scope),
-                                 queries=args.query))
+                                 queries=args.query, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if result["status"] == "PASS" else 1
 
 
 def campaign_replay(argv):
     import acceptance_guard
     import acceptance_navigation
+    import acceptance_runtime
     import oracle_test_scope
 
     parser = argparse.ArgumentParser(description="Check a broker frontend against a campaign oracle and tool catalog")
@@ -650,6 +664,7 @@ def campaign_replay(argv):
     prepared = args.prepared.resolve(strict=True)
     repository = (prepared / "repository").resolve(strict=True)
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
+    trace = None
     try:
         if expected["status"] != "PASS":
             raise ValueError("the independent oracle is not qualified for this cell")
@@ -695,8 +710,9 @@ def campaign_replay(argv):
                                                        tests=spec["indexTests"])
                     files = scope.selected_sources(packages, spec["indexTests"])
                     try:
-                        answers, catalog, provenance, refusals = acceptance_navigation.product_answers(
-                            args, spec, env, scope, files, root, queries, expected.get("nativeToolCatalog"), refusal_queries)
+                        with acceptance_runtime.Trace() as trace:
+                            answers, catalog, provenance, refusals = acceptance_navigation.product_answers(
+                                args, spec, env, scope, files, root, queries, trace, expected.get("nativeToolCatalog"), refusal_queries)
                     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                         raise acceptance_navigation.CandidateFailure(str(error)) from error
             except acceptance_guard.EvidenceError as error:
@@ -715,7 +731,8 @@ def campaign_replay(argv):
         result = {"status": "FAIL", "reason": str(error)}
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result = {"status": "BLOCKED", "reason": str(error)}
-    scale.dump(args.output, dict(result, frontend=args.frontend, nativeOracleSHA256=scale.digest(args.oracle)))
+    scale.dump(args.output, dict(result, frontend=args.frontend, nativeOracleSHA256=scale.digest(args.oracle),
+                                 runtime=trace.record() if trace else None))
     return 0 if result["status"] == "PASS" else 1
 
 

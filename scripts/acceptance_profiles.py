@@ -101,7 +101,25 @@ def main_modules(go, root, repository, env, expected, timeout):
     return sorted(modules, key=lambda row: row["directory"])
 
 
-def prepare(go, prepared, directory, source, name, timeout):
+def prepare_native_inputs(go, repository, modules, env, offline, tags, timeout):
+    """Prepare and independently check the whole-module native load barrier."""
+    command = ["list", "-json=ImportPath,Error,DepsErrors,Incomplete", "-tags=" + ",".join(tags), "./..."]
+    try:
+        counts = {}
+        for module in modules:
+            root = repository / module
+            list(oracle_test_scope.go_json(go, command, root, env, timeout, "native package inputs"))
+            packages = list(oracle_test_scope.go_json(go, command, root, offline, min(timeout, 30), "offline native package inputs"))
+            if not packages or any(not row.get("ImportPath") or row.get("Error") or row.get("DepsErrors")
+                                   or row.get("Incomplete") for row in packages):
+                raise ValueError(f"native package metadata is incomplete for main module {module}")
+            counts[module] = len(packages)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return {"status": "BLOCKED", "reason": str(error)}
+    return {"status": "PASS", "packagesByModule": counts}
+
+
+def prepare(go, prepared, directory, source, name, timeout, *, native=False, warm_repeats=0):
     recipe, modules, queries = load_recipe(source, name)
     query_ids = [q["id"] for q in queries]
     oracle.read_campaign_queries(prepared, query_ids)
@@ -126,7 +144,7 @@ def prepare(go, prepared, directory, source, name, timeout):
     if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
         raise ValueError("profile preparation requires unmodified pinned source")
     tags, tests = recipe["tags"], recipe["indexTests"]
-    mirror, mirror_proof = None, None
+    mirror, mirror_proof, native_preflight = None, None, None
     with acceptance_guard.read_only_checkout(repository) as observed:
         if recipe["selection"] == "main-modules":
             patterns = package_patterns({Path(module).relative_to(recipe["root"]) for module in modules})
@@ -140,6 +158,8 @@ def prepare(go, prepared, directory, source, name, timeout):
         if not tests and recipe["moduleMode"] != "vendor":
             list(oracle_test_scope.go_json(go, ["list", "-m", "-json", "all"], root, env, timeout, "module graph"))
         offline = dict(env, **oracle_test_scope.OFFLINE, GOVCS="*:off", GOCACHE=str(directory / "verification-cache"))
+        if native:
+            native_preflight = prepare_native_inputs(go, repository, modules, env, offline, tags, timeout)
         graph = oracle_test_scope.graph(go, root, offline, patterns, tags, timeout, tests=tests)
         observed_modules = main_modules(go, root, repository, offline, modules, timeout)
         scope = oracle_test_scope.Scope(targets, {"sdk": toolchain["GOROOT"], "modcache": str(cache)})
@@ -155,7 +175,7 @@ def prepare(go, prepared, directory, source, name, timeout):
     filters = ["-", *(f"+{item}" for item in selected)] if selected and selected != ["."] else []
     spec = {key: recipe[key] for key in ("target", "moduleMode", "indexTests", "cgo", "tags")}
     spec.update(profileID=name, profileManifestSHA256=scale.digest(PROFILES), moduleCache=str(cache),
-                directoryFilters=filters, captureNativeCatalog=True,
+                directoryFilters=filters, captureNativeCatalog=True, warmRepeats=warm_repeats,
                 original={"roots": targets, "workspace": workspace, "patterns": patterns})
     if mirror is not None:
         spec["mirror"] = mirror
@@ -166,7 +186,7 @@ def prepare(go, prepared, directory, source, name, timeout):
             "sourceRevision": source["revision"], "queries": query_ids, "mainModules": observed_modules,
             "scopeSHA256": scale.digest(directory / "scope.json"), "sdkSHA256": scale.digest(go),
             "inventory": inventory, "checkout": observed, "testExcludedProof": mirror_proof,
-            "offlineGoEnvironment": oracle_test_scope.OFFLINE}
+            "nativePreflight": native_preflight, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
 
 
 def main(argv):
@@ -175,10 +195,12 @@ def main(argv):
     parser.add_argument("--profile", required=True)
     parser.add_argument("--directory", type=Path, required=True, help="new directory for the profile and its caches")
     parser.add_argument("--go", default="go")
+    parser.add_argument("--native-preflight", action="store_true", help="also verify whole-module offline native inputs")
+    parser.add_argument("--warm-repeats", type=int, default=0)
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
-    if args.timeout <= 0:
-        parser.error("--timeout must be positive")
+    if args.timeout <= 0 or not 0 <= args.warm_repeats <= 20:
+        parser.error("--timeout must be positive and --warm-repeats must be between zero and twenty")
     directory = args.directory.resolve()
     prepared = args.prepared.resolve(strict=True)
     if directory.is_relative_to(prepared):
@@ -186,7 +208,8 @@ def main(argv):
     directory.mkdir()
     try:
         go = scale.resolve_go(scale.absolute_program(args.go))
-        result = prepare(go, prepared, directory, load(prepared / "source.json"), args.profile, args.timeout)
+        result = prepare(go, prepared, directory, load(prepared / "source.json"), args.profile, args.timeout,
+                         native=args.native_preflight, warm_repeats=args.warm_repeats)
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result = {"status": "BLOCKED", "stage": "preparation", "profile": args.profile, "reason": str(error)}
     scale.dump(directory / "preparation.json", result)
