@@ -686,9 +686,19 @@ identity must be distinct:
   continue. A frame above 1 MiB must not be served, and the daemon must
   keep accepting new clients.
 
-Cold-start retry across the initialization deadline, keeper cancellation,
-disconnects during initialization, and multi-project search are not
-covered yet.
+- For cold start, a fixture is registered with an owned `go` wrapper
+  whose GOROOT links to the real SDK. The wrapper holds every `go list
+  -deps` call until the driver releases it. With `--request-timeout 10s`,
+  the first attach must fail with `timeout` after the two-minute
+  initialization deadline, not after the request deadline, and the
+  daemon must stay up. After the release, a retry on the same session and
+  two fresh clients must each reach a correct answer within two minutes,
+  in one context, with at most one new package graph load. The result
+  labels this timing as injected.
+
+Keeper cancellation, disconnects during initialization or while a
+response is written, the seeded one- and eight-in-flight request mix, and
+multi-project search are not covered yet.
 
 ```sh
 python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \

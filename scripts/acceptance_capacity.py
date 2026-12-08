@@ -11,6 +11,7 @@ See docs/contracts.md and docs/runtime.md for the limits under test.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import json
@@ -34,7 +35,7 @@ import shared_index_oracle as oracle
 
 
 SCENARIOS = ("admission-default", "admission-raised", "pending-per-client", "cancel-read", "slow-client",
-             "malformed-frame", "oversized-frame")
+             "malformed-frame", "oversized-frame", "cold-start-retry")
 DEFAULT_CONTEXTS = 8
 # Documented in docs/runtime.md: a slow socket writer has five seconds to accept a result.
 SLOW_WRITER_SECONDS = 5
@@ -52,6 +53,24 @@ DEFINITION = (3, 5)
 REFERENCES = 4000
 CODES = re.compile(r"\b(overloaded|resource_exhausted|timeout|cancelled|not_ready|backend_failure|unavailable_root)\b")
 PARSE_ERROR = -32700
+# docs/runtime.md: the initialization deadline is fixed at two minutes.
+INITIALIZATION_SECONDS = 120
+# A short request deadline that must not cut the initialization deadline.
+SEPARATE_REQUEST_SECONDS = 10
+# The time a retry has, after the barrier is released, to reach a correct answer.
+RETRY_BUDGET_SECONDS = 120
+# Only the package graph load asks go list for ForTest; export and embed probes do not.
+GRAPH_LOAD = "-json=Name,ImportPath,ForTest,"
+WRAPPER = """#!/bin/sh
+GOROOT='{root}'; export GOROOT
+if [ "$1" = list ]; then
+  printf '%s\\n' "$*" >> '{log}'
+  case " $* " in
+  *" -deps "*) while [ ! -e '{gate}' ]; do sleep 0.05; done ;;
+  esac
+fi
+exec '{go}' "$@"
+"""
 
 
 class Blocked(restart.Blocked):
@@ -141,6 +160,31 @@ def slow_verdict(probes, released, delivered, sent, closed):
     return "PASS", None
 
 
+def cold_start_verdict(first, retries, alive, held, graph_loads):
+    """Judge a held first build: a bounded retryable timeout, then a shared same-daemon retry."""
+    if not held:
+        return "BLOCKED", "the barrier never held a package load during the first attach"
+    if first["code"] is None:
+        return "FAIL", "the first attach became ready while its package load was still held"
+    if first["code"] != "timeout":
+        return "FAIL", f"the held first attach returned {first['code']}, not timeout"
+    if first["waitedSeconds"] < INITIALIZATION_SECONDS - 5:
+        return "FAIL", (f"initialization failed after {first['waitedSeconds']:.0f} s; the {SEPARATE_REQUEST_SECONDS} s "
+                        f"request deadline cut the {INITIALIZATION_SECONDS} s initialization deadline")
+    if first["waitedSeconds"] > INITIALIZATION_SECONDS + 60:
+        return "FAIL", f"the held initialization was not bounded: it failed after {first['waitedSeconds']:.0f} s"
+    if not alive:
+        return "FAIL", "the daemon exited after the initialization timeout"
+    for retry in retries:
+        if retry["code"] is not None or not retry["correct"]:
+            return "FAIL", f"the {retry['name']} retry did not reach a correct answer: {retry['code'] or retry.get('reason')}"
+        if retry["elapsedSeconds"] > RETRY_BUDGET_SECONDS:
+            return "FAIL", f"the {retry['name']} retry took {retry['elapsedSeconds']:.0f} s, past its {RETRY_BUDGET_SECONDS} s budget"
+    if graph_loads > 1:
+        return "FAIL", f"{graph_loads} package graph loads started after the release; retries multiplied backend work"
+    return "PASS", None
+
+
 def malformed_verdict(reply, continued):
     if reply is None:
         return "FAIL", "malformed JSON closed the session or got no reply instead of a JSON-RPC parse error"
@@ -177,24 +221,68 @@ def fixture_env(env):
     return dict(env, GOWORK="off", GOFLAGS="-mod=mod", CGO_ENABLED="0")
 
 
-def project_config(path, root, env, spec=None):
+def project_config(path, root, env, spec=None, go=None):
     spec = spec or {"indexTests": False, "tags": [], "directoryFilters": []}
     profile = {"goos": env["GOOS"], "goarch": env["GOARCH"], "cgo": env["CGO_ENABLED"], "gowork": env["GOWORK"],
                "indexTests": spec["indexTests"], "tags": spec["tags"], "buildFlags": [env["GOFLAGS"]],
                "env": spec.get("compilerEnvironment", {})}
+    if go is not None:
+        profile["go"] = str(go)
     scale.dump(path, {"root": str(root), "discovery": "git", "directoryFilters": spec.get("directoryFilters", []),
                       "profiles": {"default": profile}})
     return path
 
 
+class Barrier:
+    """An owned GOROOT whose go command holds every dependency load until released.
+
+    The daemon re-resolves go from the GOROOT it reports, so the wrapper sets
+    GOROOT to a tree of links to the real SDK. Every go list call is logged.
+    """
+
+    def __init__(self, directory, go, env):
+        real = Path(subprocess.run([go, "env", "GOROOT"], env=dict(env, GOFLAGS=""), capture_output=True, text=True,
+                                   timeout=60, check=True).stdout.strip()).resolve()
+        root = directory.resolve() / "goroot"
+        (root / "bin").mkdir(parents=True)
+        for entry in real.iterdir():
+            if entry.name != "bin":
+                (root / entry.name).symlink_to(entry)
+        for entry in (real / "bin").iterdir():
+            if entry.name != "go":
+                (root / "bin" / entry.name).symlink_to(entry)
+        self.log, self.gate, self.mark = root.parent / "invocations.log", root.parent / "release", None
+        names = {"root": root, "log": self.log, "gate": self.gate, "go": real / "bin" / "go"}
+        if any("'" in str(value) for value in names.values()):
+            raise Blocked("an owned barrier path contains a quote")
+        self.go = root / "bin" / "go"
+        self.go.write_text(WRAPPER.format(**names))
+        self.go.chmod(0o755)
+
+    def lines(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def held(self):
+        return sum(1 for line in self.lines() if " -deps " in f" {line} ")
+
+    def release(self):
+        self.mark = len(self.lines())
+        self.gate.touch()
+
+    def graph_loads_after_release(self):
+        return sum(1 for line in self.lines()[self.mark:] if GRAPH_LOAD in line)
+
+
 @contextmanager
-def daemon(args, directory, env, contexts, trace, inventory_bytes=None):
+def daemon(args, directory, env, contexts, trace, inventory_bytes=None, request_timeout=None):
     """Run one owned service with an explicit context limit."""
     command = [args.broker, "serve", "--runtime-dir", directory, "--config-dir", directory / "config",
                "--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go,
                "--max-contexts", str(contexts)]
     if inventory_bytes is not None:
         command.extend(("--max-inventory-bytes", str(inventory_bytes)))
+    if request_timeout is not None:
+        command.extend(("--request-timeout", f"{request_timeout}s"))
     with tempfile.TemporaryFile() as log:
         proc = subprocess.Popen(command, env=env, cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=log, start_new_session=True)
@@ -231,6 +319,9 @@ class Client:
         try:
             self.peer.initialize(self.root)
             return None
+        except scale.RPCError as error:
+            # The session stays open; an initialization timeout may be retried on it.
+            return error.failure or f"rpc {error.code}"
         except (EOFError, OSError, TimeoutError, ValueError):
             try:
                 self.proc.wait(timeout=10)
@@ -342,13 +433,13 @@ class Scenarios:
         self.count += 1
         return make_fixture(self.work / "fixtures" / f"f{self.count}", self.fixture_env, references)
 
-    def register(self, directory, root, responsive=False):
+    def register(self, directory, root, responsive=False, go=None):
         self.configs += 1
         config = directory / f"project-{self.configs}.json"
         if responsive:
             project_config(config, root, self.env, self.bound.spec)
         else:
-            project_config(config, root, self.fixture_env)
+            project_config(config, root, self.fixture_env, go=go)
         return scale_request_path.control(self.args, directory, self.env, "project", "add", "--config", config)["id"]
 
     def client(self, stack, directory, root, responsive=False):
@@ -367,18 +458,18 @@ class Scenarios:
         return (time.monotonic_ns() - started) / 1e6
 
     @contextmanager
-    def service(self, contexts=DEFAULT_CONTEXTS):
+    def service(self, contexts=DEFAULT_CONTEXTS, request_timeout=None):
         """Yield an owned daemon with the responsive profile attached and answering."""
         with restart.owned_runtime() as directory, runtime.Trace() as trace, \
-                daemon(self.args, directory, self.env, contexts, trace, self.bound.spec.get("maxInventoryBytes")), \
-                ExitStack() as stack:
+                daemon(self.args, directory, self.env, contexts, trace, self.bound.spec.get("maxInventoryBytes"),
+                       request_timeout) as proc, ExitStack() as stack:
             self.register(directory, self.root, responsive=True)
             responsive = self.client(stack, directory, self.root, responsive=True)
             if (code := responsive.open()) is not None:
                 raise navigation.CandidateFailure(f"the responsive profile was refused at start: {code}")
             baseline = self.probe(responsive, trace, directory)
             yield SimpleNamespace(directory=directory, trace=trace, stack=stack, responsive=responsive,
-                                  baselineMs=baseline)
+                                  baselineMs=baseline, daemon=proc)
 
     def admission(self, contexts):
         """Lease every context, require overload for the next attach, then admit it after one release."""
@@ -564,6 +655,72 @@ class Scenarios:
                     "reply": classify(reply)[:2] if reply else None, "responsiveMs": {"recovered": afterMs}}
 
 
+    def answered(self, client, root, code, started):
+        """Query a retried client once and return its outcome row."""
+        row = {"code": code, "correct": False}
+        if code is None:
+            outcome = definition_outcome(client.peer.call("tools/call", definition_request(root)), root)
+            row.update(correct=outcome["correct"], reason=outcome["reason"], contextId=outcome["contextId"])
+        row["elapsedSeconds"] = time.monotonic() - started
+        return row
+
+    def retry_same(self, client, root, started):
+        """docs/contracts.md: an indexed initialization timeout tells the client to retry initialize."""
+        try:
+            client.peer.initialize(root)
+            code = None
+        except scale.RPCError as error:
+            code = error.failure or f"rpc {error.code}"
+        except (EOFError, OSError, TimeoutError):
+            code = "closed"
+        return self.answered(client, root, code, started)
+
+    def retry_fresh(self, run, root, started):
+        client = self.client(run.stack, run.directory, root)
+        return self.answered(client, root, client.open(), started)
+
+    def cold_start_retry(self):
+        """Hold the first build past the initialization deadline, release it, then retry on the same daemon."""
+        if os.name == "nt":
+            raise Blocked("the go barrier needs a POSIX shell")
+        barrier = Barrier(self.work / "barrier", self.args.go, self.fixture_env)
+        with self.service(request_timeout=SEPARATE_REQUEST_SECONDS) as run:
+            root = self.fixture()
+            self.register(run.directory, root, go=barrier.go)
+            first = self.client(run.stack, run.directory, root)
+            started = time.monotonic()
+            with ThreadPoolExecutor(1) as pool:
+                attach = pool.submit(first.open)
+                while not barrier.held() and not attach.done():
+                    time.sleep(.1)
+                # The responsive profile must keep answering while another initialization is held.
+                heldMs = self.probe(run.responsive, run.trace, run.directory) if barrier.held() else None
+                code = attach.result()
+            waited = time.monotonic() - started
+            held, alive = barrier.held(), run.daemon.poll() is None
+            barrier.release()
+            released = time.monotonic()
+            retries = []
+            if code == "timeout" and alive:
+                with ThreadPoolExecutor(3) as pool:
+                    jobs = {"same-connection": pool.submit(self.retry_same, first, root, released),
+                            "fresh-1": pool.submit(self.retry_fresh, run, root, released),
+                            "fresh-2": pool.submit(self.retry_fresh, run, root, released)}
+                    retries = [dict(job.result(), name=name) for name, job in jobs.items()]
+            graph_loads = barrier.graph_loads_after_release()
+            afterMs = self.probe(run.responsive, run.trace, run.directory)
+            first_row = {"code": code, "waitedSeconds": waited}
+            status, reason = cold_start_verdict(first_row, retries, alive, held, graph_loads)
+            if status == "PASS" and len({retry["contextId"] for retry in retries}) != 1:
+                status, reason = "FAIL", "retries of one project reached different contexts"
+            return {"status": status, "reason": reason, "timing": "injected", "first": first_row, "retries": retries,
+                    "heldLoads": held, "graphLoadsAfterRelease": graph_loads, "goListCalls": len(barrier.lines()),
+                    "limits": {"initializationSeconds": INITIALIZATION_SECONDS, "requestSeconds": SEPARATE_REQUEST_SECONDS,
+                               "retryBudgetSeconds": RETRY_BUDGET_SECONDS},
+                    "responsiveMs": {"baseline": run.baselineMs, "held": heldMs, "recovered": afterMs},
+                    "runtime": run.trace.record()}
+
+
 def run(args, work, result):
     with restart.bound_profile(args, work) as bound:
         scenarios = Scenarios(args, bound, work)
@@ -571,7 +728,7 @@ def run(args, work, result):
                    "admission-raised": lambda: scenarios.admission(args.raised_contexts),
                    "pending-per-client": scenarios.pending_per_client, "cancel-read": scenarios.cancel_read,
                    "slow-client": scenarios.slow_client, "malformed-frame": scenarios.malformed_frame,
-                   "oversized-frame": scenarios.oversized_frame}
+                   "oversized-frame": scenarios.oversized_frame, "cold-start-retry": scenarios.cold_start_retry}
         for name in args.scenario or SCENARIOS:
             result["stage"] = name
             try:

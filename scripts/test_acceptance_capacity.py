@@ -3,10 +3,12 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from types import SimpleNamespace
 
@@ -101,6 +103,65 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(capacity.oversized_verdict(None, False)[0], "FAIL")
 
 
+class ColdStartVerdictTests(unittest.TestCase):
+    def setUp(self):
+        self.first = {"code": "timeout", "waitedSeconds": capacity.INITIALIZATION_SECONDS + 1}
+        self.retry = {"name": "fresh-1", "code": None, "correct": True, "elapsedSeconds": 3}
+
+    def verdict(self, first=None, retries=None, alive=True, held=1, graph_loads=1):
+        return capacity.cold_start_verdict(first or self.first, [self.retry] if retries is None else retries,
+                                           alive, held, graph_loads)
+
+    def test_a_bounded_timeout_and_one_shared_retry_pass(self):
+        self.assertEqual(self.verdict()[0], "PASS")
+        self.assertEqual(self.verdict(graph_loads=0)[0], "PASS")
+
+    def test_each_broken_promise_fails(self):
+        self.assertEqual(self.verdict(held=0)[0], "BLOCKED")
+        self.assertIn("still held", self.verdict(first={"code": None, "waitedSeconds": 1})[1])
+        self.assertIn("not timeout", self.verdict(first={"code": "backend_failure", "waitedSeconds": 130})[1])
+        self.assertIn("request deadline", self.verdict(first={"code": "timeout", "waitedSeconds": 11})[1])
+        self.assertIn("not bounded", self.verdict(first={"code": "timeout", "waitedSeconds": 400})[1])
+        self.assertIn("exited", self.verdict(alive=False)[1])
+        self.assertIn("multiplied", self.verdict(graph_loads=3)[1])
+        refused = dict(self.retry, code="overloaded", correct=False)
+        self.assertIn("overloaded", self.verdict(retries=[refused])[1])
+        slow = dict(self.retry, elapsedSeconds=capacity.RETRY_BUDGET_SECONDS + 1)
+        self.assertIn("budget", self.verdict(retries=[slow])[1])
+
+
+@unittest.skipIf(os.name == "nt" or shutil.which("go") is None, "needs a POSIX shell and a go command")
+class BarrierTests(unittest.TestCase):
+    def test_dependency_loads_wait_for_the_release_and_are_counted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            env = dict(os.environ, GOTOOLCHAIN="local", GOWORK="off", GOFLAGS="-mod=mod", GOPROXY="off",
+                       GOCACHE=str(work / "cache"), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+            root = capacity.make_fixture(work / "f1", env)
+            barrier = capacity.Barrier(work / "barrier", shutil.which("go"), env)
+            reported = subprocess.run([barrier.go, "env", "GOROOT"], env=env, capture_output=True, text=True,
+                                      timeout=60, check=True).stdout.strip()
+            self.assertEqual(Path(reported), barrier.go.parent.parent)
+            command = [barrier.go, "list", "-deps", capacity.GRAPH_LOAD + "Dir", "./..."]
+            held = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 30
+                while not barrier.held() and time.monotonic() < deadline:
+                    time.sleep(.05)
+                time.sleep(.3)
+                self.assertEqual((barrier.held(), held.poll()), (1, None))
+                barrier.release()
+                _, stderr = held.communicate(timeout=60)
+            finally:
+                if held.poll() is None:
+                    held.kill()
+                    held.wait()
+            self.assertEqual(held.returncode, 0, stderr)
+            subprocess.run(command, cwd=root, env=env, capture_output=True, timeout=60, check=True)
+            subprocess.run([barrier.go, "list", "-m"], cwd=root, env=env, capture_output=True, timeout=60, check=True)
+            self.assertEqual(barrier.graph_loads_after_release(), 1)
+
+
 class FrameTests(unittest.TestCase):
     def test_the_oversized_frame_is_one_valid_request_above_the_limit(self):
         request = {"name": "goplsd_index_batch", "arguments": {"queries": [
@@ -144,6 +205,26 @@ class ClientTests(unittest.TestCase):
             client = capacity.Client(SimpleNamespace(broker=broker, timeout=5), root, dict(os.environ), root)
             try:
                 self.assertEqual(client.open(), "overloaded")
+            finally:
+                client.close()
+
+    def test_an_initialization_error_keeps_the_session_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            broker = root / "broker"
+            broker.write_text(textwrap.dedent(f"""\
+                #!{sys.executable}
+                import json, sys
+                request = json.loads(sys.stdin.readline())
+                error = {{"code": -32603, "message": "retry", "data": {{"code": "timeout"}}}}
+                print(json.dumps({{"jsonrpc": "2.0", "id": request["id"], "error": error}}), flush=True)
+                sys.stdin.read()
+                """))
+            broker.chmod(0o755)
+            client = capacity.Client(SimpleNamespace(broker=broker, timeout=5), root, dict(os.environ), root)
+            try:
+                self.assertEqual(client.open(), "timeout")
+                self.assertIsNone(client.proc.poll())
             finally:
                 client.close()
 
