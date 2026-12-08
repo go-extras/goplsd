@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -103,7 +104,14 @@ func (t *Transport) Read(ctx context.Context) (jsonrpc.Message, error) {
 		}
 		msg, err := jsonrpc.DecodeMessage(line)
 		if err != nil {
-			return nil, err
+			// The SDK ends the session on any read error. JSON-RPC 2.0 instead
+			// answers a frame it cannot decode with a null-ID error.
+			if reply := decodeFailure(line); reply != nil {
+				if err := t.writeFrame(ctx, nil, reply); err != nil {
+					return nil, err
+				}
+			}
+			continue
 		}
 		req, ok := msg.(*jsonrpc.Request)
 		if !ok {
@@ -391,7 +399,31 @@ func (t *Transport) Write(ctx context.Context, msg jsonrpc.Message) error {
 	return t.writeMessage(ctx, msg)
 }
 
-func (t *Transport) writeMessage(ctx context.Context, msg jsonrpc.Message) (resultErr error) {
+var (
+	parseErrorFrame     = []byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}`)
+	invalidRequestFrame = []byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"invalid request"}}`)
+)
+
+// decodeFailure returns the error frame for a line the SDK cannot decode. It
+// returns nil for a response-shaped object, such as a null-ID error from a
+// peer: answering it would let two transports exchange errors forever.
+func decodeFailure(line []byte) []byte {
+	if !json.Valid(line) {
+		return slices.Clone(parseErrorFrame)
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(line, &object) == nil {
+		_, method := object["method"]
+		_, result := object["result"]
+		_, failure := object["error"]
+		if !method && (result || failure) {
+			return nil
+		}
+	}
+	return slices.Clone(invalidRequestFrame)
+}
+
+func (t *Transport) writeMessage(ctx context.Context, msg jsonrpc.Message) error {
 	data, err := jsonrpc.EncodeMessage(msg)
 	if err != nil {
 		return err
@@ -406,6 +438,12 @@ func (t *Transport) writeMessage(ctx context.Context, msg jsonrpc.Message) (resu
 			return err
 		}
 	}
+	return t.writeFrame(ctx, msg, data)
+}
+
+// writeFrame writes one encoded frame. msg is nil for a frame that answers
+// no admitted request.
+func (t *Transport) writeFrame(ctx context.Context, msg jsonrpc.Message, data []byte) (resultErr error) {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 	t.mu.Lock()
