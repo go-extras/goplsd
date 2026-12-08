@@ -211,7 +211,8 @@ def run(args, work, profiles, frontends, excluded):
                     frontend = "indexed"
                     case = freeze_case(archive, prepared, scope, profile, frontend, f"{name}/{frontend}", seed,
                                        expected_cells[f"{name}/{frontend}"]["probes"])
-                    case.update(performanceRequired=True, budget={"baselineSHA256": row["baselineSHA256"], "max": {}})
+                    case.update(performanceRequired=True, budget={"baselineSHA256": row["baselineSHA256"], "max": {},
+                                                                  "maxReferenceLoad1Before": None})
                     plan["cells"].append(case)
             calibrations[name] = row
             continue
@@ -230,7 +231,8 @@ def run(args, work, profiles, frontends, excluded):
         recovery = run_controls(args, go, work, profiles)
         statuses = {row["status"] for row in (*calibrations.values(), *recovery.values())}
         if statuses == {"PASS"} and args.keep_prepared and (plan["cells"] or recovery):
-            plan["recoveryControls"] = {name: {"baselineSHA256": row["sha256"], "maxFirstCorrectAfterRestoreMs": None}
+            plan["recoveryControls"] = {name: {"baselineSHA256": row["sha256"], "maxFirstCorrectAfterRestoreMs": None,
+                                               "maxReferenceLoad1Before": None}
                                         for name, row in recovery.items()}
             scale.dump(args.output / "performance-plan.template.json", plan)
         return {"status": "PASS" if statuses == {"PASS"} else "BLOCKED",
@@ -336,6 +338,9 @@ def performance_recovery(args, name, control, plan, go, retained, calibration, a
     limit = row.get("maxFirstCorrectAfterRestoreMs") if isinstance(row, dict) else None
     if not acceptance_verdict.metric(limit):
         raise ValueError("missing or invalid frozen recovery limit")
+    load_limit = row.get("maxReferenceLoad1Before")
+    if not acceptance_verdict.metric(load_limit):
+        raise ValueError("missing or invalid frozen reference host load1 limit")
     root = args.calibration.parent
     expected = calibration["recoveryBaselines"][name]
     reference = contained_path(root, f"controls/{name}.json")
@@ -350,7 +355,7 @@ def performance_recovery(args, name, control, plan, go, retained, calibration, a
     baseline, frozen, raw = (evidence / (file + ".json") for file in ("baseline", "plan", "result"))
     shutil.copyfile(reference, baseline)
     scale.dump(frozen, {"format": 1, "candidateSHA256": archive["candidateSHA256"], "baselineSHA256": digest,
-                        "frozenAt": plan["frozenAt"], "maxFirstCorrectAfterRestoreMs": limit})
+                        "frozenAt": plan["frozenAt"], "maxFirstCorrectAfterRestoreMs": limit, "maxReferenceLoad1Before": load_limit})
     invocation = control_invocation(args, go, name, raw, calibration["warmRepeats"])
     invocation.extend(("--broker", str(args.broker), "--source", str(repository), "--baseline", str(baseline),
                        "--recovery-plan", str(frozen)))
@@ -364,7 +369,10 @@ def performance_recovery(args, name, control, plan, go, retained, calibration, a
         status["reason"] = proof["reason"]
     if proof["status"] == "PASS" or "recoveryVerdict" in proof:
         identity = proof["recoveryIdentity"]
-        budget = acceptance_control.verify_recovery_plan(frozen, baseline, identity, archive["candidateSHA256"], proof["startedAt"])
+        budget = acceptance_control.verify_recovery_plan(frozen, baseline, identity, archive["candidateSHA256"],
+                                                         proof["startedAt"], proof.get("referenceLoadBefore"))
+        if not acceptance_verdict.load_observation(proof.get("referenceLoadAfter")):
+            raise ValueError("missing reference host load after candidate recovery")
         if (proof["candidateSHA256"] != archive["candidateSHA256"] or identity["system"]["target"] != archive["host"]
                 or any(identity["backend"][key] != archive[key] for key in ("backendSHA256", "sdkSHA256"))
                 or proof["mode"] != "indexed" or not acceptance_control.verify_passing_control(proof, control)):
@@ -416,6 +424,8 @@ def run_performance(args, work, calibration, retained):
                     or not isinstance(budget.get("max"), dict) or not budget["max"]
                     or not acceptance_verdict.DIGEST.fullmatch(budget.get("baselineSHA256", ""))):
                 raise ValueError("missing frozen performance baseline or budget")
+            if not acceptance_verdict.metric(budget.get("maxReferenceLoad1Before")):
+                raise ValueError("missing or invalid frozen reference host load1 limit")
             if any(cell["identity"][key] != value for key, value in archive.items()):
                 raise ValueError("the performance cell names a different candidate archive or host")
             records.append(performance_cell(args, plan, cell, go, args.calibration.parent, retained, calibration))

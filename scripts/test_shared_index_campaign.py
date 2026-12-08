@@ -844,7 +844,7 @@ class CampaignVerdictTests(unittest.TestCase):
     def test_performance_requires_frozen_budget_and_actual_measurement(self):
         self.case["performanceRequired"] = True
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
-        self.case["budget"] = {"baselineSHA256": self.digest, "max": {"warmP50Ms": 110}}
+        self.case["budget"] = {"baselineSHA256": self.digest, "max": {"warmP50Ms": 110}, "maxReferenceLoad1Before": 2.0}
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
         self.evidence["metrics"] = []
         self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
@@ -860,6 +860,14 @@ class CampaignVerdictTests(unittest.TestCase):
         self.evidence["metrics"] = {"warmP50Ms": 111}
         self.assertEqual(self.verdict(self.evidence)["status"], "FAIL")
         self.evidence["metrics"]["warmP50Ms"] = 110
+        del self.case["budget"]["maxReferenceLoad1Before"]
+        self.assertEqual(self.verdict(self.evidence)["status"], "BLOCKED")
+        self.case["budget"]["maxReferenceLoad1Before"] = 2.0
+        self.evidence["referenceLoadBefore"][0] = 2.01
+        high_load = self.verdict(self.evidence)["cells"][self.case["id"]]
+        self.assertEqual(high_load["status"], "BLOCKED")
+        self.assertIn("candidate starting load1", high_load["reason"])
+        self.evidence["referenceLoadBefore"][0] = 2.0
         self.assertEqual(self.verdict(self.evidence)["status"], "PASS")
 
     def test_performance_suite_blocks_an_unbudgeted_cell_before_replay(self):
@@ -893,6 +901,11 @@ class CampaignVerdictTests(unittest.TestCase):
                         self.assertIn("missing frozen performance", result["cells"][case["id"]]["reason"])
                         replay.assert_not_called()
                 case.update(performanceRequired=True, budget={"baselineSHA256": self.digest, "max": {"warmP50Ms": 110}})
+                scale.dump(args.performance_plan, plan)
+                blocked = acceptance_suite.run_performance(args, root, calibration, root)
+                self.assertIn("frozen reference host load1 limit", blocked["cells"][case["id"]]["reason"])
+                replay.assert_not_called()
+                case["budget"]["maxReferenceLoad1Before"] = 2.0
                 scale.dump(args.performance_plan, plan)
                 replay.side_effect = ValueError("the retained calibration inputs changed")
                 result = acceptance_suite.run_performance(args, root, calibration, root)
@@ -1517,25 +1530,36 @@ class PackagedCellTests(unittest.TestCase):
         started = "2026-01-01T03:00:00Z"
         native = {"status": "PASS", "mode": "calibration", "recoveryIdentity": identity,
                   "recordedAt": "2026-01-01T01:00:00Z", "repairedAttach": {"firstCorrectAfterRestoreMs": 120},
+                  "referenceLoadBefore": [0.2, 0.1, 0.1], "referenceLoadAfter": [3.0, 0.8, 0.5],
                   "restoredCheckout": {"beforeSHA256": "a" * 64, "afterSHA256": "a" * 64}, "restoredFileSHA256": "b" * 64}
         with tempfile.TemporaryDirectory(prefix="acceptance-recovery-plan-") as temporary:
             baseline = Path(temporary) / "baseline.json"
             plan = Path(temporary) / "plan.json"
             scale.dump(baseline, native)
             frozen = {"format": 1, "candidateSHA256": candidate, "baselineSHA256": scale.digest(baseline),
-                      "frozenAt": "2026-01-01T02:00:00Z", "maxFirstCorrectAfterRestoreMs": 150}
+                      "frozenAt": "2026-01-01T02:00:00Z", "maxFirstCorrectAfterRestoreMs": 150,
+                      "maxReferenceLoad1Before": 2.0}
             scale.dump(plan, frozen)
 
-            def verify():
-                return acceptance_control.verify_recovery_plan(plan, baseline, identity, candidate, started)
+            def verify(load=(0.5, 0.4, 0.3)):
+                return acceptance_control.verify_recovery_plan(plan, baseline, identity, candidate, started, load)
 
             self.assertEqual(verify()["baselineFirstCorrectAfterRestoreMs"], 120)
             self.assertEqual(verify()["maxFirstCorrectAfterRestoreMs"], 150)
+            self.assertEqual(verify()["maxReferenceLoad1Before"], 2.0)
+            with self.assertRaisesRegex(ValueError, "recovery candidate starting load1"):
+                verify((2.01, 0.1, 0.1))
+            scale.dump(baseline, dict(native, referenceLoadBefore=[5.0, 0.1, 0.1]))
+            scale.dump(plan, dict(frozen, baselineSHA256=scale.digest(baseline)))
+            with self.assertRaisesRegex(ValueError, "recovery calibration starting load1"):
+                verify()
+            scale.dump(baseline, native)
             for field, value, reason in (("baselineSHA256", "c" * 64, "different candidate or baseline bytes"),
                                          ("candidateSHA256", "c" * 64, "different candidate or baseline bytes"),
                                          ("frozenAt", started, "frozen after calibration and before"),
                                          ("frozenAt", native["recordedAt"], "frozen after calibration and before"),
-                                         ("maxFirstCorrectAfterRestoreMs", -1, "nonnegative and finite")):
+                                         ("maxFirstCorrectAfterRestoreMs", -1, "nonnegative and finite"),
+                                 ("maxReferenceLoad1Before", None, "frozen reference host load1 limit")):
                 with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, reason):
                     scale.dump(plan, dict(frozen, **{field: value}))
                     verify()
@@ -1681,7 +1705,7 @@ class PackagedCellTests(unittest.TestCase):
         cell = {"identity": {"corpus": "tailscale", "fixtureRevision": "a" * 40, "scopeSHA256": "b" * 64,
                              "target": "linux/amd64", "cacheStates": acceptance_runtime.CACHE_STATES, **baseline["tools"]},
                 "probes": {"definition": {"outcome": "ACCEPT"}},
-                "budget": {"max": {"firstCorrectAnswerMs": 150}}}
+                "budget": {"max": {"firstCorrectAnswerMs": 150}, "maxReferenceLoad1Before": 2.0}}
         with tempfile.TemporaryDirectory(prefix="acceptance-baseline-") as directory:
             path = Path(directory) / "baseline.json"
 
@@ -1707,6 +1731,9 @@ class PackagedCellTests(unittest.TestCase):
                     acceptance_cell.verify_baseline(path, plan, cell, system, path)
             write(dict(baseline, calibration=dict(calibration, loadBefore=None)))
             with self.assertRaisesRegex(ValueError, "missing reference host load"):
+                acceptance_cell.verify_baseline(path, plan, cell, system, path)
+            write(dict(baseline, calibration=dict(calibration, loadBefore=[2.5, 0.3, 0.1])))
+            with self.assertRaisesRegex(ValueError, "calibration starting load1"):
                 acceptance_cell.verify_baseline(path, plan, cell, system, path)
             write(dict(baseline, queries=["definition", "another-probe"]))
             with self.assertRaisesRegex(ValueError, "calibration did not qualify"):

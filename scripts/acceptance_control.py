@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -26,7 +27,7 @@ CONTROLS = oracle.ACCEPTANCE_SOURCES.with_name("acceptance-controls.json")
 RECOVERY_METRIC = "firstCorrectAfterRestoreMs"
 
 
-def verify_recovery_plan(path, baseline_path, identity, candidate_digest, started):
+def verify_recovery_plan(path, baseline_path, identity, candidate_digest, started, load_before):
     require = acceptance_verdict.require
     require(path is not None and baseline_path is not None, "recovery qualification needs a frozen plan and oracle baseline")
     plan_bytes, baseline_bytes = path.read_bytes(), baseline_path.read_bytes()
@@ -39,6 +40,10 @@ def verify_recovery_plan(path, baseline_path, identity, candidate_digest, starte
     require(acceptance_verdict.metric(maximum), "the frozen recovery budget must be nonnegative and finite")
     require(baseline["status"] == "PASS" and baseline["mode"] == "calibration" and baseline["recoveryIdentity"] == identity,
             "the recovery baseline did not qualify the same control and host")
+    load_limit = plan.get("maxReferenceLoad1Before")
+    acceptance_verdict.require_reference_start(baseline.get("referenceLoadBefore"), load_limit, "recovery calibration")
+    require(acceptance_verdict.load_observation(baseline.get("referenceLoadAfter")), "missing reference host load after recovery calibration")
+    acceptance_verdict.require_reference_start(load_before, load_limit, "recovery candidate")
     checkout = baseline["restoredCheckout"]
     original_file = identity.get("originalFileSHA256")
     require(checkout["beforeSHA256"] == checkout["afterSHA256"] == identity["checkoutSHA256"]
@@ -50,7 +55,8 @@ def verify_recovery_plan(path, baseline_path, identity, candidate_digest, starte
     measured = baseline["repairedAttach"][RECOVERY_METRIC]
     require(acceptance_verdict.metric(measured), "the recovery baseline lacks a first correct answer")
     return {"planSHA256": plan_digest, "baselineSHA256": baseline_digest,
-            "baselineFirstCorrectAfterRestoreMs": measured, "maxFirstCorrectAfterRestoreMs": maximum}
+            "baselineFirstCorrectAfterRestoreMs": measured, "maxFirstCorrectAfterRestoreMs": maximum,
+            "maxReferenceLoad1Before": load_limit}
 
 
 def verify_recovery_duration(proof, control):
@@ -230,7 +236,7 @@ def run(args, work, result):
         result["candidateSHA256"] = scale.digest(args.broker)
         if args.recovery_plan is not None or args.baseline is not None:
             budget = verify_recovery_plan(args.recovery_plan, args.baseline, identity,
-                                          result["candidateSHA256"], result["startedAt"])
+                                          result["candidateSHA256"], result["startedAt"], result["referenceLoadBefore"])
         candidate = SimpleNamespace(go=go, backend=args.backend, manifest=args.backend_manifest, broker=args.broker,
                                     frontend="indexed", timeout=args.timeout, extended=False, mode="wall")
     execution = work / "execution"
@@ -344,7 +350,12 @@ def main(argv):
               "mode": "calibration" if args.calibrate else "indexed", "startedAt": datetime.now(timezone.utc).isoformat()}
     try:
         with tempfile.TemporaryDirectory(prefix="si-control-") as directory:
+            record_load = args.calibrate or args.recovery_plan is not None or args.baseline is not None
+            if record_load:
+                result["referenceLoadBefore"] = os.getloadavg()
             run(args, Path(directory).resolve(), result)
+            if record_load:
+                result["referenceLoadAfter"] = os.getloadavg()
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         failure = not args.calibrate and result["stage"] != "preflight"
         result.update(status="FAIL" if failure else "BLOCKED", reason=str(error))

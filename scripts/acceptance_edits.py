@@ -416,7 +416,7 @@ def run(args, work, result, control):
         budget = None
         if args.recovery_plan is not None or args.baseline is not None:
             budget = acceptance_control.verify_recovery_plan(args.recovery_plan, args.baseline, identity,
-                                                              result["candidateSHA256"], result["startedAt"])
+                                                              result["candidateSHA256"], result["startedAt"], result["referenceLoadBefore"])
         result["stage"] = "candidate baseline"
         store = work / "store"
         store.mkdir(mode=0o700)

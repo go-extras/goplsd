@@ -456,7 +456,9 @@ indexed profiles that accept navigation and the calibrated recovery
 controls. Select the applicable cells and controls. Fill each
 `budget.max` with limits for the recorded navigation metrics and each
 `recoveryControls` entry's `maxFirstCorrectAfterRestoreMs` with its recovery
-limit. Add the plan's time-zone-qualified `frozenAt` after reviewing the
+limit. Set `maxReferenceLoad1Before` in each navigation budget and recovery
+control to the admissible starting one-minute load average for the reference
+host. Add the plan's time-zone-qualified `frozenAt` after reviewing the
 calibration and before starting candidate replay. Use the same native
 package and reference host to replay that plan.
 
@@ -479,8 +481,11 @@ before timing the candidate. Use the same raw result as both
 `campaign-cell --oracle` and `--baseline`. The cell checks its digest,
 workload, toolchain, cache states, host configuration, and capture time. Both
 arms record host load around the observation and start with separate empty
-Go build caches after preflight. The semantic sweep carries no default
-performance or recovery limits.
+Go build caches after preflight. The frozen plan checks the starting load of
+both arms against `maxReferenceLoad1Before`. The final load is diagnostic and
+includes the workload itself. A missing load limit blocks the performance
+measurement. The semantic sweep carries no default performance or recovery
+limits.
 
 [Acceptance campaign](../.github/workflows/acceptance-campaign.yml) runs
 the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a
@@ -559,9 +564,9 @@ For a recovery budget, first run the control with `--calibrate` and omit
 correct answer from an independent private gopls connection. Then freeze a JSON
 plan with `format` set to `1`, the SHA-256 of the raw calibration JSON under
 `baselineSHA256`, the broker's `candidateSHA256`, a time-zone-qualified
-`frozenAt`, and `maxFirstCorrectAfterRestoreMs`. The runner checks the recorded
-host configuration, profile, SDK, backend, and fixture before timing the
-candidate. A semantic control without a frozen budget reports a blocked recovery
+`frozenAt`, `maxFirstCorrectAfterRestoreMs`, and `maxReferenceLoad1Before`.
+The runner checks the starting load of both arms and the recorded host
+configuration, profile, SDK, backend, and fixture before timing the candidate. A semantic control without a frozen budget reports a blocked recovery
 verdict alongside its semantic result.
 
 ```sh

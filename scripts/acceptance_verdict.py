@@ -35,6 +35,12 @@ def load_observation(value):
     return isinstance(value, (list, tuple)) and len(value) == 3 and all(metric(item) for item in value)
 
 
+def require_reference_start(before, limit, arm):
+    require(metric(limit), "missing or invalid frozen reference host load1 limit")
+    require(load_observation(before), f"missing reference host load observations for {arm}")
+    require(before[0] <= limit, f"{arm} starting load1 ({before[0]:g}) exceeds the frozen limit ({limit:g})")
+
+
 def fixture_input_digests(fixture):
     return [fixture[name]["sha256"] for name in ("workspaceChecksumFile", "sourcePatch") if name in fixture]
 
@@ -135,8 +141,8 @@ def cell_verdict(cell, evidence, candidate, plan_digest, frozen):
             return dict(result, status="BLOCKED", reason="no frozen baseline or performance budget")
         require(evidence.get("baselineSHA256") == budget["baselineSHA256"] and frozen < started,
                 "the attempt did not verify the frozen baseline before measuring")
-        require(all(load_observation(evidence.get(key)) for key in ("referenceLoadBefore", "referenceLoadAfter")),
-                "missing reference host load observations in the candidate attempt")
+        require_reference_start(evidence.get("referenceLoadBefore"), budget.get("maxReferenceLoad1Before"), "candidate")
+        require(load_observation(evidence.get("referenceLoadAfter")), "missing reference host load after the candidate attempt")
         require(all(metric(limit) for limit in maxima.values()), "invalid frozen performance budget")
         measured = evidence.get("metrics", {})
         require(isinstance(measured, dict) and all(metric(measured.get(key)) for key in maxima),

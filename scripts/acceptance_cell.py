@@ -60,8 +60,9 @@ def verify_baseline(path, plan, cell, system, reference):
     if (not isinstance(calibration, dict) or calibration.get("system") != system
             or calibration.get("cacheStates") != expected["cacheStates"]):
         raise ValueError("the calibration and candidate must use the same reference host configuration and cache states")
-    if not all(acceptance_verdict.load_observation(calibration.get(key)) for key in ("loadBefore", "loadAfter")):
-        raise ValueError("missing reference host load observations in calibration")
+    acceptance_verdict.require_reference_start(calibration.get("loadBefore"), budget.get("maxReferenceLoad1Before"), "calibration")
+    if not acceptance_verdict.load_observation(calibration.get("loadAfter")):
+        raise ValueError("missing reference host load after calibration")
     positive = {name for name, row in cell["probes"].items() if row["outcome"] != "REFUSE"}
     if (baseline["status"] != "PASS" or baseline["corpus"] != expected["corpus"]
             or baseline["sourceRevision"] != expected["fixtureRevision"] or baseline["scopeSHA256"] != expected["scopeSHA256"]
@@ -118,6 +119,8 @@ def record(args, plan, cell):
         if performance:
             baseline = verify_baseline(getattr(args, "baseline", None), plan, cell, system, args.oracle)
             record.update(baselineSHA256=baseline, referenceLoadBefore=os.getloadavg())
+            acceptance_verdict.require_reference_start(record["referenceLoadBefore"], cell["budget"]["maxReferenceLoad1Before"],
+                                                       "candidate")
         invocation = ["campaign-replay", "--frontend", args.frontend, "--prepared", str(args.prepared), "--scope", str(args.scope),
                       "--oracle", str(args.oracle), "--broker", str(args.broker), "--backend", str(args.backend),
                       "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
