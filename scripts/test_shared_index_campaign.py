@@ -179,6 +179,17 @@ class TestScopeTests(unittest.TestCase):
 
 
 class NativeNavigationTests(unittest.TestCase):
+    def test_native_only_hybrid_evidence_requires_its_reported_coverage(self):
+        profile = {"target": "darwin/arm64", "cgo": True, "tags": [], "indexTests": True, "hybridIndexAvailable": False}
+        evidence = {"engine": "native-gopls", "coverage": "native-workspace", "profileKey": "native-profile",
+                    "identity": {"contextId": "native-context", "backendEpoch": 1, "generation": 1},
+                    "scope": {"goos": "darwin", "goarch": "arm64", "cgoEnabled": True, "savedFiles": True,
+                              "testScope": "native-workspace", "buildTags": None}}
+        acceptance_navigation.verify_navigation_context(profile, "hybrid", evidence)
+        for altered in (dict(evidence, coverage=None), dict(evidence, engine="shared-index")):
+            with self.assertRaisesRegex(ValueError, "different engine or coverage"):
+                acceptance_navigation.verify_navigation_context(profile, "hybrid", altered)
+
     def test_vendor_origin_refusal_requires_selected_vendor_sources_and_checks_both_operations(self):
         import scale_indexed_mcp
 
@@ -635,7 +646,11 @@ class CampaignVerdictTests(unittest.TestCase):
                       "candidateSHA256": identity["candidateSHA256"], "scopeSHA256": identity["scopeSHA256"],
                       "nativeOracleSHA256": scale.digest(oracle_path), "check": "navigation", "differences": {},
                       "answers": deepcopy(native["answers"]), "refusals": {"refusal": self.evidence["probes"]["refusal"]},
-                      "context": {"engine": "shared-index", "scope": {"mainModules": 1}},
+                      "context": {"engine": "shared-index", "scope": {"mainModules": 1, "savedFiles": True,
+                                                                     "tests": False, "cgoEnabled": False,
+                                                                     "goos": "linux", "goarch": "arm64", "buildTags": []},
+                                  "profileKey": self.digest, "identity": {"contextId": "indexed-context",
+                                                                         "backendEpoch": 1, "generation": 1}},
                       "checkout": checkout, "packageMembership": membership}
             record = dict(self.evidence, cell=key, frontend="indexed", identity=identity, planSHA256=scale.digest(plan_path),
                           probes=acceptance_cell.observed_probes(replay, native))
@@ -663,24 +678,36 @@ class CampaignVerdictTests(unittest.TestCase):
                 for malformed in (different, dict(replay, answers={}), dict(replay, answers=[]),
                                   dict(replay, checkout={**checkout, "afterSHA256": "d" * 64}),
                                   dict(replay, packageMembership={}),
-                                  dict(replay, context={"engine": "shared-index", "scope": {"mainModules": 0}})):
+                                  dict(replay, context=dict(replay["context"], scope=dict(replay["context"]["scope"], mainModules=0)))):
                     with self.subTest(replay=malformed):
                         pack(malformed)
                         with self.assertRaisesRegex(ValueError, "raw replay .*cell"):
                             verify()
+                context = replay["context"]
+                for field, altered in (("savedFiles", False), ("tests", True), ("cgoEnabled", True),
+                                       ("goarch", "amd64"), ("buildTags", ["foreign"])):
+                    with self.subTest(field=field):
+                        pack(dict(replay, context=dict(context, scope=dict(context["scope"], **{field: altered}))))
+                        with self.assertRaisesRegex(ValueError, "different source profile"):
+                            verify()
+                for field, altered in (("profileKey", ""), ("identity", {"contextId": "indexed-context", "generation": 1})):
+                    with self.subTest(field=field):
+                        pack(dict(replay, context=dict(context, **{field: altered})))
+                        with self.assertRaisesRegex(ValueError, "lacks profile or generation provenance"):
+                            verify()
                 pack(replay)
                 with self.assertRaisesRegex(ValueError, "broker inventory limit differs"):
                     limited = dict(replay, runtime={"inventoryLimitBytes": 512 << 20})
-                    acceptance_suite.verify_passing_replay(limited, native, cell, record, inventory_bytes=768 << 20)
+                    acceptance_suite.verify_passing_replay(limited, native, cell, record, profile=dict(recipe, maxInventoryBytes=768 << 20))
                 runtime = {"memoryKind": None, "operations": [{"operation": "definition", "probe": "definition", "status": "returned",
                                                                 "round": 0, "startMs": 25, "elapsedMs": 75}]}
                 performance = dict(cell, performanceRequired=True, budget={"baselineSHA256": scale.digest(oracle_path)})
                 timed = dict(replay, runtime=runtime)
                 timed_record = dict(record, metrics={"firstCorrectAnswerMs": 100})
-                acceptance_suite.verify_passing_replay(timed, native, performance, timed_record)
+                acceptance_suite.verify_passing_replay(timed, native, performance, timed_record, profile=recipe)
                 with self.assertRaisesRegex(ValueError, "raw replay timing differs"):
                     acceptance_suite.verify_passing_replay(timed, native, performance,
-                                                           dict(timed_record, metrics={"firstCorrectAnswerMs": 1}))
+                                                           dict(timed_record, metrics={"firstCorrectAnswerMs": 1}), profile=recipe)
                 substitute = "fixture/other/indexed"
                 cell["id"] = record["cell"] = substitute
                 scale.dump(plan_path, plan)

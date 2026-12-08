@@ -313,8 +313,7 @@ def performance_cell(args, plan, cell, go, root, retained, calibration):
                                  frontend=frontend, raw=raw, plan=args.output / "plan.json")
     record = acceptance_cell.record(invocation, plan, cell)
     if record["status"] == "PASS":
-        verify_passing_replay(acceptance_profiles.load(raw), native, cell, record,
-                              inventory_bytes=scope_spec.get("maxInventoryBytes"), main_modules=main_modules)
+        verify_passing_replay(acceptance_profiles.load(raw), native, cell, record, profile=scope_spec, main_modules=main_modules)
     scale.dump(evidence / (frontend + "-cell.json"), record)
     return record
 
@@ -568,8 +567,7 @@ def verify_host_evidence(path, report, profiles, sources, source_digest):
                     raise ValueError(f"the replay or oracle does not match the passing cell: {key}")
                 scope = (root / directory / "scope.json").resolve(strict=True)
                 frozen_scope, native, main_modules = verify_frozen_scope(root, scope, reference, cell)
-                verify_passing_replay(replay, native, cell, record, inventory_bytes=frozen_scope.get("maxInventoryBytes"),
-                                      main_modules=main_modules)
+                verify_passing_replay(replay, native, cell, record, profile=frozen_scope, main_modules=main_modules)
         records.append(record)
     actual = (acceptance_verdict.reduce(plan, scale.digest(plan_path), records, sources, source_digest)["cells"]
               if plan["cells"] else {})
@@ -610,6 +608,7 @@ def verify_frozen_scope(root, scope_file, reference, cell):
     query_ids = [query["id"] for query in queries]
     if (scope["profileID"] != identity["profile"] or scope["profileManifestSHA256"] != scale.digest(acceptance_profiles.PROFILES)
             or scope["target"] != target or identity["target"] != target or any(scope.get(key) != recipe.get(key) for key in fields)
+            or scope.get("hybridIndexAvailable", True) is not (not bool(recipe.get("indexedAdmission")))
             or "directoryFilters" in recipe and scope.get("directoryFilters") != recipe["directoryFilters"]
             or cell["probes"] != expected_probes(["tool-catalog"] if cell["frontend"] == "native" else query_ids, cell["frontend"], recipe)):
         raise ValueError(f"the passing scope differs from its pinned profile: {cell['id']}")
@@ -645,7 +644,7 @@ def verify_frozen_scope(root, scope_file, reference, cell):
     return scope, native, len(modules)
 
 
-def verify_passing_replay(replay, native, cell, record, *, inventory_bytes=None, main_modules=None):
+def verify_passing_replay(replay, native, cell, record, *, profile, main_modules=None):
     identity = cell["identity"]
     check = "navigation"
     if cell["frontend"] == "native":
@@ -663,13 +662,13 @@ def verify_passing_replay(replay, native, cell, record, *, inventory_bytes=None,
         raise ValueError(f"the raw replay embedded inputs differ from the oracle for the passing cell: {cell['id']}")
     if replay.get("packageMembership", {}) != native.get("packageMembership", {}):
         raise ValueError(f"the raw replay package membership differs from the oracle for the passing cell: {cell['id']}")
-    if main_modules is not None and check == "navigation" and cell["frontend"] in ("indexed", "hybrid"):
+    if check == "navigation" and cell["frontend"] in ("indexed", "hybrid"):
         context = replay.get("context")
-        scope = context.get("scope") if isinstance(context, dict) else None
-        reported = scope.get("mainModules") if isinstance(scope, dict) else None
-        if type(reported) is not int or reported != main_modules:
+        acceptance_navigation.verify_navigation_context(profile, cell["frontend"], context)
+        reported = context["scope"].get("mainModules")
+        if main_modules is not None and (type(reported) is not int or reported != main_modules):
             raise ValueError(f"the raw replay main-module count differs from the frozen cell: {cell['id']}")
-    if inventory_bytes is not None and replay["runtime"]["inventoryLimitBytes"] != inventory_bytes:
+    if (inventory_bytes := profile.get("maxInventoryBytes")) is not None and replay["runtime"]["inventoryLimitBytes"] != inventory_bytes:
         raise ValueError(f"the raw replay broker inventory limit differs from the frozen cell: {cell['id']}")
     if check == "tool-catalog":
         expected = {tool["name"]: tool for tool in native["nativeToolCatalog"]}

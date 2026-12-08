@@ -164,22 +164,38 @@ def mcp_catalog(peer, profile, frontend, native_reference, trace):
     return catalog["tools"]
 
 
-def navigation_context(profile, frontend, native_hybrid, payload, response):
+def verify_navigation_context(profile, frontend, observed):
+    native_hybrid = frontend == "hybrid" and not profile.get("hybridIndexAvailable", True)
+    if not isinstance(observed, dict) or not isinstance(observed.get("scope"), dict):
+        raise ValueError("MCP navigation reports a different source profile")
+    info = observed["scope"]
+    tests = (info.get("tests") is profile["indexTests"] if frontend == "indexed" else
+             info.get("testScope") == ("native-workspace" if native_hybrid else "included" if profile["indexTests"] else "excluded"))
+    tags = info.get("buildTags")
+    if (info.get("savedFiles") is not True or not tests or info.get("cgoEnabled") is not profile["cgo"]
+            or (info.get("goos"), info.get("goarch")) != tuple(profile["target"].split("/"))
+            or tags is not None and (not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags))
+            or sorted(tags or []) != sorted(profile["tags"])):
+        raise ValueError("MCP navigation reports a different source profile")
+    engine = "native-gopls" if native_hybrid else "shared-index"
+    if observed.get("engine") != engine or native_hybrid and observed.get("coverage") != "native-workspace":
+        raise ValueError("MCP navigation reports a different engine or coverage")
+    identity = observed.get("identity")
+    if (not isinstance(observed.get("profileKey"), str) or not observed["profileKey"]
+            or not isinstance(identity, dict) or not isinstance(identity.get("contextId"), str) or not identity["contextId"]
+            or any(type(identity.get(key)) is not int or identity[key] <= 0 for key in ("backendEpoch", "generation"))):
+        raise ValueError("MCP navigation lacks profile or generation provenance")
+
+
+def navigation_context(profile, frontend, payload, response):
     import scale_indexed_mcp
 
-    info = payload["scope"]
-    tests = (info["tests"] is profile["indexTests"] if frontend == "indexed" else
-             info["testScope"] == ("native-workspace" if native_hybrid else "included" if profile["indexTests"] else "excluded"))
-    if (info["savedFiles"] is not True or not tests or info["cgoEnabled"] != profile["cgo"]
-            or (info["goos"], info["goarch"]) != tuple(profile["target"].split("/"))
-            or sorted(info.get("buildTags") or []) != sorted(profile["tags"])):
-        raise ValueError("MCP navigation reports a different source profile")
     context = response["_meta"][scale_indexed_mcp.CONTEXT_META]
-    if not context.get("profileKey") or not all(context.get("identity", {}).get(key) for key in
-                                               ("contextId", "backendEpoch", "generation")):
-        raise ValueError("MCP navigation lacks profile or generation provenance")
-    observed = {"engine": payload["engine"], "profileKey": context["profileKey"],
-                "identity": context["identity"], "scope": info}
+    observed = {"engine": payload["engine"], "profileKey": context.get("profileKey"),
+                "identity": context.get("identity"), "scope": payload["scope"]}
+    if payload["engine"] == "native-gopls":
+        observed["coverage"] = payload.get("coverage")
+    verify_navigation_context(profile, frontend, observed)
     return observed
 
 
@@ -210,7 +226,7 @@ def mcp_answers(peer, profile, frontend, scope, selected, root, queries, trace):
                     raise ValueError(f"native-workspace hybrid query did not succeed: {error}")
             else:
                 payload = client.decode_call(response)
-            observed = navigation_context(profile, frontend, native_hybrid, payload, response)
+            observed = navigation_context(profile, frontend, payload, response)
             if provenance is not None and provenance != observed:
                 raise ValueError("indexed profile or generation changed during the saved-file replay")
             provenance = observed
@@ -241,7 +257,7 @@ def indexed_batches(peer, profile, scope, selected, root, queries, trace, maximu
         response = trace.call("indexed-batch", peer.call, "tools/call",
                               {"name": "goplsd_index_batch", "arguments": {"queries": [args for _, _, args in batch]}})
         payload = client.decode_call(response)
-        observed = navigation_context(profile, "indexed", False, payload, response)
+        observed = navigation_context(profile, "indexed", payload, response)
         if provenance is not None and provenance != observed:
             raise ValueError("indexed profile or generation changed between saved-file batches")
         provenance = observed
