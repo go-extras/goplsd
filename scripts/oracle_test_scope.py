@@ -18,6 +18,7 @@ PACKAGE_FIELDS = (
     "ImportPath", "Name", "Dir", "Module", "DepOnly", "Imports", "ImportMap", "EmbedPatterns",
 )
 TEST_FIELDS = ("TestGoFiles", "XTestGoFiles")
+TEST_EMBED_FIELDS = ("TestEmbedFiles", "XTestEmbedFiles")
 OFFLINE = {"GOPROXY": "off", "GOSUMDB": "off", "GOTOOLCHAIN": "local"}
 
 
@@ -42,7 +43,7 @@ def go_json(go, arguments, root, env, timeout, purpose):
 
 
 def graph(go, root, env, patterns, tags, timeout, tests=False):
-    flags = "-json=" + ",".join(PACKAGE_FIELDS + SOURCE_FIELDS + TEST_FIELDS)
+    flags = "-json=" + ",".join(PACKAGE_FIELDS + SOURCE_FIELDS + TEST_FIELDS + TEST_EMBED_FIELDS)
     arguments = ["list", "-deps", *(["-test"] if tests else []), "-pgo=off", flags, "-tags=" + ",".join(tags), *patterns]
     packages = {}
     for package in go_json(go, arguments, root, env, timeout, "production graph"):

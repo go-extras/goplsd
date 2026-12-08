@@ -288,9 +288,9 @@ python3 scripts/shared_index_oracle.py prepare-profile --prepared "$source" \
 
 The command requires the profile's pinned SDK and creates a module cache in
 the new profile directory. It records the selected main module directories,
-Go package and file counts, exact query IDs, and checkout proof in
-`preparation.json`. On success, use the generated `scope.json` and recorded
-query IDs with `campaign-oracle`. The workspace-vendor profile lists all
+Go package counts, selected source file counts and bytes by root, exact query
+IDs, and checkout proof in `preparation.json`. On success, use the generated
+`scope.json` and recorded query IDs with `campaign-oracle`. The workspace-vendor profile lists all
 selected main modules. Profiles labeled `anchor-packages` list the anchor
 packages and their local dependencies with the corresponding directory
 filters. Use the same frozen scope for replay. A profile that cannot produce
@@ -304,6 +304,11 @@ cgo disabled. Its probes pin generated Kubernetes and Swagger definitions and
 the vendored Kubernetes `runtime.Object` declaration. Both indexed operations
 must return `unsupported_index_query` from that same vendored declaration even
 though the selected Go graph includes it.
+Grafana's two workspace profiles load all 44 declared main modules and pin the
+workspace logger and generated server definition files. The filtered profile
+excludes `public/app/features` only. It blocks during preparation if the
+exclusion intersects a main module, selected package, or SDK-selected build
+input. The logger-module profile selects `pkg/infra/log` with `GOWORK=off`.
 The Hugo profiles resolve the same command call to `commands/deploy_off.go`
 and `commands/deploy.go`. Each records the checkout-relative paths and bytes
 of the production WASM files selected by the SDK's literal embed patterns in

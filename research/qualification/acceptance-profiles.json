@@ -29,7 +29,25 @@
       }
     },
     "grafana": {
-      "committed-workspace": {"root": ".", "workspace": "committed", "selection": "anchor-packages"}
+      "committed-workspace": {
+        "root": ".", "workspace": "committed", "selection": "main-modules",
+        "definitionFiles": {
+          "settings-workspace-logger": ["checkout", "pkg/infra/log/log.go"],
+          "server-generated-routes-loader": ["checkout", "pkg/server/wire_gen.go"]
+        }
+      },
+      "filtered-workspace": {
+        "root": ".", "workspace": "committed", "selection": "main-modules",
+        "directoryFilters": ["-public/app/features"],
+        "definitionFiles": {
+          "settings-workspace-logger": ["checkout", "pkg/infra/log/log.go"],
+          "server-generated-routes-loader": ["checkout", "pkg/server/wire_gen.go"]
+        }
+      },
+      "logger-module": {
+        "root": "pkg/infra/log", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {"logger-constructor": ["checkout", "log.go"]}
+      }
     },
     "x-tools-current": {
       "tools": {"root": ".", "workspace": "off", "selection": "anchor-packages"},

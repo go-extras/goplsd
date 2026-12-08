@@ -640,6 +640,47 @@ class CampaignVerdictTests(unittest.TestCase):
 
 
 class PackagedCellTests(unittest.TestCase):
+    def test_inventory_measures_selected_source_bytes_by_root(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-inventory-bytes-") as temporary:
+            root = Path(temporary).resolve()
+            checkout, cache = root / "checkout", root / "modcache"
+            checkout.mkdir()
+            cache.mkdir()
+            (checkout / "main.go").write_bytes(b"package main\n")
+            (cache / "dep.go").write_bytes(b"package dep\nconst Value = 1\n")
+            (cache / "not-selected.go").write_bytes(b"unused")
+            scope = oracle_test_scope.Scope({"checkout": checkout}, {"modcache": cache})
+            inventory = acceptance_profiles.profile_inventory({}, scope, {("checkout", "main.go"), ("modcache", "dep.go")})
+            self.assertEqual(inventory["goFilesByRoot"], {"checkout": 1, "modcache": 1})
+            self.assertEqual(inventory["goFileBytesByRoot"], {"checkout": 13, "modcache": 28})
+
+    def test_explicit_filters_preserve_the_selected_modules_packages_and_assets(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-filter-inputs-") as temporary:
+            root = Path(temporary).resolve()
+            frontend = root / "frontend"
+            frontend.mkdir()
+            packages = {"app": {"Dir": str(root), "GoFiles": ["main.go"]}}
+            modules = [root]
+            filters = ["-frontend"]
+
+            def verify(graph=packages, main=modules, tests=True):
+                acceptance_profiles.verify_filter_inputs(root, graph, main, filters, tests=tests)
+
+            verify()
+            with self.assertRaisesRegex(ValueError, "selected main module"):
+                verify(main=[frontend])
+            with self.assertRaisesRegex(ValueError, "selected Go package"):
+                verify({"app/frontend": {"Dir": str(frontend)}})
+            with self.assertRaisesRegex(ValueError, "selected build input"):
+                verify({"app": dict(packages["app"], EmbedFiles=["frontend/asset.txt"])})
+            test_source = {"app": dict(packages["app"], TestGoFiles=["frontend/embedded_test.go"])}
+            verify(test_source, tests=False)
+            with self.assertRaisesRegex(ValueError, "selected build input"):
+                verify(test_source)
+            test_embed = {"app": dict(packages["app"], XTestEmbedFiles=["frontend/test-data.txt"])}
+            with self.assertRaisesRegex(ValueError, "selected build input"):
+                verify(test_embed)
+
     def test_candidate_archive_revision_and_both_executables_are_bound(self):
         args = SimpleNamespace(archive=Path("fixture.zip"), broker=Path("goplsd"), backend=Path("gopls"),
                                backend_manifest=Path("gopls.manifest.json"))
@@ -734,6 +775,25 @@ class PackagedCellTests(unittest.TestCase):
                 self.assertEqual(recipe["definitionFiles"]["hugo-deploy-command"], ["checkout", f"commands/{filename}"])
                 self.assertEqual(recipe["embedFiles"], {"github.com/gohugoio/hugo/internal/warpc": assets})
                 self.assertTrue({"hugo-deploy-command", "hugo-wasm-webp"} <= {query["id"] for query in queries})
+
+    def test_grafana_profiles_keep_full_workspace_and_an_independent_logger_module(self):
+        def load(name):
+            return acceptance_profiles.load_recipe({"corpus": "grafana"}, name)
+
+        complete, modules, queries = load("committed-workspace")
+        filtered, filtered_modules, filtered_queries = load("filtered-workspace")
+        logger, logger_modules, logger_queries = load("logger-module")
+        self.assertEqual(len(modules), 44)
+        self.assertEqual((complete["selection"], filtered["selection"]), ("main-modules", "main-modules"))
+        self.assertEqual((filtered_modules, filtered_queries), (modules, queries))
+        self.assertEqual(filtered["directoryFilters"], ["-public/app/features"])
+        self.assertEqual(complete["definitionFiles"], filtered["definitionFiles"])
+        self.assertEqual(complete["definitionFiles"], {
+            "settings-workspace-logger": ["checkout", "pkg/infra/log/log.go"],
+            "server-generated-routes-loader": ["checkout", "pkg/server/wire_gen.go"],
+        })
+        self.assertEqual((logger["workspace"], logger_modules), ("off", ["pkg/infra/log"]))
+        self.assertEqual({query["module"] for query in logger_queries}, {"pkg/infra/log"})
 
     def test_suite_selection_cannot_drop_cells_from_the_default_matrix(self):
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)

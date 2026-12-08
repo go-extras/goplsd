@@ -75,6 +75,12 @@ def load_recipe(source, name):
                 (recipe["indexTests"] or q["scope"] != "test")]
     if not selected or recipe["selection"] not in ("anchor-packages", "main-modules"):
         raise ValueError("invalid campaign package selection")
+    if "directoryFilters" in recipe:
+        filters = recipe["directoryFilters"]
+        if (recipe["selection"] != "main-modules" or not isinstance(filters, list) or not filters
+                or any(not isinstance(item, str) or not item.startswith("-") or item[1:] in ("", ".") or Path(item[1:]).is_absolute()
+                       or ".." in Path(item[1:]).parts or Path(item[1:]).as_posix() != item[1:] for item in filters)):
+            raise ValueError("explicit filters must exclude named directories from a full module profile")
     definition_queries = {q["id"] for q in selected if "definition" in q["operations"]}
     for query, location in recipe.get("definitionFiles", {}).items():
         if (query not in definition_queries or not isinstance(location, list) or len(location) != 2
@@ -109,10 +115,37 @@ def load_recipe(source, name):
 
 
 def profile_inventory(packages, scope, files):
-    roots = {identity: sum(name == identity for name, _ in files) for identity, _ in scope.roots}
+    paths = dict(scope.roots)
+    counts = dict.fromkeys(paths, 0)
+    sizes = dict.fromkeys(paths, 0)
+    for identity, relative in files:
+        counts[identity] += 1
+        sizes[identity] += (paths[identity] / relative).stat().st_size
     return {"packageVariants": len(packages),
             "mainPackageVariants": sum(bool((row.get("Module") or {}).get("Main")) for row in packages.values()),
-            "selectedGoFiles": len(files), "goFilesByRoot": roots}
+            "selectedGoFiles": len(files), "goFilesByRoot": counts, "goFileBytesByRoot": sizes}
+
+
+def verify_filter_inputs(root, packages, module_roots, filters, *, tests):
+    """Reject explicit exclusion of any SDK-selected package or input."""
+    excluded = [root / item[1:] for item in filters]
+    if any(not directory.is_dir() or directory.resolve() != directory for directory in excluded):
+        raise ValueError("an explicit exclusion does not name a physical checkout directory")
+    if any(directory.is_relative_to(path) for directory in module_roots for path in excluded):
+        raise ValueError("an explicit filter excludes a selected main module")
+    fields = oracle_test_scope.SOURCE_FIELDS
+    if tests:
+        fields += oracle_test_scope.TEST_FIELDS + oracle_test_scope.TEST_EMBED_FIELDS
+    for package in packages.values():
+        directory = Path(package["Dir"])
+        if not directory.is_relative_to(root):
+            continue
+        if any(directory.is_relative_to(path) or directory.resolve().is_relative_to(path) for path in excluded):
+            raise ValueError("an explicit filter excludes a selected Go package")
+        inputs = (directory / file for field in fields for file in package.get(field, ()))
+        for source in inputs:
+            if any(source.is_relative_to(path) or source.resolve().is_relative_to(path) for path in excluded):
+                raise ValueError("an explicit filter excludes a selected build input")
 
 
 def main_modules(go, root, repository, env, expected, timeout):
@@ -233,6 +266,9 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
         observed_modules = main_modules(go, root, repository, offline, modules, timeout)
         scope = oracle_test_scope.Scope(targets, {"sdk": toolchain["GOROOT"], "modcache": str(cache)})
         files = scope.selected_sources(graph, tests)
+        if explicit_filters := recipe.get("directoryFilters"):
+            module_roots = [repository / module["directory"] for module in observed_modules]
+            verify_filter_inputs(root, graph, module_roots, explicit_filters, tests=tests)
         inventory = profile_inventory(graph, scope, files)
         embeds = oracle_test_scope.embedded_inputs(scope, graph, recipe.get("embedFiles", {}))
         inactive = [q["id"] for q in queries if scope.identify(repository / q["file"]) not in files]
@@ -248,7 +284,7 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
             mirror, mirror_proof = oracle_test_scope.build_mirror(go, repository, directory / "test-free-source",
                                                                   ({name: Path(path) for name, path in targets.items()}, offline, patterns),
                                                                   scope.fixed, graph, tags, timeout)
-    filters = ["-", *(f"+{item}" for item in selected)] if selected and selected != ["."] else []
+    filters = recipe.get("directoryFilters", ["-", *(f"+{item}" for item in selected)] if selected and selected != ["."] else [])
     spec = {key: recipe[key] for key in ("moduleMode", "indexTests", "cgo", "tags")}
     spec.update(profileID=name, profileManifestSHA256=scale.digest(PROFILES), moduleCache=str(cache), target=target,
                 directoryFilters=filters, captureNativeCatalog=True, warmRepeats=warm_repeats,
@@ -272,7 +308,7 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
             "sourceRevision": source["revision"], "queries": query_ids, "mainModules": observed_modules,
             "scopeSHA256": scale.digest(directory / "scope.json"), "sdkSHA256": scale.digest(go),
             "inventory": inventory, "moduleMetadataCount": metadata_modules, "checkout": observed, "testExcludedProof": mirror_proof,
-            "embeddedInputs": embeds,
+            "embeddedInputs": embeds, "directoryFilters": filters,
             "nativePreflight": native_preflight, "compiler": compiler, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
 
 

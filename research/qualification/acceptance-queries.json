@@ -785,6 +785,26 @@
             "references"
           ],
           "includeDeclaration": true
+        },
+        {
+          "id": "settings-workspace-logger",
+          "file": "pkg/setting/setting.go",
+          "anchor": "Logger: log.New(\"settings\"),",
+          "token": "New",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        },
+        {
+          "id": "server-generated-routes-loader",
+          "file": "pkg/server/routes_loader.go",
+          "anchor": "if cloud, err := InitializeCloudRoutesLoader(",
+          "token": "InitializeCloudRoutesLoader",
+          "module": ".",
+          "scope": "workspace",
+          "operations": ["definition", "references"],
+          "includeDeclaration": true
         }
       ]
     },

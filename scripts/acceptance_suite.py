@@ -419,6 +419,7 @@ def verify_frozen_scope(root, scope_file, reference, cell):
     query_ids = [query["id"] for query in queries]
     if (scope["profileID"] != identity["profile"] or scope["profileManifestSHA256"] != scale.digest(acceptance_profiles.PROFILES)
             or scope["target"] != target or identity["target"] != target or any(scope.get(key) != recipe.get(key) for key in fields)
+            or "directoryFilters" in recipe and scope.get("directoryFilters") != recipe["directoryFilters"]
             or cell["probes"] != expected_probes(["tool-catalog"] if cell["frontend"] == "native" else query_ids, cell["frontend"], recipe)):
         raise ValueError(f"the passing scope differs from its pinned profile: {cell['id']}")
     native = acceptance_profiles.load(reference)
