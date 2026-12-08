@@ -291,6 +291,17 @@ jobs:
               for key, value in {"GOPLSD_TEST_BINARY": binary, "GOPLSD_TEST_GOPLSD": binary, "GOPLSD_TEST_PRIVATE_GOPLS": destination / "bin" / ("gopls" + suffix), "GO": pathlib.Path(shutil.which("go")).resolve()}.items():
                   output.write(f"{key}={value}\n")
           PY
+      - name: Select the pinned previous release for the upgrade cell
+        # Only a digest pinned in the record is fetched, verified and
+        # extracted; a blocked or not applicable target passes its reason to
+        # TestNativePreviousReleaseUpgrade, which then skips instead of
+        # passing. The download carries no quarantine attribute, so an older
+        # unnotarized macOS release still runs on the signed path.
+        run: |
+          python scripts/previous_release.py prepare --target "$TARGET" \
+            --destination "$RUNNER_TEMP/goplsd previous žluťoučký-$TARGET" \
+            --evidence "dist/previous-release-$TARGET.json" \
+            --github-env "$GITHUB_ENV"
       - name: Verify the Windows publisher checks against signed and unsigned executables
         if: runner.os == 'Windows' && env.GOPLSD_TEST_WINDOWS_SIGNED != '1'
         shell: pwsh

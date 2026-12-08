@@ -441,7 +441,9 @@ and its archive per target are pinned in
 [previous-release.json](../research/qualification/previous-release.json). A
 target whose archive digest is not pinned yet is blocked. v0.1.0 has no Linux
 arm64 archive, so that target's upgrade cell is not applicable. Neither verdict
-counts as a pass. Release qualification does not run this test yet.
+counts as a pass. Each native job selects its target's pinned package, runs
+the test when one is ready and stores the verdict as
+`previous-release-<target>.json` beside its native evidence.
 
 Rollback selects the retained executable generation and reinitializes supported
 clients; abandoned unsaved editor state is never recovered by the daemon.
