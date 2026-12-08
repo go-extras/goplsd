@@ -26,6 +26,15 @@ def native_tools(go, backend, path):
             "sdkSHA256": scale.digest(go), "goVersion": scale.run(go, "version")}
 
 
+def alias_spelling(scope, path):
+    """Spell an aliased location relative to the declared root it starts in, without private prefixes."""
+    for name, root in scope.roots:
+        for base in (root, Path(os.path.abspath(root))):
+            if str(path).startswith(str(base) + os.sep):
+                return f"{name}:{str(path)[len(str(base)) + 1:]}"
+    return "/".join(Path(path).parts[-6:])
+
+
 def normalized_locations(scope, selected, response):
     if isinstance(response, dict):
         response = [response]
@@ -40,7 +49,7 @@ def normalized_locations(scope, selected, response):
             raise ValueError(f"native location outside selected source files: {identity[0]}:{identity[1]}")
         if path != physical and scope.selected_aliases.get(path) != physical:
             raise ValueError(f"native location outside selected source files: {identity[0]}:{identity[1]} "
-                             "through an unexpected alias")
+                             f"through an unexpected alias: {alias_spelling(scope, path)}")
         interval = item.get("targetSelectionRange") or item["range"]
         lines = physical.read_text(encoding="utf-8").split("\n")
         start = oracle.checked_position(interval["start"], lines)
