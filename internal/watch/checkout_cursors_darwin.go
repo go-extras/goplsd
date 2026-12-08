@@ -6,7 +6,6 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
-	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -35,7 +34,7 @@ func newCheckoutDirectoryCursors() *checkoutDirectoryCursors {
 	return &checkoutDirectoryCursors{limit: int64(count), files: make(map[string]*os.File)} // #nosec G115 -- count is bounded above.
 }
 
-func (c *checkoutDirectoryCursors) take(parent *os.File, name, path string) (*os.File, fs.FileInfo) {
+func (c *checkoutDirectoryCursors) take(path string) (*os.File, fs.FileInfo) {
 	if c == nil {
 		return nil, nil
 	}
@@ -47,7 +46,7 @@ func (c *checkoutDirectoryCursors) take(parent *os.File, name, path string) (*os
 		return nil, nil
 	}
 	info, err := file.Stat()
-	if err == nil && sameCheckoutCursorBinding(int(parent.Fd()), name, info) {
+	if err == nil && info.IsDir() {
 		if _, err := file.Seek(0, io.SeekStart); err == nil {
 			return file, info
 		}
@@ -55,20 +54,6 @@ func (c *checkoutDirectoryCursors) take(parent *os.File, name, path string) (*os
 	_ = file.Close() //nolint:errcheck // Discard the cursor when it cannot be validated.
 	retainedCheckoutCursors.Add(-1)
 	return nil, nil
-}
-
-func sameCheckoutCursorBinding(parent int, name string, opened fs.FileInfo) bool {
-	stat, ok := opened.Sys().(*syscall.Stat_t)
-	if !ok || !opened.IsDir() {
-		return false
-	}
-	var current unix.Stat_t
-	// This binds the open vnode to its live name. getattrlistbulk separately
-	// authorizes directory listing and search for the full attribute mask on
-	// every call, including through a previously opened descriptor.
-	return unix.Fstatat(parent, name, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
-		current.Dev == stat.Dev && current.Ino == stat.Ino && current.Mode == stat.Mode &&
-		current.Size == stat.Size && current.Mtim.Sec == stat.Mtimespec.Sec && current.Mtim.Nsec == stat.Mtimespec.Nsec
 }
 
 func (c *checkoutDirectoryCursors) retain(path string, file *os.File, borrowed bool) bool {

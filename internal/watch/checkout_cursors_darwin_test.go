@@ -5,12 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-func TestCheckoutCursorRechecksLiveChildName(t *testing.T) {
+func TestCheckoutCursorKeepsTheObservedInodeAlive(t *testing.T) {
 	root := t.TempDir()
 	child := filepath.Join(root, "child")
 	if err := os.Mkdir(child, 0o700); err != nil {
@@ -37,7 +38,7 @@ func TestCheckoutCursorRechecksLiveChildName(t *testing.T) {
 	if !cursors.retain(child, file, false) {
 		t.Fatalf("could not retain cursor: %v", file.Close())
 	}
-	returned, _ := cursors.take(parent, "child", child)
+	returned, _ := cursors.take(child)
 	if returned != file {
 		t.Fatal("an unchanged child could not borrow its cursor")
 	}
@@ -50,9 +51,69 @@ func TestCheckoutCursorRechecksLiveChildName(t *testing.T) {
 	if err := os.Symlink(child+"-old", child); err != nil {
 		t.Fatal(err)
 	}
-	if returned, _ := cursors.take(parent, "child", child); returned != nil {
-		cursors.retain(child, returned, true)
-		t.Fatal("a symlink replacement retained the previous directory cursor")
+	replacement, err := os.Lstat(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	returned, info := cursors.take(child)
+	if returned == nil || !cursors.retain(child, returned, true) {
+		t.Fatal("could not park borrowed cursor after replacement")
+	}
+	if returned != file || os.SameFile(info, replacement) {
+		t.Fatal("a replacement rebound the retained cursor")
+	}
+	if opened, _, err := openBulkDirectory(parent, "child"); err == nil {
+		t.Fatalf("the current directory entry was resolved through its symlink: %v", opened.Close())
+	}
+}
+
+func TestDeepDirectoryFenceRejectsRestoredModificationTime(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "first")
+	second := filepath.Join(root, "other")
+	for _, path := range []string{first, second} {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamp := time.Unix(1_000_000, 0)
+	stampRoot := func() {
+		t.Helper()
+		if err := os.Chtimes(root, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stampRoot()
+	directory, err := os.Open(root) // #nosec G304 -- root is the test's owned temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := directory.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	before, err := directory.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other", first); err != nil {
+		t.Fatal(err)
+	}
+	stampRoot()
+	after, err := directory.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) || before.Mode() != after.Mode() ||
+		before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("the replacement failed to preserve the basic directory fence")
+	}
+	if sameDeepDirectoryFence(before, after) {
+		t.Fatal("a namespace replacement with restored mtime passed the directory fence")
 	}
 }
 

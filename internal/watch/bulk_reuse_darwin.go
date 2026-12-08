@@ -403,8 +403,17 @@ func (proof *bulkDirectoryProof) walkDeep(ctx context.Context, directory *os.Fil
 		return false
 	}
 	after, err := directory.Stat()
-	return err == nil && os.SameFile(opened, after) && after.Mode() == opened.Mode() &&
-		after.Size() == opened.Size() && after.ModTime().Equal(opened.ModTime())
+	return err == nil && sameDeepDirectoryFence(opened, after)
+}
+
+// The parent enumeration binds each retained child descriptor by device and
+// inode. Fence the parent's namespace through the end of its child proofs,
+// including changes whose modification time was explicitly restored.
+func sameDeepDirectoryFence(opened, after fs.FileInfo) bool {
+	beforeStat, beforeOK := opened.Sys().(*syscall.Stat_t)
+	afterStat, afterOK := after.Sys().(*syscall.Stat_t)
+	return beforeOK && afterOK && os.SameFile(opened, after) && after.Mode() == opened.Mode() &&
+		after.Size() == opened.Size() && after.ModTime().Equal(opened.ModTime()) && beforeStat.Ctimespec == afterStat.Ctimespec
 }
 
 func (proof *bulkDirectoryProof) verifyDeepFilesystem(directory *os.File, opened fs.FileInfo) bool {
@@ -472,7 +481,9 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 	}
 	child := manifest.nodes[index]
 	name := child.path[child.nameOffset:]
-	nested, opened := proof.cursors.take(parent, name, child.path)
+	// readDeep recorded this child's live binding under the open
+	// parent. The parked descriptor keeps its inode from being recycled.
+	nested, opened := proof.cursors.take(child.path)
 	reused := nested != nil
 	if !reused {
 		var err error
