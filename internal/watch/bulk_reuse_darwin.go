@@ -339,7 +339,7 @@ func (proof *bulkDirectoryProof) matchesDeepTree(ctx context.Context, directory 
 		return false
 	}
 	streamInfo, err := stream.Stat()
-	valid := err == nil && os.SameFile(opened, streamInfo) && proof.matchDeepStream(ctx, stream, streamInfo, manifest, entries, index, cutoff)
+	valid := err == nil && os.SameFile(opened, streamInfo) && proof.matchDeepStream(ctx, stream, streamInfo, manifest, entries, index, cutoff, nil)
 	return stream.Close() == nil && valid
 }
 
@@ -358,7 +358,7 @@ func (proof *bulkDirectoryProof) openVerifiedDeepChild(ctx context.Context, pare
 	}
 	opened, err := stream.Stat()
 	if err == nil && opened.Mode() == mode && opened.IsDir() &&
-		proof.matchDeepStream(ctx, stream, opened, manifest, entries, index, cutoff) {
+		proof.matchDeepStream(ctx, stream, opened, manifest, entries, index, cutoff, nil) {
 		return stream, opened
 	}
 	//nolint:errcheck // The proof already failed, and the stream is never reused.
@@ -367,7 +367,7 @@ func (proof *bulkDirectoryProof) openVerifiedDeepChild(ctx context.Context, pare
 }
 
 func (proof *bulkDirectoryProof) matchDeepStream(ctx context.Context, stream *os.File, opened fs.FileInfo,
-	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
+	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time, verifyBinding func() bool,
 ) bool {
 	if proof.page == nil {
 		proof.page = make([]byte, 64<<10)
@@ -381,11 +381,11 @@ func (proof *bulkDirectoryProof) matchDeepStream(ctx context.Context, stream *os
 	}
 	clear(proof.seen)
 	proof.verifiedDevice = false
-	return proof.walkDeep(ctx, stream, opened, manifest, entries, index, cutoff)
+	return proof.walkDeep(ctx, stream, opened, manifest, entries, index, cutoff, verifyBinding)
 }
 
 func (proof *bulkDirectoryProof) walkDeep(ctx context.Context, directory *os.File, opened fs.FileInfo,
-	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
+	manifest *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time, verifyBinding func() bool,
 ) bool {
 	if !proof.verifyDeepFilesystem(directory, opened) {
 		return false
@@ -401,6 +401,9 @@ func (proof *bulkDirectoryProof) walkDeep(ctx context.Context, directory *os.Fil
 	}
 	if !proof.walkDeepChildren(ctx, directory, manifest, entries, index, cutoff) {
 		return false
+	}
+	if verifyBinding != nil {
+		return verifyBinding()
 	}
 	after, err := directory.Stat()
 	return err == nil && sameDeepDirectoryFence(opened, after)
@@ -486,7 +489,12 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 	// Keeping the descriptor open prevents its inode from being recycled.
 	nested, opened := proof.cursors.take(child.path)
 	reused := nested != nil
-	if !reused {
+	var verifyBinding func() bool
+	if reused {
+		// The live-name stat proves the same metadata as a descriptor
+		// stat once it has reestablished the identity of the open vnode.
+		verifyBinding = func() bool { return sameCheckoutCursorBinding(parent, name, opened) }
+	} else {
 		var err error
 		nested, opened, err = openBulkDirectory(parent, name)
 		if err != nil {
@@ -495,12 +503,9 @@ func (proof *bulkDirectoryProof) walkDeepChild(ctx context.Context, parent *os.F
 	}
 	valid := opened.Mode() == entries[child.path].Mode && proof.sameDeepDirectory(child.directory, opened)
 	if valid && worker == proof {
-		valid = worker.walkDeep(ctx, nested, opened, manifest, entries, index, cutoff)
+		valid = worker.walkDeep(ctx, nested, opened, manifest, entries, index, cutoff, verifyBinding)
 	} else if valid {
-		valid = worker.matchDeepStream(ctx, nested, opened, manifest, entries, index, cutoff)
-	}
-	if valid && reused {
-		valid = sameCheckoutCursorBinding(parent, name, opened)
+		valid = worker.matchDeepStream(ctx, nested, opened, manifest, entries, index, cutoff, verifyBinding)
 	}
 	if valid && ctx.Err() == nil && proof.cursors.retain(child.path, nested, opened, reused) {
 		return true
