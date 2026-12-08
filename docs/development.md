@@ -278,6 +278,26 @@ either offline connection, then removes its owned temporary directories.
 It checks the released Ptah SQL parser and the target-specific Tailscale
 definition. Its results cover those two probes.
 
+For a corpus profile, select a name from
+[acceptance-profiles.json](../research/qualification/acceptance-profiles.json)
+and prepare it after `prepare-source`:
+
+```sh
+python3 scripts/shared_index_oracle.py prepare-profile --prepared "$source" \
+  --profile tools --go "$go" --directory "$profile" --timeout 600
+```
+
+The command requires the profile's pinned SDK and creates a module cache in
+the new profile directory. It records the selected main module directories,
+Go package and file counts, exact query IDs, and checkout proof in
+`preparation.json`. On success, use the generated `scope.json` and recorded
+query IDs with `campaign-oracle`. The workspace-vendor profile lists all
+selected main modules. Profiles labeled `anchor-packages` list the anchor
+packages and their local dependencies with the corresponding directory
+filters. Use the same frozen scope for replay. A profile that cannot produce
+its selected graph offline or include its frozen anchors is blocked during
+preparation.
+
 Use `campaign-cell` to replay a packaged candidate for one cell in a frozen
 plan. It takes the replay inputs plus `--plan`, `--cell`, `--archive`, and
 `--raw`. It verifies the archive digest, source revision, target, and both

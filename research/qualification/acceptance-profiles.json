@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "defaults": {
+    "target": "linux/amd64",
+    "sdk": "go1.27.4",
+    "moduleMode": "readonly",
+    "indexTests": true,
+    "cgo": false,
+    "tags": []
+  },
+  "corpora": {
+    "ptah-current": {
+      "released": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
+      "provider-sdk": {"root": "provider-sdk", "workspace": "off", "selection": "anchor-packages"}
+    },
+    "kubernetes": {
+      "staging-vendor": {"root": ".", "workspace": "committed", "selection": "main-modules", "moduleMode": "vendor"}
+    },
+    "etcd": {
+      "committed-workspace": {"root": ".", "workspace": "committed", "selection": "anchor-packages"}
+    },
+    "grafana": {
+      "committed-workspace": {"root": ".", "workspace": "committed", "selection": "anchor-packages"}
+    },
+    "x-tools-current": {
+      "tools": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
+      "gopls-source": {"root": "gopls", "workspace": "off", "selection": "anchor-packages"}
+    },
+    "prometheus": {
+      "string-labels": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
+      "slice-labels": {"root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["slicelabels"]},
+      "dedupe-labels": {"root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["dedupelabels"]}
+    },
+    "cilium": {
+      "linux-vendor": {"root": ".", "workspace": "off", "selection": "anchor-packages", "moduleMode": "vendor"}
+    },
+    "tailscale": {
+      "linux-amd64": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
+      "linux-arm64": {"root": ".", "workspace": "off", "selection": "anchor-packages", "target": "linux/arm64"},
+      "darwin-amd64": {"root": ".", "workspace": "off", "selection": "anchor-packages", "target": "darwin/amd64"},
+      "darwin-arm64": {"root": ".", "workspace": "off", "selection": "anchor-packages", "target": "darwin/arm64"},
+      "windows-amd64": {"root": ".", "workspace": "off", "selection": "anchor-packages", "target": "windows/amd64"},
+      "no-ssh": {"root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["ts_omit_ssh"]}
+    },
+    "go-ethereum": {
+      "pure-go": {"root": ".", "workspace": "off", "selection": "anchor-packages"}
+    },
+    "hugo": {
+      "default": {"root": ".", "workspace": "off", "selection": "anchor-packages"},
+      "deploy": {"root": ".", "workspace": "off", "selection": "anchor-packages", "tags": ["withdeploy"]}
+    }
+  }
+}

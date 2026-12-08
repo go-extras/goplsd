@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import acceptance_cell
 import acceptance_navigation
+import acceptance_profiles
 import acceptance_smoke
 import acceptance_verdict
 import oracle_test_scope
@@ -468,9 +469,24 @@ class PackagedCellTests(unittest.TestCase):
             env = scale.environment(scratch, go, offline=True)
             env.update(GOWORK="off", GOFLAGS="-mod=readonly")
             Path(env["HOME"]).mkdir()
-            patterns, directories = acceptance_smoke.local_dependency_scope(go, root, env, "probe", 30)
+            patterns, directories = acceptance_profiles.local_dependency_scope(go, root, env, ["probe"], 30)
             self.assertEqual(directories, ["dep", "more", "probe"])
             self.assertEqual(patterns, ["./dep/...", "./more/...", "./probe/..."])
+
+    def test_pinned_profiles_cover_all_corpora_and_query_origins(self):
+        catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)["corpora"]
+        sources = acceptance_profiles.load(shared_index_oracle.ACCEPTANCE_SOURCES)["corpora"]
+        queries = acceptance_profiles.load(shared_index_oracle.ACCEPTANCE_QUERIES)["corpora"]
+        self.assertEqual(set(catalog), {fixture["id"] for fixture in sources})
+        for fixture in sources:
+            corpus = fixture["id"]
+            covered = set()
+            for name in catalog[corpus]:
+                profile, modules, selected = acceptance_profiles.load_recipe({"corpus": corpus}, name)
+                self.assertIn(profile["target"], shared_index_oracle.ANALYSIS_TARGETS)
+                self.assertTrue(all(query["module"] in modules for query in selected))
+                covered.update(query["id"] for query in selected)
+            self.assertEqual(covered, {query["id"] for query in queries[corpus]["queries"]}, corpus)
 
 
 if __name__ == "__main__":

@@ -5,10 +5,9 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
-import time
 
 import acceptance_guard
-import oracle_test_scope
+import acceptance_profiles
 import scale
 import shared_index_oracle as oracle
 
@@ -32,31 +31,6 @@ def assert_scope(corpus, target, result):
             raise ValueError("Tailscale definition did not resolve to the selected platform source")
 
 
-def local_dependency_scope(go, root, env, package, timeout):
-    """Close the package selection under local dependencies and filter prefixes."""
-    directories = {Path(package)}
-    deadline = time.monotonic() + timeout
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("smoke package-scope preparation timed out")
-        patterns = [f"./{directory.as_posix()}/..." for directory in sorted(directories)]
-        command = ["list", "-deps", "-test", "-pgo=off", "-json=Dir", *patterns]
-        closure = set(directories)
-        for item in oracle_test_scope.go_json(go, command, root, env, remaining, "smoke dependency graph"):
-            if not item.get("Dir"):
-                continue
-            directory = Path(item["Dir"]).resolve(strict=True)
-            if directory.is_relative_to(root):
-                closure.add(directory.relative_to(root))
-        # A filter includes package directories below it. List those patterns
-        # in the next pass as well, so additional packages retain their imports.
-        reduced = {directory for directory in closure if not any(parent in closure for parent in directory.parents)}
-        if reduced == directories:
-            return patterns, sorted(directory.as_posix() for directory in directories)
-        directories = reduced
-
-
 def run_corpus(args, go, corpus, scratch):
     package, query = SMOKE[corpus]
     scratch.mkdir()
@@ -72,7 +46,9 @@ def run_corpus(args, go, corpus, scratch):
     goos, goarch = args.target.split("/")
     setup.update(GOOS=goos, GOARCH=goarch, GOWORK="off", GOFLAGS="-mod=readonly")
     with acceptance_guard.read_only_checkout(root):
-        patterns, directories = local_dependency_scope(go, root, setup, package, args.timeout)
+        patterns, directories = acceptance_profiles.local_dependency_scope(go, root, setup, [package], args.timeout)
+    if directories == ["."]:
+        raise ValueError("the short smoke dependency scope expanded to the whole main module")
     scope_file, native_file, product_file = (scratch / name for name in ("scope.json", "oracle.json", "product.json"))
     scale.dump(scope_file, {"target": args.target, "moduleMode": "readonly", "tags": [], "cgo": False, "indexTests": True,
                             "moduleCache": setup["GOMODCACHE"], "directoryFilters": ["-", *("+" + item for item in directories)],

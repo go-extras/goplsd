@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 
 import scale
@@ -26,18 +27,22 @@ class TestScopeBlocked(ValueError):
 def go_json(go, arguments, root, env, timeout, purpose):
     try:
         output = scale.run(go, *arguments, cwd=root, env=env, timeout=timeout)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        raise TestScopeBlocked(f"cannot list the test-excluded {purpose}") from error
+    except subprocess.CalledProcessError as error:
+        raise TestScopeBlocked(f"cannot list the {purpose}: go list exited with status {error.returncode}") from error
+    except subprocess.TimeoutExpired as error:
+        raise TestScopeBlocked(f"cannot list the {purpose}: go list exceeded its deadline") from error
     decoder = json.JSONDecoder()
-    while output:
-        item, end = decoder.raw_decode(output)
-        output = output[end:].lstrip()
+    whitespace = re.compile(r"\s*")
+    offset = whitespace.match(output).end()
+    while offset < len(output):
+        item, end = decoder.raw_decode(output, offset)
+        offset = whitespace.match(output, end).end()
         yield item
 
 
 def graph(go, root, env, patterns, tags, timeout, tests=False):
     flags = "-json=" + ",".join(PACKAGE_FIELDS + SOURCE_FIELDS + TEST_FIELDS)
-    arguments = ["list", "-deps", *(["-test"] if tests else []), flags, "-tags=" + ",".join(tags), *patterns]
+    arguments = ["list", "-deps", *(["-test"] if tests else []), "-pgo=off", flags, "-tags=" + ",".join(tags), *patterns]
     packages = {}
     for package in go_json(go, arguments, root, env, timeout, "production graph"):
         if package["ImportPath"] in packages:

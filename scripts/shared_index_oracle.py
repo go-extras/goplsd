@@ -817,6 +817,9 @@ def main(argv=None):
         return verify_mirror(argv[1:])
     if argv[:1] == ["prepare-source"]:
         return prepare_acceptance_source(argv[1:])
+    if argv[:1] == ["prepare-profile"]:
+        import acceptance_profiles
+        return acceptance_profiles.main(argv[1:])
     if argv[:1] == ["campaign-report"]:
         return report_campaign(argv[1:])
     if argv[:1] == ["campaign-oracle"]:

@@ -1,0 +1,176 @@
+"""Prepare pinned campaign profiles for offline oracle and candidate runs."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import time
+
+import acceptance_guard
+import oracle_test_scope
+import scale
+import shared_index_oracle as oracle
+
+
+PROFILES = oracle.ACCEPTANCE_SOURCES.with_name("acceptance-profiles.json")
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def package_patterns(directories):
+    return ["./..." if directory == Path(".") else f"./{directory.as_posix()}/..."
+            for directory in sorted(directories)]
+
+
+def local_dependency_scope(go, root, env, packages, timeout, *, tags=(), vendor=False, tests=True):
+    """Close the package selection under local dependencies and filter prefixes."""
+    directories = {Path(package) for package in packages}
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("dependency-closed package selection timed out")
+        patterns = package_patterns(directories)
+        command = ["list", "-deps", *(["-test"] if tests else []), "-pgo=off",
+                   "-tags=" + ",".join(tags), "-json=Dir", *patterns]
+        closure = set(directories)
+        for item in oracle_test_scope.go_json(go, command, root, env, remaining, "campaign dependency graph"):
+            if not item.get("Dir"):
+                continue
+            directory = Path(item["Dir"]).resolve(strict=True)
+            if directory.is_relative_to(root) and not (vendor and directory.is_relative_to(root / "vendor")):
+                closure.add(directory.relative_to(root))
+        # A filter includes package directories below it. List those patterns
+        # in the next pass as well, so additional packages retain their imports.
+        reduced = {directory for directory in closure if not any(parent in closure for parent in directory.parents)}
+        if reduced == directories:
+            return patterns, sorted(directory.as_posix() for directory in directories)
+        directories = reduced
+
+
+def load_recipe(source, name):
+    profiles = load(PROFILES)
+    if profiles["format"] != 1:
+        raise ValueError("unsupported campaign profile catalog")
+    key = source["corpus"]
+    recipe = dict(profiles["defaults"], **profiles["corpora"][key][name])
+    fixtures = {item["id"]: item for item in load(oracle.ACCEPTANCE_SOURCES)["corpora"]}
+    checkout = Path(recipe["root"])
+    if checkout.is_absolute() or ".." in checkout.parts:
+        raise ValueError("a profile root must be inside its prepared repository")
+    workspace = recipe["workspace"]
+    if workspace == "committed" and checkout == Path("."):
+        modules = fixtures[key]["committedWorkspace"]["use"]
+    elif workspace == "off":
+        modules = [checkout.as_posix()]
+    else:
+        raise ValueError("invalid prepared workspace selection")
+    queries = load(oracle.ACCEPTANCE_QUERIES)["corpora"][key]["queries"]
+    selected = [q for q in queries if q["module"] in modules and
+                (recipe["indexTests"] or q["scope"] != "test")]
+    if not selected or recipe["selection"] not in ("anchor-packages", "main-modules"):
+        raise ValueError("invalid campaign package selection")
+    return recipe, modules, selected
+
+
+def profile_inventory(packages, scope, files):
+    roots = {identity: sum(name == identity for name, _ in files) for identity, _ in scope.roots}
+    return {"packageVariants": len(packages),
+            "mainPackageVariants": sum(bool((row.get("Module") or {}).get("Main")) for row in packages.values()),
+            "selectedGoFiles": len(files), "goFilesByRoot": roots}
+
+
+def main_modules(go, root, repository, env, expected, timeout):
+    listed = oracle_test_scope.go_json(go, ["list", "-m", "-json"], root, env, timeout, "main modules")
+    modules = []
+    for row in listed:
+        directory = Path(row["Dir"]).resolve(strict=True)
+        if not row.get("Main") or not directory.is_relative_to(repository):
+            raise ValueError("the profile selected an unexpected main module")
+        modules.append({"directory": directory.relative_to(repository).as_posix(), "path": row["Path"],
+                        "goVersion": row["GoVersion"]})
+    if sorted(row["directory"] for row in modules) != sorted(expected):
+        raise ValueError("the observed main modules differ from the frozen workspace")
+    return sorted(modules, key=lambda row: row["directory"])
+
+
+def prepare(go, prepared, directory, source, name, timeout):
+    recipe, modules, queries = load_recipe(source, name)
+    query_ids = [q["id"] for q in queries]
+    oracle.read_campaign_queries(prepared, query_ids)
+    repository = (prepared / "repository").resolve(strict=True)
+    root = (repository / recipe["root"]).resolve(strict=True)
+    if not root.is_relative_to(repository):
+        raise ValueError("the profile root escapes the prepared checkout")
+    workspace = str(repository / "go.work") if recipe["workspace"] == "committed" else "off"
+    targets = dict(checkout=str(root))
+    if root != repository:
+        targets["repository"] = str(repository)
+    env = scale.environment(directory, go, offline=False)
+    Path(env["HOME"]).mkdir()
+    cache = Path(env["GOMODCACHE"])
+    cache.mkdir()
+    goos, goarch = recipe["target"].split("/")
+    env.update(GOOS=goos, GOARCH=goarch, GOWORK=workspace, GOFLAGS="-mod=" + recipe["moduleMode"],
+               CGO_ENABLED=str(int(recipe["cgo"])))
+    toolchain = json.loads(scale.run(go, "env", "-json", "GOVERSION", "GOROOT", env=env, timeout=timeout))
+    if toolchain["GOVERSION"] != recipe["sdk"]:
+        raise ValueError("the selected SDK differs from the frozen profile")
+    if scale.git(repository, "status", "--porcelain", "--untracked-files=all", "--ignored=matching", env=env):
+        raise ValueError("profile preparation requires unmodified pinned source")
+    tags, tests = recipe["tags"], recipe["indexTests"]
+    with acceptance_guard.read_only_checkout(repository) as observed:
+        if recipe["selection"] == "main-modules":
+            patterns = package_patterns({Path(module).relative_to(recipe["root"]) for module in modules})
+            selected = []
+            # List roots together with the nested modules that ./... does not traverse.
+            oracle_test_scope.graph(go, root, env, patterns, tags, timeout, tests=tests)
+        else:
+            origins = {Path(q["file"]).parent.relative_to(recipe["root"]) for q in queries}
+            patterns, selected = local_dependency_scope(go, root, env, origins, timeout, tags=tags,
+                                                        vendor=recipe["moduleMode"] == "vendor", tests=tests)
+        offline = dict(env, **oracle_test_scope.OFFLINE, GOVCS="*:off", GOCACHE=str(directory / "verification-cache"))
+        graph = oracle_test_scope.graph(go, root, offline, patterns, tags, timeout, tests=tests)
+        observed_modules = main_modules(go, root, repository, offline, modules, timeout)
+        scope = oracle_test_scope.Scope(targets, {"sdk": toolchain["GOROOT"], "modcache": str(cache)})
+        files = scope.selected_sources(graph, tests)
+        inventory = profile_inventory(graph, scope, files)
+        inactive = [q["id"] for q in queries if scope.identify(repository / q["file"]) not in files]
+        if inactive:
+            raise ValueError(f"profile does not include frozen query sources: {', '.join(inactive)}")
+    filters = ["-", *(f"+{item}" for item in selected)] if selected and selected != ["."] else []
+    spec = {key: recipe[key] for key in ("target", "moduleMode", "indexTests", "cgo", "tags")}
+    spec.update(profileID=name, profileManifestSHA256=scale.digest(PROFILES), moduleCache=str(cache),
+                directoryFilters=filters, captureNativeCatalog=True,
+                original={"roots": targets, "workspace": workspace, "patterns": patterns})
+    scale.dump(directory / "scope.json", spec)
+    return {"status": "PASS", "stage": "preparation", "corpus": source["corpus"], "profile": name,
+            "sourceRevision": source["revision"], "queries": query_ids, "mainModules": observed_modules,
+            "scopeSHA256": scale.digest(directory / "scope.json"), "sdkSHA256": scale.digest(go),
+            "inventory": inventory, "checkout": observed, "offlineGoEnvironment": oracle_test_scope.OFFLINE}
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepared", type=Path, required=True)
+    parser.add_argument("--profile", required=True)
+    parser.add_argument("--directory", type=Path, required=True, help="new directory for the profile and its caches")
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    directory = args.directory.resolve()
+    prepared = args.prepared.resolve(strict=True)
+    if directory.is_relative_to(prepared):
+        parser.error("place the profile directory outside the prepared source")
+    directory.mkdir()
+    try:
+        go = scale.resolve_go(scale.absolute_program(args.go))
+        result = prepare(go, prepared, directory, load(prepared / "source.json"), args.profile, args.timeout)
+    except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        result = {"status": "BLOCKED", "stage": "preparation", "profile": args.profile, "reason": str(error)}
+    scale.dump(directory / "preparation.json", result)
+    return 0 if result["status"] == "PASS" else 1
