@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -908,6 +909,20 @@ def fixture_asset(asset, label):
     return content
 
 
+def retry_remove_readonly_file(function, path, error):
+    # Git for Windows marks loose objects read-only. Clear that attribute
+    # only on regular files in the newly owned checkout that rmtree could
+    # not unlink. Leave links and other cleanup failures to the caller.
+    if function is not os.unlink or not isinstance(error[1], PermissionError):
+        raise error[1]
+    observed = os.lstat(path)
+    if (not stat.S_ISREG(observed.st_mode) or observed.st_mode & stat.S_IWRITE
+            or observed.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise error[1]
+    os.chmod(path, stat.S_IWRITE)
+    function(path)
+
+
 def prepare_acceptance_source(argv):
     sources = json.loads(ACCEPTANCE_SOURCES.read_text(encoding="utf-8"))
     corpora = {fixture["id"]: fixture for fixture in sources["corpora"]}
@@ -964,7 +979,8 @@ def prepare_acceptance_source(argv):
         result["queryPoints"] = acceptance_query_points(repository, queries, set(files))
         scale.dump(prepared / "source.json", result)
     except BaseException:
-        shutil.rmtree(prepared)
+        cleanup = retry_remove_readonly_file if sys.platform == "win32" else None
+        shutil.rmtree(prepared, onerror=cleanup)
         raise
     return 0
 
