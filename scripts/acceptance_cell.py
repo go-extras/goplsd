@@ -82,7 +82,7 @@ def record(args, plan, cell):
     source_path = args.prepared / "source.json"
     sources = load(oracle.ACCEPTANCE_SOURCES)
     fixtures = {fixture["id"]: fixture for fixture in sources["corpora"]}
-    acceptance_verdict.validate_case(cell, fixtures, scale.digest(oracle.ACCEPTANCE_SOURCES))
+    acceptance_verdict.validate_case(cell, fixtures, scale.manifest_entry_digests(oracle.ACCEPTANCE_SOURCES))
     identity = cell["identity"]
     started = datetime.now(timezone.utc)
     record = {"cell": cell["id"], "planSHA256": scale.digest(args.plan), "candidateRevision": plan["candidateRevision"],

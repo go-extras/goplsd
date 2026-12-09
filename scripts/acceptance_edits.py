@@ -327,8 +327,8 @@ def verify_passing_edits(proof, control):
     expected = proof["oracle"]
     if (set(expected) != {"baseline", *PHASES} or set(proof["phases"]) != set(PHASES)
             or proof["editPatches"] != {phase: control["editPhases"][phase]["sha256"] for phase in PHASES}
-            or proof["controlsManifestSHA256"] != scale.digest(acceptance_control.CONTROLS)
-            or proof["queryCatalogSHA256"] != scale.digest(oracle.ACCEPTANCE_QUERIES)):
+            or proof["controlsManifestSHA256"] != acceptance_control.control_digest(proof["control"])
+            or proof["queryCatalogSHA256"] != scale.manifest_entry_digest(oracle.ACCEPTANCE_QUERIES, control["corpus"])):
         return False
     original = expected["baseline"]
     recipe, _, positives = profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
@@ -395,7 +395,7 @@ def run(args, work, result, control):
     patches = {phase: oracle.fixture_asset(control["editPhases"][phase], "saved edit") for phase in PHASES}
     result.update(sourceRevision=source["revision"], target=spec["target"], warmRepeats=args.warm_repeats,
                   backend=navigation.native_tools(go, args.backend, args.backend_manifest),
-                  queryCatalogSHA256=source["queryCatalogSHA256"], controlsManifestSHA256=scale.digest(acceptance_control.CONTROLS),
+                  queryCatalogSHA256=source["queryCatalogSHA256"], controlsManifestSHA256=acceptance_control.control_digest(args.control),
                   editPatches={phase: control["editPhases"][phase]["sha256"] for phase in PHASES}, phases={})
     native = SimpleNamespace(backend=args.backend, timeout=args.timeout, warm_repeats=args.warm_repeats)
     root_work = work / "native"

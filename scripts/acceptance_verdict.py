@@ -45,7 +45,12 @@ def fixture_input_digests(fixture):
     return [fixture[name]["sha256"] for name in ("workspaceChecksumFile", "sourcePatch") if name in fixture]
 
 
-def validate_case(cell, fixtures, source_digest):
+def validate_case(cell, fixtures, source_digests):
+    """Check one frozen cell against the pinned sources.
+
+    source_digests maps each corpus to the digest of its effective entry in the
+    source manifest, so a change to another corpus's entry leaves this cell valid.
+    """
     require(type(cell["id"]) is str and cell["id"], "cell id is missing")
     if "notApplicable" in cell:
         require(type(cell["notApplicable"]) is str and cell["notApplicable"].strip(), "missing exclusion reason")
@@ -56,7 +61,8 @@ def validate_case(cell, fixtures, source_digest):
     require(all(DIGEST.fullmatch(patch) for patch in identity["patches"]), "invalid fixture patch digest")
     require(all(identity[key] for key in ("corpus", "profile", "host", "target")), "incomplete cell identity")
     fixture = fixtures.get(identity["corpus"], {})
-    require(fixture.get("revision") == identity["fixtureRevision"] and identity["sourceManifestSHA256"] == source_digest,
+    require(fixture.get("revision") == identity["fixtureRevision"]
+            and identity["sourceManifestSHA256"] == source_digests.get(identity["corpus"]),
             "cell does not match the pinned acceptance source")
     require(identity["patches"] == fixture_input_digests(fixture), "cell does not match the pinned fixture inputs")
     caches = identity["cacheStates"]
@@ -177,18 +183,26 @@ def profile_summaries(cells, verdicts):
     return summaries
 
 
-def reduce(plan, plan_digest, records, source_manifest, source_digest):
+def reduce(plan, plan_digest, records, source_manifest, source_digests):
+    """Reduce cell records against their plan.
+
+    source_digests maps each corpus to its per-corpus source digest. The result
+    binds only the corpora that the plan's applicable cells cover.
+    """
     require(plan["format"] == 1 and plan["cells"], "missing or unsupported acceptance plan")
     candidate, frozen = plan["candidateRevision"], parse_timestamp(plan["frozenAt"])
     require(REVISION.fullmatch(candidate) and DIGEST.fullmatch(plan_digest), "invalid campaign identity")
-    require(source_manifest["format"] == 1 and DIGEST.fullmatch(source_digest), "invalid acceptance source manifest")
+    require(source_manifest["format"] == 1 and isinstance(source_digests, dict)
+            and all(isinstance(digest, str) and DIGEST.fullmatch(digest) for digest in source_digests.values()),
+            "invalid acceptance source manifest")
     fixtures = {fixture["id"]: fixture for fixture in source_manifest["corpora"]}
     require(len(fixtures) == len(source_manifest["corpora"]), "duplicate acceptance source id")
     cells = {cell["id"]: cell for cell in plan["cells"]}
     require(len(cells) == len(plan["cells"]), "duplicate required cell id")
     require(any("notApplicable" not in cell for cell in cells.values()), "campaign has no applicable cell")
     for cell in cells.values():
-        validate_case(cell, fixtures, source_digest)
+        validate_case(cell, fixtures, source_digests)
+    covered = sorted({cell["identity"]["corpus"] for cell in cells.values() if "notApplicable" not in cell})
     observed = {record["cell"]: record for record in records}
     require(len(observed) == len(records), "duplicate cell evidence")
     require(observed.keys() <= cells.keys(), "unexpected cell evidence")
@@ -201,4 +215,5 @@ def reduce(plan, plan_digest, records, source_manifest, source_digest):
     statuses = {row["status"] for row in verdicts.values()}
     verdict = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
     return {"status": verdict, "candidateRevision": candidate, "planSHA256": plan_digest,
-            "sourceManifestSHA256": source_digest, "cells": verdicts, "byCorpusProfile": profile_summaries(cells, verdicts)}
+            "sourceManifestSHA256ByCorpus": {corpus: source_digests[corpus] for corpus in covered},
+            "cells": verdicts, "byCorpusProfile": profile_summaries(cells, verdicts)}

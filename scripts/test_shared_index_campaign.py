@@ -562,6 +562,7 @@ class CampaignVerdictTests(unittest.TestCase):
         self.digest = "a" * 64
         self.revision = "b" * 40
         self.source = {"format": 1, "corpora": [{"id": "fixture", "revision": "c" * 40}]}
+        self.source_digests = {"fixture": self.digest}
         identity = {key: self.digest for key in acceptance_verdict.IDENTITY_DIGESTS}
         identity.update(fixtureRevision="c" * 40, patches=[], corpus="fixture", profile={"indexTests": False},
                         host="linux/amd64", target="linux/arm64",
@@ -581,7 +582,7 @@ class CampaignVerdictTests(unittest.TestCase):
                                     "refusal": {"outcome": "REFUSED", "errorCode": "unsupported_index_query", "fallback": False}}}
 
     def verdict(self, *records):
-        return acceptance_verdict.reduce(self.plan, self.digest, list(records), self.source, self.digest)
+        return acceptance_verdict.reduce(self.plan, self.digest, list(records), self.source, self.source_digests)
 
     def test_complete_match_distinguishes_success_and_expected_refusal(self):
         result = self.verdict(self.evidence)
@@ -674,13 +675,16 @@ class CampaignVerdictTests(unittest.TestCase):
         fixture.update(sourceCounts=counts, rootModule={"gitBlob": "4" * 40},
                        licenseFiles=[{"path": "LICENSE", "gitBlob": "5" * 40}])
         source = {"corpus": "fixture", "revision": identity["fixtureRevision"], "sourceManifestSHA256": self.digest,
-                  "gitBlobs": {"go.mod": "4" * 40, "LICENSE": "5" * 40}, "queryPoints": points,
-                  "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES), **counts}
+                  "gitBlobs": {"go.mod": "4" * 40, "LICENSE": "5" * 40}, "queryPoints": points, **counts}
         report = {"host": identity["host"], "archiveSHA256": identity["archiveSHA256"],
                   "candidateSHA256": identity["candidateSHA256"], "backendSHA256": identity["backendSHA256"],
                   "candidateRevision": self.revision, "controls": {}}
         with tempfile.TemporaryDirectory(prefix="acceptance-host-audit-") as directory:
             root = Path(directory).resolve()
+            queries_path, profiles_path = root / "queries.json", root / "profiles.json"
+            scale.dump(queries_path, {"format": 1, "corpora": {"fixture": {"queries": [query, refused_query]}}})
+            scale.dump(profiles_path, {"format": 1, "defaults": {}, "corpora": {"fixture": {"single": recipe}}})
+            source["queryCatalogSHA256"] = scale.manifest_entry_digest(queries_path, "fixture")
             scope = root / "fixture/single"
             scope.mkdir(parents=True)
             source_path = scope.parent / "source.json"
@@ -691,7 +695,7 @@ class CampaignVerdictTests(unittest.TestCase):
             replay_path = scope / "indexed-replay.json"
             scope_path = scope / "scope.json"
             scale.dump(scope_path, dict(recipe, profileID="single",
-                                        profileManifestSHA256=scale.digest(acceptance_profiles.PROFILES),
+                                        profileManifestSHA256=scale.manifest_entry_digest(profiles_path, "fixture"),
                                         directoryFilters=[],
                                         original={"roots": {"checkout": "/prepared/source"}, "workspace": "off", "patterns": ["./..."]},
                                         mirror={"roots": {"checkout": "/prepared/mirror"}}))
@@ -709,7 +713,7 @@ class CampaignVerdictTests(unittest.TestCase):
             scale.dump(preparation_path, preparation)
             native = {"status": "PASS", "scopeSHA256": identity["scopeSHA256"], "corpus": "fixture",
                       "sourceRevision": identity["fixtureRevision"], "analysisTarget": identity["target"],
-                      "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
+                      "queryCatalogSHA256": source["queryCatalogSHA256"],
                       "queries": ["definition"], "indexTests": False, "packages": 1, "testExcludedProof": proof,
                       "tools": {name: identity[name] for name in ("backendSHA256", "sdkSHA256")}}
             native["answers"] = {"definition": {"definition": [[*expected_definition, 0, 0, 0, 3]]}}
@@ -741,15 +745,17 @@ class CampaignVerdictTests(unittest.TestCase):
                 record["rawSHA256"] = scale.digest(replay_path)
                 scale.dump(scope / "indexed-cell.json", record)
                 report["cells"] = acceptance_verdict.reduce(plan, scale.digest(plan_path), [record],
-                                                            self.source, self.digest)["cells"]
+                                                            self.source, self.source_digests)["cells"]
                 scale.dump(report_path, report)
 
             def verify(profiles=("fixture/single",)):
-                acceptance_suite.verify_host_evidence(report_path, report, profiles, self.source, self.digest)
+                acceptance_suite.verify_host_evidence(report_path, report, profiles, self.source, self.source_digests)
 
             pack(replay)
             with (patch.object(acceptance_profiles, "load_recipe", return_value=(recipe, ["."], [query])),
-                  patch.object(acceptance_profiles, "corpus_queries", return_value=[query, refused_query])):
+                  patch.object(acceptance_profiles, "corpus_queries", return_value=[query, refused_query]),
+                  patch.object(shared_index_oracle, "ACCEPTANCE_QUERIES", queries_path),
+                  patch.object(acceptance_profiles, "PROFILES", profiles_path)):
                 verify()
                 source_path.unlink()
                 with self.assertRaisesRegex(ValueError, "missing prepared source record"):
@@ -897,8 +903,10 @@ class CampaignVerdictTests(unittest.TestCase):
     def test_performance_suite_blocks_an_unbudgeted_cell_before_replay(self):
         manifest_path = shared_index_oracle.ACCEPTANCE_SOURCES
         manifest = acceptance_profiles.load(manifest_path)
-        digest = scale.digest(manifest_path)
         fixture = manifest["corpora"][0]
+        digest = scale.manifest_entry_digest(manifest_path, fixture["id"])
+        digests = acceptance_suite.pinned_digests()
+        source_digests = digests["sourceManifestSHA256ByCorpus"]
         archive = {"host": "linux/amd64", **{key: self.digest for key in
                    ("archiveSHA256", "candidateSHA256", "backendSHA256", "sdkSHA256")}}
         identity = dict(self.case["identity"], **archive, corpus=fixture["id"], profile="root",
@@ -906,8 +914,8 @@ class CampaignVerdictTests(unittest.TestCase):
                         patches=acceptance_verdict.fixture_input_digests(fixture))
         case = dict(self.case, identity=identity, frontend="indexed", seed=42, id=f"{fixture['id']}/root/indexed")
         calibration = {"status": "PASS", "scope": "independent oracle calibration", "candidateRevision": self.revision,
-                       "archiveSHA256": archive["archiveSHA256"], "host": archive["host"], "sourceManifestSHA256": digest,
-                       "profileManifestSHA256": scale.digest(acceptance_profiles.PROFILES), "profiles": ["x-tools-current/tools"]}
+                       "archiveSHA256": archive["archiveSHA256"], "host": archive["host"], "profiles": ["x-tools-current/tools"],
+                       **acceptance_suite.corpus_bindings(source_digests, digests)}
         with tempfile.TemporaryDirectory(prefix="frozen-campaign-") as directory:
             root = Path(directory)
             output = root / "output"
@@ -923,7 +931,19 @@ class CampaignVerdictTests(unittest.TestCase):
                         result = acceptance_suite.run_performance(args, root, calibration, root)
                         self.assertEqual(result["status"], "BLOCKED")
                         self.assertIn("missing frozen performance", result["cells"][case["id"]]["reason"])
+                        self.assertEqual(result["sourceManifestSHA256ByCorpus"], {fixture["id"]: digest})
                         replay.assert_not_called()
+                # The plan replays one corpus, so only that corpus's calibration binding counts.
+                other = next(corpus for corpus in source_digests if corpus != fixture["id"])
+                for field in digests:
+                    with self.subTest(field=field):
+                        elsewhere = dict(calibration, **{field: dict(calibration[field], **{other: "0" * 64})})
+                        result = acceptance_suite.run_performance(args, root, elsewhere, root)
+                        self.assertIn("missing frozen performance", result["cells"][case["id"]]["reason"])
+                        changed = dict(calibration, **{field: dict(calibration[field], **{fixture["id"]: "0" * 64})})
+                        with self.assertRaisesRegex(ValueError, "calibration and plan must match"):
+                            acceptance_suite.run_performance(args, root, changed, root)
+                replay.assert_not_called()
                 case.update(performanceRequired=True, budget={"baselineSHA256": self.digest, "max": {"warmP50Ms": 110}})
                 scale.dump(args.performance_plan, plan)
                 blocked = acceptance_suite.run_performance(args, root, calibration, root)
@@ -952,7 +972,7 @@ class CampaignVerdictTests(unittest.TestCase):
             plan, report = root / "plan.json", root / "report.json"
             sources = root / "sources.json"
             scale.dump(sources, self.source)
-            self.case["identity"]["sourceManifestSHA256"] = scale.digest(sources)
+            self.case["identity"]["sourceManifestSHA256"] = scale.manifest_entry_digest(sources, "fixture")
             scale.dump(plan, self.plan)
             with patch.object(shared_index_oracle, "ACCEPTANCE_SOURCES", sources):
                 result = shared_index_oracle.main(["campaign-report", "--plan", str(plan), "--output", str(report)])
@@ -1499,8 +1519,8 @@ class PackagedCellTests(unittest.TestCase):
         proof = {"oracle": {"baseline": initial}, "phases": {}, "baseline": observation(initial, 1), "warmRepeats": 0,
                  "restart": dict(observation(initial, 1), counters={"storeHits": 26, "storeErrors": 0}),
                  "storeBeforeStop": {"pending": 0, "saved": 26, "failed": 0, "dropped": 0},
-                 "controlsManifestSHA256": scale.digest(acceptance_control.CONTROLS),
-                 "queryCatalogSHA256": scale.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
+                 "control": name, "controlsManifestSHA256": acceptance_control.control_digest(name),
+                 "queryCatalogSHA256": scale.manifest_entry_digest(shared_index_oracle.ACCEPTANCE_QUERIES, control["corpus"]),
                  "editPatches": {key: value["sha256"] for key, value in control["editPhases"].items()}}
         for number, phase in enumerate(acceptance_edits.PHASES):
             files = control["editPhases"][phase]["files"]
@@ -1584,8 +1604,8 @@ class PackagedCellTests(unittest.TestCase):
         answers = {control["query"]: {"definition": [["checkout", "vendor/k8s.io/klog/v2/contextual.go", 1, 0, 1, 3]]}}
         refusal = {"outcome": "REFUSED", "errorCode": code}
         diagnostic = {"method": "private-gopls-check-stderr", "sdkExitCode": 1, "message": control["diagnosticText"]}
-        proof = {"fixturePatchSHA256": acceptance_control.patch_digest(control),
-                 "controlsManifestSHA256": scale.digest(acceptance_control.CONTROLS), "invalidStateCode": code,
+        proof = {"control": name, "fixturePatchSHA256": acceptance_control.patch_digest(control),
+                 "controlsManifestSHA256": acceptance_control.control_digest(name), "invalidStateCode": code,
                  "nativeDiagnostic": diagnostic, "restoredCheckout": {"beforeSHA256": "a" * 64, "afterSHA256": "a" * 64},
                  "mutationFile": replacement["file"], "originalFileSHA256": replacement["originalSHA256"],
                  "mutatedFileSHA256": replacement["invalidSHA256"], "restoredFileSHA256": replacement["originalSHA256"],
@@ -1711,36 +1731,45 @@ class PackagedCellTests(unittest.TestCase):
                         self.assertFalse((output / "bravo").exists())
 
     def test_native_host_verdict_requires_both_hosts_on_the_same_inputs(self):
-        revision, source, profiles = "a" * 40, "b" * 64, "c" * 64
+        revision = "a" * 40
+        digests = {field: {"x-tools-current": value * 64}
+                   for field, value in (("sourceManifestSHA256ByCorpus", "b"), ("queryCatalogSHA256ByCorpus", "e"),
+                                        ("profileManifestSHA256ByCorpus", "c"))}
         pinned = ["x-tools-current/tools"]
         cells = {f"{pinned[0]}/{frontend}": {"status": "PASS"} for frontend in acceptance_suite.FRONTENDS}
         reports = [{"host": host, "archiveSHA256": "d" * 64, "candidateRevision": revision, "selection": "pinned",
-                    "profileManifestSHA256": profiles, "sourceManifestSHA256": source, "cells": deepcopy(cells)}
+                    "cells": deepcopy(cells), **deepcopy(digests)}
                    for host in acceptance_suite.CAMPAIGN_HOSTS]
 
         def result(observations):
-            return acceptance_suite.combine(revision, pinned, observations, source, profiles)["status"]
+            return acceptance_suite.combine(revision, pinned, observations, digests)["status"]
 
         self.assertEqual(result(reports), "PASS")
+        combined = acceptance_suite.combine(revision, pinned, reports, digests)
+        self.assertEqual({field: combined[field] for field in digests}, digests)
         for job_result in ("failure", "cancelled", "skipped", "abandoned"):
             with self.subTest(job_result=job_result):
-                verdict = acceptance_suite.combine(revision, pinned, reports, source, profiles, matrix_result=job_result)
+                verdict = acceptance_suite.combine(revision, pinned, reports, digests, matrix_result=job_result)
                 self.assertEqual(verdict["status"], "BLOCKED")
                 self.assertEqual(verdict["matrixJobResult"], job_result)
                 self.assertEqual({row["status"] for row in verdict["hosts"].values()}, {"PASS"})
         self.assertEqual(result(reports[:1]), "BLOCKED")
         self.assertEqual(result([*reports, reports[0]]), "BLOCKED")
-        for field, wrong in (("candidateRevision", "e" * 40), ("profileManifestSHA256", "e" * 64),
+        changed = [(field, {"x-tools-current": "f" * 64}) for field in digests]
+        for field, wrong in (("candidateRevision", "e" * 40), *changed, ("sourceManifestSHA256ByCorpus", None),
                              ("selection", "partial"), ("cells", {})):
             with self.subTest(field=field):
                 self.assertEqual(result([reports[0], dict(reports[1], **{field: wrong})]), "BLOCKED")
         reports[1]["cells"][f"{pinned[0]}/indexed"] = {"status": "FAIL", "reason": "incorrect definition"}
         self.assertEqual(result(reports), "FAIL")
-        self.assertEqual(acceptance_suite.combine(revision, pinned, reports, source, profiles,
-                                                  matrix_result="failure")["status"], "FAIL")
+        self.assertEqual(acceptance_suite.combine(revision, pinned, reports, digests, matrix_result="failure")["status"], "FAIL")
 
     def test_native_host_verdict_requires_complete_consistent_corpus_reports(self):
-        revision, source, manifest = "a" * 40, "b" * 64, "c" * 64
+        revision = "a" * 40
+        digests = {field: {"etcd": first * 64, "x-tools-current": second * 64}
+                   for field, first, second in (("sourceManifestSHA256ByCorpus", "1", "b"),
+                                                ("queryCatalogSHA256ByCorpus", "2", "c"),
+                                                ("profileManifestSHA256ByCorpus", "3", "d"))}
         pinned = ["etcd/committed", "x-tools-current/without-tests", "x-tools-current/tools"]
         excluded_key = "x-tools-current/without-tests/lsp"
         excluded = {excluded_key: {"status": "NOT APPLICABLE", "reason": "the LSP oracle includes tests"}}
@@ -1751,18 +1780,27 @@ class PackagedCellTests(unittest.TestCase):
                 if excluded_key in cells:
                     cells.update(excluded)
                 reports.append({"host": host, "corpus": corpus, "selection": "corpus", "candidateRevision": revision,
-                                "profileManifestSHA256": manifest, "sourceManifestSHA256": source, "cells": cells,
+                                **acceptance_suite.corpus_bindings([corpus], digests), "cells": cells,
                                 **{key: "d" * 64 for key in ("archiveSHA256", "backendSHA256", "candidateSHA256", "sdkSHA256")}})
 
-        def result(observations):
-            return acceptance_suite.combine(revision, pinned, observations, source, manifest, excluded)
+        def result(observations, current=digests):
+            return acceptance_suite.combine(revision, pinned, observations, current, excluded)
 
         self.assertEqual(result(reports)["status"], "PASS")
+        # A change to one corpus's configuration blocks only that corpus's reports.
+        for field in digests:
+            with self.subTest(changed=field):
+                verdict = result(reports, dict(digests, **{field: dict(digests[field], etcd="e" * 64)}))
+                self.assertEqual(verdict["status"], "BLOCKED")
+                for host in verdict["hosts"].values():
+                    self.assertEqual(host["corpora"]["etcd"]["status"], "BLOCKED")
+                    self.assertEqual(host["corpora"]["x-tools-current"]["status"], "PASS")
         for invalid in (reports[:-1], [*reports, reports[0]]):
             self.assertEqual(result(invalid)["status"], "BLOCKED")
-        for field in ("archiveSHA256", "backendSHA256", "candidateSHA256", "sdkSHA256", "candidateRevision", "profileManifestSHA256"):
+        for field in ("archiveSHA256", "backendSHA256", "candidateSHA256", "sdkSHA256", "candidateRevision", *digests):
             with self.subTest(field=field):
-                self.assertEqual(result([*reports[:-1], dict(reports[-1], **{field: "e" * 64})])["status"], "BLOCKED")
+                wrong = {reports[-1]["corpus"]: "e" * 64} if field.endswith("ByCorpus") else "e" * 64
+                self.assertEqual(result([*reports[:-1], dict(reports[-1], **{field: wrong})])["status"], "BLOCKED")
         for wrong in (dict(reports[-1], selection="partial"), dict(reports[-1], cells={}),
                       dict(reports[-1], verificationError="invalid corpus replay")):
             self.assertEqual(result([*reports[:-1], wrong])["status"], "BLOCKED")

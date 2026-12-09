@@ -226,6 +226,36 @@ queries across four package directories at each pin. It verifies tracked files,
 module roots, and unique token anchors before computing byte and UTF-16 offsets.
 Profile setup, dependency caches, and the native oracle are separate stages.
 
+Acceptance records bind the shared manifests per corpus, not per file.
+`sourceManifestSHA256`, `queryCatalogSHA256`, and `profileManifestSHA256`
+hold the SHA-256 of one corpus's effective configuration in
+[acceptance-sources.json](../research/qualification/acceptance-sources.json),
+the query catalog, and
+[acceptance-profiles.json](../research/qualification/acceptance-profiles.json).
+That configuration is the manifest reduced to the corpus's own entry. It
+keeps every other top-level setting, such as `format` and the profile
+`defaults`, because those apply to every corpus. The digest covers canonical
+JSON with sorted keys, so whitespace and key order do not count. In the same
+way, `controlsManifestSHA256` binds one entry of
+[acceptance-controls.json](../research/qualification/acceptance-controls.json)
+and its shared settings. A control also records the source, query, and
+profile digests of its corpus. Records that cover several corpora keep a map
+from each covered corpus to its digest. Suite, calibration, and native host
+reports use `sourceManifestSHA256ByCorpus`, `queryCatalogSHA256ByCorpus`, and
+`profileManifestSHA256ByCorpus`. The plan reducer behind `campaign-report`
+records `sourceManifestSHA256ByCorpus` for the corpora of its applicable
+cells. A performance replay checks only the corpora that its plan cells and
+recovery controls use.
+
+An edit to one corpus's entry therefore invalidates only that corpus's
+prepared sources, profile specs, oracles, plan cells, and reports. An edit to
+a shared setting invalidates every corpus, and an edit to one control
+invalidates only that control's evidence. Adding a corpus or a control leaves
+the existing records valid. Records prepared before this binding carry
+whole-file digests and are refused as `BLOCKED`, so prepare each corpus again
+once. Bind new records with `scale.manifest_entry_digest`. A repository test
+fails if a script digests one of these manifests whole.
+
 Before a new test-excluded probe uses a native oracle mirror, verify that
 removing the selected `_test.go` files preserves the production package and
 replacement graphs, source bytes, and embedded or other non-Go inputs. This
