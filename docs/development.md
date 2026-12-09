@@ -1198,6 +1198,79 @@ python3 scripts/acceptance_ptah.py --prepared "$prepared" --scope "$scope" \
   --sqlsyntax-scope "$sqlsyntax_profile/scope.json" --broker "$broker" \
   --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
   --output "$result"
+
+`scripts/acceptance_etcd.py` (#243) checks etcd's nested roots, go.work
+membership and local replacements. It takes the prepared etcd source with the
+`committed-workspace` scope and its qualified oracle, plus the driver fixture
+`research/qualification/acceptance-etcd-workspace.json`. The fixture freezes
+seed probes on `client/v3/kv.go`, `server/etcdserver/api/v3rpc/key.go`,
+`api/etcdserverpb/rpc.pb.go` and `client/v3/config.go`, the external API
+sentinel, and the preregistered refusal codes. The seeds stay out of
+`acceptance-queries.json`: a catalog change would invalidate every prepared
+source. A seed whose anchor does not occur once at the pinned revision blocks
+the run.
+
+One Git-discovered registration has two profiles. `default` discovers each
+worktree's own go.work and carries the scope's directory filters as a profile
+setting, because filters are relative to the selected root. `client-off`
+serves `client/v3` with `GOWORK=off`. Before the daemon starts, private gopls
+answers every valid state with the same profile: the root workspace (the
+catalog subset must equal the qualified oracle), the client lane, the lane
+with its `go.etcd.io/etcd/api/v3` replacement pointed at an API copy outside
+every worktree, and the workspace without its `./api` use entry. In that last
+state the API module stays reachable through the nested modules' own
+replacements, with 13 main modules. The SDK must also fail to load the
+workspace with a hidden `tools/rw-heatmaps` module or with an empty
+go.work.sum, and must select a sibling worktree's API module through go.work.
+Where a state cannot be captured, its scenario is BLOCKED.
+
+The daemon then runs these scenarios. The prepared checkout stays read-only
+throughout; every mutation happens in linked worktrees or in the external
+copy.
+- Root workspace: a kept session with warm rounds measures the first correct
+  answer, warm p50/p95 and steady memory, and reports 14 main modules.
+- Nested lanes: a separate client-lane session answers from its own context
+  with one main module, and its `../../api` and `../pkg` replacements resolve
+  inside the checkout. The root session answers the server probes; the driver
+  opens no separate nested server root, because the frozen filters belong to
+  the repository root.
+- External replacement: after the retarget, the existing connection follows
+  the new state or fails with a retired-binding error, and a new connection
+  answers from the external root. A one-line source edit in the external copy
+  must publish a successor generation on the same connection. Hybrid
+  `go_diagnostics` must show no sentinel error, and `go_rename_symbol` on the
+  external file must be refused by goplsd with `permission_denied` and write
+  nothing. With the replacement restored and the probe still present, native
+  diagnostics report the missing sentinel and a new attach is refused with
+  `workspace_load_failed`. After the probe is removed, the lane answers as
+  before.
+- Workspace membership: removing and re-adding the `./api` use entry follows
+  the reconnect path. A hidden module gives `workspace_load_failed`, an empty
+  go.work.sum `workspace_checksum_missing`, and both recover after repair.
+- Sibling module: a go.work entry that selects the sibling worktree's API
+  module is refused with `unsupported_index_profile`.
+- Restart: with the replacement and the removed use entry still on disk, a
+  second daemon over the same runtime, registration and store must answer
+  every lane, report store hits and no store errors, and answer again after
+  the states are restored.
+
+The root and client-lane sessions on the prepared checkout are queried after
+every mutation and must keep their contexts and answers. Each acceptance
+criterion of #243 is reduced from named scenario verdicts; a criterion
+without passing evidence is BLOCKED. Performance needs `--budget`, a JSON
+document with `format` 1, `frozenAt`, the broker's `candidateSHA256` and
+limits on `firstCorrectAnswerMs`, `warmDefinitionP95Ms`,
+`warmReferencesP95Ms`, `peakSampledMemoryBytes`, `steadySampledMemoryBytes`
+or `recoveryMs`. Without one, the performance verdict, and with it the run,
+is BLOCKED; `semanticStatus` still records the scenario verdicts. The driver
+starts no etcd cluster. On a host with umask 002, set `umask 077` before the
+run.
+
+```sh
+python3 scripts/acceptance_etcd.py --prepared "$etcd_prepared" \
+  --scope "$etcd_scope" --oracle "$etcd_oracle" --broker "$broker" \
+  --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
+  --budget "$etcd_budget" --log-dir "$logs" --output "$result"
 ```
 
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
