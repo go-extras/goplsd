@@ -1,28 +1,52 @@
 """Regressions for the etcd nested-root, go.work and local-replacement driver (#243)."""
 
+from contextlib import ExitStack, contextmanager
 import copy
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 import acceptance_etcd as etcd
+import acceptance_guard as guard
 import acceptance_navigation as navigation
+import acceptance_restart as restart
 import scale
 
 
 FIXTURE = etcd.load_fixture()
-GO = shutil.which("go")
 GIT = shutil.which("git")
+
+
+def resolved_go():
+    """The SDK's own go executable: a version-manager shim may print shell code in a reduced PATH."""
+    if shutil.which("go") is None:
+        return None
+    try:
+        return str(scale.resolve_go(scale.absolute_program("go")))
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+GO = resolved_go()
 
 
 def span(root, path, line=1):
     return [root, path, line, 4, line, 9]
+
+
+def ok(matches=True):
+    return {"kind": "ok", "matches": matches}
+
+
+def refused(code, message="refused"):
+    return {"kind": "error", "code": code, "message": message}
 
 
 def variant(change):
@@ -121,12 +145,7 @@ class HelperTest(unittest.TestCase):
         self.assertIsNone(etcd.failure_code(ValueError("MCP navigation reports a different source profile")))
         self.assertIsNone(etcd.failure_code(RuntimeError("EOF; client: crashed")))
 
-    def test_retired_and_refusal_verdicts(self):
-        expected = {"q": {"definition": [span("checkout", "a.go")]}}
-        self.assertEqual(etcd.retired_verdict({"kind": "ok", "answers": expected}, expected)[0], "PASS")
-        self.assertEqual(etcd.retired_verdict({"kind": "ok", "answers": {}}, expected)[0], "FAIL")
-        self.assertEqual(etcd.retired_verdict({"kind": "error", "code": "stale_generation"}, expected)[0], "PASS")
-        self.assertEqual(etcd.retired_verdict({"kind": "error", "code": None}, expected)[0], "FAIL")
+    def test_refusal_verdicts(self):
         codes = ["workspace_load_failed"]
         self.assertEqual(etcd.refusal_verdict({"code": "workspace_load_failed"}, codes), ("PASS", None))
         self.assertIn("answered", etcd.refusal_verdict({"code": None, "answered": True}, codes)[1])
@@ -142,9 +161,7 @@ class HelperTest(unittest.TestCase):
                 raise value
             return value
 
-        original = etcd.time.sleep
-        etcd.time.sleep = lambda seconds: None
-        try:
+        with mock.patch.object(etcd.time, "sleep"):
             self.assertEqual(etcd.Product.retrying(attempt, etcd.time.monotonic() + 5, "lane"), ("answer", ["not_ready"]))
             with self.assertRaises(ValueError):
                 etcd.Product.retrying(lambda: (_ for _ in ()).throw(ValueError("indexed query failed: permission_denied")),
@@ -152,8 +169,23 @@ class HelperTest(unittest.TestCase):
             with self.assertRaises(navigation.CandidateFailure):
                 etcd.Product.retrying(lambda: (_ for _ in ()).throw(ValueError("indexed query failed: not_ready")),
                                       etcd.time.monotonic() - 1, "lane")
-        finally:
-            etcd.time.sleep = original
+
+    def test_retrying_with_a_trace_drops_the_timings_of_refused_attempts(self):
+        trace = SimpleNamespace(operations=[{"operation": "initialize", "probe": None}])
+        attempts = iter([ValueError("indexed query failed: not_ready"), None])
+
+        def attempt():
+            trace.operations.append({"operation": "definition", "probe": "q"})
+            error = next(attempts)
+            if error:
+                raise error
+            return "answer"
+
+        with mock.patch.object(etcd.time, "sleep"):
+            self.assertEqual(etcd.Product.retrying(attempt, time.monotonic() + 5, "lane", trace),
+                             ("answer", ["not_ready"]))
+        # One returned timing per operation stays in the first round; the attach row is kept.
+        self.assertEqual([row["operation"] for row in trace.operations], ["initialize", "definition"])
 
     def test_project_config_keeps_workspace_filters_out_of_the_nested_lane(self):
         base = {"target": "linux/amd64", "cgo": False, "indexTests": True, "tags": [], "moduleMode": "readonly",
@@ -249,6 +281,7 @@ class VerdictTest(unittest.TestCase):
                     result["scenarios"]["root-workspace"]["metrics"] = {"firstCorrectAnswerMs": 5}
                     campaign = etcd.Campaign(SimpleNamespace(budget=supplied, broker=broker), Path(directory), FIXTURE,
                                              [], result)
+                    campaign.budget = json.loads(supplied.read_text(encoding="utf-8")) if supplied else None
                     campaign.unaffected = SimpleNamespace(checks=[{"status": "PASS", "mutation": True}])
                     campaign.ledger = {"root-workspace": {"accepted": 3, "refused": 1, "fallback": 0}}
                     campaign.recovery = dict.fromkeys(etcd.RECOVERIES, 4)
@@ -257,6 +290,442 @@ class VerdictTest(unittest.TestCase):
                     self.assertEqual((result["coverage"]["accepted"], result["coverage"]["refused"]), (3, 1))
                     lifecycle = result["criteria"]["lifecycleMeasurements"]["status"]
                     self.assertEqual(lifecycle, status)
+
+
+class RetiredConnectionTest(unittest.TestCase):
+    def test_waiting_then_current_answers_or_repeated_retirement_pass(self):
+        cases = {
+            "current answer": [ok()],
+            "not ready then current": [refused("not_ready"), refused("timeout"), ok()],
+            "retired then current": [refused("stale_generation"), ok()],
+            "retired twice": [refused("unknown_context"), refused("unknown_context")],
+            "mixed retired codes": [refused("stale_generation"), refused("unavailable_root"), refused("stale_generation")],
+        }
+        for name, outcomes in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(etcd.retired_verdict(outcomes), ("PASS", None))
+
+    def test_old_answers_untyped_errors_and_unsettled_connections_fail(self):
+        cases = {
+            "not asked": ([], "not asked"),
+            "old answer": ([ok(False)], "previous configuration"),
+            "retired then old answer": ([refused("stale_generation"), ok(False)], "previous configuration"),
+            "retired then not ready": ([refused("stale_generation"), refused("not_ready")], "after a retired"),
+            "retired only once": ([refused("stale_generation")], "only once"),
+            "never ready": ([refused("not_ready"), refused("not_ready")], "still not ready"),
+            "load failure": ([refused("workspace_load_failed")], "workspace_load_failed"),
+            "untyped": ([refused(None, "EOFError: protocol stream closed")], "without a typed code: EOFError"),
+            "answer outside the state": ([{"kind": "invalid", "message": "native location outside selected source files"}],
+                                         "outside the current configuration: native location"),
+        }
+        for name, (outcomes, reason) in cases.items():
+            with self.subTest(case=name):
+                status, observed = etcd.retired_verdict(outcomes)
+                self.assertEqual(status, "FAIL")
+                self.assertIn(reason, observed)
+
+    def observe(self, *outcomes, deadline=None, watch=10):
+        replies, calls = iter(outcomes), []
+
+        def ask():
+            calls.append(None)
+            return next(replies)
+
+        with mock.patch.object(etcd.time, "sleep"):
+            observed = etcd.existing_connection(ask, time.monotonic() + 30 if deadline is None else deadline, watch)
+        return observed, len(calls)
+
+    def test_a_stale_generation_followed_by_an_old_answer_fails(self):
+        observed, calls = self.observe(refused("stale_generation"), ok(False), ok())
+        self.assertEqual((calls, observed), (2, [refused("stale_generation"), ok(False)]))
+        self.assertEqual(etcd.retired_verdict(observed)[0], "FAIL")
+
+    def test_a_retired_connection_is_asked_again_even_after_the_deadline(self):
+        observed, calls = self.observe(refused("stale_generation"), refused("stale_generation"),
+                                       deadline=time.monotonic() - 1)
+        self.assertEqual(calls, 2)
+        self.assertEqual(etcd.retired_verdict(observed)[0], "PASS")
+
+    def test_a_retired_connection_is_watched_until_the_watch_ends(self):
+        observed, calls = self.observe(refused("stale_generation"), refused("stale_generation"), ok())
+        self.assertEqual(calls, 3)
+        self.assertEqual(etcd.retired_verdict(observed)[0], "PASS")
+        observed, calls = self.observe(*[refused("unknown_context")] * 4, watch=0)
+        self.assertEqual(calls, 2)
+
+    def test_waiting_stops_at_the_deadline_and_on_other_codes(self):
+        observed, _ = self.observe(refused("not_ready"), deadline=time.monotonic() - 1)
+        self.assertEqual(observed, [refused("not_ready")])
+        observed, _ = self.observe(refused("not_ready"), refused("workspace_load_failed"))
+        self.assertEqual(observed[-1]["code"], "workspace_load_failed")
+
+    def test_replies_are_classified(self):
+        product = etcd.Product(SimpleNamespace(timeout=5), None, {}, None, {})
+        expected = {"q": {"definition": [span("checkout", "a.go")]}}
+        cases = [
+            ((expected, {}), ok()),
+            (({"q": {}}, {}), ok(False)),
+            (scale.RPCError("tools/call", -32803, {"code": "stale_generation"}), "stale_generation"),
+            (ValueError("indexed query failed: unknown_context"), "unknown_context"),
+            (ValueError("unchanged workload changed index generation"), "not_ready"),
+            (scale.RPCError("tools/call", -32603), None),
+            (EOFError("protocol stream closed"), None),
+            (BrokenPipeError(32, "Broken pipe"), None),
+        ]
+        for effect, want in cases:
+            with self.subTest(effect=effect):
+                product.read = mock.Mock(side_effect=[effect] if isinstance(effect, BaseException) else None,
+                                         return_value=effect)
+                observed = product.outcome(None, None, None, None, expected)
+                self.assertEqual(observed if isinstance(want, dict) else observed["code"], want)
+        product.read = mock.Mock(side_effect=ValueError("native location outside selected source files"))
+        self.assertEqual(product.outcome(None, None, None, None, expected)["kind"], "invalid")
+
+
+class RenameVerdictTest(unittest.TestCase):
+    def test_only_a_goplsd_permission_refusal_without_writes_passes(self):
+        refusal = {"source": "goplsd", "code": "permission_denied", "text": "refused"}
+        self.assertEqual(etcd.rename_verdict(refusal, True), ("PASS", None))
+        self.assertIn("changed a file", etcd.rename_verdict(refusal, False)[1])
+        cases = {
+            "empty proposal": ({"source": "proposal", "code": None, "text": ""}, "empty proposal"),
+            "proposal": ({"source": "proposal", "code": None, "text": "--- a/x.go\n+AcceptanceRenamed243"}, "not refused"),
+            "native failure": ({"source": "native", "code": None, "text": "no identifier"}, "not refused"),
+            "other code": ({"source": "goplsd", "code": "invalid_configuration", "text": ""}, "not refused"),
+            "no reply": ({"source": "none", "code": None, "text": None}, "not refused"),
+        }
+        for name, (outcome, reason) in cases.items():
+            with self.subTest(case=name):
+                status, observed = etcd.rename_verdict(outcome, True)
+                self.assertEqual(status, "FAIL")
+                self.assertIn(reason, observed)
+
+
+class AttachTest(unittest.TestCase):
+    def product(self):
+        return etcd.Product(SimpleNamespace(timeout=5, broker="goplsd"), Path("/runtime"), {}, None, {})
+
+    def attach(self, errors, deadline=None):
+        product, attempts, entered = self.product(), iter(errors), []
+
+        @contextmanager
+        def client(root, profile, trace=None):
+            error = next(attempts, None)
+            if error is not None:
+                raise error
+            entered.append(profile)
+            yield (root, profile)
+
+        product.client = client
+        with ExitStack() as stack, mock.patch.object(etcd.time, "sleep"):
+            peer, retries = product.attach(stack, Path("/w/client/v3"), "client-off",
+                                           time.monotonic() + 30 if deadline is None else deadline)
+        return peer, retries, entered
+
+    def test_the_initialization_timeout_is_retried_through_a_new_client(self):
+        timeout = scale.RPCError("initialize", -32803, {"code": "timeout", "retryable": True})
+        exited = RuntimeError("protocol stream closed; etcd-indexed-default: goplsd: not_ready")
+        peer, retries, entered = self.attach([timeout, exited])
+        self.assertEqual((peer, retries, entered), ((Path("/w/client/v3"), "client-off"), ["timeout", "not_ready"],
+                                                   ["client-off"]))
+
+    def test_other_refusals_and_the_deadline_end_the_attach(self):
+        with self.assertRaises(scale.RPCError):
+            self.attach([scale.RPCError("initialize", -32803, {"code": "invalid_configuration"})])
+        with self.assertRaises(navigation.CandidateFailure):
+            self.attach([scale.RPCError("initialize", -32803, {"code": "timeout"})], deadline=time.monotonic() - 1)
+
+    def test_a_refused_hybrid_attach_opens_a_new_frontend(self):
+        opened, closed = [], []
+        codes = iter(["timeout", "not_ready", None])
+
+        class Agent:
+            def __init__(self, args, directory, env, cwd, selection):
+                opened.append(self)
+
+            def open(self):
+                return next(codes)
+
+            def close(self):
+                closed.append(self)
+
+        product = self.product()
+        with mock.patch.object(etcd.overlays, "Agent", Agent), mock.patch.object(etcd.time, "sleep"):
+            with product.agent(Path("/w/client/v3"), "client-off") as agent:
+                self.assertIs(agent, opened[-1])
+                self.assertEqual(closed, opened[:2])
+        self.assertEqual((len(opened), closed), (3, opened))
+        codes = iter(["workspace_load_failed"])
+        with mock.patch.object(etcd.overlays, "Agent", Agent), self.assertRaises(navigation.CandidateFailure):
+            with product.agent(Path("/w/client/v3"), "client-off"):
+                pass
+        self.assertIs(closed[-1], opened[-1])
+
+    def test_native_diagnostics_wait_out_a_loading_backend(self):
+        product = self.product()
+        replies = iter([(("error", "not_ready", None), False), (("ok", None, {"content": [{"text": "clean"}]}), False)])
+        agent = SimpleNamespace(tool=lambda name, arguments: next(replies))
+        with mock.patch.object(etcd.time, "sleep"):
+            self.assertEqual(product.diagnostics(agent, [Path("/w/a.go")]), ("clean", ["not_ready"]))
+        agent = SimpleNamespace(tool=lambda name, arguments: (("closed", None, None), True))
+        with self.assertRaises(navigation.CandidateFailure):
+            product.diagnostics(agent, [Path("/w/a.go")])
+
+
+class ScenarioStatusTest(unittest.TestCase):
+    def campaign(self):
+        result = {"scenarios": {}}
+        campaign = etcd.Campaign(SimpleNamespace(timeout=5, go=Path("/go")), Path("/work"), FIXTURE, [], result)
+        campaign.product = SimpleNamespace(scenario=None)
+        return campaign, result
+
+    def test_only_explicit_preconditions_block_a_product_scenario(self):
+        cases = {
+            "candidate": (navigation.CandidateFailure("wrong answer"), "FAIL"),
+            "guard": (guard.EvidenceError("checkout changed"), "FAIL"),
+            "fixture": (etcd.Blocked("the frozen mutation does not occur exactly once"), "BLOCKED"),
+            "shared helper": (restart.Blocked("store not drained"), "BLOCKED"),
+            "broken pipe": (BrokenPipeError(32, "Broken pipe"), "FAIL"),
+            "status command": (subprocess.CalledProcessError(1, "goplsd status"), "FAIL"),
+            "malformed reply": (AttributeError("'list' object has no attribute 'get'"), "FAIL"),
+        }
+        for name, (error, status) in cases.items():
+            with self.subTest(case=name):
+                campaign, result = self.campaign()
+
+                def method(row):
+                    raise error
+                campaign.run_scenario("sibling-module", method)
+                self.assertEqual(result["scenarios"]["sibling-module"]["status"], status)
+                self.assertTrue(result["scenarios"]["sibling-module"]["reason"])
+
+    def test_a_scenario_blocked_by_its_oracle_is_not_run(self):
+        campaign, result = self.campaign()
+        campaign.blocked["sibling-module"] = "oracle preflight: the SDK does not select the sibling module"
+        campaign.run_scenario("sibling-module", lambda row: self.fail("ran"))
+        self.assertEqual(result["scenarios"]["sibling-module"]["status"], "BLOCKED")
+
+    def test_an_unaffected_check_that_errors_is_recorded_as_failed(self):
+        def awaited(peer, tree, expected, same_context=None):
+            raise ValueError("native location outside selected source files")
+        product = SimpleNamespace(awaited=awaited)
+        unaffected = etcd.Unaffected(product, {"workspace": (None, None, {}, {"contextId": "a"})})
+        with self.assertRaises(navigation.CandidateFailure):
+            unaffected.check("use entry removed")
+        self.assertEqual(unaffected.checks[0]["status"], "FAIL")
+        self.assertIn("native location", unaffected.checks[0]["reason"])
+        self.assertEqual(etcd.unaffected_verdict(unaffected.checks)[0], "FAIL")
+
+    def test_oracle_failures_block_only_their_scenarios_and_the_restart(self):
+        campaign, result = self.campaign()
+        campaign.trees, campaign.baselines = {}, {}
+        campaign.repository, campaign.observed = Path("/repository"), {"beforeSHA256": "a"}
+        campaign.external_states = mock.Mock(side_effect=guard.EvidenceError("checkout is not a directory: c"))
+        campaign.membership_states = mock.Mock()
+        campaign.sibling_state = mock.Mock(side_effect=etcd.Blocked("the SDK does not select the sibling module"))
+        with mock.patch.object(etcd.guard, "snapshot_checkout", return_value={"sha256": "a"}):
+            campaign.state_oracles()
+        self.assertEqual(set(campaign.blocked), {"external-replacement", "sibling-module", "restart"})
+        with mock.patch.object(etcd.guard, "snapshot_checkout", return_value={"sha256": "changed"}), \
+                self.assertRaisesRegex(etcd.Blocked, "changed the prepared checkout"):
+            campaign.state_oracles()
+
+    def test_an_external_oracle_that_misses_the_replacement_is_blocked(self):
+        campaign, result = self.campaign()
+        campaign.trees, campaign.external, campaign.env = {"c": Path("/trees/c")}, Path("/external/api"), {}
+        campaign.base, campaign.lane_queries, result["oracle"] = {"tags": []}, [], {}
+        # Private gopls resolves the sentinel use in the checkout's own API module, not in the external copy.
+        answers = {"kv-range-response": {"definition": [span("checkout", "api/etcdserverpb/rpc.pb.go")]},
+                   "sentinel-use": {"definition": [span(etcd.EXTERNAL, "etcdserverpb/acceptance_sentinel.go")]}}
+        restored = []
+        campaign.lane_tree = mock.Mock(return_value=SimpleNamespace())
+        with mock.patch.object(etcd, "retarget", return_value=(lambda: restored.append("go.mod"),
+                                                                lambda: restored.append("probe"))), \
+                mock.patch.object(etcd, "module_inputs", return_value=[]), \
+                mock.patch.object(etcd, "native_preflight", return_value={}), \
+                mock.patch.object(etcd, "native_answers", return_value=(answers, {})), \
+                self.assertRaisesRegex(etcd.Blocked, "kv-range-response"):
+            campaign.external_states()
+        self.assertEqual(restored, ["go.mod", "probe"])
+
+
+class StatusMappingTest(unittest.TestCase):
+    def test_guard_errors_follow_the_phase(self):
+        error = guard.EvidenceError("read-only check changed 1 checkout files: ['go.work.sum']")
+        self.assertIsInstance(etcd.evidence_failure(error, {}), etcd.Blocked)
+        self.assertIsInstance(etcd.evidence_failure(error, {"phase": "product"}), navigation.CandidateFailure)
+        self.assertEqual(etcd.unexpected_status({}), "BLOCKED")
+        self.assertEqual(etcd.unexpected_status({"phase": "product"}), "FAIL")
+
+    def test_the_product_phase_turns_unexplained_errors_into_candidate_failures(self):
+        for error, kind in ((RuntimeError("daemon exited before binding its socket"), navigation.CandidateFailure),
+                            (subprocess.CalledProcessError(1, "goplsd project add"), navigation.CandidateFailure),
+                            (etcd.Blocked("store not drained"), etcd.Blocked)):
+            with self.subTest(error=error):
+                result = {}
+                with self.assertRaises(kind):
+                    with etcd.product_phase(result):
+                        raise error
+                self.assertEqual(result["phase"], "product")
+
+    def main(self, effect, product=False, resolve=None):
+        with tempfile.TemporaryDirectory(prefix="etcd-main-") as directory:
+            manifest, output = Path(directory) / "manifest.json", Path(directory) / "result.json"
+            manifest.write_text("{}", encoding="utf-8")
+
+            def run(args, work, result):
+                if product:
+                    result["phase"] = "product"
+                if isinstance(effect, BaseException):
+                    raise effect
+                result.update(status=effect)
+
+            argv = ["--prepared", directory, "--scope", "s", "--oracle", "o", "--output", str(output),
+                    "--broker", sys.executable, "--backend", sys.executable, "--backend-manifest", str(manifest)]
+            with mock.patch.object(etcd, "run", run), \
+                    mock.patch.object(etcd.scale, "resolve_go", resolve or (lambda go: go)):
+                code = etcd.main(argv)
+            return code, json.loads(output.read_text(encoding="utf-8"))
+
+    def test_every_error_leaves_a_result_with_its_status(self):
+        cases = {
+            "oracle mismatch": (etcd.Blocked("the driver's workspace oracle differs"), False, "BLOCKED"),
+            "candidate": (navigation.CandidateFailure("wrong answer"), True, "FAIL"),
+            "guard before the product": (guard.EvidenceError("checkout is not a directory"), False, "BLOCKED"),
+            "typed before the product": (KeyError("answers"), False, "BLOCKED"),
+            "malformed before the product": (AttributeError("'list' object has no attribute 'get'"), False, "BLOCKED"),
+            "malformed in the product": (AttributeError("'list' object has no attribute 'get'"), True, "FAIL"),
+            "lookup in the product": (IndexError("list index out of range"), True, "FAIL"),
+            "reducer in the product": (StopIteration(), True, "FAIL"),
+        }
+        for name, (effect, product, status) in cases.items():
+            with self.subTest(case=name):
+                code, result = self.main(effect, product)
+                self.assertEqual((code, result["status"]), (1, status))
+                self.assertTrue(result["reason"])
+                self.assertIn("recordedAt", result)
+
+    def test_a_missing_toolchain_and_a_pass_are_recorded(self):
+        def missing(go):
+            raise FileNotFoundError("go")
+        code, result = self.main("PASS", resolve=missing)
+        self.assertEqual((code, result["status"], result["stage"]), (1, "BLOCKED", "preflight"))
+        code, result = self.main("PASS")
+        self.assertEqual((code, result["status"]), (0, "PASS"))
+
+    def test_inputs_are_digested_before_preflight(self):
+        with tempfile.TemporaryDirectory(prefix="etcd-inputs-") as directory:
+            broker = Path(directory) / "broker"
+            broker.write_bytes(b"candidate")
+            args = SimpleNamespace(broker=broker, backend=broker, manifest=Path(directory) / "missing.json",
+                                   scope=broker, oracle=broker, budget=None)
+            result = {}
+            etcd.record_inputs(args, result)
+        self.assertEqual(result["candidateSHA256"], result["scopeSHA256"])
+        self.assertEqual(result["fixtureSHA256"], scale.digest(etcd.FIXTURE))
+        self.assertNotIn("backendManifestSHA256", result)
+        self.assertNotIn("budgetSHA256", result)
+
+
+class ModuleInputsTest(unittest.TestCase):
+    def check(self, failing=None, overlay=None):
+        calls = []
+
+        def go_status(go, cwd, env, arguments, timeout):
+            calls.append(arguments)
+            failed = (arguments[1] == "-m") == (failing == "go list -m all") and failing is not None
+            return {"arguments": arguments[:2], "exitCode": int(failed), "stderrSHA256": "",
+                    "stderrHead": ["go: missing go.sum entry"] if failed else []}
+
+        with mock.patch.object(etcd, "go_status", go_status):
+            observed = etcd.module_inputs(Path("/go"), Path("/w"), {}, ["./...", "./api/..."], ["e2e"], 5,
+                                          "removed use entry", overlay)
+        return calls, observed
+
+    def test_the_module_graph_and_whole_modules_load_offline_with_go_work_sum_pinned(self):
+        calls, observed = self.check(overlay=Path("/pins/overlay.json"))
+        self.assertEqual([row["step"] for row in observed], ["go list -m all", "whole-module load"])
+        self.assertTrue(all("-overlay=/pins/overlay.json" in arguments for arguments in calls))
+        self.assertEqual(calls[1][-3:], ["-tags=e2e", "./...", "./api/..."])
+        self.assertIn("-e", calls[1])
+        calls, _ = self.check()
+        self.assertFalse(any(argument.startswith("-overlay") for arguments in calls for argument in arguments))
+
+    def test_a_failed_step_blocks_with_the_command_named(self):
+        with self.assertRaisesRegex(etcd.Blocked, "go list -m all failed offline in the removed use entry state: "
+                                                  "go: missing go.sum entry"):
+            self.check(failing="go list -m all")
+        with self.assertRaisesRegex(etcd.Blocked, "whole-module load failed offline"):
+            self.check(failing="whole-module load")
+
+    def test_whole_modules_cover_the_root_and_nested_modules(self):
+        self.assertEqual(etcd.whole_modules([".", "api", "client/v3"]), ["./...", "./api/...", "./client/v3/..."])
+
+    def test_the_native_preflight_blocks_when_goplsd_would_refuse_the_hybrid_attach(self):
+        with mock.patch.object(etcd.profiles, "prepare_native_inputs",
+                               return_value={"status": "BLOCKED", "reason": "native package metadata is incomplete"}), \
+                self.assertRaisesRegex(etcd.Blocked, "native whole-module preflight fails in the external"):
+            etcd.native_preflight(Path("/go"), Path("/c"), ["client/v3"], {}, [], 5, "external replacement")
+
+
+class WorktreeCleanupTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="etcd-trees-")
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve() / "trees"
+        self.calls, self.listed, self.fail_add, self.fail_remove = [], "", set(), set()
+
+    def git(self, repository, *args, env):
+        self.calls.append(args[:2])
+        if args[:2] == ("worktree", "add"):
+            root = Path(args[4])
+            root.mkdir()
+            (root / "file.go").write_text("package a\n")
+            if root.name in self.fail_add:
+                raise subprocess.CalledProcessError(128, "git worktree add")
+        elif args[:2] == ("worktree", "remove"):
+            if Path(args[3]).name in self.fail_remove:
+                raise subprocess.CalledProcessError(128, "git worktree remove")
+            shutil.rmtree(args[3])
+        elif args[:2] == ("worktree", "prune"):
+            self.assertFalse(any(self.work.iterdir()))
+        return self.listed if args[:2] == ("worktree", "list") else ""
+
+    def enter(self, body=None):
+        problems = []
+        with mock.patch.object(etcd.scale, "git", self.git):
+            with etcd.worktrees(Path("/repository"), "0" * 40, self.work, ("c", "w", "s"), {}, problems) as trees:
+                self.assertEqual(list(trees), ["c", "w", "s"])
+                if body:
+                    body()
+        return problems
+
+    def test_a_failed_remove_is_recorded_and_pruned_after_deletion(self):
+        self.fail_remove = {"w"}
+        problems = self.enter()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("git worktree remove w failed", problems[0])
+        self.assertEqual(self.calls[-2:], [("worktree", "prune"), ("worktree", "list")])
+
+    def test_cleanup_runs_after_a_partial_add_and_a_failing_body(self):
+        self.fail_add = {"w"}
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.enter()
+        self.assertIn(("worktree", "prune"), self.calls)
+        self.assertEqual(list(self.work.iterdir()), [])
+        self.fail_add = set()
+        self.calls.clear()
+        self.work.rmdir()
+
+        def fail():
+            raise navigation.CandidateFailure("wrong answer")
+        with self.assertRaises(navigation.CandidateFailure):
+            self.enter(fail)
+        self.assertEqual(self.calls.count(("worktree", "remove")), 3)
+
+    def test_entries_left_after_prune_are_recorded(self):
+        self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'c'}\nprunable\n"
+        self.assertEqual(self.enter(), ["1 worktree entries remain after prune"])
 
 
 class FilesystemTest(unittest.TestCase):
@@ -376,6 +845,20 @@ class GoWorkspaceTest(unittest.TestCase):
             work.write_bytes(original)
         self.assertEqual(len(etcd.listed_main_modules(GO, self.work, dict(self.env, GOWORK=str(work)), 120)), 4)
 
+    def test_module_inputs_pass_offline_and_block_a_missing_requirement(self):
+        work = self.work / "go.work"
+        overlay = etcd.checksum_overlay(self.root / "pins", self.work / "go.work.sum")
+        env = dict(self.env, GOWORK=str(work))
+        patterns = etcd.whole_modules([".", "api", "client/v3", "server"])
+        observed = etcd.module_inputs(GO, self.work, env, patterns, [], 120, "owned workspace", overlay)
+        self.assertEqual([row["exitCode"] for row in observed], [0, 0])
+        self.assertFalse((self.work / "go.work.sum").exists())
+        go_mod = self.work / "server/go.mod"
+        go_mod.write_text(go_mod.read_text(encoding="utf-8") + "\nrequire example.test/missing v1.0.0\n",
+                          encoding="utf-8")
+        with self.assertRaisesRegex(etcd.Blocked, "go list -m all failed offline in the owned workspace state"):
+            etcd.module_inputs(GO, self.work, env, patterns, [], 120, "owned workspace", overlay)
+
     def test_external_replacement_switches_the_nested_lane_and_back(self):
         fixture = copy.deepcopy(FIXTURE)
         external = etcd.external_copy(self.work, fixture, self.root / "external" / "api")
@@ -426,11 +909,13 @@ class WorktreeTest(unittest.TestCase):
             scale.git(repository, "commit", "--quiet", "-m", "base", env=env)
             revision = scale.git(repository, "rev-parse", "HEAD", env=env)
             before = etcd.guard.snapshot_checkout(repository)["sha256"]
-            with etcd.worktrees(repository, revision, root / "trees", ("c", "w"), env) as trees:
+            problems = []
+            with etcd.worktrees(repository, revision, root / "trees", ("c", "w"), env, problems) as trees:
                 self.assertEqual(set(trees), {"c", "w"})
                 for tree in trees.values():
                     self.assertEqual(etcd.guard.snapshot_checkout(tree)["sha256"], before)
             self.assertFalse(any((root / "trees").iterdir()))
+            self.assertEqual(problems, [])
             listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
             self.assertEqual(listed.count("worktree "), 1)
 

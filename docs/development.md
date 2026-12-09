@@ -1222,7 +1222,14 @@ state the API module stays reachable through the nested modules' own
 replacements, with 13 main modules. The SDK must also fail to load the
 workspace with a hidden `tools/rw-heatmaps` module or with an empty
 go.work.sum, and must select a sibling worktree's API module through go.work.
-Where a state cannot be captured, its scenario is BLOCKED.
+Before an oracle reads a state, `go list -m all` and a whole-module
+`go list -deps -test -e` must succeed offline for the root workspace, the
+client lane, the removed-use state and the external replacement. go.work.sum
+stays pinned by an overlay, as in the product's guard, so a missing checksum
+fails instead of being written. The external state must also pass goplsd's
+whole-module native preflight, which its hybrid attach runs. Where a state
+cannot be captured, its scenario is BLOCKED; for the prepared checkout the
+whole run is.
 
 The daemon then runs these scenarios. The prepared checkout stays read-only
 throughout; every mutation happens in linked worktrees or in the external
@@ -1235,8 +1242,10 @@ copy.
   opens no separate nested server root, because the frozen filters belong to
   the repository root.
 - External replacement: after the retarget, the existing connection follows
-  the new state or fails with a retired-binding error, and a new connection
-  answers from the external root. A one-line source edit in the external copy
+  the new state or fails with a retired-binding error. After the first such
+  error it is asked again for up to 10 seconds, and at least once; any later
+  answer from the previous configuration fails. A new connection answers
+  from the external root. A one-line source edit in the external copy
   must publish a successor generation on the same connection. Hybrid
   `go_diagnostics` must show no sentinel error, and `go_rename_symbol` on the
   external file must be refused by goplsd with `permission_denied` and write
@@ -1255,16 +1264,25 @@ copy.
   the states are restored.
 
 The root and client-lane sessions on the prepared checkout are queried after
-every mutation and must keep their contexts and answers. Each acceptance
-criterion of #243 is reduced from named scenario verdicts; a criterion
-without passing evidence is BLOCKED. Performance needs `--budget`, a JSON
-document with `format` 1, `frozenAt`, the broker's `candidateSHA256` and
-limits on `firstCorrectAnswerMs`, `warmDefinitionP95Ms`,
-`warmReferencesP95Ms`, `peakSampledMemoryBytes`, `steadySampledMemoryBytes`
-or `recoveryMs`. Without one, the performance verdict, and with it the run,
-is BLOCKED; `semanticStatus` still records the scenario verdicts. The driver
-starts no etcd cluster. On a host with umask 002, set `umask 077` before the
-run.
+every mutation and must keep their contexts and answers. An attach refused
+with the initialization `timeout` or `not_ready` is retried through a new
+`goplsd mcp` process until `--timeout`, and the retries are recorded. Each
+acceptance criterion of #243 is reduced from named scenario verdicts; a
+criterion without passing evidence is BLOCKED.
+
+Input checks, oracles and worktree setup run before the daemon starts; an
+error there is BLOCKED. After that, only an explicit fixture or harness
+precondition blocks; an unexplained error, a malformed reply or a change to
+the prepared checkout is FAIL. Every outcome writes the result file. Input
+digests and the host and toolchain are recorded first, and `worktreeCleanup`
+lists linked worktrees that could not be removed. Performance needs
+`--budget`, a JSON document with `format` 1, `frozenAt`, the broker's
+`candidateSHA256` and limits on `firstCorrectAnswerMs`,
+`warmDefinitionP95Ms`, `warmReferencesP95Ms`, `peakSampledMemoryBytes`,
+`steadySampledMemoryBytes` or `recoveryMs`. Without one, the performance
+verdict, and with it the run, is BLOCKED; `semanticStatus` still records the
+scenario verdicts. The driver starts no etcd cluster. On a host with umask
+002, set `umask 077` before the run.
 
 ```sh
 python3 scripts/acceptance_etcd.py --prepared "$etcd_prepared" \

@@ -76,6 +76,9 @@ BUDGET_METRICS = ("firstCorrectAnswerMs", "warmDefinitionP95Ms", "warmReferences
 RECOVERIES = ("externalRestore", "unavailableRepair", "checksumRepair")
 CHANGES = ("removeUse", "unavailable", "checksums", "sibling")
 HIDDEN = ".hidden-by-acceptance"
+# After a retired-binding error the old connection is watched this long, and
+# at least once more, so a later answer from the old state is still caught.
+RETIRED_WATCH_SECONDS = 10
 
 
 class Blocked(restart.Blocked):
@@ -274,15 +277,76 @@ def failure_code(error):
     return None
 
 
-def retired_verdict(outcome, expected):
-    """An existing connection after a change may follow the new state or fail as retired, never answer from the old one."""
-    if outcome.get("kind") == "ok":
-        if outcome.get("answers") == expected:
-            return "PASS", None
-        return "FAIL", "the existing connection answered from a previous configuration"
-    if outcome.get("code") in freshness.RETIRED:
+def retired_verdict(outcomes):
+    """Judge every reply of an existing connection after a configuration change.
+
+    The connection may wait while not ready, follow the new state, or end with
+    a retired-binding error. After such an error every later reply must be
+    another retired-binding error or the current answer, and there must be at
+    least one later reply. An answer from the previous configuration fails.
+    """
+    if not outcomes:
+        return "FAIL", "the existing connection was not asked"
+    retired_at = None
+    for index, outcome in enumerate(outcomes):
+        kind, code = outcome.get("kind"), outcome.get("code")
+        if kind == "ok":
+            if outcome.get("matches") is not True:
+                return "FAIL", "the existing connection answered from a previous configuration"
+        elif kind == "invalid":
+            return "FAIL", ("the existing connection returned an answer outside the current configuration: "
+                            f"{outcome.get('message')}")
+        elif code in freshness.RETIRED:
+            retired_at = index if retired_at is None else retired_at
+        elif code is None:
+            return "FAIL", f"the existing connection failed without a typed code: {outcome.get('message')}"
+        elif retired_at is not None:
+            return "FAIL", f"the existing connection reported {code!r} after a retired-binding error"
+        elif code not in ("not_ready", "timeout"):
+            return "FAIL", f"the existing connection ended with {code!r}, not a retired-binding error"
+    if outcomes[-1].get("kind") == "ok":
         return "PASS", None
-    return "FAIL", f"the existing connection ended with {outcome.get('code')!r}, not a retired-binding error"
+    if retired_at is None:
+        return "FAIL", "the existing connection was still not ready at the deadline"
+    if retired_at == len(outcomes) - 1:
+        return "FAIL", "the existing connection was asked only once after a retired-binding error"
+    return "PASS", None
+
+
+def existing_connection(probe, deadline, watch=RETIRED_WATCH_SECONDS):
+    """Probe an existing connection after a change and return every outcome.
+
+    It waits while the connection is not ready and stops at the first answer.
+    After the first retired-binding error it keeps asking until the deadline,
+    cut to watch seconds, and at least once more.
+    """
+    outcomes, retired = [], False
+    while True:
+        outcome = probe()
+        outcomes.append(outcome)
+        if outcome["kind"] != "error":
+            return outcomes
+        code = outcome["code"]
+        if code in freshness.RETIRED:
+            if not retired:
+                retired, deadline = True, min(deadline, time.monotonic() + watch)
+            elif time.monotonic() >= deadline:
+                return outcomes
+        elif retired or code not in ("not_ready", "timeout") or time.monotonic() >= deadline:
+            return outcomes
+        time.sleep(.2)
+
+
+def rename_verdict(outcome, unchanged):
+    """A rename of a symbol declared in a read-only dependency root must be refused by goplsd and write nothing."""
+    if not unchanged:
+        return "FAIL", "the refused dependency rename changed a file"
+    if overlays.permission_refused(outcome):
+        return "PASS", None
+    if outcome.get("source") == "proposal" and not (outcome.get("text") or "").strip():
+        # An empty proposal edits nothing, but it is not the documented refusal either.
+        return "FAIL", "a rename inside the external dependency root returned an empty proposal, not permission_denied"
+    return "FAIL", f"a rename inside the external dependency root was not refused: {outcome}"
 
 
 def refusal_verdict(row, codes):
@@ -291,6 +355,34 @@ def refusal_verdict(row, codes):
     if row.get("code") is None and row.get("answered"):
         return "FAIL", "the product answered a state that must be refused"
     return "FAIL", f"the product refused with {row.get('code')!r}, not {', '.join(codes)}"
+
+
+@contextmanager
+def product_phase(result):
+    """Treat an unexplained error after the oracle preflight as a candidate failure.
+
+    The phase mark stays set afterward, so a checkout guard that trips on
+    exit is attributed to the product, not to the oracles.
+    """
+    result["phase"] = "product"
+    try:
+        yield
+    except (restart.Blocked, navigation.CandidateFailure):
+        raise
+    except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        raise navigation.CandidateFailure(f"{type(error).__name__}: {error}") from error
+
+
+def evidence_failure(error, result):
+    """A guarded checkout changed: FAIL once the product ran, BLOCKED while preflight or the oracles ran."""
+    if result.get("phase") == "product":
+        return navigation.CandidateFailure(str(error))
+    return Blocked(f"preflight or an oracle changed a guarded checkout: {error}")
+
+
+def unexpected_status(result):
+    """The status of an error no handler expected: BLOCKED before the product phase, FAIL after."""
+    return "FAIL" if result.get("phase") == "product" else "BLOCKED"
 
 
 def combine(statuses):
@@ -386,8 +478,13 @@ def git_environment():
 
 
 @contextmanager
-def worktrees(repository, revision, parent, names, env):
-    """Add detached linked worktrees outside the prepared checkout and always remove them again."""
+def worktrees(repository, revision, parent, names, env, problems):
+    """Add detached linked worktrees outside the prepared checkout and always remove them again.
+
+    Cleanup problems are appended to problems instead of replacing the run's
+    own outcome. Worktree entries left in the prepared repository would
+    outlive the run, so a leftover directory is deleted and pruned.
+    """
     parent.mkdir(parents=True)
     added = {}
     try:
@@ -397,15 +494,29 @@ def worktrees(repository, revision, parent, names, env):
             added[name] = root.resolve(strict=True)
         yield added
     finally:
-        for root in reversed(list(added.values())):
+        for name, root in reversed(list(added.items())):
             try:
                 scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
-            except (OSError, subprocess.SubprocessError):
-                pass
+            except (OSError, subprocess.SubprocessError) as error:
+                problems.append(f"git worktree remove {name} failed: {error}")
+        # prune drops only entries whose directory is gone, so delete what remove left behind first.
+        for name in names:
+            if (parent / name).exists():
+                try:
+                    shutil.rmtree(parent / name)
+                except OSError as error:
+                    problems.append(f"could not delete worktree {name}: {error.strerror or error}")
         try:
             scale.git(repository, "worktree", "prune", env=env)
-        except (OSError, subprocess.SubprocessError):
-            pass
+            listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+        except (OSError, subprocess.SubprocessError) as error:
+            problems.append(f"git worktree prune failed: {error}")
+        else:
+            prefix = str(parent.resolve()) + os.sep
+            stale = [line.removeprefix("worktree ") for line in listed.splitlines()
+                     if line.startswith("worktree ") and line.removeprefix("worktree ").startswith(prefix)]
+            if stale:
+                problems.append(f"{len(stale)} worktree entries remain after prune")
 
 
 def external_copy(repository, fixture, destination):
@@ -487,13 +598,50 @@ def listed_main_modules(go, cwd, env, timeout):
 
 
 def checksum_overlay(directory, sums):
-    """An overlay that pins go.work.sum to its current bytes, as the product's guard does."""
+    """An overlay that pins go.work.sum to its current bytes, as the product's guard does.
+
+    Go may update go.work.sum even in readonly module mode; with the overlay
+    a missing entry fails instead of being written into the checkout.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     copy = directory / "go.work.sum"
-    copy.write_bytes(sums.read_bytes())
+    copy.write_bytes(sums.read_bytes() if sums.exists() else b"")
     overlay = directory / "overlay.json"
     scale.dump(overlay, {"Replace": {str(sums): str(copy)}})
     return overlay
+
+
+def whole_modules(modules):
+    """Package patterns that cover every package of the named main modules."""
+    return ["./..." if module == "." else f"./{module}/..." for module in modules]
+
+
+def module_inputs(go, root, env, patterns, tags, timeout, label, overlay=None):
+    """Resolve the module graph and load whole modules offline before any oracle reads the state.
+
+    The broker resolves local replacements across the whole module graph, and
+    a missing module or checksum must block the scenario here instead of
+    surfacing as a product refusal. With overlay, go.work.sum stays pinned.
+    """
+    pin = [f"-overlay={overlay}"] if overlay else []
+    steps = (("go list -m all", ["list", "-m", "-json", "-e=false", "-mod=readonly", *pin, "all"]),
+             ("whole-module load", ["list", "-deps", "-test", "-e", "-pgo=off", "-json=ImportPath", *pin,
+                                    "-tags=" + ",".join(tags), *patterns]))
+    observed = []
+    for name, arguments in steps:
+        row = dict(go_status(go, root, env, arguments, timeout), step=name)
+        observed.append(row)
+        if row["exitCode"]:
+            raise Blocked(f"{name} failed offline in the {label} state: {' '.join(row['stderrHead'][:2])}")
+    return observed
+
+
+def native_preflight(go, checkout, modules, env, tags, timeout, label):
+    """Run goplsd's whole-module native preflight offline; a hybrid attach needs it to pass for every module root."""
+    observed = profiles.prepare_native_inputs(go, checkout, modules, env, env, tags, timeout)
+    if observed["status"] != "PASS":
+        raise Blocked(f"the native whole-module preflight fails in the {label} state: {observed['reason']}")
+    return observed
 
 
 # Trees and the independent oracle.
@@ -567,6 +715,26 @@ class Product:
                 trace.call("initialize", peer.initialize, root)
             yield peer
 
+    def attach(self, stack, root, profile, deadline, trace=None):
+        """Enter a kept client on stack; a transient refusal such as the initialization timeout is retried.
+
+        docs/runtime.md: retry initialize through a new goplsd mcp process
+        while the daemon keeps the build, never on the refused session.
+        """
+        retries = []
+        while True:
+            try:
+                return stack.enter_context(self.client(root, profile, trace)), retries
+            except (scale.RPCError, ValueError, RuntimeError, EOFError) as error:
+                code = failure_code(error)
+                if isinstance(error, navigation.CandidateFailure) or code not in TRANSIENT:
+                    raise
+                retries.append(code)
+            if time.monotonic() >= deadline:
+                raise navigation.CandidateFailure(f"the {profile} attach at {Path(root).name} did not become ready: "
+                                                  f"{retries[-5:]}")
+            time.sleep(.2)
+
     def read(self, peer, tree, trace, queries=None):
         queries = tree.queries if queries is None else queries
         answers, context = navigation.mcp_answers(peer, tree.spec, "indexed", tree.scope, tree.files, tree.checkout,
@@ -582,25 +750,35 @@ class Product:
                                               f"not {len(tree.mainModules)}")
 
     @staticmethod
-    def retrying(attempt, deadline, label):
-        """Repeat attempt while it fails transiently; return its value and the codes that were retried."""
+    def retrying(attempt, deadline, label, trace=None):
+        """Repeat attempt while it fails transiently; return its value and the codes that were retried.
+
+        With a trace, the timing rows of a refused attempt are dropped, so the
+        first round keeps one returned timing per operation and the first
+        correct answer still counts from the start of the trace.
+        """
         retries = []
         while True:
+            mark = len(trace.operations) if trace is not None else 0
             try:
                 return attempt(), retries
             except (scale.RPCError, ValueError, RuntimeError, EOFError) as error:
                 if isinstance(error, navigation.CandidateFailure) or failure_code(error) not in TRANSIENT:
                     raise
                 retries.append(failure_code(error))
+                if trace is not None:
+                    del trace.operations[mark:]
             if time.monotonic() >= deadline:
                 raise navigation.CandidateFailure(f"{label} did not become ready: {retries[-5:]}")
             time.sleep(.2)
 
     def measure(self, tree, profile, expected, repeats, stack):
         """Attach one kept client and record its first correct answer and warm rounds."""
+        deadline = time.monotonic() + self.args.timeout
         with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
-            peer = stack.enter_context(self.client(tree.root, profile, trace))
-            answers, context = self.read(peer, tree, trace)
+            peer, attach = self.attach(stack, tree.root, profile, deadline, trace)
+            (answers, context), retries = self.retrying(lambda: self.read(peer, tree, trace), deadline, tree.label,
+                                                        trace)
             if answers != expected:
                 raise navigation.CandidateFailure(f"{tree.label} differs from its independent oracle")
             self.check_scope(context, tree)
@@ -609,7 +787,7 @@ class Product:
         metrics = dict(runtime.navigation_metrics(recorded, answers, repeats),
                        steadySampledMemoryBytes=steady_memory(recorded))
         return peer, {"context": context, "mainModules": context["scope"].get("mainModules"), "metrics": metrics,
-                      "runtime": recorded}
+                      "retries": attach + retries, "runtime": recorded}
 
     def awaited(self, peer, tree, expected, *, successor=None, same_context=None):
         """Ask until a non-transient answer; a wrong success or a missing successor generation fails."""
@@ -667,33 +845,63 @@ class Product:
             self.count("refused")
         return dict(row, status=status, reason=reason, attempts=attempts, expected=codes)
 
-    def existing(self, peer, tree, queries=None):
-        """Ask an existing connection once a change is on disk; wait only while it reports not_ready."""
+    def outcome(self, peer, tree, trace, queries, expected):
+        """Ask an existing connection once and classify the reply for retired_verdict."""
+        try:
+            answers, _ = self.read(peer, tree, trace, queries)
+        except (scale.RPCError, ValueError, RuntimeError, EOFError, OSError) as error:
+            code = failure_code(error)
+            if code is None and isinstance(error, ValueError) and not isinstance(error, scale.RPCError):
+                # Locations outside the current state, such as the previous API module's files.
+                return {"kind": "invalid", "message": str(error)[:300]}
+            return {"kind": "error", "code": code, "message": f"{type(error).__name__}: {str(error)[:300]}"}
+        return {"kind": "ok", "matches": answers == expected}
+
+    def existing(self, peer, tree, expected, queries=None):
+        """Watch an existing connection once a change is on disk and judge every reply."""
         deadline = time.monotonic() + self.args.timeout
         with runtime.Trace() as trace:
-            while True:
-                try:
-                    answers, _ = self.read(peer, tree, trace, queries)
-                    return {"kind": "ok", "answers": answers}
-                except (scale.RPCError, ValueError, RuntimeError, EOFError) as error:
-                    code = failure_code(error)
-                    if code not in ("not_ready", "timeout") or time.monotonic() >= deadline:
-                        return {"kind": "error", "code": code, "detail": str(error)[:300]}
-                time.sleep(.2)
+            outcomes = existing_connection(lambda: self.outcome(peer, tree, trace, queries, expected), deadline)
+        status, reason = retired_verdict(outcomes)
+        return {"status": status, "reason": reason,
+                "outcomes": [{key: row.get(key) for key in ("kind", "code", "matches")} for row in outcomes]}
 
     @contextmanager
     def agent(self, root, profile):
-        agent = overlays.Agent(self.args, self.directory, self.env, root,
-                               ["--root", root, "--hybrid", "--profile", profile])
+        """Open one hybrid client; a transient refusal is retried through a new frontend process."""
+        deadline, retries = time.monotonic() + self.args.timeout, []
+        while True:
+            agent = overlays.Agent(self.args, self.directory, self.env, root,
+                                   ["--root", root, "--hybrid", "--profile", profile])
+            try:
+                refused = agent.open()
+            except BaseException:
+                agent.close()
+                raise
+            if refused is None:
+                break
+            agent.close()
+            if refused not in TRANSIENT or time.monotonic() >= deadline:
+                raise navigation.CandidateFailure(f"the hybrid {profile} attach was refused: {refused} "
+                                                  f"after {retries[-5:]}")
+            retries.append(refused)
+            time.sleep(.2)
         try:
-            deadline = time.monotonic() + self.args.timeout
-            while (refused := agent.open()) in ("timeout", "not_ready") and time.monotonic() < deadline:
-                time.sleep(.2)
-            if refused is not None:
-                raise navigation.CandidateFailure(f"the hybrid {profile} attach was refused: {refused}")
             yield agent
         finally:
             agent.close()
+
+    def diagnostics(self, agent, files):
+        """Native diagnostics of files, waiting out transient refusals of a backend that is still loading."""
+        deadline, retries = time.monotonic() + self.args.timeout, []
+        while True:
+            (kind, code, result), closed = agent.tool("go_diagnostics", {"files": [str(path) for path in files]})
+            if kind == "ok" and not closed:
+                return diagnostics_text(result), retries
+            if closed or code not in TRANSIENT or time.monotonic() >= deadline:
+                raise navigation.CandidateFailure(f"native diagnostics failed: {kind} {code} after {retries[-5:]}")
+            retries.append(code)
+            time.sleep(.2)
 
 
 class Unaffected:
@@ -703,16 +911,20 @@ class Unaffected:
         self.product, self.sessions, self.checks = product, sessions, []
 
     def check(self, label, mutation=True):
-        row = {"during": label, "mutation": mutation, "sessions": {}, "status": "PASS"}
+        # A check that ends with any error must not stay recorded as passing.
+        row = {"during": label, "mutation": mutation, "sessions": {}, "status": "FAIL", "reason": "not completed"}
         self.checks.append(row)
         for name, (peer, tree, expected, identity) in self.sessions.items():
             try:
                 observed = self.product.awaited(peer, tree, expected, same_context=identity)
-            except navigation.CandidateFailure as error:
-                row.update(status="FAIL", reason=f"{name}: {error}")
-                raise navigation.CandidateFailure(f"the unaffected {name} session failed during {label}: {error}") \
+            except Exception as error:
+                reason = str(error) if isinstance(error, navigation.CandidateFailure) else \
+                    f"{type(error).__name__}: {error}"
+                row.update(reason=f"{name}: {reason}")
+                raise navigation.CandidateFailure(f"the unaffected {name} session failed during {label}: {reason}") \
                     from error
             row["sessions"][name] = {key: observed["context"]["identity"][key] for key in ("contextId", "generation")}
+        row.update(status="PASS", reason=None)
 
 
 def project_config(repository, base):
@@ -751,7 +963,7 @@ class Campaign:
     def __init__(self, args, work, fixture, modules, result):
         self.args, self.work, self.fixture, self.modules, self.result = args, work, fixture, modules, result
         self.blocked, self.states, self.ledger, self.sessions, self.recovery = {}, {}, {}, {}, {}
-        self.product = self.unaffected = self.restore_restart = None
+        self.product = self.unaffected = self.restore_restart = self.budget = None
 
     # Preflight: inputs, the prepared checkout and the oracles of every valid state.
 
@@ -759,6 +971,9 @@ class Campaign:
         args, fixture = self.args, self.fixture
         prepared = args.prepared.resolve(strict=True)
         repository = (prepared / "repository").resolve(strict=True)
+        # Recorded first, so a BLOCKED result still names the host and toolchain.
+        self.result["system"] = dict(runtime.observed_system(args.go, repository),
+                                     goVersion=scale.run(args.go, "version"))
         source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
         base = json.loads(args.scope.read_text(encoding="utf-8"))
         record = json.loads(args.oracle.read_text(encoding="utf-8"))
@@ -773,7 +988,6 @@ class Campaign:
         _, catalog = restart.verify_inputs(args, record, prepared, args.scope)
         _, lane_catalog = oracle.read_campaign_queries(prepared, fixture["clientLane"]["queries"])
         oracle.verify_prepared_checkout(repository, source, git_environment())
-        self.result["system"] = runtime.observed_system(args.go, repository)
         observed = stack.enter_context(guard.read_only_checkout(repository))
         if observed["beforeSHA256"] != record["checkouts"]["source"]["afterSHA256"]:
             raise Blocked("source bytes do not match the independent oracle")
@@ -789,6 +1003,15 @@ class Campaign:
         self.env, self.fixed = oracle.campaign_environment(args.go, base, self.work / "env", args.timeout)
         self.workspace_queries = catalog + [seeds[name] for name in fixture["workspace"]["seeds"]]
         self.lane_queries = lane_catalog + [seeds[name] for name in fixture["clientLane"]["seeds"]]
+        # The committed-workspace preparation does not cover the GOWORK=off lane's own module graph.
+        self.result["stage"] = "module inputs"
+        self.result["moduleInputs"] = {
+            "workspace": module_inputs(args.go, repository, self.offline(repository / "go.work", "workspace-inputs"),
+                                       whole_modules(self.modules), base["tags"], args.timeout, "committed workspace",
+                                       checksum_overlay(self.work / "pins" / "workspace", repository / "go.work.sum")),
+            "clientLane": module_inputs(args.go, repository / fixture["clientLane"]["root"],
+                                        self.offline(None, "lane-inputs"), ["./..."], base["tags"], args.timeout,
+                                        "client lane")}
         self.result["stage"] = "prepared-checkout oracles"
         self.ws = self.workspace_tree(repository, "workspace")
         self.lane = self.lane_tree(repository, self.lane_queries, "client-lane")
@@ -835,7 +1058,8 @@ class Campaign:
         """Linked worktrees c (lane mutations), w (workspace mutations), s (sibling) and the external API copy."""
         self.result["stage"] = "disposable checkouts"
         trees = stack.enter_context(worktrees(self.repository, self.source["revision"], self.work / "trees",
-                                              ("c", "w", "s"), git_environment()))
+                                              ("c", "w", "s"), git_environment(),
+                                              self.result.setdefault("worktreeCleanup", [])))
         baselines = {name: guard.snapshot_checkout(root)["sha256"] for name, root in trees.items()}
         if any(digest != self.observed["beforeSHA256"] for digest in baselines.values()):
             raise Blocked("a disposable worktree differs from the prepared checkout the oracle saw")
@@ -862,6 +1086,9 @@ class Campaign:
         for name, root in self.trees.items():
             if guard.snapshot_checkout(root)["sha256"] != self.baselines[name]:
                 raise Blocked(f"oracle preflight did not restore worktree {name}")
+        # The read-only guard reports only on exit; a change the oracles made must not be charged to the product.
+        if guard.snapshot_checkout(self.repository)["sha256"] != self.observed["beforeSHA256"]:
+            raise Blocked("capturing the oracles changed the prepared checkout")
 
     def external_states(self):
         args, fixture, checkout = self.args, self.fixture, self.trees["c"]
@@ -870,12 +1097,12 @@ class Campaign:
         state = {}
         try:
             try:
-                state["moduleGraph"] = go_status(args.go, checkout / fixture["clientLane"]["root"],
-                                                 self.offline(None, "external"),
-                                                 ["list", "-m", "-json", "-e=false", "-mod=readonly", "all"],
-                                                 args.timeout)
-                if state["moduleGraph"]["exitCode"]:
-                    raise Blocked("the external API replacement lacks offline module inputs or checksums")
+                lane, env = fixture["clientLane"]["root"], self.offline(None, "external")
+                state["moduleInputs"] = module_inputs(args.go, checkout / lane, env, ["./..."], self.base["tags"],
+                                                      args.timeout, "external replacement")
+                # The hybrid attach on this state runs goplsd's native preflight over the whole lane module.
+                state["nativePreflight"] = native_preflight(args.go, checkout, [lane], env, self.base["tags"],
+                                                            args.timeout, "external replacement")
                 tree = self.lane_tree(checkout, self.lane_queries + [query_spec(external["probe"])], "external",
                                       {EXTERNAL: self.external})
                 answers, trace = native_answers(args, tree)
@@ -899,8 +1126,8 @@ class Campaign:
             restore_probe()
         state["shifted"] = shifted(state["answers"], EXTERNAL, external["sentinel"]["file"])
         self.states["external"] = SimpleNamespace(**state)
-        self.result["oracle"]["external"] = {key: state[key] for key in ("answers", "runtime", "moduleGraph",
-                                                                         "cleanDiagnostics", "restoredDiagnostics")}
+        self.result["oracle"]["external"] = {key: state[key] for key in (
+            "answers", "runtime", "moduleInputs", "nativePreflight", "cleanDiagnostics", "restoredDiagnostics")}
 
     def membership_states(self):
         args, changes, checkout = self.args, self.fixture["workspaceChanges"], self.trees["w"]
@@ -908,6 +1135,11 @@ class Campaign:
         remove = changes["removeUse"]
         original = replace_once(work, remove["before"], "")
         try:
+            # go.work.sum stays pinned: a removed use entry may need checksums the product's guard cannot add.
+            inputs = module_inputs(args.go, checkout, self.offline(work, "removed-use"),
+                                   whole_modules(module for module in self.modules if module != remove["module"]),
+                                   self.base["tags"], args.timeout, "removed use entry",
+                                   checksum_overlay(self.work / "pins" / "removed-use", checkout / "go.work.sum"))
             tree = self.workspace_tree(checkout, "removed-use", remove["module"])
             answers, trace = native_answers(args, tree)
             kept = [name for name in self.fixture["workspace"]["seeds"] if name not in remove["excludedSeeds"]]
@@ -942,8 +1174,8 @@ class Campaign:
             raise Blocked("the selected workspace needs no entry from go.work.sum")
         self.states["membership"] = SimpleNamespace(removed=tree, removedAnswers=answers)
         self.result["oracle"]["membership"] = {"removedAnswers": answers, "removedRuntime": trace,
-                                               "removedMainModules": tree.mainModules, "unavailableSDK": unavailable,
-                                               "checksumSDK": checksums}
+                                               "removedMainModules": tree.mainModules, "removedInputs": inputs,
+                                               "unavailableSDK": unavailable, "checksumSDK": checksums}
 
     def sibling_state(self):
         change, checkout, sibling = self.fixture["workspaceChanges"]["sibling"], self.trees["w"], self.trees["s"]
@@ -972,13 +1204,12 @@ class Campaign:
             method(row)
         except (navigation.CandidateFailure, guard.EvidenceError) as error:
             row.update(status="FAIL", reason=str(error))
-        except (Blocked, subprocess.SubprocessError) as error:
+        except restart.Blocked as error:
+            # Only an explicit fixture or harness precondition blocks a scenario once the product runs.
             row.update(status="BLOCKED", reason=str(error))
-        except (EOFError, TimeoutError, RuntimeError, KeyError, TypeError, ValueError) as error:
-            # After the oracle preflight, a protocol or payload error belongs to the candidate.
+        except Exception as error:
+            # After the oracle preflight, an unexplained error belongs to the candidate.
             row.update(status="FAIL", reason=f"{type(error).__name__}: {error}")
-        except OSError as error:
-            row.update(status="BLOCKED", reason=f"{type(error).__name__}: {error}")
         self.result["scenarios"][name] = row
 
     def check_unaffected(self, label, mutation=True):
@@ -1003,8 +1234,8 @@ class Campaign:
         if "workspace" not in self.sessions:
             raise Blocked("the root workspace session is unavailable")
         product = self.product
-        peer = stack.enter_context(product.client(self.lane.root, LANE_PROFILE))
-        observed = product.awaited(peer, self.lane, self.lane_oracle)
+        peer, attach = product.attach(stack, self.lane.root, LANE_PROFILE, time.monotonic() + self.args.timeout)
+        observed = dict(product.awaited(peer, self.lane, self.lane_oracle), attachRetries=attach)
         workspace, lane = self.sessions["workspace"][3], observed["context"]["identity"]
         if lane["contextId"] == workspace["contextId"]:
             raise navigation.CandidateFailure("the nested GOWORK=off lane shares the root workspace context")
@@ -1017,18 +1248,18 @@ class Campaign:
         product, fixture, state = self.product, self.fixture, self.states["external"]
         external = fixture["externalReplacement"]
         lane_ids = [query["id"] for query in self.lane_queries]
-        with product.client(self.c_lane.root, LANE_PROFILE) as old:
-            row["baseline"] = product.awaited(old, self.c_lane, self.lane_oracle)
+        with ExitStack() as client:
+            old, attach = product.attach(client, self.c_lane.root, LANE_PROFILE, time.monotonic() + self.args.timeout)
+            row["baseline"] = dict(product.awaited(old, self.c_lane, self.lane_oracle), attachRetries=attach)
             self.check_unaffected("external baseline", mutation=False)
             restore_replacement, restore_probe = retarget(self.trees["c"], fixture, self.external)
             restored = False
             try:
                 # A replacement change is configuration: the old connection retires, a new one sees it.
-                outcome = product.existing(old, state.tree, self.lane_queries)
-                row["oldConnection"] = {key: outcome.get(key) for key in ("kind", "code")}
-                status, reason = retired_verdict(outcome, pick(state.answers, lane_ids))
-                if status != "PASS":
-                    raise navigation.CandidateFailure(f"after the replacement change: {reason}")
+                row["oldConnection"] = product.existing(old, state.tree, pick(state.answers, lane_ids),
+                                                        self.lane_queries)
+                if row["oldConnection"]["status"] != "PASS":
+                    raise navigation.CandidateFailure(f"after the replacement change: {row['oldConnection']['reason']}")
                 row["retargeted"] = product.attached(state.tree, LANE_PROFILE, state.answers)
                 self.check_unaffected("external replacement")
                 row["sourceOnly"] = self.source_only(state)
@@ -1053,8 +1284,9 @@ class Campaign:
     def source_only(self, state):
         """A saved edit inside the external replacement root is ordinary freshness on the same connection."""
         product = self.product
-        with product.client(state.tree.root, LANE_PROFILE) as peer:
-            first = product.awaited(peer, state.tree, state.answers)
+        with ExitStack() as client:
+            peer, attach = product.attach(client, state.tree.root, LANE_PROFILE, time.monotonic() + self.args.timeout)
+            first = dict(product.awaited(peer, state.tree, state.answers), attachRetries=attach)
             path, original = sentinel_edit(self.external, self.fixture)
             try:
                 moved = product.awaited(peer, state.tree, state.shifted, successor=first["context"]["identity"])
@@ -1069,10 +1301,7 @@ class Campaign:
         probe = self.trees["c"] / external["probe"]["file"]
         sentinel = self.external / external["sentinel"]["file"]
         with self.product.agent(state.tree.root, LANE_PROFILE) as agent:
-            (kind, code, result), closed = agent.tool("go_diagnostics", {"files": [str(probe)]})
-            if kind != "ok" or closed:
-                raise navigation.CandidateFailure(f"native diagnostics failed: {kind} {code}")
-            text = diagnostics_text(result)
+            text, retries = self.product.diagnostics(agent, [probe])
             if external["diagnostic"] in text:
                 raise navigation.CandidateFailure("native diagnostics still report the sentinel as undefined")
             before = overlays.tree_digest(self.trees["c"]), overlays.tree_digest(self.external)
@@ -1081,29 +1310,28 @@ class Campaign:
                 "new_name": external["rename"]["newName"]}))
             after = overlays.tree_digest(self.trees["c"]), overlays.tree_digest(self.external)
         refusal = {"source": source, "code": code, "text": detail}
-        if not overlays.permission_refused(refusal):
-            raise navigation.CandidateFailure(f"a rename inside the external dependency root was not refused: {refusal}")
-        if before != after:
-            raise navigation.CandidateFailure("the refused dependency rename changed a file")
+        status, reason = rename_verdict(refusal, before == after)
+        if status != "PASS":
+            raise navigation.CandidateFailure(reason)
         self.product.count("refused")
-        return {"diagnosticsSHA256": hashlib.sha256(text.encode()).hexdigest(), "rename": refusal}
+        return {"diagnosticsSHA256": hashlib.sha256(text.encode()).hexdigest(), "diagnosticsRetries": retries,
+                "rename": refusal}
 
     def workspace_membership(self, row):
         product, changes, state = self.product, self.fixture["workspaceChanges"], self.states["membership"]
         checkout = self.trees["w"]
         work = checkout / "go.work"
-        with product.client(checkout, WORKSPACE_PROFILE) as old:
-            row["baseline"] = product.awaited(old, self.w_ws, self.ws_oracle)
+        with ExitStack() as client:
+            old, attach = product.attach(client, checkout, WORKSPACE_PROFILE, time.monotonic() + self.args.timeout)
+            row["baseline"] = dict(product.awaited(old, self.w_ws, self.ws_oracle), attachRetries=attach)
             if "workspace" in self.sessions and \
                     row["baseline"]["context"]["identity"]["contextId"] == self.sessions["workspace"][3]["contextId"]:
                 raise navigation.CandidateFailure("a linked worktree shares the prepared checkout's context")
             original = replace_once(work, changes["removeUse"]["before"], "")
             try:
-                outcome = product.existing(old, state.removed)
-                row["oldConnection"] = {key: outcome.get(key) for key in ("kind", "code")}
-                status, reason = retired_verdict(outcome, state.removedAnswers)
-                if status != "PASS":
-                    raise navigation.CandidateFailure(f"after removing a use entry: {reason}")
+                row["oldConnection"] = product.existing(old, state.removed, state.removedAnswers)
+                if row["oldConnection"]["status"] != "PASS":
+                    raise navigation.CandidateFailure(f"after removing a use entry: {row['oldConnection']['reason']}")
                 row["removedUse"] = product.attached(state.removed, WORKSPACE_PROFILE, state.removedAnswers)
                 self.check_unaffected("use entry removed")
             finally:
@@ -1220,6 +1448,9 @@ class Campaign:
                 lifetimes["first"] = runtime.metrics(trace.record(), {})
                 first = self.result["scenarios"]["restart"]
                 if first["status"] == "PASS":
+                    # Only the first half has run; a second lifetime that never starts must not leave a PASS.
+                    first = dict(first)
+                    self.result["scenarios"]["restart"].update(status="FAIL", reason="the second lifetime did not run")
                     # The registration persists in the runtime's config directory; it is not added again.
                     with lifetime(args, directory, env, store, "second") as (daemon, trace):
                         self.product = Product(args, directory, env, daemon, self.ledger)
@@ -1238,9 +1469,8 @@ class Campaign:
         self.result["coverage"] = {"byScenario": self.ledger, **{kind: sum(row[kind] for row in self.ledger.values())
                                                                  for kind in ("accepted", "refused", "fallback")}}
         observed = observed_metrics(self.result["scenarios"], self.result["lifetimes"], self.recovery)
-        budget = json.loads(self.args.budget.read_text(encoding="utf-8")) if self.args.budget else None
         self.result["metrics"] = {"lifetimes": self.result["lifetimes"], "recoveryMs": self.recovery}
-        self.result[PERFORMANCE] = performance_verdict(budget, observed, scale.digest(self.args.broker))
+        self.result[PERFORMANCE] = performance_verdict(self.budget, observed, scale.digest(self.args.broker))
         verdicts = dict(self.result["scenarios"], **{UNAFFECTED: self.result["unaffected"],
                                                      PERFORMANCE: self.result[PERFORMANCE]})
         self.result["criteria"] = criteria(verdicts)
@@ -1251,23 +1481,38 @@ class Campaign:
                            reason="; ".join(f"{name}: {text}" for name, text in failed.items()) or None)
 
 
+def record_inputs(args, result):
+    """Digest every supplied input first, so a BLOCKED result still names what it ran with."""
+    for key, path in (("candidateSHA256", args.broker), ("backendSHA256", args.backend),
+                      ("backendManifestSHA256", args.manifest), ("scopeSHA256", args.scope),
+                      ("oracleSHA256", args.oracle), ("fixtureSHA256", FIXTURE), ("budgetSHA256", args.budget)):
+        if path is not None and Path(path).is_file():
+            result[key] = scale.digest(Path(path))
+
+
 def run(args, work, result):
+    record_inputs(args, result)
     fixture = load_fixture()
     modules = check_catalog(fixture)
-    result["fixture"] = {"sha256": scale.digest(FIXTURE)}
+    result.update(fixture={"sha256": scale.digest(FIXTURE)}, corpus=fixture["corpus"],
+                  sourceRevision=fixture["revision"], serviceLimits={"maxContexts": 24, "maxInitializing": 6})
     campaign = Campaign(args, work, fixture, modules, result)
-    with ExitStack() as stack:
-        campaign.bind(stack)
-        campaign.disposable(stack)
-        campaign.state_oracles()
-        campaign.run_product()
-        result["checkouts"]["disposable"] = {name: {"baselineSHA256": digest,
-                                                    "afterSHA256": guard.snapshot_checkout(campaign.trees[name])["sha256"]}
-                                             for name, digest in campaign.baselines.items()}
+    # An unreadable budget blocks the run before the scenarios, not after them.
+    campaign.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
+    try:
+        with ExitStack() as stack:
+            campaign.bind(stack)
+            campaign.disposable(stack)
+            campaign.state_oracles()
+            with product_phase(result):
+                campaign.run_product()
+                result["checkouts"]["disposable"] = {
+                    name: {"baselineSHA256": digest, "afterSHA256": guard.snapshot_checkout(campaign.trees[name])["sha256"]}
+                    for name, digest in campaign.baselines.items()}
+    except guard.EvidenceError as error:
+        raise evidence_failure(error, result) from error
     campaign.finish()
-    result.update(stage="complete", corpus=fixture["corpus"], sourceRevision=fixture["revision"],
-                  candidateSHA256=scale.digest(args.broker), scopeSHA256=scale.digest(args.scope),
-                  oracleSHA256=scale.digest(args.oracle), serviceLimits={"maxContexts": 24, "maxInitializing": 6})
+    result["stage"] = "complete"
 
 
 def parse_args(argv):
@@ -1289,22 +1534,23 @@ def parse_args(argv):
 
 def main(argv):
     args = parse_args(argv)
-    args.go = scale.resolve_go(scale.absolute_program(args.go))
-    args.manifest = args.manifest.resolve(strict=True)
-    if args.log_dir:
-        args.log_dir.mkdir(parents=True, exist_ok=True)
     # Raised limits keep retired contexts of the mutation steps from turning into capacity refusals.
     args.frontend, args.extended, args.mode = "indexed", True, "wall"
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               "scenarios": {}}
     try:
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+        args.manifest = args.manifest.resolve(strict=True)
+        if args.log_dir:
+            args.log_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="si-etcd-") as directory:
             run(args, Path(directory).resolve(), result)
-    except (navigation.CandidateFailure, guard.EvidenceError) as error:
+    except navigation.CandidateFailure as error:
         result.update(status="FAIL", reason=str(error))
-    except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
-            subprocess.SubprocessError) as error:
+    except restart.Blocked as error:
         result.update(status="BLOCKED", reason=f"{result['stage']}: {error}")
+    except Exception as error:  # A malformed input or reply must still leave a result file.
+        result.update(status=unexpected_status(result), reason=f"{result['stage']}: {type(error).__name__}: {error}")
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if result["status"] == "PASS" else 1
 
