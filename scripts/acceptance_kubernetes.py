@@ -25,6 +25,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import shutil
 import statistics
 import subprocess
 import sys
@@ -36,6 +37,7 @@ import acceptance_capacity as capacity
 import acceptance_cell as cell
 import acceptance_control as controls
 import acceptance_edits as edits
+import acceptance_freshness as freshness
 import acceptance_guard as guard
 import acceptance_navigation as navigation
 import acceptance_profiles as profiles
@@ -53,6 +55,14 @@ LANES = {"full": "staging-vendor", "testExcluded": "staging-vendor-without-tests
 VENDOR_CONTROL = "kubernetes-vendor-manifest-error"
 EDIT_CONTROL = "kubernetes-staging-live-edits"
 TRANSIENT = ("not_ready", "stale_generation", "timeout")
+# docs/runtime.md and docs/contracts.md: a first attach or read may report these
+# retryable codes; the attach is retried through a new goplsd mcp process.
+WAITING = ("not_ready", "timeout")
+# After an attached client settles on an error it is asked again for this
+# long, and at least once more, so a later answer from an old graph is caught.
+RETIRED_WATCH_SECONDS = 10
+# Errors with these types carry their own message; others are named by type.
+TYPED_ERRORS = (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError)
 # mcp_answers requires one generation per pass; an edit seen between two
 # queries of the same pass is retried like a transient refusal.
 GENERATION_RACES = ("changed index generation", "generation changed during")
@@ -171,9 +181,10 @@ def span_roots(answers):
 def initialization_verdict(attempts, envelope=ENVELOPE):
     """Judge first attaches against the fixed initialization budget in docs/runtime.md.
 
-    attempts lists each initialize in order with its failure code (None for a
-    success) and its duration. Only a retryable timeout at the budget may
-    precede the successful attach; slow preparation cannot pass as a load.
+    attempts lists each initialize in order: a success has initialized set,
+    a failure its typed code, and each its duration. Only a retryable timeout
+    at the budget or a bounded not_ready may precede the successful attach;
+    slow preparation cannot pass as a load.
     """
     if not attempts:
         return "BLOCKED", "no attach was attempted"
@@ -181,19 +192,19 @@ def initialization_verdict(attempts, envelope=ENVELOPE):
         code, waited = attempt.get("code"), attempt.get("elapsedSeconds")
         if not verdicts.metric(waited):
             return "BLOCKED", "an attach has no recorded duration"
-        if code is None:
+        if attempt.get("initialized") is True:
             if attempt is not attempts[-1]:
                 return "BLOCKED", "the attempts continue after a successful attach"
             if waited > envelope + 15:
                 return "FAIL", f"initialize succeeded after {waited:.0f} s, past the {envelope} s budget"
             continue
-        if code != "timeout":
-            return "FAIL", f"initialize returned {code}, not the documented retryable timeout"
-        if waited < envelope - 5:
+        if code not in WAITING:
+            return "FAIL", f"initialize returned {code or 'an untyped error'}, not the documented retryable timeout or not_ready"
+        if code == "timeout" and waited < envelope - 5:
             return "FAIL", f"initialize timed out after {waited:.0f} s, before the {envelope} s budget"
         if waited > envelope + 60:
-            return "FAIL", f"initialize timed out after {waited:.0f} s; the {envelope} s budget was not bounded"
-    if attempts[-1].get("code") is not None:
+            return "FAIL", f"initialize returned {code} after {waited:.0f} s; the {envelope} s budget was not bounded"
+    if attempts[-1].get("initialized") is not True:
         return "FAIL", "no attach completed before the scenario deadline"
     return "PASS", None
 
@@ -207,6 +218,144 @@ def failure_code(error):
         return text.removeprefix("indexed query failed: ")
     if any(marker in text for marker in GENERATION_RACES):
         return "not_ready"
+    return None
+
+
+def describe(error):
+    return str(error) if isinstance(error, TYPED_ERRORS) else f"{type(error).__name__}: {error}"
+
+
+def unexpected_status(result):
+    """The status of an error no handler expected: BLOCKED before the product phase, FAIL after."""
+    return "FAIL" if result.get("phase") == "product" else "BLOCKED"
+
+
+def connection_outcome(ask, expected):
+    """Ask an attached client once and classify the reply for the vendor verdicts.
+
+    ask returns the answers. A reply without a typed code that is not an
+    answer, such as a location outside the selected sources, is invalid.
+    """
+    try:
+        answers = ask()
+    except ValueError as error:
+        code = failure_code(error)
+        if code is None and not isinstance(error, scale.RPCError):
+            return {"kind": "invalid", "message": str(error)}
+        return {"kind": "error", "code": code, "message": str(error)}
+    return {"kind": "ok", "matches": answers == expected}
+
+
+def watch(probe, deadline, seconds=None):
+    """Ask an attached client until it answers or settles on an error code, and return every outcome.
+
+    It waits while the client reports not_ready or timeout and stops at the
+    first answer or untyped error. After the first other code it keeps asking
+    until the deadline, cut to seconds, and at least once more, so a later
+    answer from an old graph is still caught.
+    """
+    seconds = RETIRED_WATCH_SECONDS if seconds is None else seconds
+    outcomes, settled = [], False
+    while True:
+        outcome = probe()
+        outcomes.append(outcome)
+        code = outcome.get("code")
+        if outcome["kind"] != "error" or code is None:
+            return outcomes
+        if not settled and code not in WAITING:
+            settled, deadline = True, min(deadline, time.monotonic() + seconds)
+        elif time.monotonic() >= deadline:
+            return outcomes
+        time.sleep(.2)
+
+
+def corrupted_verdict(outcomes, code):
+    """Judge an attached client while the vendor manifest is invalid.
+
+    It may wait while not ready. Its first other reply must be the frozen load
+    failure; later replies may repeat it or retire the binding, and there must
+    be at least one. Any answer is one from the previous graph.
+    """
+    if not outcomes:
+        return "FAIL", "the attached client was not asked while the vendor manifest was invalid"
+    refused = None
+    for index, outcome in enumerate(outcomes):
+        kind, observed = outcome.get("kind"), outcome.get("code")
+        if kind == "ok":
+            return "FAIL", "the attached client answered from the previous graph while the vendor manifest was invalid"
+        if kind != "error" or observed is None:
+            return "FAIL", f"the attached client returned an untyped reply: {outcome.get('message')}"
+        if observed in WAITING:
+            continue
+        if refused is None:
+            if observed != code:
+                return "FAIL", f"the attached client was refused with {observed}, not {code}"
+            refused = index
+        elif observed != code and observed not in freshness.RETIRED:
+            return "FAIL", f"the attached client reported {observed} after {code}"
+    if refused is None:
+        return "FAIL", f"the attached client was not refused with {code} before the deadline"
+    if refused == len(outcomes) - 1:
+        return "FAIL", f"the attached client was asked only once after {code}"
+    return "PASS", None
+
+
+def repaired_verdict(outcomes):
+    """Judge the attached client after the vendor manifest is restored.
+
+    It may wait while not ready, answer from the repaired graph, keep the load
+    failure it reported (a reconnect is then required) or end with a
+    retired-binding error. After a retired-binding error every later reply must
+    be another one or the current answer. An answer from any other graph fails.
+    """
+    if not outcomes:
+        return "FAIL", "the attached client was not asked after the repair"
+    retired = settled = None
+    for index, outcome in enumerate(outcomes):
+        kind, code = outcome.get("kind"), outcome.get("code")
+        if kind == "ok":
+            if outcome.get("matches") is not True:
+                return "FAIL", "the attached client answered with a different graph after the repair"
+            continue
+        if kind != "error":
+            return "FAIL", f"the attached client returned an answer outside the repaired graph: {outcome.get('message')}"
+        if code is None:
+            return "FAIL", f"the attached client failed without a typed code: {outcome.get('message')}"
+        if code in freshness.RETIRED:
+            retired = index if retired is None else retired
+        elif retired is not None:
+            return "FAIL", f"the attached client reported {code} after a retired-binding error"
+        elif code not in WAITING and code != restart.LOAD_FAILURE:
+            return "FAIL", f"the attached client ended with {code} after the repair"
+        if code not in WAITING and settled is None:
+            settled = index
+    if outcomes[-1].get("kind") == "ok":
+        return "PASS", None
+    if settled is None:
+        return "FAIL", "the attached client was still not ready at the deadline"
+    if settled == len(outcomes) - 1:
+        return "FAIL", "the attached client was asked only once after it settled"
+    return "PASS", None
+
+
+def edit_oracle_problem(outputs, control, positives, definitions):
+    """Return why the private gopls edit oracle disagrees with the frozen control, or None.
+
+    These are the oracle half of acceptance_edits.verify_passing_edits. Checked
+    before the replay, a disagreement is BLOCKED rather than charged to the
+    product.
+    """
+    original = outputs["baseline"]["answers"]
+    if not edits.edits_match_anchors(original, control, positives, definitions):
+        return "the baseline answers do not match the frozen anchors"
+    for phase in edits.PHASES:
+        native, files = outputs[phase], control["editPhases"][phase]["files"]
+        if (native["diagnostics"] != {"checkedFiles": files, "errorDiagnostics": 0}
+                or [item["path"] for item in native["changes"]] != files
+                or not all(item["change"] == "changed" and item["allowed"] for item in native["changes"])
+                or not edits.edits_match_anchors(native["answers"], control, positives, definitions)
+                or (native["answers"] == original) != (phase == "leaf")):
+            return f"the {phase} edit does not match the frozen anchors"
     return None
 
 
@@ -264,28 +413,32 @@ def lane_verdict(row, expected, refusal_codes, key, main_modules, definition_fil
     return "PASS", None
 
 
-def vendor_verdict(row, control, expected):
+def vendor_verdict(row, control, expected, main_modules):
     """Judge the vendor manifest corruption, its explicit refusals and the repaired state."""
     code = control["indexedError"]
-    if row.get("resident") is None or row.get("newClient") is None or row.get("reconnected") is None:
+    if any(row.get(name) is None for name in ("resident", "newClient", "residentAfterRepair", "reconnected")):
         return "BLOCKED", "the vendor scenario did not record every phase"
-    for name in ("resident", "newClient"):
-        observed = row[name]
-        if observed.get("outcome") == "ACCEPTED":
-            return "FAIL", f"the {name} query answered from the previous graph while the vendor manifest was invalid"
-        if observed.get("outcome") != "REFUSED" or observed.get("errorCode") != code:
-            return "FAIL", f"the {name} query was not refused with {code}: {observed}"
+    status, reason = corrupted_verdict(row["resident"], code)
+    if status != "PASS":
+        return status, reason
+    observed = row["newClient"]
+    if observed.get("outcome") == "ACCEPTED":
+        return "FAIL", "a new client answered from the previous graph while the vendor manifest was invalid"
+    if observed.get("outcome") != "REFUSED" or observed.get("errorCode") != code:
+        return "FAIL", f"a new client was not refused with {code}: {observed}"
     if control["diagnosticText"] not in (row.get("diagnostic") or {}).get("message", ""):
         return "BLOCKED", "the Go SDK and private gopls did not confirm the frozen vendor failure"
     if not row.get("restored"):
         return "FAIL", "the disposable checkout differs from its baseline after the repair"
     if not row.get("moduleCacheUnchanged"):
         return "FAIL", "the module cache changed during the vendor scenario"
-    after = row.get("residentAfterRepair") or {}
-    if after.get("kind") == "ok" and not after.get("matches"):
-        return "FAIL", "the attached client answered with a different graph after the repair"
+    status, reason = repaired_verdict(row["residentAfterRepair"])
+    if status != "PASS":
+        return status, reason
     if row["reconnected"].get("answers") != expected:
         return "FAIL", "a reconnected client differs from the oracle after the repair"
+    if row["reconnected"].get("mainModules") != main_modules:
+        return "FAIL", f"a reconnected client reports {row['reconnected'].get('mainModules')} main modules"
     return "PASS", None
 
 
@@ -368,8 +521,8 @@ def judge_agreement(sections, plan):
 
 
 def judge_initialization(sections, plan):
-    attempts = {key: (sections.get(key) or {}).get("initialization", {}).get("attempts")
-                for key in ("full", "testExcluded", "narrowed")}
+    attempts = {key: ((sections.get(key) or {}).get("initialization") or {}).get("attempts")
+                for key in ("full", "testExcluded", "hybridTestExcluded", "narrowed")}
     if not attempts["full"]:
         return "BLOCKED", "the full lane recorded no attach"
     for key, rows in attempts.items():
@@ -395,8 +548,15 @@ def reduce_result(result, plan):
         checks[name] = status or JUDGES[name](sections, plan)
     checkout = (result.get("checkouts") or {}).get("repository") or {}
     if not checkout.get("beforeSHA256") or checkout.get("beforeSHA256") != checkout.get("afterSHA256"):
-        checks["preparedCheckout"] = ("FAIL" if checkout.get("afterSHA256") else "BLOCKED",
-                                      "the prepared checkout was not proven unchanged")
+        # Only the narrowed product lane reads the prepared checkout; before it runs, a change is preflight's.
+        changed = checkout.get("afterSHA256") and unexpected_status(result) == "FAIL"
+        checks["preparedCheckout"] = ("FAIL" if changed else "BLOCKED", "the prepared checkout was not proven unchanged")
+    problems = result.get("problems") or []
+    if problems:
+        checks["stages"] = ("FAIL" if any(row["status"] == "FAIL" for row in problems) else "BLOCKED",
+                            "; ".join(row["reason"] for row in problems))
+    if result.get("worktreeCleanup"):
+        checks["worktreeCleanup"] = ("BLOCKED", "; ".join(result["worktreeCleanup"]))
     statuses = {status for status, _ in checks.values()}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
     reasons = {name: reason for name, (state, reason) in checks.items() if state != "PASS"}
@@ -409,16 +569,25 @@ def native_inputs_problem(go, root, env, tags, timeout):
 
     goplsd's native attach lists every package of each main module, so a
     profile prepared only for the indexed selection may lack those inputs
-    (docs/development.md, --native-preflight).
+    (docs/development.md, --native-preflight). One timeout bounds the whole
+    check, not each of the 36 module listings.
     """
     root = Path(root).resolve(strict=True)
     listing = ["list", "-e", "-json=ImportPath,Error,DepsErrors,Incomplete", "-tags=" + ",".join(tags), "./..."]
+    deadline = time.monotonic() + timeout
+
+    def remaining():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"the whole-module native input check did not finish within {timeout} s")
+        return left
+
     try:
         modules = [Path(row["Dir"]).resolve(strict=True)
-                   for row in oracle_test_scope.go_json(go, ["list", "-m", "-json"], root, env, timeout, "main modules")
+                   for row in oracle_test_scope.go_json(go, ["list", "-m", "-json"], root, env, remaining(), "main modules")
                    if row.get("Main")]
         for module in modules:
-            for row in oracle_test_scope.go_json(go, listing, module, env, timeout, "native package inputs"):
+            for row in oracle_test_scope.go_json(go, listing, module, env, remaining(), "native package inputs"):
                 if row.get("Error") or row.get("DepsErrors") or row.get("Incomplete"):
                     where = module.relative_to(root).as_posix() if module.is_relative_to(root) else module.name
                     return f"native and hybrid clients need whole-module offline inputs, missing in {where}; {NATIVE_REMEDY}"
@@ -432,8 +601,12 @@ def git_environment():
 
 
 @contextmanager
-def worktrees(repository, revision, work, names, env):
-    """Add detached worktrees outside the prepared checkout and always remove them again."""
+def worktrees(repository, revision, work, names, env, problems):
+    """Add detached worktrees outside the prepared checkout and always remove them again.
+
+    Cleanup problems are appended to problems instead of replacing the
+    scenario's own outcome.
+    """
     work.mkdir()
     added = []
     try:
@@ -446,23 +619,52 @@ def worktrees(repository, revision, work, names, env):
         for root in reversed(added):
             try:
                 scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
-            except (OSError, subprocess.SubprocessError):
-                pass
+            except (OSError, subprocess.SubprocessError) as error:
+                problems.append(f"git worktree remove {root.name} failed: {error}")
+        # prune drops only entries whose directory is gone, so delete what remove left behind first.
+        for name in names:
+            if (work / name).exists():
+                try:
+                    shutil.rmtree(work / name)
+                except OSError as error:
+                    problems.append(f"could not delete worktree {name}: {error.strerror or error}")
         try:
             scale.git(repository, "worktree", "prune", env=env)
-        except (OSError, subprocess.SubprocessError):
-            pass
+            listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+        except (OSError, subprocess.SubprocessError) as error:
+            problems.append(f"git worktree prune failed: {error}")
+        else:
+            prefix = str(work.resolve()) + os.sep
+            stale = [line.removeprefix("worktree ") for line in listed.splitlines()
+                     if line.startswith("worktree ") and line.removeprefix("worktree ").startswith(prefix)]
+            if stale:
+                problems.append(f"{len(stale)} worktree entries remain after prune")
 
 
 @contextmanager
-def product_phase():
-    """Treat an error while the candidate is serving as a candidate failure, as campaign-replay does."""
+def product_phase(result=None):
+    """Treat an error while the candidate is serving as a candidate failure, as campaign-replay does.
+
+    Every error type is converted, so an error that escapes a stage
+    unconverted came from preflight, an oracle or the host and is BLOCKED.
+    The first product phase marks result, and the mark stays set: a guard on
+    the prepared checkout that trips on exit is then charged to the product.
+    """
+    if result is not None:
+        result["phase"] = "product"
     try:
         yield
     except (restart.Blocked, navigation.CandidateFailure):
         raise
-    except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        raise navigation.CandidateFailure(str(error)) from error
+    except Exception as error:
+        raise navigation.CandidateFailure(describe(error)) from error
+
+
+def evidence_failure(error, result):
+    """A guarded checkout changed: FAIL once the product ran, BLOCKED while preflight ran."""
+    if result.get("phase") == "product":
+        return navigation.CandidateFailure(str(error))
+    return Blocked(f"preflight changed a guarded checkout: {error}")
 
 
 def bind_lane(args, key, scope_path, oracle_path, prepared, plan):
@@ -471,6 +673,10 @@ def bind_lane(args, key, scope_path, oracle_path, prepared, plan):
     _, queries = restart.verify_inputs(args, record, prepared, scope_path)
     if spec.get("profileID") != plan["profiles"][key]:
         raise Blocked(f"the {key} scope is not the prepared {plan['profiles'][key]} profile")
+    repository = (prepared / "repository").resolve(strict=True)
+    if any(not Path(path).resolve().is_relative_to(repository) for path in spec["original"]["roots"].values()):
+        # The narrowed lane serves these roots directly; they must be the guarded checkout.
+        raise Blocked(f"the {key} scope names roots outside the prepared checkout")
     if record.get("analysisTarget") != spec["target"] or record.get("indexTests") is not spec["indexTests"]:
         raise Blocked(f"the {key} oracle reports a different source profile")
     if sorted(query["id"] for query in queries) != sorted(plan["positives"][key]):
@@ -514,13 +720,43 @@ def settings(spec, env):
             "env": dict(spec.get("compilerEnvironment", {}), GOMODCACHE=spec["moduleCache"])}
 
 
+def daemon_processes(pid, record):
+    """Map the daemon's descendants to their start times, or record why they could not be listed."""
+    if os.name == "nt":
+        return {}
+    try:
+        return restart.owned_processes(pid)
+    except (OSError, subprocess.SubprocessError) as error:
+        record["processCheck"] = f"could not list the daemon's processes: {error}"
+        return {}
+
+
 @contextmanager
-def daemon(args, directory, env, trace, name):
-    """Run one owned daemon lifetime with its log under --log-dir when given."""
+def daemon(args, directory, env, trace, name, record):
+    """Run one owned daemon lifetime with its log under --log-dir when given.
+
+    The daemon's descendants are listed before shutdown. Any that still run
+    afterward are killed, and a lifetime that ended normally then fails.
+    """
     log = (args.log_dir / f"{name}.log").open("w+b") if args.log_dir else tempfile.TemporaryFile()
-    with log, scale_request_path.serve(SimpleNamespace(**vars(args), artifact_store=None), directory, env, log) as service, \
-            trace.own(service.pid, "broker"):
-        yield service
+    owned, orphans = {}, {}
+    try:
+        with log, scale_request_path.serve(SimpleNamespace(**vars(args), artifact_store=None), directory, env, log) as service, \
+                trace.own(service.pid, "broker"):
+            try:
+                yield service
+            finally:
+                owned = daemon_processes(service.pid, record)
+    finally:
+        try:
+            orphans = restart.survivors(owned, restart.SHUTDOWN_SECONDS) if owned else {}
+            if orphans:
+                restart.kill_owned(orphans)
+        except (OSError, subprocess.SubprocessError) as error:
+            record["processCheck"] = f"could not check the daemon's processes after shutdown: {error}"
+        record["orphanProcesses"] = len(orphans)
+    if orphans:
+        raise navigation.CandidateFailure(f"the {name} left {len(orphans)} processes running after shutdown")
 
 
 def register(args, directory, env, root, filters, profile_map):
@@ -538,34 +774,61 @@ def client(args, directory, root, env, frontend, profile, sampler=None):
         yield peer
 
 
-def first_attach(args, stack, directory, tree, env, profile, trace, attempts):
-    """Attach indexed clients until one initializes, retrying only the documented timeout.
+def attach(args, stack, directory, tree, env, frontend, profile, trace, attempts):
+    """Attach clients until one initializes, retrying the documented retryable codes.
 
-    Every attempt is appended to attempts. Returns the open peer, kept in
-    stack, or None when no attach completed before the deadline.
+    docs/runtime.md: an initial attach past the initialization budget returns
+    a retryable timeout and is retried through a new goplsd mcp process;
+    docs/contracts.md lists not_ready as retryable too. Every attempt is
+    appended to attempts. Returns the open peer, kept in stack, or None when
+    no attach completed before the deadline.
     """
     deadline = time.monotonic() + args.timeout
     while True:
         attempt = ExitStack()
         started = time.monotonic()
         try:
-            peer = attempt.enter_context(client(args, directory, tree.root, env, "indexed", profile, trace.tree))
+            peer = attempt.enter_context(client(args, directory, tree.root, env, frontend, profile, trace.tree))
         except scale.RPCError as error:
             attempt.close()
-            attempts.append({"code": error.failure, "elapsedSeconds": time.monotonic() - started})
-            if error.failure != "timeout" or time.monotonic() >= deadline:
+            attempts.append({"initialized": False, "code": error.failure, "message": str(error),
+                             "elapsedSeconds": time.monotonic() - started})
+            if error.failure not in WAITING or time.monotonic() >= deadline:
                 return None
+            time.sleep(.2)
             continue
         except BaseException as error:
             attempt.close()
-            attempts.append({"code": f"client error: {error}", "elapsedSeconds": time.monotonic() - started})
+            attempts.append({"initialized": False, "code": None, "message": f"client error: {describe(error)}",
+                             "elapsedSeconds": time.monotonic() - started})
             raise
-        attempts.append({"code": None, "elapsedSeconds": time.monotonic() - started})
+        attempts.append({"initialized": True, "elapsedSeconds": time.monotonic() - started})
         stack.enter_context(attempt)
         return peer
 
 
-def lane_answers(peer, lane, tree, frontend, trace, repeats=0):
+def first_read(trace, ask, deadline):
+    """Read once the connection stops reporting not_ready or timeout.
+
+    A failed pass is removed from the timing trace and kept with its code, so
+    every planned operation still has exactly one timing; the first correct
+    answer is measured from the attach.
+    """
+    retries = []
+    while True:
+        mark = len(trace.operations)
+        try:
+            return ask(), retries
+        except ValueError as error:
+            code = failure_code(error)
+            if code not in WAITING or time.monotonic() >= deadline:
+                raise
+            retries.append({"code": code, "operations": trace.operations[mark:]})
+            del trace.operations[mark:]
+        time.sleep(.2)
+
+
+def lane_answers(peer, lane, tree, frontend, trace, timeout, repeats=0):
     """Check the catalog, answer the positives with optional warm rounds, and ask the preregistered refusals."""
     listed = trace.call("tools/list", peer.call, "tools/list", {})
     navigation.verify_mcp_catalog(listed, lane.spec, frontend)
@@ -575,23 +838,25 @@ def lane_answers(peer, lane, tree, frontend, trace, repeats=0):
     def answer():
         return navigation.mcp_answers(peer, lane.spec, frontend, tree.scope, tree.files, tree.root, positives, trace)
 
-    answers, context = answer()
+    (answers, context), retries = first_read(trace, answer, time.monotonic() + timeout)
     navigation.repeat_navigation(repeats, trace, (answers, context), answer)
     asked = [query for query in tree.refusals if query["id"] in codes]
     refusals = navigation.navigation_refusals(peer, tree.scope, tree.files, tree.root, asked, lane.spec, frontend,
                                               trace) if asked else {}
-    return answers, context, refusals, codes
+    return {"answers": answers, "context": context, "refusals": refusals, "codes": codes, "readRetries": retries}
 
 
 def lane_row(key, lane, tree, frontend, plan):
     return {"status": RUNNING, "profile": lane.spec["profileID"], "frontend": frontend, "inventory": tree.inventory,
             "scopeSHA256": lane.scopeSHA256, "oracleSHA256": lane.oracleSHA256, "root": tree.root.name,
-            "mainModules": {"expected": plan["mainModules"][key]}}
+            "mainModules": {"expected": plan["mainModules"][key]},
+            "initialization": {"attempts": [], "envelopeSeconds": ENVELOPE}}
 
 
-def finish_lane(row, key, lane, recorded, answers, context, refusals, codes, plan, repeats=0):
+def finish_lane(row, key, lane, recorded, found, plan, repeats=0):
+    answers, context, refusals, codes = (found[name] for name in ("answers", "context", "refusals", "codes"))
     expected = {name: value for name, value in lane.record["answers"].items() if name not in codes}
-    row.update(answers=answers, context=context, refusals=refusals, runtime=recorded,
+    row.update(answers=answers, context=context, refusals=refusals, runtime=recorded, readRetries=found["readRetries"],
                coverage=coverage(expected, answers, codes, refusals, context))
     row["mainModules"]["reported"] = (context.get("scope") or {}).get("mainModules")
     metrics = (runtime.navigation_metrics(recorded, answers, repeats) if repeats else runtime.metrics(recorded, answers))
@@ -620,20 +885,6 @@ def attach_refusal(args, directory, tree, env, query):
         return {"outcome": "REFUSED", "errorCode": error.failure, "stage": "attach"}
 
 
-def resident_answers(peer, lane, tree, trace, deadline):
-    """Ask an attached client after a repair; wait only while it reports a transient state."""
-    while True:
-        try:
-            answers, _ = navigation.mcp_answers(peer, lane.spec, "indexed", tree.scope, tree.files, tree.root,
-                                                tree.queries, trace)
-            return {"kind": "ok", "matches": answers == lane.record["answers"]}
-        except (scale.RPCError, ValueError) as error:
-            code = failure_code(error)
-            if code not in TRANSIENT or time.monotonic() >= deadline:
-                return {"kind": "error", "code": code}
-        time.sleep(.2)
-
-
 def reconnect(args, directory, tree, env, lane, since, deadline):
     """Attach new clients until one answers; return the answers and the time from since."""
     retries = []
@@ -644,26 +895,40 @@ def reconnect(args, directory, tree, env, lane, since, deadline):
                     answers, context = navigation.mcp_answers(peer, lane.spec, "indexed", tree.scope, tree.files,
                                                               tree.root, tree.queries, trace)
                 break
-            except (scale.RPCError, ValueError) as error:
+            except ValueError as error:
                 code = failure_code(error)
                 if code not in (*TRANSIENT, restart.LOAD_FAILURE) or time.monotonic() >= deadline:
                     raise navigation.CandidateFailure(f"a new client did not recover after the repair: {code or error}")
                 retries.append(code)
             time.sleep(.2)
         elapsed = (time.monotonic() - since) * 1000
-    return {"answers": answers, "context": context, "elapsedMs": elapsed, "retries": retries, "runtime": trace.record()}
+    return {"answers": answers, "mainModules": (context.get("scope") or {}).get("mainModules"), "elapsedMs": elapsed,
+            "retries": retries, "runtime": trace.record()}
 
 
-def vendor_scenario(args, work, directory, env, resident, lane, tree, control):
-    """Corrupt the frozen vendor stanza in the product worktree, require explicit refusals, then repair."""
-    query = next(query for query in tree.queries if query["id"] == control["query"])
+def resident_definition(peer, root, query):
+    """Ask the attached client for the vendored definition while the manifest is invalid."""
+    observed = controls.refuse_resident_definition(peer, root, query)
+    if observed["outcome"] == "ACCEPTED":
+        return {"kind": "ok", "matches": False}
+    return {"kind": "error", "code": observed.get("errorCode"), "message": "the vendored definition was refused"}
+
+
+def vendor_scenario(args, work, directory, env, resident, lane, tree, control, row, main_modules):
+    """Corrupt the frozen vendor stanza in the product worktree, require explicit refusals, then repair.
+
+    row is the vendor section; it keeps the evidence of every phase reached.
+    """
+    query = next((query for query in tree.queries if query["id"] == control["query"]), None)
+    if query is None:
+        raise Blocked(f"the vendor control query {control['query']} is not a bound positive query")
     cache = Path(lane.spec["moduleCache"])
     cached = restart.cache_manifest(cache)
     baseline = guard.snapshot_checkout(tree.root)
     path, original, modified = controls.vendor_replacement(tree.root, lane.spec, control["replace"])
-    row = {"status": RUNNING, "query": query["id"], "file": control["replace"]["file"],
-           "originalSHA256": control["replace"]["originalSHA256"], "invalidSHA256": control["replace"]["invalidSHA256"],
-           "resident": None, "newClient": None, "reconnected": None}
+    row.update(query=query["id"], file=control["replace"]["file"], originalSHA256=control["replace"]["originalSHA256"],
+               invalidSHA256=control["replace"]["invalidSHA256"], resident=None, newClient=None,
+               residentAfterRepair=None, reconnected=None)
     try:
         path.write_bytes(modified)
         changed = guard.compare_checkouts(baseline, guard.snapshot_checkout(tree.root), [row["file"]])
@@ -678,53 +943,56 @@ def vendor_scenario(args, work, directory, env, resident, lane, tree, control):
             raise Blocked(f"the oracle could not confirm the frozen vendor failure: {error}") from error
         with product_phase():
             deadline = time.monotonic() + args.timeout
-            row["resident"] = settle(lambda: controls.refuse_resident_definition(resident, tree.root, query), deadline)
+            row["resident"] = watch(lambda: resident_definition(resident, tree.root, query), deadline)
             row["newClient"] = settle(lambda: attach_refusal(args, directory, tree, env, query), deadline)
     finally:
         path.write_bytes(original)
         repaired = time.monotonic()
     row["restored"] = guard.snapshot_checkout(tree.root)["sha256"] == baseline["sha256"]
     with product_phase():
-        reconnected = reconnect(args, directory, tree, env, lane, repaired, repaired + args.timeout)
+        row["reconnected"] = reconnect(args, directory, tree, env, lane, repaired, repaired + args.timeout)
         with runtime.Trace() as trace:
-            row["residentAfterRepair"] = resident_answers(resident, lane, tree, trace, time.monotonic() + args.timeout)
-    row["reconnected"] = {key: reconnected[key] for key in ("answers", "elapsedMs", "retries", "runtime")}
+            def ask():
+                return navigation.mcp_answers(resident, lane.spec, "indexed", tree.scope, tree.files, tree.root,
+                                              tree.queries, trace)[0]
+
+            row["residentAfterRepair"] = watch(lambda: connection_outcome(ask, lane.record["answers"]),
+                                               time.monotonic() + args.timeout)
     row["moduleCacheUnchanged"] = restart.cache_manifest(cache) == cached
-    status, reason = vendor_verdict(row, control, lane.record["answers"])
+    status, reason = vendor_verdict(row, control, lane.record["answers"], main_modules)
     row.update(status=status, reason=reason)
     return row
 
 
 def isolated(sections, name, function):
-    """Run one section of a lifetime; record its failure and let the lifetime continue."""
+    """Run one section of a lifetime; record its failure and let the lifetime continue.
+
+    Product errors arrive as candidate failures; any other error came from
+    preflight, an oracle or the host. A section that passed and then lost
+    later evidence does not stay PASS.
+    """
     try:
         function()
         return
     except navigation.CandidateFailure as error:
         status, reason = "FAIL", str(error)
-    except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
-            subprocess.SubprocessError) as error:
-        status, reason = "BLOCKED", str(error)
+    except Exception as error:
+        status, reason = "BLOCKED", describe(error)
     row = sections.setdefault(name, {"status": RUNNING})
-    if row.get("status") == RUNNING:
+    if row.get("status") in (RUNNING, "PASS"):
         row.update(status=status, reason=reason)
 
 
 def attached_lane(args, directory, service, key, lane, tree, env, profile, plan, sections, repeats=0, keep=None):
     """Attach one indexed lane with the initialization retry and judge it; keep holds the client open when given."""
     row = sections[key] = lane_row(key, lane, tree, "indexed", plan)
-    stack = keep if keep is not None else ExitStack()
-    with ExitStack() as owned:
-        if keep is None:
-            owned.enter_context(stack)
-        row["initialization"] = {"attempts": [], "envelopeSeconds": ENVELOPE}
-        attempts = row["initialization"]["attempts"]
-        with runtime.Trace() as trace, trace.own(service.pid, "broker"), product_phase():
-            peer = first_attach(args, stack, directory, tree, env, profile, trace, attempts)
-            if peer is None:
-                raise navigation.CandidateFailure(f"no {key} attach completed: {[item['code'] for item in attempts]}")
-            found = lane_answers(peer, lane, tree, "indexed", trace, repeats)
-    finish_lane(row, key, lane, trace.record(), *found, plan, repeats)
+    attempts = row["initialization"]["attempts"]
+    with runtime.Trace() as trace, trace.own(service.pid, "broker"), product_phase(), ExitStack() as owned:
+        peer = attach(args, owned if keep is None else keep, directory, tree, env, "indexed", profile, trace, attempts)
+        if peer is None:
+            raise navigation.CandidateFailure(f"no {key} attach completed: {[item['code'] for item in attempts]}")
+        found = lane_answers(peer, lane, tree, "indexed", trace, args.timeout, repeats)
+    finish_lane(row, key, lane, trace.record(), found, plan, repeats)
     return peer
 
 
@@ -741,11 +1009,12 @@ def root_lifetime(args, work, plan, lanes, trees, result):
         profile_map["without-tests"] = settings(excluded.spec, trees["testExcluded"].env)
     baseline = guard.snapshot_checkout(tree.root)["sha256"]
     state = SimpleNamespace(peer=None)
+    lifetime = result["lifetimes"]["root"] = {}
     with ExitStack() as stack:
         directory = stack.enter_context(restart.owned_runtime())
         owner = stack.enter_context(runtime.Trace())
-        with product_phase():
-            service = stack.enter_context(daemon(args, directory, env, owner, "root-daemon"))
+        with product_phase(result):
+            service = stack.enter_context(daemon(args, directory, env, owner, "root-daemon", lifetime))
             register(args, directory, env, tree.root, full.spec.get("directoryFilters", []), profile_map)
 
         def full_lane():
@@ -771,10 +1040,14 @@ def root_lifetime(args, work, plan, lanes, trees, result):
                                                 excluded.spec["tags"], args.timeout)
                 if problem:
                     raise Blocked(problem)
-                with runtime.Trace() as trace, trace.own(service.pid, "broker"), product_phase():
-                    with client(args, directory, other.root, env, "hybrid", "without-tests", trace.tree) as hybrid:
-                        found = lane_answers(hybrid, excluded, other, "hybrid", trace)
-                finish_lane(row, "hybridTestExcluded", excluded, trace.record(), *found, plan)
+                attempts = row["initialization"]["attempts"]
+                with runtime.Trace() as trace, trace.own(service.pid, "broker"), product_phase(), ExitStack() as owned:
+                    hybrid = attach(args, owned, directory, other, env, "hybrid", "without-tests", trace, attempts)
+                    if hybrid is None:
+                        raise navigation.CandidateFailure(
+                            f"no hybrid attach completed: {[item['code'] for item in attempts]}")
+                    found = lane_answers(hybrid, excluded, other, "hybrid", trace, args.timeout)
+                finish_lane(row, "hybridTestExcluded", excluded, trace.record(), found, plan)
 
             result["stage"] = "hybrid test-excluded lane"
             isolated(sections, "hybridTestExcluded", hybrid_lane)
@@ -785,10 +1058,11 @@ def root_lifetime(args, work, plan, lanes, trees, result):
         if state.peer is None:
             sections["vendor"] = {"status": "BLOCKED", "reason": "the full lane left no attached client"}
         else:
-            sections["vendor"] = {"status": RUNNING}
-            isolated(sections, "vendor", lambda: sections.update(vendor=vendor_scenario(
-                args, work, directory, env, state.peer, full, tree, plan["controls"]["vendor"])))
-    result["lifetimes"]["root"] = {"runtime": owner.record()}
+            row = sections["vendor"] = {"status": RUNNING}
+            isolated(sections, "vendor", lambda: vendor_scenario(
+                args, work, directory, env, state.peer, full, tree, plan["controls"]["vendor"], row,
+                plan["mainModules"]["full"]))
+    lifetime["runtime"] = owner.record()
 
 
 def narrowed_lifetime(args, work, plan, lane, tree, result):
@@ -796,17 +1070,18 @@ def narrowed_lifetime(args, work, plan, lane, tree, result):
     sections = result["sections"]
     sdk = profiles.main_modules(args.go, tree.root, tree.repository, tree.env, [plan["narrowedRoot"]], args.timeout)
     env = dict(tree.env, GOCACHE=str(work / "service-build"))
+    lifetime = result["lifetimes"]["narrowed"] = {}
     with ExitStack() as stack:
         directory = stack.enter_context(restart.owned_runtime())
         owner = stack.enter_context(runtime.Trace())
-        with product_phase():
-            service = stack.enter_context(daemon(args, directory, env, owner, "narrowed-daemon"))
+        with product_phase(result):
+            service = stack.enter_context(daemon(args, directory, env, owner, "narrowed-daemon", lifetime))
             register(args, directory, env, tree.root, lane.spec.get("directoryFilters", []),
                      {"default": settings(lane.spec, tree.env)})
         attached_lane(args, directory, service, "narrowed", lane, tree, env, "default", plan, sections)
-    sections["narrowed"].update(label="narrowed", selectedModule=plan["narrowedRoot"])
-    sections["narrowed"]["mainModules"]["sdk"] = sdk
-    result["lifetimes"]["narrowed"] = {"runtime": owner.record()}
+        sections["narrowed"].update(label="narrowed", selectedModule=plan["narrowedRoot"])
+        sections["narrowed"]["mainModules"]["sdk"] = sdk
+    lifetime["runtime"] = owner.record()
 
 
 def edit_identity(args, lane, source, proof, repository, preparation):
@@ -856,6 +1131,10 @@ def edits_stage(args, work, plan, lane, oracle_tree, product_tree, prepared, sou
     if ({name: original["answers"].get(name) for name in lane.record["answers"]} != lane.record["answers"]
             or original["checkoutSHA256"] != lane.record["checkouts"]["source"]["afterSHA256"]):
         raise Blocked("the edit worktree's oracle differs from the supplied full-workspace oracle")
+    recipe, _, catalog = profiles.load_recipe({"corpus": control["corpus"]}, control["profile"])
+    problem = edit_oracle_problem(proof["oracle"], control, catalog, recipe.get("definitionFiles", {}))
+    if problem:
+        raise Blocked(f"the private gopls edit oracle disagrees with the frozen control: {problem}")
     budget, verdict = recovery_budget(args, lane, source, proof, prepared / "repository", result["startedAt"])
     store = work / "edit-store"
     store.mkdir(mode=0o700)
@@ -863,9 +1142,16 @@ def edits_stage(args, work, plan, lane, oracle_tree, product_tree, prepared, sou
                                 artifact_store=store, frontend="indexed", timeout=args.timeout,
                                 warm_repeats=args.warm_repeats, extended=False, mode="wall")
     result["stage"] = "edit replay"
-    with product_phase():
-        edits.replay(candidate, (product_tree.root, product_tree.env, product_tree.scope, product_tree.files),
-                     lane.spec, control, baseline, renamed, patches, proof)
+    with product_phase(result):
+        try:
+            edits.replay(candidate, (product_tree.root, product_tree.env, product_tree.scope, product_tree.files),
+                         lane.spec, control, baseline, renamed, patches, proof)
+        except scale.RPCError as error:
+            # The shared replay attaches each daemon lifetime once and cannot retry through a new client.
+            if str(error).startswith("initialize:") and error.failure in WAITING:
+                raise Blocked(f"the live-edits replay got the documented retryable {error.failure} from its "
+                              "only initialize") from error
+            raise
     proof["verified"] = edits.verify_passing_edits(proof, control)
     worst = max(proof["phases"][phase]["restored"]["elapsedAfterRestoreMs"] for phase in edits.PHASES)
     proof["firstCorrectAfterRestoreMs"] = worst
@@ -878,26 +1164,53 @@ def edits_stage(args, work, plan, lane, oracle_tree, product_tree, prepared, sou
 
 
 def stage(result, names, function, *arguments):
-    """Run one stage; its first unfinished section takes the failure and the later ones are BLOCKED."""
+    """Run one stage; its first unfinished section takes the failure and the later ones are BLOCKED.
+
+    Product errors arrive as candidate failures; any other error came from
+    preflight, an oracle or the host. An error after every section finished,
+    such as a daemon that did not shut down, is kept as a stage problem.
+    """
     sections = result["sections"]
     try:
         function(*arguments)
         return
-    except (navigation.CandidateFailure, guard.EvidenceError) as error:
+    except navigation.CandidateFailure as error:
         status, reason = "FAIL", str(error)
-    except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
-            subprocess.SubprocessError) as error:
-        status, reason = "BLOCKED", str(error)
-    reached = False
-    for name in names:
-        row = sections.get(name)
-        if row is not None and row.get("status") != RUNNING:
-            continue
-        if not reached:
-            sections[name] = dict(row or {}, status=status, reason=f"{result['stage']}: {reason}")
-            reached = True
-        else:
-            sections[name] = {"status": "BLOCKED", "reason": f"not run: {result['stage']} ended with {status}: {reason}"}
+    except Exception as error:
+        status, reason = "BLOCKED", describe(error)
+    reason = f"{result['stage']}: {reason}"
+    unfinished = [name for name in names if (sections.get(name) or {}).get("status") in (None, RUNNING)]
+    if not unfinished:
+        result.setdefault("problems", []).append({"stage": result["stage"], "status": status, "reason": reason})
+        return
+    first, *rest = unfinished
+    sections[first] = dict(sections.get(first) or {}, status=status, reason=reason)
+    for name in rest:
+        sections[name] = {"status": "BLOCKED", "reason": f"not run: {reason} ({status})"}
+
+
+def file_digest(path):
+    try:
+        return scale.digest(path)
+    except OSError:
+        return None
+
+
+def preflight(args, result):
+    """Record the tools, every supplied input and the host first, so a BLOCKED result still carries them."""
+    supplied = {"full": (args.scope, args.oracle), "testExcluded": (args.test_excluded_scope, args.test_excluded_oracle),
+                "narrowed": (args.narrowed_scope, args.narrowed_oracle)}
+    result["inputs"] = {
+        "lanes": {key: {"scopeSHA256": file_digest(scope), "oracleSHA256": file_digest(record)}
+                  for key, (scope, record) in supplied.items() if scope is not None},
+        "recoveryPlanSHA256": file_digest(args.recovery_plan) if args.recovery_plan else None,
+        "baselineSHA256": file_digest(args.baseline) if args.baseline else None,
+        "manifests": {"profiles": file_digest(profiles.PROFILES), "controls": file_digest(controls.CONTROLS),
+                      "queries": file_digest(oracle.ACCEPTANCE_QUERIES), "sources": file_digest(oracle.ACCEPTANCE_SOURCES)},
+        "tools": {"backend": file_digest(args.backend), "backendManifest": file_digest(args.manifest),
+                  "sdk": file_digest(args.go)}}
+    result.update(corpus=CORPUS, candidateSHA256=file_digest(args.broker))
+    result["system"] = runtime.observed_system(args.go, args.prepared.resolve(strict=True) / "repository")
 
 
 def run(args, work, plan, result):
@@ -906,6 +1219,7 @@ def run(args, work, plan, result):
     source = profiles.load(prepared / "source.json")
     if source.get("corpus") != CORPUS:
         raise Blocked("the prepared source is not the pinned Kubernetes corpus")
+    result["sourceRevision"] = source.get("revision")
     sections = result["sections"]
     supplied = {"full": (args.scope, args.oracle), "testExcluded": (args.test_excluded_scope, args.test_excluded_oracle),
                 "narrowed": (args.narrowed_scope, args.narrowed_oracle)}
@@ -917,57 +1231,67 @@ def run(args, work, plan, result):
             continue
         try:
             lanes[key] = bind_lane(args, key, scope, record, prepared, plan)
-        except (restart.Blocked, OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
-            sections[key] = {"status": "BLOCKED", "reason": str(error)}
+        except Exception as error:
+            sections[key] = {"status": "BLOCKED", "reason": describe(error)}
+        else:
+            result["inputs"]["lanes"][key]["profile"] = lanes[key].spec["profileID"]
     git_env = git_environment()
     oracle.verify_prepared_checkout(repository, source, git_env)
-    result.update(sourceRevision=source["revision"],
-                  inputs={key: {"profile": lane.spec["profileID"], "scopeSHA256": lane.scopeSHA256,
-                                "oracleSHA256": lane.oracleSHA256} for key, lane in lanes.items()})
-    with guard.read_only_checkout(repository) as observed:
-        result["checkouts"] = {"repository": observed}
-        for key in list(lanes):
-            if lanes[key].record["checkouts"]["source"]["afterSHA256"] != observed["beforeSHA256"]:
-                sections[key] = {"status": "BLOCKED", "reason": "source bytes do not match the independent oracle"}
-                del lanes[key]
-        if "testExcluded" not in lanes:
-            sections["hybridTestExcluded"] = {"status": "BLOCKED", "reason": "the test-excluded profile is not bound"}
-        if "narrowed" in lanes:
-            lane = lanes["narrowed"]
-            result["stage"] = "narrowed lane"
-            stage(result, ["narrowed"], lambda: narrowed_lifetime(
-                args, work / "narrowed", plan, lane, lane_tree(args, lane, lane.spec["original"], work / "narrowed"), result))
-        if "full" not in lanes:
-            for name in ("vendor", "edits"):
-                sections[name] = {"status": "BLOCKED", "reason": "the full workspace profile is not bound"}
+    try:
+        with guard.read_only_checkout(repository) as observed:
+            result["checkouts"] = {"repository": observed}
+            scenarios(args, work, plan, lanes, prepared, repository, source, git_env, observed, result)
+    except guard.EvidenceError as error:
+        raise evidence_failure(error, result) from error
+
+
+def scenarios(args, work, plan, lanes, prepared, repository, source, git_env, observed, result):
+    """Run the lanes and scenarios while the caller keeps the prepared checkout guarded."""
+    sections = result["sections"]
+    for key in list(lanes):
+        if lanes[key].record["checkouts"]["source"]["afterSHA256"] != observed["beforeSHA256"]:
+            sections[key] = {"status": "BLOCKED", "reason": "source bytes do not match the independent oracle"}
+            del lanes[key]
+    if "testExcluded" not in lanes:
+        sections["hybridTestExcluded"] = {"status": "BLOCKED", "reason": "the test-excluded profile is not bound"}
+    if "narrowed" in lanes:
+        lane = lanes["narrowed"]
+        result["stage"] = "narrowed lane"
+        stage(result, ["narrowed"], lambda: narrowed_lifetime(
+            args, work / "narrowed", plan, lane, lane_tree(args, lane, lane.spec["original"], work / "narrowed"), result))
+    if "full" not in lanes:
+        for name in ("vendor", "edits"):
+            sections[name] = {"status": "BLOCKED", "reason": "the full workspace profile is not bound"}
+        return
+    result["stage"] = "worktrees"
+    cleanup = result.setdefault("worktreeCleanup", [])
+    with worktrees(repository, source["revision"], work / "trees", ["oracle", "product"], git_env, cleanup) as roots:
+        if any(guard.snapshot_checkout(root)["sha256"] != observed["beforeSHA256"] for root in roots):
+            raise Blocked("a disposable worktree differs from the prepared checkout")
+        oracle_root, product_root = roots
+        full, trees = lanes["full"], {}
+
+        def select(lane, root, name):
+            trees[name] = lane_tree(args, lane, rebase(lane.spec["original"], repository, root), work / name)
+
+        result["stage"] = "selection"
+        stage(result, ["full", "vendor", "edits"],
+              lambda: (select(full, product_root, "full"), select(full, oracle_root, "oracle")))
+        if "testExcluded" in lanes:
+            stage(result, ["testExcluded", "hybridTestExcluded"],
+                  lambda: select(lanes["testExcluded"], product_root, "testExcluded"))
+        if "full" not in trees or "oracle" not in trees:
             return
-        result["stage"] = "worktrees"
-        with worktrees(repository, source["revision"], work / "trees", ["oracle", "product"], git_env) as roots:
-            if any(guard.snapshot_checkout(root)["sha256"] != observed["beforeSHA256"] for root in roots):
-                raise Blocked("a disposable worktree differs from the prepared checkout")
-            oracle_root, product_root = roots
-            full, trees = lanes["full"], {}
-
-            def select(lane, root, name):
-                trees[name] = lane_tree(args, lane, rebase(lane.spec["original"], repository, root), work / name)
-
-            result["stage"] = "selection"
-            stage(result, ["full", "vendor", "edits"],
-                  lambda: (select(full, product_root, "full"), select(full, oracle_root, "oracle")))
-            if "testExcluded" in lanes:
-                stage(result, ["testExcluded", "hybridTestExcluded"],
-                      lambda: select(lanes["testExcluded"], product_root, "testExcluded"))
-            if "full" not in trees or "oracle" not in trees:
-                return
-            stage(result, ["full", "testExcluded", "hybridTestExcluded", "vendor"],
-                  root_lifetime, args, work, plan, lanes, trees, result)
-            result["stage"] = "edits"
-            stage(result, ["edits"], edits_stage, args, work, plan, full, trees["oracle"], trees["full"], prepared,
-                  source, result)
-            after = guard.snapshot_checkout(product_root)["sha256"]
-            result["checkouts"]["product"] = {"beforeSHA256": observed["beforeSHA256"], "afterSHA256": after}
-            if after != observed["beforeSHA256"]:
-                raise navigation.CandidateFailure("the product worktree differs from its baseline after the scenarios")
+        stage(result, ["full", "testExcluded", "hybridTestExcluded", "vendor"],
+              root_lifetime, args, work, plan, lanes, trees, result)
+        result["stage"] = "edits"
+        stage(result, ["edits"], edits_stage, args, work, plan, full, trees["oracle"], trees["full"], prepared,
+              source, result)
+        result["stage"] = "product worktree"
+        after = guard.snapshot_checkout(product_root)["sha256"]
+        result["checkouts"]["product"] = {"beforeSHA256": observed["beforeSHA256"], "afterSHA256": after}
+        if after != observed["beforeSHA256"]:
+            raise navigation.CandidateFailure("the product worktree differs from its baseline after the scenarios")
 
 
 def parse_args(argv):
@@ -1005,24 +1329,28 @@ def parse_args(argv):
 
 def main(argv):
     args = parse_args(argv)
-    args.go = scale.resolve_go(scale.absolute_program(args.go))
-    args.manifest = args.manifest.resolve(strict=True)
     args.frontend, args.extended, args.mode = "indexed", False, "wall"
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               "sections": {}, "lifetimes": {}}
     plan = error = None
     try:
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+        args.manifest = args.manifest.resolve(strict=True)
+        preflight(args, result)
         plan = load_plan()
         with tempfile.TemporaryDirectory(prefix="si-k8s-") as directory:
             run(args, Path(directory).resolve(), plan, result)
-        result.update(corpus=CORPUS, candidateSHA256=scale.digest(args.broker),
-                      system=runtime.observed_system(args.go, args.prepared.resolve() / "repository"))
-    except (navigation.CandidateFailure, guard.EvidenceError) as caught:
+    except navigation.CandidateFailure as caught:
         error = {"status": "FAIL", "reason": str(caught)}
-    except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
-            subprocess.SubprocessError) as caught:
+    except (restart.Blocked, *TYPED_ERRORS) as caught:
         error = {"status": "BLOCKED", "reason": str(caught)}
-    verdict = reduce_result(result, plan) if plan else {"status": "BLOCKED", "reason": None, "criteria": {}}
+    except Exception as caught:  # A malformed reply must still leave a result file.
+        error = {"status": unexpected_status(result), "reason": describe(caught)}
+    try:
+        verdict = reduce_result(result, plan) if plan else {"status": "BLOCKED", "reason": None, "criteria": {}}
+    except Exception as caught:
+        verdict = {"status": "BLOCKED", "reason": f"the recorded evidence could not be judged: {describe(caught)}",
+                   "criteria": {}}
     if error:
         result["error"] = error
         if error["status"] == "FAIL" or verdict["status"] == "PASS":
@@ -1030,7 +1358,15 @@ def main(argv):
         verdict["reason"] = "; ".join(filter(None, (error["reason"], verdict["reason"])))
     result.update(verdict)
     result["stage"] = "complete" if result["status"] == "PASS" else result["stage"]
-    scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
+    recorded = datetime.now(timezone.utc).isoformat()
+    try:
+        scale.dump(args.output, dict(result, recordedAt=recorded))
+    except (TypeError, ValueError) as caught:
+        # Evidence that cannot be written cannot support a PASS.
+        result.update(status="FAIL" if result["status"] == "FAIL" else "BLOCKED",
+                      reason="; ".join(filter(None, (f"the full result could not be written: {caught}", result["reason"]))))
+        scale.dump(args.output, {key: result.get(key) for key in ("status", "reason", "stage", "startedAt", "corpus",
+                                                                  "candidateSHA256", "criteria")} | {"recordedAt": recorded})
     return 0 if result["status"] == "PASS" else 1
 
 

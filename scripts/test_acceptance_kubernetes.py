@@ -1,14 +1,16 @@
 """Regressions for the Kubernetes staging workspace driver (#242)."""
 
 import ast
-from contextlib import contextmanager, redirect_stderr
+from contextlib import ExitStack, contextmanager, redirect_stderr
 from copy import deepcopy
 import io
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -23,8 +25,21 @@ import scale
 
 PLAN = kubernetes.load_plan()
 REFUSED = {"outcome": "REFUSED", "errorCode": "unsupported_index_query", "fallback": False}
+LOAD = "workspace_load_failed"
 GO = shutil.which("go")
 GIT = shutil.which("git")
+
+
+def ok(matches=True):
+    return {"kind": "ok", "matches": matches}
+
+
+def refused(code, message="refused"):
+    return {"kind": "error", "code": code, "message": message}
+
+
+def invalid(message):
+    return {"kind": "invalid", "message": message}
 
 
 def span(root, path, line=1):
@@ -46,6 +61,14 @@ def pinned_answers():
     return answers
 
 
+def initialized(seconds):
+    return {"initialized": True, "elapsedSeconds": seconds}
+
+
+def failed(code, seconds):
+    return {"initialized": False, "code": code, "elapsedSeconds": seconds}
+
+
 def lane(key, answers, refusals=None, context="ctx-a", modules=36):
     return {"status": "PASS", "answers": answers, "refusals": refusals or {}, "coverage": {"total": len(answers)},
             "context": {"identity": {"contextId": context}, "scope": {"mainModules": modules}},
@@ -60,13 +83,12 @@ def complete_result():
     full["mainModules"]["sdk"] = [{"directory": module} for module in PLAN["modules"]]
     full["crossModule"] = kubernetes.cross_module_evidence(queries, answers, PLAN["modules"])
     full["generated"] = kubernetes.generated_definitions(answers)
-    full["initialization"] = {"attempts": [{"code": "timeout", "elapsedSeconds": 120.2},
-                                           {"code": None, "elapsedSeconds": 18.0}]}
+    full["initialization"] = {"attempts": [failed("timeout", 120.2), initialized(18.0)]}
     full["metrics"] = dict.fromkeys(("firstCorrectAnswerMs", "warmDefinitionP50Ms", "warmDefinitionP95Ms",
                                      "warmReferencesP50Ms", "warmReferencesP95Ms", "sampledCPUSeconds",
                                      "peakSampledMemoryBytes", "steadyMemoryBytes"), 10.0)
     excluded = lane("testExcluded", answers, context="ctx-b")
-    excluded["initialization"] = {"attempts": [{"code": None, "elapsedSeconds": 30.0}]}
+    excluded["initialization"] = {"attempts": [initialized(30.0)]}
     narrowed = lane("narrowed", {"api-runtime-object": {"definition": [span("repository", "x.go")]}}, modules=1)
     narrowed["label"] = "narrowed"
     warm = {"wireP50Ms": 5.0, "wireP95Ms": 9.0, "steadyMemoryBytes": 1 << 30}
@@ -157,18 +179,22 @@ class HelperTests(unittest.TestCase):
 
     def test_initialization_follows_the_documented_budget(self):
         verdict = kubernetes.initialization_verdict
-        self.assertEqual(verdict([{"code": None, "elapsedSeconds": 40.0}]), ("PASS", None))
-        self.assertEqual(verdict([{"code": "timeout", "elapsedSeconds": 120.1},
-                                  {"code": None, "elapsedSeconds": 21.0}]), ("PASS", None))
+        self.assertEqual(verdict([initialized(40.0)]), ("PASS", None))
+        self.assertEqual(verdict([failed("timeout", 120.1), initialized(21.0)]), ("PASS", None))
+        self.assertEqual(verdict([failed("not_ready", 0.4), failed("timeout", 119.0), initialized(2.0)]), ("PASS", None))
         self.assertEqual(verdict([])[0], "BLOCKED")
-        self.assertEqual(verdict([{"code": None}])[0], "BLOCKED")
+        self.assertEqual(verdict([{"initialized": True}])[0], "BLOCKED")
+        self.assertEqual(verdict([initialized(1.0), initialized(1.0)])[0], "BLOCKED")
         for attempts, message in (
-                ([{"code": "workspace_load_failed", "elapsedSeconds": 3.0}], "not the documented"),
-                ([{"code": "client error: protocol stream closed", "elapsedSeconds": 3.0}], "not the documented"),
-                ([{"code": "timeout", "elapsedSeconds": 30.0}, {"code": None, "elapsedSeconds": 1.0}], "before the"),
-                ([{"code": "timeout", "elapsedSeconds": 200.0}, {"code": None, "elapsedSeconds": 1.0}], "not bounded"),
-                ([{"code": None, "elapsedSeconds": 140.0}], "past the"),
-                ([{"code": "timeout", "elapsedSeconds": 121.0}], "no attach completed")):
+                ([failed("workspace_load_failed", 3.0)], "not the documented"),
+                ([failed(None, 3.0)], "untyped error"),
+                ([{"code": None, "elapsedSeconds": 3.0}], "untyped error"),
+                ([failed("timeout", 30.0), initialized(1.0)], "before the"),
+                ([failed("timeout", 200.0), initialized(1.0)], "not bounded"),
+                ([failed("not_ready", 190.0), initialized(1.0)], "not bounded"),
+                ([initialized(140.0)], "past the"),
+                ([failed("timeout", 121.0)], "no attach completed"),
+                ([failed("not_ready", 1.0)], "no attach completed")):
             with self.subTest(message=message):
                 status, reason = verdict(attempts)
                 self.assertEqual(status, "FAIL")
@@ -243,32 +269,41 @@ class VerdictTests(unittest.TestCase):
 
     def vendor_row(self):
         control = PLAN["controls"]["vendor"]
-        refused = {"outcome": "REFUSED", "errorCode": control["indexedError"]}
-        return control, {"resident": dict(refused), "newClient": dict(refused, stage="attach"),
+        load = refused(control["indexedError"])
+        return control, {"resident": [refused("not_ready"), dict(load), dict(load)],
+                         "newClient": {"outcome": "REFUSED", "errorCode": control["indexedError"], "stage": "attach"},
                          "diagnostic": {"message": control["diagnosticText"]}, "restored": True,
-                         "moduleCacheUnchanged": True, "residentAfterRepair": {"kind": "ok", "matches": True},
-                         "reconnected": {"answers": self.answers}}
+                         "moduleCacheUnchanged": True, "residentAfterRepair": [refused("not_ready"), ok()],
+                         "reconnected": {"answers": self.answers, "mainModules": 36}}
+
+    def judge_vendor(self, row, control):
+        return kubernetes.vendor_verdict(row, control, self.answers, 36)
 
     def test_vendor_failure_must_stay_explicit_and_recover(self):
         control, row = self.vendor_row()
-        self.assertEqual(kubernetes.vendor_verdict(row, control, self.answers), ("PASS", None))
-        errored = dict(row, residentAfterRepair={"kind": "error", "code": "stale_generation"})
-        self.assertEqual(kubernetes.vendor_verdict(errored, control, self.answers)[0], "PASS")
+        self.assertEqual(self.judge_vendor(row, control), ("PASS", None))
+        retired = dict(row, residentAfterRepair=[refused("stale_generation"), refused("stale_generation")])
+        self.assertEqual(self.judge_vendor(retired, control)[0], "PASS")
         cases = [
-            (dict(row, resident={"outcome": "ACCEPTED"}), "previous graph"),
+            (dict(row, resident=[refused("workspace_load_failed"), ok(False)]), "previous graph"),
+            (dict(row, newClient={"outcome": "ACCEPTED"}), "previous graph"),
             (dict(row, newClient={"outcome": "REFUSED", "errorCode": "not_ready"}), "not refused"),
             (dict(row, restored=False), "baseline"),
             (dict(row, moduleCacheUnchanged=False), "module cache"),
-            (dict(row, residentAfterRepair={"kind": "ok", "matches": False}), "different graph"),
-            (dict(row, reconnected={"answers": {}}), "reconnected"),
+            (dict(row, residentAfterRepair=[ok(False)]), "different graph"),
+            (dict(row, residentAfterRepair=[invalid("native location outside selected source files")]), "outside"),
+            (dict(row, reconnected={"answers": {}, "mainModules": 36}), "reconnected"),
+            (dict(row, reconnected={"answers": self.answers, "mainModules": 35}), "35 main modules"),
         ]
         for changed, message in cases:
             with self.subTest(message=message):
-                status, reason = kubernetes.vendor_verdict(changed, control, self.answers)
+                status, reason = self.judge_vendor(changed, control)
                 self.assertEqual(status, "FAIL")
                 self.assertIn(message, reason)
-        self.assertEqual(kubernetes.vendor_verdict(dict(row, reconnected=None), control, self.answers)[0], "BLOCKED")
-        self.assertEqual(kubernetes.vendor_verdict(dict(row, diagnostic={}), control, self.answers)[0], "BLOCKED")
+        for name in ("resident", "newClient", "residentAfterRepair", "reconnected"):
+            with self.subTest(missing=name):
+                self.assertEqual(self.judge_vendor(dict(row, **{name: None}), control)[0], "BLOCKED")
+        self.assertEqual(self.judge_vendor(dict(row, diagnostic={}), control)[0], "BLOCKED")
 
 
 class ReduceTests(unittest.TestCase):
@@ -332,12 +367,31 @@ class ReduceTests(unittest.TestCase):
                 change(result["sections"])
                 self.assertEqual(kubernetes.reduce_result(result, PLAN)["criteria"][criterion]["status"], status)
 
-    def test_a_changed_prepared_checkout_fails(self):
+    def test_a_changed_prepared_checkout_follows_the_phase(self):
         result = complete_result()
         result["checkouts"]["repository"]["afterSHA256"] = "b" * 64
         verdict = kubernetes.reduce_result(result, PLAN)
+        self.assertEqual(verdict["criteria"]["preparedCheckout"]["status"], "BLOCKED")
+        result["phase"] = "product"
+        verdict = kubernetes.reduce_result(result, PLAN)
         self.assertEqual(verdict["status"], "FAIL")
         self.assertEqual(verdict["criteria"]["preparedCheckout"]["status"], "FAIL")
+        error = guard.EvidenceError("read-only check changed 1 checkout files: ['go.work.sum']")
+        self.assertIsInstance(kubernetes.evidence_failure(error, {}), kubernetes.Blocked)
+        self.assertIsInstance(kubernetes.evidence_failure(error, {"phase": "product"}), navigation.CandidateFailure)
+
+    def test_stage_problems_and_cleanup_problems_are_never_pass(self):
+        result = complete_result()
+        result["problems"] = [{"stage": "edits", "status": "BLOCKED", "reason": "edits: daemon log unreadable"}]
+        verdict = kubernetes.reduce_result(result, PLAN)
+        self.assertEqual((verdict["status"], verdict["criteria"]["stages"]["status"]), ("BLOCKED", "BLOCKED"))
+        result["problems"].append({"stage": "full lane", "status": "FAIL", "reason": "the root-daemon left 2 processes"})
+        self.assertEqual(kubernetes.reduce_result(result, PLAN)["status"], "FAIL")
+        result = complete_result()
+        result["worktreeCleanup"] = ["git worktree remove product failed: exit 128"]
+        verdict = kubernetes.reduce_result(result, PLAN)
+        self.assertEqual(verdict["status"], "BLOCKED")
+        self.assertIn("product failed", verdict["reason"])
 
     def test_stage_charges_the_running_section_and_blocks_the_rest(self):
         result = {"stage": "root lifetime", "sections": {"full": {"status": "PASS"}, "testExcluded": {"status": "RUNNING"}}}
@@ -363,11 +417,13 @@ class ReduceTests(unittest.TestCase):
 
 
 class AttachTests(unittest.TestCase):
-    def attach(self, outcomes, timeout=600):
+    def attach(self, outcomes, timeout=600, frontend="indexed"):
         calls = iter(outcomes)
+        seen = []
 
         @contextmanager
-        def fake(*_args, **_kwargs):
+        def fake(_args, _directory, _root, _env, chosen, profile, _sampler=None):
+            seen.append((chosen, profile))
             outcome = next(calls)
             if isinstance(outcome, BaseException):
                 raise outcome
@@ -376,24 +432,38 @@ class AttachTests(unittest.TestCase):
         attempts = []
         args = SimpleNamespace(timeout=timeout)
         tree = SimpleNamespace(root=Path("/w"))
-        with mock.patch.object(kubernetes, "client", fake), tempfile.TemporaryFile() as _, \
-                kubernetes.ExitStack() as stack:
-            peer = kubernetes.first_attach(args, stack, Path("/r"), tree, {}, "default", SimpleNamespace(tree=None),
-                                           attempts)
-        return peer, attempts
+        with mock.patch.object(kubernetes, "client", fake), mock.patch.object(kubernetes.time, "sleep"), \
+                ExitStack() as stack:
+            peer = kubernetes.attach(args, stack, Path("/r"), tree, {}, frontend, "default", SimpleNamespace(tree=None),
+                                     attempts)
+        return peer, attempts, seen
 
-    def test_first_attach_retries_only_the_documented_timeout(self):
+    def test_attach_retries_the_documented_timeout_and_not_ready_through_new_clients(self):
         timeout = scale.RPCError("initialize", -32803, {"code": "timeout"})
-        peer, attempts = self.attach([timeout, timeout, "peer"])
+        not_ready = scale.RPCError("initialize", -32803, {"code": "not_ready"})
+        peer, attempts, seen = self.attach([timeout, not_ready, "peer"], frontend="hybrid")
         self.assertEqual(peer, "peer")
-        self.assertEqual([row["code"] for row in attempts], ["timeout", "timeout", None])
-        peer, attempts = self.attach([scale.RPCError("initialize", -32603, {"code": "workspace_load_failed"}), "peer"])
+        self.assertEqual([(row["initialized"], row.get("code")) for row in attempts],
+                         [(False, "timeout"), (False, "not_ready"), (True, None)])
+        self.assertEqual(seen, [("hybrid", "default")] * 3)
+        self.assertEqual(kubernetes.initialization_verdict([dict(row, elapsedSeconds=120.0) for row in attempts]),
+                         ("PASS", None))
+
+    def test_other_refusals_untyped_errors_and_the_deadline_end_the_attach(self):
+        peer, attempts, _ = self.attach([scale.RPCError("initialize", -32603, {"code": "workspace_load_failed"}), "peer"])
         self.assertIsNone(peer)
         self.assertEqual([row["code"] for row in attempts], ["workspace_load_failed"])
-        peer, attempts = self.attach([timeout, "peer"], timeout=0)
+        peer, attempts, _ = self.attach([scale.RPCError("initialize", -32603), "peer"])
+        self.assertIsNone(peer)
+        self.assertEqual(kubernetes.initialization_verdict(attempts)[0], "FAIL")
+        peer, _, _ = self.attach([scale.RPCError("initialize", -32803, {"code": "timeout"}), "peer"], timeout=0)
         self.assertIsNone(peer)
 
-    def test_first_attach_records_a_client_error_before_raising_it(self):
+    def test_a_client_error_is_recorded_before_it_is_raised(self):
+        peer = None
+        with self.assertRaises(EOFError):
+            peer, _, _ = self.attach([EOFError("protocol stream closed")])
+        self.assertIsNone(peer)
         attempts = []
 
         @contextmanager
@@ -401,11 +471,11 @@ class AttachTests(unittest.TestCase):
             raise EOFError("protocol stream closed")
             yield
 
-        with mock.patch.object(kubernetes, "client", broken), kubernetes.ExitStack() as stack:
-            with self.assertRaises(EOFError):
-                kubernetes.first_attach(SimpleNamespace(timeout=600), stack, Path("/r"), SimpleNamespace(root=Path("/w")),
-                                        {}, "default", SimpleNamespace(tree=None), attempts)
-        self.assertEqual(attempts[0]["code"], "client error: protocol stream closed")
+        with mock.patch.object(kubernetes, "client", broken), ExitStack() as stack, self.assertRaises(EOFError):
+            kubernetes.attach(SimpleNamespace(timeout=600), stack, Path("/r"), SimpleNamespace(root=Path("/w")),
+                              {}, "indexed", "default", SimpleNamespace(tree=None), attempts)
+        self.assertEqual(attempts[0]["message"], "client error: protocol stream closed")
+        self.assertFalse(attempts[0]["initialized"])
 
     def test_settle_repeats_transient_refusals_until_the_deadline(self):
         rows = iter([{"errorCode": "not_ready"}, {"errorCode": "timeout"}, {"errorCode": "workspace_load_failed"}])
@@ -414,6 +484,625 @@ class AttachTests(unittest.TestCase):
         self.assertEqual(settled["attempts"], ["not_ready", "timeout", "workspace_load_failed"])
         settled = kubernetes.settle(lambda: {"errorCode": "not_ready"}, 0)
         self.assertEqual(settled["attempts"], ["not_ready"])
+
+
+class FakeTrace:
+    def __init__(self):
+        self.operations = []
+
+
+class FirstReadTests(unittest.TestCase):
+    def read(self, effects, deadline=None):
+        trace = FakeTrace()
+        replies = iter(effects)
+
+        def ask():
+            trace.operations.append({"operation": "definition", "status": "returned"})
+            effect = next(replies)
+            if isinstance(effect, BaseException):
+                trace.operations[-1]["status"] = "error"
+                raise effect
+            return effect
+
+        with mock.patch.object(kubernetes.time, "sleep"):
+            value, retries = kubernetes.first_read(trace, ask, time.monotonic() + 60 if deadline is None else deadline)
+        return value, retries, trace
+
+    def test_waiting_codes_are_retried_and_leave_the_timing_trace(self):
+        value, retries, trace = self.read([ValueError("indexed query failed: not_ready"),
+                                           scale.RPCError("tools/call", -32803, {"code": "timeout"}), "answers"])
+        self.assertEqual(value, "answers")
+        self.assertEqual([row["code"] for row in retries], ["not_ready", "timeout"])
+        self.assertEqual(trace.operations, [{"operation": "definition", "status": "returned"}])
+        self.assertEqual(retries[0]["operations"], [{"operation": "definition", "status": "error"}])
+
+    def test_other_codes_wrong_answers_and_the_deadline_raise(self):
+        for error in (ValueError("indexed query failed: workspace_load_failed"),
+                      ValueError("native location outside selected source files"),
+                      scale.RPCError("tools/call", -32803, {"code": "stale_generation"})):
+            with self.subTest(error=str(error)), self.assertRaises(ValueError):
+                self.read([error, "answers"])
+        with self.assertRaises(ValueError):
+            self.read([ValueError("indexed query failed: not_ready"), "answers"], deadline=0)
+
+
+class WatchTests(unittest.TestCase):
+    def observe(self, *outcomes, deadline=None, seconds=10):
+        replies = iter(outcomes)
+        calls = []
+
+        def ask():
+            calls.append(None)
+            return next(replies)
+
+        with mock.patch.object(kubernetes.time, "sleep"):
+            observed = kubernetes.watch(ask, time.monotonic() + 30 if deadline is None else deadline, seconds)
+        return observed, len(calls)
+
+    def test_a_settled_client_is_asked_again_and_an_old_answer_is_caught(self):
+        observed, calls = self.observe(refused("stale_generation"), ok(False), ok())
+        self.assertEqual(calls, 2)
+        self.assertEqual(kubernetes.repaired_verdict(observed)[0], "FAIL")
+        observed, calls = self.observe(refused(LOAD), refused(LOAD), deadline=time.monotonic() - 1)
+        self.assertEqual(calls, 2)
+        self.assertEqual(kubernetes.corrupted_verdict(observed, LOAD), ("PASS", None))
+        observed, calls = self.observe(refused(LOAD), ok(False), deadline=time.monotonic() - 1)
+        self.assertEqual(kubernetes.corrupted_verdict(observed, LOAD)[0], "FAIL")
+
+    def test_waiting_stops_at_the_deadline_an_answer_or_an_untyped_error(self):
+        observed, _ = self.observe(refused("not_ready"), deadline=time.monotonic() - 1)
+        self.assertEqual(observed, [refused("not_ready")])
+        observed, _ = self.observe(refused("not_ready"), ok())
+        self.assertEqual(observed[-1], ok())
+        observed, calls = self.observe(refused(None), ok())
+        self.assertEqual(calls, 1)
+        observed, calls = self.observe(invalid("outside"), ok())
+        self.assertEqual(calls, 1)
+
+    def test_the_watch_window_is_cut_to_its_seconds(self):
+        observed, calls = self.observe(*[refused("stale_generation")] * 3, seconds=0)
+        self.assertEqual(calls, 2)
+        self.assertEqual(kubernetes.repaired_verdict(observed), ("PASS", None))
+
+    def test_connection_outcome_classifies_replies(self):
+        expected = {"a": {"definition": []}}
+
+        def raising(error):
+            def ask():
+                raise error
+            return ask
+
+        self.assertEqual(kubernetes.connection_outcome(lambda: expected, expected), ok())
+        self.assertEqual(kubernetes.connection_outcome(lambda: {}, expected), ok(False))
+        self.assertEqual(kubernetes.connection_outcome(raising(ValueError("indexed query failed: stale_generation")),
+                                                       expected)["code"], "stale_generation")
+        self.assertEqual(kubernetes.connection_outcome(raising(scale.RPCError("tools/call", -32603)), expected)["kind"],
+                         "error")
+        self.assertEqual(kubernetes.connection_outcome(raising(ValueError("native location outside selected source files")),
+                                                       expected)["kind"], "invalid")
+
+
+class ResidentVerdictTests(unittest.TestCase):
+    def test_corrupted_client_must_be_refused_with_the_frozen_code(self):
+        self.assertEqual(kubernetes.corrupted_verdict([refused("not_ready"), refused(LOAD), refused("stale_generation")],
+                                                      LOAD), ("PASS", None))
+        cases = {
+            "not asked": ([], "not asked"),
+            "old answer": ([refused(LOAD), ok(False)], "previous graph"),
+            "other code": ([refused("stale_generation"), refused(LOAD)], "not workspace_load_failed"),
+            "code after": ([refused(LOAD), refused("backend_failure")], "backend_failure after"),
+            "untyped": ([refused(None, "tools/call: -32603")], "untyped reply: tools/call: -32603"),
+            "never refused": ([refused("not_ready"), refused("timeout")], "before the deadline"),
+            "once": ([refused(LOAD)], "only once"),
+        }
+        for name, (outcomes, reason) in cases.items():
+            with self.subTest(case=name):
+                status, observed = kubernetes.corrupted_verdict(outcomes, LOAD)
+                self.assertEqual(status, "FAIL")
+                self.assertIn(reason, observed)
+
+    def test_repaired_client_follows_the_repair_keeps_its_failure_or_retires(self):
+        cases = {
+            "current answer": [ok()],
+            "not ready then current": [refused("not_ready"), refused("timeout"), ok()],
+            "load failure then current": [refused(LOAD), ok()],
+            "load failure kept": [refused(LOAD), refused(LOAD)],
+            "load failure then retired": [refused(LOAD), refused("stale_generation"), refused("unknown_context")],
+            "retired then current": [refused("stale_generation"), ok()],
+        }
+        for name, outcomes in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(kubernetes.repaired_verdict(outcomes), ("PASS", None))
+
+    def test_old_or_invalid_answers_and_unsettled_clients_fail_after_the_repair(self):
+        cases = {
+            "not asked": ([], "not asked"),
+            "old answer": ([ok(False)], "different graph"),
+            "retired then old answer": ([refused("stale_generation"), ok(False)], "different graph"),
+            "retired then load failure": ([refused("stale_generation"), refused(LOAD)], "after a retired"),
+            "retired then not ready": ([refused("stale_generation"), refused("not_ready")], "after a retired"),
+            "other code": ([refused("backend_failure")], "ended with backend_failure"),
+            "untyped": ([refused(None, "tools/call: -32603")], "without a typed code: tools/call: -32603"),
+            "outside the state": ([invalid("native location outside selected source files")], "outside the repaired"),
+            "never ready": ([refused("not_ready"), refused("not_ready")], "still not ready"),
+            "once": ([refused(LOAD)], "only once"),
+        }
+        for name, (outcomes, reason) in cases.items():
+            with self.subTest(case=name):
+                status, observed = kubernetes.repaired_verdict(outcomes)
+                self.assertEqual(status, "FAIL")
+                self.assertIn(reason, observed)
+                self.assertNotIn("None", observed)
+
+
+class PhaseTests(unittest.TestCase):
+    def test_product_errors_of_any_type_become_candidate_failures_and_mark_the_phase(self):
+        result = {}
+        for error in (OSError("broken pipe"), AttributeError("'list' object has no attribute 'get'"),
+                      guard.EvidenceError("read-only check changed 1 checkout files")):
+            with self.subTest(error=type(error).__name__), self.assertRaises(navigation.CandidateFailure):
+                with kubernetes.product_phase(result):
+                    raise error
+        self.assertEqual(result["phase"], "product")
+        with self.assertRaises(kubernetes.Blocked), kubernetes.product_phase():
+            raise kubernetes.Blocked("no oracle")
+
+    def test_stage_blocks_errors_outside_the_product_phase(self):
+        for error in (guard.EvidenceError("read-only check changed 1 checkout files: ['go.work.sum']"),
+                      AttributeError("'NoneType' object has no attribute 'items'"), StopIteration()):
+            with self.subTest(error=type(error).__name__):
+                result = {"stage": "edit oracle", "sections": {"edits": {"status": "RUNNING", "oracle": {}}}}
+
+                def oracle_phase(error=error):
+                    raise error
+
+                kubernetes.stage(result, ["edits"], oracle_phase)
+                self.assertEqual(result["sections"]["edits"]["status"], "BLOCKED")
+                self.assertIn("oracle", result["sections"]["edits"])
+
+        def product():
+            with kubernetes.product_phase():
+                raise guard.EvidenceError("read-only check changed 1 checkout files")
+
+        result = {"stage": "edit replay", "sections": {}}
+        kubernetes.stage(result, ["edits"], product)
+        self.assertEqual(result["sections"]["edits"]["status"], "FAIL")
+
+    def test_an_error_after_every_section_finished_is_kept(self):
+        result = {"stage": "full lane", "sections": {"full": {"status": "PASS"}, "vendor": {"status": "PASS"}}}
+
+        def shutdown():
+            raise navigation.CandidateFailure("the root-daemon left 1 processes running after shutdown")
+
+        kubernetes.stage(result, ["full", "vendor"], shutdown)
+        self.assertEqual(result["sections"]["full"], {"status": "PASS"})
+        self.assertEqual(result["problems"], [{"stage": "full lane", "status": "FAIL",
+                                               "reason": "full lane: the root-daemon left 1 processes running after shutdown"}])
+
+    def test_isolated_does_not_keep_a_pass_whose_later_evidence_failed(self):
+        sections = {}
+
+        def lane():
+            sections["full"] = {"status": "PASS"}
+            raise KeyError("answers")
+
+        kubernetes.isolated(sections, "full", lane)
+        self.assertEqual(sections["full"]["status"], "BLOCKED")
+        sections["vendor"] = {"status": "FAIL", "reason": "old answer"}
+        kubernetes.isolated(sections, "vendor", lambda: (_ for _ in ()).throw(AttributeError("x")))
+        self.assertEqual(sections["vendor"], {"status": "FAIL", "reason": "old answer"})
+
+
+class StatusMappingTests(unittest.TestCase):
+    def main(self, effect=None, product=False, resolve=None, fill=None, reduce=None):
+        with tempfile.TemporaryDirectory(prefix="k8s-main-") as directory:
+            manifest, output = Path(directory) / "manifest.json", Path(directory) / "result.json"
+            manifest.write_text("{}")
+
+            def run(args, work, plan, result):
+                if product:
+                    result["phase"] = "product"
+                if fill:
+                    fill(result)
+                if effect is not None:
+                    raise effect
+
+            def preflight(args, result):
+                result["system"] = {"logicalCPUs": 1}
+
+            argv = ["--prepared", directory, "--scope", "s", "--oracle", "o", "--output", str(output),
+                    "--broker", "/bin/sh", "--backend", "/bin/sh", "--backend-manifest", str(manifest)]
+            with ExitStack() as patches:
+                patches.enter_context(mock.patch.object(kubernetes, "run", run))
+                patches.enter_context(mock.patch.object(kubernetes, "preflight", preflight))
+                patches.enter_context(mock.patch.object(kubernetes.scale, "resolve_go", resolve or (lambda go: go)))
+                if reduce:
+                    patches.enter_context(mock.patch.object(kubernetes, "reduce_result", reduce))
+                code = kubernetes.main(argv)
+            return code, json.loads(output.read_text())
+
+    def test_every_error_leaves_a_result_with_its_status(self):
+        cases = {
+            "blocked": (kubernetes.Blocked("fixture"), False, "BLOCKED"),
+            "candidate": (navigation.CandidateFailure("wrong answer"), True, "FAIL"),
+            "typed before the product": (KeyError("answers"), False, "BLOCKED"),
+            "malformed before the product": (AttributeError("'list' object has no attribute 'get'"), False, "BLOCKED"),
+            "malformed in the product": (AttributeError("'list' object has no attribute 'get'"), True, "FAIL"),
+            "lookup in the product": (IndexError("list index out of range"), True, "FAIL"),
+            "exhausted iterator": (StopIteration(), False, "BLOCKED"),
+        }
+        for name, (effect, product, status) in cases.items():
+            with self.subTest(case=name):
+                code, result = self.main(effect, product)
+                self.assertEqual((code, result["status"]), (1, status))
+                self.assertTrue(result["reason"])
+                self.assertEqual(result["system"], {"logicalCPUs": 1})
+                self.assertIn("recordedAt", result)
+
+    def test_a_missing_toolchain_an_unjudgeable_result_and_a_pass_are_recorded(self):
+        def missing(go):
+            raise FileNotFoundError("go")
+
+        code, result = self.main(resolve=missing)
+        self.assertEqual((code, result["status"]), (1, "BLOCKED"))
+
+        def broken(result, plan):
+            raise AttributeError("'NoneType' object has no attribute 'get'")
+
+        code, result = self.main(fill=lambda result: result.update(complete_result()), reduce=broken)
+        self.assertEqual((code, result["status"]), (1, "BLOCKED"))
+        self.assertIn("could not be judged", result["reason"])
+        code, result = self.main(fill=lambda result: result.update(complete_result()))
+        self.assertEqual((code, result["status"]), (0, "PASS"))
+        self.assertEqual(result["stage"], "complete")
+
+    def test_evidence_that_cannot_be_written_is_not_a_pass(self):
+        def unwritable(result):
+            result.update(complete_result())
+            result["sections"]["full"]["root"] = Path("/w/product")
+
+        code, result = self.main(fill=unwritable)
+        self.assertEqual((code, result["status"]), (1, "BLOCKED"))
+        self.assertIn("could not be written", result["reason"])
+
+    def test_preflight_records_digests_and_the_host_before_anything_else(self):
+        with tempfile.TemporaryDirectory(prefix="k8s-preflight-") as directory:
+            base = Path(directory)
+            (base / "repository").mkdir()
+            scope = base / "scope.json"
+            scope.write_text("{}")
+            args = SimpleNamespace(scope=scope, oracle=base / "missing.json", test_excluded_scope=None,
+                                   test_excluded_oracle=None, narrowed_scope=scope, narrowed_oracle=scope,
+                                   recovery_plan=None, baseline=None, backend=scope, manifest=scope, go=scope,
+                                   broker=scope, prepared=base)
+            result = {}
+            with mock.patch.object(kubernetes.runtime, "observed_system", return_value={"logicalCPUs": 8}) as observed:
+                kubernetes.preflight(args, result)
+        digest = result["inputs"]["lanes"]["full"]["scopeSHA256"]
+        self.assertEqual(len(digest), 64)
+        self.assertIsNone(result["inputs"]["lanes"]["full"]["oracleSHA256"])
+        self.assertNotIn("testExcluded", result["inputs"]["lanes"])
+        self.assertEqual(result["candidateSHA256"], digest)
+        self.assertEqual(result["system"], {"logicalCPUs": 8})
+        self.assertEqual(observed.call_args.args[1], base.resolve() / "repository")
+
+
+class WorktreeCleanupTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="k8s-trees-")
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve() / "trees"
+        self.calls, self.listed, self.fail_add, self.fail_remove = [], "", set(), set()
+
+    def git(self, repository, *args, env):
+        self.calls.append(args[:2])
+        if args[:2] == ("worktree", "add"):
+            root = Path(args[4])
+            root.mkdir()
+            (root / "file.go").write_text("package a\n")
+            if root.name in self.fail_add:
+                raise subprocess.CalledProcessError(128, "git worktree add")
+        elif args[:2] == ("worktree", "remove"):
+            if Path(args[3]).name in self.fail_remove:
+                raise subprocess.CalledProcessError(128, "git worktree remove")
+            shutil.rmtree(args[3])
+        elif args[:2] == ("worktree", "prune"):
+            self.assertFalse((self.work / "oracle").exists() or (self.work / "product").exists())
+        return self.listed if args[:2] == ("worktree", "list") else ""
+
+    def enter(self, body=None):
+        problems = []
+        with mock.patch.object(kubernetes.scale, "git", self.git):
+            with kubernetes.worktrees(Path("/repository"), "0" * 40, self.work, ["oracle", "product"], {},
+                                      problems) as roots:
+                self.assertEqual([root.name for root in roots], ["oracle", "product"])
+                if body:
+                    body()
+        return problems
+
+    def test_a_failed_remove_is_recorded_and_pruned_after_deletion(self):
+        self.fail_remove = {"oracle"}
+        problems = self.enter()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("git worktree remove oracle failed", problems[0])
+        self.assertEqual(self.calls[-2:], [("worktree", "prune"), ("worktree", "list")])
+        self.assertFalse((self.work / "oracle").exists())
+
+    def test_cleanup_runs_after_a_partial_add_and_a_failing_body(self):
+        self.fail_add = {"product"}
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.enter()
+        self.assertIn(("worktree", "prune"), self.calls)
+        self.assertEqual(list(self.work.iterdir()), [])
+        self.fail_add = set()
+        self.calls.clear()
+        self.work.rmdir()
+
+        def fail():
+            raise navigation.CandidateFailure("wrong answer")
+
+        with self.assertRaises(navigation.CandidateFailure):
+            self.enter(fail)
+        self.assertEqual(self.calls.count(("worktree", "remove")), 2)
+
+    def test_entries_left_after_prune_are_recorded(self):
+        self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'oracle'}\nprunable\n"
+        self.assertEqual(self.enter(), ["1 worktree entries remain after prune"])
+
+
+class DaemonTests(unittest.TestCase):
+    def run_daemon(self, survivors, body=None, listing=None, kill=None):
+        @contextmanager
+        def serve(*_args):
+            yield SimpleNamespace(pid=4242)
+
+        @contextmanager
+        def own(_pid, _role):
+            yield
+
+        record = {}
+        args = SimpleNamespace(log_dir=None, timeout=600)
+        kill = kill or mock.Mock()
+        with mock.patch.object(kubernetes.scale_request_path, "serve", serve), \
+                mock.patch.object(kubernetes.restart, "owned_processes", listing or (lambda pid: {4343: "Mon 1"})), \
+                mock.patch.object(kubernetes.restart, "survivors", lambda owned, seconds: survivors), \
+                mock.patch.object(kubernetes.restart, "kill_owned", kill):
+            with kubernetes.daemon(args, Path("/r"), {}, SimpleNamespace(own=own), "root-daemon", record) as service:
+                self.assertEqual(service.pid, 4242)
+                if body:
+                    body()
+        return record, kill
+
+    def test_processes_left_after_shutdown_are_killed_and_fail_the_lifetime(self):
+        with self.assertRaisesRegex(navigation.CandidateFailure, "left 1 processes"):
+            self.run_daemon({4343: "Mon 1"})
+        record, kill = self.run_daemon({})
+        self.assertEqual(record, {"orphanProcesses": 0})
+        kill.assert_not_called()
+
+    def test_a_failing_lifetime_keeps_its_own_error_and_still_kills_survivors(self):
+        kill = mock.Mock()
+
+        def body():
+            raise ValueError("broker stream closed")
+
+        with self.assertRaisesRegex(ValueError, "broker stream closed"):
+            self.run_daemon({4343: "Mon 1"}, body, kill=kill)
+        kill.assert_called_once_with({4343: "Mon 1"})
+
+    def test_an_unlistable_process_tree_is_recorded(self):
+        def listing(pid):
+            raise subprocess.CalledProcessError(1, "ps")
+
+        record, _ = self.run_daemon({4343: "Mon 1"}, listing=listing)
+        self.assertIn("could not list", record["processCheck"])
+        self.assertEqual(record["orphanProcesses"], 0)
+
+
+def edit_outputs():
+    """Private gopls edit oracle outputs that satisfy the frozen live-edits anchors."""
+    control = PLAN["controls"]["edit"]
+    recipe, _, positives = profiles.load_recipe({"corpus": "kubernetes"}, "staging-vendor")
+    api = control["apiQuery"]
+    answers = {}
+    for query in [api, *positives]:
+        operations = {}
+        if "definition" in query["operations"]:
+            location = control["apiDefinitionFile"] if query is api else recipe["definitionFiles"].get(
+                query["id"], ["checkout", query["file"]])
+            operations["definition"] = [[*location, 1, 0, 1, 5]]
+        if "references" in query["operations"]:
+            count = control["expectedReferences"] if query is api else 1
+            operations["references"] = [["checkout", query["file"], line, 0, line, 5] for line in range(2, 2 + count)]
+        answers[query["id"]] = operations
+    outputs = {"baseline": {"answers": answers, "checkoutSHA256": "c" * 64}}
+    for phase in kubernetes.edits.PHASES:
+        files = control["editPhases"][phase]["files"]
+        changed = deepcopy(answers)
+        if phase != "leaf":
+            changed["scheduler-pod-type"]["definition"][0][2:] = [7, 0, 7, 5]
+        outputs[phase] = {"answers": changed, "diagnostics": {"checkedFiles": files, "errorDiagnostics": 0},
+                          "changes": [{"path": name, "change": "changed", "allowed": True} for name in files]}
+    return control, recipe, positives, outputs
+
+
+class EditStageTests(unittest.TestCase):
+    def test_the_frozen_oracle_shape_passes_and_each_disagreement_is_named(self):
+        control, recipe, positives, outputs = edit_outputs()
+        definitions = recipe["definitionFiles"]
+        self.assertIsNone(kubernetes.edit_oracle_problem(outputs, control, positives, definitions))
+        cases = [
+            (lambda out: out["baseline"]["answers"]["scheduler-vendor-klog"]["definition"][0].__setitem__(1, "x.go"),
+             "baseline"),
+            (lambda out: out["leaf"]["answers"]["scheduler-pod-type"]["definition"][0].__setitem__(2, 9), "leaf"),
+            (lambda out: out["api"].update(answers=out["baseline"]["answers"]), "api"),
+            (lambda out: out["generated"]["diagnostics"].update(errorDiagnostics=1), "generated"),
+            (lambda out: out["api"]["changes"].pop(), "api"),
+        ]
+        for change, phase in cases:
+            with self.subTest(phase=phase):
+                changed = deepcopy(outputs)
+                change(changed)
+                self.assertIn(phase, kubernetes.edit_oracle_problem(changed, control, positives, definitions))
+
+    def stage(self, outputs, replay=None, capture=None):
+        control, _, positives, _ = edit_outputs()
+        record = {"answers": {query["id"]: outputs["baseline"]["answers"][query["id"]] for query in positives},
+                  "checkouts": {"source": {"afterSHA256": "c" * 64}}}
+        full = SimpleNamespace(spec={"profileManifestSHA256": "p"}, record=record)
+        tree = SimpleNamespace(root=Path("/w"), env={}, scope=None, files=set())
+        result = {"stage": "edits", "startedAt": "2026-12-09T00:00:00+00:00", "sections": {}}
+        replay = replay or mock.Mock()
+        with tempfile.TemporaryDirectory(prefix="k8s-edits-") as directory:
+            args = SimpleNamespace(go=Path("/go"), backend=Path("/gopls"), manifest=Path("/m"), broker=Path("/b"),
+                                   timeout=600, warm_repeats=0, recovery_plan=None, baseline=None)
+            with mock.patch.object(kubernetes.oracle, "fixture_asset", return_value=b"patch"), \
+                    mock.patch.object(kubernetes.oracle, "read_campaign_queries", return_value=({}, deepcopy(positives))), \
+                    mock.patch.object(kubernetes.edits, "capture_oracle", capture or (lambda *_args, **_kwargs: outputs)), \
+                    mock.patch.object(kubernetes.edits, "replay", replay), \
+                    mock.patch.object(kubernetes.edits, "verify_passing_edits", return_value=False):
+                kubernetes.stage(result, ["edits"], kubernetes.edits_stage, args, Path(directory), PLAN, full, tree,
+                                 tree, Path("/prepared"), {"queryCatalogSHA256": "q", "revision": "r"}, result)
+        return result, replay
+
+    def test_an_oracle_that_disagrees_with_the_control_blocks_before_the_replay(self):
+        _, _, _, outputs = edit_outputs()
+        outputs["leaf"]["answers"] = outputs["api"]["answers"]
+        result, replay = self.stage(outputs)
+        self.assertEqual(result["sections"]["edits"]["status"], "BLOCKED")
+        self.assertIn("frozen control: the leaf edit", result["sections"]["edits"]["reason"])
+        replay.assert_not_called()
+        self.assertNotIn("phase", result)
+
+    def test_a_guard_error_while_the_oracle_runs_is_blocked(self):
+        def changed(*_args, **_kwargs):
+            raise guard.EvidenceError("read-only check changed 1 checkout files: ['go.work.sum']")
+
+        result, replay = self.stage(edit_outputs()[3], capture=changed)
+        self.assertEqual(result["sections"]["edits"]["status"], "BLOCKED")
+        replay.assert_not_called()
+
+    def test_the_replay_initialization_timeout_blocks_and_other_errors_fail(self):
+        cases = [(scale.RPCError("initialize", -32803, {"code": "timeout"}), "BLOCKED", "only initialize"),
+                 (scale.RPCError("initialize", -32603, {"code": "workspace_load_failed"}), "FAIL", "workspace_load_failed"),
+                 (scale.RPCError("tools/call", -32803, {"code": "timeout"}), "FAIL", "tools/call")]
+        for error, status, reason in cases:
+            with self.subTest(error=str(error)):
+                result, _ = self.stage(edit_outputs()[3], replay=mock.Mock(side_effect=error))
+                self.assertEqual(result["sections"]["edits"]["status"], status)
+                self.assertIn(reason, result["sections"]["edits"]["reason"])
+                self.assertEqual(result["phase"], "product")
+
+    def test_a_replay_that_does_not_prove_the_scenario_fails(self):
+        def replay(_candidate, _tree, _spec, _control, _baseline, _renamed, _patches, proof):
+            proof["phases"] = {phase: {"restored": {"elapsedAfterRestoreMs": 10.0}} for phase in kubernetes.edits.PHASES}
+
+        result, _ = self.stage(edit_outputs()[3], replay=replay)
+        edits = result["sections"]["edits"]
+        self.assertEqual(edits["status"], "FAIL")
+        self.assertEqual(edits["recoveryVerdict"]["status"], "BLOCKED")
+
+
+class VendorScenarioTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="k8s-vendor-")
+        self.addCleanup(directory.cleanup)
+        base = Path(directory.name).resolve()
+        self.root, self.cache = base / "product", base / "modcache"
+        write(self.root, {"vendor/modules.txt": "# k8s.io/klog/v2 v2.140.0\n## explicit; go 1.21\n",
+                          "pkg/scheduler/schedule_one.go": "package scheduler\n"})
+        self.cache.mkdir()
+        self.manifest = self.root / "vendor/modules.txt"
+        self.original = self.manifest.read_bytes()
+        self.answers = pinned_answers()
+        self.control = PLAN["controls"]["vendor"]
+        self.tree = SimpleNamespace(root=self.root, env={}, scope=None, files=set(),
+                                    queries=[{"id": self.control["query"], "file": "pkg/scheduler/schedule_one.go"}])
+        self.lane = SimpleNamespace(spec={"moduleCache": str(self.cache)}, record={"answers": self.answers})
+
+    def scenario(self, resident, after, diagnostic=None):
+        replies = iter(resident)
+        load = self.control["indexedError"]
+        sections = {"vendor": {"status": "RUNNING"}}
+        args = SimpleNamespace(go=Path("/go"), backend=Path("/gopls"), timeout=600)
+
+        def answers(*_args):
+            effect = next(after)
+            if isinstance(effect, BaseException):
+                raise effect
+            return effect, {}
+
+        after = iter(after)
+        with ExitStack() as patches:
+            patches.enter_context(mock.patch.object(kubernetes, "RETIRED_WATCH_SECONDS", 0))
+            patches.enter_context(mock.patch.object(kubernetes.time, "sleep"))
+            patches.enter_context(mock.patch.object(kubernetes.controls, "vendor_replacement",
+                                                    lambda root, spec, replace: (self.manifest, self.original, b"broken\n")))
+            patches.enter_context(mock.patch.object(kubernetes.controls, "vendor_diagnostic", diagnostic or (
+                lambda *_args: {"message": self.control["diagnosticText"], "method": "private-gopls-check-stderr"})))
+            patches.enter_context(mock.patch.object(kubernetes.controls, "refuse_resident_definition",
+                                                    lambda *_args: next(replies)))
+            patches.enter_context(mock.patch.object(kubernetes, "attach_refusal", lambda *_args: {
+                "outcome": "REFUSED", "errorCode": load, "stage": "attach"}))
+            patches.enter_context(mock.patch.object(kubernetes, "reconnect", lambda *_args: {
+                "answers": self.answers, "mainModules": 36, "elapsedMs": 5.0, "retries": [], "runtime": {}}))
+            patches.enter_context(mock.patch.object(kubernetes.navigation, "mcp_answers", answers))
+            kubernetes.isolated(sections, "vendor", lambda: kubernetes.vendor_scenario(
+                args, self.root.parent, Path("/r"), {}, "resident", self.lane, self.tree, self.control,
+                sections["vendor"], 36))
+        self.assertEqual(self.manifest.read_bytes(), self.original)
+        return sections["vendor"]
+
+    def refusal(self):
+        return {"outcome": "REFUSED", "errorCode": self.control["indexedError"]}
+
+    def test_explicit_refusals_and_a_recovered_client_pass(self):
+        row = self.scenario([self.refusal(), self.refusal()], [self.answers])
+        self.assertEqual((row["status"], row["reason"]), ("PASS", None))
+        self.assertEqual([item["code"] for item in row["resident"]], [self.control["indexedError"]] * 2)
+        self.assertTrue(row["restored"] and row["moduleCacheUnchanged"])
+
+    def test_an_old_answer_while_corrupted_fails_and_keeps_the_evidence(self):
+        row = self.scenario([self.refusal(), {"outcome": "ACCEPTED"}], [self.answers])
+        self.assertEqual(row["status"], "FAIL")
+        self.assertIn("previous graph", row["reason"])
+        self.assertEqual(row["resident"][-1], {"kind": "ok", "matches": False})
+
+    def test_an_answer_outside_the_repaired_graph_fails(self):
+        row = self.scenario([self.refusal(), self.refusal()],
+                            [ValueError("native location outside selected source files")])
+        self.assertEqual(row["status"], "FAIL")
+        self.assertIn("outside the repaired graph", row["reason"])
+
+    def test_an_oracle_that_cannot_confirm_the_failure_blocks_and_restores(self):
+        def unconfirmed(*_args):
+            raise ValueError("the Go SDK and private gopls must report the frozen vendor load failure")
+
+        row = self.scenario([], [], diagnostic=unconfirmed)
+        self.assertEqual(row["status"], "BLOCKED")
+        self.assertIsNone(row["resident"])
+        self.assertIn("could not confirm", row["reason"])
+
+
+class BindLaneTests(unittest.TestCase):
+    def test_a_scope_outside_the_prepared_checkout_is_blocked(self):
+        with tempfile.TemporaryDirectory(prefix="k8s-bind-") as directory:
+            prepared = Path(directory).resolve()
+            (prepared / "repository").mkdir()
+            spec = {"profileID": "staging-api", "original": {"roots": {"checkout": "/elsewhere/staging/src/k8s.io/api",
+                                                                     "repository": "/elsewhere"}}}
+            loaded = {Path("s"): spec, Path("o"): {}}
+            with mock.patch.object(kubernetes.profiles, "load", lambda path: loaded[path]), \
+                    mock.patch.object(kubernetes.restart, "verify_inputs", return_value=({}, [])), \
+                    self.assertRaisesRegex(kubernetes.Blocked, "outside the prepared checkout"):
+                kubernetes.bind_lane(SimpleNamespace(), "narrowed", Path("s"), Path("o"), prepared, PLAN)
+
+
+class NativeInputsTests(unittest.TestCase):
+    def test_one_deadline_bounds_the_whole_check(self):
+        with tempfile.TemporaryDirectory(prefix="k8s-native-") as directory, \
+                self.assertRaisesRegex(TimeoutError, "within 0 s"):
+            kubernetes.native_inputs_problem("go", directory, {}, [], 0)
 
 
 class ArgumentTests(unittest.TestCase):
@@ -546,8 +1235,10 @@ class WorkspaceFixtureTests(unittest.TestCase):
         git_env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         with tempfile.TemporaryDirectory(prefix="k8s-trees-") as directory:
             work = Path(directory) / "trees"
+            problems = []
             with self.assertRaises(RuntimeError):
-                with kubernetes.worktrees(self.repository, self.revision, work, ["oracle", "product"], git_env) as roots:
+                with kubernetes.worktrees(self.repository, self.revision, work, ["oracle", "product"], git_env,
+                                          problems) as roots:
                     self.assertEqual([root.name for root in roots], ["oracle", "product"])
                     for root in roots:
                         self.assertEqual(guard.snapshot_checkout(root)["sha256"], before["sha256"])
@@ -555,6 +1246,7 @@ class WorkspaceFixtureTests(unittest.TestCase):
                     self.assertEqual(moved["workspace"], str(roots[1] / "go.work"))
                     raise RuntimeError("scenario failed")
             self.assertFalse((work / "oracle").exists())
+            self.assertEqual(problems, [])
             listed = scale.git(self.repository, "worktree", "list", "--porcelain", env=git_env)
             self.assertEqual(listed.count("worktree "), 1)
         self.assertEqual(guard.snapshot_checkout(self.repository)["sha256"], before["sha256"])
