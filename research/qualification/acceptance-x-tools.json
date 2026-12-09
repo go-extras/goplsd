@@ -8,7 +8,7 @@
     "rootWithoutTests": "tools-without-tests",
     "nested": "gopls-source"
   },
-  "nativePreflight": ["gopls-source", "tools"],
+  "nativePreflight": ["gopls-source", "tools", "tools-without-tests"],
   "warmRepeats": 5,
   "probes": {
     "root": [
@@ -70,9 +70,13 @@
     "file": "go/analysis/analysis.go",
     "crlf": true,
     "before": "type Pass struct",
-    "after": "type /* é𝔸 */ Pass struct",
+    "after": "var passé𝔸 = 0\n\ntype /* é𝔸 */ Pass struct",
     "token": "Pass",
-    "insideCodePoint": "𝔸",
+    "codePoint": {
+      "anchor": "var passé𝔸 = 0",
+      "token": "passé𝔸",
+      "inside": "𝔸"
+    },
     "lineDirective": {
       "file": "go/ssa/ssa.go",
       "before": "type Program struct",

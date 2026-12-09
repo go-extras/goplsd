@@ -1208,67 +1208,95 @@ added probes (a field, a method, an interface method, a nested import of the
 parent module and a generic function), the UTF-8/CRLF and `//line` patches,
 the parent edits, the mixed batch and the generated workspace. Before any
 oracle or agent starts, the driver checks the prepared source, each
-profile's `preparation.json` and scope digest, the native preflight of
-`tools` and `gopls-source`, the test-free mirror, the SDK, the backend
-manifest and `git`, and reports a missing or stale input as BLOCKED with
-the command that prepares it. It then captures every private-gopls oracle,
-and only after that starts one owned daemon per lane, each with its own log
-in the new `--log-dir`. Edits happen in three disposable worktrees of the
-prepared checkout; the prepared checkout and the mirror must stay
-byte-identical.
+profile's `preparation.json` and scope digest, the native preflight of all
+three profiles, the test-free mirror, the SDK, the backend manifest and
+`git`, and reports a missing or stale input as BLOCKED with the command that
+prepares it. It then captures every private-gopls oracle and resolves the
+preregistered test-file refusals and the mixed batch, and only after that
+starts one owned daemon per lane, each with its own log in the new
+`--log-dir`. Edits happen in three disposable worktrees of the prepared
+checkout; the prepared checkout and the mirror must stay byte-identical.
+A client that gets the documented initialization timeout (`-32803` with
+`timeout` or `not_ready`) is retried through a new `goplsd` process until
+the deadline. Only the two-folder LSP client, which must be refused at
+`initialize`, is started once.
 - `root` answers the catalog and fixture probes through one indexed client
-  with five warm rounds, then through 1- and 16-query batches. The oracle
+  with five warm rounds, then through 1- and 16-query batches. The first pass
+  waits out `not_ready` and `timeout`; the timings of a refused pass are
+  recorded under `attach` and left out of the warm-round trace. The oracle
   must reach both a same-package and an external `_test` package file.
 - `rootPositions` patches clone A while the prepared checkout's client stays
-  attached: a CRLF file with non-ASCII text before a declaration, and a
-  `//line` directive before another. Answers must equal the patched oracle
-  with both `includeDeclaration` values, keep the physical location of the
-  directive's declaration, and reject a byte offset inside a code point on
-  the indexed and hybrid tools. The prepared checkout's context must keep
-  its generation and answers. After the restore, `restart` stops the daemon
-  once its artifact store drains and requires a new lifetime to answer from
-  stored artifacts.
-- `withoutTests` compares against the mirror oracle. Test-file probes must
-  be refused on the indexed and hybrid tools, a strict batch mixing a
-  supported and a test-file query must fail as a whole, and the next batch
-  must return the latest answers.
-- `nested` answers from `gopls/`; the nested import of `packages.Load` must
-  resolve to the root context's declaration under the `repository` root. A
-  `goplsd lsp` client must match the oracle, and one that sends two
-  workspace folders must get `ambiguous_context`.
+  attached: a CRLF file with non-ASCII text before a declaration, an
+  identifier `passé𝔸`, and a `//line` directive before another declaration.
+  Answers must equal the patched oracle with both `includeDeclaration`
+  values and keep the physical location of the directive's declaration. On
+  the indexed and hybrid tools, the identifier's first byte must answer a
+  definition, and a byte offset inside its four-byte letter must be refused
+  with a typed code and no fallback. The prepared checkout's context must
+  keep its generation and answers. After the restore, `restart` stops the
+  daemon once its artifact store drains and requires a new lifetime to
+  answer from stored artifacts.
+- `withoutTests` compares against the mirror oracle; a test file in those
+  answers is BLOCKED. Each test-file probe must be refused with the code its
+  profile preregisters on each of the indexed and hybrid tools, a strict
+  batch mixing a supported and a test-file query must fail as a whole, and
+  the next batch must return the latest answers.
+- `nested` answers from `gopls/`; the oracle's nested import of
+  `packages.Load` must resolve to the root context's declaration under the
+  `repository` root, or the check is BLOCKED. A `goplsd lsp` client must
+  match the oracle, and one that sends two workspace folders must get
+  `ambiguous_context`.
 - `parentEdits` edits `go/packages` in clone B while the nested client is
   attached. A body edit needs a successor generation with the edited
   oracle's answers. A renamed public API must give the frozen consumer
   diagnostic in private gopls and `workspace_load_failed`, without a
   fallback, on the resident, a new indexed, and a new hybrid client. After
-  the repair the driver records the time to the first correct answer, and
-  the resident client must follow or report a retired binding.
+  the repair the driver records the time to the first correct answer on a
+  new client, and then judges the resident client as an existing client,
+  where `workspace_load_failed` may also precede the answer.
 - `workspace` writes a `go.work` for the root and `gopls`, with sums
-  prepared offline from the two profile module caches, into clone C. A new
-  client must answer from two main modules, and the existing client must
-  follow or retire. Removing the file must return a new client to the
-  root-only oracle.
+  prepared offline from the two profile module caches, into clone C. Before
+  any oracle reads it, `go list -m -json all` and `go list -deps -test -e`
+  over both modules run with `GOPROXY=off`; a failure or a package error is
+  BLOCKED and names the command. The oracles must leave `go.work` and
+  `go.work.sum` byte-identical to the bytes the product later receives. A
+  new client must answer from two main modules before the existing
+  root-only client is judged. After the files are removed, a new client must
+  answer the root-only oracle before the existing workspace client is
+  judged.
 - `methodBoundary` loads the
   [method reference corpus](../research/qualification/method-reference-corpus.json):
   supported cases must match, the constraint-interface and function-local
   cases must be refused with `unsupported_index_query`, and hybrid singles
   may use only the native-workspace fallback.
 
+An existing client passes when it answers the current state, possibly after
+`not_ready` or `timeout`, or when it reports a retired binding
+(`stale_generation`, `unknown_context` or `unavailable_root`). After the
+first retired code the driver keeps asking for up to 10 seconds and at
+least once more; every later reply must be a retired code or the current
+answer. An answer from the old state fails.
+
 The result maps each acceptance criterion of the issue to named cell checks.
 A missing check takes its cell's FAIL or BLOCKED outcome, or is BLOCKED; it
-is never PASS. The first correct answer, warm p50 and p95, CPU and memory
-samples, store counters, recovery time, and coverage, refusal and fallback
-counts are recorded per cell. The performance criterion is BLOCKED until
-`--budget` names limits frozen for this candidate before the run: a JSON
-object with `format` 1, `corpus`, the broker's `candidateSHA256`, a
-`baselineSHA256`, a `frozenAt` time earlier than the run, and `max` values
-for `firstCorrectAnswerMs`, `warmDefinitionP95Ms`, `warmReferencesP95Ms`,
-`peakSampledMemoryBytes`, `restartFirstCorrectAnswerMs` and `recoveryMs`.
-The fixture anchors and the
+is never PASS. An error before the first product cell starts, including an
+oracle that disagrees with the fixture and a guarded checkout that changes,
+is BLOCKED; after that, an unexplained error is FAIL. Every exit writes the
+result file, which carries the input digests and host facts recorded at the
+start of preflight. A worktree that cannot be removed is listed under
+`cleanup` and blocks the evidence criterion. The first correct answer, warm
+p50 and p95, CPU and memory samples, store counters, recovery time, and
+coverage, refusal and fallback counts are recorded per cell. The performance
+criterion is BLOCKED until `--budget` names limits frozen for this candidate
+before the run: a JSON object with `format` 1, `corpus`, the broker's
+`candidateSHA256`, a `baselineSHA256`, a `frozenAt` time earlier than the
+run, and `max` values for `firstCorrectAnswerMs`, `warmDefinitionP95Ms`,
+`warmReferencesP95Ms`, `peakSampledMemoryBytes`,
+`restartFirstCorrectAnswerMs` and `recoveryMs`. The fixture anchors and the
 workspace module set have not yet been verified against the corpus; an
 anchor that does not resolve blocks the cells that use it. Prepare the three
-profiles with `prepare-profile`, adding `--native-preflight` for `tools` and
-`gopls-source`.
+profiles with `prepare-profile --native-preflight`, and create the
+`--output` directory first.
 
 ```sh
 python3 scripts/acceptance_x_tools.py --prepared "$source" \

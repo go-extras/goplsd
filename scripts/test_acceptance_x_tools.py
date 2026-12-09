@@ -1,5 +1,6 @@
 """Regressions for the nested x/tools, test-variant and exact-position acceptance driver."""
 
+from contextlib import contextmanager
 from copy import deepcopy
 import json
 import os
@@ -165,8 +166,13 @@ class FixtureTests(unittest.TestCase):
             "token twice in its anchor": {"probes.root.0.anchor": "\tMode LoadMode"},
             "nested probe outside gopls": {"probes.nested.1.file": "go/maps.go"},
             "root probe inside gopls": {"probes.root.0.file": "gopls/x.go"},
-            "ASCII positions patch": {"positions.after": "type /* e */ Pass struct", "positions.insideCodePoint": "e"},
-            "code point after the token": {"positions.after": "type Pass /* é𝔸 */ struct"},
+            "ASCII before the token": {"positions.after": "var passé𝔸 = 0\n\ntype /* e */ Pass struct"},
+            "multi-byte text after the token": {"positions.after": "var passé𝔸 = 0\n\ntype Pass /* é𝔸 */ struct"},
+            "single-byte code point": {"positions.codePoint.inside": "s"},
+            "code point probe outside the patch": {"positions.codePoint.anchor": "var passé𝔸 = 1"},
+            "code point token is not an identifier": {"positions.codePoint.token": "passé𝔸 ="},
+            "code point anchor spans lines": {"positions.codePoint.anchor": "var passé𝔸 = 0\n"},
+            "test-excluded profile without a native preflight": {"nativePreflight": ["gopls-source", "tools"]},
             "directive after its anchor": {"positions.lineDirective.after": "type Program struct\n//line x.go:1"},
             "invalid API inside gopls": {"parentEdits.invalidAPI.file": "gopls/internal/cache/load.go"},
             "transient preregistered code": {"parentEdits.invalidAPI.errorCodes": ["not_ready"]},
@@ -197,6 +203,24 @@ class EditTests(unittest.TestCase):
             with self.subTest(edit=edit), self.assertRaises(xtools.Blocked):
                 xtools.apply_edit(data, edit)
 
+    def test_inside_offset_must_split_a_character(self):
+        fixture = fixture_copy(**{"positions.codePoint.token": "pass𝔸", "positions.codePoint.inside": "𝔸"})
+        data = "var pass𝔸 = 0".encode()
+        self.assertEqual(xtools.inside_offset(data, 4, fixture), 9)
+        with self.assertRaises(xtools.Blocked):
+            xtools.inside_offset(b"var passxxxx = 0", 4, fixture)
+
+    def test_write_files_replaces_and_creates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a.go").write_bytes(b"old")
+            (root / "a.go").chmod(0o755)
+            xtools.write_files(root, {"a.go": b"new", "go.work": b"go 1.27\n"})
+            self.assertEqual((root / "a.go").read_bytes(), b"new")
+            self.assertEqual((root / "go.work").read_bytes(), b"go 1.27\n")
+            self.assertEqual((root / "a.go").stat().st_mode & 0o777, 0o755)
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["a.go", "go.work"])
+
     def test_crlf_conversion_rejects_existing_carriage_returns(self):
         self.assertEqual(xtools.to_crlf(b"a\nb\n"), b"a\r\nb\r\n")
         with self.assertRaises(xtools.Blocked):
@@ -213,13 +237,18 @@ class EditTests(unittest.TestCase):
             self.assertIn(b"//line /goplsd-acceptance/outside.go:1000:5\ntype Program struct", patched["go/ssa/ssa.go"])
             xtools.write_files(root, patched)
             probes = xtools.positions_probes(FIXTURE)
+            self.assertTrue(all("\n" not in probe["anchor"] for probe in probes), "a CRLF file cannot match a multi-line anchor")
             offset, position = oracle.query_point(root, probes[0])
-            self.assertEqual(position["line"], 3)
+            self.assertEqual(position["line"], 5)
             self.assertEqual(xtools.byte_column(data, offset), 18)
             self.assertEqual(position["character"], 15)
-            inside = data.index("𝔸".encode()) + 1
-            self.assertEqual(data[inside] & 0xC0, 0x80, "the rejected offset must not start a UTF-8 character")
             self.assertEqual(oracle.query_point(root, probes[2])[1]["line"], 9)
+            start, point = oracle.query_point(root, probes[3])
+            self.assertEqual(point, {"line": 3, "character": 4})
+            inside = xtools.inside_offset(data, start, FIXTURE)
+            self.assertEqual(inside, start + len("passé".encode()) + 1)
+            self.assertEqual(data[inside] & 0xC0, 0x80, "the rejected offset must not start a UTF-8 character")
+            self.assertEqual(data[start:inside + 3].decode(), "passé𝔸")
             xtools.write_files(root, original)
             self.assertEqual((root / "go/analysis/analysis.go").read_text(encoding="utf-8"), ANALYSIS)
 
@@ -289,10 +318,43 @@ class VerdictTests(unittest.TestCase):
         nested = {"x-gopls-load-parent": {"definition": [span("go/packages/packages.go", 9, 5, 9, "repository")]}}
         root = {"packages-loader": {"definition": [span("go/packages/packages.go", 9, 5, 9)]}}
         self.assertEqual(xtools.nested_parent_verdict(nested, root, FIXTURE)[0], "PASS")
+        # Both inputs are oracles: a disagreement with the fixture blocks, it never fails the product.
         moved = {"packages-loader": {"definition": [span("go/packages/packages.go", 10, 5, 9)]}}
-        self.assertEqual(xtools.nested_parent_verdict(nested, moved, FIXTURE)[0], "FAIL")
+        self.assertEqual(xtools.nested_parent_verdict(nested, moved, FIXTURE)[0], "BLOCKED")
         local = {"x-gopls-load-parent": {"definition": [span("go/packages/packages.go", 9, 5, 9)]}}
-        self.assertEqual(xtools.nested_parent_verdict(local, root, FIXTURE)[0], "FAIL")
+        self.assertEqual(xtools.nested_parent_verdict(local, root, FIXTURE)[0], "BLOCKED")
+
+    def test_start_verdict_needs_the_exact_utf16_start(self):
+        identity = ("checkout", "a.go")
+        self.assertEqual(xtools.start_verdict([span("a.go", 3, 4, 11)], identity, {"line": 3, "character": 4}, "t")[0], "PASS")
+        self.assertEqual(xtools.start_verdict([span("a.go", 3, 5, 11)], identity, {"line": 3, "character": 4}, "t")[0], "FAIL")
+        self.assertEqual(xtools.start_verdict([], identity, {"line": 3, "character": 4}, "t")[0], "FAIL")
+
+    def test_code_point_refusal_needs_an_answered_boundary(self):
+        answered = {"kind": "ok", "outcome": "ACCEPTED", "errorCode": None, "fallback": False, "locations": 1}
+        refused = {"kind": "error", "outcome": "REFUSED", "errorCode": "invalid_configuration", "fallback": False,
+                   "locations": 0}
+        verdict = xtools.code_point_verdict
+        self.assertEqual(verdict({"indexed": {"boundary": answered, "inside": refused},
+                                  "hybrid": {"boundary": answered, "inside": refused}})[0], "PASS")
+        # An index that looks the offset up by containment returns the identifier: that is not a refusal.
+        self.assertEqual(verdict({"indexed": {"boundary": answered, "inside": answered}})[0], "FAIL")
+        # A refusal is only attributable to the offset when the same identifier answers at its first byte.
+        self.assertEqual(verdict({"indexed": {"boundary": refused, "inside": refused}})[0], "FAIL")
+        self.assertEqual(verdict({"indexed": {"boundary": answered, "inside": dict(refused, errorCode=None)}})[0], "FAIL")
+        self.assertEqual(verdict({"indexed": {"boundary": answered, "inside": dict(refused, fallback=True)}})[0], "FAIL")
+        self.assertEqual(verdict({})[0], "BLOCKED")
+
+    def test_preregistered_refusals_use_each_declared_code(self):
+        profile = {"indexedRefusals": {"t": "unsupported_index_query"}, "hybridRefusals": {"t": "unsupported_index_query"}}
+        refused = {"outcome": "REFUSED", "errorCode": "unsupported_index_query", "fallback": False}
+        verdict = xtools.preregistered_verdict
+        self.assertEqual(verdict({"indexed": {"t": refused}, "hybrid": {"t": refused}}, profile)[0], "PASS")
+        self.assertEqual(verdict({"indexed": {"t": refused}, "hybrid": {"t": dict(refused, errorCode="permission_denied")}},
+                                 profile)[0], "FAIL")
+        self.assertEqual(verdict({"indexed": {"t": dict(refused, fallback=True)}}, profile)[0], "FAIL")
+        self.assertEqual(verdict({"indexed": {}}, profile)[0], "BLOCKED")
+        self.assertEqual(verdict({}, profile)[0], "BLOCKED")
 
     def test_unresolved_fixture_probe_blocks(self):
         answers = {row["id"]: {} for row in FIXTURE["probes"]["nested"]}
@@ -360,6 +422,13 @@ class ReducerTests(unittest.TestCase):
         del result["identity"]["sdkSHA256"]
         self.assertEqual(xtools.reduce_result(result, budget())["criteria"]["evidence"]["status"], "BLOCKED")
 
+    def test_cleanup_problems_block_the_evidence(self):
+        result = passing_result()
+        result["cleanup"] = ["git worktree remove a failed: denied"]
+        reduced = xtools.reduce_result(result, budget())
+        self.assertEqual(reduced["criteria"]["evidence"]["status"], "BLOCKED")
+        self.assertIn("worktree remove", reduced["criteria"]["evidence"]["reason"])
+
     def test_finish_reports_a_cell_without_evidence(self):
         cell = xtools.finish({})
         self.assertEqual(cell["status"], "BLOCKED")
@@ -393,17 +462,41 @@ class ConvergenceTests(unittest.TestCase):
         with mock.patch.object(xtools.time, "sleep"), self.assertRaises(navigation.CandidateFailure):
             xtools.converge(probe([error("not_ready")]), self.expected, time.monotonic() - 1, label="t")
 
-    def test_existing_connections_follow_or_retire(self):
-        with mock.patch.object(xtools.time, "sleep"):
-            self.assertEqual(xtools.follow(probe([ok(self.expected)]), self.expected, self.deadline())[0][0], "PASS")
-            self.assertEqual(xtools.follow(probe([error("unknown_context")]), self.expected, self.deadline())[0][0], "PASS")
-            waited = xtools.follow(probe([ok({}, modules=1), ok(self.expected, modules=2)]), self.expected,
-                                   self.deadline(), modules=2)
-            self.assertEqual(waited[0][0], "PASS")
-            self.assertEqual(xtools.follow(probe([ok({"q": {}})]), self.expected, self.deadline())[0][0], "FAIL")
-            self.assertEqual(xtools.follow(probe([error("backend_failure")]), self.expected, self.deadline())[0][0], "FAIL")
-            stuck = xtools.follow(probe([ok({}, modules=1)]), self.expected, time.monotonic() - 1, modules=2)
-            self.assertEqual(stuck[0][0], "FAIL")
+    def test_existing_connection_watches_after_a_retired_code(self):
+        expected, current = self.expected, ok(self.expected, modules=2)
+        old = ok(self.expected, modules=1)
+
+        def watched(rows, deadline=None, **options):
+            with mock.patch.object(xtools.time, "sleep"):
+                outcomes = xtools.existing_connection(
+                    probe([xtools.connection_outcome(row, expected, 2) for row in rows]),
+                    self.deadline() if deadline is None else deadline, watch=0, **options)
+            return outcomes, xtools.retired_verdict(outcomes, **options)
+
+        outcomes, verdict = watched([error("stale_generation"), error("stale_generation")])
+        self.assertEqual((len(outcomes), verdict[0]), (2, "PASS"))
+        # One retired code is not proof: the old binding answering afterwards fails.
+        outcomes, verdict = watched([error("stale_generation"), old])
+        self.assertEqual((len(outcomes), verdict[0]), (2, "FAIL"))
+        self.assertIn("previous binding", verdict[1])
+        self.assertEqual(watched([error("unknown_context"), current])[1][0], "PASS")
+        self.assertEqual(watched([error("not_ready"), current])[1][0], "PASS")
+        self.assertEqual(watched([current])[1][0], "PASS")
+        self.assertEqual(watched([old])[1][0], "FAIL")
+        self.assertEqual(watched([error("stale_generation"), error("not_ready")])[1][0], "FAIL")
+        self.assertEqual(watched([error("backend_failure")])[1][0], "FAIL")
+        self.assertEqual(watched([error(None)])[1][0], "FAIL")
+        self.assertEqual(watched([error("not_ready")], deadline=time.monotonic() - 1)[1][0], "FAIL")
+        # A load failure is a waiting code only where the caller says so.
+        waiting = (*xtools.WAITING, "workspace_load_failed")
+        self.assertEqual(watched([error("workspace_load_failed"), current], waiting=waiting)[1][0], "PASS")
+        self.assertEqual(watched([error("workspace_load_failed"), current])[1][0], "FAIL")
+
+    def test_retired_verdict_needs_a_later_reply(self):
+        retired = {"kind": "error", "code": "stale_generation"}
+        self.assertEqual(xtools.retired_verdict([retired])[0], "FAIL")
+        self.assertEqual(xtools.retired_verdict([retired, retired])[0], "PASS")
+        self.assertEqual(xtools.retired_verdict([])[0], "FAIL")
 
     def test_refused_state_waits_past_earlier_answers(self):
         rows = [{"outcome": "ACCEPTED", "errorCode": None}, {"outcome": "REFUSED", "errorCode": "not_ready"},
@@ -415,9 +508,93 @@ class ConvergenceTests(unittest.TestCase):
 
     def test_failure_codes(self):
         self.assertEqual(xtools.failure_code(ValueError("indexed query failed: not_ready")), "not_ready")
+        # IndexedMCP.decode_call reports a generation change inside one pass before navigation_context does.
+        self.assertEqual(xtools.failure_code(ValueError("unchanged workload changed index generation")), "not_ready")
+        self.assertEqual(xtools.failure_code(ValueError("indexed profile or generation changed between saved-file batches")),
+                         "not_ready")
         self.assertEqual(xtools.failure_code(ValueError("indexed profile or generation changed during the saved-file replay")),
                          "not_ready")
         self.assertIsNone(xtools.failure_code(ValueError("native location outside selected source files")))
+
+
+class AttachTests(unittest.TestCase):
+    def opener(self, codes):
+        attempts = []
+
+        @contextmanager
+        def opening():
+            attempts.append(None)
+            if len(attempts) <= len(codes):
+                raise xtools.scale.RPCError("initialize", -32803, {"code": codes[len(attempts) - 1]})
+            yield "peer"
+
+        return opening, attempts
+
+    def test_attach_retries_a_transient_code_through_a_new_process(self):
+        opening, attempts = self.opener(["timeout", "not_ready"])
+        retries = []
+        with mock.patch.object(xtools.time, "sleep"), xtools.attached_peer(opening, 5, retries) as peer:
+            self.assertEqual(peer, "peer")
+        self.assertEqual((retries, len(attempts)), (["timeout", "not_ready"], 3))
+
+    def test_attach_stops_on_a_final_code_and_at_the_deadline(self):
+        opening, attempts = self.opener(["permission_denied"])
+        with self.assertRaises(xtools.scale.RPCError), xtools.attached_peer(opening, 5):
+            pass
+        self.assertEqual(len(attempts), 1)
+        opening, attempts = self.opener(["timeout"] * 3)
+        with mock.patch.object(xtools.time, "sleep"), self.assertRaises(xtools.scale.RPCError), \
+                xtools.attached_peer(opening, 0):
+            pass
+        self.assertEqual(len(attempts), 1)
+
+    def test_ready_read_drops_the_timings_of_a_refused_pass(self):
+        trace = SimpleNamespace(operations=[{"round": 0, "status": "returned", "operation": "initialize"}])
+        failures = [ValueError("indexed query failed: not_ready"), xtools.scale.RPCError("tools/call", -32803,
+                                                                                         {"code": "timeout"})]
+
+        def read(peer, lane, observed, queries=None, frontend="indexed"):
+            observed.operations.append({"round": 0, "status": "failed" if failures else "returned"})
+            if failures:
+                raise failures.pop(0)
+            return {"q": {}}, {"identity": {"generation": 1}}
+
+        with mock.patch.object(xtools, "read", read), mock.patch.object(xtools.time, "sleep"):
+            answers, context, retries = xtools.ready_read(None, None, trace, time.monotonic() + 5)
+        self.assertEqual(answers, {"q": {}})
+        self.assertEqual([row["status"] for row in trace.operations], ["returned", "returned"])
+        self.assertEqual([(row["code"], len(row["operations"])) for row in retries], [("not_ready", 1), ("timeout", 1)])
+
+    def test_ready_read_raises_a_final_failure(self):
+        def read(peer, lane, observed, queries=None, frontend="indexed"):
+            raise ValueError("indexed query failed: backend_failure")
+
+        with mock.patch.object(xtools, "read", read), self.assertRaisesRegex(ValueError, "backend_failure"):
+            xtools.ready_read(None, None, SimpleNamespace(operations=[]), time.monotonic() + 5)
+
+    def test_tool_outcome_types_only_a_code_the_broker_sent(self):
+        class Peer:
+            def __init__(self, reply):
+                self.reply = reply
+
+            def call(self, method, params):
+                if isinstance(self.reply, Exception):
+                    raise self.reply
+                return self.reply
+
+        def outcome(reply):
+            return xtools.tool_outcome(Peer(reply), "goplsd_index_definition", {})
+
+        untyped = outcome({"isError": True, "content": [{"type": "text", "text": "boom"}]})
+        self.assertEqual((untyped["outcome"], untyped["errorCode"]), ("REFUSED", None))
+        self.assertFalse(xtools.refused(untyped))
+        typed = outcome({"isError": True, "_meta": {xtools.scale_indexed_mcp.ERROR_META: {"code": "invalid_position"}}})
+        self.assertTrue(xtools.refused(typed, {"invalid_position"}))
+        answered = outcome({"structuredContent": {"locations": [{}], "engine": "native-gopls"}})
+        self.assertEqual((answered["outcome"], answered["errorCode"], answered["fallback"], answered["locations"]),
+                         ("ACCEPTED", None, True, 1))
+        rpc = outcome(xtools.scale.RPCError("tools/call", -32602, {"code": "invalid_position"}))
+        self.assertTrue(xtools.refused(rpc, {"invalid_position"}))
 
 
 class PathTests(unittest.TestCase):
@@ -432,6 +609,8 @@ class PathTests(unittest.TestCase):
         self.assertEqual(xtools.workspace_filters(["-", "+go/packages"], ["-", "+internal/cache"]),
                          ["-", "+go/packages", "+gopls/internal/cache"])
         self.assertEqual(xtools.workspace_filters([], ["-", "+internal"]), [])
+        # A nested profile without filters keeps the whole gopls module under the root's filters.
+        self.assertEqual(xtools.workspace_filters(["-", "+go/packages"], []), ["-", "+go/packages", "+gopls"])
 
     def test_file_proxy_lists_both_caches(self):
         self.assertEqual(xtools.file_proxy(["/a", "/b"]), "file:///a/cache/download|file:///b/cache/download")
@@ -512,6 +691,60 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(list((root / "logs").iterdir()), [])
 
 
+    def main_arguments(self, root):
+        for name in ("goplsd", "gopls", "go"):
+            (root / name).write_text("#!/bin/sh\nexit 1\n")
+            (root / name).chmod(0o755)
+        (root / "manifest.json").write_text("{}")
+        return ["--prepared", str(root / "prepared"), "--scope", f"tools={root}/scope.json",
+                "--broker", str(root / "goplsd"), "--backend", str(root / "gopls"),
+                "--backend-manifest", str(root / "manifest.json"), "--go", str(root / "go"),
+                "--output", str(root / "result.json"), "--log-dir", str(root / "logs")]
+
+    def test_main_maps_an_unexpected_error_by_phase_and_writes_the_result(self):
+        for phase, status in ((None, "BLOCKED"), ("oracles", "BLOCKED"), ("product", "FAIL")):
+            def run(args, work, result, phase=phase):
+                if phase:
+                    result["phase"] = phase
+                raise IndexError("list index out of range")
+
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(xtools, "run", run), \
+                    mock.patch.object(xtools.scale, "resolve_go", side_effect=lambda go: go):
+                root = Path(directory)
+                self.assertEqual(xtools.main(self.main_arguments(root)), 1)
+                result = json.loads((root / "result.json").read_text(encoding="utf-8"))
+                self.assertEqual(result["status"], status)
+                self.assertIn("IndexError", result["reason"])
+                self.assertEqual(result["identity"]["candidateSHA256"], xtools.scale.digest(root / "goplsd"))
+                self.assertEqual(result["identity"]["fixtureSHA256"], xtools.scale.digest(xtools.FIXTURE))
+                self.assertIsNone(result["identity"]["goVersion"])
+                self.assertIn("platform", result["system"])
+                self.assertIn("error", result["system"])
+
+    def test_guard_errors_block_before_the_product_phase(self):
+        error = xtools.guard.EvidenceError("checkout changed")
+        self.assertIsInstance(xtools.evidence_failure(error, {"phase": "oracles"}), xtools.Blocked)
+        self.assertIsInstance(xtools.evidence_failure(error, {}), xtools.Blocked)
+        failure = xtools.evidence_failure(error, {"phase": "product"})
+        self.assertIsInstance(failure, navigation.CandidateFailure)
+        self.assertNotIsInstance(failure, xtools.Blocked)
+        self.assertEqual(xtools.unexpected_status({"phase": "oracles"}), "BLOCKED")
+        self.assertEqual(xtools.unexpected_status({"phase": "product"}), "FAIL")
+
+    def test_output_directory_must_exist(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            arguments = self.main_arguments(Path(directory))
+            arguments[arguments.index("--output") + 1] = str(Path(directory) / "missing" / "result.json")
+            xtools.parse_args(arguments)
+
+    def test_result_survives_a_value_json_cannot_encode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "result.json"
+            xtools.write_result(output, {"status": "FAIL", "path": Path("/x"), "raw": b"\xff"})
+            self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["path"], "/x")
+
+
 class CellTests(unittest.TestCase):
     def test_run_cell_maps_product_errors_and_blocked_inputs(self):
         result = {"cells": {}}
@@ -525,10 +758,25 @@ class CellTests(unittest.TestCase):
         def passes(cell):
             cell["checks"]["oracle"] = ["PASS", None]
 
-        for name, function in (("a", fails), ("b", blocks), ("c", passes)):
+        def malformed(cell):
+            return [][0]  # A reply without the expected item.
+
+        for name, function in (("a", fails), ("b", blocks), ("c", passes), ("d", malformed)):
             xtools.run_cell(result, name, function)
         self.assertEqual({name: cell["status"] for name, cell in result["cells"].items()},
-                         {"a": "FAIL", "b": "BLOCKED", "c": "PASS"})
+                         {"a": "FAIL", "b": "BLOCKED", "c": "PASS", "d": "FAIL"})
+        self.assertIn("IndexError", result["cells"]["d"]["error"][1])
+
+    def test_an_oracle_step_error_blocks_only_its_cells(self):
+        ctx = SimpleNamespace(blocked={})
+
+        def broken():
+            raise AttributeError("'NoneType' object has no attribute 'get'")
+
+        self.assertIsNone(xtools.oracle_step(ctx, ["workspace"], "workspace oracles", broken))
+        self.assertEqual(list(ctx.blocked), ["workspace"])
+        self.assertIn("AttributeError", ctx.blocked["workspace"])
+        self.assertEqual(xtools.oracle_step(ctx, ["nested"], "nested", lambda: 7), 7)
 
     def test_cells_without_an_oracle_stay_blocked(self):
         blocked = {name: f"{name} oracle failed" for name in ("root", "withoutTests", "nested", "parentEdits",
@@ -559,6 +807,75 @@ class DiagnosticTests(unittest.TestCase):
             with self.assertRaises(xtools.Blocked):
                 xtools.clean_check(args, lane, "load.go")
 
+    def fake_go(self, root, deps_output, deps_exit=0):
+        go = root / "go"
+        (root / "deps.json").write_text(deps_output, encoding="utf-8")
+        go.write_text(f"""#!/bin/sh
+echo "$GOPROXY $*" >> "{root}/calls"
+case "$*" in
+  "list -m -json all") echo '{{"Path": "example.test/xtools", "Main": true}}' ;;
+  list\\ -deps*) cat "{root}/deps.json"; exit {deps_exit} ;;
+  *) exit 2 ;;
+esac
+""")
+        go.chmod(0o755)
+        return go
+
+    def test_workspace_module_check_runs_offline_and_names_the_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            clean = '{"ImportPath": "a"}\n{"ImportPath": "b"}\n'
+            go = self.fake_go(root, clean)
+            labels = xtools.check_workspace_modules(go, root, {"PATH": os.defpath}, ["./...", "./gopls/..."],
+                                                    "-tags=", 30)
+            self.assertEqual(labels, ["go list -m -json all", "go list -deps -test -e ./... ./gopls/..."])
+            calls = (root / "calls").read_text(encoding="utf-8").splitlines()
+            self.assertTrue(all(call.startswith("off ") for call in calls), calls)
+            broken = ('{"ImportPath": "a", "DepsErrors": [{"Err": "missing go.sum entry for module providing package x"}]}'
+                      '\n{"ImportPath": "b", "Error": {"Err": "no required module provides package y"}}')
+            go = self.fake_go(root, broken)
+            with self.assertRaisesRegex(xtools.Blocked, "'go list -deps -test -e ./...' reported package errors.*"
+                                                        "a: missing go.sum.*b: no required module"):
+                xtools.check_workspace_modules(go, root, {"PATH": os.defpath}, ["./..."], "-tags=", 30)
+            go = self.fake_go(root, clean, deps_exit=1)
+            with self.assertRaisesRegex(xtools.Blocked, "offline 'go list -deps -test -e ./...' failed"):
+                xtools.check_workspace_modules(go, root, {"PATH": os.defpath}, ["./..."], "-tags=", 30)
+
+
+class WithoutTestsTests(unittest.TestCase):
+    def lane(self, root, files=()):
+        scope = SimpleNamespace(identify=lambda source: ("checkout", source.relative_to(root).as_posix()))
+        supported = {"id": "pass-type", "file": "go/analysis/analysis.go", "anchor": "type Pass struct",
+                     "token": "Pass", "operations": ["definition"]}
+        profile = {"indexedRefusals": {"report-test": "unsupported_index_query"},
+                   "hybridRefusals": {"report-test": "unsupported_index_query"}}
+        return SimpleNamespace(root=root, profile=profile, scope=scope, files=set(files), queries=[supported])
+
+    def prepare(self, root, lane, query):
+        fixture = fixture_copy(**{"mixedBatch.supported": "pass-type", "mixedBatch.refused": "report-test",
+                                  "mixedBatch.operation": "definition"})
+        with mock.patch.object(oracle, "read_campaign_queries", return_value=(None, [query])):
+            return xtools.prepare_without_tests(root, root, fixture, lane)
+
+    def test_refusal_probes_resolve_to_test_files_outside_the_selection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nested_tree(root)
+            query = {"id": "report-test", "file": "go/analysis/analysis_test.go", "anchor": "func TestReport",
+                     "token": "TestReport", "operations": ["definition"]}
+            prepared = self.prepare(root, self.lane(root), query)
+            self.assertEqual([entry["operation"] for entry in prepared.entries], ["definition", "definition"])
+            self.assertEqual(prepared.refusals[0]["id"], "report-test")
+            with self.assertRaisesRegex(xtools.Blocked, "inside the test-excluded selection"):
+                self.prepare(root, self.lane(root, [("checkout", "go/analysis/analysis_test.go")]), query)
+            with self.assertRaisesRegex(xtools.Blocked, "does not name a test file"):
+                self.prepare(root, self.lane(root), dict(query, file="go/analysis/analysis.go", anchor="func Use",
+                                                         token="Use"))
+            lane = self.lane(root)
+            lane.profile["hybridRefusals"] = {}
+            with self.assertRaisesRegex(xtools.Blocked, "same indexed and hybrid refusals"):
+                self.prepare(root, lane, query)
+
 
 @unittest.skipIf(shutil.which("git") is None, "git is required")
 class CloneTests(unittest.TestCase):
@@ -571,9 +888,37 @@ class CloneTests(unittest.TestCase):
             revision = subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], env=GIT_ENV, check=True,
                                       capture_output=True, text=True).stdout.strip()
             work = Path(directory) / "clones"
-            with xtools.clones(repository, revision, work, ("a", "b")) as trees:
+            problems = []
+            with xtools.clones(repository, revision, work, ("a", "b"), problems) as trees:
                 expected = xtools.guard.snapshot_checkout(repository)["sha256"]
                 self.assertEqual({xtools.guard.snapshot_checkout(tree)["sha256"] for tree in trees.values()}, {expected})
+            self.assertFalse((work / "a").exists())
+            self.assertEqual(problems, [])
+            listed = subprocess.run(["git", "-C", str(repository), "worktree", "list"], env=GIT_ENV, check=True,
+                                    capture_output=True, text=True).stdout
+            self.assertEqual(len(listed.splitlines()), 1)
+
+    def test_a_failed_worktree_removal_is_reported_and_pruned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory) / "repository"
+            nested_tree(repository)
+            for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "fixture"]):
+                subprocess.run(["git", "-C", str(repository), *words], env=GIT_ENV, check=True)
+            revision = subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], env=GIT_ENV, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+            real = xtools.scale.git
+
+            def git(root, *words, env):
+                if words[:2] == ("worktree", "remove"):
+                    raise subprocess.CalledProcessError(1, ["git", *words])
+                return real(root, *words, env=env)
+
+            work, problems = Path(directory) / "clones", []
+            with mock.patch.object(xtools.scale, "git", git):
+                with xtools.clones(repository, revision, work, ("a",), problems):
+                    pass
+            self.assertEqual(len(problems), 1)
+            self.assertIn("git worktree remove a failed", problems[0])
             self.assertFalse((work / "a").exists())
             listed = subprocess.run(["git", "-C", str(repository), "worktree", "list"], env=GIT_ENV, check=True,
                                     capture_output=True, text=True).stdout
