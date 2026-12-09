@@ -291,7 +291,10 @@ func TestEditorPollAttributesNativeFenceTimeoutWithoutLosingOverlay(t *testing.T
 	c := qt.New(t)
 	f := refreshingProxy(t)
 	s := f.session
-	s.registry.limits.RequestTimeout = 50 * time.Millisecond
+	// The poll's whole deadline also covers worktree observation. A deadline
+	// well above a slow runner's observation time keeps the unanswered fence
+	// the dominant stage.
+	s.registry.limits.RequestTimeout = 500 * time.Millisecond
 	var logs bytes.Buffer
 	s.registry.logger = slog.New(slog.NewJSONHandler(&logs, nil))
 	path := filepath.Join(s.spec.Root, "source.go")
@@ -311,7 +314,7 @@ func TestEditorPollAttributesNativeFenceTimeoutWithoutLosingOverlay(t *testing.T
 	select {
 	case err := <-polled:
 		c.Assert(err, qt.IsNil)
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("timed-out native fence did not release the eager poll")
 	}
 	c.Check(logs.String(), qt.Contains, `"msg":"editor_reconciliation_timeout"`)
