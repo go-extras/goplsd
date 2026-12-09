@@ -791,9 +791,14 @@ class Worker:
             self.verify(after_change=True)
         self.git("checkout", "--quiet", self.branch)
         self.state = "branch"
-        self.verify(after_change=True)
-        self.git("checkout", "--quiet", "--detach", self.project.base)
-        self.state = "original"
+        try:
+            self.verify(after_change=True)
+        finally:
+            # A failed check must not leave the worktree on the branch: the next
+            # branch event would check out nothing and wait for a successor
+            # generation that no change can publish.
+            self.git("checkout", "--quiet", "--force", "--detach", self.project.base)
+            self.state = "original"
         self.verify(after_change=True)
 
     def reattach(self):

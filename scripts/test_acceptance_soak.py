@@ -403,6 +403,25 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(len(clients), 1)
         self.assertTrue(clients[0].closed)
 
+    def test_a_failed_branch_check_returns_the_worktree_to_the_base(self):
+        worker, _, _ = self.attaching([])
+        worker.project.base = "base"
+        commands, checks = [], []
+        worker.git = lambda *args: commands.append(args)
+
+        def verify(after_change, budget=None):
+            checks.append(worker.state)
+            if worker.state == "branch":
+                raise soak.Unexpected("refusal", "goplsd_index_definition was refused with timeout")
+
+        worker.verify = verify
+        with self.assertRaises(soak.Unexpected):
+            worker.branch_event()
+        self.assertEqual(commands, [("checkout", "--quiet", worker.branch),
+                                    ("checkout", "--quiet", "--force", "--detach", "base")])
+        self.assertEqual(worker.state, "original")
+        self.assertEqual(checks, ["branch"])
+
     def test_a_saved_change_needs_a_successor_generation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
