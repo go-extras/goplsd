@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,9 @@ WORKSPACE_MODULES = [".", "provider-sdk", "sqlsyntax"]
 PHASES = ("baseline", "dependencyEdit", "bodyEdit", "rename", "invalidAPI", "repair", "workspaceRemoved", "restart",
           "workspaceRepeat")
 REVISION = re.compile(r"[0-9a-f]{40}")
+# After a retired-binding error the old connection is watched this long, and
+# at least once more, so a later answer from the old state is still caught.
+RETIRED_WATCH_SECONDS = 10
 
 
 class Blocked(restart.Blocked):
@@ -271,15 +275,45 @@ def test_scope_verdict(observed, fixture):
     return "PASS", None
 
 
-def retired_verdict(outcome, expected):
-    """An existing connection after a change may follow the new state or fail as retired, never answer from the old one."""
-    if outcome.get("kind") == "ok":
-        if outcome.get("answers") == expected:
-            return "PASS", None
-        return "FAIL", "the existing connection answered from a previous source state"
-    if outcome.get("code") in freshness.RETIRED:
+def retired_verdict(outcomes):
+    """Judge every reply of an existing connection after a change.
+
+    The connection may wait while not ready, follow the new state, or end with
+    a retired-binding error. After such an error every later reply must be
+    another retired-binding error or the current answer, and there must be at
+    least one later reply. An answer from the old state always fails.
+    """
+    if not outcomes:
+        return "FAIL", "the existing connection was not asked"
+    retired_at = None
+    for index, outcome in enumerate(outcomes):
+        kind, code = outcome.get("kind"), outcome.get("code")
+        if kind == "ok":
+            if outcome.get("matches") is not True:
+                return "FAIL", "the existing connection answered from a previous source state"
+        elif kind == "invalid":
+            return "FAIL", ("the existing connection returned an answer outside the current source state: "
+                            f"{outcome.get('message')}")
+        elif code in freshness.RETIRED:
+            retired_at = index if retired_at is None else retired_at
+        elif code is None:
+            return "FAIL", f"the existing connection failed without a typed code: {outcome.get('message')}"
+        elif retired_at is not None:
+            return "FAIL", f"the existing connection reported {code!r} after a retired-binding error"
+        elif code not in ("not_ready", "timeout"):
+            return "FAIL", f"the existing connection ended with {code!r}, not a retired-binding error"
+    if outcomes[-1].get("kind") == "ok":
         return "PASS", None
-    return "FAIL", f"the existing connection ended with {outcome.get('code')!r}, not a retired-binding error"
+    if retired_at is None:
+        return "FAIL", "the existing connection was still not ready at the deadline"
+    if retired_at == len(outcomes) - 1:
+        return "FAIL", "the existing connection was asked only once after a retired-binding error"
+    return "PASS", None
+
+
+def proposed_changes(edit):
+    """Return the entries of a WorkspaceEdit that would change a file; an empty edit proposes nothing."""
+    return [entry for entry in overlays.edit_entries(edit) if entry[0] != "text" or entry[3]]
 
 
 def dependency_edit_verdict(reply, unchanged):
@@ -288,7 +322,12 @@ def dependency_edit_verdict(reply, unchanged):
         return "FAIL", "the dependency rename changed the checkout or module cache"
     if not isinstance(reply, dict) or ("error" not in reply and "result" not in reply):
         return "FAIL", "the dependency rename got no reply"
-    if "error" not in reply and reply.get("result"):
+    if "error" in reply or reply.get("result") is None:
+        return "PASS", None
+    result = reply["result"]
+    if not isinstance(result, dict):
+        return "FAIL", "the dependency rename returned a result that is not a WorkspaceEdit"
+    if proposed_changes(result):
         return "FAIL", "the dependency rename returned an edit proposal"
     return "PASS", None
 
@@ -363,8 +402,12 @@ def git_environment():
 
 
 @contextmanager
-def worktrees(repository, revision, work, env):
-    """Add worktrees A and B outside the prepared checkout and always remove them again."""
+def worktrees(repository, revision, work, env, problems):
+    """Add worktrees A and B outside the prepared checkout and always remove them again.
+
+    Cleanup problems are appended to problems instead of replacing the
+    scenario's own outcome.
+    """
     work.mkdir()
     added = []
     try:
@@ -377,12 +420,26 @@ def worktrees(repository, revision, work, env):
         for root in reversed(added):
             try:
                 scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
-            except (OSError, subprocess.SubprocessError):
-                pass
+            except (OSError, subprocess.SubprocessError) as error:
+                problems.append(f"git worktree remove {root.name} failed: {error}")
+        # prune drops only entries whose directory is gone, so delete what remove left behind first.
+        for name in ("a", "b"):
+            if (work / name).exists():
+                try:
+                    shutil.rmtree(work / name)
+                except OSError as error:
+                    problems.append(f"could not delete worktree {name}: {error.strerror or error}")
         try:
             scale.git(repository, "worktree", "prune", env=env)
-        except (OSError, subprocess.SubprocessError):
-            pass
+            listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+        except (OSError, subprocess.SubprocessError) as error:
+            problems.append(f"git worktree prune failed: {error}")
+        else:
+            prefix = str(work.resolve()) + os.sep
+            stale = [line.removeprefix("worktree ") for line in listed.splitlines()
+                     if line.startswith("worktree ") and line.removeprefix("worktree ").startswith(prefix)]
+            if stale:
+                problems.append(f"{len(stale)} worktree entries remain after prune")
 
 
 def relative_queries(prepared, names, prefix=Path(".")):
@@ -455,6 +512,8 @@ def native_rename(args, tree, fixture):
 
 def proposal_files(proposal, root, fixture):
     """Check a rename proposal's shape and return the files it edits, or a problem."""
+    if not isinstance(proposal, dict) or not proposed_changes(proposal):
+        return None, "the rename proposal is empty"
     digest = overlays.tree_digest(root)
     problem = overlays.proposal_verdict(proposal, root, {}, digest, digest)
     if problem is not None:
@@ -531,7 +590,11 @@ def capture_states(args, fixture, local, baseline):
     finally:
         restore(root / body["file"], original)
     proposal = native_rename(args, local, fixture)
-    originals, digests = apply_proposal(root, proposal, fixture)
+    try:
+        originals, digests = apply_proposal(root, proposal, fixture)
+    except navigation.CandidateFailure as error:
+        # This is the oracle's own proposal, so a mismatch blocks the run instead of failing goplsd.
+        raise Blocked(f"private gopls rename differs from the frozen fixture: {error}") from error
     try:
         queries = renamed_queries(local.queries, fixture)
         with runtime.Trace() as trace:
@@ -587,9 +650,38 @@ def client(args, directory, tree, frontend="indexed", profile="default"):
         yield peer
 
 
+def attached_client(stack, args, directory, tree, deadline, frontend="indexed", profile="default"):
+    """Enter a client on stack, retrying the transient refusals (such as the init timeout) a cold daemon reports."""
+    retries = []
+    while True:
+        try:
+            return stack.enter_context(client(args, directory, tree, frontend, profile)), retries
+        except (scale.RPCError, ValueError) as error:
+            code = failure_code(error)
+            if code not in TRANSIENT or time.monotonic() >= deadline:
+                raise
+            retries.append(code)
+        time.sleep(.2)
+
+
 def read_answers(peer, tree, trace, queries=None, frontend="indexed"):
     return navigation.mcp_answers(peer, tree.spec, frontend, tree.scope, tree.files, tree.root,
                                   tree.queries if queries is None else queries, trace)
+
+
+def ready_answers(peer, tree, trace, deadline):
+    """Read once the connection stops reporting transient refusals; the answer is judged by the caller."""
+    retries = []
+    while True:
+        try:
+            answers, context = read_answers(peer, tree, trace)
+            return answers, context, retries
+        except (scale.RPCError, ValueError) as error:
+            code = failure_code(error)
+            if code not in TRANSIENT or time.monotonic() >= deadline:
+                raise
+            retries.append(code)
+        time.sleep(.2)
 
 
 def check_scope(context, tree):
@@ -599,16 +691,16 @@ def check_scope(context, tree):
                                           f"not {len(tree.mainModules)}")
 
 
-def measure_profile(daemon, peer, tree, expected, repeats):
+def measure_profile(daemon, peer, tree, expected, repeats, deadline):
     """Record the first correct answer and warm rounds of one attached client."""
     with runtime.Trace() as trace, trace.own(daemon.pid, "broker"):
-        answers, context = read_answers(peer, tree, trace)
+        answers, context, retries = ready_answers(peer, tree, trace, deadline)
         if answers != expected:
             raise navigation.CandidateFailure(f"{tree.spec['profileID']} differs from its independent oracle")
         check_scope(context, tree)
         navigation.repeat_navigation(repeats, trace, (answers, context), lambda: read_answers(peer, tree, trace))
     recorded = trace.record()
-    return {"status": "PASS", "answers": answers, "context": context,
+    return {"status": "PASS", "answers": answers, "context": context, "retries": retries,
             "metrics": runtime.navigation_metrics(recorded, answers, repeats), "runtime": recorded}
 
 
@@ -710,16 +802,42 @@ def settled_refusal(probe, deadline):
         time.sleep(.2)
 
 
-def existing_connection(peer, tree, trace, deadline):
-    """Ask an existing connection once a change is on disk; wait only while it reports not_ready."""
+def connection_outcome(peer, tree, trace, expected):
+    """Ask an existing connection once and classify the reply for retired_verdict."""
+    try:
+        answers, _ = read_answers(peer, tree, trace)
+    except scale.RPCError as error:
+        return {"kind": "error", "code": error.failure, "message": str(error)}
+    except ValueError as error:
+        code = failure_code(error)
+        if code is None:
+            # Locations outside the expected profile, such as the removed workspace's modules.
+            return {"kind": "invalid", "message": str(error)}
+        return {"kind": "error", "code": code, "message": str(error)}
+    return {"kind": "ok", "matches": answers == expected}
+
+
+def existing_connection(probe, deadline, watch=RETIRED_WATCH_SECONDS):
+    """Probe an existing connection after a change and return every outcome.
+
+    It waits while the connection is not ready and stops at the first answer.
+    After the first retired-binding error it keeps asking until the deadline,
+    cut to watch seconds, and at least once more.
+    """
+    outcomes, retired = [], False
     while True:
-        try:
-            answers, _ = read_answers(peer, tree, trace)
-            return {"kind": "ok", "answers": answers}
-        except (scale.RPCError, ValueError) as error:
-            code = failure_code(error)
-            if code not in ("not_ready", "timeout") or time.monotonic() >= deadline:
-                return {"kind": "error", "code": code}
+        outcome = probe()
+        outcomes.append(outcome)
+        if outcome["kind"] != "error":
+            return outcomes
+        code = outcome["code"]
+        if code in freshness.RETIRED:
+            if not retired:
+                retired, deadline = True, min(deadline, time.monotonic() + watch)
+            elif time.monotonic() >= deadline:
+                return outcomes
+        elif retired or code not in ("not_ready", "timeout") or time.monotonic() >= deadline:
+            return outcomes
         time.sleep(.2)
 
 
@@ -732,14 +850,18 @@ def nested_module(args, work, tree, expected, test_query):
             register(args, directory, env, tree.root, tree.spec["directoryFilters"],
                      {"default": profile_settings(tree, "off", True),
                       "without-tests": profile_settings(tree, "off", False)}, "nested")
-            with client(args, directory, tree) as peer:
-                answers, context = read_answers(peer, tree, trace)
+            deadline = time.monotonic() + args.timeout
+            with ExitStack() as clients:
+                peer, attach = attached_client(clients, args, directory, tree, deadline)
+                answers, context, retries = ready_answers(peer, tree, trace, deadline)
             observed["included"] = {"outcome": "ACCEPTED", "matchesOracle": answers == expected,
-                                    "mainModules": context["scope"].get("mainModules"), "context": context}
+                                    "mainModules": context["scope"].get("mainModules"), "context": context,
+                                    "retries": attach + retries}
             excluded = SimpleNamespace(**vars(tree))
             excluded.spec = dict(tree.spec, indexTests=False)
             for frontend in ("indexed", "hybrid"):
-                with client(args, directory, excluded, frontend, "without-tests") as peer:
+                with ExitStack() as clients:
+                    peer, _ = attached_client(clients, args, directory, excluded, deadline, frontend, "without-tests")
                     observed[frontend] = refusal(peer, excluded, test_query, frontend)
     observed["runtime"] = trace.record()
     return observed
@@ -789,13 +911,15 @@ def first_lifetime(args, directory, daemon, fixture, trees, oracles, states, inp
     local_oracle, released_oracle = oracles["local"], oracles["released"]
     authority, baseline, timeout = fixture["editAuthority"], trees["baselineA"], args.timeout
     with ExitStack() as stack:
-        peer_a = stack.enter_context(client(args, directory, local))
-        peer_b = stack.enter_context(client(args, directory, released))
+        deadline = time.monotonic() + timeout
+        peer_a, attach_a = attached_client(stack, args, directory, local, deadline)
+        peer_b, attach_b = attached_client(stack, args, directory, released, deadline)
         result["stage"] = "baseline"
-        result["baseline"] = {"status": "PASS",
-                              "local": measure_profile(daemon, peer_a, local, local_oracle, fixture["warmRepeats"]),
+        result["baseline"] = {"status": "PASS", "attachRetries": {"local": attach_a, "sibling": attach_b},
+                              "local": measure_profile(daemon, peer_a, local, local_oracle, fixture["warmRepeats"],
+                                                       deadline),
                               "sibling": measure_profile(daemon, peer_b, released, released_oracle,
-                                                         fixture["warmRepeats"])}
+                                                         fixture["warmRepeats"], deadline)}
         last_a = result["baseline"]["local"]["context"]["identity"]
         context_b = result["baseline"]["sibling"]["context"]["identity"]
 
@@ -882,28 +1006,30 @@ def first_lifetime(args, directory, daemon, fixture, trees, oracles, states, inp
         repair = attach_answers(args, directory, daemon, local, local_oracle, repaired_at,
                                 repaired_at + fixture["maxRecoveryMs"] / 1000, (*TRANSIENT, LOAD_FAILURE))
         with runtime.Trace() as trace:
-            resident = existing_connection(peer_a, local, trace, time.monotonic() + timeout)
-        status, reason = retired_verdict(resident, local_oracle)
+            resident = existing_connection(lambda: connection_outcome(peer_a, local, trace, local_oracle),
+                                           time.monotonic() + timeout)
+        status, reason = retired_verdict(resident)
+        in_budget = repair["elapsedMs"] <= fixture["maxRecoveryMs"]
+        repair.update(status="PASS" if in_budget and status == "PASS" else "FAIL", reason=reason,
+                      maxRecoveryMs=fixture["maxRecoveryMs"], resident=resident)
+        result["repair"] = repair
         if status != "PASS":
             raise navigation.CandidateFailure(f"after the repair: {reason}")
-        repair.update(status="PASS" if repair["elapsedMs"] <= fixture["maxRecoveryMs"] else "FAIL",
-                      maxRecoveryMs=fixture["maxRecoveryMs"],
-                      resident={key: resident.get(key) for key in ("kind", "code")})
-        result["repair"] = repair
         check_a(guard.snapshot_checkout(local.root), baseline, authority, [], "the restored scenario")
 
         result["stage"] = "workspace removal"
         remove_workspace(local.root, inputs)
         with runtime.Trace() as trace:
-            old = existing_connection(peer_a, local_off, trace, time.monotonic() + timeout)
-        status, reason = retired_verdict(old, released_oracle)
+            old = existing_connection(lambda: connection_outcome(peer_a, local_off, trace, released_oracle),
+                                      time.monotonic() + timeout)
+        status, reason = retired_verdict(old)
         if status != "PASS":
+            result["workspaceRemoved"] = {"status": "FAIL", "reason": reason, "oldConnection": old}
             raise navigation.CandidateFailure(f"after workspace removal: {reason}")
         now = time.monotonic()
         reconnected = attach_answers(args, directory, daemon, local_off, released_oracle, now, now + timeout)
-        result["workspaceRemoved"] = {"status": "PASS",
-                                      "oldConnection": {key: old.get(key) for key in ("kind", "code")},
-                                      "reconnected": reconnected, "sibling": sibling()}
+        result["workspaceRemoved"] = {"status": "PASS", "oldConnection": old, "reconnected": reconnected,
+                                      "sibling": sibling()}
         check_a(guard.snapshot_checkout(local.root), baseline, authority, sorted(inputs), "the workspace removal")
 
 
@@ -957,14 +1083,31 @@ def run_scenario(args, work, repository, fixture, trees, oracles, states, inputs
 
 
 @contextmanager
-def product_phase():
-    """Treat an error after oracle preflight as a candidate failure, as campaign-replay does."""
+def product_phase(result):
+    """Treat an error after oracle preflight as a candidate failure, as campaign-replay does.
+
+    The phase mark stays set afterward, so a checkout guard that trips on
+    exit is attributed to the product, not to the oracles.
+    """
+    result["phase"] = "product"
     try:
         yield
     except (restart.Blocked, navigation.CandidateFailure):
         raise
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         raise navigation.CandidateFailure(str(error)) from error
+
+
+def evidence_failure(error, result):
+    """A guarded checkout changed: FAIL once the product ran, BLOCKED while preflight or the oracles ran."""
+    if result.get("phase") == "product":
+        return navigation.CandidateFailure(str(error))
+    return Blocked(f"preflight or an oracle changed a guarded checkout: {error}")
+
+
+def unexpected_status(result):
+    """The status of an error no handler expected: BLOCKED before the product phase, FAIL after."""
+    return "FAIL" if result.get("phase") == "product" else "BLOCKED"
 
 
 def selected_workspace(go, root, env, timeout):
@@ -990,6 +1133,35 @@ def prepare_workspace(args, fixture, work, root_a, root_b):
     return workspace
 
 
+def note_workspace_sum(root, observed, origin):
+    """Record the first step after which go.work.sum exists in worktree A."""
+    if observed.get("origin") is None and (root / "go.work.sum").exists():
+        observed["origin"] = origin
+
+
+def check_workspace_modules(args, base, work, root, workspace, fixture, observed):
+    """Resolve A's workspace offline, then load it as gopls does, before any oracle reads A.
+
+    A missing module or checksum is BLOCKED here instead of surfacing as a
+    product refusal. The whole-module load writes any go.work.sum entries
+    before the baseline snapshot, so private gopls has nothing left to add.
+    """
+    (work / "environment").mkdir(parents=True)
+    environment, _ = oracle.campaign_environment(args.go, base, work / "environment", args.timeout)
+    environment.update(GOWORK=str(workspace), GOCACHE=str(work / "build"))
+    note_workspace_sum(root, observed, "go work init")
+    patterns = ["./..." if module == "." else f"./{module}/..." for module in fixture["workspace"]["modules"]]
+    steps = (("go list -m all", ["list", "-m", "-json", "all"]),
+             ("workspace load", ["list", "-deps", "-test", "-e", "-tags=" + ",".join(base["tags"]), *patterns]))
+    for origin, command in steps:
+        checked = subprocess.run([str(args.go), *command], cwd=root, env=environment, capture_output=True,
+                                 text=True, timeout=args.timeout, check=False)
+        if checked.returncode != 0:
+            raise Blocked(f"{origin} failed offline in worktree A: {checked.stderr.strip()[-500:]}")
+        note_workspace_sum(root, observed, origin)
+    observed["commands"] = [origin for origin, _ in steps]
+
+
 def scenario(args, work, stack, fixture, prepared, repository, source, base, record, result):
     """Capture every oracle, then run the product phases; the caller's stack keeps the checkouts guarded."""
     result["stage"] = "nested-module oracles"
@@ -1007,9 +1179,15 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, rec
         nested[key] = (tree, expected, test_query, trace.record())
 
     result["stage"] = "worktrees"
-    root_a, root_b = stack.enter_context(worktrees(repository, source["revision"], work / "trees", git_environment()))
+    cleanup = result.setdefault("worktreeCleanup", [])
+    root_a, root_b = stack.enter_context(worktrees(repository, source["revision"], work / "trees", git_environment(),
+                                                   cleanup))
     result["checkouts"]["sibling"] = stack.enter_context(guard.read_only_checkout(root_b))
     workspace = prepare_workspace(args, fixture, work, root_a, root_b)
+
+    result["stage"] = "workspace modules"
+    workspace_sum = {"origin": None}
+    check_workspace_modules(args, base, work / "workspace-check", root_a, workspace, fixture, workspace_sum)
 
     result["stage"] = "workspace oracles"
     root_queries = relative_queries(prepared, fixture["queries"]["root"])
@@ -1017,6 +1195,7 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, rec
                    if query["scope"] != "test"]
     local = build_tree(args, base, work / "local", root_a, root_a, root_queries + sdk_queries, workspace,
                        fixture["workspace"]["modules"], profile_id="ptah-local-workspace")
+    note_workspace_sum(root_a, workspace_sum, "workspace selection")
     released = build_tree(args, base, work / "released", root_b, root_b, root_queries, None, ["."],
                           profile_id="ptah-released-sibling")
     local_off = build_tree(args, base, work / "local-off", root_a, root_a, root_queries, None, ["."],
@@ -1045,6 +1224,7 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, rec
         raise Blocked("worktree A differs from B outside the generated workspace inputs")
     result["checkouts"]["generated"] = generated
     result["workspace"] = {name: hashlib.sha256(content).hexdigest() for name, content in inputs.items()}
+    result["workspaceSum"] = {"sha256": result["workspace"].get("go.work.sum"), **workspace_sum}
     result.update(releasedOracle=released_oracle, localOracle=local_oracle, directoryFilters=filters,
                   mainModules={"local": local.mainModules, "released": released.mainModules,
                                "workspaceRemoved": local_off.mainModules})
@@ -1056,7 +1236,11 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, rec
 
     trees = {"local": local, "released": released, "localOff": local_off, "baselineA": baseline_a}
     oracles = {"local": local_oracle, "released": released_oracle}
-    with product_phase():
+    # The read-only guards report only on exit; a change made by the oracles must not be charged to the product.
+    for name, root in (("repository", repository), ("sibling", root_b)):
+        if guard.snapshot_checkout(root)["sha256"] != result["checkouts"][name]["beforeSHA256"]:
+            raise Blocked(f"capturing the oracles changed the {name} checkout")
+    with product_phase(result):
         result["stage"] = "nested modules"
         result["nestedModules"] = {key: nested_module(args, work / f"nested-{NESTED[key]}", tree, expected, test_query)
                                    for key, (tree, expected, test_query, _) in nested.items()}
@@ -1080,7 +1264,11 @@ def run(args, work, result):
     if not set(fixture["queries"]["root"]) <= set(record["answers"]):
         raise Blocked("the released oracle lacks the fixture's root queries")
     oracle.verify_prepared_checkout(repository, source, git_environment())
-    result["fixture"] = {"sha256": scale.digest(FIXTURE), "editAuthority": fixture["editAuthority"]}
+    result.update(fixture={"sha256": scale.digest(FIXTURE), "editAuthority": fixture["editAuthority"]},
+                  corpus=source["corpus"], sourceRevision=source["revision"],
+                  candidateSHA256=scale.digest(args.broker), fixtureSHA256=scale.digest(FIXTURE),
+                  scopeSHA256=scale.digest(args.scope), oracleSHA256=scale.digest(args.oracle),
+                  maxRecoveryMs=fixture["maxRecoveryMs"], system=runtime.observed_system(args.go, repository))
     try:
         with ExitStack() as stack:
             upstream = stack.enter_context(guard.read_only_checkout(repository))
@@ -1089,12 +1277,8 @@ def run(args, work, result):
             result["checkouts"] = {"repository": upstream}
             scenario(args, work, stack, fixture, prepared, repository, source, base, record, result)
     except guard.EvidenceError as error:
-        raise navigation.CandidateFailure(str(error)) from error
-    verdict = reduce_result(result, fixture)
-    result.update(verdict, stage="complete", corpus=source["corpus"], sourceRevision=source["revision"],
-                  candidateSHA256=scale.digest(args.broker), fixtureSHA256=scale.digest(FIXTURE),
-                  scopeSHA256=scale.digest(args.scope), oracleSHA256=scale.digest(args.oracle),
-                  maxRecoveryMs=fixture["maxRecoveryMs"], system=runtime.observed_system(args.go, repository))
+        raise evidence_failure(error, result) from error
+    result.update(reduce_result(result, fixture), stage="complete")
 
 
 def parse_args(argv):
@@ -1114,17 +1298,19 @@ def parse_args(argv):
 
 def main(argv):
     args = parse_args(argv)
-    args.go = scale.resolve_go(scale.absolute_program(args.go))
-    args.manifest = args.manifest.resolve(strict=True)
     args.frontend, args.extended, args.mode = "indexed", False, "wall"
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat()}
     try:
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+        args.manifest = args.manifest.resolve(strict=True)
         with tempfile.TemporaryDirectory(prefix="si-ptah-") as directory:
             run(args, Path(directory).resolve(), result)
     except navigation.CandidateFailure as error:
         result.update(status="FAIL", reason=str(error))
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result.update(status="BLOCKED", reason=str(error))
+    except Exception as error:  # A malformed reply must still leave a result file.
+        result.update(status=unexpected_status(result), reason=f"{type(error).__name__}: {error}")
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if result["status"] == "PASS" else 1
 

@@ -1021,10 +1021,14 @@ and expected definition files from
 `research/qualification/acceptance-ptah-workspace.json`. The driver adds two
 disposable worktrees at the pinned revision and runs `go work init` offline
 in worktree A; the generated `go.work` must match the recorded bytes, and Go
-must discover it in A only. One Git-discovered project with an empty `gowork`
-profile serves both worktrees, so the registration stays fixed while A's
-workspace changes. Private gopls answers every valid source state before the
-daemon starts:
+must discover it in A only. `go list -m -json all` and a whole-workspace
+`go list -deps -test -e` then run offline in A, so a missing module or
+checksum is BLOCKED before any oracle runs and `go.work.sum` exists before
+the baseline. The result records the digest of `go.work.sum` and the step
+that wrote it. One Git-discovered project with an empty `gowork` profile
+serves both worktrees, so the registration stays fixed while A's workspace
+changes. Private gopls answers every valid source state before the daemon
+starts:
 - The root queries resolve to the released `provider-sdk` and `sqlsyntax`
   modules in B and to the local modules in A. Both lifetimes compare A and B
   with their oracles and report the module count.
@@ -1037,11 +1041,13 @@ daemon starts:
 - An exported-API edit that breaks a consumer must give a typed
   `workspace_load_failed` refusal on the existing indexed connection and on
   new indexed and hybrid connections, without native fallback. After the
-  repair a new connection must answer within `maxRecoveryMs`, and the old
-  one may answer from the repaired state or end with a retired-binding
-  error.
-- Removing A's workspace returns it to the released answers; the old
-  connection follows or ends as retired. A restart over the same store must
+  repair a new connection must answer within `maxRecoveryMs`. The old
+  connection may answer from the repaired state or end with a
+  retired-binding error. After such an error it is asked again for up to
+  10 seconds, at least once, and every reply must be another retired-binding
+  error or the current answer.
+- Removing A's workspace returns it to the released answers, with the same
+  rule for the old connection. A restart over the same store must
   report store hits and no store errors, and recreating and removing the
   workspace again repeats both switches.
 - `provider-sdk` and `sqlsyntax` are opened as their own contexts with one
@@ -1049,8 +1055,11 @@ daemon starts:
   oracles; without tests, the test query must be refused with
   `unsupported_index_query` by indexed and hybrid navigation.
 
-Errors after the oracles are captured are FAIL; a fixture, toolchain, or
-workspace the driver cannot exercise is BLOCKED. Diagnostics come from
+Errors after the oracles are captured are FAIL, including a guarded
+checkout that changes. Before that point, such an error, a private gopls
+proposal that differs from the fixture, or a toolchain or workspace the
+driver cannot exercise is BLOCKED. Every error leaves a result file.
+Diagnostics come from
 private gopls, not `go_diagnostics`. Coverage and steady-memory medians,
 a calibrated recovery budget, and a module cache that the local workspace
 needs beyond the released profile's are not covered yet.
