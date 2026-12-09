@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -13,7 +14,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	qt "github.com/frankban/quicktest"
 )
 
 // memoryStore keeps the first payload of every key, as the SQLite store does.
@@ -351,4 +355,231 @@ func TestPersisterCountsPayloadsItCannotEncode(t *testing.T) {
 	if keys := store.keys(); len(keys) != 1 || keys[0] != goldenArtifact(t).key {
 		t.Fatalf("stored keys: %v", keys)
 	}
+}
+
+var errNoRoom = errors.New("no room left on the file system")
+
+// quotaStore accepts a commit only while the payloads it does not hold yet
+// fit the bytes left, as a small file system does, and records the payload
+// count of every commit. The commit numbered blockAt, counting from one,
+// waits for release or for its context.
+type quotaStore struct {
+	*memoryStore
+	room             int
+	commits          []int
+	blockAt          int
+	entered, release chan struct{}
+}
+
+func newQuotaStore(room int) *quotaStore {
+	return &quotaStore{memoryStore: newMemoryStore(), room: room, entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (s *quotaStore) SaveArtifacts(ctx context.Context, payloads map[string][]byte) error {
+	s.mu.Lock()
+	s.commits = append(s.commits, len(payloads))
+	block := len(s.commits) == s.blockAt
+	s.mu.Unlock()
+	if block {
+		close(s.entered)
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	size := 0
+	for key, payload := range payloads {
+		if _, found := s.payloads[key]; !found {
+			size += len(payload)
+		}
+	}
+	if size > s.room {
+		return errNoRoom
+	}
+	s.room -= size
+	for key, payload := range payloads {
+		if _, found := s.payloads[key]; !found {
+			s.payloads[key] = bytes.Clone(payload)
+		}
+	}
+	return nil
+}
+
+func (s *quotaStore) setRoom(room int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.room = room
+}
+
+func (s *quotaStore) commitSizes() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.commits)
+}
+
+// persistBatch returns n artifacts whose distinct keys have one length, so
+// their payloads have one size, and that size.
+func persistBatch(t *testing.T, prefix string, n int) ([]*artifact, int) {
+	t.Helper()
+	c := qt.New(t)
+	batch := make([]*artifact, n)
+	for i := range batch {
+		batch[i] = goldenArtifact(t)
+		batch[i].key = fmt.Sprintf("%s-%03d", prefix, i)
+	}
+	data, err := encodeArtifact(batch[0])
+	c.Assert(err, qt.IsNil)
+	return batch, len(data)
+}
+
+// unbounded is larger than any batch these tests write.
+const unbounded = 1 << 30
+
+// startPersister starts a persister with limits and stops it when the test
+// ends, so a failed assertion inside a bubble leaves no writer behind.
+func startPersister(t *testing.T, store ArtifactStore, limits persistLimits) *Persister {
+	t.Helper()
+	persister := newPersister(store, 4, limits)
+	t.Cleanup(func() {
+		expired, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := persister.Close(expired); err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+	})
+	return persister
+}
+
+func TestPersisterCommitsInBoundedChunks(t *testing.T) {
+	_, size := persistBatch(t, "a", 1)
+	tests := []struct {
+		name                      string
+		chunkBytes, chunkArtifact int
+		artifacts                 int
+		commits                   []int
+	}{
+		{name: "artifact bound", chunkBytes: unbounded, chunkArtifact: 3, artifacts: 7, commits: []int{3, 3, 1}},
+		{name: "next payload exceeds the byte bound", chunkBytes: 2*size + size/2, chunkArtifact: 100, artifacts: 5,
+			commits: []int{2, 2, 1}},
+		{name: "byte bound reached exactly", chunkBytes: 2 * size, chunkArtifact: 100, artifacts: 5, commits: []int{2, 2, 1}},
+		{name: "payload larger than the byte bound", chunkBytes: size / 2, chunkArtifact: 100, artifacts: 3,
+			commits: []int{1, 1, 1}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			batch, _ := persistBatch(t, "a", test.artifacts)
+			store := newQuotaStore(unbounded)
+			persister := startPersister(t, store,
+				persistLimits{chunkBytes: test.chunkBytes, chunkArtifacts: test.chunkArtifact, retryArtifacts: 10})
+			persister.save(batch)
+			c.Assert(countsOf(closePersister(t, persister)), qt.Equals, PersisterStats{Saved: int64(test.artifacts)})
+			c.Assert(store.commitSizes(), qt.DeepEquals, test.commits)
+			c.Assert(store.keys(), qt.HasLen, test.artifacts)
+		})
+	}
+}
+
+func TestPersisterRetriesRefusedArtifactsAfterALaterSave(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		first, size := persistBatch(t, "a", 7)
+		later, _ := persistBatch(t, "b", 1)
+		last, _ := persistBatch(t, "c", 1)
+		store := newQuotaStore(4 * size)
+		persister := startPersister(t, store, persistLimits{chunkBytes: unbounded, chunkArtifacts: 2, retryArtifacts: 100})
+
+		// A batch larger than the room saves the chunks that fit.
+		persister.save(first)
+		synctest.Wait()
+		c.Assert(countsOf(persister.Stats()), qt.Equals, PersisterStats{Saved: 4, Failed: 3})
+		c.Assert(store.commitSizes(), qt.DeepEquals, []int{2, 2, 2, 1})
+
+		// Once there is room, the next successful commit retries the refused
+		// artifacts.
+		store.setRoom(unbounded)
+		persister.save(later)
+		synctest.Wait()
+		c.Assert(countsOf(persister.Stats()), qt.Equals, PersisterStats{Saved: 8, Failed: 3, Retried: 3})
+		c.Assert(store.commitSizes(), qt.DeepEquals, []int{2, 2, 2, 1, 1, 2, 1})
+
+		// They are retried once: nothing is left for the next save.
+		persister.save(last)
+		c.Assert(countsOf(closePersister(t, persister)), qt.Equals, PersisterStats{Saved: 9, Failed: 3, Retried: 3})
+		c.Assert(store.keys(), qt.HasLen, 9)
+	})
+}
+
+func TestPersisterDoesNotRetryWhileTheStoreRefuses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		first, size := persistBatch(t, "a", 5)
+		second, _ := persistBatch(t, "b", 3)
+		third, _ := persistBatch(t, "c", 1)
+		store := newQuotaStore(2 * size)
+		persister := startPersister(t, store, persistLimits{chunkBytes: unbounded, chunkArtifacts: 2, retryArtifacts: 100})
+
+		// A commit that succeeded before the refusals triggers no retry.
+		persister.save(first)
+		synctest.Wait()
+		c.Assert(countsOf(persister.Stats()), qt.Equals, PersisterStats{Saved: 2, Failed: 3})
+
+		// Each refused chunk costs one commit, and none is repeated.
+		persister.save(second)
+		persister.save(third)
+		c.Assert(countsOf(closePersister(t, persister)), qt.Equals, PersisterStats{Saved: 2, Failed: 7})
+		c.Assert(store.commitSizes(), qt.DeepEquals, []int{2, 2, 1, 2, 1, 1})
+	})
+}
+
+func TestPersisterBoundsTheArtifactsKeptForARetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		refused, _ := persistBatch(t, "a", 5)
+		later, _ := persistBatch(t, "b", 1)
+		store := newQuotaStore(0)
+		persister := startPersister(t, store, persistLimits{chunkBytes: unbounded, chunkArtifacts: 2, retryArtifacts: 2})
+
+		persister.save(refused)
+		synctest.Wait()
+		c.Assert(countsOf(persister.Stats()), qt.Equals, PersisterStats{Failed: 5, RetryDropped: 3})
+
+		store.setRoom(unbounded)
+		persister.save(later)
+		c.Assert(countsOf(closePersister(t, persister)), qt.Equals,
+			PersisterStats{Saved: 3, Failed: 5, Retried: 2, RetryDropped: 3})
+		c.Assert(store.keys(), qt.DeepEquals, []string{"a-000", "a-001", "b-000"})
+	})
+}
+
+func TestPersisterCancelsARetryAtClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		refused, _ := persistBatch(t, "a", 2)
+		later, _ := persistBatch(t, "b", 1)
+		store := newQuotaStore(0)
+		// Two refused commits and the later save come first.
+		store.blockAt = 4
+		persister := startPersister(t, store, persistLimits{chunkBytes: unbounded, chunkArtifacts: 1, retryArtifacts: 100})
+
+		persister.save(refused)
+		synctest.Wait()
+		store.setRoom(unbounded)
+		persister.save(later)
+		<-store.entered
+		// The retry is pending while it runs; the save before it is done.
+		c.Assert(persister.Stats().Pending, qt.Equals, int64(2))
+
+		expired, cancel := context.WithCancel(t.Context())
+		cancel()
+		c.Assert(persister.Close(expired), qt.ErrorIs, context.Canceled)
+		// The canceled retry commit and the one it never started are failed,
+		// and neither is kept for another retry.
+		c.Assert(countsOf(persister.Stats()), qt.Equals, PersisterStats{Saved: 1, Failed: 4, Retried: 2})
+		c.Assert(store.commitSizes(), qt.DeepEquals, []int{1, 1, 1, 1})
+		c.Assert(store.keys(), qt.DeepEquals, []string{"b-000"})
+	})
 }

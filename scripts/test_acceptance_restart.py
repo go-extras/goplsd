@@ -464,8 +464,10 @@ class KeyChangeTests(unittest.TestCase):
 
 
 class FullFileSystemTests(unittest.TestCase):
-    # The first-load batch of a real corpus, dropped whole because it did not fit.
-    DROPPED = {"saved": 0, "failed": 3197, "dropped": 0, "pending": 0}
+    # The first-load batch of a real corpus on a small file system: the chunks that fit were saved.
+    PARTIAL = {"saved": 256, "failed": 2941, "dropped": 0, "pending": 0}
+    # The same batch when nothing at all was saved.
+    NOTHING = {"saved": 0, "failed": 3197, "dropped": 0, "pending": 0}
 
     @staticmethod
     def life(unavailable=None, store=None, errors=0, saved=None, edit=None):
@@ -475,9 +477,10 @@ class FullFileSystemTests(unittest.TestCase):
         return {"index": index, "saved": saved, "edit": edit, "answers": {"counters": counters(hits=2, errors=errors)}}
 
     @staticmethod
-    def edit(saved, failed=3197, errors=0):
+    def edit(saved, failed=2941, retried=0, errors=0):
         """The recovered lifetime's cumulative save counters after the edit's batch drained."""
-        return {"file": "pkg/leaf.go", "saved": {"saved": saved, "failed": failed, "dropped": 0, "pending": 0},
+        return {"file": "pkg/leaf.go",
+                "saved": {"saved": saved, "failed": failed, "dropped": 0, "pending": 0, "retried": retried, "retryDropped": 0},
                 "answers": {"counters": counters(errors=errors)}}
 
     def verdict(self, recovered):
@@ -498,30 +501,44 @@ class FullFileSystemTests(unittest.TestCase):
             with self.subTest(recovered=broken):
                 self.assertEqual(restart.full_filesystem_verdict(full, filling, broken)[0], "FAIL")
 
-    def test_a_dropped_first_batch_passes_when_the_batch_after_an_edit_is_saved(self):
-        recovered = self.life(saved=self.DROPPED, edit=self.edit(saved=1))
+    def test_a_first_load_that_saved_the_chunks_that_fit_passes(self):
+        # The edit's one artifact was saved, and its commit retried every refused artifact.
+        recovered = self.life(saved=self.PARTIAL, edit=self.edit(saved=256 + 1 + 2941, retried=2941))
         self.assertEqual(self.verdict(recovered), "PASS")
         self.assertEqual(restart.recovery_evidence(recovered),
-                         {"firstLoad": {"saved": 0, "failed": 3197, "dropped": 0, "artifacts": 3197},
-                          "edit": {"file": "pkg/leaf.go", "batch": {"saved": 1, "failed": 0, "dropped": 0}}})
+                         {"firstLoad": {"saved": 256, "failed": 2941, "dropped": 0, "retried": 0, "retryDropped": 0,
+                                        "artifacts": 3197},
+                          "edit": {"file": "pkg/leaf.go",
+                                   "batch": {"saved": 2942, "failed": 0, "dropped": 0, "retried": 2941, "retryDropped": 0,
+                                             "artifacts": 1},
+                                   "retainedSaved": True}})
 
-    def test_nothing_saved_even_after_the_edit_fails(self):
-        self.assertEqual(self.verdict(self.life(saved=self.DROPPED, edit=self.edit(saved=0, failed=3198))), "FAIL")
-        self.assertEqual(self.verdict(self.life(saved=self.DROPPED)), "FAIL")
+    def test_a_retry_refused_again_is_evidence_not_a_failure(self):
+        recovered = self.life(saved=self.PARTIAL, edit=self.edit(saved=257, failed=2 * 2941, retried=2941))
+        self.assertEqual(self.verdict(recovered), "PASS")
+        edit = restart.recovery_evidence(recovered)["edit"]
+        self.assertEqual((edit["batch"]["artifacts"], edit["retainedSaved"]), (1, False))
+        self.assertEqual(self.verdict(self.life(saved=self.PARTIAL, edit=self.edit(saved=256, failed=2942))), "PASS")
+
+    def test_a_first_load_that_saved_nothing_fails_even_after_a_saved_edit(self):
+        self.assertEqual(self.verdict(self.life(saved=self.NOTHING, edit=self.edit(saved=1, failed=3197))), "FAIL")
+        self.assertEqual(self.verdict(self.life(saved=self.NOTHING)), "FAIL")
         self.assertEqual(self.verdict(self.life(saved=None)), "FAIL")
 
-    def test_an_unavailable_store_fails_despite_a_saved_edit(self):
-        self.assertEqual(self.verdict(self.life(unavailable="no space left", saved=self.DROPPED, edit=self.edit(saved=1))), "FAIL")
+    def test_an_unavailable_store_fails_despite_saved_chunks(self):
+        self.assertEqual(self.verdict(self.life(unavailable="no space left", saved=self.PARTIAL, edit=self.edit(saved=257))), "FAIL")
 
     def test_a_damaged_payload_read_fails_before_or_after_the_edit(self):
-        self.assertEqual(self.verdict(self.life(errors=1, saved=self.DROPPED, edit=self.edit(saved=1))), "FAIL")
-        self.assertEqual(self.verdict(self.life(saved=self.DROPPED, edit=self.edit(saved=1, errors=1))), "FAIL")
+        self.assertEqual(self.verdict(self.life(errors=1, saved=self.PARTIAL, edit=self.edit(saved=257))), "FAIL")
+        self.assertEqual(self.verdict(self.life(saved=self.PARTIAL, edit=self.edit(saved=257, errors=1))), "FAIL")
 
     def test_a_first_batch_that_fit_passes_without_an_edit(self):
         recovered = self.life(saved={"saved": 3197, "failed": 0, "dropped": 0, "pending": 0})
         self.assertEqual(self.verdict(recovered), "PASS")
         self.assertEqual(restart.recovery_evidence(recovered),
-                         {"firstLoad": {"saved": 3197, "failed": 0, "dropped": 0, "artifacts": 3197}, "edit": None})
+                         {"firstLoad": {"saved": 3197, "failed": 0, "dropped": 0, "retried": 0, "retryDropped": 0,
+                                        "artifacts": 3197},
+                          "edit": None})
 
     def test_fill_writes_until_the_file_system_refuses(self):
         class Volume:
@@ -622,9 +639,9 @@ class RecoveredLifeTests(unittest.TestCase):
                 mock.patch.object(restart.scale_request_path, "control", return_value={"index": {"artifactStore": {}}}):
             return self.scenarios.recovered_life(self.root / "runtime", None, tree)
 
-    def test_a_dropped_first_batch_is_followed_by_an_edit_that_is_restored(self):
-        dropped, after = {"saved": 0, "failed": 3, "pending": 0}, {"saved": 1, "failed": 3, "pending": 0}
-        result = self.run_life([dropped, after])
+    def test_refused_artifacts_are_followed_by_an_edit_that_is_restored(self):
+        partial, after = {"saved": 2, "failed": 3, "pending": 0}, {"saved": 6, "failed": 3, "retried": 3, "pending": 0}
+        result = self.run_life([partial, after])
         self.assertEqual(len(self.calls), 2)
         first, edited = self.calls
         self.assertEqual(first["source"], self.source)
@@ -633,9 +650,17 @@ class RecoveredLifeTests(unittest.TestCase):
         self.assertNotEqual(edited["expected"], first["expected"])
         self.assertEqual(first["expected"], restart.guard.snapshot_checkout(self.root)["sha256"])
         self.assertEqual(self.path.read_bytes(), self.source)
-        self.assertEqual((result["saved"], result["edit"]["saved"], result["edit"]["file"]), (dropped, after, "pkg/leaf.go"))
+        self.assertEqual((result["saved"], result["edit"]["saved"], result["edit"]["file"]), (partial, after, "pkg/leaf.go"))
         self.assertEqual(restart.full_filesystem_verdict({"index": {"artifactStoreUnavailable": "full"}},
                                                          {"index": {"artifactStore": {"failed": 3}}}, result)[0], "PASS")
+        self.assertTrue(restart.recovery_evidence(result)["edit"]["retainedSaved"])
+
+    def test_a_first_load_that_saved_nothing_still_records_the_edit(self):
+        result = self.run_life([{"saved": 0, "failed": 3, "pending": 0}, {"saved": 1, "failed": 3, "pending": 0}])
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(result["edit"]["saved"]["saved"], 1)
+        self.assertEqual(restart.full_filesystem_verdict({"index": {"artifactStoreUnavailable": "full"}},
+                                                         {"index": {"artifactStore": {"failed": 3}}}, result)[0], "FAIL")
 
     def test_a_first_batch_that_fit_needs_no_edit(self):
         result = self.run_life([{"saved": 3, "failed": 0, "pending": 0}])

@@ -75,11 +75,33 @@ for up to 10 seconds. Then it cancels: the payload being encoded finishes, the
 open transaction rolls back, the rest are counted as failed, and the store
 closes after the last engine.
 
+The persister commits a batch in chunks of at most 256 payloads and 16 MiB,
+a larger payload alone, each with its own `PutArtifacts` transaction. It
+commits each chunk before it adds a payload to the next, so it holds at most
+one chunk of encoded payloads and the payload that starts the next chunk. A
+corpus's first load is one batch, 3197 payloads and about 216 MB on Ptah.
+Each payload is restored by its own key, so nothing depends on a whole batch
+being committed together. When the store refuses a chunk, for example
+because the file system is full, the chunks committed before it stay. The
+persister keeps up to 4096 refused artifacts, as immutable values rather
+than payloads, and commits them once more after a later commit of artifacts
+succeeds, such as the batch of the next edit after space was freed. A store
+that keeps refusing gets no retries, and the persister runs no timer for
+them. Kept artifacts stay in memory until their retry or the end of the
+lifetime, even after an engine drops them. Refused artifacts beyond that bound, artifacts still kept when the
+service stops, and artifacts the store never accepts again in that lifetime
+are type-checked after the next restart.
+
 `goplsd status --json` reports `storeHits`, `storeMisses`, and `storeErrors`
 for resident index groups, and `artifactStore` with the saved, dropped, and
 failed payload counts, `pending`, the payloads queued or being written, and
 `encodeNanos` and `writeNanos`, the writer's total time encoding payloads and
-committing them, and `discarded`, the damaged payloads removed on restore. Other builds' databases and unused payloads are removed
+committing them, and `discarded`, the damaged payloads removed on restore.
+`retried` counts the payloads committed again after a refusal, and
+`retryDropped` the refused payloads not kept because 4096 were kept
+already. `failed` counts every attempt the store refused, so a payload
+saved by its retry counts as both failed and saved; `pending` includes a
+retry only while it is being written. Other builds' databases and unused payloads are removed
 as described below; to reset the store, delete the directory while the
 service is stopped.
 
@@ -173,7 +195,9 @@ look older than they are.
 - With `SetMaxBytes`, `PutArtifacts` first removes the payloads used longest
   ago, other than those it writes, until the new payloads fit. If they still
   do not fit, it writes nothing and returns `ErrFull`; the persister counts
-  those payloads as failed.
+  that chunk's payloads as failed and keeps them for a retry. Only a batch
+  larger than the limit can make one of its chunks remove payloads that an
+  earlier chunk of the same batch wrote.
 - `PrunePayloads` removes the payloads not used within an age, and then the
   ones used longest ago until the rest fit a byte limit.
 - Neither removes a payload a root names. The service publishes no roots, so
@@ -237,6 +261,8 @@ at each opening stay below twice the limit, and grow to more than three
 times it without the limit on saves. In the initial store fill on Ptah,
 almost every payload was saved in one transaction. The WAL reached 52.3 MB
 beside a 51.9 MB database and was removed when the service stopped.
+That fill predates chunked saves, which limit one transaction to 16 MiB
+of payloads.
 [Restart report](persistent-index-restart.md#the-restored-store-run-with-schema-2).
 
 When SQLite reaches its page limit, a write fails with `SQLITE_FULL` and
@@ -251,6 +277,14 @@ even if recording those reads fails. An open NTFS store accepted a 64-byte
 payload in already allocated space and rejected a 1 MiB payload. After
 freeing space, the test verified the previous root, the committed small
 payload, and the absence of the failed payload.
+
+The persister tests in `internal/semanticindex` use a store with a byte
+quota. A batch larger than the quota saves the chunks that fit. After the
+quota grows, the next successful save also saves the refused artifacts, once.
+A store that keeps refusing gets one commit per chunk and no retry, the
+retry bound counts the excess in `retryDropped`, and `Close` cancels a
+running retry without keeping its artifacts. `pending` returns to zero in
+each case.
 
 After a clean close, SQLite has to recreate its WAL index. On a
 dedicated Linux tmpfs this failed with `SQLITE_IOERR_SHMSIZE` (4874).
