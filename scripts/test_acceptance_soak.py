@@ -416,7 +416,8 @@ class WorktreeAliasTests(unittest.TestCase):
         (root / "tests/integration").mkdir(parents=True)
         (root / "tests/integration/example_test.go").write_text("package integration\n")
         (root / "client").mkdir()
-        (root / "client/example_test.go").symlink_to("../tests/integration/example_test.go")
+        # A Path target uses the native separator; Windows rejects a link target spelled with "/".
+        (root / "client/example_test.go").symlink_to(Path("..", "tests", "integration", "example_test.go"))
 
     def test_aliases_rebind_to_each_worktree(self):
         with tempfile.TemporaryDirectory() as directory:
