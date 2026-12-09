@@ -475,6 +475,9 @@ class Project:
             # every worktree. Keep them relative so each worktree can rebind them.
             self.aliases = sorted((scope.root_relative(alias), scope.root_relative(physical))
                                   for alias, physical in scope.selected_aliases.items())
+            if any(name == corpus and cohort != "indexed" for name, cohort in AGENTS):
+                check_native_inputs(args.go, roots["checkout"], dict(env, GOCACHE=str(work / "native")),
+                                    self.spec["tags"], args.timeout, corpus)
         self.observed = observed
         self.answers = self.record["answers"]
         self.churn, self.overlay = choose_files(self.answers, self.queries)
@@ -862,6 +865,30 @@ class Worker:
             self.attach()
         except Exception as error:  # recorded; the next event reports the state again.
             self.soak.ledger.fail("crash", self.index, "recover", f"{type(error).__name__}: {error}")
+
+
+def check_native_inputs(go, root, env, tags, timeout, corpus):
+    """Check offline that every package of each main module loads, as goplsd's native attach does.
+
+    Native and hybrid agents attach through a whole-module package preflight
+    (docs/development.md, --native-preflight), so a profile prepared only for
+    the indexed selection would refuse them with module_inputs_unavailable
+    until the setup timeout.
+    """
+    root = Path(root).resolve(strict=True)
+    listing = ["list", "-e", "-json=ImportPath,Error,DepsErrors,Incomplete", "-tags=" + ",".join(tags), "./..."]
+    try:
+        modules = [Path(row["Dir"]).resolve(strict=True)
+                   for row in oracle_test_scope.go_json(go, ["list", "-m", "-json"], root, env, timeout, "main modules")
+                   if row.get("Main")]
+        for module in modules:
+            for row in oracle_test_scope.go_json(go, listing, module, env, timeout, "native package inputs"):
+                if row.get("Error") or row.get("DepsErrors") or row.get("Incomplete"):
+                    where = module.relative_to(root).as_posix() if module.is_relative_to(root) else module.name
+                    raise Blocked(f"{corpus}: native and hybrid agents need whole-module offline inputs, which are "
+                                  f"missing in {where}; prepare the profile with --native-preflight")
+    except oracle_test_scope.TestScopeBlocked as error:
+        raise Blocked(f"{corpus}: {error}") from error
 
 
 def worktree_aliases(root, aliases):

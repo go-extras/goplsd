@@ -381,6 +381,34 @@ class WorkerTests(unittest.TestCase):
 
 
 @unittest.skipIf(shutil.which("git") is None, "needs git")
+@unittest.skipIf(shutil.which("go") is None, "needs a go command")
+class NativeInputTests(unittest.TestCase):
+    """Native and hybrid corpora must load every package offline before any agent attaches."""
+
+    def module(self, root, source):
+        root.mkdir()
+        (root / "go.mod").write_text("module example.com/m\n\ngo 1.22\n")
+        (root / "a.go").write_text(source)
+
+    def env(self, base):
+        env = dict(os.environ, GOPROXY="off", GOSUMDB="off", GOFLAGS="-mod=readonly", GOWORK="off",
+                   GOCACHE=str(base / "cache"), GOMODCACHE=str(base / "modcache"), GOTOOLCHAIN="local")
+        return env
+
+    def test_complete_module_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            self.module(base / "m", "package m\n\nimport \"strings\"\n\nvar _ = strings.ToUpper\n")
+            soak.check_native_inputs(shutil.which("go"), base / "m", self.env(base), [], 60, "c")
+
+    def test_missing_module_blocks_with_the_corpus(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            self.module(base / "m", "package m\n\nimport _ \"example.com/missing/pkg\"\n")
+            with self.assertRaisesRegex(soak.Blocked, "^c: native and hybrid agents need whole-module offline inputs"):
+                soak.check_native_inputs(shutil.which("go"), base / "m", self.env(base), [], 60, "c")
+
+
 class WorktreeAliasTests(unittest.TestCase):
     """A selected file reached through an in-checkout symlink stays valid in every worktree."""
 
