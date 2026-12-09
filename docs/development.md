@@ -1014,6 +1014,53 @@ python3 scripts/acceptance_soak.py --store default \
   --go "$go" --envelope "$envelope" --log-dir "$logs" --output "$result"
 ```
 
+`scripts/acceptance_ptah.py` (#241) checks Ptah's released and local
+nested-module workspaces. It takes the prepared Ptah source and the
+`released` profile's scope and oracle, and reads the frozen edits, queries,
+and expected definition files from
+`research/qualification/acceptance-ptah-workspace.json`. The driver adds two
+disposable worktrees at the pinned revision and runs `go work init` offline
+in worktree A; the generated `go.work` must match the recorded bytes, and Go
+must discover it in A only. One Git-discovered project with an empty `gowork`
+profile serves both worktrees, so the registration stays fixed while A's
+workspace changes. Private gopls answers every valid source state before the
+daemon starts:
+- The root queries resolve to the released `provider-sdk` and `sqlsyntax`
+  modules in B and to the local modules in A. Both lifetimes compare A and B
+  with their oracles and report the module count.
+- A body-only edit in `provider-sdk` must publish a successor generation
+  with the edited oracle's answers while B keeps its context and answers.
+  The goplsd rename proposal must equal private gopls's proposal, edit only
+  the expected files, and give the renamed oracle's answers. A rename in B
+  of a symbol declared in the module cache must not produce a proposal or
+  change any file.
+- An exported-API edit that breaks a consumer must give a typed
+  `workspace_load_failed` refusal on the existing indexed connection and on
+  new indexed and hybrid connections, without native fallback. After the
+  repair a new connection must answer within `maxRecoveryMs`, and the old
+  one may answer from the repaired state or end with a retired-binding
+  error.
+- Removing A's workspace returns it to the released answers; the old
+  connection follows or ends as retired. A restart over the same store must
+  report store hits and no store errors, and recreating and removing the
+  workspace again repeats both switches.
+- `provider-sdk` and `sqlsyntax` are opened as their own contexts with one
+  main module. With tests, the answers must match the nested profiles'
+  oracles; without tests, the test query must be refused with
+  `unsupported_index_query` by indexed and hybrid navigation.
+
+Errors after the oracles are captured are FAIL; a fixture, toolchain, or
+workspace the driver cannot exercise is BLOCKED. Diagnostics come from
+private gopls, not `go_diagnostics`. Coverage and steady-memory medians,
+a calibrated recovery budget, and a module cache that the local workspace
+needs beyond the released profile's are not covered yet.
+
+```sh
+python3 scripts/acceptance_ptah.py --prepared "$prepared" --scope "$scope" \
+  --oracle "$oracle" --broker "$broker" --backend "$backend" \
+  --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies

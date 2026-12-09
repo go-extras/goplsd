@@ -1332,7 +1332,10 @@ class PackagedCellTests(unittest.TestCase):
                 acceptance_suite.matrix(catalog, invalid)
         exclusions = acceptance_suite.excluded_cells(catalog, complete, acceptance_suite.FRONTENDS)
         self.assertEqual(set(exclusions), {"x-tools-current/tools-without-tests/lsp", "prometheus/string-labels-without-tests/lsp",
-                                           "kubernetes/staging-vendor-without-tests/lsp"})
+                                           "kubernetes/staging-vendor-without-tests/lsp",
+                                           "ptah-current/released-without-tests/lsp",
+                                           "ptah-current/provider-sdk-without-tests/lsp",
+                                           "ptah-current/sqlsyntax-without-tests/lsp"})
 
     def test_corpus_selection_retains_all_profiles_and_frontends(self):
         catalog = acceptance_profiles.load(acceptance_profiles.PROFILES)

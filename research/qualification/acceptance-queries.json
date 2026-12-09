@@ -154,6 +154,45 @@
             "references"
           ],
           "includeDeclaration": true
+        },
+        {
+          "id": "provider-sdk-check-execution-test",
+          "file": "provider-sdk/provider/provider_test.go",
+          "anchor": "c.Assert(provider.CheckExecution(2, test.result), qt.ErrorIs, test.want)",
+          "token": "CheckExecution",
+          "module": "provider-sdk",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "sqlsyntax-scan-declaration",
+          "file": "sqlsyntax/pgsyntax/pgsyntax.go",
+          "anchor": "func Scan(text string, options Options) ([]Token, error) {",
+          "token": "Scan",
+          "module": "sqlsyntax",
+          "scope": "workspace",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
+        },
+        {
+          "id": "sqlsyntax-scan-test",
+          "file": "sqlsyntax/pgsyntax/pgsyntax_test.go",
+          "anchor": "tokens, err := pgsyntax.Scan(text, pgsyntax.Options{BackslashEscapes: true})",
+          "token": "Scan",
+          "module": "sqlsyntax",
+          "scope": "test",
+          "operations": [
+            "definition",
+            "references"
+          ],
+          "includeDeclaration": true
         }
       ]
     },
