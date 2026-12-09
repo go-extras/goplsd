@@ -350,6 +350,59 @@ class WorkerTests(unittest.TestCase):
                 worker.locations(None)
             self.assertEqual(raised.exception.category, "wrong")
 
+    def attaching(self, outcomes):
+        """A worker whose MCP clients answer initialize with outcomes, one client per attempt."""
+        clients = []
+
+        class FakeAgent:
+            def __init__(self, *args):
+                self.closed = False
+                self.proc = SimpleNamespace(pid=1000 + len(clients))
+                clients.append(self)
+
+            def open(self):
+                return outcomes[len(clients) - 1]
+
+            def close(self):
+                self.closed = True
+
+        base = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, base)
+        (base / "w").mkdir()
+        (base / "sdk").mkdir()
+        worker = self.worker(base / "w", base / "sdk", set(), cohort_index=3)
+        # A known batch limit skips the catalog request this fake cannot answer.
+        worker.maximum = 1
+        worker.soak.args = worker.soak.runtime = worker.soak.env = None
+        worker.soak.own = lambda pid: None
+        worker.soak.tree = SimpleNamespace(add=lambda pid, role: None)
+        return worker, clients, FakeAgent
+
+    def test_a_timed_out_attach_retries_through_a_new_client(self):
+        worker, clients, fake = self.attaching(["timeout", None])
+        original = soak.overlays.Agent
+        soak.overlays.Agent = fake
+        try:
+            worker.attach(budget=60)
+        finally:
+            soak.overlays.Agent = original
+        self.assertEqual(len(clients), 2)
+        self.assertTrue(clients[0].closed)
+        self.assertIs(worker.agent, clients[1])
+        self.assertEqual(worker.soak.ledger.counts["indexed:attach"]["retried"], 1)
+
+    def test_another_attach_refusal_is_not_retried(self):
+        worker, clients, fake = self.attaching(["permission_denied", None])
+        original = soak.overlays.Agent
+        soak.overlays.Agent = fake
+        try:
+            with self.assertRaisesRegex(soak.Unexpected, "ptah-current indexed attach refused: permission_denied"):
+                worker.attach(budget=60)
+        finally:
+            soak.overlays.Agent = original
+        self.assertEqual(len(clients), 1)
+        self.assertTrue(clients[0].closed)
+
     def test_a_saved_change_needs_a_successor_generation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

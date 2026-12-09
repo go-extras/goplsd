@@ -596,17 +596,18 @@ class Worker:
         return ["--root", self.root, "--profile", "default"]
 
     def attach(self, budget=LIFECYCLE_RECOVERY_SECONDS):
-        agent = overlays.Agent(self.soak.args, self.soak.runtime, self.soak.env, self.root, self.selection())
         deadline = time.monotonic() + budget
         while True:
+            agent = overlays.Agent(self.soak.args, self.soak.runtime, self.soak.env, self.root, self.selection())
             refused = agent.open()
-            # An initialization that outlasts its deadline may be retried on the same session.
-            if refused not in ("timeout", "not_ready") or time.monotonic() >= deadline:
+            if refused is None:
                 break
-            self.soak.ledger.count(self.cohort, "attach", "retried")
-        if refused is not None:
             agent.close()
-            raise Unexpected("refusal", f"attach refused: {refused}")
+            # docs/runtime.md: an initialization that outlasts its deadline is
+            # retried through a new goplsd mcp; the daemon keeps the build.
+            if refused not in ("timeout", "not_ready") or time.monotonic() >= deadline:
+                raise Unexpected("refusal", f"{self.corpus} {self.cohort} attach refused: {refused}")
+            self.soak.ledger.count(self.cohort, "attach", "retried")
         self.soak.own(agent.proc.pid)
         self.soak.tree.add(agent.proc.pid, "agent")
         self.agent = agent
