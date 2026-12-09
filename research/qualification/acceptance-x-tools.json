@@ -1,0 +1,113 @@
+{
+  "format": 1,
+  "corpus": "x-tools-current",
+  "issue": 245,
+  "revision": "7ff140017c985bb4843c2abb90a801dc8d7c3098",
+  "profiles": {
+    "root": "tools",
+    "rootWithoutTests": "tools-without-tests",
+    "nested": "gopls-source"
+  },
+  "nativePreflight": ["gopls-source", "tools"],
+  "warmRepeats": 5,
+  "probes": {
+    "root": [
+      {
+        "id": "x-config-mode-field",
+        "kind": "field",
+        "file": "go/packages/packages.go",
+        "anchor": "\tMode Load",
+        "token": "Mode",
+        "operations": ["definition", "references"],
+        "includeDeclaration": true
+      },
+      {
+        "id": "x-pass-reportf-method",
+        "kind": "method",
+        "file": "go/analysis/analysis.go",
+        "anchor": "func (pass *Pass) Reportf(",
+        "token": "Reportf",
+        "operations": ["definition", "references"],
+        "includeDeclaration": true
+      },
+      {
+        "id": "x-ssa-member-token-interface",
+        "kind": "interface-method",
+        "file": "go/ssa/ssa.go",
+        "anchor": "\tToken() token.",
+        "token": "Token",
+        "operations": ["definition", "references"],
+        "includeDeclaration": true
+      }
+    ],
+    "nested": [
+      {
+        "id": "x-gopls-load-parent",
+        "kind": "nested-parent",
+        "file": "gopls/internal/cache/load.go",
+        "anchor": "packages.Load(cfg, query...)",
+        "token": "Load",
+        "operations": ["definition"],
+        "includeDeclaration": true
+      },
+      {
+        "id": "x-gopls-keyslice-generic",
+        "kind": "generic",
+        "file": "gopls/internal/util/moremaps/maps.go",
+        "anchor": "func KeySlice[",
+        "token": "KeySlice",
+        "operations": ["definition", "references"],
+        "includeDeclaration": true
+      }
+    ]
+  },
+  "nestedParent": {
+    "probe": "x-gopls-load-parent",
+    "rootProbe": "packages-loader",
+    "definition": ["repository", "go/packages/packages.go"]
+  },
+  "positions": {
+    "file": "go/analysis/analysis.go",
+    "crlf": true,
+    "before": "type Pass struct",
+    "after": "type /* é𝔸 */ Pass struct",
+    "token": "Pass",
+    "insideCodePoint": "𝔸",
+    "lineDirective": {
+      "file": "go/ssa/ssa.go",
+      "before": "type Program struct",
+      "after": "//line /goplsd-acceptance/outside.go:1000:5\ntype Program struct",
+      "anchor": "type Program struct",
+      "token": "Program"
+    }
+  },
+  "parentEdits": {
+    "body": {
+      "file": "go/packages/packages.go",
+      "anchor": "func Load(cfg *Config, patterns ...string)",
+      "insertAfter": " {\n",
+      "insert": "\t_ = 0 // goplsd acceptance body edit\n"
+    },
+    "invalidAPI": {
+      "file": "go/packages/packages.go",
+      "before": "func Load(cfg *Config, patterns ...string)",
+      "after": "func LoadAcceptanceRenamed(cfg *Config, patterns ...string)",
+      "diagnosticFile": "gopls/internal/cache/load.go",
+      "diagnostic": "undefined: packages.Load",
+      "errorCodes": ["workspace_load_failed"]
+    }
+  },
+  "mixedBatch": {
+    "supported": "packages-loader",
+    "refused": "packages-external-tests",
+    "operation": "definition"
+  },
+  "workspace": {
+    "modules": [".", "gopls"],
+    "editAuthority": ["go.work", "go.work.sum"]
+  },
+  "methodBoundary": {
+    "corpus": "method-reference-corpus.json",
+    "refusalCode": "unsupported_index_query"
+  }
+}

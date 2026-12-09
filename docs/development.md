@@ -1198,6 +1198,85 @@ python3 scripts/acceptance_ptah.py --prepared "$prepared" --scope "$scope" \
   --sqlsyntax-scope "$sqlsyntax_profile/scope.json" --broker "$broker" \
   --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
   --output "$result"
+
+`scripts/acceptance_x_tools.py` (#245) qualifies the pinned
+`x-tools-current` source: the root `tools` module, its test-excluded
+`tools-without-tests` profile, and the nested `gopls-source` module, whose
+`go.mod` replaces `golang.org/x/tools` with the parent directory. The
+[fixture](../research/qualification/acceptance-x-tools.json) freezes the
+added probes (a field, a method, an interface method, a nested import of the
+parent module and a generic function), the UTF-8/CRLF and `//line` patches,
+the parent edits, the mixed batch and the generated workspace. Before any
+oracle or agent starts, the driver checks the prepared source, each
+profile's `preparation.json` and scope digest, the native preflight of
+`tools` and `gopls-source`, the test-free mirror, the SDK, the backend
+manifest and `git`, and reports a missing or stale input as BLOCKED with
+the command that prepares it. It then captures every private-gopls oracle,
+and only after that starts one owned daemon per lane, each with its own log
+in the new `--log-dir`. Edits happen in three disposable worktrees of the
+prepared checkout; the prepared checkout and the mirror must stay
+byte-identical.
+- `root` answers the catalog and fixture probes through one indexed client
+  with five warm rounds, then through 1- and 16-query batches. The oracle
+  must reach both a same-package and an external `_test` package file.
+- `rootPositions` patches clone A while the prepared checkout's client stays
+  attached: a CRLF file with non-ASCII text before a declaration, and a
+  `//line` directive before another. Answers must equal the patched oracle
+  with both `includeDeclaration` values, keep the physical location of the
+  directive's declaration, and reject a byte offset inside a code point on
+  the indexed and hybrid tools. The prepared checkout's context must keep
+  its generation and answers. After the restore, `restart` stops the daemon
+  once its artifact store drains and requires a new lifetime to answer from
+  stored artifacts.
+- `withoutTests` compares against the mirror oracle. Test-file probes must
+  be refused on the indexed and hybrid tools, a strict batch mixing a
+  supported and a test-file query must fail as a whole, and the next batch
+  must return the latest answers.
+- `nested` answers from `gopls/`; the nested import of `packages.Load` must
+  resolve to the root context's declaration under the `repository` root. A
+  `goplsd lsp` client must match the oracle, and one that sends two
+  workspace folders must get `ambiguous_context`.
+- `parentEdits` edits `go/packages` in clone B while the nested client is
+  attached. A body edit needs a successor generation with the edited
+  oracle's answers. A renamed public API must give the frozen consumer
+  diagnostic in private gopls and `workspace_load_failed`, without a
+  fallback, on the resident, a new indexed, and a new hybrid client. After
+  the repair the driver records the time to the first correct answer, and
+  the resident client must follow or report a retired binding.
+- `workspace` writes a `go.work` for the root and `gopls`, with sums
+  prepared offline from the two profile module caches, into clone C. A new
+  client must answer from two main modules, and the existing client must
+  follow or retire. Removing the file must return a new client to the
+  root-only oracle.
+- `methodBoundary` loads the
+  [method reference corpus](../research/qualification/method-reference-corpus.json):
+  supported cases must match, the constraint-interface and function-local
+  cases must be refused with `unsupported_index_query`, and hybrid singles
+  may use only the native-workspace fallback.
+
+The result maps each acceptance criterion of the issue to named cell checks.
+A missing check takes its cell's FAIL or BLOCKED outcome, or is BLOCKED; it
+is never PASS. The first correct answer, warm p50 and p95, CPU and memory
+samples, store counters, recovery time, and coverage, refusal and fallback
+counts are recorded per cell. The performance criterion is BLOCKED until
+`--budget` names limits frozen for this candidate before the run: a JSON
+object with `format` 1, `corpus`, the broker's `candidateSHA256`, a
+`baselineSHA256`, a `frozenAt` time earlier than the run, and `max` values
+for `firstCorrectAnswerMs`, `warmDefinitionP95Ms`, `warmReferencesP95Ms`,
+`peakSampledMemoryBytes`, `restartFirstCorrectAnswerMs` and `recoveryMs`.
+The fixture anchors and the
+workspace module set have not yet been verified against the corpus; an
+anchor that does not resolve blocks the cells that use it. Prepare the three
+profiles with `prepare-profile`, adding `--native-preflight` for `tools` and
+`gopls-source`.
+
+```sh
+python3 scripts/acceptance_x_tools.py --prepared "$source" \
+  --scope tools="$tools/scope.json" \
+  --scope tools-without-tests="$tools_without_tests/scope.json" \
+  --scope gopls-source="$gopls_source/scope.json" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --log-dir "$logs" --output "$result"
 ```
 
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and

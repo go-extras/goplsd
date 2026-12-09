@@ -1,0 +1,612 @@
+"""Regressions for the nested x/tools, test-variant and exact-position acceptance driver."""
+
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import acceptance_navigation as navigation
+import acceptance_x_tools as xtools
+import oracle_test_scope
+import shared_index_oracle as oracle
+
+
+FIXTURE = xtools.load_fixture()
+GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+
+# A small nested-module tree with same-package and external tests, a field,
+# a method, an interface method, a generic function and non-ASCII text.
+ANALYSIS = """package analysis
+
+// Pass carries one analysis run. Ünïcode before the type keeps columns honest.
+type Pass struct {
+\tName string
+}
+
+func (pass *Pass) Reportf(format string) string { return format }
+
+func Use(pass *Pass) string { return pass.Reportf("x") }
+"""
+ANALYSIS_TEST = """package analysis
+
+import "testing"
+
+func TestReport(t *testing.T) { _ = (&Pass{}).Reportf("t") }
+"""
+ANALYSIS_XTEST = """package analysis_test
+
+import (
+\t"testing"
+
+\t"example.test/xtools/go/analysis"
+)
+
+func TestExternal(t *testing.T) { _ = (&analysis.Pass{}).Reportf("e") }
+"""
+SSA = """package ssa
+
+type Member interface {
+\tToken() token
+}
+
+type token int
+
+type Program struct{ members []Member }
+
+func (p *Program) Count() int { return len(p.members) }
+"""
+MAPS = """package moremaps
+
+func KeySlice[M ~map[K]V, K comparable, V any](m M) []K {
+\tresult := make([]K, 0, len(m))
+\tfor key := range m {
+\t\tresult = append(result, key)
+\t}
+\treturn result
+}
+
+var _ = KeySlice(map[string]int{})
+"""
+
+
+def write_tree(root, files):
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def nested_tree(root):
+    write_tree(root, {
+        "go.mod": "module example.test/xtools\n\ngo 1.26\n",
+        "go/analysis/analysis.go": ANALYSIS,
+        "go/analysis/analysis_test.go": ANALYSIS_TEST,
+        "go/analysis/external_test.go": ANALYSIS_XTEST,
+        "go/ssa/ssa.go": SSA,
+        "gopls/go.mod": ("module example.test/xtools/gopls\n\ngo 1.26\n\nrequire example.test/xtools v0.0.0\n\n"
+                         "replace example.test/xtools => ../\n"),
+        "gopls/internal/util/moremaps/maps.go": MAPS,
+    })
+
+
+def fixture_copy(**changes):
+    fixture = deepcopy(FIXTURE)
+    for path, value in changes.items():
+        target = fixture
+        keys = path.split(".")
+        for key in keys[:-1]:
+            target = target[int(key)] if isinstance(target, list) else target[key]
+        target[keys[-1]] = value
+    return fixture
+
+
+def span(path, line, start, end, identity="checkout"):
+    return [identity, path, line, start, line, end]
+
+
+def ok(answers, generation=2, modules=1, context="ctx"):
+    return {"kind": "ok", "answers": answers, "mainModules": modules,
+            "identity": {"contextId": context, "backendEpoch": 1, "generation": generation}}
+
+
+def error(code):
+    return {"kind": "error", "code": code, "error": code}
+
+
+def probe(rows):
+    rows = list(rows)
+    return lambda: rows.pop(0) if len(rows) > 1 else rows[0]
+
+
+def passing_result():
+    cells = {}
+    for name, needed in xtools.CRITERIA.items():
+        for cell, check in needed:
+            cells.setdefault(cell, {"checks": {}})["checks"][check] = ["PASS", None]
+    for name in xtools.CELLS:
+        cells.setdefault(name, {"checks": {"oracle": ["PASS", None]}})
+    for cell in cells.values():
+        xtools.finish(cell)
+    cells["root"]["metrics"] = {"firstCorrectAnswerMs": 10, "warmDefinitionP95Ms": 2, "warmReferencesP95Ms": 3,
+                                "peakSampledMemoryBytes": 100}
+    cells["restart"]["metrics"] = {"firstCorrectAnswerMs": 20}
+    cells["parentEdits"]["metrics"] = {"recoveryMs": 30}
+    identity = {name: "x" for name in xtools.IDENTITY}
+    identity["candidateSHA256"] = "c" * 64
+    return {"startedAt": "2026-12-09T10:00:00+00:00", "identity": identity, "cells": cells,
+            "checkouts": {"repository": {"beforeSHA256": "a", "afterSHA256": "a"}}}
+
+
+def budget(**limits):
+    maxima = dict({name: 1000 for name in xtools.BUDGET_METRICS}, **limits)
+    return {"format": 1, "corpus": "x-tools-current", "candidateSHA256": "c" * 64, "baselineSHA256": "b" * 64,
+            "frozenAt": "2026-12-08T10:00:00+00:00", "max": maxima}
+
+
+class FixtureTests(unittest.TestCase):
+    def test_frozen_fixture_and_method_corpus_load(self):
+        self.assertEqual(set(FIXTURE["probes"]), {"root", "nested"})
+        _, supported, refused = xtools.method_corpus(FIXTURE)
+        self.assertEqual(len(supported), 12)
+        self.assertEqual({query["id"] for query in refused}, {"m-constraint-interface", "m-function-local-named-argument"})
+        self.assertTrue(all(query["includeDeclaration"] for query in supported + refused))
+
+    def test_invalid_fixtures_are_rejected(self):
+        cases = {
+            "token twice in its anchor": {"probes.root.0.anchor": "\tMode LoadMode"},
+            "nested probe outside gopls": {"probes.nested.1.file": "go/maps.go"},
+            "root probe inside gopls": {"probes.root.0.file": "gopls/x.go"},
+            "ASCII positions patch": {"positions.after": "type /* e */ Pass struct", "positions.insideCodePoint": "e"},
+            "code point after the token": {"positions.after": "type Pass /* é𝔸 */ struct"},
+            "directive after its anchor": {"positions.lineDirective.after": "type Program struct\n//line x.go:1"},
+            "invalid API inside gopls": {"parentEdits.invalidAPI.file": "gopls/internal/cache/load.go"},
+            "transient preregistered code": {"parentEdits.invalidAPI.errorCodes": ["not_ready"]},
+            "unknown refused batch query": {"mixedBatch.refused": "packages-loader"},
+            "protected edit target": {"parentEdits.body.file": "go.mod"},
+            "nested parent outside the repository root": {"nestedParent.definition": ["checkout", "go/packages/packages.go"]},
+            "other workspace modules": {"workspace.modules": ["."]},
+            "wrong revision": {"revision": "0" * 39},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            for name, changes in cases.items():
+                with self.subTest(case=name):
+                    path = Path(directory) / "fixture.json"
+                    path.write_text(json.dumps(fixture_copy(**changes)), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        xtools.load_fixture(path)
+
+
+class EditTests(unittest.TestCase):
+    def test_replace_and_insert_after_anchor(self):
+        data = b"func Load(cfg *Config) {\n\treturn\n}\n"
+        replaced = xtools.apply_edit(data, {"file": "a.go", "before": "func Load", "after": "func Renamed"})
+        self.assertEqual(replaced, b"func Renamed(cfg *Config) {\n\treturn\n}\n")
+        inserted = xtools.apply_edit(data, {"file": "a.go", "anchor": "func Load(", "insertAfter": " {\n", "insert": "\t_ = 0\n"})
+        self.assertEqual(inserted, b"func Load(cfg *Config) {\n\t_ = 0\n\treturn\n}\n")
+        for edit in ({"file": "a.go", "before": "return\n", "after": "x"} | {"before": "missing"},
+                     {"file": "a.go", "anchor": "func Load(", "insertAfter": "never", "insert": "x"}):
+            with self.subTest(edit=edit), self.assertRaises(xtools.Blocked):
+                xtools.apply_edit(data, edit)
+
+    def test_crlf_conversion_rejects_existing_carriage_returns(self):
+        self.assertEqual(xtools.to_crlf(b"a\nb\n"), b"a\r\nb\r\n")
+        with self.assertRaises(xtools.Blocked):
+            xtools.to_crlf(b"a\r\nb\n")
+
+    def test_positions_patch_separates_byte_and_utf16_columns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nested_tree(root)
+            original, patched = xtools.positions_contents(root, FIXTURE)
+            self.assertEqual(set(original), {"go/analysis/analysis.go", "go/ssa/ssa.go"})
+            data = patched["go/analysis/analysis.go"]
+            self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+            self.assertIn(b"//line /goplsd-acceptance/outside.go:1000:5\ntype Program struct", patched["go/ssa/ssa.go"])
+            xtools.write_files(root, patched)
+            probes = xtools.positions_probes(FIXTURE)
+            offset, position = oracle.query_point(root, probes[0])
+            self.assertEqual(position["line"], 3)
+            self.assertEqual(xtools.byte_column(data, offset), 18)
+            self.assertEqual(position["character"], 15)
+            inside = data.index("𝔸".encode()) + 1
+            self.assertEqual(data[inside] & 0xC0, 0x80, "the rejected offset must not start a UTF-8 character")
+            self.assertEqual(oracle.query_point(root, probes[2])[1]["line"], 9)
+            xtools.write_files(root, original)
+            self.assertEqual((root / "go/analysis/analysis.go").read_text(encoding="utf-8"), ANALYSIS)
+
+
+class VerdictTests(unittest.TestCase):
+    identity = ("checkout", "go/analysis/analysis.go")
+
+    def test_utf16_verdict_needs_the_utf16_start_and_a_later_reference(self):
+        data = "type /* é𝔸 */ Pass struct\r\n".encode()
+        offset, position = data.index(b"Pass"), {"line": 0, "character": 15}
+        definition = [span(self.identity[1], 0, 15, 19)]
+        later = span(self.identity[1], 4, 10, 14)
+        verdict = xtools.utf16_verdict
+        self.assertEqual(verdict(data, offset, position, {"definition": definition, "references": [later]}, self.identity)[0], "PASS")
+        byte_columns = {"definition": [span(self.identity[1], 0, 18, 22)], "references": [later]}
+        self.assertEqual(verdict(data, offset, position, byte_columns, self.identity)[0], "FAIL")
+        self.assertEqual(verdict(data, offset, position, {"definition": definition, "references": definition}, self.identity)[0], "BLOCKED")
+        ascii_data = b"type Pass struct\n"
+        self.assertEqual(verdict(ascii_data, 5, {"line": 0, "character": 5}, {"definition": definition}, self.identity)[0], "BLOCKED")
+
+    def test_declaration_flags_differ_by_exactly_the_declaration(self):
+        declaration, use = span("a.go", 1, 5, 9), span("a.go", 7, 1, 5)
+        self.assertEqual(xtools.declaration_verdict([declaration, use], [use], [declaration])[0], "PASS")
+        self.assertEqual(xtools.declaration_verdict([declaration, use], [declaration, use], [declaration])[0], "FAIL")
+        self.assertEqual(xtools.declaration_verdict([declaration], [use], [declaration])[0], "FAIL")
+        self.assertEqual(xtools.declaration_verdict([], [], [declaration])[0], "BLOCKED")
+
+    def test_line_directive_keeps_the_physical_location(self):
+        physical = ("checkout", "go/ssa/ssa.go")
+        self.assertEqual(xtools.directive_verdict([span("go/ssa/ssa.go", 9, 5, 12)], physical, 9)[0], "PASS")
+        self.assertEqual(xtools.directive_verdict([span("go/ssa/ssa.go", 999, 4, 11)], physical, 9)[0], "FAIL")
+        self.assertEqual(xtools.directive_verdict([], physical, 9)[0], "FAIL")
+
+    def test_refusals_must_be_typed_without_fallback(self):
+        refused = {"outcome": "REFUSED", "errorCode": "unsupported_index_query", "fallback": False}
+        codes = {"unsupported_index_query"}
+        self.assertEqual(xtools.refusal_verdict({"a": refused}, codes, "probe")[0], "PASS")
+        self.assertEqual(xtools.refusal_verdict({"a": dict(refused, fallback=True)}, codes, "probe")[0], "FAIL")
+        self.assertEqual(xtools.refusal_verdict({"a": dict(refused, errorCode="not_ready")}, codes, "probe")[0], "FAIL")
+        self.assertEqual(xtools.refusal_verdict({"a": dict(refused, outcome="ACCEPTED")}, None, "probe")[0], "FAIL")
+        self.assertEqual(xtools.refusal_verdict({"a": dict(refused, errorCode=None)}, None, "probe")[0], "FAIL")
+        self.assertEqual(xtools.refusal_verdict({}, codes, "probe")[0], "BLOCKED")
+
+    def test_mixed_batch_must_fail_as_a_whole(self):
+        whole = {"kind": "error", "errorCode": "unsupported_index_query", "results": 0, "locations": 0, "fallback": False}
+        self.assertEqual(xtools.batch_verdict({"indexed": whole, "hybrid": whole})[0], "PASS")
+        self.assertEqual(xtools.batch_verdict({"indexed": dict(whole, results=1)})[0], "FAIL")
+        self.assertEqual(xtools.batch_verdict({"indexed": dict(whole, kind="ok", errorCode=None)})[0], "FAIL")
+        self.assertEqual(xtools.batch_verdict({"indexed": dict(whole, fallback=True)})[0], "FAIL")
+        self.assertEqual(xtools.batch_verdict({})[0], "BLOCKED")
+
+    def test_test_files_are_classified_by_package_clause(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nested_tree(root)
+            answers = {"q": {"references": [span("go/analysis/analysis.go", 7, 1, 5),
+                                            span("go/analysis/analysis_test.go", 4, 1, 5),
+                                            span("go/analysis/external_test.go", 8, 1, 5)]}}
+            kinds = xtools.test_kinds(answers, lambda key: (root / key[1]).read_bytes())
+            self.assertEqual(sorted(kinds.values()), ["external", "internal"])
+            self.assertEqual(xtools.test_variant_verdict(kinds)[0], "PASS")
+            internal_only = {key: kind for key, kind in kinds.items() if kind == "internal"}
+            self.assertEqual(xtools.test_variant_verdict(internal_only)[0], "BLOCKED")
+            self.assertEqual(xtools.test_locations(answers), ["go/analysis/analysis_test.go", "go/analysis/external_test.go"])
+
+    def test_nested_parent_matches_the_root_declaration(self):
+        nested = {"x-gopls-load-parent": {"definition": [span("go/packages/packages.go", 9, 5, 9, "repository")]}}
+        root = {"packages-loader": {"definition": [span("go/packages/packages.go", 9, 5, 9)]}}
+        self.assertEqual(xtools.nested_parent_verdict(nested, root, FIXTURE)[0], "PASS")
+        moved = {"packages-loader": {"definition": [span("go/packages/packages.go", 10, 5, 9)]}}
+        self.assertEqual(xtools.nested_parent_verdict(nested, moved, FIXTURE)[0], "FAIL")
+        local = {"x-gopls-load-parent": {"definition": [span("go/packages/packages.go", 9, 5, 9)]}}
+        self.assertEqual(xtools.nested_parent_verdict(local, root, FIXTURE)[0], "FAIL")
+
+    def test_unresolved_fixture_probe_blocks(self):
+        answers = {row["id"]: {} for row in FIXTURE["probes"]["nested"]}
+        self.assertEqual(xtools.fixture_probe_verdict({}, answers, "nested", FIXTURE)[0], "PASS")
+        excluded = {"x-gopls-keyslice-generic": "outside the selected sources"}
+        self.assertEqual(xtools.fixture_probe_verdict(excluded, answers, "nested", FIXTURE)[0], "BLOCKED")
+        self.assertEqual(xtools.fixture_probe_verdict({}, {}, "nested", FIXTURE)[0], "BLOCKED")
+
+    def test_batch_sizes_need_a_full_batch(self):
+        passing = {"operations": 22, "1": {"matches": True}, "16": {"matches": True}}
+        self.assertEqual(xtools.batch_sizes_verdict(passing)[0], "PASS")
+        self.assertEqual(xtools.batch_sizes_verdict(dict(passing, operations=15))[0], "BLOCKED")
+        self.assertEqual(xtools.batch_sizes_verdict(dict(passing, **{"16": {"matches": False}}))[0], "FAIL")
+
+    def test_steady_memory_uses_warm_samples(self):
+        record = {"memoryKind": "pssBytes",
+                  "operations": [{"round": 0, "startMs": 0}, {"round": 1, "startMs": 50}],
+                  "ownedProcessSamples": [{"startMs": 10, "pssBytes": 900}, {"startMs": 60, "pssBytes": 100},
+                                          {"startMs": 70, "pssBytes": 300}]}
+        self.assertEqual(xtools.steady_memory(record), 200)
+        self.assertIsNone(xtools.steady_memory(dict(record, operations=[{"round": 0, "startMs": 0}])))
+
+
+class ReducerTests(unittest.TestCase):
+    def test_missing_evidence_is_never_pass(self):
+        reduced = xtools.reduce_result({"cells": {}})
+        self.assertEqual(reduced["status"], "BLOCKED")
+        self.assertTrue(all(row["status"] == "BLOCKED" for row in reduced["criteria"].values()))
+
+    def test_complete_evidence_and_budget_pass(self):
+        reduced = xtools.reduce_result(passing_result(), budget())
+        self.assertEqual(reduced["status"], "PASS", reduced["reason"])
+
+    def test_missing_budget_blocks_only_performance(self):
+        reduced = xtools.reduce_result(passing_result())
+        self.assertEqual(reduced["status"], "BLOCKED")
+        self.assertEqual([name for name, row in reduced["criteria"].items() if row["status"] != "PASS"], ["performance"])
+
+    def test_budget_must_be_frozen_for_this_candidate_before_the_run(self):
+        for frozen in (dict(budget(), frozenAt="2026-12-10T00:00:00+00:00"), dict(budget(), candidateSHA256="d" * 64),
+                       dict(budget(), baselineSHA256="none"), dict(budget(), max={})):
+            with self.subTest(budget=frozen):
+                self.assertEqual(xtools.reduce_result(passing_result(), frozen)["criteria"]["performance"]["status"], "BLOCKED")
+        exceeded = xtools.reduce_result(passing_result(), budget(recoveryMs=1))
+        self.assertEqual(exceeded["status"], "FAIL")
+        self.assertIn("recoveryMs", exceeded["criteria"]["performance"]["reason"])
+
+    def test_failed_check_and_failed_cell_fail_their_criteria(self):
+        result = passing_result()
+        result["cells"]["rootPositions"]["checks"]["utf16"] = ["FAIL", "moved"]
+        self.assertEqual(xtools.reduce_result(result, budget())["criteria"]["exactPositions"]["status"], "FAIL")
+        result = passing_result()
+        result["cells"]["workspace"] = xtools.finish({"checks": {}, "error": ["FAIL", "wrong answer"]})
+        reduced = xtools.reduce_result(result, budget())
+        self.assertEqual(reduced["criteria"]["pathScope"]["status"], "FAIL")
+        self.assertEqual(reduced["status"], "FAIL")
+        result["cells"]["workspace"] = xtools.blocked_cell("no oracle")
+        self.assertEqual(xtools.reduce_result(result, budget())["criteria"]["pathScope"]["status"], "BLOCKED")
+
+    def test_evidence_requires_identity_and_guarded_checkout(self):
+        result = passing_result()
+        result["checkouts"]["repository"]["afterSHA256"] = "changed"
+        self.assertEqual(xtools.reduce_result(result, budget())["criteria"]["evidence"]["status"], "BLOCKED")
+        result = passing_result()
+        del result["identity"]["sdkSHA256"]
+        self.assertEqual(xtools.reduce_result(result, budget())["criteria"]["evidence"]["status"], "BLOCKED")
+
+    def test_finish_reports_a_cell_without_evidence(self):
+        cell = xtools.finish({})
+        self.assertEqual(cell["status"], "BLOCKED")
+        self.assertEqual(cell["reason"], "no evidence was recorded")
+
+
+class ConvergenceTests(unittest.TestCase):
+    expected = {"q": {"definition": [span("a.go", 1, 0, 1)]}}
+
+    def deadline(self, seconds=5):
+        return time.monotonic() + seconds
+
+    def test_transient_and_earlier_binding_answers_are_retried(self):
+        rows = [error("not_ready"), ok({"q": {}}, modules=1), ok(self.expected, modules=2)]
+        with mock.patch.object(xtools.time, "sleep"):
+            result = xtools.converge(probe(rows), self.expected, self.deadline(), label="t", modules=2)
+        self.assertEqual(result["retries"], {"not_ready": 1, "earlier-state": 1})
+
+    def test_successor_generation_is_required(self):
+        previous = {"contextId": "ctx", "generation": 3}
+        rows = [ok(self.expected, generation=3), ok(self.expected, generation=4)]
+        with mock.patch.object(xtools.time, "sleep"):
+            result = xtools.converge(probe(rows), self.expected, self.deadline(), label="t", successor=previous)
+        self.assertEqual(result["identity"]["generation"], 4)
+
+    def test_wrong_answer_untyped_failure_and_deadline_fail(self):
+        cases = ([ok({"q": {}})], [error("workspace_load_failed")], [error(None)])
+        for rows in cases:
+            with self.subTest(rows=rows), self.assertRaises(navigation.CandidateFailure):
+                xtools.converge(probe(rows), self.expected, self.deadline(), label="t")
+        with mock.patch.object(xtools.time, "sleep"), self.assertRaises(navigation.CandidateFailure):
+            xtools.converge(probe([error("not_ready")]), self.expected, time.monotonic() - 1, label="t")
+
+    def test_existing_connections_follow_or_retire(self):
+        with mock.patch.object(xtools.time, "sleep"):
+            self.assertEqual(xtools.follow(probe([ok(self.expected)]), self.expected, self.deadline())[0][0], "PASS")
+            self.assertEqual(xtools.follow(probe([error("unknown_context")]), self.expected, self.deadline())[0][0], "PASS")
+            waited = xtools.follow(probe([ok({}, modules=1), ok(self.expected, modules=2)]), self.expected,
+                                   self.deadline(), modules=2)
+            self.assertEqual(waited[0][0], "PASS")
+            self.assertEqual(xtools.follow(probe([ok({"q": {}})]), self.expected, self.deadline())[0][0], "FAIL")
+            self.assertEqual(xtools.follow(probe([error("backend_failure")]), self.expected, self.deadline())[0][0], "FAIL")
+            stuck = xtools.follow(probe([ok({}, modules=1)]), self.expected, time.monotonic() - 1, modules=2)
+            self.assertEqual(stuck[0][0], "FAIL")
+
+    def test_refused_state_waits_past_earlier_answers(self):
+        rows = [{"outcome": "ACCEPTED", "errorCode": None}, {"outcome": "REFUSED", "errorCode": "not_ready"},
+                {"outcome": "REFUSED", "errorCode": "workspace_load_failed", "fallback": False}]
+        with mock.patch.object(xtools.time, "sleep"):
+            row = xtools.refused_state(probe(rows), self.deadline())
+        self.assertEqual(row["errorCode"], "workspace_load_failed")
+        self.assertEqual(row["attempts"], {"ACCEPTED": 1, "not_ready": 1})
+
+    def test_failure_codes(self):
+        self.assertEqual(xtools.failure_code(ValueError("indexed query failed: not_ready")), "not_ready")
+        self.assertEqual(xtools.failure_code(ValueError("indexed profile or generation changed during the saved-file replay")),
+                         "not_ready")
+        self.assertIsNone(xtools.failure_code(ValueError("native location outside selected source files")))
+
+
+class PathTests(unittest.TestCase):
+    def test_queries_rebase_onto_the_module_root(self):
+        queries = [{"id": "a", "file": "gopls/internal/a.go"}, {"id": "b", "file": "go/b.go"}]
+        self.assertEqual(xtools.relative_queries(queries, Path("gopls")), [{"id": "a", "file": "internal/a.go"}])
+        self.assertEqual(xtools.relative_queries(queries, Path(".")), queries)
+
+    def test_workspace_patterns_and_filters(self):
+        self.assertEqual(xtools.workspace_patterns(["./go/..."], ["./internal/...", "./..."]),
+                         ["./go/...", "./gopls/internal/...", "./gopls/..."])
+        self.assertEqual(xtools.workspace_filters(["-", "+go/packages"], ["-", "+internal/cache"]),
+                         ["-", "+go/packages", "+gopls/internal/cache"])
+        self.assertEqual(xtools.workspace_filters([], ["-", "+internal"]), [])
+
+    def test_file_proxy_lists_both_caches(self):
+        self.assertEqual(xtools.file_proxy(["/a", "/b"]), "file:///a/cache/download|file:///b/cache/download")
+
+    def test_eligible_queries_name_each_exclusion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "tree"
+            nested_tree(root)
+            fixed = Path(directory) / "sdk"
+            fixed.mkdir()
+            scope = oracle_test_scope.Scope({"checkout": root}, {"sdk": fixed})
+            files = {("checkout", "go/analysis/analysis.go")}
+            queries = [{"id": "ok", "file": "go/analysis/analysis.go", "anchor": "type Pass", "token": "Pass"},
+                       {"id": "twice", "file": "go/analysis/analysis.go", "anchor": "Pass", "token": "Pass"},
+                       {"id": "missing", "file": "go/none.go", "anchor": "x", "token": "x"},
+                       {"id": "unselected", "file": "go/ssa/ssa.go", "anchor": "type Program", "token": "Program"}]
+            eligible, excluded = xtools.eligible_queries(root, scope, files, queries)
+            self.assertEqual([query["id"] for query in eligible], ["ok"])
+            self.assertEqual(excluded, {"twice": "anchor is not unique", "missing": "missing file",
+                                        "unselected": "outside the selected sources"})
+
+
+class PreflightTests(unittest.TestCase):
+    def arguments(self, directory, scopes=None):
+        return SimpleNamespace(prepared=directory / "prepared", go=Path("/usr/bin/go"), backend=directory / "gopls",
+                               manifest=directory / "manifest.json", broker=directory / "goplsd", scope=scopes or {})
+
+    def prepared(self, directory):
+        repository = directory / "prepared" / "repository"
+        repository.mkdir(parents=True)
+        source = {"corpus": "x-tools-current", "revision": FIXTURE["revision"], "sourceManifestSHA256": "s",
+                  "queryCatalogSHA256": "q"}
+        (directory / "prepared" / "source.json").write_text(json.dumps(source), encoding="utf-8")
+        return repository
+
+    def test_missing_source_names_prepare_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(xtools.Blocked, "prepare-source x-tools-current"):
+                xtools.preflight(self.arguments(Path(directory)), FIXTURE)
+
+    def test_missing_or_stale_profiles_name_prepare_profile(self):
+        tools = {"sdkSHA256": "sdk", "backendSHA256": "b", "backendManifestSHA256": "m", "goVersion": "go"}
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(oracle, "read_campaign_queries"), mock.patch.object(oracle, "verify_prepared_checkout"), \
+                mock.patch.object(navigation, "native_tools", return_value=tools):
+            root = Path(directory)
+            repository = self.prepared(root)
+            with self.assertRaisesRegex(xtools.Blocked, "prepare-profile .*--profile tools "):
+                xtools.preflight(self.arguments(root), FIXTURE)
+            profile = root / "tools"
+            profile.mkdir()
+            spec = {"profileID": "tools", "original": {"roots": {"checkout": str(repository)}}, "moduleCache": str(root)}
+            (profile / "scope.json").write_text(json.dumps(spec), encoding="utf-8")
+            (profile / "preparation.json").write_text(json.dumps({"status": "PASS", "profile": "tools",
+                                                                  "scopeSHA256": "stale"}), encoding="utf-8")
+            with self.assertRaisesRegex(xtools.Blocked, "tools profile was prepared for other inputs"):
+                xtools.preflight(self.arguments(root, {"tools": profile / "scope.json"}), FIXTURE)
+
+    def test_main_blocks_before_any_service_starts(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(xtools.scale_request_path, "serve", side_effect=AssertionError("service started")), \
+                mock.patch.object(xtools.scale, "resolve_go", side_effect=lambda go: go):
+            root = Path(directory)
+            for name in ("goplsd", "gopls", "go"):
+                (root / name).write_text("#!/bin/sh\nexit 1\n")
+                (root / name).chmod(0o755)
+            (root / "manifest.json").write_text("{}")
+            output = root / "result.json"
+            argv = ["--prepared", str(root / "missing"), "--scope", f"tools={root}/scope.json",
+                    "--broker", str(root / "goplsd"), "--backend", str(root / "gopls"),
+                    "--backend-manifest", str(root / "manifest.json"), "--go", str(root / "go"),
+                    "--output", str(output), "--log-dir", str(root / "logs")]
+            self.assertEqual(xtools.main(argv), 1)
+            result = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(result["status"], "BLOCKED")
+            self.assertEqual(result["stage"], "preflight")
+            self.assertIn("prepare-source", result["reason"])
+            self.assertEqual(list((root / "logs").iterdir()), [])
+
+
+class CellTests(unittest.TestCase):
+    def test_run_cell_maps_product_errors_and_blocked_inputs(self):
+        result = {"cells": {}}
+
+        def fails(cell):
+            raise OSError("broken pipe")
+
+        def blocks(cell):
+            raise xtools.Blocked("anchor did not resolve")
+
+        def passes(cell):
+            cell["checks"]["oracle"] = ["PASS", None]
+
+        for name, function in (("a", fails), ("b", blocks), ("c", passes)):
+            xtools.run_cell(result, name, function)
+        self.assertEqual({name: cell["status"] for name, cell in result["cells"].items()},
+                         {"a": "FAIL", "b": "BLOCKED", "c": "PASS"})
+
+    def test_cells_without_an_oracle_stay_blocked(self):
+        blocked = {name: f"{name} oracle failed" for name in ("root", "withoutTests", "nested", "parentEdits",
+                                                              "workspace", "methodBoundary")}
+        result = {"cells": {}}
+        xtools.product_cells(None, SimpleNamespace(blocked=blocked), result)
+        self.assertEqual(set(result["cells"]), set(xtools.CELLS))
+        self.assertTrue(all(cell["status"] == "BLOCKED" for cell in result["cells"].values()))
+        self.assertEqual(result["cells"]["restart"]["reason"], "the root lane failed before this cell")
+
+
+@unittest.skipIf(os.name == "nt", "the fake backend is a POSIX shell script")
+class DiagnosticTests(unittest.TestCase):
+    def test_clean_and_frozen_consumer_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backend = root / "gopls"
+            backend.write_text('#!/bin/sh\nif [ -f broken ]; then echo "$3:1:1-5: undefined: packages.Load"; fi\n')
+            backend.chmod(0o755)
+            args = SimpleNamespace(backend=backend, timeout=30)
+            lane = SimpleNamespace(root=root, env=dict(os.environ))
+            self.assertEqual(xtools.clean_check(args, lane, "load.go")["errorDiagnostics"], 0)
+            with self.assertRaises(xtools.Blocked):
+                xtools.frozen_diagnostic(args, lane, "load.go", "undefined: packages.Load")
+            (root / "broken").touch()
+            observed = xtools.frozen_diagnostic(args, lane, "load.go", "undefined: packages.Load")
+            self.assertEqual(observed["file"], "load.go")
+            with self.assertRaises(xtools.Blocked):
+                xtools.clean_check(args, lane, "load.go")
+
+
+@unittest.skipIf(shutil.which("git") is None, "git is required")
+class CloneTests(unittest.TestCase):
+    def test_clones_match_the_checkout_and_are_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory) / "repository"
+            nested_tree(repository)
+            for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "fixture"]):
+                subprocess.run(["git", "-C", str(repository), *words], env=GIT_ENV, check=True)
+            revision = subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], env=GIT_ENV, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+            work = Path(directory) / "clones"
+            with xtools.clones(repository, revision, work, ("a", "b")) as trees:
+                expected = xtools.guard.snapshot_checkout(repository)["sha256"]
+                self.assertEqual({xtools.guard.snapshot_checkout(tree)["sha256"] for tree in trees.values()}, {expected})
+            self.assertFalse((work / "a").exists())
+            listed = subprocess.run(["git", "-C", str(repository), "worktree", "list"], env=GIT_ENV, check=True,
+                                    capture_output=True, text=True).stdout
+            self.assertEqual(len(listed.splitlines()), 1)
+
+
+@unittest.skipIf(shutil.which("go") is None, "go is required")
+class LaneTests(unittest.TestCase):
+    def test_lane_selects_both_test_variants_and_excludes_unselected_probes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            root = (work / "tree").resolve()
+            nested_tree(root)
+            cache = work / "modcache"
+            cache.mkdir()
+            spec = {"target": "linux/amd64", "moduleMode": "readonly", "cgo": False, "tags": [], "moduleCache": str(cache)}
+            args = SimpleNamespace(go=xtools.scale.resolve_go(xtools.scale.absolute_program("go")), timeout=120)
+            queries = [{"id": "x-pass", "file": "go/analysis/analysis.go", "anchor": "type Pass", "token": "Pass",
+                        "operations": ["references"], "includeDeclaration": True},
+                       {"id": "x-program", "file": "go/ssa/ssa.go", "anchor": "type Program", "token": "Program",
+                        "operations": ["definition"], "includeDeclaration": True}]
+            lane = xtools.build_lane(args, spec, work / "lane", {"checkout": root}, gowork="off",
+                                     patterns=["./go/analysis/..."], tests=True, filters=[], queries=queries, name="t")
+            self.assertEqual([query["id"] for query in lane.queries], ["x-pass"])
+            self.assertEqual(lane.excluded, {"x-program": "outside the selected sources"})
+            self.assertIn(("checkout", "go/analysis/external_test.go"), lane.files)
+            self.assertIn(("checkout", "go/analysis/analysis_test.go"), lane.files)
+            self.assertEqual(lane.env["GOWORK"], "off")
+            production = xtools.build_lane(args, spec, work / "production", {"checkout": root}, gowork="off",
+                                           patterns=["./go/analysis/..."], tests=False, filters=[], queries=queries, name="p")
+            self.assertEqual(production.files, {("checkout", "go/analysis/analysis.go")})
+            self.assertFalse(production.profile["indexTests"])
+
+
+if __name__ == "__main__":
+    unittest.main()

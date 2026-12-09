@@ -1,0 +1,1646 @@
+#!/usr/bin/env python3
+"""Qualify nested gopls sources, test variants and exact positions on golang/tools (#245).
+
+The driver binds the pinned x-tools-current source and its three prepared
+profiles (root `tools`, `tools-without-tests` and nested `gopls-source`) and
+refuses to start an oracle or agent until every offline input is present.
+It then captures independent private-gopls answers for every valid source
+state: the prepared profiles, a test-free mirror for the test-excluded
+profile, a UTF-8/CRLF and //line patch in disposable clone A, parent edits
+observed from the nested module in clone B, a test-created go.work over the
+root and gopls modules in clone C, and the controlled method-reference
+corpus. Only then do owned daemons replay those states through indexed,
+hybrid and LSP frontends. The prepared checkout stays byte-identical.
+
+Every acceptance criterion maps to named cell checks. A wrong successful
+answer is FAIL; a fixture, preparation or environment that cannot produce
+the evidence is BLOCKED, and a criterion without evidence is never PASS.
+"""
+
+import argparse
+from collections import Counter
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from types import SimpleNamespace
+
+import acceptance_capacity as capacity
+import acceptance_edits as edits
+import acceptance_freshness as freshness
+import acceptance_guard as guard
+import acceptance_navigation as navigation
+import acceptance_profiles as profiles
+import acceptance_restart as restart
+import acceptance_runtime as runtime
+import acceptance_verdict
+import oracle_test_scope
+import scale
+import scale_indexed_mcp
+import scale_request_path
+import shared_index_oracle as oracle
+
+
+FIXTURE = oracle.ACCEPTANCE_SOURCES.with_name("acceptance-x-tools.json")
+PROFILE_KEYS = ("root", "rootWithoutTests", "nested")
+PROBE_KINDS = {"root": {"field", "method", "interface-method"}, "nested": {"nested-parent", "generic"}}
+REVISION = re.compile(r"[0-9a-f]{40}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+TRANSIENT = ("not_ready", "stale_generation", "timeout")
+# A binding change may pass through these codes before the new binding answers.
+BINDING_CHANGE = (*TRANSIENT, "unknown_context", "unavailable_root", "workspace_checksum_missing",
+                  "unsupported_index_query")
+# mcp_answers requires one generation per pass; an edit seen between two
+# queries of a pass is retried like a transient refusal.
+GENERATION_RACES = ("generation changed during", "generation changed between")
+MAX_BATCH = 16
+CELLS = ("root", "rootPositions", "restart", "withoutTests", "nested", "parentEdits", "workspace", "methodBoundary")
+# Each criterion of the issue names the cell checks that are its evidence.
+CRITERIA = {
+    "testScope": [("root", "oracle"), ("root", "testVariants"), ("withoutTests", "mirrorProof"),
+                  ("withoutTests", "oracle"), ("withoutTests", "noTestLocations"), ("withoutTests", "refusals")],
+    "methodsGenerics": [("methodBoundary", "supported"), ("methodBoundary", "indexedRefusals"),
+                        ("methodBoundary", "hybridFallback"), ("root", "oracle"), ("root", "fixtureProbes"),
+                        ("nested", "oracle"), ("nested", "fixtureProbes")],
+    "exactPositions": [("rootPositions", "oracle"), ("rootPositions", "utf16"), ("rootPositions", "declarationFlag"),
+                       ("rootPositions", "insideCodePoint"), ("rootPositions", "lineDirective")],
+    "strictBatch": [("withoutTests", "mixedBatch"), ("withoutTests", "restoredLatest")],
+    "oracleAgreement": [(cell, "oracle") for cell in CELLS if cell != "restart"]
+                       + [("root", "batches"), ("parentEdits", "invalidAPI"), ("nested", "lsp")],
+    "pathScope": [("rootPositions", "siblingIsolation"), ("nested", "nestedParent"), ("nested", "multiFolder"),
+                  ("workspace", "bindings")],
+    "lifecycle": [("root", "metrics"), ("restart", "store"), ("parentEdits", "recovery")],
+}
+BUDGET_METRICS = {"firstCorrectAnswerMs": ("root", "firstCorrectAnswerMs"),
+                  "warmDefinitionP95Ms": ("root", "warmDefinitionP95Ms"),
+                  "warmReferencesP95Ms": ("root", "warmReferencesP95Ms"),
+                  "peakSampledMemoryBytes": ("root", "peakSampledMemoryBytes"),
+                  "restartFirstCorrectAnswerMs": ("restart", "firstCorrectAnswerMs"),
+                  "recoveryMs": ("parentEdits", "recoveryMs")}
+IDENTITY = ("candidateSHA256", "backendSHA256", "backendManifestSHA256", "sdkSHA256", "fixtureSHA256",
+            "sourceManifestSHA256", "queryCatalogSHA256", "profileManifestSHA256", "scopeSHA256", "sourceRevision")
+ENVIRONMENT_ERRORS = (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError)
+
+
+class Blocked(restart.Blocked):
+    """The prepared fixture or environment cannot produce the evidence."""
+
+
+# ---- fixture ---------------------------------------------------------------------------------------------------
+
+def relative_path(name):
+    if not isinstance(name, str) or not name:
+        return False
+    path = Path(name)
+    return not path.is_absolute() and ".." not in path.parts and path.as_posix() == name
+
+
+def valid_probe(probe):
+    return (isinstance(probe, dict) and isinstance(probe.get("id"), str) and probe["id"].startswith("x-")
+            and relative_path(probe.get("file")) and isinstance(probe.get("anchor"), str)
+            and isinstance(probe.get("token"), str) and probe["token"] != "" and probe["anchor"].count(probe["token"]) == 1
+            and probe.get("operations") in (["definition"], ["references"], ["definition", "references"])
+            and type(probe.get("includeDeclaration")) is bool)
+
+
+def valid_edit(edit):
+    """A frozen edit replaces one exact text or inserts after a marker that follows an anchor."""
+    if not isinstance(edit, dict) or not relative_path(edit.get("file")) or guard.protected(edit["file"]):
+        return False
+    if "before" in edit:
+        return (isinstance(edit["before"], str) and isinstance(edit.get("after"), str) and edit["before"] != ""
+                and edit["before"] != edit["after"])
+    return all(isinstance(edit.get(key), str) and edit[key] != "" for key in ("anchor", "insertAfter", "insert"))
+
+
+def load_fixture(path=FIXTURE):
+    """Read the frozen fixture and check it against the pinned profile and query catalogs."""
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    if (fixture.get("format") != 1 or fixture.get("corpus") != "x-tools-current"
+            or not isinstance(fixture.get("revision"), str) or not REVISION.fullmatch(fixture["revision"])
+            or type(fixture.get("warmRepeats")) is not int or not 1 <= fixture["warmRepeats"] <= 20):
+        raise ValueError("invalid x/tools fixture manifest")
+    named = fixture.get("profiles")
+    if not isinstance(named, dict) or named.keys() != set(PROFILE_KEYS):
+        raise ValueError("the x/tools fixture must name its root, test-excluded and nested profiles")
+    if not set(fixture.get("nativePreflight") or []) <= set(named.values()):
+        raise ValueError("native preflight names an unknown profile")
+    probes = fixture.get("probes")
+    if not isinstance(probes, dict) or probes.keys() != set(PROBE_KINDS):
+        raise ValueError("the x/tools fixture must group its probes by root and nested module")
+    names = []
+    for group, rows in probes.items():
+        if (not isinstance(rows, list) or not all(valid_probe(row) for row in rows)
+                or {row.get("kind") for row in rows} != PROBE_KINDS[group]):
+            raise ValueError(f"invalid {group} probes in the x/tools fixture")
+        if any(row["file"].startswith("gopls/") != (group == "nested") for row in rows):
+            raise ValueError("nested probes must start in the gopls module and root probes outside it")
+        names.extend(row["id"] for row in rows)
+    if len(names) != len(set(names)):
+        raise ValueError("the x/tools fixture probes must be distinct")
+    parent = fixture.get("nestedParent")
+    nested = {row["id"]: row for row in probes["nested"]}
+    if (not isinstance(parent, dict) or parent.get("probe") not in nested
+            or nested[parent["probe"]]["kind"] != "nested-parent" or "definition" not in nested[parent["probe"]]["operations"]
+            or not isinstance(parent.get("definition"), list) or len(parent["definition"]) != 2
+            or parent["definition"][0] != "repository" or not relative_path(parent["definition"][1])
+            or parent["definition"][1].startswith("gopls/") or not isinstance(parent.get("rootProbe"), str)):
+        raise ValueError("the nested parent probe must resolve into the parent module of the repository")
+    positions = fixture.get("positions")
+    if (not valid_edit(positions) or "before" not in positions or positions.get("crlf") is not True
+            or not isinstance(positions.get("token"), str) or positions["after"].count(positions["token"]) != 1
+            or not isinstance(positions.get("insideCodePoint"), str) or len(positions["insideCodePoint"]) != 1
+            or len(positions["insideCodePoint"].encode()) < 2
+            or positions["insideCodePoint"] not in positions["after"].split(positions["token"])[0]):
+        raise ValueError("the positions patch must put a multi-byte character before its token")
+    directive = positions.get("lineDirective")
+    if (not valid_edit(directive) or "before" not in directive or directive["file"] == positions["file"]
+            or not directive["after"].startswith("//line ") or not directive["after"].endswith("\n" + directive["before"])
+            or directive.get("anchor") != directive["before"] or not isinstance(directive.get("token"), str)
+            or directive["anchor"].count(directive["token"]) != 1):
+        raise ValueError("the line directive patch must precede an anchored declaration in another file")
+    changes = fixture.get("parentEdits")
+    invalid = (changes or {}).get("invalidAPI")
+    if (not isinstance(changes, dict) or not valid_edit(changes.get("body")) or "before" in changes["body"]
+            or not valid_edit(invalid) or "before" not in invalid
+            or not relative_path(invalid.get("diagnosticFile")) or not invalid["diagnosticFile"].startswith("gopls/")
+            or not isinstance(invalid.get("diagnostic"), str) or invalid["diagnostic"] == ""
+            or not isinstance(invalid.get("errorCodes"), list) or not invalid["errorCodes"]
+            or set(invalid["errorCodes"]) & set(TRANSIENT)
+            or invalid["file"].startswith("gopls/") or changes["body"]["file"].startswith("gopls/")):
+        raise ValueError("the parent edits must change the parent module and name the consumer diagnostic")
+    batch = fixture.get("mixedBatch")
+    if not isinstance(batch, dict) or batch.get("operation") not in ("definition", "references"):
+        raise ValueError("invalid mixed batch")
+    workspace = fixture.get("workspace")
+    if (not isinstance(workspace, dict) or workspace.get("modules") != [".", "gopls"]
+            or workspace.get("editAuthority") != ["go.work", "go.work.sum"]):
+        raise ValueError("the workspace lane must add root and gopls to a generated go.work")
+    boundary = fixture.get("methodBoundary")
+    if (not isinstance(boundary, dict) or not relative_path(boundary.get("corpus"))
+            or boundary.get("refusalCode") != "unsupported_index_query"):
+        raise ValueError("invalid method boundary fixture")
+    check_catalog(fixture)
+    return fixture
+
+
+def check_catalog(fixture):
+    """Require the named profiles and catalog queries to be the pinned campaign cells."""
+    source = {"corpus": fixture["corpus"]}
+    named = fixture["profiles"]
+    root, root_modules, root_queries = profiles.load_recipe(source, named["root"])
+    excluded, _, excluded_queries = profiles.load_recipe(source, named["rootWithoutTests"])
+    nested, nested_modules, _ = profiles.load_recipe(source, named["nested"])
+    if (root_modules != ["."] or root["workspace"] != "off" or not root["indexTests"]
+            or excluded["root"] != "." or excluded["indexTests"] or nested_modules != ["gopls"]
+            or nested["workspace"] != "off" or not nested["indexTests"]):
+        raise ValueError("the x/tools profiles must be the root, test-excluded root and nested gopls modules")
+    ids = {query["id"]: query for query in root_queries}
+    batch, parent = fixture["mixedBatch"], fixture["nestedParent"]
+    refusals = excluded.get("indexedRefusals", {})
+    if (batch["supported"] not in {query["id"] for query in excluded_queries} or batch["refused"] not in refusals
+            or ids.get(batch["refused"], {}).get("scope") != "test" or batch["operation"] not in ids[batch["refused"]]["operations"]
+            or excluded.get("hybridRefusals") != refusals):
+        raise ValueError("the mixed batch must pair a supported query with the preregistered test-file refusal")
+    if parent["rootProbe"] not in ids or "definition" not in ids[parent["rootProbe"]]["operations"]:
+        raise ValueError("the nested parent probe must compare with a root definition query")
+
+
+def method_corpus(fixture):
+    """Load the controlled method-reference corpus and split its queries."""
+    corpus = json.loads(FIXTURE.with_name(fixture["methodBoundary"]["corpus"]).read_text(encoding="utf-8"))
+    if (corpus.get("format") != 1 or not isinstance(corpus.get("module"), str) or not corpus.get("sources")
+            or not all(relative_path(name) and name.endswith(".go") for name in corpus["sources"])):
+        raise ValueError("invalid method reference corpus")
+    supported, refused = [], []
+    for row in corpus["queries"]:
+        query = {"id": "m-" + re.sub(r"[^a-z0-9]+", "-", row["name"].lower()).strip("-"), "file": row["file"],
+                 "anchor": row["anchor"], "token": row["token"], "operations": ["references"],
+                 "includeDeclaration": True}
+        if row["candidate"] == "complete":
+            supported.append(dict(query, expectedLocations=row["expectedLocations"]))
+        elif row["candidate"] == "refused":
+            refused.append(query)
+    if not supported or not refused or len({q["id"] for q in supported + refused}) != len(supported) + len(refused):
+        raise ValueError("the method corpus must hold distinct supported and refused queries")
+    return corpus, supported, refused
+
+
+# ---- pure helpers and verdicts ---------------------------------------------------------------------------------
+
+def worst(statuses):
+    statuses = [status for status in statuses if status != "NOT APPLICABLE"]
+    return "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
+
+
+def finish(cell):
+    """Derive a cell's status from its checks and error; a cell without either has no evidence."""
+    checks = cell.setdefault("checks", {})
+    error = cell.get("error")
+    cell["status"] = worst([status for status, _ in checks.values()] + ([error[0]] if error else []))
+    reasons = [f"{name}: {reason}" for name, (status, reason) in checks.items() if status != "PASS" and reason]
+    if error:
+        reasons.append(error[1])
+    if not checks and not error:
+        reasons.append("no evidence was recorded")
+    cell["reason"] = "; ".join(reasons) or None
+    return cell
+
+
+def blocked_cell(reason):
+    return finish({"checks": {}, "error": ["BLOCKED", reason]})
+
+
+def apply_edit(data, edit):
+    """Apply one frozen edit to bytes; a marker that does not resolve exactly once is a fixture error."""
+    if "before" in edit:
+        old, new = edit["before"].encode(), edit["after"].encode()
+        if data.count(old) != 1:
+            raise Blocked(f"the frozen edit does not occur exactly once in {edit['file']}")
+        return data.replace(old, new)
+    anchor = edit["anchor"].encode()
+    if data.count(anchor) != 1:
+        raise Blocked(f"the frozen edit anchor does not occur exactly once in {edit['file']}")
+    marker = edit["insertAfter"].encode()
+    start = data.find(marker, data.index(anchor) + len(anchor))
+    if start < 0:
+        raise Blocked(f"the frozen edit marker does not follow its anchor in {edit['file']}")
+    cut = start + len(marker)
+    return data[:cut] + edit["insert"].encode() + data[cut:]
+
+
+def to_crlf(data):
+    if b"\r" in data:
+        raise Blocked("the positions file already contains carriage returns")
+    return data.replace(b"\n", b"\r\n")
+
+
+def byte_column(data, offset):
+    return offset - (data.rfind(b"\n", 0, offset) + 1)
+
+
+def utf16_verdict(data, offset, position, answers, identity):
+    """The token must sit at different byte and UTF-16 columns of a CRLF file, with a later reference."""
+    if b"\r\n" not in data or byte_column(data, offset) == position["character"]:
+        return "BLOCKED", "the positions patch does not separate byte and UTF-16 columns in a CRLF file"
+    definition = answers.get("definition") or []
+    if [span[:4] for span in definition] != [[*identity, position["line"], position["character"]]]:
+        return "FAIL", f"the definition {definition[:1]} does not start at the UTF-16 position {position}"
+    later = [span for span in answers.get("references") or [] if tuple(span[:2]) == identity and span[2] > position["line"]]
+    if not later:
+        return "BLOCKED", "no reference follows the patched token in the CRLF file"
+    return "PASS", None
+
+
+def declaration_verdict(with_declaration, without_declaration, definition):
+    """Both reference flags must be nonempty and differ by exactly the declaration."""
+    if not with_declaration or not without_declaration or not definition:
+        return "BLOCKED", "a known-positive reference set is empty"
+    if definition[0] in without_declaration:
+        return "FAIL", "includeDeclaration=false still returns the declaration"
+    if sorted(without_declaration + [definition[0]]) != sorted(with_declaration):
+        return "FAIL", "includeDeclaration=true is not the references without the declaration plus the declaration"
+    return "PASS", None
+
+
+def directive_verdict(definition, identity, line):
+    """A //line directive must not move the definition from its physical file and line."""
+    if len(definition) != 1:
+        return "FAIL", f"the line-directive probe has {len(definition)} definitions"
+    if tuple(definition[0][:2]) != identity or definition[0][2] != line:
+        return "FAIL", f"the definition {definition[0][:3]} is not at the physical location {[*identity, line]}"
+    return "PASS", None
+
+
+def refused(row, codes=None):
+    """A refusal is a typed error with no locations, results or native fallback."""
+    return (isinstance(row, dict) and row.get("outcome") == "REFUSED" and not row.get("fallback")
+            and isinstance(row.get("errorCode"), str) and (codes is None or row["errorCode"] in codes))
+
+
+def summary(row):
+    return {key: row.get(key) for key in ("kind", "outcome", "errorCode", "code", "engine", "fallback") if key in row}
+
+
+def refusal_verdict(rows, codes, label):
+    for name, row in rows.items():
+        if not refused(row, codes):
+            expected = "a typed error" if codes is None else sorted(codes)
+            return "FAIL", f"{label} {name} was not refused with {expected}: {summary(row)}"
+    return ("PASS", None) if rows else ("BLOCKED", f"no {label} refusal was recorded")
+
+
+def batch_verdict(rows):
+    """A mixed strict batch must fail as a whole with a typed error and no per-item results."""
+    if not rows:
+        return "BLOCKED", "no mixed batch was sent"
+    for frontend, row in rows.items():
+        if row.get("kind") != "error" or not isinstance(row.get("errorCode"), str):
+            return "FAIL", f"the {frontend} mixed batch did not fail as a whole: {summary(row)}"
+        if row.get("results") or row.get("locations") or row.get("fallback"):
+            return "FAIL", f"the {frontend} mixed batch returned partial results or a native fallback"
+    return "PASS", None
+
+
+def package_clause(data):
+    match = re.search(rb"^package\s+(\w+)", data, re.MULTILINE)
+    return match.group(1).decode() if match else None
+
+
+def test_kinds(answers, read):
+    """Classify the test files the answers reach as same-package or external test packages."""
+    kinds = {}
+    for operations in answers.values():
+        for spans in operations.values():
+            for span in spans:
+                key = tuple(span[:2])
+                if key[1].endswith("_test.go") and key not in kinds:
+                    name = package_clause(read(key))
+                    kinds[key] = "external" if name and name.endswith("_test") else "internal"
+    return kinds
+
+
+def test_variant_verdict(kinds):
+    missing = sorted({"internal", "external"} - set(kinds.values()))
+    if missing:
+        return "BLOCKED", f"the frozen probes reach no {' or '.join(missing)} test package file"
+    return "PASS", None
+
+
+def test_locations(answers):
+    return sorted({span[1] for operations in answers.values() for spans in operations.values() for span in spans
+                   if span[1].endswith("_test.go")})
+
+
+def nested_parent_verdict(nested, root, fixture):
+    """The nested import must resolve into the parent module, at the root context's own declaration."""
+    parent = fixture["nestedParent"]
+    spans = (nested.get(parent["probe"]) or {}).get("definition") or []
+    if len(spans) != 1 or spans[0][:2] != parent["definition"]:
+        return "FAIL", f"the nested import does not resolve to {parent['definition']}: {spans}"
+    ours = (root.get(parent["rootProbe"]) or {}).get("definition") or []
+    if len(ours) != 1 or ours[0][1:] != spans[0][1:]:
+        return "FAIL", "the nested and root contexts disagree on the parent declaration"
+    return "PASS", None
+
+
+def fixture_probe_verdict(excluded, answers, group, fixture):
+    """Every frozen probe kind must resolve inside the selected sources and be answered."""
+    wanted = [row["id"] for row in fixture["probes"][group]]
+    missing = {name: excluded[name] for name in wanted if name in excluded}
+    if missing:
+        return "BLOCKED", "unresolved fixture probes: " + ", ".join(f"{name} ({why})" for name, why in missing.items())
+    if not set(wanted) <= set(answers):
+        return "BLOCKED", "a fixture probe has no recorded answer"
+    return "PASS", None
+
+
+def compare(observed, expected, label):
+    if observed == expected:
+        return "PASS", None
+    differing = sorted(name for name in set(observed) | set(expected) if observed.get(name) != expected.get(name))
+    return "FAIL", f"{label} differs from the independent oracle for {differing[:5]}"
+
+
+def batch_sizes_verdict(rows):
+    if rows.get("operations", 0) < MAX_BATCH:
+        return "BLOCKED", f"the root lane has fewer than {MAX_BATCH} operations for a full batch"
+    for size in ("1", str(MAX_BATCH)):
+        if not (rows.get(size) or {}).get("matches"):
+            return "FAIL", f"the {size}-query batches differ from the independent oracle"
+    return "PASS", None
+
+
+def coverage(answers, refusals=None, fallback=0):
+    refusals = refusals or {}
+    return {"probes": len(answers) + len(refusals), "accepted": len(answers),
+            "refused": sum(refused(row) for row in refusals.values()),
+            "failed": sum(not refused(row) for row in refusals.values()), "fallback": fallback}
+
+
+def steady_memory(record):
+    """Median sampled memory after the first warm round started; None without such samples."""
+    warm = [row["startMs"] for row in record["operations"] if type(row.get("round")) is int and row["round"] > 0]
+    kind = record.get("memoryKind")
+    if not warm or not kind:
+        return None
+    values = [row[kind] for row in record["ownedProcessSamples"] if row["startMs"] >= min(warm) and row.get(kind)]
+    return statistics.median(values) if values else None
+
+
+def performance_verdict(result, budget):
+    """Compare recorded metrics with a frozen budget; a missing budget or metric blocks the verdict."""
+    cells = result.get("cells") or {}
+    observed = {name: ((cells.get(cell) or {}).get("metrics") or {}).get(key) for name, (cell, key) in BUDGET_METRICS.items()}
+    if budget is None:
+        return "BLOCKED", "no frozen x-tools-current performance and recovery budget was supplied", observed
+    identity = result.get("identity") or {}
+    try:
+        frozen = acceptance_verdict.parse_timestamp(budget.get("frozenAt"))
+        started = acceptance_verdict.parse_timestamp(result.get("startedAt"))
+    except (TypeError, ValueError):
+        frozen = started = None
+    if (budget.get("format") != 1 or budget.get("corpus") != "x-tools-current"
+            or budget.get("candidateSHA256") != identity.get("candidateSHA256")
+            or not DIGEST.fullmatch(str(budget.get("baselineSHA256"))) or frozen is None or not frozen < started):
+        return "BLOCKED", "the budget was not frozen for this candidate before the run", observed
+    limits = budget.get("max") or {}
+    missing = sorted(name for name in BUDGET_METRICS if not acceptance_verdict.metric(limits.get(name)))
+    if missing:
+        return "BLOCKED", "the budget lacks limits: " + ", ".join(missing), observed
+    unmeasured = sorted(name for name, value in observed.items() if not acceptance_verdict.metric(value))
+    if unmeasured:
+        return "BLOCKED", "metrics were not recorded: " + ", ".join(unmeasured), observed
+    exceeded = sorted(name for name, value in observed.items() if value > limits[name])
+    if exceeded:
+        return "FAIL", "exceeded frozen limits: " + ", ".join(exceeded), observed
+    return "PASS", None, observed
+
+
+def evidence_verdict(result):
+    identity = result.get("identity") or {}
+    missing = [name for name in IDENTITY if not identity.get(name)]
+    if missing:
+        return "BLOCKED", "missing identity digests: " + ", ".join(missing)
+    absent = [name for name in CELLS if (result.get("cells", {}).get(name) or {}).get("status") not in acceptance_verdict.VERDICTS]
+    if absent:
+        return "BLOCKED", "cells without a verdict: " + ", ".join(absent)
+    checkout = (result.get("checkouts") or {}).get("repository") or {}
+    if not checkout.get("afterSHA256") or checkout.get("afterSHA256") != checkout.get("beforeSHA256"):
+        return "BLOCKED", "the prepared checkout guard has no matching before and after digests"
+    return "PASS", None
+
+
+def reduce_result(result, budget=None):
+    """Map recorded cell checks onto the issue's criteria; a check without evidence is BLOCKED."""
+    cells = result.get("cells") or {}
+    criteria = {}
+    for name, needed in CRITERIA.items():
+        statuses, reasons = [], []
+        for cell, check in needed:
+            row = (cells.get(cell) or {}).get("checks", {}).get(check)
+            if row is None:
+                # A check missing from a failed or blocked cell takes that cell's outcome.
+                row = (cells.get(cell) or {}).get("error") or ["BLOCKED", "no evidence"]
+            statuses.append(row[0])
+            if row[0] != "PASS":
+                reasons.append(f"{cell}.{check}: {row[1]}")
+        criteria[name] = {"status": worst(statuses), "reason": "; ".join(reasons) or None}
+    status, reason, observed = performance_verdict(result, budget)
+    criteria["performance"] = {"status": status, "reason": reason, "observed": observed}
+    status, reason = evidence_verdict(result)
+    criteria["evidence"] = {"status": status, "reason": reason}
+    failed = [f"{name}: {row['reason']}" for name, row in criteria.items() if row["status"] != "PASS"]
+    return {"status": worst([row["status"] for row in criteria.values()]), "reason": " | ".join(failed) or None,
+            "criteria": criteria}
+
+
+def relative_queries(queries, prefix):
+    """Rebase repository-relative queries onto a module root, dropping those outside it."""
+    result = []
+    for query in deepcopy(queries):
+        path = Path(query["file"])
+        if prefix == Path(".") or path.is_relative_to(prefix):
+            result.append(dict(query, file=path.relative_to(prefix).as_posix()))
+    return result
+
+
+def workspace_patterns(root_patterns, nested_patterns):
+    nested = []
+    for pattern in nested_patterns:
+        tail = pattern.removeprefix("./")
+        nested.append("./gopls" if tail in ("", ".") else "./gopls/" + tail)
+    return list(root_patterns) + nested
+
+
+def workspace_filters(root_filters, nested_filters):
+    """Combine root and gopls directory filters in the root's coordinates; no root filter keeps everything."""
+    if not root_filters:
+        return []
+    combined = list(root_filters)
+    for item in nested_filters:
+        if item != "-":
+            moved = item[0] + "gopls/" + item[1:]
+            if moved not in combined:
+                combined.append(moved)
+    return combined
+
+
+# ---- preparation and oracles -------------------------------------------------------------------------------------
+
+def git_environment():
+    return dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+
+def remedy(args, profile=None):
+    if profile is None:
+        return (f"run 'python3 scripts/shared_index_oracle.py prepare-source x-tools-current --prepared {args.prepared} "
+                f"--go {args.go}'")
+    return (f"run 'python3 scripts/shared_index_oracle.py prepare-profile --prepared {args.prepared} --profile {profile} "
+            f"--go {args.go} --directory NEW_DIRECTORY --native-preflight' and pass --scope {profile}=NEW_DIRECTORY/scope.json")
+
+
+def preflight(args, fixture):
+    """Check every offline input before an oracle or agent starts; return the bound inputs."""
+    if shutil.which("git") is None:
+        raise Blocked("git is required for the disposable clones; install git")
+    prepared = args.prepared.resolve()
+    if not (prepared / "source.json").is_file() or not (prepared / "repository").is_dir():
+        raise Blocked("the prepared x/tools source is missing; " + remedy(args))
+    source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
+    if source.get("corpus") != fixture["corpus"] or source.get("revision") != fixture["revision"]:
+        raise Blocked("the prepared source is not the pinned x-tools-current revision; " + remedy(args))
+    repository = (prepared / "repository").resolve(strict=True)
+    try:
+        oracle.read_campaign_queries(prepared, [query["id"] for query in profiles.corpus_queries(fixture["corpus"])])
+        oracle.verify_prepared_checkout(repository, source, git_environment())
+    except (ValueError, subprocess.SubprocessError) as error:
+        raise Blocked(f"the prepared source does not match its pins ({error}); " + remedy(args)) from error
+    try:
+        tools = navigation.native_tools(args.go, args.backend, args.manifest)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise Blocked(f"{error}; build the pinned private gopls and pass its manifest") from error
+    specs, preparations = {}, {}
+    for key, name in fixture["profiles"].items():
+        path = args.scope.get(name)
+        if path is None or not path.is_file() or not path.with_name("preparation.json").is_file():
+            raise Blocked(f"the prepared {name} profile is missing; " + remedy(args, name))
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        preparation = json.loads(path.with_name("preparation.json").read_text(encoding="utf-8"))
+        root = repository / profiles.load_recipe(source, name)[0]["root"]
+        if (preparation.get("status") != "PASS" or preparation.get("profile") != name
+                or preparation.get("sourceRevision") != fixture["revision"] or preparation.get("scopeSHA256") != scale.digest(path)
+                or spec.get("profileID") != name or spec.get("profileManifestSHA256") != scale.digest(profiles.PROFILES)
+                or Path(spec["original"]["roots"]["checkout"]).resolve() != root.resolve()):
+            raise Blocked(f"the {name} profile was prepared for other inputs; " + remedy(args, name))
+        if preparation.get("sdkSHA256") != tools["sdkSHA256"]:
+            raise Blocked(f"the {name} profile was prepared with another Go SDK; " + remedy(args, name))
+        if not Path(spec["moduleCache"]).is_dir():
+            raise Blocked(f"the {name} module cache is missing; " + remedy(args, name))
+        if name in fixture["nativePreflight"] and (preparation.get("nativePreflight") or {}).get("status") != "PASS":
+            raise Blocked(f"the {name} profile lacks a passing native preflight; " + remedy(args, name))
+        if not spec["indexTests"] and (not (preparation.get("testExcludedProof") or {}).get("productionGraphSHA256")
+                                       or not Path(spec.get("mirror", {}).get("roots", {}).get("checkout", "")).is_dir()):
+            raise Blocked(f"the {name} profile lacks its verified test-free mirror; " + remedy(args, name))
+        specs[key], preparations[key] = spec, preparation
+    identity = {"candidateSHA256": scale.digest(args.broker), "backendSHA256": tools["backendSHA256"],
+                "backendManifestSHA256": tools["backendManifestSHA256"], "sdkSHA256": tools["sdkSHA256"],
+                "goVersion": tools["goVersion"], "fixtureSHA256": scale.digest(FIXTURE),
+                "sourceManifestSHA256": source["sourceManifestSHA256"], "queryCatalogSHA256": source["queryCatalogSHA256"],
+                "profileManifestSHA256": scale.digest(profiles.PROFILES), "sourceRevision": source["revision"],
+                "methodCorpusSHA256": scale.digest(FIXTURE.with_name(fixture["methodBoundary"]["corpus"])),
+                "scopeSHA256": {key: scale.digest(args.scope[name]) for key, name in fixture["profiles"].items()}}
+    return SimpleNamespace(prepared=prepared, repository=repository, source=source, specs=specs,
+                           preparations=preparations, identity=identity)
+
+
+def eligible_queries(root, scope, files, queries):
+    """Keep queries whose anchor resolves uniquely inside the selected sources; name the others."""
+    eligible, excluded = [], {}
+    for query in queries:
+        path = root / query["file"]
+        if not path.is_file():
+            excluded[query["id"]] = "missing file"
+        elif path.read_bytes().count(query["anchor"].encode()) != 1:
+            excluded[query["id"]] = "anchor is not unique"
+        elif scope.identify(path) not in files:
+            excluded[query["id"]] = "outside the selected sources"
+        else:
+            eligible.append(query)
+    return eligible, excluded
+
+
+def build_lane(args, spec, work, roots, *, gowork, patterns, tests, filters, queries, name, module_cache=None):
+    """Select one offline profile over an owned or prepared root."""
+    work.mkdir(parents=True)
+    # campaign_environment creates its home inside this directory.
+    (work / "environment").mkdir()
+    base = dict(spec, moduleCache=str(module_cache)) if module_cache else spec
+    env, fixed = oracle.campaign_environment(args.go, base, work / "environment", args.timeout)
+    env.update(GOWORK=gowork, GOCACHE=str(work / "build"))
+    scope = oracle_test_scope.Scope(roots, fixed)
+    packages = oracle_test_scope.graph(args.go, roots["checkout"], dict(env, GOCACHE=str(work / "scope-build")),
+                                       patterns, spec["tags"], args.timeout, tests=tests)
+    files = scope.selected_sources(packages, tests)
+    eligible, excluded = eligible_queries(roots["checkout"], scope, files, queries)
+    if not eligible:
+        raise Blocked(f"the {name} lane has no resolvable query: {excluded}")
+    profile = {key: spec[key] for key in ("cgo", "target", "tags", "moduleMode")}
+    profile.update(indexTests=tests, **{key: spec[key] for key in ("indexedRefusals", "hybridRefusals") if key in spec})
+    return SimpleNamespace(name=name, root=roots["checkout"], roots=roots, env=env, scope=scope, files=files,
+                           queries=eligible, excluded=excluded, profile=profile, filters=filters, tests=tests,
+                           gowork=gowork, patterns=patterns, spec=spec)
+
+
+def native_answers(args, lane, trace, queries=None):
+    """Answer queries through an independent private gopls over the lane's profile."""
+    tags = lane.profile["tags"]
+    settings = {"buildFlags": ["-tags=" + ",".join(tags)] if tags else [], "directoryFilters": lane.filters}
+    with guard.read_only_checkout(lane.root), \
+            scale.lsp(args, lane.env, lane.root, "independent", None, trace.tree, profile_env={}) as peer:
+        trace.call("initialize", peer.initialize, lane.root, options=settings)
+        return {query["id"]: navigation.query(peer, lane.root, query, lane.scope, lane.files, trace)
+                for query in (lane.queries if queries is None else queries)}
+
+
+def captured(args, lane, queries=None):
+    with runtime.Trace() as trace:
+        answers = native_answers(args, lane, trace, queries)
+    return answers, deepcopy(trace.record())
+
+
+def native_check(args, lane, relative):
+    """Return private gopls's exit code and error diagnostics for one file, as acceptance_edits reads them."""
+    checked = subprocess.run([str(args.backend), "check", "-severity=error", relative], cwd=lane.root, env=lane.env,
+                             capture_output=True, text=True, timeout=args.timeout, check=False)
+    return checked.returncode, checked.stdout
+
+
+def clean_check(args, lane, relative):
+    code, diagnostics = native_check(args, lane, relative)
+    if code != 0 or diagnostics.strip():
+        raise Blocked(f"private gopls reported an error diagnostic in {relative} for a valid source state")
+    return {"file": relative, "exitCode": code, "errorDiagnostics": 0}
+
+
+def frozen_diagnostic(args, lane, relative, text):
+    code, diagnostics = native_check(args, lane, relative)
+    if text not in diagnostics:
+        raise Blocked("private gopls did not report the frozen consumer diagnostic")
+    return {"file": relative, "message": text, "exitCode": code,
+            "diagnosticsSHA256": hashlib.sha256(diagnostics.encode()).hexdigest()}
+
+
+@contextmanager
+def clones(repository, revision, work, names):
+    """Add detached worktrees outside the prepared checkout and always remove them again."""
+    env = git_environment()
+    work.mkdir()
+    added = []
+    try:
+        for name in names:
+            scale.git(repository, "worktree", "add", "--quiet", "--detach", str(work / name), revision, env=env)
+            added.append((work / name).resolve(strict=True))
+        yield dict(zip(names, added))
+    finally:
+        for root in reversed(added):
+            try:
+                scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        try:
+            scale.git(repository, "worktree", "prune", env=env)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def changed(before, after, allowances):
+    checked = guard.compare_checkouts(before, after, allowances)
+    return checked["status"], sorted(item["path"] for item in checked["changes"])
+
+
+def write_files(root, contents):
+    edits.write_files(root, contents, atomic=True)
+
+
+def remove_files(root, names):
+    for name in names:
+        (root / name).unlink(missing_ok=True)
+
+
+def positions_probes(fixture):
+    positions, directive = fixture["positions"], fixture["positions"]["lineDirective"]
+    base = {"file": positions["file"], "anchor": positions["after"], "token": positions["token"]}
+    return [dict(base, id="x-positions-utf16", operations=["definition", "references"], includeDeclaration=True),
+            dict(base, id="x-positions-without-declaration", operations=["references"], includeDeclaration=False),
+            {"id": "x-line-directive", "file": directive["file"], "anchor": directive["anchor"],
+             "token": directive["token"], "operations": ["definition", "references"], "includeDeclaration": True}]
+
+
+def positions_contents(root, fixture):
+    """Return the original and patched bytes of the positions and line-directive files."""
+    positions, directive = fixture["positions"], fixture["positions"]["lineDirective"]
+    original = {name: (root / name).read_bytes() for name in (positions["file"], directive["file"])}
+    patched = {positions["file"]: to_crlf(apply_edit(original[positions["file"]], positions)),
+               directive["file"]: apply_edit(original[directive["file"]], directive)}
+    if patched[positions["file"]].count(positions["insideCodePoint"].encode()) != 1:
+        raise Blocked("the multi-byte character must occur once in the patched positions file")
+    return original, patched
+
+
+def position_checks(answers, state, fixture):
+    utf16, without, directive = (probe["id"] for probe in state.probes)
+    data = state.patched[fixture["positions"]["file"]]
+    return {"utf16": list(utf16_verdict(data, state.tokenOffset, state.position, answers[utf16],
+                                        ("checkout", fixture["positions"]["file"]))),
+            "declarationFlag": list(declaration_verdict(answers[utf16]["references"], answers[without]["references"],
+                                                        answers[utf16]["definition"])),
+            "lineDirective": list(directive_verdict(answers[directive]["definition"],
+                                                    ("checkout", fixture["positions"]["lineDirective"]["file"]), state.line))}
+
+
+def prepare_positions(args, fixture, root_lane, clone, ctx):
+    """Capture the oracle of the UTF-8/CRLF and //line patch in clone A, then restore it."""
+    lane = build_lane(args, root_lane.spec, ctx.work / "positions", {"checkout": clone}, gowork="off",
+                      patterns=root_lane.patterns, tests=True, filters=root_lane.filters,
+                      queries=root_lane.queries, name="positions")
+    baseline = guard.snapshot_checkout(clone)
+    original, patched = positions_contents(clone, fixture)
+    probes = positions_probes(fixture)
+    write_files(clone, patched)
+    try:
+        status, paths = changed(baseline, guard.snapshot_checkout(clone), sorted(patched))
+        if status != "PASS" or paths != sorted(patched):
+            raise Blocked("the positions patch changed unexpected files")
+        eligible, excluded = eligible_queries(clone, lane.scope, lane.files, probes)
+        if excluded:
+            raise Blocked(f"the positions probes do not resolve: {excluded}")
+        answers, trace = captured(args, lane, eligible)
+        offset, position = oracle.query_point(clone, probes[0])
+        line = oracle.query_point(clone, probes[2])[1]["line"]
+    finally:
+        write_files(clone, original)
+    if guard.snapshot_checkout(clone)["sha256"] != baseline["sha256"]:
+        raise Blocked("the positions oracle did not restore clone A")
+    data = patched[fixture["positions"]["file"]]
+    state = SimpleNamespace(lane=lane, baseline=baseline, original=original, patched=patched, probes=eligible,
+                            answers=answers, trace=trace, tokenOffset=offset, position=position, line=line,
+                            insideOffset=data.index(fixture["positions"]["insideCodePoint"].encode()) + 1)
+    unusable = {name: row for name, row in position_checks(answers, state, fixture).items() if row[0] != "PASS"}
+    if unusable:
+        raise Blocked(f"the positions oracle does not exercise the fixture: {unusable}")
+    return state
+
+
+def prepare_edits(args, fixture, nested_lane, nested_oracle, clone, ctx):
+    """Capture private-gopls states for the parent edits observed from the nested module in clone B."""
+    lane = build_lane(args, nested_lane.spec, ctx.work / "edits", {"checkout": clone / "gopls", "repository": clone},
+                      gowork="off", patterns=nested_lane.patterns, tests=True, filters=nested_lane.filters,
+                      queries=nested_lane.queries, name="edits")
+    if [query["id"] for query in lane.queries] != [query["id"] for query in nested_lane.queries]:
+        raise Blocked("clone B selects other nested queries than the prepared checkout")
+    changes = fixture["parentEdits"]
+    consumer = changes["invalidAPI"]["diagnosticFile"].removeprefix("gopls/")
+    baseline = guard.snapshot_checkout(clone)
+    states = {"baseline": {"diagnostics": clean_check(args, lane, consumer)}}
+    for name in ("body", "invalidAPI"):
+        edit = changes[name]
+        original = (clone / edit["file"]).read_bytes()
+        write_files(clone, {edit["file"]: apply_edit(original, edit)})
+        try:
+            status, paths = changed(baseline, guard.snapshot_checkout(clone), [edit["file"]])
+            if status != "PASS" or paths != [edit["file"]]:
+                raise Blocked(f"the {name} edit changed unexpected files")
+            if name == "body":
+                answers, trace = captured(args, lane)
+                states[name] = {"answers": answers, "runtime": trace, "observable": answers != nested_oracle,
+                                "diagnostics": clean_check(args, lane, consumer)}
+            else:
+                states[name] = {"diagnostic": frozen_diagnostic(args, lane, consumer, edit["diagnostic"])}
+        finally:
+            write_files(clone, {edit["file"]: original})
+    states["restored"] = {"diagnostics": clean_check(args, lane, consumer)}
+    if guard.snapshot_checkout(clone)["sha256"] != baseline["sha256"]:
+        raise Blocked("the parent edit oracles did not restore clone B")
+    return SimpleNamespace(lane=lane, baseline=baseline, states=states)
+
+
+def file_proxy(caches):
+    return "|".join((Path(cache) / "cache" / "download").as_uri() for cache in caches)
+
+
+def prepare_workspace(args, fixture, root_lane, nested_lane, clone, ctx):
+    """Create the go.work in clone C, prepare its sums offline, capture both bindings and remove it."""
+    work = ctx.work / "workspace"
+    work.mkdir()
+    union = work / "modcache"
+    union.mkdir()
+    caches = [root_lane.spec["moduleCache"], nested_lane.spec["moduleCache"]]
+    baseline = guard.snapshot_checkout(clone)
+    filters = workspace_filters(root_lane.filters, nested_lane.filters)
+    # The union cache is filled only from the two prepared caches through file proxies.
+    local = scale.environment(work, args.go, offline=True)
+    Path(local["HOME"]).mkdir()
+    local.update({key: root_lane.env[key] for key in ("GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED")},
+                 GOMODCACHE=str(union), GOCACHE=str(work / "build"), GOPROXY=file_proxy(caches), GOWORK="off")
+
+    def go(*words, env):
+        done = subprocess.run([str(args.go), *words], cwd=clone, env=env, capture_output=True, text=True,
+                              timeout=args.timeout, check=False)
+        if done.returncode:
+            raise Blocked(f"offline 'go {' '.join(words[:2])}' failed for the workspace lane: "
+                          + " ".join(done.stderr.split())[:400]
+                          + "; the two prepared module caches must hold the workspace's modules")
+
+    tags = "-tags=" + ",".join(root_lane.profile["tags"])
+    go("list", "-deps", "-test", "-pgo=off", "-json=Dir", tags, *root_lane.patterns, env=local)
+    go("work", "init", *(module if module == "." else "./" + module for module in fixture["workspace"]["modules"]), env=local)
+    go("mod", "download", env=dict(local, GOWORK=str(clone / "go.work")))
+    generated = sorted(name for name in fixture["workspace"]["editAuthority"] if (clone / name).exists())
+    status, paths = changed(baseline, guard.snapshot_checkout(clone), generated)
+    if status != "PASS" or paths != generated or "go.work" not in generated:
+        raise Blocked("preparing the workspace changed files outside go.work and go.work.sum")
+    inputs = {name: (clone / name).read_bytes() for name in generated}
+    spec = root_lane.spec
+    queries = deepcopy(root_lane.queries) + [dict(query, file="gopls/" + query["file"]) for query in nested_lane.queries]
+    try:
+        lane = build_lane(args, spec, work / "lane", {"checkout": clone}, gowork=str(clone / "go.work"), tests=True,
+                          patterns=workspace_patterns(root_lane.patterns, nested_lane.patterns), filters=filters,
+                          queries=queries, name="workspace", module_cache=union)
+        modules = profiles.main_modules(args.go, clone, clone, lane.env, fixture["workspace"]["modules"], args.timeout)
+        answers, trace = captured(args, lane)
+    finally:
+        remove_files(clone, generated)
+    if guard.snapshot_checkout(clone)["sha256"] != baseline["sha256"]:
+        raise Blocked("removing the workspace did not restore clone C")
+    restored = build_lane(args, spec, work / "restored", {"checkout": clone}, gowork="off", patterns=root_lane.patterns,
+                          tests=True, filters=filters, queries=deepcopy(root_lane.queries), name="workspace-restored",
+                          module_cache=union)
+    restored_answers, restored_trace = captured(args, restored)
+    return SimpleNamespace(lane=lane, restored=restored, answers=answers, restoredAnswers=restored_answers,
+                           inputs=inputs, generated=generated, baseline=baseline, filters=filters, modules=modules,
+                           traces={"workspace": trace, "restored": restored_trace},
+                           workspaceSHA256={name: hashlib.sha256(data).hexdigest() for name, data in inputs.items()})
+
+
+def prepare_method(args, fixture, spec, ctx):
+    """Write the controlled method corpus into an owned module and capture its native references."""
+    corpus, supported, refusals = method_corpus(fixture)
+    work = ctx.work / "method"
+    tree = work / "tree"
+    tree.mkdir(parents=True)
+    (tree / "go.mod").write_text(f"module {corpus['module']}\n\ngo {corpus['goVersion']}\n", encoding="utf-8")
+    for name, text in corpus["sources"].items():
+        (tree / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree / name).write_text(text, encoding="utf-8")
+    empty = work / "modcache"
+    empty.mkdir()
+    lane = build_lane(args, spec, work / "lane", {"checkout": tree.resolve()}, gowork="off", patterns=["./..."],
+                      tests=True, filters=[], queries=supported + refusals, name="method", module_cache=empty)
+    if lane.excluded:
+        raise Blocked(f"the method corpus queries do not resolve: {lane.excluded}")
+    answers, trace = captured(args, lane)
+    wrong = [query["id"] for query in supported if len(answers[query["id"]]["references"]) != query["expectedLocations"]]
+    if wrong:
+        raise Blocked(f"private gopls disagrees with the frozen method corpus counts: {wrong}")
+    return SimpleNamespace(lane=lane, supported=supported, refused=refusals, answers=answers, trace=trace)
+
+
+# ---- product helpers ---------------------------------------------------------------------------------------------
+
+@contextmanager
+def service(args, directory, env, name, trace, store=None):
+    """Run one daemon lifetime with its own log; a restarted lifetime waits for its own socket."""
+    stale = restart.socket_identity(directory / "broker.sock")
+    with (args.log_dir / f"{name}.log").open("xb") as log, \
+            scale_request_path.serve(SimpleNamespace(**vars(args), artifact_store=store), directory, env, log) as daemon, \
+            trace.own(daemon.pid, "broker"):
+        if stale is not None:
+            restart.await_rebind(directory / "broker.sock", stale, daemon, args.timeout)
+        yield daemon
+
+
+def service_env(lane, work, *, discover_workspace=False):
+    env = dict(lane.env, GOCACHE=str(work / "service-build"))
+    if discover_workspace:
+        # A profile with gowork "" discovers go.work per worktree; a daemon GOWORK would override it.
+        env.pop("GOWORK", None)
+    return env
+
+
+def register(args, directory, env, lane, root, name, *, gowork=None, filters=None, discovery="git"):
+    config = directory / f"project-{name}.json"
+    profile = {"goos": lane.env["GOOS"], "goarch": lane.env["GOARCH"], "cgo": lane.env["CGO_ENABLED"],
+               "gowork": lane.gowork if gowork is None else gowork, "indexTests": lane.tests,
+               "tags": lane.profile["tags"], "buildFlags": [lane.env["GOFLAGS"]], "env": {}}
+    scale.dump(config, {"root": str(root), "discovery": discovery,
+                        "directoryFilters": lane.filters if filters is None else filters, "profiles": {"default": profile}})
+    return scale_request_path.control(args, directory, env, "project", "add", "--config", config)
+
+
+@contextmanager
+def client(args, directory, env, root, trace, frontend="indexed"):
+    command = [args.broker, "mcp", "--root", root, "--runtime-dir", directory, "--" + frontend]
+    with scale.process(command, env, root, f"x-tools-{frontend}", trace.tree) as proc:
+        peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=False)
+        trace.call("initialize", peer.initialize, root)
+        yield peer
+
+
+def read(peer, lane, trace, queries=None, frontend="indexed"):
+    return navigation.mcp_answers(peer, lane.profile, frontend, lane.scope, lane.files, lane.root,
+                                  lane.queries if queries is None else queries, trace)
+
+
+def failure_code(error):
+    """Return the typed code of an RPC or indexed-tool failure, or None."""
+    if isinstance(error, scale.RPCError):
+        return error.failure
+    text = str(error)
+    if text.startswith("indexed query failed: "):
+        return text.removeprefix("indexed query failed: ")
+    if any(marker in text for marker in GENERATION_RACES):
+        return "not_ready"
+    return None
+
+
+def observe(peer, lane, trace, queries=None):
+    """Reduce one saved-file pass to its answers and binding, or to its typed failure."""
+    try:
+        answers, context = read(peer, lane, trace, queries)
+    except (scale.RPCError, ValueError) as error:
+        return {"kind": "error", "code": failure_code(error), "error": str(error)[:400]}
+    return {"kind": "ok", "answers": answers, "identity": context["identity"],
+            "mainModules": context["scope"].get("mainModules")}
+
+
+def attached(args, directory, env, lane, trace, queries=None):
+    """Return a probe that answers through a new indexed connection."""
+    def probe():
+        try:
+            with client(args, directory, env, lane.root, trace) as peer:
+                return observe(peer, lane, trace, queries)
+        except scale.RPCError as error:
+            return {"kind": "error", "code": error.failure, "error": str(error), "stage": "attach"}
+    return probe
+
+
+def earlier(row, modules, successor):
+    """Whether an answer comes from the binding or generation that the change under test replaces."""
+    if row["mainModules"] != modules:
+        return True
+    identity = row["identity"]
+    return (successor is not None and identity["contextId"] == successor["contextId"]
+            and identity["generation"] <= successor["generation"])
+
+
+def converge(probe, expected, deadline, *, label, modules=1, successor=None, tolerated=TRANSIENT, since=None):
+    """Repeat a probe until the expected binding answers; its first answer must equal the oracle."""
+    since = time.monotonic() if since is None else since
+    retries = Counter()
+    while True:
+        row = probe()
+        if row["kind"] == "ok" and not earlier(row, modules, successor):
+            if row["answers"] != expected:
+                raise navigation.CandidateFailure(compare(row["answers"], expected, label)[1])
+            return {"identity": row["identity"], "mainModules": row["mainModules"],
+                    "elapsedMs": (time.monotonic() - since) * 1000, "retries": dict(retries)}
+        if row["kind"] != "ok" and row["code"] not in tolerated:
+            raise navigation.CandidateFailure(f"{label} ended with {row['code']!r}: {row.get('error')}")
+        retries[row.get("code") or "earlier-state"] += 1
+        if time.monotonic() >= deadline:
+            raise navigation.CandidateFailure(f"{label} did not reach the expected state: {dict(retries)}")
+        time.sleep(.2)
+
+
+def follow(probe, expected, deadline, *, modules=1, waiting=TRANSIENT):
+    """An existing connection after a change must reach the new state or fail as a retired binding."""
+    while True:
+        row = probe()
+        if row["kind"] == "ok" and row["mainModules"] == modules:
+            if row["answers"] == expected:
+                return ["PASS", None], "followed"
+            return ["FAIL", "the existing connection answered differently from the new oracle"], "wrong"
+        if row["kind"] == "error" and row["code"] in freshness.RETIRED:
+            return ["PASS", None], row["code"]
+        if row["kind"] == "error" and row["code"] not in waiting:
+            return ["FAIL", f"the existing connection ended with {row['code']!r}, not a retired-binding error"], row["code"]
+        if time.monotonic() >= deadline:
+            return ["FAIL", "the existing connection kept answering from the replaced state"], row.get("code") or "earlier"
+        time.sleep(.2)
+
+
+def refused_state(probe, deadline):
+    """Repeat a probe until it is refused with a final code; earlier answers predate the change."""
+    attempts = Counter()
+    while True:
+        row = probe()
+        if row["outcome"] == "REFUSED" and row["errorCode"] not in TRANSIENT or time.monotonic() >= deadline:
+            return dict(row, attempts=dict(attempts))
+        attempts[row["errorCode"] or row["outcome"]] += 1
+        time.sleep(.2)
+
+
+def tool_outcome(peer, name, arguments):
+    """Reduce one raw tool call to its outcome, typed code, location or result count and fallback."""
+    try:
+        response = peer.call("tools/call", {"name": name, "arguments": arguments})
+    except scale.RPCError as error:
+        return {"kind": "error", "outcome": "REFUSED", "errorCode": error.failure, "fallback": False,
+                "locations": 0, "results": 0}
+    payload = response.get("structuredContent") or {}
+    kind, code, _ = capacity.classify({"result": response})
+    rejected = response.get("isError") is True and not payload.get("locations") and not payload.get("results")
+    return {"kind": kind, "outcome": "REFUSED" if rejected else "ACCEPTED", "errorCode": code,
+            "fallback": payload.get("engine") == "native-gopls", "locations": len(payload.get("locations") or []),
+            "results": len(payload.get("results") or []), "engine": payload.get("engine")}
+
+
+def refusal(peer, root, query, frontend):
+    """Ask every operation of one query and classify the replies as accepted or refused."""
+    offset, _ = oracle.query_point(root, query)
+    prefix = "goplsd_index_" if frontend == "indexed" else "goplsd_"
+    rows = {}
+    for operation in query["operations"]:
+        arguments = {"uri": (root / query["file"]).as_uri(), "byteOffset": offset}
+        if operation == "references":
+            arguments["includeDeclaration"] = query["includeDeclaration"]
+        rows[operation] = tool_outcome(peer, prefix + operation, arguments)
+    first = next(iter(rows.values()))
+    if any(row["outcome"] != first["outcome"] or row["errorCode"] != first["errorCode"] for row in rows.values()):
+        first = {"outcome": "MIXED", "errorCode": None, "fallback": any(row["fallback"] for row in rows.values())}
+    return {"outcome": first["outcome"], "errorCode": first["errorCode"], "fallback": first["fallback"], "operations": rows}
+
+
+def attach_refusal(args, directory, env, lane, query, frontend, trace):
+    try:
+        with client(args, directory, env, lane.root, trace, frontend) as peer:
+            return refusal(peer, lane.root, query, frontend)
+    except scale.RPCError as error:
+        return {"outcome": "REFUSED", "errorCode": error.failure, "fallback": False, "stage": "attach"}
+
+
+def batch_entry(root, query, operation):
+    offset, _ = oracle.query_point(root, query)
+    entry = {"operation": operation, "uri": (root / query["file"]).as_uri(), "byteOffset": offset}
+    if operation == "references":
+        entry["includeDeclaration"] = query["includeDeclaration"]
+    return entry
+
+
+def hybrid_single(peer, lane, query):
+    """Ask one hybrid references single and normalize its locations."""
+    offset, _ = oracle.query_point(lane.root, query)
+    arguments = {"uri": (lane.root / query["file"]).as_uri(), "byteOffset": offset,
+                 "includeDeclaration": query["includeDeclaration"]}
+    try:
+        response = peer.call("tools/call", {"name": "goplsd_references", "arguments": arguments})
+    except scale.RPCError as error:
+        return {"kind": "error", "code": error.failure}
+    payload = response.get("structuredContent") or {}
+    if response.get("isError"):
+        return {"kind": "error", "code": capacity.classify({"result": response})[1]}
+    try:
+        locations = navigation.normalized_locations(lane.scope, lane.files, payload.get("locations"))
+    except (OSError, ValueError) as error:
+        return {"kind": "invalid", "engine": payload.get("engine"), "error": str(error)}
+    return {"kind": "ok", "engine": payload.get("engine"), "coverage": payload.get("coverage"),
+            "references": [list(span) for span in locations]}
+
+
+def hybrid_verdict(rows, refused_ids, expected):
+    """Supported singles stay on the index; preregistered refusals use only the native-workspace fallback."""
+    for name, row in rows.items():
+        engine = "native-gopls" if name in refused_ids else "shared-index"
+        if row.get("kind") != "ok" or row.get("engine") != engine:
+            return "FAIL", f"hybrid {name} did not answer through {engine}: {row}"
+        if engine == "native-gopls" and row.get("coverage") != "native-workspace":
+            return "FAIL", f"hybrid {name} fell back outside the native workspace"
+        if row["references"] != expected[name]["references"]:
+            return "FAIL", f"hybrid {name} differs from the independent oracle"
+    return ("PASS", None) if rows else ("BLOCKED", "no hybrid single was recorded")
+
+
+@contextmanager
+def product_phase():
+    """Treat an error after oracle preflight as a candidate failure, as campaign replay does."""
+    try:
+        yield
+    except (restart.Blocked, navigation.CandidateFailure):
+        raise
+    except (oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS) as error:
+        raise navigation.CandidateFailure(str(error)) from error
+
+
+def run_cell(result, name, function, *arguments):
+    cell = result["cells"].setdefault(name, {"checks": {}})
+    result["stage"] = name
+    try:
+        with product_phase():
+            function(cell, *arguments)
+    except navigation.CandidateFailure as error:
+        cell["error"] = ["FAIL", str(error)]
+    except restart.Blocked as error:
+        cell["error"] = ["BLOCKED", str(error)]
+    finish(cell)
+
+
+# ---- product cells -----------------------------------------------------------------------------------------------
+
+def root_cells(cell, args, ctx, result):
+    """Root lane on the prepared checkout and clone A, then a cache-preserving restart."""
+    lane, expected, repeats = ctx.lanes["root"], ctx.oracles["root"], ctx.fixture["warmRepeats"]
+    env = service_env(lane, ctx.work / "root-service")
+    store = ctx.work / "store"
+    store.mkdir(mode=0o700)
+    with restart.owned_runtime() as directory:
+        with runtime.Trace() as owner, service(args, directory, env, "root", owner, store) as daemon:
+            register(args, directory, env, lane, lane.root, "root")
+            with runtime.Trace() as trace, trace.own(daemon.pid, "broker"), \
+                    client(args, directory, env, lane.root, trace) as peer:
+                # One timed pass per round: a retry would break the warm-round accounting.
+                answers, context = read(peer, lane, trace)
+                cell["checks"]["oracle"] = list(compare(answers, expected, "the root lane"))
+                cell["checks"]["testVariants"] = list(test_variant_verdict(ctx.testKinds))
+                cell["checks"]["fixtureProbes"] = list(fixture_probe_verdict(lane.excluded, answers, "root", ctx.fixture))
+                navigation.repeat_navigation(repeats, trace, answers, lambda: read(peer, lane, trace)[0])
+                recorded = deepcopy(trace.record())
+                try:
+                    metrics = runtime.navigation_metrics(recorded, answers, repeats)
+                    metrics["steadySampledMemoryBytes"] = steady_memory(recorded)
+                    cell["checks"]["metrics"] = ["PASS", None]
+                except ValueError as error:
+                    metrics = {}
+                    cell["checks"]["metrics"] = ["BLOCKED", f"the warm trace is incomplete: {error}"]
+                cell["batches"] = {"operations": sum(len(query["operations"]) for query in lane.queries)}
+                for size in (1, MAX_BATCH):
+                    batched, batch_context = navigation.indexed_batches(peer, lane.profile, lane.scope, lane.files,
+                                                                        lane.root, lane.queries, trace, size)
+                    cell["batches"][str(size)] = {"matches": batched == expected,
+                                                  "generation": batch_context["identity"]["generation"]}
+                cell["checks"]["batches"] = list(batch_sizes_verdict(cell["batches"]))
+                cell.update(context=context, metrics=metrics, runtime=recorded, coverage=coverage(answers),
+                            testFiles={"/".join(key): kind for key, kind in ctx.testKinds.items()})
+                if ctx.positions is None:
+                    result["cells"]["rootPositions"] = blocked_cell(ctx.blocked.get("rootPositions", "no positions oracle"))
+                else:
+                    run_cell(result, "rootPositions", positions_phase, args, ctx, directory, env, daemon, peer)
+                result["stage"] = "root"
+            try:
+                saved = scale_indexed_mcp.wait_for_saves(args, directory, env)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                saved = {"error": str(error)}
+        run_cell(result, "restart", restart_phase, args, ctx, directory, env, store,
+                 {"saved": saved, "runtime": deepcopy(owner.record())})
+
+
+def positions_phase(cell, args, ctx, directory, env, daemon, prepared_peer):
+    """Clone A: UTF-8/CRLF and //line patch, an offset inside a code point, sibling isolation, restore."""
+    lane, expected, state, fixture = ctx.lanes["root"], ctx.oracles["root"], ctx.positions, ctx.fixture
+    clone = state.lane
+    with runtime.Trace() as trace, trace.own(daemon.pid, "broker"), \
+            client(args, directory, env, clone.root, trace) as peer:
+        baseline = converge(lambda: observe(peer, clone, trace), expected, time.monotonic() + args.timeout,
+                            label="clone A before the patch")
+        sibling_before = observe(prepared_peer, lane, trace)
+        if sibling_before["kind"] != "ok":
+            raise navigation.CandidateFailure(f"the prepared checkout failed before clone A's patch: {sibling_before}")
+        write_files(clone.root, state.patched)
+        try:
+            patched = converge(lambda: observe(peer, clone, trace, state.probes), state.answers,
+                               time.monotonic() + args.timeout, successor=baseline["identity"],
+                               label="clone A after the patch")
+            cell["checks"]["oracle"] = ["PASS", None]
+            cell["checks"].update(position_checks(state.answers, state, fixture))
+            arguments = {"uri": (clone.root / fixture["positions"]["file"]).as_uri(), "byteOffset": state.insideOffset}
+            inside = {"indexed": tool_outcome(peer, "goplsd_index_definition", arguments)}
+            with client(args, directory, env, clone.root, trace, "hybrid") as hybrid:
+                inside["hybrid"] = tool_outcome(hybrid, "goplsd_definition", arguments)
+            cell["insideCodePoint"] = inside
+            cell["checks"]["insideCodePoint"] = list(refusal_verdict(inside, None, "a byte offset inside a code point"))
+            sibling = observe(prepared_peer, lane, trace)
+            isolated = (sibling["kind"] == "ok" and sibling["answers"] == expected
+                        and sibling["identity"] == sibling_before["identity"])
+            cell["checks"]["siblingIsolation"] = (["PASS", None] if isolated else
+                                                  ["FAIL", f"the prepared checkout changed with clone A's patch: {summary(sibling)}"])
+        finally:
+            write_files(clone.root, state.original)
+        restored = converge(lambda: observe(peer, clone, trace), expected, time.monotonic() + args.timeout,
+                            successor=patched["identity"], label="clone A after the restore")
+    if guard.snapshot_checkout(clone.root)["sha256"] != state.baseline["sha256"]:
+        raise navigation.CandidateFailure("clone A differs from its baseline after the restore")
+    cell.update(baseline=baseline, patched=patched, restored=restored, runtime=deepcopy(trace.record()),
+                coverage=coverage(state.answers, inside))
+
+
+def restart_phase(cell, args, ctx, directory, env, store, first):
+    lane, expected = ctx.lanes["root"], ctx.oracles["root"]
+    cell["firstLifetime"] = first
+    saved = first["saved"]
+    if not saved.get("saved") or saved.get("failed") or saved.get("dropped") or saved.get("error"):
+        cell["checks"]["store"] = ["FAIL", f"the first lifetime did not leave a drained artifact store: {saved}"]
+        return
+    started = time.monotonic()
+    with runtime.Trace() as owner, service(args, directory, env, "root-restart", owner, store):
+        register(args, directory, env, lane, lane.root, "root")
+        with runtime.Trace() as trace:
+            answered = converge(attached(args, directory, env, lane, trace), expected, started + args.timeout,
+                                label="the restarted root lane", since=started)
+        counters = scale_indexed_mcp.service_state(args, directory, env)
+    hits, errors = counters.get("storeHits"), counters.get("storeErrors")
+    cell["checks"]["store"] = (["PASS", None] if type(hits) is int and hits > 0 and errors == 0 else
+                               ["FAIL", f"the restart restored {hits} artifacts with {errors} store errors"])
+    cell.update(first=answered, counters=counters, runtime=deepcopy(owner.record()),
+                metrics={"firstCorrectAnswerMs": answered["elapsedMs"]})
+
+
+def without_tests_phase(cell, args, ctx):
+    """Test-excluded lane: mirror oracle, explicit test-file refusals, a mixed strict batch, restored latest."""
+    lane, expected, fixture = ctx.lanes["rootWithoutTests"], ctx.oracles["rootWithoutTests"], ctx.fixture
+    cell["mirrorProof"] = ctx.mirrorProof
+    cell["checks"]["mirrorProof"] = ["PASS", None]
+    env = service_env(lane, ctx.work / "without-service")
+    _, refusals = oracle.read_campaign_queries(ctx.inputs.prepared, sorted(lane.profile["indexedRefusals"]))
+    batch = fixture["mixedBatch"]
+    supported = next((query for query in lane.queries if query["id"] == batch["supported"]), None)
+    rejected = next((query for query in refusals if query["id"] == batch["refused"]), None)
+    if supported is None or rejected is None:
+        raise Blocked("the mixed batch queries do not resolve in the test-excluded lane")
+    entries = [batch_entry(lane.root, supported, batch["operation"]), batch_entry(lane.root, rejected, batch["operation"])]
+    with restart.owned_runtime() as directory, runtime.Trace() as trace, \
+            service(args, directory, env, "without-tests", trace):
+        register(args, directory, env, lane, lane.root, "without-tests")
+        with client(args, directory, env, lane.root, trace) as indexed, \
+                client(args, directory, env, lane.root, trace, "hybrid") as hybrid:
+            first = converge(lambda: observe(indexed, lane, trace), expected, time.monotonic() + args.timeout,
+                             label="the test-excluded lane")
+            cell["checks"]["oracle"] = ["PASS", None]
+            leaked = test_locations(expected)
+            cell["checks"]["noTestLocations"] = (["PASS", None] if not leaked else
+                                                 ["FAIL", f"test-excluded answers name test files: {leaked[:3]}"])
+            rows = {frontend: navigation.navigation_refusals(peer, lane.scope, lane.files, lane.root, refusals,
+                                                             lane.profile, frontend, trace)
+                    for frontend, peer in (("indexed", indexed), ("hybrid", hybrid))}
+            flat = {f"{frontend}/{name}": row for frontend, observed in rows.items() for name, row in observed.items()}
+            codes = {code for key in ("indexedRefusals", "hybridRefusals") for code in lane.profile[key].values()}
+            cell["checks"]["refusals"] = list(refusal_verdict(flat, codes, "test-file probe"))
+            mixed = {"indexed": tool_outcome(indexed, "goplsd_index_batch", {"queries": entries}),
+                     "hybrid": tool_outcome(hybrid, "goplsd_index_batch", {"queries": entries})}
+            cell["checks"]["mixedBatch"] = list(batch_verdict(mixed))
+            latest, _ = navigation.indexed_batches(indexed, lane.profile, lane.scope, lane.files, lane.root, lane.queries,
+                                                   trace, MAX_BATCH)
+            cell["checks"]["restoredLatest"] = list(compare(latest, expected, "the latest batch after the failed batch"))
+        cell.update(first=first, refusals=rows, mixedBatch=mixed, runtime=deepcopy(trace.record()),
+                    coverage=coverage(expected, flat))
+
+
+def nested_phase(cell, args, ctx):
+    """Nested gopls lane: parent-module navigation, a native LSP client and a refused two-folder client."""
+    lane, expected, fixture = ctx.lanes["nested"], ctx.oracles["nested"], ctx.fixture
+    env = service_env(lane, ctx.work / "nested-service")
+    with restart.owned_runtime() as directory, runtime.Trace() as trace, service(args, directory, env, "nested", trace):
+        register(args, directory, env, lane, lane.root, "nested")
+        with client(args, directory, env, lane.root, trace) as peer:
+            first = converge(lambda: observe(peer, lane, trace), expected, time.monotonic() + args.timeout,
+                             label="the nested lane")
+        cell["checks"]["oracle"] = ["PASS", None]
+        cell["checks"]["fixtureProbes"] = list(fixture_probe_verdict(lane.excluded, expected, "nested", fixture))
+        if fixture["nestedParent"]["probe"] not in expected:
+            cell["checks"]["nestedParent"] = ["BLOCKED", "the nested parent probe did not resolve"]
+        elif "root" not in ctx.oracles:
+            cell["checks"]["nestedParent"] = ["BLOCKED", "the root oracle is missing"]
+        else:
+            cell["checks"]["nestedParent"] = list(nested_parent_verdict(expected, ctx.oracles["root"], fixture))
+        with scale.lsp(args, env, lane.root, "broker", directory, trace.tree, profile_env={}) as editor:
+            trace.call("initialize", editor.initialize, lane.root)
+            native = {query["id"]: navigation.query(editor, lane.root, query, lane.scope, lane.files, trace)
+                      for query in lane.queries}
+        cell["checks"]["lsp"] = list(compare(native, expected, "the goplsd lsp client"))
+        cell["multiFolder"] = multi_folder(args, directory, env, lane.root, ctx.inputs.repository)
+        cell["checks"]["multiFolder"] = (["PASS", None] if cell["multiFolder"].get("code") == "ambiguous_context" else
+                                         ["FAIL", f"a two-folder LSP client was not refused as ambiguous: {cell['multiFolder']}"])
+        cell.update(first=first, runtime=deepcopy(trace.record()), coverage=coverage(expected))
+
+
+def multi_folder(args, directory, env, root, parent):
+    """Initialize goplsd lsp with the nested and parent folders; it must refuse rather than pick one."""
+    folders = [{"uri": path.as_uri(), "name": path.name} for path in (root, parent)]
+    with scale.process([args.broker, "lsp", "--root", root, "--runtime-dir", directory], env, root,
+                       "x-tools-two-folders", None) as proc:
+        peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout)
+        try:
+            peer.call("initialize", {"processId": os.getpid(), "rootUri": root.as_uri(), "workspaceFolders": folders,
+                                     "capabilities": {}})
+        except scale.RPCError as error:
+            return {"kind": "error", "code": error.failure}
+        except (EOFError, TimeoutError) as error:
+            return {"kind": "closed", "code": None, "error": str(error)}
+    return {"kind": "ok", "code": None}
+
+
+def parent_edits_phase(cell, args, ctx):
+    """Clone B: a parent body edit and an invalid public API edit observed by the nested consumer."""
+    state, fixture, expected = ctx.edits, ctx.fixture, ctx.oracles["nested"]
+    lane, invalid, body = state.lane, fixture["parentEdits"]["invalidAPI"], fixture["parentEdits"]["body"]
+    repository = lane.roots["repository"]
+    consumer = invalid["diagnosticFile"].removeprefix("gopls/")
+    probe = next((query for query in lane.queries if query["file"] == consumer), lane.queries[0])
+    env = service_env(lane, ctx.work / "edits-service")
+
+    def deadline():
+        return time.monotonic() + args.timeout
+
+    with restart.owned_runtime() as directory, runtime.Trace() as trace, service(args, directory, env, "parent-edits", trace):
+        register(args, directory, env, lane, lane.root, "parent-edits")
+        with client(args, directory, env, lane.root, trace) as peer:
+            def resident():
+                return observe(peer, lane, trace)
+
+            baseline = converge(resident, expected, deadline(), label="clone B before the parent edits")
+            original = (repository / body["file"]).read_bytes()
+            write_files(repository, {body["file"]: apply_edit(original, body)})
+            try:
+                edited = converge(resident, state.states["body"]["answers"], deadline(), successor=baseline["identity"],
+                                  label="the nested lane after the parent body edit")
+            finally:
+                write_files(repository, {body["file"]: original})
+            restored = converge(resident, expected, deadline(), successor=edited["identity"],
+                                label="the nested lane after the body edit was restored")
+            cell["checks"]["oracle"] = ["PASS", None]
+            original = (repository / invalid["file"]).read_bytes()
+            write_files(repository, {invalid["file"]: apply_edit(original, invalid)})
+            try:
+                limit = deadline()
+                rows = {"resident": refused_state(lambda: refusal(peer, lane.root, probe, "indexed"), limit)}
+                for frontend in ("indexed", "hybrid"):
+                    rows[frontend] = refused_state(lambda frontend=frontend: attach_refusal(
+                        args, directory, env, lane, probe, frontend, trace), limit)
+            finally:
+                write_files(repository, {invalid["file"]: original})
+                repaired_at = time.monotonic()
+            cell["checks"]["invalidAPI"] = list(refusal_verdict(rows, set(invalid["errorCodes"]), "the invalid API state"))
+            repair = converge(attached(args, directory, env, lane, trace), expected, repaired_at + args.timeout,
+                              tolerated=(*TRANSIENT, restart.LOAD_FAILURE), since=repaired_at,
+                              label="a new connection after the API repair")
+            cell["checks"]["recovery"], ending = follow(resident, expected, deadline(),
+                                                        waiting=(*TRANSIENT, restart.LOAD_FAILURE))
+    if guard.snapshot_checkout(repository)["sha256"] != state.baseline["sha256"]:
+        raise navigation.CandidateFailure("clone B differs from its baseline after the parent edits")
+    cell.update(baseline=baseline, body={"edited": edited, "restored": restored, "observable": state.states["body"]["observable"]},
+                invalidAPI={"probe": probe["id"], "refusals": rows, "diagnostic": state.states["invalidAPI"]},
+                repair=repair, residentAfterRepair=ending, metrics={"recoveryMs": repair["elapsedMs"]},
+                runtime=deepcopy(trace.record()))
+
+
+def workspace_phase(cell, args, ctx):
+    """Clone C: add the generated go.work, reconnect to both modules, remove it and reconnect to the root alone."""
+    ws = ctx.workspace
+    lane, alone, root = ws.lane, ws.restored, ws.lane.root
+    root_ids = {query["id"] for query in alone.queries}
+    root_queries = [query for query in lane.queries if query["id"] in root_ids]
+    joined_root = {name: ws.answers[name] for name in root_ids}
+    env = service_env(lane, ctx.work / "workspace-service", discover_workspace=True)
+
+    def deadline():
+        return time.monotonic() + args.timeout
+
+    with restart.owned_runtime() as directory, runtime.Trace() as trace, service(args, directory, env, "workspace", trace):
+        register(args, directory, env, alone, root, "workspace", gowork="", filters=ws.filters)
+        with client(args, directory, env, root, trace) as before:
+            initial = converge(lambda: observe(before, alone, trace), ws.restoredAnswers, deadline(),
+                               label="clone C before go.work")
+            try:
+                # Sums first, so the new binding never sees a go.work without them.
+                write_files(root, {name: ws.inputs[name] for name in ws.generated if name != "go.work"})
+                write_files(root, {"go.work": ws.inputs["go.work"]})
+                joined = converge(attached(args, directory, env, lane, trace), ws.answers, deadline(), modules=2,
+                                  tolerated=BINDING_CHANGE, label="a new connection after go.work was added")
+                added, added_ending = follow(lambda: observe(before, lane, trace, root_queries), joined_root, deadline(),
+                                             modules=2)
+                with client(args, directory, env, root, trace) as during:
+                    converge(lambda: observe(during, lane, trace), ws.answers, deadline(), modules=2,
+                             tolerated=BINDING_CHANGE, label="a workspace connection")
+                    remove_files(root, ws.generated)
+                    removed, removed_ending = follow(lambda: observe(during, lane, trace, root_queries),
+                                                     ws.restoredAnswers, deadline(), modules=1)
+            finally:
+                remove_files(root, ws.generated)
+        rebound = converge(attached(args, directory, env, alone, trace), ws.restoredAnswers, deadline(), modules=1,
+                           tolerated=BINDING_CHANGE, label="a new connection after go.work was removed")
+    cell["checks"]["oracle"] = ["PASS", None]
+    failures = [reason for status, reason in (added, removed) if status != "PASS"]
+    if guard.snapshot_checkout(root)["sha256"] != ws.baseline["sha256"]:
+        failures.append("clone C differs from its baseline after the workspace removal")
+    if joined["identity"]["contextId"] in (initial["identity"]["contextId"], rebound["identity"]["contextId"]):
+        failures.append("the workspace and root-only bindings share one context")
+    cell["checks"]["bindings"] = ["FAIL", "; ".join(failures)] if failures else ["PASS", None]
+    cell.update(initial=initial, joined=joined, rebound=rebound, mainModules=ws.modules, generated=ws.generated,
+                existing={"workspaceAdded": added_ending, "workspaceRemoved": removed_ending},
+                workspaceSHA256=ws.workspaceSHA256, runtime=deepcopy(trace.record()), coverage=coverage(ws.answers))
+
+
+def method_phase(cell, args, ctx):
+    """Method corpus: supported cases match, constraint and local-type cases refuse, hybrid falls back."""
+    method = ctx.method
+    lane, code = method.lane, ctx.fixture["methodBoundary"]["refusalCode"]
+    expected = {query["id"]: method.answers[query["id"]] for query in method.supported}
+    env = service_env(lane, ctx.work / "method-service")
+    with restart.owned_runtime() as directory, runtime.Trace() as trace, \
+            service(args, directory, env, "method-boundary", trace):
+        register(args, directory, env, lane, lane.root, "method-boundary", discovery="none")
+        with client(args, directory, env, lane.root, trace) as indexed, \
+                client(args, directory, env, lane.root, trace, "hybrid") as hybrid:
+            first = converge(lambda: observe(indexed, lane, trace, method.supported), expected,
+                             time.monotonic() + args.timeout, label="the supported method cases")
+            cell["checks"]["supported"] = ["PASS", None]
+            refusals = {query["id"]: refusal(indexed, lane.root, query, "indexed") for query in method.refused}
+            cell["checks"]["indexedRefusals"] = list(refusal_verdict(refusals, {code}, "method boundary"))
+            singles = {query["id"]: hybrid_single(hybrid, lane, query) for query in method.supported + method.refused}
+            cell["checks"]["hybridFallback"] = list(hybrid_verdict(singles, {query["id"] for query in method.refused},
+                                                                   method.answers))
+    cell["checks"]["oracle"] = [worst([cell["checks"]["supported"][0], cell["checks"]["hybridFallback"][0]]),
+                                cell["checks"]["hybridFallback"][1]]
+    fallback = sum(row.get("engine") == "native-gopls" for row in singles.values())
+    cell.update(first=first, refusals=refusals, hybrid=singles, runtime=deepcopy(trace.record()),
+                coverage=coverage(expected, refusals, fallback))
+
+
+# ---- driver ------------------------------------------------------------------------------------------------------
+
+DEPENDENTS = {"root": ("root", "rootPositions", "restart", "workspace"), "rootWithoutTests": ("withoutTests",),
+              "nested": ("nested", "parentEdits", "workspace")}
+
+
+def oracle_step(ctx, cells, label, function, *arguments):
+    """Run one oracle preparation; a failure blocks the dependent cells, never the others."""
+    try:
+        return function(*arguments)
+    except (oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS) as error:
+        for cell in cells:
+            ctx.blocked.setdefault(cell, f"{label}: {error}")
+        return None
+
+
+def prepared_lanes(args, ctx):
+    """Select the three prepared profiles and capture their oracles, the test-free one from its mirror."""
+    fixture, inputs = ctx.fixture, ctx.inputs
+    catalog = {query["id"]: query for query in profiles.corpus_queries(fixture["corpus"])}
+    for key, name in fixture["profiles"].items():
+        spec, cells = inputs.specs[key], DEPENDENTS[key]
+        _, _, selected = profiles.load_recipe(inputs.source, name)
+        roots = {identity: Path(path).resolve(strict=True) for identity, path in spec["original"]["roots"].items()}
+        probes = fixture["probes"]["nested" if key == "nested" else "root"]
+        queries = relative_queries([catalog[query["id"]] for query in selected] + probes,
+                                   roots["checkout"].relative_to(inputs.repository))
+        lane = oracle_step(ctx, cells, f"{name} lane", build_lane, args, spec, ctx.work / f"lane-{key}", roots,
+                           gowork=spec["original"]["workspace"], patterns=spec["original"]["patterns"],
+                           tests=spec["indexTests"], filters=spec["directoryFilters"], queries=queries, name=name)
+        if lane is None:
+            continue
+        ctx.lanes[key] = lane
+        target = lane
+        if not spec["indexTests"]:
+            mirror = {identity: Path(path).resolve(strict=True) for identity, path in spec["mirror"]["roots"].items()}
+            target = oracle_step(ctx, cells, "test-free mirror", build_lane, args, spec, ctx.work / f"mirror-{key}",
+                                 mirror, gowork=spec["mirror"]["workspace"], patterns=spec["mirror"]["patterns"],
+                                 tests=False, filters=spec["directoryFilters"], queries=lane.queries, name=name + "-mirror")
+            if target is None:
+                continue
+            if target.excluded:
+                ctx.blocked["withoutTests"] = f"the mirror omits queries the original selects: {target.excluded}"
+                continue
+            ctx.mirrorProof = oracle_step(ctx, cells, "mirror proof", oracle_test_scope.verify, args.go,
+                                          (lane.roots, lane.env, lane.patterns), (target.roots, target.env, target.patterns),
+                                          lane.scope.fixed, spec["tags"], args.timeout)
+            if ctx.mirrorProof is None:
+                continue
+        observed = oracle_step(ctx, cells, f"{name} oracle", captured, args, target)
+        if observed is None:
+            continue
+        ctx.oracles[key], ctx.oracleTraces[key] = observed
+        if key == "root":
+            ctx.testKinds = test_kinds(observed[0], lambda identity, root=lane.root: (root / identity[1]).read_bytes())
+
+
+def oracle_record(ctx):
+    record = {"blocked": ctx.blocked, "answers": ctx.oracles, "runtime": ctx.oracleTraces,
+              "excluded": {key: lane.excluded for key, lane in ctx.lanes.items()},
+              "mirrorProof": ctx.mirrorProof, "testFiles": {"/".join(key): kind for key, kind in ctx.testKinds.items()}}
+    if ctx.positions:
+        record["positions"] = {"answers": ctx.positions.answers, "runtime": ctx.positions.trace,
+                               "insideOffset": ctx.positions.insideOffset}
+    if ctx.edits:
+        record["parentEdits"] = ctx.edits.states
+    if ctx.workspace:
+        record["workspace"] = {"answers": ctx.workspace.answers, "restored": ctx.workspace.restoredAnswers,
+                               "mainModules": ctx.workspace.modules, "workspaceSHA256": ctx.workspace.workspaceSHA256,
+                               "runtime": ctx.workspace.traces}
+    if ctx.method:
+        record["methodBoundary"] = {"answers": ctx.method.answers, "runtime": ctx.method.trace}
+    return record
+
+
+def product_cells(args, ctx, result):
+    """Run every cell whose oracle exists; a cell without one stays BLOCKED with the oracle's reason."""
+    phases = (("root", root_cells, (args, ctx, result)), ("withoutTests", without_tests_phase, (args, ctx)),
+              ("nested", nested_phase, (args, ctx)), ("parentEdits", parent_edits_phase, (args, ctx)),
+              ("workspace", workspace_phase, (args, ctx)), ("methodBoundary", method_phase, (args, ctx)))
+    for name, function, arguments in phases:
+        if name in ctx.blocked:
+            result["cells"][name] = blocked_cell(ctx.blocked[name])
+        else:
+            run_cell(result, name, function, *arguments)
+    for name in CELLS:
+        if "status" not in result["cells"].get(name, {}):
+            reason = ctx.blocked.get(name) or ("the root lane failed before this cell"
+                                               if name in ("rootPositions", "restart") else "not executed")
+            result["cells"][name] = blocked_cell(reason)
+
+
+def run(args, work, result):
+    fixture = load_fixture()
+    inputs = preflight(args, fixture)
+    result["identity"] = inputs.identity
+    result["stage"] = "oracles"
+    ctx = SimpleNamespace(work=work, fixture=fixture, inputs=inputs, lanes={}, oracles={}, oracleTraces={}, blocked={},
+                          positions=None, edits=None, workspace=None, method=None, mirrorProof=None, testKinds={})
+    try:
+        with guard.read_only_checkout(inputs.repository) as checkout:
+            result["checkouts"] = {"repository": checkout}
+            with clones(inputs.repository, fixture["revision"], work / "clones", ("a", "b", "c")) as trees:
+                prepared = guard.snapshot_checkout(inputs.repository)["sha256"]
+                if any(guard.snapshot_checkout(tree)["sha256"] != prepared for tree in trees.values()):
+                    raise Blocked("a disposable clone differs from the prepared checkout bytes")
+                with guard.read_only_checkout(inputs.specs["rootWithoutTests"]["mirror"]["roots"]["checkout"]) as mirror:
+                    prepared_lanes(args, ctx)
+                result["checkouts"]["mirror"] = mirror
+                root, nested = ctx.lanes.get("root"), ctx.lanes.get("nested")
+                ctx.method = oracle_step(ctx, ["methodBoundary"], "method oracle", prepare_method, args, fixture,
+                                         inputs.specs["root"], ctx)
+                if root is not None and "root" in ctx.oracles:
+                    ctx.positions = oracle_step(ctx, ["rootPositions"], "positions oracle", prepare_positions, args,
+                                                fixture, root, trees["a"], ctx)
+                if nested is not None and "nested" in ctx.oracles:
+                    ctx.edits = oracle_step(ctx, ["parentEdits"], "parent edit oracles", prepare_edits, args, fixture,
+                                            nested, ctx.oracles["nested"], trees["b"], ctx)
+                if root is not None and nested is not None:
+                    ctx.workspace = oracle_step(ctx, ["workspace"], "workspace oracles", prepare_workspace, args,
+                                                fixture, root, nested, trees["c"], ctx)
+                result["oracle"] = oracle_record(ctx)
+                product_cells(args, ctx, result)
+    except guard.EvidenceError as error:
+        raise navigation.CandidateFailure(str(error)) from error
+
+
+def scope_argument(text):
+    name, separator, path = text.partition("=")
+    if not separator or not name or not path:
+        raise argparse.ArgumentTypeError("use PROFILE=PATH/scope.json")
+    return name, Path(path).resolve()
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--prepared", type=Path, required=True, help="prepare-source directory for x-tools-current")
+    parser.add_argument("--scope", type=scope_argument, action="append", required=True,
+                        help="PROFILE=PATH of a prepared scope.json; give tools, tools-without-tests and gopls-source")
+    parser.add_argument("--broker", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    parser.add_argument("--go", default="go")
+    parser.add_argument("--budget", type=Path, help="frozen x-tools-current performance and recovery budget")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--log-dir", type=Path, required=True, help="a new directory for the service logs")
+    parser.add_argument("--timeout", type=int, default=600)
+    args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    names = [name for name, _ in args.scope]
+    if len(names) != len(set(names)):
+        parser.error("each --scope profile must be unique")
+    args.scope = dict(args.scope)
+    return args
+
+
+def main(argv):
+    args = parse_args(argv)
+    result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(), "cells": {}}
+    budget = None
+    try:
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+        args.manifest = args.manifest.resolve(strict=True)
+        args.backend_manifest = args.manifest
+        args.extended, args.mode = False, "wall"
+        if args.budget is not None:
+            budget = json.loads(args.budget.read_text(encoding="utf-8"))
+        args.log_dir.mkdir(parents=True)
+        with tempfile.TemporaryDirectory(prefix="si-x-tools-") as directory:
+            run(args, Path(directory).resolve(), result)
+        result.update(reduce_result(result, budget), stage="complete")
+    except navigation.CandidateFailure as error:
+        result.update(status="FAIL", reason=str(error))
+    except (oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS) as error:
+        result.update(status="BLOCKED", reason=str(error))
+    if result["cells"] and "criteria" not in result:
+        result["criteria"] = reduce_result(result, budget)["criteria"]
+    if "identity" in result:
+        try:
+            result["system"] = runtime.observed_system(args.go, (args.prepared / "repository").resolve())
+        except ENVIRONMENT_ERRORS as error:
+            result["system"] = {"error": str(error)}
+    scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
+    return 0 if result["status"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
