@@ -464,12 +464,26 @@ class KeyChangeTests(unittest.TestCase):
 
 
 class FullFileSystemTests(unittest.TestCase):
+    # The first-load batch of a real corpus, dropped whole because it did not fit.
+    DROPPED = {"saved": 0, "failed": 3197, "dropped": 0, "pending": 0}
+
     @staticmethod
-    def life(unavailable=None, store=None, errors=0, saved=None):
+    def life(unavailable=None, store=None, errors=0, saved=None, edit=None):
         index = {"artifactStore": store} if store else {}
         if unavailable:
             index["artifactStoreUnavailable"] = unavailable
-        return {"index": index, "saved": saved, "answers": {"counters": counters(hits=2, errors=errors)}}
+        return {"index": index, "saved": saved, "edit": edit, "answers": {"counters": counters(hits=2, errors=errors)}}
+
+    @staticmethod
+    def edit(saved, failed=3197, errors=0):
+        """The recovered lifetime's cumulative save counters after the edit's batch drained."""
+        return {"file": "pkg/leaf.go", "saved": {"saved": saved, "failed": failed, "dropped": 0, "pending": 0},
+                "answers": {"counters": counters(errors=errors)}}
+
+    def verdict(self, recovered):
+        full = self.life(unavailable="no space left")
+        filling = self.life(store={"saved": 3, "failed": 2})
+        return restart.full_filesystem_verdict(full, filling, recovered)[0]
 
     def test_the_capacity_policy_needs_each_phase(self):
         full = self.life(unavailable="no space left")
@@ -483,6 +497,31 @@ class FullFileSystemTests(unittest.TestCase):
                        self.life(saved={"saved": 0})):
             with self.subTest(recovered=broken):
                 self.assertEqual(restart.full_filesystem_verdict(full, filling, broken)[0], "FAIL")
+
+    def test_a_dropped_first_batch_passes_when_the_batch_after_an_edit_is_saved(self):
+        recovered = self.life(saved=self.DROPPED, edit=self.edit(saved=1))
+        self.assertEqual(self.verdict(recovered), "PASS")
+        self.assertEqual(restart.recovery_evidence(recovered),
+                         {"firstLoad": {"saved": 0, "failed": 3197, "dropped": 0, "artifacts": 3197},
+                          "edit": {"file": "pkg/leaf.go", "batch": {"saved": 1, "failed": 0, "dropped": 0}}})
+
+    def test_nothing_saved_even_after_the_edit_fails(self):
+        self.assertEqual(self.verdict(self.life(saved=self.DROPPED, edit=self.edit(saved=0, failed=3198))), "FAIL")
+        self.assertEqual(self.verdict(self.life(saved=self.DROPPED)), "FAIL")
+        self.assertEqual(self.verdict(self.life(saved=None)), "FAIL")
+
+    def test_an_unavailable_store_fails_despite_a_saved_edit(self):
+        self.assertEqual(self.verdict(self.life(unavailable="no space left", saved=self.DROPPED, edit=self.edit(saved=1))), "FAIL")
+
+    def test_a_damaged_payload_read_fails_before_or_after_the_edit(self):
+        self.assertEqual(self.verdict(self.life(errors=1, saved=self.DROPPED, edit=self.edit(saved=1))), "FAIL")
+        self.assertEqual(self.verdict(self.life(saved=self.DROPPED, edit=self.edit(saved=1, errors=1))), "FAIL")
+
+    def test_a_first_batch_that_fit_passes_without_an_edit(self):
+        recovered = self.life(saved={"saved": 3197, "failed": 0, "dropped": 0, "pending": 0})
+        self.assertEqual(self.verdict(recovered), "PASS")
+        self.assertEqual(restart.recovery_evidence(recovered),
+                         {"firstLoad": {"saved": 3197, "failed": 0, "dropped": 0, "artifacts": 3197}, "edit": None})
 
     def test_fill_writes_until_the_file_system_refuses(self):
         class Volume:
@@ -537,6 +576,77 @@ class FullFileSystemTests(unittest.TestCase):
         with mock.patch.object(restart.sys, "platform", "linux"), self.assertRaisesRegex(restart.Blocked, "small-filesystem"):
             with restart.small_filesystem(Path("/nonexistent"), None):
                 pass
+
+
+class RecoveredLifeTests(unittest.TestCase):
+    """Drive the recovered lifetime with stand-ins for the service and its client."""
+
+    source = b"package leaf\n\nfunc F() {}\n"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        (self.root / "pkg").mkdir()
+        self.path = self.root / "pkg" / "leaf.go"
+        self.path.write_bytes(self.source)
+        self.scenarios = restart.Scenarios.__new__(restart.Scenarios)
+        self.scenarios.args, self.scenarios.spec = SimpleNamespace(timeout=5), {}
+        self.scenarios.expected = {"answers": {}, "checkoutSHA256": "prepared"}
+        self.scenarios.queries = [{"file": "pkg/leaf.go"}]
+        self.calls = []
+
+    def run_life(self, drains, fail_edited=False):
+        def answers(peer, trace, directory, env=None, *, tree=None, expected=None, previous=None, **_):
+            self.calls.append({"expected": expected["checkoutSHA256"], "previous": previous, "source": self.path.read_bytes()})
+            if previous is not None and fail_edited:
+                raise restart.navigation.CandidateFailure("saved navigation differs from the frozen oracle")
+            return {"identity": {"contextId": "c-1", "generation": len(self.calls)}, "counters": counters()}
+
+        @contextmanager
+        def service(*_):
+            yield None, None, "p-1"
+
+        class Trace:
+            def __enter__(self):
+                return self
+            def __exit__(self, *_):
+                return False
+            def record(self):
+                return {"operations": []}
+
+        self.scenarios.answers = answers
+        tree = (self.root, {"GOWORK": "off"}, None, set())
+        with mock.patch.object(restart, "service", service), mock.patch.object(restart.runtime, "Trace", Trace), \
+                mock.patch.object(restart.indexed_scale, "wait_for_saves", side_effect=drains), \
+                mock.patch.object(restart.scale_request_path, "control", return_value={"index": {"artifactStore": {}}}):
+            return self.scenarios.recovered_life(self.root / "runtime", None, tree)
+
+    def test_a_dropped_first_batch_is_followed_by_an_edit_that_is_restored(self):
+        dropped, after = {"saved": 0, "failed": 3, "pending": 0}, {"saved": 1, "failed": 3, "pending": 0}
+        result = self.run_life([dropped, after])
+        self.assertEqual(len(self.calls), 2)
+        first, edited = self.calls
+        self.assertEqual(first["source"], self.source)
+        self.assertEqual(edited["source"], self.source + restart.SUCCESSOR_EDIT)
+        self.assertEqual(edited["previous"], {"contextId": "c-1", "generation": 1})
+        self.assertNotEqual(edited["expected"], first["expected"])
+        self.assertEqual(first["expected"], restart.guard.snapshot_checkout(self.root)["sha256"])
+        self.assertEqual(self.path.read_bytes(), self.source)
+        self.assertEqual((result["saved"], result["edit"]["saved"], result["edit"]["file"]), (dropped, after, "pkg/leaf.go"))
+        self.assertEqual(restart.full_filesystem_verdict({"index": {"artifactStoreUnavailable": "full"}},
+                                                         {"index": {"artifactStore": {"failed": 3}}}, result)[0], "PASS")
+
+    def test_a_first_batch_that_fit_needs_no_edit(self):
+        result = self.run_life([{"saved": 3, "failed": 0, "pending": 0}])
+        self.assertEqual(len(self.calls), 1)
+        self.assertIsNone(result["edit"])
+        self.assertEqual(self.path.read_bytes(), self.source)
+
+    def test_the_edit_is_restored_when_the_edited_answers_fail(self):
+        with self.assertRaises(restart.navigation.CandidateFailure):
+            self.run_life([{"saved": 0, "failed": 3, "pending": 0}], fail_edited=True)
+        self.assertEqual(self.path.read_bytes(), self.source)
 
 
 class EvidenceTests(unittest.TestCase):
