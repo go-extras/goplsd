@@ -4,15 +4,17 @@ The driver binds the pinned Tailscale source to one prepared campaign profile
 per analysis target and feature setting, each with its independent private
 gopls oracle. Every supplied profile must pass an offline whole-module native
 preflight before any agent starts; a missing or incomplete profile is BLOCKED
-with the preparation command that supplies it. One daemon then serves all
-profiles at once on the read-only prepared checkout and on disposable
-worktrees: clean attach and warm rounds, alternating batches, architecture
-feature levels, an unsupported target, a platform-file edit and an
-intentional type error in one worktree, a one-profile registration change,
-and a cache-preserving restart. Each cell keeps its raw evidence, and each
-acceptance criterion of the issue is reduced from named cells. A wrong
-successful answer is FAIL; a criterion without evidence is BLOCKED, never
-PASS.
+with the preparation command that supplies it. The profiles then share one
+module cache, so two registered profiles differ only in target, tags, feature
+level or SDK. One daemon serves all profiles at once on the read-only
+prepared checkout and on disposable worktrees: clean attach and warm rounds,
+alternating batches, architecture feature levels, an unsupported target, a
+platform-file edit and an intentional type error in one worktree, a
+one-profile registration change, and a cache-preserving restart. Each cell
+keeps its raw evidence, and each acceptance criterion of the issue is reduced
+from named cells. Anything that goes wrong before the product phase is
+BLOCKED; after it, a wrong answer or an unexplained error is FAIL. A
+criterion without evidence is BLOCKED, never PASS.
 """
 
 import argparse
@@ -78,6 +80,14 @@ UNSUPPORTED = {"profile": "freebsd-amd64", "goos": "freebsd", "goarch": "amd64",
 CHANGED_PROFILE = "linux-amd64"
 ALTERNATE_SDK = "linux-amd64-alternate-sdk"
 TRANSIENT = ("not_ready", "stale_generation", "timeout")
+# docs/runtime.md: a timed-out or not yet ready attach is retried through a new
+# `goplsd mcp` process, never by sending initialize again on the same session.
+ATTACH_RETRY = ("timeout", "not_ready")
+# After a retired-binding error the old connection is watched this long, and
+# at least once more, so a later answer from the old state is still caught.
+RETIRED_WATCH_SECONDS = 10
+# mcp_answers requires one generation per pass; an edit observed between two
+# queries of the same pass is retried like a transient refusal.
 GENERATION_RACES = ("changed index generation", "generation changed during")
 # Typed codes a refused launcher may print instead of answering initialize.
 STDERR_CODES = re.compile(r"\b(workspace_load_failed|unsupported_index_profile|invalid_configuration|not_ready|"
@@ -107,6 +117,14 @@ CRITERIA = {
 
 class Blocked(restart.Blocked):
     """The prepared fixture or host cannot exercise this cell."""
+
+
+class LauncherExit(ValueError):
+    """The MCP launcher exited before it answered; failure is the typed code it printed, if any."""
+
+    def __init__(self, message):
+        super().__init__(message)
+        self.failure = stderr_code(message)
 
 
 def remedy(name):
@@ -181,13 +199,19 @@ def combine(*verdicts):
 
 
 def membership_verdict(observed, recipes):
-    """Judge the frozen positive and negative condregister membership probes in every profile."""
+    """Judge the frozen positive and negative condregister membership probes in every profile.
+
+    Both sides come from Go itself, the oracle record and the driver's own
+    listing, not from goplsd, so a disagreement means the inputs moved:
+    BLOCKED, never FAIL. goplsd's tag selection is judged by the SSH
+    definition probe.
+    """
     for name, row in sorted(observed.items()):
         wanted = recipes[name]["packageMembership"]
         if row.get("oracle") != wanted:
             return "BLOCKED", f"the {name} oracle records different condregister membership"
         if row.get("profile") != wanted:
-            return "FAIL", f"{name} selects different condregister files or imports"
+            return "BLOCKED", f"the driver's {name} listing selects different condregister files or imports"
     selected = {row["profile"][CONDREGISTER]["goFiles"][MAYBE_SSH] for row in observed.values()}
     missing = [name for name in PROFILES if name not in observed]
     if missing or selected != {True, False}:
@@ -224,15 +248,67 @@ def refusal_verdict(row, code):
     return "FAIL", f"refused with {row.get('errorCode')!r}, not {code}"
 
 
-def retired_verdict(outcome, expected, allow_answer=True):
-    """An existing connection after a change may follow the new state or fail as retired, never answer from the old one."""
-    if outcome.get("kind") == "ok":
-        if allow_answer and outcome.get("answers") == expected:
-            return "PASS", None
-        return "FAIL", "the existing connection answered after its profile identity changed or from an old state"
-    if outcome.get("code") in freshness.RETIRED:
+def retired_verdict(outcomes, allow_answer=True):
+    """Judge every reply of an existing connection after a change.
+
+    The connection may wait while not ready, follow the current state (only
+    when allow_answer), or end with a retired-binding error. After such an
+    error every later reply must be another retired-binding error or the
+    current answer, and there must be at least one later reply. An answer
+    from an old state, or from a connection whose profile was replaced,
+    always fails.
+    """
+    if not outcomes:
+        return "FAIL", "the existing connection was not asked"
+    retired_at = None
+    for index, outcome in enumerate(outcomes):
+        kind, code = outcome.get("kind"), outcome.get("code")
+        if kind == "ok":
+            if not allow_answer:
+                return "FAIL", "the existing connection answered after its registered profile changed"
+            if outcome.get("matches") is not True:
+                return "FAIL", "the existing connection answered from a previous state"
+        elif kind == "invalid":
+            return "FAIL", f"the existing connection returned an answer outside its profile: {outcome.get('message')}"
+        elif code in freshness.RETIRED:
+            retired_at = index if retired_at is None else retired_at
+        elif code is None:
+            return "FAIL", f"the existing connection failed without a typed code: {outcome.get('message')}"
+        elif retired_at is not None:
+            return "FAIL", f"the existing connection reported {code!r} after a retired-binding error"
+        elif code not in ATTACH_RETRY:
+            return "FAIL", f"the existing connection ended with {code!r}, not a retired-binding error"
+    if outcomes[-1].get("kind") == "ok":
         return "PASS", None
-    return "FAIL", f"the existing connection ended with {outcome.get('code')!r}, not a retired-binding error"
+    if retired_at is None:
+        return "FAIL", "the existing connection was still not ready at the deadline"
+    if retired_at == len(outcomes) - 1:
+        return "FAIL", "the existing connection was asked only once after a retired-binding error"
+    return "PASS", None
+
+
+def existing_connection(probe, deadline, watch=RETIRED_WATCH_SECONDS):
+    """Probe an existing connection after a change and return every outcome.
+
+    It waits while the connection is not ready and stops at the first answer.
+    After the first retired-binding error it keeps asking until the deadline,
+    cut to watch seconds, and at least once more.
+    """
+    outcomes, retired = [], False
+    while True:
+        outcome = probe()
+        outcomes.append(outcome)
+        if outcome["kind"] != "error":
+            return outcomes
+        code = outcome["code"]
+        if code in freshness.RETIRED:
+            if not retired:
+                retired, deadline = True, min(deadline, time.monotonic() + watch)
+            elif time.monotonic() >= deadline:
+                return outcomes
+        elif retired or code not in ATTACH_RETRY or time.monotonic() >= deadline:
+            return outcomes
+        time.sleep(.2)
 
 
 def diagnostics_verdict(observed, oracle_states):
@@ -260,16 +336,22 @@ def shift_answers(answers, relative, line):
             for query, operations in answers.items()}
 
 
-def insert_line(path, after, line):
-    """Insert line after the unique whole line after; return the original bytes and the inserted line number."""
-    original = path.read_bytes()
+def edit_point(original, after, line, name):
+    """Return the byte offset and zero-based line number at which line goes after the unique whole line after."""
     index = original.find(after)
     if (not line.endswith(b"\n") or not after.endswith(b"\n") or original.count(after) != 1
             or index > 0 and original[index - 1:index] != b"\n"):
-        raise Blocked(f"the frozen edit anchor is not one whole line in {path.name}")
+        raise Blocked(f"the frozen edit anchor is not one whole line in {name}")
     offset = index + len(after)
+    return offset, original[:offset].count(b"\n")
+
+
+def insert_line(path, after, line):
+    """Insert line after the unique whole line after; return the original bytes and the inserted line number."""
+    original = path.read_bytes()
+    offset, number = edit_point(original, after, line, path.name)
     path.write_bytes(original[:offset] + line + original[offset:])
-    return original, original[:offset].count(b"\n")
+    return original, number
 
 
 def steady_memory(recorded):
@@ -338,6 +420,9 @@ def sdk_verdict(evidence):
     doctor = evidence.get("doctor") or {}
     if not doctor:
         return "BLOCKED", "the service never reported its selected Go executable"
+    unreported = sorted(set(evidence["profileVersions"]) - set(doctor))
+    if unreported:
+        return "BLOCKED", "doctor was not asked for " + ", ".join(unreported)
     for name, row in sorted(doctor.items()):
         wanted = row.get("expected") or {"version": version, "path": path}
         if not row.get("goVersions") or not row.get("goPaths"):
@@ -371,7 +456,7 @@ def reduce_cells(cells):
 
 def failure_code(error):
     """Return the typed refusal code of an RPC or indexed-tool failure, or None."""
-    if isinstance(error, scale.RPCError):
+    if isinstance(error, (scale.RPCError, LauncherExit)):
         return error.failure
     text = str(error)
     prefix = "indexed query failed: "
@@ -387,19 +472,80 @@ def stderr_code(text):
     return match.group(1) if match else None
 
 
-def native_preflight(go, root, env, tags, timeout):
-    """Check offline that whole-module native package metadata is complete for this target and tags."""
-    command = ["list", "-json=ImportPath,Error,DepsErrors,Incomplete", "-tags=" + ",".join(tags), "./..."]
+def attach_code(error):
+    """The typed code of a failed attach, or None."""
+    return failure_code(error) if isinstance(error, (scale.RPCError, LauncherExit)) else None
+
+
+@contextmanager
+def product_phase(result):
+    """Mark the start of the product phase and treat an unexplained error inside it as a candidate failure.
+
+    The mark stays set afterward, so a checkout guard that trips on exit is
+    attributed to the product, not to the oracles.
+    """
+    result["phase"] = "product"
+    try:
+        yield
+    except (restart.Blocked, navigation.CandidateFailure):
+        raise
+    except Exception as error:
+        raise navigation.CandidateFailure(f"{type(error).__name__}: {error}") from error
+
+
+def evidence_failure(error, result):
+    """A guarded checkout changed: FAIL once the product ran, BLOCKED while preflight or the oracles ran."""
+    if result.get("phase") == "product":
+        return {"status": "FAIL", "reason": f"a guarded checkout changed: {error}"}
+    return {"status": "BLOCKED", "reason": f"preflight or an oracle changed a guarded checkout: {error}"}
+
+
+def unexpected_status(result):
+    """The status of an error no handler expected: BLOCKED before the product phase, FAIL after."""
+    return "FAIL" if result.get("phase") == "product" else "BLOCKED"
+
+
+def safe_digest(path):
+    try:
+        return scale.digest(Path(path)) if path is not None and Path(path).is_file() else None
+    except OSError:
+        return None
+
+
+def input_digests(args):
+    """Digests of every supplied input, recorded first so that a BLOCKED result carries them."""
+    return {"scopes": [safe_digest(path) for path in args.scope],
+            "oracles": [safe_digest(path) for path in args.oracle],
+            "source": safe_digest(Path(args.prepared) / "source.json"), "backendManifest": safe_digest(args.manifest),
+            "backend": safe_digest(args.backend), "broker": safe_digest(args.broker),
+            "budget": safe_digest(args.budget)}
+
+
+def native_preflight(go, root, env, tags, timeout, *, scratch, tests=True):
+    """Check offline that goplsd's attach preflight can load this target and tags.
+
+    It runs what the product runs per module root: the module graph listing
+    (`go list -m -json all`) when go.mod declares a local replacement, then
+    the whole-module `go list -e -json ./...`. A failure names the command.
+    GOWORK is off for every profile here, so scratch receives no files.
+    """
     offline = dict(env, **oracle_test_scope.OFFLINE, GOVCS="*:off")
+    try:
+        modules = profiles.prepare_module_metadata(go, scratch, root, root, ["."], offline, offline, timeout,
+                                                   test_excluded=not tests)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return {"status": "BLOCKED", "reason": f"offline `go list -m -json all` failed: {error}"}
+    command = ["list", "-e", "-json=ImportPath,Error,DepsErrors,Incomplete", "-tags=" + ",".join(tags), "./..."]
     try:
         rows = list(oracle_test_scope.go_json(go, command, root, offline, timeout, "offline native package inputs"))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        return {"status": "BLOCKED", "reason": str(error)}
+        return {"status": "BLOCKED", "reason": f"offline `go list -e -json ./...` failed: {error}"}
     broken = sorted(row.get("ImportPath") or "?" for row in rows
                     if not row.get("ImportPath") or row.get("Error") or row.get("DepsErrors") or row.get("Incomplete"))
     if broken or not rows:
         return {"status": "BLOCKED", "reason": "incomplete native package metadata: " + ", ".join(broken[:5] or ["none"])}
-    return {"status": "PASS", "packages": len(rows)}
+    return {"status": "PASS", "packages": len(rows),
+            "moduleGraph": "not listed: no local replacement" if modules is None else modules}
 
 
 def toolchain_modules(cache):
@@ -454,8 +600,12 @@ def base_commit(repository, revision, env, timeout):
 
 
 @contextmanager
-def worktrees(repository, base, names, directory, env, timeout):
-    """Add one detached worktree per name outside the prepared checkout and always remove them."""
+def worktrees(repository, base, names, directory, env, timeout, problems):
+    """Add one detached worktree per name outside the prepared checkout and always remove them.
+
+    Cleanup problems are appended to problems instead of replacing the run's
+    own outcome.
+    """
     directory.mkdir()
     added = {}
     try:
@@ -465,15 +615,73 @@ def worktrees(repository, base, names, directory, env, timeout):
             added[name] = (directory / name).resolve(strict=True)
         yield added
     finally:
-        for root in added.values():
+        for name, root in added.items():
             try:
                 git(repository, "worktree", "remove", "--force", str(root), env=env, timeout=timeout)
-            except (OSError, subprocess.SubprocessError):
-                pass
+            except (OSError, subprocess.SubprocessError) as error:
+                problems.append(f"git worktree remove {name} failed: {error}")
+        # prune drops only entries whose directory is gone, so delete what remove left behind first.
+        for name in names:
+            if (directory / name).exists():
+                try:
+                    shutil.rmtree(directory / name)
+                except OSError as error:
+                    problems.append(f"could not delete worktree {name}: {error.strerror or error}")
         try:
             git(repository, "worktree", "prune", env=env, timeout=timeout)
-        except (OSError, subprocess.SubprocessError):
-            pass
+            listed = git(repository, "worktree", "list", "--porcelain", env=env, timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as error:
+            problems.append(f"git worktree prune failed: {error}")
+        else:
+            prefix = str(directory.resolve()) + os.sep
+            stale = [line.removeprefix("worktree ") for line in listed.splitlines()
+                     if line.startswith("worktree ") and line.removeprefix("worktree ").startswith(prefix)]
+            if stale:
+                problems.append(f"{len(stale)} worktree entries remain after prune")
+
+
+def union_module_cache(caches, target):
+    """Link every profile's module cache into one directory and return the number of files.
+
+    Module cache entries are content addressed by module and version, so two
+    caches never hold different bytes under one name. Files are hard-linked
+    where the file system allows it and copied otherwise. An interrupted
+    extraction cannot be merged safely and blocks the run.
+    """
+    target.mkdir()
+    files = 0
+    for cache in caches:
+        for directory, names, entries in os.walk(cache):
+            base = Path(directory)
+            relative = base.relative_to(cache)
+            (target / relative).mkdir(parents=True, exist_ok=True)
+            for name in names:
+                if (base / name).is_symlink():
+                    raise Blocked(f"the module cache {cache} holds a symbolic link: {(relative / name).as_posix()}")
+            for name in entries:
+                source, destination = base / name, target / relative / name
+                if name.endswith(".partial") or source.is_symlink():
+                    raise Blocked(f"the module cache {cache} holds an interrupted or linked entry: "
+                                  f"{(relative / name).as_posix()}")
+                if destination.exists():
+                    continue
+                try:
+                    os.link(source, destination)
+                except OSError:
+                    shutil.copy2(source, destination)
+                files += 1
+    return files
+
+
+def rebind_aliases(aliases, repository, root):
+    """Move the selected checkout aliases of the prepared checkout to the same paths in another checkout.
+
+    Aliases into the SDK or module cache stay where they are.
+    """
+    def moved(path):
+        return root / path.relative_to(repository) if path.is_relative_to(repository) else path
+
+    return {moved(alias): moved(physical) for alias, physical in aliases.items()}
 
 
 def native_check(args, root, env, relative):
@@ -486,7 +694,7 @@ def native_check(args, root, env, relative):
 
 
 def settings(spec, go, cache, extra=None):
-    """The registered profile for one prepared scope, bound to the verified SDK and its own module cache."""
+    """The registered profile for one prepared scope, bound to the verified SDK and the shared module cache."""
     goos, goarch = spec["target"].split("/")
     return {"go": str(go), "goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off",
             "indexTests": spec["indexTests"], "tags": list(spec["tags"]), "buildFlags": ["-mod=" + spec["moduleMode"]],
@@ -531,7 +739,8 @@ def bind_profile(args, prepared, repository, scope_path, oracle_path, work):
     env, fixed = oracle.campaign_environment(args.go, spec, work / "environment", args.timeout)
     roots, env, patterns = oracle.campaign_scope(spec["original"], env, work / "build")
     version = scale.run(args.go, "env", "GOVERSION", env=env, timeout=args.timeout)
-    preflight = native_preflight(args.go, repository, env, spec["tags"], args.timeout)
+    preflight = native_preflight(args.go, repository, env, spec["tags"], args.timeout, scratch=work,
+                                 tests=spec["indexTests"])
     if preflight["status"] != "PASS":
         raise Blocked(f"{name} lacks complete offline native inputs ({preflight['reason']}); {remedy(name)}")
     scope = oracle_test_scope.Scope(roots, fixed)
@@ -542,11 +751,43 @@ def bind_profile(args, prepared, repository, scope_path, oracle_path, work):
     inactive = [query["id"] for query in queries if scope.identify(repository / query["file"]) not in files]
     if inactive:
         raise Blocked(f"the {name} selection omits query sources: {', '.join(inactive)}")
+    cache = Path(spec["moduleCache"]).resolve(strict=True)
     return SimpleNamespace(name=name, spec=spec, record=record, queries=queries, expected=record["answers"], env=env,
                            fixed=fixed, patterns=patterns, files=files, membership=membership, version=version,
-                           cache=Path(spec["moduleCache"]).resolve(strict=True), preflight=preflight,
-                           packages=len(packages), scopePath=scope_path, oraclePath=oracle_path,
+                           cache=cache, ownCache=cache, aliases=dict(scope.selected_aliases), preflight=preflight,
+                           packages=len(packages), scopePath=scope_path, oraclePath=oracle_path, work=work,
                            profile=navigation_profile(spec))
+
+
+def share_module_cache(args, bound, repository, work):
+    """Give every bound profile one module cache and check that each still loads offline and selects the same files.
+
+    With one cache per prepared profile the profile keys would differ through
+    GOMODCACHE alone, and a key that ignored the target or the tags could
+    never be caught. The union holds every profile's entries, so each
+    profile's oracle stays valid; the checks prove it before any agent starts.
+    """
+    shared = work / "module-cache"
+    evidence = {"files": union_module_cache(sorted({profile.ownCache for profile in bound.values()}), shared),
+                "profiles": {}}
+    for name, profile in bound.items():
+        env = dict(profile.env, GOMODCACHE=str(shared))
+        fixed = dict(profile.fixed, modcache=shared)
+        preflight = native_preflight(args.go, repository, env, profile.spec["tags"], args.timeout,
+                                     scratch=profile.work, tests=profile.spec["indexTests"])
+        if preflight["status"] != "PASS":
+            raise Blocked(f"{name} cannot load from the shared module cache: {preflight['reason']}")
+        scope = oracle_test_scope.Scope({"checkout": repository}, fixed)
+        packages = oracle_test_scope.graph(args.go, repository, dict(env, GOCACHE=str(profile.work / "shared-build")),
+                                           profile.patterns, profile.spec["tags"], args.timeout,
+                                           tests=profile.spec["indexTests"])
+        if scope.selected_sources(packages, profile.spec["indexTests"]) != profile.files:
+            raise Blocked(f"{name} selects other files from the shared module cache")
+        oracle_test_scope.package_membership(scope, packages, expected_recipe(name)["packageMembership"])
+        profile.env, profile.fixed, profile.cache = env, fixed, shared
+        profile.aliases = dict(scope.selected_aliases)
+        evidence["profiles"][name] = {"nativePreflight": preflight, "ownModuleCache": str(profile.ownCache)}
+    return shared, evidence
 
 
 def feature_level(args, profile, repository, key, level, work):
@@ -560,6 +801,9 @@ def feature_level(args, profile, repository, key, level, work):
            "sameSelection": False}
     try:
         row["sdkDefault"] = scale.run(args.go, "env", key, env=profile.env, timeout=args.timeout)
+        if row["sdkDefault"] == level:
+            # goplsd keys the effective level, so the variant would be the base profile itself.
+            return dict(row, reason=f"{key}={level} is the SDK default and cannot distinguish a profile")
         env = dict(profile.env, GOCACHE=str(work / f"{key.lower()}-build"), **{key: level})
         packages = oracle_test_scope.graph(args.go, repository, env, profile.patterns, profile.spec["tags"],
                                            args.timeout, tests=profile.spec["indexTests"])
@@ -572,32 +816,56 @@ def feature_level(args, profile, repository, key, level, work):
     return row
 
 
+def alternate_verdict(answers, primary, definition_files):
+    """Return why the alternate SDK oracle disagrees with the frozen fixture or the primary oracle, or None.
+
+    Only the SDK may differ: the checkout probes must resolve exactly as the
+    primary oracle and the pinned files say.
+    """
+    try:
+        navigation.verify_definition_files(definition_files, answers)
+    except ValueError as error:
+        return str(error)
+    if {span[0] for span in (answers.get(SDK_QUERY) or {}).get("definition") or ()} != {"sdk"}:
+        return "the alternate SDK oracle does not resolve the standard-library probe into its SDK"
+    differing = sorted(query for query in answers if query != SDK_QUERY and answers[query] != primary.get(query))
+    if differing:
+        return "the alternate SDK oracle resolves checkout probes differently: " + ", ".join(differing)
+    return None
+
+
 def alternate_oracle(args, profile, repository, work):
     """Bind a second verified SDK and capture its own private-gopls answers for the distinguishing probes."""
     alternate = scale.resolve_go(scale.absolute_program(args.alternate_go))
     (work / "environment").mkdir(parents=True)
     env, fixed = oracle.campaign_environment(alternate, profile.spec, work / "environment", args.timeout)
     roots, env, patterns = oracle.campaign_scope(profile.spec["original"], env, work / "build")
+    # The product profile uses the shared module cache, so the oracle does too.
+    env["GOMODCACHE"], fixed["modcache"] = str(profile.cache), profile.cache
     version = scale.run(alternate, "env", "GOVERSION", env=env, timeout=args.timeout)
     if version == profile.version:
         raise Blocked("the alternate SDK has the same Go version as the verified SDK")
-    preflight = native_preflight(alternate, repository, env, profile.spec["tags"], args.timeout)
+    preflight = native_preflight(alternate, repository, env, profile.spec["tags"], args.timeout, scratch=work,
+                                 tests=profile.spec["indexTests"])
     if preflight["status"] != "PASS":
         raise Blocked(f"the alternate SDK cannot load {profile.name} offline: {preflight['reason']}")
     scope = oracle_test_scope.Scope(roots, fixed)
     packages = oracle_test_scope.graph(alternate, repository, dict(env, GOCACHE=str(work / "scope-build")), patterns,
                                        profile.spec["tags"], args.timeout, tests=profile.spec["indexTests"])
     files = scope.selected_sources(packages, profile.spec["indexTests"])
+    aliases = dict(scope.selected_aliases)
     queries = [query for query in profile.queries if query["id"] in DISTINGUISHING]
+    options = {"buildFlags": ["-tags=" + ",".join(profile.spec["tags"])], "directoryFilters": []}
     with runtime.Trace() as trace, \
             scale.lsp(args, env, repository, "independent", None, trace.tree, profile_env={}) as peer:
-        trace.call("initialize", peer.initialize, repository, options={"buildFlags": ["-tags="], "directoryFilters": []})
+        trace.call("initialize", peer.initialize, repository, options=options)
         answers = {query["id"]: navigation.query(peer, repository, query, scope, files, trace) for query in queries}
-    if {span[0] for span in answers[SDK_QUERY]["definition"]} != {"sdk"}:
-        raise Blocked("the alternate SDK oracle does not resolve the standard-library probe into its SDK")
+    problem = alternate_verdict(answers, profile.expected, expected_recipe(profile.name)["definitionFiles"])
+    if problem:
+        raise Blocked(problem)
     return SimpleNamespace(go=alternate, version=version, env=env, fixed=fixed, files=files, queries=queries,
-                           expected=answers, preflight=preflight, sha256=scale.digest(alternate),
-                           runtime=trace.record())
+                           aliases=aliases, expected=answers, preflight=preflight, sha256=scale.digest(alternate),
+                           runtime=trace.record(), sdkDiffers=answers[SDK_QUERY] != profile.expected[SDK_QUERY])
 
 
 def oracle_failure_states(args, root, windows, linux):
@@ -624,7 +892,7 @@ class Story:
     def __init__(self, args, work, repository, trees, bound, extras, result):
         self.args, self.work, self.repository, self.trees = args, work, repository, trees
         self.bound, self.extras, self.result, self.cells = bound, extras, result, result["cells"]
-        self.clients, self.contexts, self.scopes, self.batch_limits = {}, {}, {}, {}
+        self.clients, self.views, self.contexts, self.scopes, self.batch_limits = {}, {}, {}, {}, {}
         self.directory = self.daemon = self.project = None
         self.env = scale.environment(work / "service", args.go, offline=True)
         Path(self.env["HOME"]).mkdir(parents=True)
@@ -636,9 +904,9 @@ class Story:
         self.alternate_source = None
         if alternate := extras.get("alternate"):
             # Linux amd64 settings answered by the second SDK and its own oracle.
-            self.alternate_source = SimpleNamespace(fixed=alternate.fixed, files=alternate.files,
-                                                    profile=bound["linux-amd64"].profile, queries=alternate.queries,
-                                                    expected=alternate.expected)
+            self.alternate_source = SimpleNamespace(name=ALTERNATE_SDK, fixed=alternate.fixed, files=alternate.files,
+                                                    aliases=alternate.aliases, profile=bound["linux-amd64"].profile,
+                                                    queries=alternate.queries, expected=alternate.expected)
 
     # Views and clients.
 
@@ -649,34 +917,54 @@ class Story:
         """What one (checkout, registered profile) client must answer, in which scope."""
         source = self.bound[registered] if profile is None else profile
         root = self.root(checkout)
-        key = (checkout, tuple(sorted((name, str(path)) for name, path in source.fixed.items())))
+        key = (checkout, source.name)
         if key not in self.scopes:
-            self.scopes[key] = oracle_test_scope.Scope({"checkout": root}, source.fixed)
+            scope = oracle_test_scope.Scope({"checkout": root}, source.fixed)
+            # Symlink aliases selected in the prepared checkout exist again in each worktree.
+            scope.selected_aliases = rebind_aliases(source.aliases, self.repository, root)
+            self.scopes[key] = scope
         return SimpleNamespace(label=f"{checkout}/{registered}", checkout=checkout, registered=registered, root=root,
                                scope=self.scopes[key], files=source.files, profile=source.profile,
                                queries=source.queries, expected=source.expected)
 
-    def open_client(self, view, frontend="indexed"):
-        stack = ExitStack()
+    @contextmanager
+    def launched(self, view, frontend="indexed"):
+        """One initialized `goplsd mcp` launcher; an exit before initialize ends is reported with its typed code."""
+        command = [self.args.broker, "mcp", "--root", view.root, "--runtime-dir", self.directory, "--" + frontend,
+                   "--profile", view.registered]
+        attached = False
         try:
-            command = [self.args.broker, "mcp", "--root", view.root, "--runtime-dir", self.directory, "--" + frontend,
-                       "--profile", view.registered]
-            proc = stack.enter_context(scale.process(command, self.env, view.root, "tailscale-" + view.registered, None))
-            peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), self.args.timeout, lsp=False)
-            deadline = time.monotonic() + self.args.timeout
-            while True:
-                try:
-                    peer.initialize(view.root)
-                    break
-                except scale.RPCError as error:
-                    # An initialization that outlasts its deadline may be retried on the same session.
-                    if error.failure not in ("timeout", "not_ready") or time.monotonic() >= deadline:
-                        raise
-                time.sleep(.5)
-        except BaseException:
-            stack.close()
-            raise
-        return SimpleNamespace(peer=peer, stack=stack)
+            with scale.process(command, self.env, view.root, "tailscale-" + view.registered, None) as proc:
+                peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), self.args.timeout, lsp=False)
+                peer.initialize(view.root)
+                attached = True
+                yield peer
+        except (EOFError, RuntimeError) as error:
+            if attached:
+                raise
+            raise LauncherExit(f"the {view.label} launcher exited before it attached: {error}") from error
+
+    def open_client(self, view, deadline=None):
+        """Attach one client, retrying a documented transient attach refusal through a new launcher."""
+        deadline = time.monotonic() + self.args.timeout if deadline is None else deadline
+        retries = []
+        while True:
+            stack = ExitStack()
+            try:
+                peer = stack.enter_context(self.launched(view))
+            except (scale.RPCError, LauncherExit) as error:
+                stack.close()
+                code = attach_code(error)
+                if code not in ATTACH_RETRY or time.monotonic() >= deadline:
+                    raise
+                retries.append(code)
+            else:
+                return SimpleNamespace(peer=peer, stack=stack, retries=retries)
+            time.sleep(.5)
+
+    def keep(self, view, client):
+        self.close_client(view.label)
+        self.clients[view.label], self.views[view.label] = client, view
 
     def close_client(self, label):
         client = self.clients.pop(label, None)
@@ -687,9 +975,32 @@ class Story:
         for label in list(self.clients):
             self.close_client(label)
 
-    def read(self, view, trace, queries=None):
-        return navigation.mcp_answers(self.clients[view.label].peer, view.profile, "indexed", view.scope, view.files,
-                                      view.root, view.queries if queries is None else queries, trace)
+    def read(self, view, trace, queries=None, peer=None):
+        peer = self.clients[view.label].peer if peer is None else peer
+        return navigation.mcp_answers(peer, view.profile, "indexed", view.scope, view.files, view.root,
+                                      view.queries if queries is None else queries, trace)
+
+    def ready_read(self, view, trace, deadline):
+        """Read once the client stops reporting transient refusals.
+
+        The rows of a refused attempt leave the trace, so the timing reduction
+        sees one answered pass per round and the first correct answer is
+        timed from the start of the trace.
+        """
+        retries, refused = [], []
+        while True:
+            mark = len(trace.operations)
+            try:
+                answers, context = self.read(view, trace)
+                return answers, context, {"codes": retries, "operations": refused}
+            except (scale.RPCError, ValueError) as error:
+                refused.extend(trace.operations[mark:])
+                del trace.operations[mark:]
+                code = failure_code(error)
+                if code not in TRANSIENT or time.monotonic() >= deadline:
+                    raise
+                retries.append(code)
+            time.sleep(.2)
 
     def remember(self, view, context):
         self.contexts[view.label] = {"profile": view.registered, "profileKey": context["profileKey"],
@@ -723,46 +1034,75 @@ class Story:
         return {"status": "PASS", "context": context, "elapsedMs": (time.monotonic() - started) * 1000,
                 "retries": retries, "runtime": trace.record()}
 
-    def reconnect(self, view, since=None, tolerated=TRANSIENT):
-        """Replace a client and wait for its first correct answer; return the time since `since`."""
-        self.close_client(view.label)
+    def attach_answers(self, view, since=None, tolerated=TRANSIENT, keep=True):
+        """Attach new clients until one answers correctly; return the time since `since`.
+
+        With keep the client replaces the view's stored client. Otherwise it
+        is closed after its answer and a stored client stays untouched, so a
+        repair can be timed while the resident connection is still watched.
+        """
+        if keep:
+            self.close_client(view.label)
         since = time.monotonic() if since is None else since
-        deadline, retries = time.monotonic() + self.args.timeout, []
+        deadline, retries, refused = time.monotonic() + self.args.timeout, [], []
         with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
             while True:
+                mark, client = len(trace.operations), None
                 try:
-                    self.clients[view.label] = self.open_client(view)
-                    answers, context = self.read(view, trace)
+                    client = self.open_client(view, deadline)
+                    answers, context = self.read(view, trace, peer=client.peer)
                     break
                 except (scale.RPCError, ValueError) as error:
-                    self.close_client(view.label)
+                    refused.extend(trace.operations[mark:])
+                    del trace.operations[mark:]
+                    if client is not None:
+                        client.stack.close()
                     code = failure_code(error)
                     if code not in tolerated:
                         raise
                     retries.append(code)
+                except BaseException:
+                    if client is not None:
+                        client.stack.close()
+                    raise
                 if time.monotonic() >= deadline:
                     raise navigation.CandidateFailure(f"a new {view.label} connection did not recover: {retries[-5:]}")
                 time.sleep(.2)
             elapsed = (time.monotonic() - since) * 1000
+        if keep:
+            self.keep(view, client)
+        else:
+            client.stack.close()
         if answers != view.expected:
             raise navigation.CandidateFailure(f"a new {view.label} connection differs from its independent oracle")
         self.remember(view, context)
         return {"status": "PASS", "context": context, "elapsedMs": elapsed, "retries": retries,
-                "runtime": trace.record()}
+                "attachRetries": client.retries, "refusedOperations": len(refused), "runtime": trace.record()}
+
+    def reconnect(self, view, since=None, tolerated=TRANSIENT):
+        """Replace a view's client and wait for its first correct answer."""
+        return self.attach_answers(view, since, tolerated, keep=True)
+
+    def outcome(self, view, trace):
+        """Ask an existing connection once and classify the reply for retired_verdict."""
+        try:
+            answers, _ = self.read(view, trace)
+        except scale.RPCError as error:
+            return {"kind": "error", "code": error.failure, "message": str(error)}
+        except ValueError as error:
+            code = failure_code(error)
+            if code is None:
+                # A location or profile outside this view, such as the old settings' answer.
+                return {"kind": "invalid", "message": str(error)}
+            return {"kind": "error", "code": code, "message": str(error)}
+        except (EOFError, OSError) as error:
+            return {"kind": "error", "code": None, "message": f"{type(error).__name__}: {error}"}
+        return {"kind": "ok", "matches": answers == view.expected}
 
     def existing(self, view):
-        """Ask an existing connection after a change; wait only while it reports not_ready."""
-        deadline = time.monotonic() + self.args.timeout
+        """Watch an existing connection after a change; see existing_connection."""
         with runtime.Trace() as trace:
-            while True:
-                try:
-                    answers, _ = self.read(view, trace)
-                    return {"kind": "ok", "answers": answers}
-                except (scale.RPCError, ValueError, EOFError, OSError) as error:
-                    code = failure_code(error)
-                    if code not in ("not_ready", "timeout") or time.monotonic() >= deadline:
-                        return {"kind": "error", "code": code}
-                time.sleep(.2)
+            return existing_connection(lambda: self.outcome(view, trace), time.monotonic() + self.args.timeout)
 
     def refusal(self, view, query, peer=None):
         """Ask every operation of one query and classify the replies as accepted or refused."""
@@ -792,13 +1132,11 @@ class Story:
         """Attach a new client and ask one query; a refused attach is recorded with its typed code."""
         try:
             client = self.open_client(view)
-        except scale.RPCError as error:
-            return {"outcome": "REFUSED", "errorCode": error.failure, "fallback": False, "stage": "attach"}
-        except (EOFError, OSError, RuntimeError) as error:
-            # The launcher exited; its stderr names the refusal, if it was typed.
-            return {"outcome": "REFUSED", "errorCode": stderr_code(str(error)), "fallback": False, "stage": "attach"}
+        except (scale.RPCError, LauncherExit) as error:
+            return {"outcome": "REFUSED", "errorCode": attach_code(error), "fallback": False, "stage": "attach",
+                    "message": str(error)[:300]}
         try:
-            return self.refusal(view, query, client.peer)
+            return dict(self.refusal(view, query, client.peer), attachRetries=client.retries)
         finally:
             client.stack.close()
 
@@ -815,14 +1153,20 @@ class Story:
     def diagnose(self, checkout, registered, relative):
         """Ask a hybrid client for native diagnostics of one file; record whether the type error appears."""
         root = self.root(checkout)
-        agent = overlays.Agent(self.args, self.directory, self.env, root,
-                               ["--root", root, "--hybrid", "--profile", registered])
         deadline, retries = time.monotonic() + self.args.timeout, []
-        try:
-            while (refused := agent.open()) in ("timeout", "not_ready") and time.monotonic() < deadline:
-                retries.append(refused)
-            if refused is not None:
+        while True:
+            # A timed-out or not yet ready attach is retried through a new launcher.
+            agent = overlays.Agent(self.args, self.directory, self.env, root,
+                                   ["--root", root, "--hybrid", "--profile", registered])
+            refused = agent.open()
+            if refused is None:
+                break
+            agent.close()
+            if refused not in ATTACH_RETRY or time.monotonic() >= deadline:
                 raise navigation.CandidateFailure(f"the {checkout}/{registered} hybrid attach was refused: {refused}")
+            retries.append(refused)
+            time.sleep(.5)
+        try:
             while True:
                 (kind, code, result), closed = agent.tool("go_diagnostics", {"files": [str(root / relative)]})
                 if kind == "ok":
@@ -861,6 +1205,11 @@ class Story:
     def control(self, *words):
         return scale_request_path.control(self.args, self.directory, self.env, *words)
 
+    def register(self):
+        config = self.work / "project.json"
+        scale.dump(config, self.registration())
+        self.project = self.control("project", "add", "--config", config)
+
     @contextmanager
     def service(self, number):
         options = SimpleNamespace(**vars(self.args), artifact_store=self.store)
@@ -874,20 +1223,30 @@ class Story:
             finally:
                 self.close_clients()
 
-    def phase(self, cell, method):
-        """Run one cell; a product failure stops the run, a fixture limitation blocks only this cell."""
+    def phase(self, cell, method, record=True):
+        """Run one product step for a cell and return its value.
+
+        A product failure or an unexplained error records the cell as FAIL and
+        stops the run; a fixture limitation blocks only this cell. With
+        record, the value is the cell's result.
+        """
         self.result["stage"] = cell
         try:
-            self.cells[cell] = method()
+            value = method()
         except navigation.CandidateFailure as error:
             self.cells[cell] = {"status": "FAIL", "reason": str(error)}
             raise
-        except Blocked as error:
+        except restart.Blocked as error:
             self.cells[cell] = {"status": "BLOCKED", "reason": str(error)}
-        except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+            return None
+        except Exception as error:
             # As in campaign-replay, an error after oracle preflight is a candidate failure.
-            self.cells[cell] = {"status": "FAIL", "reason": str(error)}
-            raise navigation.CandidateFailure(f"{cell}: {error}") from error
+            reason = f"{type(error).__name__}: {error}"
+            self.cells[cell] = {"status": "FAIL", "reason": reason}
+            raise navigation.CandidateFailure(f"{cell}: {reason}") from error
+        if record:
+            self.cells[cell] = value
+        return value
 
     def missing(self, *names):
         return [name for name in names if name not in self.bound]
@@ -896,6 +1255,11 @@ class Story:
         if missing := self.missing(*names):
             raise Blocked("needs the prepared profiles " + ", ".join(missing))
 
+    def unchanged_worktree(self, root, baseline, what):
+        """After the driver restored its edit, any other difference was written by the product."""
+        if guard.snapshot_checkout(root)["sha256"] != baseline:
+            raise navigation.CandidateFailure(f"{what} left the Windows worktree changed")
+
     # Cells.
 
     def concurrent(self):
@@ -903,9 +1267,11 @@ class Story:
         rows = {}
         for name, profile in self.bound.items():
             view = self.view(REPOSITORY, name)
+            deadline = time.monotonic() + self.args.timeout
             with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
-                self.clients[view.label] = trace.call("attach", self.open_client, view)
-                answers, context = self.read(view, trace)
+                client = trace.call("attach", self.open_client, view, deadline)
+                self.keep(view, client)
+                answers, context, retried = self.ready_read(view, trace, deadline)
                 if answers != view.expected:
                     raise navigation.CandidateFailure(f"{view.label} differs from its independent oracle")
                 navigation.repeat_navigation(self.args.warm_repeats, trace, (answers, context),
@@ -913,8 +1279,8 @@ class Story:
             recorded = trace.record()
             self.remember(view, context)
             rows[name] = {"answers": answers, "context": context, "runtime": recorded,
-                          "analysisTarget": profile.spec["target"],
-                          "metrics": metrics_row(recorded, answers, self.args.warm_repeats),
+                          "analysisTarget": profile.spec["target"], "attachRetries": client.retries,
+                          "readRetries": retried, "metrics": metrics_row(recorded, answers, self.args.warm_repeats),
                           "probes": {"accepted": sum(len(operations) for operations in answers.values()),
                                      "refused": 0, "fallbacks": 0}}
             self.doctor[name] = self.doctor_row(name)
@@ -943,15 +1309,15 @@ class Story:
             for number in range(ALTERNATING_ROUNDS):
                 shift = number % len(labels)
                 for label in labels[shift:] + labels[:shift]:
-                    checkout, registered = label.split("/", 1)
-                    view = self.view(checkout, registered)
+                    view = self.views[label]
                     peer = self.clients[label].peer
                     if label not in self.batch_limits:
                         self.batch_limits[label] = edits.batch_limit(peer, view.profile, trace)
                     answers, context = navigation.indexed_batches(peer, view.profile, view.scope, view.files, view.root,
                                                                   view.queries, trace, self.batch_limits[label])
                     if answers != view.expected:
-                        raise navigation.CandidateFailure(f"{label} answered another identity's result in round {number}")
+                        raise navigation.CandidateFailure(
+                            f"{label} answered another identity's result in round {number}")
                     order.append({"round": number, "label": label, "generation": context["identity"]["generation"]})
         return {"rounds": ALTERNATING_ROUNDS, "batches": order, "runtime": trace.record()}
 
@@ -964,8 +1330,7 @@ class Story:
             view = self.view(checkout, name)
             # Locations outside this worktree fail normalization against its own scope.
             rows[view.label] = self.reconnect(view)
-        labels = [label for label in self.clients]
-        alternation = self.alternate_batches(labels)
+        alternation = self.alternate_batches(list(self.clients))
         problem = isolation_problem(self.contexts)
         if problem:
             raise navigation.CandidateFailure(problem)
@@ -1015,7 +1380,8 @@ class Story:
                                                                      "path": str(alternate.go)})
         return {"status": "PASS", "reason": None,
                 "evidence": {"sdk": {"version": alternate.version, "sha256": alternate.sha256},
-                             "oracle": {"answers": alternate.expected, "runtime": alternate.runtime},
+                             "oracle": {"answers": alternate.expected, "runtime": alternate.runtime,
+                                        "sdkAnswerDiffers": alternate.sdkDiffers},
                              "observed": observed}}
 
     def platform_edit(self):
@@ -1024,17 +1390,18 @@ class Story:
         root = self.trees[EDITED_WORKTREE]
         edited = self.view(EDITED_WORKTREE, EDITED_PROFILE)
         bystanders = [self.view(EDITED_WORKTREE, BYSTANDER), self.view(REPOSITORY, EDITED_PROFILE)]
+        _, line = edit_point((root / EDITED_FILE).read_bytes(), PACKAGE_LINE, COMMENT_LINE, EDITED_FILE)
+        moved = shift_answers(edited.expected, EDITED_FILE, line)
+        if moved == edited.expected:
+            raise Blocked("the platform edit moves no frozen Windows answer")
         before = {view.label: self.await_answers(view, view.expected)["context"]["identity"]
                   for view in (edited, *bystanders)}
         baseline = guard.snapshot_checkout(root)
-        original, line = insert_line(root / EDITED_FILE, PACKAGE_LINE, COMMENT_LINE)
+        original, _ = insert_line(root / EDITED_FILE, PACKAGE_LINE, COMMENT_LINE)
         try:
             checked = guard.compare_checkouts(baseline, guard.snapshot_checkout(root), [EDITED_FILE])
             if checked["status"] != "PASS" or [row["path"] for row in checked["changes"]] != [EDITED_FILE]:
-                raise Blocked("the platform edit changed unexpected files")
-            moved = shift_answers(edited.expected, EDITED_FILE, line)
-            if moved == edited.expected:
-                raise Blocked("the platform edit moves no frozen Windows answer")
+                raise navigation.CandidateFailure("files other than the edited one changed in the Windows worktree")
             following = self.await_answers(edited, moved, successor=before[edited.label])
             unaffected = {view.label: self.await_answers(view, view.expected, same_context=before[view.label])
                           for view in bystanders}
@@ -1043,8 +1410,7 @@ class Story:
             restored_at = time.monotonic()
         restored = self.await_answers(edited, edited.expected, successor=following["context"]["identity"])
         recovery = (time.monotonic() - restored_at) * 1000
-        if guard.snapshot_checkout(root)["sha256"] != baseline["sha256"]:
-            raise Blocked("the Windows worktree was not restored")
+        self.unchanged_worktree(root, baseline["sha256"], "the platform edit")
         return {"status": "PASS", "reason": None,
                 "evidence": {"insertedLine": line, "edited": following, "bystanders": unaffected, "restored": restored,
                              "recoveryMs": recovery}}
@@ -1073,14 +1439,15 @@ class Story:
         finally:
             (root / EDITED_FILE).write_bytes(original)
             repaired_at = time.monotonic()
+        # A new client times the repair first; the resident one is watched after it, as in the Ptah story.
+        repair = self.attach_answers(edited, since=repaired_at, tolerated=(*TRANSIENT, LOAD_FAILURE), keep=False)
         resident = self.existing(edited)
-        status, reason = retired_verdict(resident, edited.expected)
+        status, reason = retired_verdict(resident)
         if status != "PASS":
             raise navigation.CandidateFailure(f"after the repair: {reason}")
-        repair = self.reconnect(edited, since=repaired_at, tolerated=(*TRANSIENT, LOAD_FAILURE))
+        self.reconnect(edited)
         diagnostics["restored"] = self.diagnose(EDITED_WORKTREE, EDITED_PROFILE, EDITED_FILE)
-        if guard.snapshot_checkout(root)["sha256"] != baseline:
-            raise Blocked("the Windows worktree was not restored")
+        self.unchanged_worktree(root, baseline, "the intentional type error")
         for frontend, row in refusals.items():
             status, reason = refusal_verdict(row, LOAD_FAILURE)
             if status != "PASS":
@@ -1088,33 +1455,36 @@ class Story:
         status, reason = diagnostics_verdict(diagnostics, states)
         return {"status": status, "reason": reason,
                 "evidence": {"refusals": refusals, "bystanders": unaffected, "diagnostics": diagnostics,
-                             "oracle": states, "resident": {key: resident.get(key) for key in ("kind", "code")},
-                             "repair": repair, "recoveryMs": repair["elapsedMs"]}}
+                             "oracle": states, "resident": resident, "repair": repair,
+                             "recoveryMs": repair["elapsedMs"]}}
+
+    def update_project(self, name, changed):
+        config = self.work / name
+        scale.dump(config, self.registration(changed=changed))
+        update = self.control("project", "update", "--id", self.project["id"], "--revision",
+                              str(self.project["revision"]), "--config", config)
+        self.project = update["project"]
+        return {key: update.get(key) for key in ("committed", "affectedLeases", "detachedLeases", "action",
+                                                 "drainError")}
 
     def profile_change(self):
         """Give one registered profile name the no-ssh settings, reconnect it, then change it back."""
         self.require(CHANGED_PROFILE, OMIT_SSH)
         omit = self.bound[OMIT_SSH]
-        labels = list(self.clients)
-        changed_views = [self.view(label.split("/", 1)[0], CHANGED_PROFILE, profile=omit)
-                         for label in labels if label.endswith("/" + CHANGED_PROFILE)]
+        open_views = [self.views[label] for label in self.clients]
+        changed_views = [self.view(view.checkout, CHANGED_PROFILE, profile=omit)
+                         for view in open_views if view.registered == CHANGED_PROFILE]
         others = [self.view(REPOSITORY, name) for name in self.bound if name != CHANGED_PROFILE]
         original_key = self.contexts[f"{REPOSITORY}/{CHANGED_PROFILE}"]["profileKey"]
-        config = self.work / "project-changed.json"
-        scale.dump(config, self.registration(changed=True))
-        update = self.control("project", "update", "--id", self.project["id"], "--revision",
-                              str(self.project["revision"]), "--config", config)
-        self.project = update["project"]
+        changed = self.update_project("project-changed.json", True)
         existing = {}
-        for label in labels:
-            checkout, registered = label.split("/", 1)
-            view = self.view(checkout, registered) if registered in self.bound else None
-            outcome = self.existing(view) if view else {"kind": "skipped"}
-            if view is not None:
-                status, reason = retired_verdict(outcome, view.expected, allow_answer=registered != CHANGED_PROFILE)
-                if status != "PASS":
-                    raise navigation.CandidateFailure(f"{label} after the registration change: {reason}")
-            existing[label] = {key: outcome.get(key) for key in ("kind", "code")}
+        for view in open_views:
+            # Every open connection is watched; the one whose profile changed must retire, never answer.
+            outcomes = self.existing(view)
+            existing[view.label] = outcomes
+            status, reason = retired_verdict(outcomes, allow_answer=view.registered != CHANGED_PROFILE)
+            if status != "PASS":
+                raise navigation.CandidateFailure(f"{view.label} after the registration change: {reason}")
         self.close_clients()
         for view in changed_views:
             self.contexts.pop(view.label, None)
@@ -1123,19 +1493,15 @@ class Story:
         if changed_key == original_key:
             raise navigation.CandidateFailure("the changed profile kept the profile key of its previous settings")
         retained = {view.label: self.reconnect(view) for view in others}
-        config = self.work / "project-restored.json"
-        scale.dump(config, self.registration())
-        update = self.control("project", "update", "--id", self.project["id"], "--revision",
-                              str(self.project["revision"]), "--config", config)
-        self.project = update["project"]
+        restored = self.update_project("project-restored.json", False)
         self.close_clients()
         reverted = {}
         for view in changed_views:
             original = self.view(view.checkout, CHANGED_PROFILE)
             reverted[original.label] = self.reconnect(original)
         return {"status": "PASS", "reason": None,
-                "evidence": {"update": {key: update.get(key) for key in ("committed", "affectedLeases", "action")},
-                             "existing": existing, "followed": followed, "retained": retained, "reverted": reverted,
+                "evidence": {"update": changed, "restore": restored, "existing": existing, "followed": followed,
+                             "retained": retained, "reverted": reverted,
                              "profileKeys": {"original": original_key, "changed": changed_key}}}
 
     def restart(self, saved):
@@ -1169,9 +1535,7 @@ class Story:
             self.result["serviceEnvironment"] = {key: self.env.get(key) for key in ("GOTOOLCHAIN", "GOPROXY", "GOSUMDB",
                                                                                       "GOFLAGS")}
             with self.service(1) as owner:
-                config = self.work / "project.json"
-                scale.dump(config, self.registration())
-                self.project = self.control("project", "add", "--config", config)
+                self.phase("concurrent", self.register, record=False)
                 self.phase("concurrent", self.concurrent)
                 self.phase("worktrees", self.worktrees)
                 self.phase("featureLevels", self.feature_levels)
@@ -1180,14 +1544,15 @@ class Story:
                 self.phase("platformEdit", self.platform_edit)
                 self.phase("intentionalFailure", self.intentional_failure)
                 self.phase("profileChange", self.profile_change)
-                self.result["stage"] = "drain"
                 self.close_clients()
-                saved = scale_indexed_mcp.wait_for_saves(self.args, directory, self.env)
-                if not saved.get("saved") or saved.get("failed") or saved.get("dropped"):
-                    self.cells["restart"] = {"status": "BLOCKED",
+                saved = self.phase("restart", lambda: scale_indexed_mcp.wait_for_saves(self.args, directory, self.env),
+                                   record=False)
+                if not saved or not saved.get("saved") or saved.get("failed") or saved.get("dropped"):
+                    self.cells["restart"] = {"status": "BLOCKED", "evidence": {"saved": saved},
                                              "reason": "the first lifetime did not leave a drained artifact store"}
-                    return
             self.result["lifetimes"] = {"first": owner.record()}
+            if self.cells.get("restart", {}).get("status") == "BLOCKED":
+                return
             with self.service(2) as owner:
                 self.phase("restart", lambda: self.restart(saved))
             self.result["lifetimes"]["second"] = owner.record()
@@ -1228,25 +1593,40 @@ def pre_agent(args, bound, repository, work):
     if args.alternate_go and "linux-amd64" in bound:
         try:
             extras["alternate"] = alternate_oracle(args, bound["linux-amd64"], repository, work / "alternate-sdk")
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
+        except (EOFError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             extras["alternateReason"] = f"the alternate SDK cannot serve as an oracle: {error}"
     elif args.alternate_go:
         extras["alternateReason"] = "the alternate SDK needs the prepared linux-amd64 profile"
     return extras
 
 
+def module_caches(bound):
+    """Every prepared module cache and the shared one the product uses."""
+    caches = {name: profile.ownCache for name, profile in bound.items()}
+    caches.update(shared=next(iter(bound.values())).cache)
+    return caches
+
+
 def run(args, work, result):
     cells = result["cells"]
-    recipes = check_catalog()
     prepared = args.prepared.resolve(strict=True)
     repository = (prepared / "repository").resolve(strict=True)
+    # Host and SDK identity come first, so that a BLOCKED result carries them.
+    try:
+        result["system"] = dict(runtime.observed_system(args.go, repository), goVersion=scale.run(args.go, "version"))
+    except (AttributeError, OSError, ValueError, subprocess.SubprocessError) as error:
+        result["system"] = {"error": f"{type(error).__name__}: {error}"}
+    recipes = check_catalog()
     source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
     if source.get("corpus") != CORPUS or source.get("revision") != REVISION:
         raise Blocked("the prepared source is not the pinned Tailscale revision")
     git_env = git_environment()
     oracle.verify_prepared_checkout(repository, source, git_env)
-    result["system"] = system = runtime.observed_system(args.go, repository)
+    system = result["system"]
+    if "error" in system:
+        raise Blocked(f"the host identity could not be recorded: {system['error']}")
     bound, sdk, story = {}, None, None
+    cleanup = result.setdefault("worktreeCleanup", [])
     try:
         with ExitStack() as stack:
             upstream = stack.enter_context(guard.read_only_checkout(repository))
@@ -1258,6 +1638,8 @@ def run(args, work, result):
             if {profile.record["checkouts"]["source"]["afterSHA256"] for profile in bound.values()} \
                     != {upstream["beforeSHA256"]}:
                 raise Blocked("source bytes do not match the independent oracles")
+            result["stage"] = "shared module cache"
+            _, result["moduleCache"] = share_module_cache(args, bound, repository, work)
             sdk = {"resolved": {"path": str(args.go), "sha256": scale.digest(args.go),
                                 "version": next(iter(bound.values())).version,
                                 "goVersionOutput": scale.run(args.go, "version")},
@@ -1266,8 +1648,8 @@ def run(args, work, result):
                                          for name in ("tool/go", "go.toolchain.rev") if (repository / name).is_file()},
                    "profileVersions": {name: profile.version for name, profile in bound.items()},
                    "pinnedVersions": {name: recipes[name]["sdk"] for name in bound},
-                   "toolchainModules": {"before": {name: toolchain_modules(profile.cache)
-                                                   for name, profile in bound.items()}}}
+                   "toolchainModules": {"before": {name: toolchain_modules(cache)
+                                                   for name, cache in module_caches(bound).items()}}}
             result["stage"] = "pre-agent checks"
             extras = pre_agent(args, bound, repository, work)
             alternate = extras.get("alternate")
@@ -1277,7 +1659,8 @@ def run(args, work, result):
             result["stage"] = "worktrees"
             base = base_commit(repository, REVISION, git_env, args.timeout)
             names = sorted({checkout for checkout, name in WORKTREE_CONTEXTS if name in bound})
-            trees = stack.enter_context(worktrees(repository, base, names, work / "trees", git_env, args.timeout))
+            trees = stack.enter_context(worktrees(repository, base, names, work / "trees", git_env, args.timeout,
+                                                  cleanup))
             for name, root in trees.items():
                 if guard.snapshot_checkout(root)["sha256"] != upstream["beforeSHA256"]:
                     raise Blocked(f"the {name} worktree differs from the checkout the oracles saw")
@@ -1289,37 +1672,49 @@ def run(args, work, result):
                                                                     bound[EDITED_PROFILE], bound[BYSTANDER])
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     extras["failureOracleReason"] = str(error)
+            # The read-only guard reports only on exit; a change made by preflight or an oracle is not the product's.
+            result["stage"] = "pre-product checks"
+            if guard.snapshot_checkout(repository)["sha256"] != upstream["beforeSHA256"]:
+                raise Blocked("preflight or an oracle changed the prepared checkout")
+            for name, root in trees.items():
+                if guard.snapshot_checkout(root)["sha256"] != upstream["beforeSHA256"]:
+                    raise Blocked(f"the oracle diagnostics left the {name} worktree changed")
             story = Story(args, work, repository, trees, bound, extras, result)
             try:
-                story.run()
+                with product_phase(result):
+                    story.run()
             except navigation.CandidateFailure as error:
-                result.update(reason=str(error), failedStage=result["stage"])
+                result.update(reason=str(error), failedStage=result["stage"], productFailure=True)
             finally:
-                if EDITED_WORKTREE in trees:
-                    result["checkouts"]["editedWorktreeSHA256"] = guard.snapshot_checkout(
-                        trees[EDITED_WORKTREE])["sha256"]
+                result["checkouts"]["worktrees"] = {name: guard.snapshot_checkout(root)["sha256"]
+                                                    for name, root in trees.items()}
     except guard.EvidenceError as error:
-        # A read or proposal changed a guarded checkout.
-        cells["checkouts"] = {"status": "FAIL", "reason": str(error)}
+        cells["checkouts"] = evidence_failure(error, result)
     if sdk is not None:
         sdk["doctor"] = story.doctor if story else {}
         reduce_story(args, result, bound, recipes, sdk)
 
 
+def checkouts_verdict(observed):
+    """The prepared checkout and every worktree must end with the bytes the oracles saw."""
+    before = observed["repository"]["beforeSHA256"]
+    if observed["repository"].get("afterSHA256") != before:
+        return {"status": "FAIL", "reason": "the prepared checkout changed"}
+    if not observed.get("worktrees"):
+        return {"status": "BLOCKED", "reason": "the worktrees were not checked after the product phase"}
+    changed = sorted(name for name, digest in observed["worktrees"].items() if digest != before)
+    if changed:
+        return {"status": "FAIL", "reason": "worktrees changed during the product phase: " + ", ".join(changed)}
+    return {"status": "PASS", "reason": None, "evidence": observed}
+
+
 def reduce_story(args, result, bound, recipes, sdk):
     """Derive the cells that judge evidence recorded across phases."""
     cells = result["cells"]
-    observed = result["checkouts"]
-    if "checkouts" in cells:
-        pass
-    elif observed["repository"].get("afterSHA256") != observed["repository"]["beforeSHA256"]:
-        cells["checkouts"] = {"status": "FAIL", "reason": "the prepared checkout changed"}
-    elif observed.get("editedWorktreeSHA256") not in (None, observed["repository"]["beforeSHA256"]):
-        cells["checkouts"] = {"status": "FAIL", "reason": "the edited worktree was not restored"}
-    else:
-        cells["checkouts"] = {"status": "PASS", "reason": None, "evidence": observed}
+    if "checkouts" not in cells:
+        cells["checkouts"] = checkouts_verdict(result["checkouts"])
 
-    sdk["toolchainModules"]["after"] = {name: toolchain_modules(profile.cache) for name, profile in bound.items()}
+    sdk["toolchainModules"]["after"] = {name: toolchain_modules(cache) for name, cache in module_caches(bound).items()}
     sdk["sdkSHA256After"] = scale.digest(args.go)
     sdk["serviceEnvironment"] = result.get("serviceEnvironment") or {}
     status, reason = sdk_verdict(sdk)
@@ -1392,24 +1787,34 @@ def main(argv):
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               "cells": {}}
     try:
+        result["inputs"] = input_digests(args)
         # Resolve a wrapper to the real SDK before anything is timed.
         args.go = scale.resolve_go(scale.absolute_program(args.go))
         args.manifest = args.manifest.resolve(strict=True)
         args.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
         args.log_dir.mkdir(parents=True)
         args.frontend, args.extended, args.mode = "indexed", True, "wall"
-        with tempfile.TemporaryDirectory(prefix="si-tailscale-") as directory:
+        with tempfile.TemporaryDirectory(prefix="si-tailscale-", ignore_cleanup_errors=True) as directory:
             run(args, Path(directory).resolve(), result)
         result["stage"] = "complete"
-    except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+    except navigation.CandidateFailure as error:
+        result.update(reason=str(error), productFailure=True)
+    except restart.Blocked as error:
+        # A fixture or host limitation, such as an unusable runtime directory, blocks in either phase.
         result["reason"] = str(error)
+    except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        result.update(reason=str(error), productFailure=unexpected_status(result) == "FAIL")
+    except Exception as error:  # A malformed reply must still leave a result file.
+        result.update(reason=f"{type(error).__name__}: {error}", productFailure=unexpected_status(result) == "FAIL")
     status, criteria = reduce_cells(result["cells"])
-    if status == "PASS" and result.get("reason"):
+    if result.get("productFailure"):
+        status = "FAIL"
+    elif status == "PASS" and result.get("reason"):
         status = "BLOCKED"
     result.update(status=status, criteria=criteria, corpus=CORPUS, sourceRevision=REVISION,
-                  candidateSHA256=scale.digest(args.broker) if args.broker.is_file() else None,
-                  driverSHA256=scale.digest(Path(__file__)), profileCatalogSHA256=scale.digest(profiles.PROFILES),
-                  queryCatalogSHA256=scale.digest(oracle.ACCEPTANCE_QUERIES))
+                  candidateSHA256=safe_digest(args.broker), driverSHA256=safe_digest(Path(__file__)),
+                  profileCatalogSHA256=safe_digest(profiles.PROFILES),
+                  queryCatalogSHA256=safe_digest(oracle.ACCEPTANCE_QUERIES))
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if status == "PASS" else 1
 

@@ -1797,33 +1797,49 @@ isolation on the pinned Tailscale source in one owned service. Pass one
 `--scope` and `--oracle` pair per prepared profile: `linux-amd64`,
 `linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64` and `no-ssh`
 (`ts_omit_ssh`). Before any agent starts, each profile is bound to its oracle
-as in `campaign-replay`, its condregister membership is listed again, and an
-offline whole-module `go list` must load cleanly for its target and tags. A
+as in `campaign-replay`, Go lists its condregister membership again, and the
+offline attach preflight must pass for its target and tags: `go list -m -json
+all` when `go.mod` has a local replacement, then `go list -e -json ./...`. A
 profile that is missing or fails this check is BLOCKED with the remedy
-`prepare-profile --native-preflight`. The prepared checkout stays read-only
-under the guard. Edits go to disposable worktrees made from a commit of its
-exact bytes. Each cell has its own verdict, and each acceptance criterion of
-the issue is reduced from named cells. A criterion without evidence is
-BLOCKED, never PASS. A wrong answer fails its cell and stops the run, and
-every cell not reached is BLOCKED.
+`prepare-profile --native-preflight`. The prepared module caches are then
+linked into one shared cache, and each profile must pass the preflight again
+and select the same files from it. Otherwise the profile keys would differ by
+`GOMODCACHE` alone, and a key that ignored the target or the tags would go
+unnoticed. The prepared checkout stays read-only under the guard. Edits go to
+disposable worktrees made from a commit of its exact bytes, and every worktree
+must end with those bytes. Cleanup problems are recorded in `worktreeCleanup`.
+
+Each cell has its own verdict, and each acceptance criterion of the issue is
+reduced from named cells. A criterion without evidence is BLOCKED, never PASS.
+Anything that goes wrong before the product phase, including an oracle that
+disagrees with the frozen fixture, is BLOCKED. After it starts, a wrong answer
+or an unexplained error fails its cell and stops the run, and every cell not
+reached is BLOCKED. Every exit writes the result file, with input digests and
+host identity recorded first. A refused attach with `timeout` or `not_ready`
+is retried through a new `goplsd mcp` process, and the rows of refused reads
+are left out of the timing trace.
 - `concurrent` attaches every profile to the prepared checkout, compares the
   first answers and the warm rounds with the profile's oracle, and then sends
   strict batches in rotating profile order. Two profiles may never share a
   profile key, and two checkout and profile pairs may never share a context.
-  `platform` and `feature` judge the Windows and SSH definition files, and
-  the positive and negative condregister membership probes, from these
-  answers.
+  `platform` and `feature` judge the Windows and SSH definition files from
+  these answers. The condregister membership in `feature` comes from Go on
+  both sides, so a mismatch is BLOCKED; goplsd's own view of it is not probed.
 - `worktrees` adds Linux, Darwin and Windows contexts on separate worktrees,
   plus a Linux context on the Windows worktree. The answers must stay inside
   each worktree.
 - `featureLevels` registers `GOAMD64=v3` and `GOARM64=v8.1`, records the
   SDK default, and reuses the base oracle only when the level selects the
-  same files. Otherwise that level is BLOCKED.
+  same files. A level that selects other files or equals the SDK default is
+  BLOCKED.
 - `unsupportedTarget` registers `freebsd/amd64`, which must be refused with
   `unsupported_index_profile` and without a native fallback.
 - `alternateSDK` needs `--alternate-go`, a second verified SDK with another
-  Go version. Its own private gopls answers the oracle queries, and it must
-  get its own profile key. Without it the cell is BLOCKED.
+  Go version. Its own private gopls answers the oracle queries over the shared
+  module cache, and it must get its own profile key. Its oracle must match the
+  pinned definition files and the primary oracle on every checkout probe;
+  only the standard-library probe may differ. Otherwise, or without the
+  option, the cell is BLOCKED.
 - `platformEdit` inserts a comment line into the Windows file of one
   worktree. The Windows context there must publish a successor generation
   with shifted answers, while the Linux context in the same worktree and the
@@ -1832,19 +1848,23 @@ every cell not reached is BLOCKED.
   gopls reports it first. The resident and a new Windows client must be
   refused with `workspace_load_failed`, native `go_diagnostics` must report
   the error only for the edited Windows build, and the other contexts keep
-  answering. After the repair, the old client may follow or fail with a
-  retired-binding error, and a new client must recover.
+  answering. After the repair a new client must recover first; then the old
+  client is watched as below.
 - `profileChange` gives `linux-amd64` the `no-ssh` settings through `goplsd
-  project update`. The old connections must follow or retire, the changed
-  name must get a new profile key, and the original settings are restored
-  afterward.
+  project update`. Every open connection is watched: it may wait while not
+  ready, follow the current state, or report a retired-binding error. After
+  such an error it is asked again for up to 10 seconds, and at least once,
+  and an answer from the old state fails. A connection of the changed name
+  must retire and never answer. The changed name must get a new profile key,
+  and the original settings are restored afterward.
 - `restart` drains the store, starts a second service on it, and requires
   every profile, feature level and alternate SDK to return its own answers
   with store hits and no store errors.
 - `sdk` requires that `goplsd doctor` reports the verified SDK's path and
   version for every profile, that the service ran with `GOTOOLCHAIN=local`
-  and `GOPROXY=off`, and that no toolchain module appeared in a module
-  cache. The repository's `tool/go` wrapper is recorded but not run.
+  and `GOPROXY=off`, and that no toolchain module appeared in a prepared or
+  shared module cache. The repository's `tool/go` wrapper is recorded but
+  not run.
 - `performance` compares the slowest first answer, warm p95, peak memory and
   recovery with a budget passed through `--budget`. The budget must name the
   candidate's digest and be frozen before the run starts. Without one the
@@ -1853,7 +1873,8 @@ every cell not reached is BLOCKED.
 The analysis target is labeled host or cross target; no target binary is
 run. LSP clients and the native catalog are left to `campaign-replay`. The
 type error uses only one platform file, and host-specific native tools on
-release hosts are not covered.
+release hosts are not covered. The driver has not yet run on a prepared
+corpus.
 
 ```sh
 python3 scripts/acceptance_tailscale.py --prepared "$prepared" \

@@ -1,5 +1,6 @@
 """Regressions for the Tailscale platform and feature-profile driver."""
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 from types import SimpleNamespace
+import time
 import unittest
 from unittest import mock
 
@@ -98,9 +100,10 @@ class SelectionTests(unittest.TestCase):
         rows = {name: {"oracle": recipe["packageMembership"], "profile": recipe["packageMembership"]}
                 for name, recipe in wanted.items()}
         self.assertEqual(tailscale.membership_verdict(rows, wanted), ("PASS", None))
+        # Both sides come from Go, not from goplsd, so a disagreement blocks.
         wrong = dict(rows, **{"no-ssh": {"oracle": wanted["no-ssh"]["packageMembership"],
                                          "profile": wanted["linux-amd64"]["packageMembership"]}})
-        self.assertEqual(tailscale.membership_verdict(wrong, wanted)[0], "FAIL")
+        self.assertEqual(tailscale.membership_verdict(wrong, wanted)[0], "BLOCKED")
         stale = dict(rows, **{"no-ssh": {"oracle": None, "profile": wanted["no-ssh"]["packageMembership"]}})
         self.assertEqual(tailscale.membership_verdict(stale, wanted)[0], "BLOCKED")
         positive = {name: row for name, row in rows.items() if name.startswith(("linux", "darwin"))}
@@ -139,15 +142,6 @@ class OutcomeTests(unittest.TestCase):
                     {"outcome": "REFUSED", "errorCode": None, "fallback": False}, None):
             self.assertEqual(tailscale.refusal_verdict(row, code)[0], "FAIL", row)
 
-    def test_an_existing_connection_follows_or_retires(self):
-        expected = answers("a.go", "b.go")
-        self.assertEqual(tailscale.retired_verdict({"kind": "ok", "answers": expected}, expected), ("PASS", None))
-        self.assertEqual(tailscale.retired_verdict({"kind": "ok", "answers": expected}, expected, allow_answer=False)[0],
-                         "FAIL")
-        self.assertEqual(tailscale.retired_verdict({"kind": "ok", "answers": {}}, expected)[0], "FAIL")
-        self.assertEqual(tailscale.retired_verdict({"kind": "error", "code": "stale_generation"}, expected),
-                         ("PASS", None))
-        self.assertEqual(tailscale.retired_verdict({"kind": "error", "code": "backend_failure"}, expected)[0], "FAIL")
 
     def test_diagnostics_separate_the_edited_build(self):
         oracle = {"edited": {"marker": True}}
@@ -389,15 +383,25 @@ class NativeFixtureTests(unittest.TestCase):
     def test_every_target_and_tag_set_passes_the_offline_preflight(self):
         for goos, goarch, tags in (("linux", "amd64", []), ("windows", "amd64", []), ("darwin", "arm64", []),
                                    ("linux", "amd64", ["ts_omit_ssh"])):
-            row = tailscale.native_preflight(self.go, self.root, self.target(goos, goarch), tags, 120)
-            self.assertEqual(row, {"status": "PASS", "packages": 2}, (goos, goarch, tags))
+            row = tailscale.native_preflight(self.go, self.root, self.target(goos, goarch), tags, 120,
+                                             scratch=self.work)
+            self.assertEqual((row["status"], row["packages"]), ("PASS", 2), (goos, goarch, tags))
+            self.assertEqual(row["moduleGraph"], "not listed: no local replacement")
 
     def test_a_missing_module_blocks_before_any_agent(self):
         write_module(self.root, {"go.mod": FILES["go.mod"] + "\nrequire example.com/absent v1.0.0\n",
                                  "feature/use.go": 'package feature\n\nimport _ "example.com/absent"\n'})
-        row = tailscale.native_preflight(self.go, self.root, self.target("windows", "amd64"), [], 120)
+        row = tailscale.native_preflight(self.go, self.root, self.target("windows", "amd64"), [], 120,
+                                         scratch=self.work)
         self.assertEqual(row["status"], "BLOCKED")
         self.assertTrue(row["reason"])
+
+    def test_a_missing_local_replacement_blocks_with_the_module_graph_command(self):
+        write_module(self.root, {"go.mod": FILES["go.mod"] + "\nrequire example.com/local v0.0.0\n"
+                                           "\nreplace example.com/local => ./missing\n"})
+        row = tailscale.native_preflight(self.go, self.root, self.target("linux", "amd64"), [], 120, scratch=self.work)
+        self.assertEqual(row["status"], "BLOCKED")
+        self.assertIn("go list -m -json all", row["reason"])
 
     def profile(self, goos, goarch):
         env = self.target(goos, goarch, GOCACHE=str(self.work / "base-build"))
@@ -422,6 +426,9 @@ class NativeFixtureTests(unittest.TestCase):
         invalid = tailscale.feature_level(args, arm, self.root, "GOARM64", "v7", self.work / "invalid")
         self.assertFalse(invalid["sameSelection"])
         self.assertIn("cannot be listed", invalid["reason"])
+        default = tailscale.feature_level(args, profile, self.root, "GOAMD64", "v1", self.work / "default")
+        self.assertFalse(default["sameSelection"])
+        self.assertIn("SDK default", default["reason"])
 
 
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
@@ -463,21 +470,455 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), status)
         self.assertEqual((self.repository / ".git" / "index").read_bytes(), index)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        problems = []
         with tailscale.worktrees(self.repository, base, ["linux", "windows"], self.work / "trees", self.env,
-                                 60) as trees:
+                                 60, problems) as trees:
             self.assertEqual(set(trees), {"linux", "windows"})
             for root in trees.values():
                 self.assertEqual(guard.snapshot_checkout(root)["sha256"], before["sha256"])
         self.assertEqual(list((self.work / "trees").iterdir()), [])
         self.assertEqual(len(self.git("worktree", "list", "--porcelain").split("\n\n")), 1)
         self.assertEqual(guard.snapshot_checkout(self.repository)["sha256"], before["sha256"])
+        self.assertEqual(problems, [])
 
     def test_worktrees_are_removed_when_the_story_fails(self):
+        problems = []
         with self.assertRaises(RuntimeError):
-            with tailscale.worktrees(self.repository, self.head, ["linux"], self.work / "trees", self.env, 60):
+            with tailscale.worktrees(self.repository, self.head, ["linux"], self.work / "trees", self.env, 60,
+                                     problems):
                 raise RuntimeError("story failed")
+        self.assertEqual(problems, [])
         self.assertEqual(list((self.work / "trees").iterdir()), [])
         self.assertEqual(len(self.git("worktree", "list", "--porcelain").split("\n\n")), 1)
+
+
+
+class Clock:
+    """A fake monotonic clock that time.sleep advances."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class RetirementTests(unittest.TestCase):
+    retired = {"kind": "error", "code": "stale_generation"}
+    current = {"kind": "ok", "matches": True}
+
+    def test_an_answer_from_an_old_state_after_retirement_fails(self):
+        status, reason = tailscale.retired_verdict([self.retired, {"kind": "ok", "matches": False}])
+        self.assertEqual(status, "FAIL")
+        self.assertIn("previous state", reason)
+        status, reason = tailscale.retired_verdict([self.retired, {"kind": "error", "code": "not_ready"}])
+        self.assertEqual(status, "FAIL")
+        self.assertIn("after a retired-binding error", reason)
+
+    def test_one_retired_code_is_not_proof(self):
+        self.assertEqual(tailscale.retired_verdict([self.retired])[0], "FAIL")
+        self.assertEqual(tailscale.retired_verdict([self.retired, self.retired]), ("PASS", None))
+        self.assertEqual(tailscale.retired_verdict([self.retired, self.current]), ("PASS", None))
+
+    def test_waiting_and_following_pass_but_old_or_untyped_replies_fail(self):
+        waiting = {"kind": "error", "code": "not_ready"}
+        self.assertEqual(tailscale.retired_verdict([waiting, self.current]), ("PASS", None))
+        self.assertEqual(tailscale.retired_verdict([waiting])[0], "FAIL")
+        self.assertEqual(tailscale.retired_verdict([])[0], "FAIL")
+        for outcome in ({"kind": "ok", "matches": False}, {"kind": "invalid", "message": "outside"},
+                        {"kind": "error", "code": None, "message": "EOFError"},
+                        {"kind": "error", "code": "backend_failure"}):
+            self.assertEqual(tailscale.retired_verdict([outcome])[0], "FAIL", outcome)
+
+    def test_a_connection_whose_profile_changed_must_not_answer(self):
+        status, reason = tailscale.retired_verdict([self.current], allow_answer=False)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("registered profile changed", reason)
+        self.assertEqual(tailscale.retired_verdict([self.retired, self.retired], allow_answer=False), ("PASS", None))
+
+    def watch(self, replies, deadline=600):
+        clock, asked = Clock(), []
+
+        def probe():
+            asked.append(clock.now)
+            return replies(len(asked))
+
+        with mock.patch.object(tailscale.time, "monotonic", clock.monotonic), \
+                mock.patch.object(tailscale.time, "sleep", clock.sleep):
+            outcomes = tailscale.existing_connection(probe, clock.now + deadline)
+        return outcomes, asked
+
+    def test_the_watch_keeps_asking_after_retirement_for_a_bounded_time(self):
+        outcomes, asked = self.watch(lambda number: self.retired)
+        self.assertGreater(len(outcomes), 2)
+        self.assertLessEqual(asked[-1] - asked[0], tailscale.RETIRED_WATCH_SECONDS + 1)
+        self.assertEqual(tailscale.retired_verdict(outcomes), ("PASS", None))
+        # An old answer that arrives after the retired code is caught.
+        outcomes, _ = self.watch(lambda number: self.retired if number < 4 else {"kind": "ok", "matches": False})
+        self.assertEqual(tailscale.retired_verdict(outcomes)[0], "FAIL")
+
+    def test_the_watch_waits_while_not_ready_and_stops_at_an_answer(self):
+        outcomes, _ = self.watch(lambda number: {"kind": "error", "code": "not_ready"} if number < 3 else self.current)
+        self.assertEqual([row["kind"] for row in outcomes], ["error", "error", "ok"])
+        outcomes, asked = self.watch(lambda number: {"kind": "error", "code": "not_ready"}, deadline=5)
+        self.assertEqual(tailscale.retired_verdict(outcomes)[0], "FAIL")
+        self.assertLessEqual(asked[-1] - asked[0], 6)
+
+
+class AlternateOracleTests(unittest.TestCase):
+    def test_only_the_sdk_may_differ_from_the_primary_oracle(self):
+        primary = answers("atomicfile/atomicfile_notwindows.go", "feature/buildfeatures/feature_ssh_enabled.go")
+        files = tailscale.expected_recipe("linux-amd64")["definitionFiles"]
+        other_sdk = dict(primary, **{tailscale.SDK_QUERY: {"definition": [span("os/stat.go", 40, root="sdk")]}})
+        self.assertIsNone(tailscale.alternate_verdict(other_sdk, primary, files))
+        moved = dict(other_sdk, **{tailscale.FEATURE_QUERY: {"definition": [
+            span("feature/buildfeatures/feature_ssh_enabled.go", 9)]}})
+        self.assertIn("checkout probes differently", tailscale.alternate_verdict(moved, primary, files))
+        wrong_file = dict(primary, **{tailscale.PLATFORM_QUERY: {"definition": [
+            span("atomicfile/atomicfile_windows.go", 10)]}})
+        self.assertIn("pinned definition file", tailscale.alternate_verdict(wrong_file, primary, files))
+        cache = dict(primary, **{tailscale.SDK_QUERY: {"definition": [span("os/stat.go", 12, root="modcache")]}})
+        self.assertIn("into its SDK", tailscale.alternate_verdict(cache, primary, files))
+
+    def test_a_failing_alternate_oracle_blocks_only_its_cell(self):
+        args = SimpleNamespace(alternate_go="/other/go")
+        bound = {"linux-amd64": SimpleNamespace()}
+        for error in (RuntimeError("private gopls exited"), EOFError("closed"), tailscale.Blocked("mismatch")):
+            with mock.patch.object(tailscale, "alternate_oracle", side_effect=error), \
+                    mock.patch.object(tailscale, "feature_level", return_value={"sameSelection": False}):
+                extras = tailscale.pre_agent(args, bound, Path("/repository"), Path("/work"))
+            self.assertNotIn("alternate", extras)
+            self.assertIn(str(error), extras["alternateReason"])
+
+
+def raises(error):
+    def method():
+        raise error
+    return method
+
+
+def bare_story(timeout=30):
+    story = tailscale.Story.__new__(tailscale.Story)
+    story.args = SimpleNamespace(timeout=timeout, broker=Path("/bin/goplsd"))
+    story.directory, story.env, story.repository, story.trees = Path("/run"), {}, Path("/repository"), {}
+    story.clients, story.views, story.contexts, story.scopes, story.batch_limits = {}, {}, {}, {}, {}
+    story.result = {"cells": {}, "stage": None}
+    story.cells = story.result["cells"]
+    return story
+
+
+def view(label="repository/linux-amd64"):
+    checkout, registered = label.split("/", 1)
+    return SimpleNamespace(label=label, checkout=checkout, registered=registered, root=Path("/repository"))
+
+
+class AttachTests(unittest.TestCase):
+    def attach(self, errors, deadline=None):
+        story, launches = bare_story(), []
+        attempts = iter(errors)
+
+        @contextmanager
+        def launched(selected, frontend="indexed"):
+            launches.append(selected.label)
+            error = next(attempts, None)
+            if error is not None:
+                raise error
+            yield "peer"
+
+        clock = Clock()
+        with mock.patch.object(story, "launched", launched), \
+                mock.patch.object(tailscale.time, "monotonic", clock.monotonic), \
+                mock.patch.object(tailscale.time, "sleep", clock.sleep):
+            client = story.open_client(view(), clock.now + 30 if deadline is None else clock.now + deadline)
+        return client, launches
+
+    def test_a_timed_out_or_unready_attach_is_retried_through_a_new_launcher(self):
+        timeout = scale.RPCError("initialize", -32803, {"code": "timeout", "retryable": True})
+        exited = tailscale.LauncherExit("protocol stream closed; goplsd: not_ready")
+        client, launches = self.attach([timeout, exited])
+        self.assertEqual((client.peer, client.retries), ("peer", ["timeout", "not_ready"]))
+        self.assertEqual(len(launches), 3)
+        client.stack.close()
+
+    def test_other_refusals_and_the_deadline_end_the_attach(self):
+        with self.assertRaises(scale.RPCError):
+            self.attach([scale.RPCError("initialize", -32603, {"code": "workspace_load_failed"})])
+        with self.assertRaises(tailscale.LauncherExit):
+            self.attach([tailscale.LauncherExit("protocol stream closed")])
+        timeout = scale.RPCError("initialize", -32803, {"code": "timeout"})
+        with self.assertRaises(scale.RPCError):
+            self.attach([timeout] * 100, deadline=2)
+
+    def launch(self, failure):
+        story = bare_story()
+
+        @contextmanager
+        def process(*_args):
+            yield SimpleNamespace(stdout=SimpleNamespace(fileno=lambda: 0), stdin=SimpleNamespace(fileno=lambda: 1))
+
+        class Peer:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def initialize(self, _root):
+                if failure:
+                    raise failure
+
+        with mock.patch.object(tailscale.scale, "process", process), mock.patch.object(tailscale.scale, "Peer", Peer):
+            with story.launched(view()) as peer:
+                raise RuntimeError("a later stream error")
+
+    def test_a_launcher_exit_carries_the_code_it_printed(self):
+        with self.assertRaises(tailscale.LauncherExit) as raised:
+            self.launch(RuntimeError("protocol stream closed; tailscale-linux-amd64: unsupported_index_profile: x"))
+        self.assertEqual(raised.exception.failure, "unsupported_index_profile")
+        self.assertEqual(tailscale.failure_code(raised.exception), "unsupported_index_profile")
+        with self.assertRaises(tailscale.LauncherExit) as raised:
+            self.launch(EOFError("protocol stream closed"))
+        self.assertIsNone(raised.exception.failure)
+
+    def test_an_error_after_the_attach_is_not_a_launcher_exit(self):
+        with self.assertRaises(RuntimeError) as raised:
+            self.launch(None)
+        self.assertNotIsInstance(raised.exception, tailscale.LauncherExit)
+
+    def test_a_hybrid_attach_is_retried_through_a_new_agent(self):
+        story, agents = bare_story(), []
+        replies = iter(["timeout", "not_ready", None])
+
+        class Agent:
+            def __init__(self, *_args):
+                self.closed = False
+                agents.append(self)
+
+            def open(self):
+                return next(replies)
+
+            def tool(self, name, arguments):
+                return ("ok", None, {"content": [{"text": f"x.go: undefined: {tailscale.UNDEFINED}"}]}), False
+
+            def close(self):
+                self.closed = True
+
+        clock = Clock()
+        with mock.patch.object(tailscale.overlays, "Agent", Agent), \
+                mock.patch.object(tailscale.time, "monotonic", clock.monotonic), \
+                mock.patch.object(tailscale.time, "sleep", clock.sleep):
+            row = story.diagnose("repository", "windows-amd64", "atomicfile/atomicfile_windows.go")
+        self.assertEqual(len(agents), 3)
+        self.assertTrue(all(agent.closed for agent in agents))
+        self.assertEqual(row["retries"], ["timeout", "not_ready"])
+        self.assertTrue(row["marker"])
+
+
+class ReadyReadTests(unittest.TestCase):
+    def test_refused_attempts_leave_the_timing_trace(self):
+        story, trace = bare_story(), SimpleNamespace(operations=[])
+        replies = iter([ValueError("indexed query failed: not_ready"),
+                        ValueError("indexed profile or generation changed during the saved-file replay"), None])
+
+        def read(_view, recorded):
+            recorded.operations.append({"operation": "definition", "probe": "q", "round": 0, "status": "returned"})
+            error = next(replies)
+            if error is not None:
+                raise error
+            return {"q": {"definition": []}}, {"identity": {}}
+
+        clock = Clock()
+        with mock.patch.object(story, "read", read), mock.patch.object(tailscale.time, "sleep", clock.sleep), \
+                mock.patch.object(tailscale.time, "monotonic", clock.monotonic):
+            answers, _, retried = story.ready_read(view(), trace, clock.now + 30)
+        self.assertEqual(answers, {"q": {"definition": []}})
+        self.assertEqual(len(trace.operations), 1)
+        self.assertEqual(retried["codes"], ["not_ready", "not_ready"])
+        self.assertEqual(len(retried["operations"]), 2)
+
+    def test_an_untyped_error_is_not_retried(self):
+        story = bare_story()
+        with mock.patch.object(story, "read", side_effect=ValueError("native location outside selected source files")):
+            with self.assertRaises(ValueError):
+                story.ready_read(view(), SimpleNamespace(operations=[]), time.monotonic() + 30)
+
+
+class PhaseTests(unittest.TestCase):
+    def test_each_kind_of_error_maps_to_its_cell_status(self):
+        story = bare_story()
+        self.assertIsNone(story.phase("alternateSDK", raises(tailscale.Blocked("no SDK"))))
+        self.assertEqual(story.cells["alternateSDK"], {"status": "BLOCKED", "reason": "no SDK"})
+        self.assertIsNone(story.phase("restart", raises(tailscale.restart.Blocked("shared helper")), record=False))
+        self.assertEqual(story.cells["restart"]["status"], "BLOCKED")
+        for error in (KeyError("identity"), IndexError("results"), StopIteration(), OSError("pipe")):
+            with self.assertRaises(tailscale.navigation.CandidateFailure):
+                story.phase("worktrees", raises(error))
+            self.assertEqual(story.cells["worktrees"]["status"], "FAIL", error)
+        with self.assertRaises(tailscale.navigation.CandidateFailure):
+            story.phase("platformEdit", raises(tailscale.navigation.CandidateFailure("wrong answer")))
+        self.assertEqual(story.cells["platformEdit"], {"status": "FAIL", "reason": "wrong answer"})
+        self.assertEqual(story.phase("profiles", lambda: {"status": "PASS", "evidence": {"x": 1}}),
+                         {"status": "PASS", "evidence": {"x": 1}})
+        self.assertEqual(story.phase("drain", lambda: {"saved": 1}, record=False), {"saved": 1})
+        self.assertNotIn("drain", story.cells)
+
+    def test_the_product_phase_turns_unexplained_errors_into_failures(self):
+        result = {}
+        with self.assertRaises(tailscale.navigation.CandidateFailure):
+            with tailscale.product_phase(result):
+                raise AttributeError("daemon")
+        self.assertEqual(result["phase"], "product")
+        with self.assertRaises(tailscale.Blocked):
+            with tailscale.product_phase({}):
+                raise tailscale.Blocked("fixture")
+        error = guard.EvidenceError("read-only check changed 1 checkout files")
+        self.assertEqual(tailscale.evidence_failure(error, {})["status"], "BLOCKED")
+        self.assertEqual(tailscale.evidence_failure(error, {"phase": "product"})["status"], "FAIL")
+        self.assertEqual(tailscale.unexpected_status({}), "BLOCKED")
+        self.assertEqual(tailscale.unexpected_status({"phase": "product"}), "FAIL")
+
+
+class MainStatusTests(unittest.TestCase):
+    def main(self, behavior):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "manifest.json").write_text("{}\n")
+            (work / "scope.json").write_text("{}\n")
+            output = work / "result.json"
+            argv = ["--prepared", str(work / "prepared"), "--scope", str(work / "scope.json"), "--oracle", "o",
+                    "--broker", "/bin/sh", "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json"),
+                    "--output", str(output), "--log-dir", str(work / "logs")]
+            with mock.patch.object(tailscale.scale, "resolve_go", return_value=Path("/bin/sh")), \
+                    mock.patch.object(tailscale, "run", behavior):
+                code = tailscale.main(argv)
+            return code, json.loads(output.read_text())
+
+    @staticmethod
+    def raising(error, product=False):
+        def run(args, work, result):
+            if product:
+                result["phase"] = "product"
+            raise error
+        return run
+
+    def test_errors_before_the_product_phase_are_blocked_and_after_it_fail(self):
+        cases = [(tailscale.Blocked("other source"), False, "BLOCKED"), (OSError("no repository"), False, "BLOCKED"),
+                 (tailscale.Blocked("no runtime directory"), True, "BLOCKED"),
+                 (AttributeError("bad reply"), False, "BLOCKED"), (OSError("daemon gone"), True, "FAIL"),
+                 (AttributeError("bad reply"), True, "FAIL"), (StopIteration(), True, "FAIL")]
+        for error, product, status in cases:
+            with self.subTest(error=repr(error), product=product):
+                code, result = self.main(self.raising(error, product))
+                self.assertEqual((code, result["status"]), (1, status))
+                self.assertIn("recordedAt", result)
+                self.assertIn("inputs", result)
+                self.assertTrue(all(row["status"] != "PASS" for row in result["criteria"].values()))
+
+    def test_a_recorded_product_failure_fails_even_with_passing_cells(self):
+        def run(args, work, result):
+            result["cells"].update({cell: {"status": "PASS", "evidence": {"x": 1}} for cell in tailscale.CELLS})
+            result.update(phase="product", productFailure=True, reason="the daemon did not start")
+        self.assertEqual(self.main(run)[1]["status"], "FAIL")
+
+        def passing(args, work, result):
+            result["cells"].update({cell: {"status": "PASS", "evidence": {"x": 1}} for cell in tailscale.CELLS})
+            result["phase"] = "product"
+        code, result = self.main(passing)
+        self.assertEqual((code, result["status"]), (0, "PASS"))
+        self.assertEqual(result["inputs"]["broker"], scale.digest(Path("/bin/sh")))
+
+
+class CheckoutTests(unittest.TestCase):
+    def test_every_worktree_must_end_with_the_oracle_bytes(self):
+        observed = {"repository": {"beforeSHA256": "a", "afterSHA256": "a"},
+                    "worktrees": {"linux": "a", "windows": "a"}}
+        self.assertEqual(tailscale.checkouts_verdict(observed)["status"], "PASS")
+        changed = dict(observed, worktrees={"linux": "b", "windows": "a"})
+        self.assertIn("linux", tailscale.checkouts_verdict(changed)["reason"])
+        self.assertEqual(tailscale.checkouts_verdict(changed)["status"], "FAIL")
+        self.assertEqual(tailscale.checkouts_verdict(dict(observed, repository={"beforeSHA256": "a",
+                                                                                "afterSHA256": "b"}))["status"], "FAIL")
+        self.assertEqual(tailscale.checkouts_verdict(dict(observed, worktrees={}))["status"], "BLOCKED")
+
+    def test_sdk_evidence_needs_doctor_for_every_profile(self):
+        evidence = SDKTests().evidence()
+        evidence["profileVersions"] = dict(evidence["profileVersions"], **{"no-ssh": "go1.27.4"})
+        evidence["pinnedVersions"] = dict(evidence["pinnedVersions"], **{"no-ssh": "go1.27.4"})
+        status, reason = tailscale.sdk_verdict(evidence)
+        self.assertEqual(status, "BLOCKED")
+        self.assertIn("no-ssh", reason)
+
+
+class ModuleCacheTests(unittest.TestCase):
+    def test_the_union_holds_every_entry_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            first, second = work / "first", work / "second"
+            for cache, module in ((first, "a@v1.0.0"), (second, "b@v1.0.0")):
+                (cache / "example.com" / module).mkdir(parents=True)
+                (cache / "example.com" / module / "a.go").write_text(f"package {module[0]}\n")
+                (cache / "cache" / "download").mkdir(parents=True)
+                (cache / "cache" / "download" / "shared.mod").write_text("module shared\n")
+            count = tailscale.union_module_cache([first, second], work / "union")
+            self.assertEqual(count, 3)
+            union = work / "union"
+            self.assertEqual(sorted(path.relative_to(union).as_posix() for path in union.rglob("*") if path.is_file()),
+                             ["cache/download/shared.mod", "example.com/a@v1.0.0/a.go", "example.com/b@v1.0.0/a.go"])
+            self.assertEqual((union / "example.com" / "a@v1.0.0" / "a.go").read_text(), "package a\n")
+
+    def test_an_interrupted_extraction_blocks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "cache"
+            (cache / "example.com").mkdir(parents=True)
+            (cache / "example.com" / "a@v1.0.0.partial").write_text("")
+            with self.assertRaises(tailscale.Blocked):
+                tailscale.union_module_cache([cache], Path(directory) / "union")
+
+    def test_aliases_move_to_each_worktree(self):
+        repository, worktree = Path("/prepared/repository"), Path("/work/trees/linux")
+        aliases = {repository / "a/link.go": repository / "b/real.go", Path("/sdk/x.go"): Path("/sdk/y.go")}
+        self.assertEqual(tailscale.rebind_aliases(aliases, repository, worktree),
+                         {worktree / "a/link.go": worktree / "b/real.go", Path("/sdk/x.go"): Path("/sdk/y.go")})
+
+
+class WorktreeCleanupTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve() / "trees"
+        self.calls, self.listed, self.fail_remove = [], "", set()
+
+    def git(self, repository, *words, env, timeout, index=None):
+        self.calls.append(words[:2])
+        if words[:2] == ("worktree", "add"):
+            root = Path(words[4])
+            root.mkdir()
+            (root / "file.go").write_text("package a\n")
+        elif words[:2] == ("worktree", "remove"):
+            if Path(words[3]).name in self.fail_remove:
+                raise subprocess.CalledProcessError(128, "git worktree remove")
+            shutil.rmtree(words[3])
+        return self.listed if words[:2] == ("worktree", "list") else ""
+
+    def enter(self):
+        problems = []
+        with mock.patch.object(tailscale, "git", self.git):
+            with tailscale.worktrees(Path("/repository"), "0" * 40, ["linux", "windows"], self.work, {}, 60,
+                                     problems) as roots:
+                self.assertEqual(set(roots), {"linux", "windows"})
+        return problems
+
+    def test_a_failed_remove_is_recorded_and_its_directory_deleted_before_prune(self):
+        self.fail_remove = {"linux"}
+        problems = self.enter()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("git worktree remove linux failed", problems[0])
+        self.assertEqual(self.calls[-2:], [("worktree", "prune"), ("worktree", "list")])
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_entries_left_after_prune_are_recorded(self):
+        self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'linux'}\nprunable\n"
+        self.assertEqual(self.enter(), ["1 worktree entries remain after prune"])
 
 
 if __name__ == "__main__":
