@@ -463,6 +463,20 @@ class IntentionalFailureTests(unittest.TestCase):
             self.assertLess(lines.index(b"import (\n"), inserted)
 
 
+class RegistrationTests(unittest.TestCase):
+    def test_the_registration_names_a_registered_default_profile(self):
+        spec = {"target": "linux/amd64", "indexTests": True, "tags": [], "moduleMode": "readonly"}
+        bound = {name: SimpleNamespace(name=name, spec=dict(spec), cache=Path("/cache"))
+                 for name in ("linux-amd64", "no-ssh")}
+        story = object.__new__(tailscale.Story)
+        story.bound, story.repository = bound, Path("/repository")
+        story.args, story.extras = SimpleNamespace(go="/go/bin/go"), {"featureLevels": {}}
+        config = story.registration()
+        self.assertEqual(config["defaultProfile"], "linux-amd64")
+        self.assertIn(config["defaultProfile"], config["profiles"])
+        self.assertNotIn("default", config["profiles"])
+
+
 class SDKTests(unittest.TestCase):
     def evidence(self, **changes):
         value = {"resolved": {"path": "/sdk/bin/go", "sha256": "s", "version": "go1.27.4"},

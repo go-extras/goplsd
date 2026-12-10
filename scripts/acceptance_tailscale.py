@@ -1258,7 +1258,9 @@ class Story:
         if changed:
             omit = bound[OMIT_SSH]
             registered[CHANGED_PROFILE] = settings(omit.spec, go, omit.cache)
-        return {"root": str(self.repository), "discovery": "git", "directoryFilters": [], "profiles": registered}
+        # goplsd refuses a configuration whose default profile is not registered, and none is named default.
+        return {"root": str(self.repository), "discovery": "git", "directoryFilters": [], "defaultProfile": first.name,
+                "profiles": registered}
 
     def control(self, *words):
         return scale_request_path.control(self.args, self.directory, self.env, *words)
