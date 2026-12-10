@@ -5,6 +5,7 @@ import copy
 from datetime import datetime, timedelta
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -904,6 +905,368 @@ class ModuleInputsTest(unittest.TestCase):
                                return_value={"status": "BLOCKED", "reason": "native package metadata is incomplete"}), \
                 self.assertRaisesRegex(etcd.Blocked, "native whole-module preflight fails in the external"):
             etcd.native_preflight(Path("/go"), Path("/c"), ["client/v3"], {}, [], 5, "external replacement")
+
+
+LANE_ROOT = FIXTURE["clientLane"]["root"]
+ZAP = "cache/download/go.uber.org/zap/@v/"
+# The committed workspace selects zap v1.27.0; the GOWORK=off client lane alone selects v1.17.0.
+PREPARED = {ZAP + "v1.27.0.mod": b"module go.uber.org/zap\n", ZAP + "v1.27.0.info": b'{"Version":"v1.27.0"}\n',
+            ZAP + "v1.27.0.zip": b"zip v1.27.0\n", ZAP + "v1.27.0.ziphash": b"h1:workspace=\n",
+            ZAP + "v1.27.0.lock": b"", ZAP + "list": b"v1.27.0\n",
+            "cache/download/sumdb/sum.golang.org/latest": b"checksum tree\n", "cache/vcs/0123/FETCH_HEAD": b"mirror\n",
+            "go.uber.org/zap@v1.27.0/logger.go": b"package zap\n"}
+LANE_DOWNLOADS = {ZAP + "v1.17.0.mod": b"module go.uber.org/zap\n", ZAP + "v1.17.0.info": b'{"Version":"v1.17.0"}\n',
+                  ZAP + "v1.17.0.zip": b"zip v1.17.0\n", "go.uber.org/zap@v1.17.0/logger.go": b"package zap // old\n"}
+ADDED = {"go.uber.org/zap@v1.17.0": {"mod": len(LANE_DOWNLOADS[ZAP + "v1.17.0.mod"]),
+                                     "zip": len(LANE_DOWNLOADS[ZAP + "v1.17.0.zip"])}}
+ONLINE_LANE = dict(etcd.ONLINE, GOWORK="off", GOVCS="*:off")
+
+
+def write_bytes(root, files):
+    for name, content in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(content)
+
+
+def prepared_cache(root):
+    """A profile module cache as Go leaves it: the extracted module read-only, download files writable."""
+    write_bytes(root, PREPARED)
+    module = root / "go.uber.org/zap@v1.27.0"
+    (module / "logger.go").chmod(0o444)
+    module.chmod(0o555)
+    return root, lambda: module.chmod(0o755)
+
+
+def tree_state(root):
+    """Paths, modes, modification times and bytes; link counts change when the union links a file."""
+    state = {}
+    for item in sorted(root.rglob("*")):
+        info = item.lstat()
+        state[item.relative_to(root).as_posix()] = (info.st_mode, info.st_mtime_ns,
+                                                    item.read_bytes() if item.is_file() else None)
+    return state
+
+
+def offline_env(cache):
+    """The offline campaign settings over cache, with exemptions that the online fill must drop."""
+    return {"GOMODCACHE": str(cache), "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
+            "GOFLAGS": "-mod=readonly", "GOTOOLCHAIN": "local", "GOPRIVATE": "go.etcd.io", "GONOSUMDB": "go.etcd.io",
+            "GONOPROXY": "go.etcd.io", "GOINSECURE": "go.etcd.io"}
+
+
+class FakeGo:
+    """Answers the driver's Go commands over the module cache that GOMODCACHE names.
+
+    Through a proxy a command downloads its files under a temporary name that
+    it renames and leaves the extracted module read-only, as Go does; the side
+    effect runs once, after the first download. Offline, the GOWORK=off lane
+    fails as Go does while the cache lacks the go.mod it selects.
+    """
+
+    def __init__(self, network=True, side_effect=None):
+        self.network, self.side_effect, self.commands = network, side_effect, []
+
+    @staticmethod
+    def scale_run(*argv, cwd=None, env=None, timeout=None):
+        return {"version": "go version go1.27.4 linux/amd64", "env": "/sdk"}[argv[1]]
+
+    def run(self, argv, cwd=None, env=None, **_):
+        command = [str(item) for item in argv[1:]]
+        self.commands.append((command, Path(cwd), env))
+        if command[:2] == ["env", "-json"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps({key: env.get(key, "") for key in command[2:]}), "")
+        cache = Path(env["GOMODCACHE"])
+        if env["GOPROXY"] != "off":
+            return self.download(argv, cache)
+        if env["GOWORK"] == "off" and not (cache / ZAP / "v1.17.0.mod").is_file():
+            return subprocess.CompletedProcess(argv, 1, "", "go: go.uber.org/zap@v1.17.0: module lookup disabled by "
+                                                            "GOPROXY=off\n")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def download(self, argv, cache):
+        if not self.network:
+            failure = ('go: go.uber.org/zap@v1.17.0: Get "https://proxy.golang.org/go.uber.org/zap/@v/v1.17.0.mod": '
+                       'dial tcp: lookup proxy.golang.org: no such host\n')
+            return subprocess.CompletedProcess(argv, 1, "", failure)
+        extracted = set()
+        for name, content in LANE_DOWNLOADS.items():
+            if (cache / name).exists():
+                continue
+            (cache / name).parent.mkdir(parents=True, exist_ok=True)
+            (cache / (name + ".tmp")).write_bytes(content)
+            os.replace(cache / (name + ".tmp"), cache / name)
+            if not name.startswith("cache/"):
+                (cache / name).chmod(0o444)
+                extracted.add((cache / name).parent)
+        for directory in extracted:
+            directory.chmod(0o555)
+        effect, self.side_effect = self.side_effect, None
+        failure = effect(cache) if effect else None
+        return subprocess.CompletedProcess(argv, int(bool(failure)), "", failure or "")
+
+    def online(self):
+        return [(command, cwd, env) for command, cwd, env in self.commands if env["GOPROXY"] != "off"]
+
+    @contextmanager
+    def installed(self):
+        with mock.patch.object(etcd.subprocess, "run", self.run), mock.patch.object(etcd.scale, "run", self.scale_run):
+            yield self
+
+
+class UnionModuleCacheTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="etcd-union-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.prepared, restore = prepared_cache(self.root / "profile")
+        self.addCleanup(restore)
+        self.state = tree_state(self.prepared)
+        self.union = self.root / "union"
+
+    def fill(self, union, side_effect=None):
+        go = FakeGo(side_effect=side_effect)
+        with go.installed():
+            return go, etcd.fill_client_lane(Path("/go/bin/go"), self.root / "client/v3", offline_env(union),
+                                             self.prepared, ["e2e"], 5, {})
+
+    def test_module_files_are_linked_and_download_metadata_copied(self):
+        for name, linked in {"go.uber.org/zap@v1.27.0/logger.go": True, ZAP + "v1.27.0.zip": True,
+                             ZAP + "v1.27.0.ziphash": False, ZAP + "v1.27.0.mod": False, ZAP + "list": False,
+                             ZAP + "v1.27.0.lock": False, "cache/lock": False}.items():
+            self.assertEqual(etcd.linkable(Path(name)), linked, name)
+        self.assertEqual(etcd.union_module_cache(self.prepared, self.union), {"linked": 2, "copied": 0, "metadata": 5})
+        for name in ("go.uber.org/zap@v1.27.0/logger.go", ZAP + "v1.27.0.zip"):
+            self.assertTrue((self.union / name).samefile(self.prepared / name), name)
+        # Go may rewrite these in place, so they are the union's own files.
+        for name in ("v1.27.0.mod", "v1.27.0.info", "v1.27.0.ziphash", "v1.27.0.lock", "list"):
+            self.assertEqual((self.union / ZAP / name).read_bytes(), (self.prepared / ZAP / name).read_bytes())
+            self.assertFalse((self.union / ZAP / name).samefile(self.prepared / ZAP / name), name)
+        self.assertFalse((self.union / "cache/vcs").exists() or (self.union / "cache/download/sumdb").exists())
+        with mock.patch.object(etcd.os, "link", side_effect=OSError(18, "Invalid cross-device link")):
+            counts = etcd.union_module_cache(self.prepared, self.root / "copied")
+        self.assertEqual(counts, {"linked": 0, "copied": 2, "metadata": 5})
+        self.assertFalse((self.root / "copied" / ZAP / "v1.27.0.zip").samefile(self.prepared / ZAP / "v1.27.0.zip"))
+        self.assertEqual(tree_state(self.prepared), self.state)
+
+    @unittest.skipUnless(os.name == "posix", "creates a symbolic link")
+    def test_links_and_interrupted_downloads_are_blocked(self):
+        linked, partial = self.root / "linked", self.root / "partial"
+        write_bytes(linked, {"example.com/a@v1.0.0/a.go": b"package a\n"})
+        (linked / "example.com/b.go").symlink_to(linked / "example.com/a@v1.0.0/a.go")
+        write_bytes(partial, {"cache/download/example.com/a/@v/v1.0.0.partial": b""})
+        for cache, entry in ((linked, "example.com/b.go"), (partial, "cache/download/example.com/a/@v/v1.0.0.partial")):
+            with self.subTest(entry), self.assertRaisesRegex(etcd.Blocked, f"linked or interrupted entry: {entry}"):
+                etcd.union_module_cache(cache, self.root / f"union-{cache.name}")
+
+    def test_a_fill_that_rewrites_metadata_changes_only_the_union(self):
+        ziphash, versions = ZAP + "v1.27.0.ziphash", ZAP + "list"
+
+        def rewrite(cache):
+            # checkMod truncates and rewrites a damaged hash in place; Go edits the version list in place.
+            with (cache / ziphash).open("r+b") as record:
+                record.truncate(0)
+                record.write(b"h1:repaired=\n")
+            with (cache / versions).open("ab") as listed:
+                listed.write(b"v1.17.0\n")
+
+        record = {}
+        with etcd.module_cache(self.prepared, self.union, record) as union:
+            go, fill = self.fill(union, rewrite)
+            self.assertEqual(((union / ziphash).read_bytes(), (union / versions).read_bytes()),
+                             (b"h1:repaired=\n", b"v1.27.0\nv1.17.0\n"))
+            self.assertEqual(tree_state(self.prepared), self.state)
+            # Only the proxy and the checksum database, readonly, the local toolchain and no exemption.
+            self.assertEqual(len(go.commands), 3)
+            for _, _, env in go.commands:
+                self.assertEqual({key: env.get(key) for key in ONLINE_LANE}, ONLINE_LANE)
+                self.assertFalse(set(etcd.EXEMPTIONS) & env.keys())
+            self.assertEqual(fill["environment"], {key: ONLINE_LANE.get(key, "") for key in etcd.FILL_SETTINGS})
+            self.assertEqual(fill["added"], {"modules": ADDED, "files": 4,
+                                             "bytes": sum(map(len, LANE_DOWNLOADS.values()))})
+            self.assertEqual(fill["inventory"], etcd.cache_inventory(union))
+            self.assertNotEqual(fill["inventory"], record["prepared"]["before"])
+            self.assertFalse((union / "go.uber.org/zap@v1.17.0").stat().st_mode & 0o200)
+        # The union, read-only extracted module included, is gone, and no prepared file changed its mode.
+        self.assertFalse(self.union.exists())
+        self.assertNotIn("cleanup", record)
+        self.assertEqual(record["prepared"]["after"], record["prepared"]["before"])
+        self.assertEqual(record["union"], {"linked": 2, "copied": 0, "metadata": 5})
+        self.assertEqual(tree_state(self.prepared), self.state)
+
+    def test_a_write_through_a_link_blocks_the_fill_and_trips_the_guard(self):
+        name = ZAP + "v1.27.0.zip"
+
+        def append(cache):
+            with (cache / name).open("ab") as linked:
+                linked.write(b"changed\n")
+
+        with self.assertRaisesRegex(guard.EvidenceError, rf"the prepared module cache changed: \['{name}'\]"):
+            with etcd.module_cache(self.prepared, self.union, {}) as union, \
+                    self.assertRaisesRegex(etcd.Blocked, f"fill changed the prepared module cache: {name}"):
+                self.fill(union, append)
+        self.assertFalse(self.union.exists())
+
+    def test_module_paths_are_unescaped(self):
+        added = {"cache/download/github.com/!burnt!sushi/toml/@v/v1.4.0.zip": 7,
+                 "cache/download/github.com/!burnt!sushi/toml/@v/v1.4.0.info": 3,
+                 "cache/download/sumdb/sum.golang.org/lookup/x@v1.0.0": 9}
+        self.assertEqual(etcd.added_modules(added), {"github.com/BurntSushi/toml@v1.4.0": {"zip": 7}})
+
+
+class Stop(Exception):
+    """Ends a run at its first oracle tree, once the module inputs are settled."""
+
+
+class ModulePreparationTest(unittest.TestCase):
+    """bind over an owned prepared source with a fake go, up to the first oracle tree."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="etcd-prepare-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.prepared, restore = prepared_cache(self.root / "profile")
+        self.addCleanup(restore)
+        self.state = tree_state(self.prepared)
+        source = self.root / "prepared"
+        self.repository = source / "repository"
+        write(self.repository, {"go.mod": "module go.etcd.io/etcd/v3\n\ngo 1.24\n", "go.work": "go 1.24\n",
+                                f"{LANE_ROOT}/go.mod": "module go.etcd.io/etcd/client/v3\n\ngo 1.24\n"})
+        scale.dump(source / "source.json", {"corpus": "etcd", "revision": FIXTURE["revision"]})
+        self.scope, self.oracle = self.root / "scope.json", self.root / "oracle.json"
+        scale.dump(self.scope, {"profileID": FIXTURE["workspaceProfile"], "target": "linux/amd64",
+                                "moduleMode": "readonly", "cgo": False, "tags": ["e2e"], "indexTests": True,
+                                "moduleCache": str(self.prepared),
+                                "original": {"roots": {"checkout": str(self.repository)},
+                                             "workspace": str(self.repository / "go.work"), "patterns": ["./..."]}})
+        self.checkout = guard.snapshot_checkout(self.repository)["sha256"]
+        scale.dump(self.oracle, {"tools": {}, "checkouts": {"source": {"afterSHA256": self.checkout}}})
+        self.broker = self.root / "goplsd"
+        self.broker.write_bytes(b"candidate")
+        self.trees = []
+
+    def arguments(self, calibrate=False):
+        return SimpleNamespace(prepared=self.root / "prepared", scope=self.scope, oracle=self.oracle,
+                               go=Path("/go/bin/go"), timeout=5, calibrate=calibrate, broker=self.broker,
+                               backend=self.broker, manifest=self.broker, budget=None)
+
+    def work(self):
+        work = self.root / f"work-{len(list(self.root.glob('work-*')))}"
+        work.mkdir()
+        return work
+
+    def build_tree(self, args, base, fixed, env, work, label, *rest, **options):
+        self.trees.append((label, base["moduleCache"], str(fixed["modcache"]), env["GOMODCACHE"]))
+        raise Stop(label)
+
+    @contextmanager
+    def installed(self, go):
+        with go.installed(), mock.patch.object(etcd.runtime, "observed_system", return_value={}), \
+                mock.patch.object(etcd.restart, "verify_inputs", return_value=(None, [])), \
+                mock.patch.object(etcd.oracle, "read_campaign_queries", return_value=(None, [])), \
+                mock.patch.object(etcd.oracle, "verify_prepared_checkout"), \
+                mock.patch.object(etcd.oracle, "query_point"), mock.patch.object(etcd, "build_tree", self.build_tree):
+            yield
+
+    def run_driver(self, calibrate=False, **fake):
+        go, result, work = FakeGo(**fake), {"scenarios": {}}, self.work()
+        with self.installed(go), self.assertRaises((Stop, etcd.Blocked)) as raised:
+            etcd.run(self.arguments(calibrate), work, result)
+        # The run's stack is closed: the union is gone and the prepared cache is as before.
+        self.assertFalse((work / "modcache").exists())
+        self.assertEqual(tree_state(self.prepared), self.state)
+        return go, result, work / "modcache", raised.exception
+
+    def test_the_lane_fill_runs_online_before_the_offline_gate_in_both_modes(self):
+        lane = self.repository / LANE_ROOT
+        gate = [arguments for _, arguments in etcd.input_steps(["./..."], ["e2e"])]
+        for calibrate in (False, True):
+            with self.subTest(calibrate=calibrate):
+                self.trees.clear()
+                go, result, union, raised = self.run_driver(calibrate)
+                self.assertIsInstance(raised, Stop)
+                self.assertEqual([env["GOPROXY"] for _, _, env in go.commands],
+                                 [ONLINE_LANE["GOPROXY"]] * 3 + ["off"] * 4)
+                self.assertEqual([command for command, _, _ in go.online()],
+                                 [["env", "-json", *etcd.FILL_SETTINGS], *gate])
+                for _, cwd, env in go.online():
+                    self.assertEqual(cwd, lane)
+                    self.assertEqual({key: env.get(key) for key in ONLINE_LANE}, ONLINE_LANE)
+                    self.assertFalse(set(etcd.EXEMPTIONS) & env.keys())
+                offline = go.commands[3:]
+                self.assertEqual([(cwd, command[:2]) for command, cwd, _ in offline],
+                                 [(self.repository, ["list", "-m"]), (self.repository, ["list", "-deps"]),
+                                  (lane, ["list", "-m"]), (lane, ["list", "-deps"])])
+                self.assertEqual([command for command, _, _ in offline[2:]], gate)
+                self.assertEqual({env["GOMODCACHE"] for _, _, env in go.commands}, {str(union)})
+                record = result["moduleCache"]
+                self.assertEqual(record["union"], {"linked": 2, "copied": 0, "metadata": 5})
+                self.assertEqual(record["prepared"]["after"], record["prepared"]["before"])
+                fill = record["fill"]
+                self.assertEqual((fill["lane"], fill["online"], fill["checkoutSHA256"]),
+                                 (LANE_ROOT, True, self.checkout))
+                self.assertEqual([(row["step"], row["exitCode"]) for row in fill["commands"]],
+                                 [("go list -m all", 0), ("whole-module load", 0)])
+                self.assertEqual(fill["commands"][0]["command"], "go list -m -json -e=false -mod=readonly all")
+                self.assertEqual(fill["added"]["modules"], ADDED)
+                self.assertEqual([row["exitCode"] for rows in result["moduleInputs"].values() for row in rows],
+                                 [0] * 4)
+                # The first oracle tree reads the union through its environment, its fixed roots and its base.
+                self.assertEqual(self.trees, [("workspace", str(union), str(union), str(union))])
+
+    def test_a_failed_fill_blocks_before_the_offline_gate(self):
+        go, result, _, raised = self.run_driver(network=False)
+        self.assertIsInstance(raised, etcd.Blocked)
+        self.assertRegex(str(raised), r"^the online client-lane fill failed: go list -m all: go: "
+                                      r"go.uber.org/zap@v1.17.0: Get .*no such host")
+        self.assertEqual(result["stage"], "client lane fill")
+        self.assertNotIn("moduleInputs", result)
+        self.assertEqual([command[:2] for command, _, _ in go.commands], [["env", "-json"], ["list", "-m"]])
+        self.assertEqual([(row["step"], row["exitCode"]) for row in result["moduleCache"]["fill"]["commands"]],
+                         [("go list -m all", 1)])
+        self.assertEqual(self.trees, [])
+
+    def test_the_state_oracles_and_the_daemon_read_the_union(self):
+        result, work, seen = {"scenarios": {}}, self.work(), {}
+        campaign = etcd.Campaign(self.arguments(), work, FIXTURE, etcd.check_catalog(FIXTURE), result)
+        union = work / "modcache"
+
+        @contextmanager
+        def owned_runtime():
+            (self.root / "runtime").mkdir()
+            yield self.root / "runtime"
+
+        @contextmanager
+        def lifetime(args, directory, env, store, label):
+            seen["daemon"] = env
+            yield SimpleNamespace(pid=0), SimpleNamespace(record=dict)
+
+        def control(args, directory, env, *command):
+            seen["config"] = json.loads(Path(command[-1]).read_text(encoding="utf-8"))
+            return {}
+
+        def run_scenario(name, method, row=None):
+            result["scenarios"][name] = {"status": "BLOCKED", "reason": "not run"}
+
+        with ExitStack() as stack, self.installed(FakeGo()):
+            with self.assertRaises(Stop):
+                campaign.bind(stack)
+            self.assertEqual((campaign.env["GOMODCACHE"], campaign.fixed["modcache"], campaign.base["moduleCache"]),
+                             (str(union), union, str(union)))
+            # The state oracles and their module inputs build their environments from these.
+            self.assertEqual(campaign.offline(None, "external")["GOMODCACHE"], str(union))
+            campaign.run_scenario = run_scenario
+            with mock.patch.object(etcd.restart, "owned_runtime", owned_runtime), \
+                    mock.patch.object(etcd, "lifetime", lifetime), \
+                    mock.patch.object(etcd.scale_request_path, "control", control), \
+                    mock.patch.object(etcd.runtime, "metrics", return_value={}):
+                campaign.run_product()
+        self.assertEqual(seen["daemon"]["GOMODCACHE"], str(union))
+        self.assertIs(campaign.product.env, seen["daemon"])
+        self.assertEqual({name: profile["env"]["GOMODCACHE"] for name, profile in seen["config"]["profiles"].items()},
+                         {etcd.WORKSPACE_PROFILE: str(union), etcd.LANE_PROFILE: str(union)})
+        self.assertNotIn(str(self.prepared), json.dumps(seen["config"]))
+        self.assertFalse(union.exists())
+        self.assertEqual(tree_state(self.prepared), self.state)
 
 
 class WorktreeCleanupTest(unittest.TestCase):

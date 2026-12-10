@@ -1222,6 +1222,37 @@ state the API module stays reachable through the nested modules' own
 replacements, with 13 main modules. The SDK must also fail to load the
 workspace with a hidden `tools/rw-heatmaps` module or with an empty
 go.work.sum, and must select a sibling worktree's API module through go.work.
+
+The scope's module cache holds the versions that MVS selects across the 14
+workspace modules. `client/v3` with `GOWORK=off` selects its own, often
+older, versions, so the driver prepares a module cache first. It builds a
+union in its work directory under `TMPDIR`: extracted module files and zips
+are hard links to the prepared cache, or copies where links fail, so keep
+`TMPDIR` on the prepared cache's file system. Every other file under
+`cache/download` is copied, because Go rewrites version lists, zip hashes
+and lock files in place. VCS mirrors and the checksum database cache are
+left out. The union is then filled online for the client lane only. In
+`client/v3`, with `GOWORK=off`, `GOPROXY=https://proxy.golang.org`,
+`GOSUMDB=sum.golang.org`, `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local`,
+`GOVCS=*:off` and no `GONOSUMDB`, `GOPRIVATE` or `GONOPROXY`, the driver
+runs the gate's own `go list -m -json all` and whole-module
+`go list -deps -test -e`, so Go downloads what the gate reads and writes
+neither go.mod nor go.sum. This step needs network access to
+proxy.golang.org and sum.golang.org; a failed fill blocks the run with the
+failing command. The prepared checkout must be byte-identical afterward.
+Every later step uses the union as `GOMODCACHE`: the offline gate, the
+oracles, the calibration, the daemon and both registration profiles. Until
+the union is deleted at the end of the run, every prepared file must keep
+its path, size, mode, inode and modification time, and the download
+metadata its bytes; a change is BLOCKED before the daemon starts and FAIL
+after. The result's `moduleCache` records the prepared cache's inventory
+before and after (file count, bytes, and a digest over paths, sizes and the
+`.mod`, `.info` and `.ziphash` bytes) and the union's linked, copied and
+metadata counts. Under `fill` it records the effective Go settings, each
+command with its exit code and stderr excerpt, the module versions added
+with their `.mod` and zip sizes, the union's inventory after the fill and
+the checkout digest. `cleanup` names a union that could not be deleted.
+
 Before an oracle reads a state, `go list -m all` and a whole-module
 `go list -deps -test -e` must succeed offline for the root workspace, the
 client lane, the removed-use state and the external replacement. go.work.sum
@@ -1287,9 +1318,10 @@ with umask 002, set `umask 077` before the run.
 
 The budget comes from an oracle-only calibration on the same host, run
 before any candidate timing, as #240 requires. `--calibrate` runs the same
-input checks, oracles and worktree setup, then times only the independent
-private gopls, with the same profile, settings and warm rounds and with the
-candidate's metric definitions: the first correct answer from process
+input checks, module cache preparation, oracles and worktree setup, then
+times only the independent private gopls over the same filled union, with
+the same profile, settings and warm rounds and with the candidate's metric
+definitions: the first correct answer from process
 start, the warm p95 of each operation, steady memory as the median
 owned-process sample during the warm rounds, and peak memory as the highest
 sample of every timed oracle process. Recovery is measured as for the
