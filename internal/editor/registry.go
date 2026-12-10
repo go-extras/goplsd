@@ -61,7 +61,7 @@ func New(pool *supervisor.Pool, limits manager.Options, logger *slog.Logger) (*R
 	return &Registry{pool: pool, logger: logger, limits: limits, sessions: make(map[string]*session), initializing: make(chan struct{}, limits.MaxInitializations)}, nil
 }
 
-func fail(code contract.Code, identity contract.Identity, err error) error {
+func fail(code contract.Code, identity contract.Identity, err error) *contract.Error {
 	if errors.Is(err, context.Canceled) {
 		code = contract.CodeCancelled
 	}
