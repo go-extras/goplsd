@@ -31,7 +31,7 @@ def alias_spelling(scope, path):
     for name, root in scope.roots:
         for base in (root, Path(os.path.abspath(root))):
             if str(path).startswith(str(base) + os.sep):
-                return f"{name}:{str(path)[len(str(base)) + 1:]}"
+                return f"{name}:{Path(str(path)[len(str(base)) + 1:]).as_posix()}"
     return "/".join(Path(path).parts[-6:])
 
 
