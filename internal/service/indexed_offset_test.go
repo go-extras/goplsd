@@ -118,7 +118,7 @@ func TestIndexedPositionReadsGenerationBytes(t *testing.T) {
 	inputs := scannedInputs(t, root)
 	check := func(session *indexedSession, inputs *lineDirectiveInputs, path string, offset int) contract.Code {
 		t.Helper()
-		err := session.validateSavedPosition(t.Context(), contract.Identity{}, inputs, path, offset)
+		err := session.validateSavedPosition(t.Context(), contract.Identity{}, inputs, path, offset, false)
 		if err == nil {
 			return ""
 		}
@@ -145,6 +145,17 @@ func TestIndexedPositionReadsGenerationBytes(t *testing.T) {
 	// The edited file would accept the offset, but it is not the generation's.
 	c.Assert(os.WriteFile(name, []byte("package fixture\n\nvar e = 1\n"), 0o600), qt.IsNil)
 	c.Assert(check(session, inputs, name, accent+1), qt.Equals, contract.CodeNotReady)
+	// A historical query cannot verify its snapshot against the edited or removed file.
+	historical := func(name string) contract.Code {
+		var failure *contract.Error
+		c.Assert(session.validateSavedPosition(t.Context(), contract.Identity{}, inputs, name, accent, true), qt.ErrorAs, &failure)
+		return failure.Data().Code
+	}
+	c.Assert(historical(name), qt.Equals, contract.CodeStaleGeneration)
+	c.Assert(os.Remove(name), qt.IsNil)
+	c.Assert(historical(name), qt.Equals, contract.CodeStaleGeneration)
+	// A latest query waits for the successor, which no longer selects the file.
+	c.Assert(check(session, inputs, name, accent), qt.Equals, contract.CodeNotReady)
 }
 
 // scannedInputs scans root as the manager does and returns the read authority

@@ -395,7 +395,7 @@ saved-file URIs, such as those returned in its locations. The answer uses the
 requested immutable input version and reports `fresh: false` because it does
 not observe disk changes. Only the byte offset check reads the saved file;
 when a query's file no longer matches the snapshot, the batch returns
-`not_ready`. The token does not retain a snapshot. If the
+`stale_generation`, as for a replaced generation. The token does not retain a snapshot. If the
 generation is replaced, retired, or unavailable, omit the token to get a
 newly verified version. After an edit, omit `snapshot` whenever the request
 must reflect the saved bytes.

@@ -303,7 +303,7 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 		// The facts match an offset by byte containment. Refuse a position
 		// that the native route refuses before it can select an identifier
 		// or become an unsupported query.
-		if positionErr := s.validateSavedPosition(ctx, identity, inputs, path, *args.ByteOffset); positionErr != nil {
+		if positionErr := s.validateSavedPosition(ctx, identity, inputs, path, *args.ByteOffset, snapshot); positionErr != nil {
 			return nil, positionErr
 		}
 	}
@@ -345,9 +345,11 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 // authority and applies the native position rules: the offset must lie in the
 // file and must not split a UTF-8 code point or a CRLF line ending. The bytes
 // must match the generation's inventory, which a latest query's checkout proof
-// verifies afterwards. A file that no longer matches is not ready; that
-// includes the origin of a historical query that changed after its snapshot.
-func (s *indexedSession) validateSavedPosition(ctx context.Context, identity contract.Identity, inputs *lineDirectiveInputs, path string, offset int) error {
+// verifies afterwards. For a latest query, a file that no longer matches is
+// not ready: the successor generation will read it. For a historical query
+// the snapshot can no longer be checked against the saved bytes, which is
+// what a superseded generation reports, so the batch is stale.
+func (s *indexedSession) validateSavedPosition(ctx context.Context, identity contract.Identity, inputs *lineDirectiveInputs, path string, offset int, historical bool) error {
 	if inputs == nil {
 		return contract.NewError(contract.CodeBackendFailure, identity, errors.New("indexed generation has no read authority"))
 	}
@@ -359,6 +361,8 @@ func (s *indexedSession) validateSavedPosition(ctx context.Context, identity con
 		}
 		code := contract.CodeNotReady
 		switch typed, ok := errors.AsType[*contract.Error](err); {
+		case historical && (errors.Is(err, safefs.ErrChanged) || errors.Is(err, fs.ErrNotExist)):
+			code = contract.CodeStaleGeneration
 		case ok:
 			code = typed.Data().Code
 		case errors.Is(err, safefs.ErrTooLarge):
