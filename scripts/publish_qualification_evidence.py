@@ -13,7 +13,8 @@ PRIVATE_PATH = re.compile(
     r"|[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/])"
 )
 PRIVATE_KEYS = {"dockercontext", "hostname", "host_name", "sshhost"}
-PUBLICATION_ONLY_FIELDS = {("broker", "build")}
+# The broker build path and the project status echo of the local checkout.
+PUBLICATION_ONLY_FIELDS = {("broker", "build"), ("project", "root"), ("project", "resolvedRoot")}
 
 
 def digest(path):
