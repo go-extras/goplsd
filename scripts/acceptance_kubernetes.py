@@ -1117,7 +1117,7 @@ def edits_stage(args, work, plan, lane, oracle_tree, product_tree, prepared, sou
     control = plan["controls"]["edit"]
     proof = result["sections"]["edits"] = {
         "status": RUNNING, "control": EDIT_CONTROL, "warmRepeats": args.warm_repeats,
-        "queryCatalogSHA256": source["queryCatalogSHA256"], "controlsManifestSHA256": scale.digest(controls.CONTROLS),
+        "queryCatalogSHA256": source["queryCatalogSHA256"], "controlsManifestSHA256": controls.control_digest(EDIT_CONTROL),
         "editPatches": {phase: control["editPhases"][phase]["sha256"] for phase in edits.PHASES}, "phases": {}}
     patches = {phase: oracle.fixture_asset(control["editPhases"][phase], "saved edit") for phase in edits.PHASES}
     _, positives = oracle.read_campaign_queries(prepared, plan["positives"]["full"])
@@ -1196,6 +1196,13 @@ def file_digest(path):
         return None
 
 
+def entry_digest(path, key, collection="corpora"):
+    try:
+        return scale.manifest_entry_digest(path, key, collection)
+    except (OSError, ValueError):
+        return None
+
+
 def preflight(args, result):
     """Record the tools, every supplied input and the host first, so a BLOCKED result still carries them."""
     supplied = {"full": (args.scope, args.oracle), "testExcluded": (args.test_excluded_scope, args.test_excluded_oracle),
@@ -1205,8 +1212,10 @@ def preflight(args, result):
                   for key, (scope, record) in supplied.items() if scope is not None},
         "recoveryPlanSHA256": file_digest(args.recovery_plan) if args.recovery_plan else None,
         "baselineSHA256": file_digest(args.baseline) if args.baseline else None,
-        "manifests": {"profiles": file_digest(profiles.PROFILES), "controls": file_digest(controls.CONTROLS),
-                      "queries": file_digest(oracle.ACCEPTANCE_QUERIES), "sources": file_digest(oracle.ACCEPTANCE_SOURCES)},
+        # Each shared manifest is bound by Kubernetes' own entries, so another corpus's edits keep this record valid.
+        "manifests": {"profiles": entry_digest(profiles.PROFILES, CORPUS),
+                      "controls": {name: entry_digest(controls.CONTROLS, name, "controls") for name in (VENDOR_CONTROL, EDIT_CONTROL)},
+                      "queries": entry_digest(oracle.ACCEPTANCE_QUERIES, CORPUS), "sources": entry_digest(oracle.ACCEPTANCE_SOURCES, CORPUS)},
         "tools": {"backend": file_digest(args.backend), "backendManifest": file_digest(args.manifest),
                   "sdk": file_digest(args.go)}}
     result.update(corpus=CORPUS, candidateSHA256=file_digest(args.broker))
