@@ -512,7 +512,8 @@ class CaptureStatesTests(unittest.TestCase):
         for name, text in (("provider-sdk/provider/provider.go", PROVIDER), ("provider-sdk/runtime/server.go", SERVER),
                            ("provider-sdk/runtime/serve_example_test.go", EXAMPLE), ("provider-sdk/other.go", "package sdk\n")):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / name).write_text(text)
+            # The frozen edits replace bytes; text mode would write CRLF on Windows.
+            (self.root / name).write_bytes(text.encode())
         self.baseline = guard.snapshot_checkout(self.root)
         self.local = SimpleNamespace(root=self.root, queries=[
             {"id": FIXTURE["rename"]["query"], "anchor": FIXTURE["rename"]["anchor"],
