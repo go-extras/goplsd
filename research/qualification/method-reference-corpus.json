@@ -75,8 +75,8 @@
       "anchor": "pinger.Ping()",
       "token": "Ping",
       "baseline": "refused",
-      "candidate": "complete",
-      "expectedLocations": 2
+      "candidate": "refused",
+      "refusalReason": "anonymous interface use in the declaring package"
     },
     {
       "name": "promoted method",

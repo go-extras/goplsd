@@ -274,8 +274,11 @@ supports aliases, generic receiver instantiations, and anonymous structural
 interfaces whose complete method sets can be serialized. Constraint interfaces
 and signatures that depend on function-local named types remain
 `unsupported_index_query`; the index does not substitute printed type names for
-semantic identity. Supported definitions can point into the selected SDK,
-module-cache version, or local replacement. A reference query can include
+semantic identity. A method reference query is also refused when the
+declaring package calls a corresponding method of an anonymous interface,
+because native gopls reports that call and the index has no candidate for it.
+Supported definitions can point into the selected SDK, module-cache version,
+or local replacement. A reference query can include
 that declaration while searching references in the loaded workspace packages.
 Dependency locations are read-only results. The
 [dependency definition report](indexed-dependency-definitions.md) describes

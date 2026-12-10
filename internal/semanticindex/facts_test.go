@@ -536,10 +536,12 @@ func use(named NamedMethods, item NamedItem, alias AliasPinger, pinger Pinger, w
 				}
 			}
 
+			// Native gopls also finds alias.Ping() from the concrete method in
+			// its declaring package, which the index cannot.
 			pinger := fixtureQuery(text, "pinger.Ping()", len("pinger."))
 			pingerReferences, err := index.Lookup(t.Context(), pinger, true)
-			if err != nil || len(pingerReferences.Locations) != 2 {
-				t.Fatalf("concrete alias references = %+v, %v; want concrete declaration and call", pingerReferences, err)
+			if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), methodAnonymousInterfaceUse.String()) {
+				t.Fatalf("concrete alias references = %+v, %v; want an anonymous interface refusal", pingerReferences, err)
 			}
 			for _, anchor := range []string{"local.Put(0)", "writer.Put(0)"} {
 				query := fixtureQuery(text, anchor, strings.Index(anchor, ".")+1)
@@ -771,7 +773,122 @@ func use(box Box[int], strings Box[string], ints IntGetter, texts StringGetter,
 			check("reader.Apply(nil)", 3)
 			check("writer.Apply(nil)", 3)
 			check("alias.Ping()", 3)
-			check("pinger.Ping()", 2)
+			// Native gopls also finds alias.Ping() from the concrete method
+			// in this package; see the anonymous interface test below.
+			query := fixtureQuery(text, "pinger.Ping()", len("pinger."))
+			if _, err := index.Lookup(t.Context(), query, true); !errors.Is(err, ErrUnsupported) ||
+				!strings.Contains(err.Error(), methodAnonymousInterfaceUse.String()) {
+				t.Fatalf("pinger.Ping() references returned %v, want an anonymous interface refusal", err)
+			}
+		})
+	}
+}
+
+// Native gopls searches the declaring package of a queried method for uses of
+// every method whose receiver implements, or is implemented by, the queried
+// receiver. A method of an anonymous interface is such a use, but no package
+// offers that interface as a candidate. A query is refused when such a use
+// corresponds and no candidate already made its method a target; otherwise it
+// stays complete. The expected counts are those of the pinned gopls.
+func TestMethodReferencesRefuseCorrespondingAnonymousInterfaceUses(t *testing.T) {
+	refused := []struct{ name, text, anchor string }{
+		{"alias", `package fixture
+
+type AliasPinger = interface{ Ping() }
+type Pinger struct{}
+func (Pinger) Ping() {}
+
+func use(alias AliasPinger, pinger Pinger) {
+	alias.Ping()
+	pinger.Ping()
+}
+`, "pinger.Ping()"},
+		{"literal", `package fixture
+
+type Pinger struct{}
+func (Pinger) Ping() {}
+
+func use(direct interface{ Ping() }, pinger Pinger) {
+	direct.Ping()
+	pinger.Ping()
+}
+`, "pinger.Ping()"},
+		{"named interface", `package fixture
+
+type Named interface{ Ping() }
+
+func use(named Named, wider interface{ Ping(); Stop() }) {
+	named.Ping()
+	wider.Ping()
+}
+`, "named.Ping()"},
+	}
+	complete := []struct {
+		name, text, anchor string
+		want               int
+	}{
+		{"anonymous interface query", `package fixture
+
+type AliasPinger = interface{ Ping() }
+type Pinger struct{}
+func (Pinger) Ping() {}
+
+func use(alias AliasPinger, pinger Pinger) {
+	alias.Ping()
+	pinger.Ping()
+}
+`, "alias.Ping()", 3},
+		{"no correspondence", `package fixture
+
+type Pinger struct{}
+func (Pinger) Ping() {}
+
+func use(wider interface{ Ping(); Stop() }, other interface{ Ping(int) }, pinger Pinger) {
+	wider.Ping()
+	other.Ping(0)
+	pinger.Ping()
+}
+`, "pinger.Ping()", 2},
+		// The type parameter declared here is a candidate of its own.
+		{"type parameter constraint", `package fixture
+
+type Pinger struct{}
+func (Pinger) Ping() {}
+
+func call[T interface{ Ping() }](value T) { value.Ping() }
+
+func use(pinger Pinger) { pinger.Ping() }
+`, "pinger.Ping()", 3},
+		{"embedded in a named interface", `package fixture
+
+type Wrapped interface{ interface{ Ping() } }
+type Pinger struct{}
+func (Pinger) Ping() {}
+
+func use(wrapped Wrapped, pinger Pinger) {
+	wrapped.Ping()
+	pinger.Ping()
+}
+`, "pinger.Ping()", 3},
+	}
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			for _, item := range refused {
+				index := queryFixture(t, layout, item.text)
+				query := fixtureQuery(item.text, item.anchor, strings.Index(item.anchor, ".")+1)
+				result, err := index.Lookup(t.Context(), query, true)
+				if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), methodAnonymousInterfaceUse.String()) {
+					t.Fatalf("%s: references = %+v, %v; want an anonymous interface refusal", item.name, result, err)
+				}
+			}
+			for _, item := range complete {
+				index := queryFixture(t, layout, item.text)
+				query := fixtureQuery(item.text, item.anchor, strings.Index(item.anchor, ".")+1)
+				result, err := index.Lookup(t.Context(), query, true)
+				if err != nil || len(result.Locations) != item.want {
+					t.Fatalf("%s: references = %+v, %v; want %d locations", item.name, result, err, item.want)
+				}
+			}
 		})
 	}
 }

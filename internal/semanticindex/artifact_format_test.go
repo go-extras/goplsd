@@ -22,7 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-const goldenArtifactPath = "testdata/artifact-format-v2.hex"
+const goldenArtifactPath = "testdata/artifact-format-v3.hex"
 
 // goldenArtifact uses every field of the format. Its payload is fixed by
 // goldenArtifactPath.
@@ -41,6 +41,7 @@ func goldenArtifact(t *testing.T) *artifact {
 	tricky := &methodDescriptor{id: "Apply", fingerprint: "func(T)", tricky: true, refusal: methodGenericFunctionSignature}
 	iface := &receiverMethodSet{methods: []*methodDescriptor{tricky, shared}, isInterface: true, searchCandidate: true}
 	concrete := &receiverMethodSet{methods: []*methodDescriptor{shared}, refusal: methodLocalNamedType}
+	anonymous := &receiverMethodSet{methods: []*methodDescriptor{tricky, shared}, isInterface: true}
 	plain := &plainFacts{
 		byFile: map[string][]occurrence{
 			"a.go": {
@@ -62,6 +63,10 @@ func goldenArtifact(t *testing.T) *artifact {
 				{symbol: read, descriptor: shared, receiver: iface},
 			},
 			memberships: []methodFact{{symbol: item, descriptor: shared, receiver: concrete}},
+			anonymousUses: []methodFact{
+				{symbol: "", descriptor: tricky, receiver: anonymous},
+				{symbol: read, descriptor: shared, receiver: anonymous},
+			},
 		},
 	}
 	dense, err := pack(plain, true)
@@ -167,7 +172,7 @@ func TestArtifactFormatRefusesDamagedPayloads(t *testing.T) {
 	}
 
 	body := golden[:len(golden)-sha256.Size]
-	for _, version := range []uint16{0, 1, 0xffff} {
+	for _, version := range []uint16{0, 1, 2, 0xffff} {
 		future := slices.Clone(body)
 		binary.LittleEndian.PutUint16(future[versionAt:], version)
 		refused("another version", resign(future), errArtifactVersion)
@@ -197,6 +202,19 @@ func TestArtifactFormatRefusesInvalidReceiverMethodOrder(t *testing.T) {
 				t.Fatalf("decode with %s method IDs = %v, %v; want corrupt artifact", name, got != nil, err)
 			}
 		})
+	}
+}
+
+// A query finds anonymous interface uses by binary search on the method ID.
+func TestArtifactFormatRefusesUnsortedAnonymousUses(t *testing.T) {
+	value := goldenArtifact(t)
+	slices.Reverse(denseOf(t, value).methods.anonymousUses)
+	data, err := encodeArtifact(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := decodeArtifact(data, value.key); got != nil || !errors.Is(err, errArtifactCorrupt) {
+		t.Fatalf("decode with unsorted anonymous uses = %v, %v; want corrupt artifact", got != nil, err)
 	}
 }
 
@@ -274,6 +292,8 @@ func Use(reader Reader, box Box[int], alias Alias) int {
 	}
 	return Wrapper{}.Item.Read()
 }
+
+func ReadAnonymous(direct interface{ Read() int }) int { return direct.Read() }
 `
 
 func TestArtifactFormatRoundTripsCheckedPackages(t *testing.T) {
@@ -291,7 +311,8 @@ func TestArtifactFormatRoundTripsCheckedPackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	dense, ok := payload.facts.(*denseFacts)
-	if !ok || len(dense.methods.facts) == 0 || len(dense.methods.memberships) == 0 || len(dense.postings) == 0 {
+	if !ok || len(dense.methods.facts) == 0 || len(dense.methods.memberships) == 0 ||
+		len(dense.methods.anonymousUses) == 0 || len(dense.postings) == 0 {
 		t.Fatalf("fixture does not exercise methods and references: %#v", payload.facts)
 	}
 	roundTripArtifact(t, "checked package", payload)

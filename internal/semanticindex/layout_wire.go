@@ -57,9 +57,10 @@ type wireMethod struct {
 }
 
 type methodWire struct {
-	Receivers   []wireReceiver
-	Facts       []wireMethod
-	Memberships []wireMethod
+	Receivers     []wireReceiver
+	Facts         []wireMethod
+	Memberships   []wireMethod
+	AnonymousUses []wireMethod
 }
 
 func wireMethods(methods methodIndex) methodWire {
@@ -95,6 +96,9 @@ func wireMethods(methods methodIndex) methodWire {
 	}
 	for _, membership := range methods.memberships {
 		result.Memberships = append(result.Memberships, encode(membership))
+	}
+	for _, use := range methods.anonymousUses {
+		result.AnonymousUses = append(result.AnonymousUses, encode(use))
 	}
 	return result
 }

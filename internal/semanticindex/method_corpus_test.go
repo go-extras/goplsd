@@ -2,6 +2,7 @@ package semanticindex
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -93,7 +94,10 @@ func TestMethodReferenceCorpus(t *testing.T) {
 					t.Fatalf("locations = %+v, want %d", result.Locations, query.ExpectedLocations)
 				}
 			case "refused":
-				if err == nil || !strings.Contains(err.Error(), query.RefusalReason) {
+				if query.RefusalReason == "" || query.ExpectedLocations != 0 {
+					t.Fatal("a refused query needs a refusal reason and no location count")
+				}
+				if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), query.RefusalReason) {
 					t.Fatalf("refusal = %v, want reason %q", err, query.RefusalReason)
 				}
 			}
