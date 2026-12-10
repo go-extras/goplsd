@@ -388,25 +388,36 @@ func (t *Transport) finishNotification(request mcp.Request) {
 }
 
 func (t *Transport) Write(ctx context.Context, msg jsonrpc.Message) error {
-	if response, ok := msg.(*jsonrpc.Response); ok {
-		t.mu.Lock()
-		pending := t.pending[response.ID]
-		t.mu.Unlock()
-		defer func() {
-			t.mu.Lock()
-			delivery := t.pending[response.ID].delivery
-			t.bytes -= t.pending[response.ID].bytes
-			delete(t.pending, response.ID)
-			t.mu.Unlock()
-			if delivery != nil {
-				delivery.close()
-			}
-		}()
-		if pending.delivery != nil {
-			ctx = pending.delivery.ctx
-		}
+	response, ok := msg.(*jsonrpc.Response)
+	if !ok {
+		return t.writeMessage(ctx, msg)
 	}
-	return t.writeMessage(ctx, msg)
+	t.mu.Lock()
+	pending := t.pending[response.ID]
+	t.mu.Unlock()
+	if pending.delivery != nil {
+		ctx = pending.delivery.ctx
+	}
+	err := t.writeMessage(ctx, msg)
+	// writeFrame frees the ID before the peer can read the response. Free it
+	// here on the paths that wrote nothing, then end the delivery.
+	t.release(response.ID, pending.ticket)
+	if pending.delivery != nil {
+		pending.delivery.close()
+	}
+	return err
+}
+
+// release frees an answered request ID and its admission bytes. JSON-RPC
+// lets a client reuse an ID once the response arrives; the ticket keeps a
+// request that already reused it from losing its own entry.
+func (t *Transport) release(id jsonrpc.ID, ticket string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if pending, ok := t.pending[id]; ok && pending.ticket == ticket {
+		t.bytes -= pending.bytes
+		delete(t.pending, id)
+	}
 }
 
 var (
@@ -490,9 +501,9 @@ func (t *Transport) writeFrame(ctx context.Context, msg jsonrpc.Message, data []
 	defer func() {
 		if resultErr != nil && written == 0 && isResponse {
 			t.mu.Lock()
-			cancelled := t.pending[response.ID].cancelled
+			current, ok := t.pending[response.ID]
 			t.mu.Unlock()
-			if cancelled {
+			if ok && current.ticket == pending.ticket && current.cancelled {
 				resultErr = nil
 			}
 		}
@@ -518,6 +529,10 @@ func (t *Transport) writeFrame(ctx context.Context, msg jsonrpc.Message, data []
 			<-interrupted
 		}
 	}()
+	if isResponse {
+		// The peer may send the next request as soon as it reads this frame.
+		t.release(response.ID, pending.ticket)
+	}
 	data = append(data, '\n')
 	for len(data) > 0 {
 		n, err := t.conn.Write(data)

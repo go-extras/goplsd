@@ -96,3 +96,16 @@ func TestUndecodableResponsesAreNotAnswered(t *testing.T) {
 	c.Assert(reply["error"], qt.IsNil)
 	c.Assert(reply["id"], qt.Equals, float64(3))
 }
+
+func TestAnAnsweredRequestIDCanBeReusedAtOnce(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	session := newRawSession(t)
+	// JSON-RPC lets a client reuse an ID as soon as its response arrives, so
+	// the ID must be free before the response reaches the client.
+	for range 500 {
+		reply := session.exchange(t, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`+"\n")
+		c.Assert(reply["error"], qt.IsNil)
+		c.Assert(reply["id"], qt.Equals, float64(2))
+	}
+}
