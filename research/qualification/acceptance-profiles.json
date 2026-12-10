@@ -17,7 +17,45 @@
           "postgres-dependency-scan": ["modcache", "ptah.run/sqlsyntax@v0.2.0/pgsyntax/pgsyntax.go"]
         }
       },
-      "provider-sdk": {"root": "provider-sdk", "workspace": "off", "selection": "anchor-packages"}
+      "released-without-tests": {
+        "root": ".", "workspace": "off", "selection": "anchor-packages", "indexTests": false,
+        "definitionFiles": {
+          "provider-protocol-sentinel": ["modcache", "ptah.run/provider-sdk@v0.49.0/provider/provider.go"],
+          "postgres-dependency-scan": ["modcache", "ptah.run/sqlsyntax@v0.2.0/pgsyntax/pgsyntax.go"]
+        },
+        "indexedRefusals": {"parser-test-field": "unsupported_index_query"},
+        "hybridRefusals": {"parser-test-field": "unsupported_index_query"}
+      },
+      "provider-sdk": {
+        "root": "provider-sdk", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {
+          "sdk-runtime-sessions": ["checkout", "provider/provider.go"],
+          "sdk-runtime-inspector": ["checkout", "provider/provider.go"],
+          "provider-sdk-check-execution-test": ["checkout", "provider/provider.go"]
+        }
+      },
+      "provider-sdk-without-tests": {
+        "root": "provider-sdk", "workspace": "off", "selection": "anchor-packages", "indexTests": false,
+        "definitionFiles": {
+          "sdk-runtime-sessions": ["checkout", "provider/provider.go"],
+          "sdk-runtime-inspector": ["checkout", "provider/provider.go"]
+        },
+        "indexedRefusals": {"provider-sdk-check-execution-test": "unsupported_index_query"},
+        "hybridRefusals": {"provider-sdk-check-execution-test": "unsupported_index_query"}
+      },
+      "sqlsyntax": {
+        "root": "sqlsyntax", "workspace": "off", "selection": "anchor-packages",
+        "definitionFiles": {
+          "sqlsyntax-scan-declaration": ["checkout", "pgsyntax/pgsyntax.go"],
+          "sqlsyntax-scan-test": ["checkout", "pgsyntax/pgsyntax.go"]
+        }
+      },
+      "sqlsyntax-without-tests": {
+        "root": "sqlsyntax", "workspace": "off", "selection": "anchor-packages", "indexTests": false,
+        "definitionFiles": {"sqlsyntax-scan-declaration": ["checkout", "pgsyntax/pgsyntax.go"]},
+        "indexedRefusals": {"sqlsyntax-scan-test": "unsupported_index_query"},
+        "hybridRefusals": {"sqlsyntax-scan-test": "unsupported_index_query"}
+      }
     },
     "kubernetes": {
       "staging-api": {

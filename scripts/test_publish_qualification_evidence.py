@@ -73,6 +73,23 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(result["broker"], {"sha256": "abc"})
         self.assertEqual(result["publication"]["redactedFields"], ["broker.build"])
 
+    def test_removes_the_project_status_checkout_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "raw.json"
+            source.write_text(json.dumps({
+                "project": {"root": "/workspace/a", "resolvedRoot": "/workspace/a", "available": True},
+                "nested": {"project": {"root": "/workspace/b"}},
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "nested.project.root"):
+                publication.publish(source)
+            source.write_text(json.dumps({
+                "project": {"root": "/workspace/a", "resolvedRoot": "/workspace/a", "available": True},
+            }), encoding="utf-8")
+            result = publication.publish(source)
+
+        self.assertEqual(result["project"], {"available": True})
+        self.assertEqual(result["publication"]["redactedFields"], ["project.resolvedRoot", "project.root"])
+
 
 if __name__ == "__main__":
     unittest.main()

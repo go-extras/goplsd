@@ -1014,6 +1014,191 @@ python3 scripts/acceptance_soak.py --store default \
   --go "$go" --envelope "$envelope" --log-dir "$logs" --output "$result"
 ```
 
+`scripts/acceptance_ptah.py` (#241) checks Ptah's released and local
+nested-module workspaces. It takes the prepared Ptah source, the `released`
+profile's scope and oracle, and the prepared scopes of the `provider-sdk`
+and `sqlsyntax` profiles (`--provider-sdk-scope`, `--sqlsyntax-scope`). It
+reads the frozen edits, queries, and expected definition files from
+`research/qualification/acceptance-ptah-workspace.json`. Each nested scope
+needs a passing `preparation.json` beside it that names the fixture's
+profile, the prepared source's corpus and revision, and the scope's digest.
+The scope itself must name the same profile, read the same prepared
+checkout, use the released profile's target, and carry the current
+catalog's per-corpus `profileManifestSHA256`. Any mismatch is BLOCKED before
+an oracle runs, and the result records each nested scope's digest. It also
+records the tools: under `tools`, the private gopls digest, its manifest's
+digest and variant, and the Go executable's digest and `go version` output,
+the same identity the oracle record is bound to; and the driver file's
+digest as `driverSHA256`. `--output` must resolve, after symbolic links,
+outside the prepared checkout and outside the driver's temporary directory
+that holds both disposable worktrees, and its directory must exist and be
+writable. Otherwise the driver exits with status 2 before it starts and
+writes no result. The result is written to a new file in that directory
+and then renamed over `--output`, so an existing file there is replaced,
+never written through; a hard link to it keeps its bytes. If that late
+write fails, the driver prints the status, the reason, and the error, and
+exits with status 1.
+
+Worktree A's workspace uses the checkout's `provider-sdk` and `sqlsyntax`
+modules. Their `go.mod` files can require newer modules than the released
+ones, and only their own profiles' caches hold those. The driver therefore
+merges the three prepared module caches into one union cache in its
+temporary directory. Extracted module files and zips are hard-linked, or
+copied where a hard link fails; Go never writes them in place. The other
+download metadata (version lists, `.info`, `.mod`, zip hashes and lock
+files) is always copied, because Go edits version lists in place, rewrites
+a missing or damaged zip hash in place, and opens lock files for writing.
+A file that two caches hold with different bytes, a symbolic link, or an
+interrupted extraction is BLOCKED. Version lists are merged. VCS mirrors
+and the checksum database cache are left out because GOPROXY and GOSUMDB
+are off. Any Go command that loads a module's packages can rewrite that
+module's zip hash in place, so no step reads a prepared cache directly:
+the released, workspace-removed, and nested-module selections, their
+oracles, and the nested-module daemons read private copies of their own
+profiles' caches, made in the same way as the union and recorded in
+`moduleCacheCopies`. The driver checks that every prepared cache keeps the
+same files with the same sizes, file identities, and modification times,
+once before the product runs, where a change is BLOCKED, and again at the
+end, where it is FAIL. Put the
+temporary directory on the file system that holds the prepared profiles,
+or the union and each copy is a full copy.
+
+The driver adds two disposable worktrees at the pinned revision and runs
+`go work init` offline in worktree A; the generated `go.work` must match the
+recorded bytes, and Go must discover it in A only. Git runs without the
+caller's `GIT_` variables, so a `GIT_DIR` exported during a bisect cannot
+point it at another repository. Cleanup removes A and B by their exact
+paths. A registration that a failed remove or add leaves behind is removed
+by its path once the directory is deleted. The driver finds it in
+`git worktree list --porcelain -z` by comparing resolved paths, so a path
+with a newline or one that Git prints with forward slashes on Windows still
+matches; the prepared repository's other worktree registrations, stale or
+not, are left alone. Cleanup problems are recorded in `worktreeCleanup`.
+
+The prepared caches still miss modules that A's workspace needs. In
+workspace mode the local modules pull further root-module packages into
+A's selection, and their tests can import modules that no catalog profile
+selects. `prepare-profile` cannot prepare this ahead of time: it prepares
+catalog profiles over the prepared checkout, while the workspace exists
+only in the driver's disposable worktree, and its selection follows from
+minimal version selection across all three modules. So after the
+worktrees exist, and before any oracle reads A, the driver fills the union
+cache online. It runs prepare-profile's dependency closure over A: the
+directories of the local queries and of B's selection, with tests and the
+profile's tags, using the online environment that `prepare-profile` uses.
+That means Go's default proxy and checksum database, `GOFLAGS=-mod=readonly`,
+and the union as `GOMODCACHE`. Go downloads exactly what those packages and
+their tests need, and verifies it against `go.sum`, `go.work.sum`, or the
+checksum database. Only `go.work.sum` may change in A; a change to any
+`go.mod` or `go.sum` is BLOCKED. Go writes a zip under a temporary name and
+renames it, which replaces the union's link and leaves the prepared file
+alone; the metadata it may rewrite in place is already the union's own
+copy, so a damaged zip hash that Go repairs changes only the union. A
+linked file that still changes is BLOCKED. A network or verification
+failure is BLOCKED and names the Go command. The result records that the
+step ran online, Go's proxy and checksum settings, the commands, the
+selected patterns, the modules added with the sizes of their `go.mod` and
+zip files, and a digest of the final union inventory. The run needs network
+access for this step only.
+
+Everything after the fill runs offline. A whole-workspace
+`go list -deps -test -e` writes any `go.work.sum` entries before the
+baseline. Because it tolerates package errors, the fill's patterns must
+then load with `go list -deps -test -pgo=off` and the profile's tags,
+without `-e`. Those patterns cover every package the oracles and the daemon
+load in A, so a missing module is BLOCKED here rather than in an oracle.
+goplsd lists the whole module graph only to select local replacements. The
+driver therefore runs `go list -m -json -e=false -mod=readonly all` first,
+with goplsd's flags, only when `go.work` or a member `go.mod` declares a
+local replacement. The result records those files, whether the listing
+ran, the digest of `go.work.sum`, and the step that wrote it.
+
+The workspace oracles and edit oracles for A read the filled union cache.
+The nested-module oracles and their daemons read private copies of their
+own profiles' caches, and B's oracles read a private copy of the released
+profile's cache. One Git-discovered project with an empty `gowork` profile
+serves both worktrees through one daemon, so the registration stays fixed
+while A's workspace changes. That daemon has a single GOMODCACHE, the
+union, which B reads as well. B's `go.mod` and `go.sum` still select the
+released versions, a module version has the same bytes in every cache, and
+B's answers are compared with its released-cache oracle, which must match
+the qualified released oracle.
+Private gopls answers every valid source state before the daemon starts:
+- The root queries resolve to the released `provider-sdk` and `sqlsyntax`
+  modules in B and to the local modules in A. Both lifetimes compare A and B
+  with their oracles and report the module count.
+- A body-only edit in `provider-sdk` must publish a successor generation
+  with the edited oracle's answers while B keeps its context and answers.
+  The goplsd rename proposal must equal private gopls's proposal, edit only
+  the expected files, and give the renamed oracle's answers. A rename in B
+  of a symbol declared in the module cache must not produce a proposal or
+  change any file.
+- An exported-API edit that breaks a consumer must give a typed
+  `workspace_load_failed` refusal on the existing indexed connection and on
+  new indexed and hybrid connections, without native fallback. After the
+  repair a new connection must answer within `maxRecoveryMs`, measured
+  from the repair to the arrival of the correct answer. Every recorded
+  `elapsedMs` ends when the answer arrives, so it leaves out the client's
+  shutdown and the trace's. Every MCP client the driver attaches must exit
+  with status 0 within 2 seconds after its input closes; one that has to
+  be terminated, or exits with another status, is FAIL after its answers
+  are judged. The old connection may answer from the repaired state or end
+  with a retired-binding error. The repaired bytes equal the pre-edit
+  ones, so its answer must come from a later generation of the pre-edit
+  context, or from the context that served the new connection; the result
+  keeps the identity of each reply and the pre-edit identity as
+  `residentBefore`. After the first retired-binding error it is watched
+  for 10 seconds, even past the step's deadline, and no request runs past
+  the end of the watch. It is asked again until then and at least once
+  more, and every reply must be another retired-binding error or the
+  current answer. A follow-up that gets no reply within the watch is FAIL;
+  a later request still open when the watch ends is recorded as
+  `unanswered` and ends the watch.
+- Removing A's workspace returns it to the released answers, with the same
+  rule for the old connection. The generated inputs must be removed, not
+  rewritten: right after the removal and at the end of the run, a
+  `go.work` or `go.work.sum` with other bytes is FAIL, and so is any entry
+  left at either path, such as a directory or a dangling link. The result
+  records the change kind of each path in A and, at the end, the generated
+  paths that still exist as `remaining`. Before the restart, the first
+  daemon's artifact saves must drain. A daemon that reports no store
+  counters runs without its store writer, as when the store is unavailable,
+  and is BLOCKED, as is a writer that was given no artifacts. A write that
+  the writer failed or dropped is FAIL, even when no write succeeded. The
+  result keeps the store counters in each case. A restart over the same
+  store must report store hits and no store errors, and recreating and
+  removing the workspace again repeats both switches.
+- `provider-sdk` and `sqlsyntax` are opened as their own contexts with one
+  main module. With tests, the answers must match the nested profiles'
+  oracles; without tests, the test query must be refused with
+  `unsupported_index_query` by indexed and hybrid navigation.
+
+Errors after the oracles are captured are FAIL, including a guarded
+checkout that changes. Before that point, such an error, a private gopls
+proposal that differs from the fixture, or a toolchain or workspace the
+driver cannot exercise is BLOCKED. Every error leaves a result file.
+Diagnostics come from
+private gopls, not `go_diagnostics`. Coverage and steady-memory medians and
+a calibrated recovery budget are not covered yet.
+
+Prepare the two nested profiles from the same prepared source with
+`--native-preflight`. A's whole-workspace load reads every package of both
+modules, not only the anchor packages of their queries. The nested contexts
+also attach hybrid navigation with preregistered refusals, which the
+campaign prepares with that preflight too.
+
+```sh
+python3 scripts/shared_index_oracle.py prepare-profile --prepared "$prepared" \
+  --profile provider-sdk --go "$go" --directory "$sdk_profile" --native-preflight
+python3 scripts/shared_index_oracle.py prepare-profile --prepared "$prepared" \
+  --profile sqlsyntax --go "$go" --directory "$sqlsyntax_profile" --native-preflight
+python3 scripts/acceptance_ptah.py --prepared "$prepared" --scope "$scope" \
+  --oracle "$oracle" --provider-sdk-scope "$sdk_profile/scope.json" \
+  --sqlsyntax-scope "$sqlsyntax_profile/scope.json" --broker "$broker" \
+  --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
+  --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies

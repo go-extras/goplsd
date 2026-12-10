@@ -1,0 +1,109 @@
+{
+  "format": 1,
+  "corpus": "ptah-current",
+  "revision": "50a41e40367f8b878350cbbd9951ff2a823edf1c",
+  "profiles": {
+    "released": "released",
+    "providerSDK": "provider-sdk",
+    "providerSDKWithoutTests": "provider-sdk-without-tests",
+    "sqlsyntax": "sqlsyntax",
+    "sqlsyntaxWithoutTests": "sqlsyntax-without-tests"
+  },
+  "workspace": {
+    "file": "go.work",
+    "content": "go 1.27.4\n\nuse (\n\t.\n\t./provider-sdk\n\t./sqlsyntax\n)\n",
+    "modules": [
+      ".",
+      "provider-sdk",
+      "sqlsyntax"
+    ]
+  },
+  "queries": {
+    "root": [
+      "provider-protocol-sentinel",
+      "postgres-dependency-scan",
+      "postgres-dependency-value"
+    ],
+    "providerSDK": [
+      "sdk-runtime-sessions",
+      "sdk-runtime-inspector",
+      "provider-sdk-check-execution-test"
+    ],
+    "sqlsyntax": [
+      "sqlsyntax-scan-declaration",
+      "sqlsyntax-scan-test"
+    ]
+  },
+  "releasedDefinitions": {
+    "provider-protocol-sentinel": [
+      "modcache",
+      "ptah.run/provider-sdk@v0.49.0/provider/provider.go"
+    ],
+    "postgres-dependency-scan": [
+      "modcache",
+      "ptah.run/sqlsyntax@v0.2.0/pgsyntax/pgsyntax.go"
+    ],
+    "postgres-dependency-value": [
+      "modcache",
+      "ptah.run/sqlsyntax@v0.2.0/pgsyntax/value.go"
+    ]
+  },
+  "localDefinitions": {
+    "provider-protocol-sentinel": [
+      "checkout",
+      "provider-sdk/provider/provider.go"
+    ],
+    "postgres-dependency-scan": [
+      "checkout",
+      "sqlsyntax/pgsyntax/pgsyntax.go"
+    ],
+    "postgres-dependency-value": [
+      "checkout",
+      "sqlsyntax/pgsyntax/value.go"
+    ]
+  },
+  "bodyEdit": {
+    "file": "provider-sdk/provider/provider.go",
+    "before": "func ValidateDescription(value *protocol.Description, required []string) error {\n\tif value == nil {",
+    "after": "func ValidateDescription(value *protocol.Description, required []string) error {\n\trequired = slices.Clone(required)\n\tif value == nil {"
+  },
+  "rename": {
+    "query": "sdk-runtime-sessions",
+    "file": "provider-sdk/provider/provider.go",
+    "anchor": "type Sessions interface {",
+    "token": "Sessions",
+    "newName": "AcceptanceSessions",
+    "expectedFiles": [
+      "provider-sdk/provider/provider.go",
+      "provider-sdk/runtime/serve_example_test.go",
+      "provider-sdk/runtime/server.go"
+    ]
+  },
+  "invalidAPIEdit": {
+    "file": "provider-sdk/provider/provider.go",
+    "before": "type Sessions interface {",
+    "after": "type AcceptanceSessions interface {",
+    "diagnosticFile": "provider-sdk/runtime/server.go",
+    "diagnostic": "undefined: provider.Sessions",
+    "errorCodes": [
+      "workspace_load_failed"
+    ]
+  },
+  "dependencyRename": {
+    "query": "provider-protocol-sentinel",
+    "newName": "AcceptanceProtocol"
+  },
+  "testRefusals": {
+    "provider-sdk-check-execution-test": "unsupported_index_query",
+    "sqlsyntax-scan-test": "unsupported_index_query"
+  },
+  "editAuthority": [
+    "go.work",
+    "go.work.sum",
+    "provider-sdk/provider/provider.go",
+    "provider-sdk/runtime/serve_example_test.go",
+    "provider-sdk/runtime/server.go"
+  ],
+  "maxRecoveryMs": 120000,
+  "warmRepeats": 5
+}
