@@ -392,8 +392,9 @@ func indexLoadError(identity contract.Identity, err error) error {
 type indexedSnapshot struct {
 	identity   contract.Identity
 	generation uint64
-	// directives is the read authority that line directive mappings use. It
-	// holds the inventory that the generation's checkout proof verifies.
+	// directives is the read authority that line directive mappings and
+	// position checks use. It holds the inventory that the generation's
+	// checkout proof verifies.
 	directives *lineDirectiveInputs
 }
 

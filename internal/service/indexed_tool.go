@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,7 +14,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -184,7 +187,7 @@ func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contrac
 	if args.LineDirectives {
 		directives = newLineDirectiveMapper(ctx, inputs)
 	}
-	locations, err := s.indexedLocations(ctx, identity, args, params.Name == indexReferences, false, lookup, directives)
+	locations, err := s.indexedLocations(ctx, identity, inputs, args, params.Name == indexReferences, false, lookup, directives)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +247,7 @@ func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contra
 		if query.LineDirectives && directives == nil {
 			directives = newLineDirectiveMapper(ctx, inputs)
 		}
-		locations, err := s.indexedLocations(ctx, identity, query.indexArguments, references, args.Snapshot != "", lookup, directives)
+		locations, err := s.indexedLocations(ctx, identity, inputs, query.indexArguments, references, args.Snapshot != "", lookup, directives)
 		if err != nil {
 			return nil, err
 		}
@@ -265,7 +268,7 @@ func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contra
 	}}, nil
 }
 
-func (s *indexedSession) indexedLocations(ctx context.Context, identity contract.Identity, args indexArguments, references, snapshot bool, lookup semanticindex.SnapshotLookup, directives *lineDirectiveMapper) ([]indexLocation, error) {
+func (s *indexedSession) indexedLocations(ctx context.Context, identity contract.Identity, inputs *lineDirectiveInputs, args indexArguments, references, snapshot bool, lookup semanticindex.SnapshotLookup, directives *lineDirectiveMapper) ([]indexLocation, error) {
 	if args.ByteOffset == nil || *args.ByteOffset < 0 || (!references && args.IncludeDeclaration != nil) {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, nil)
 	}
@@ -296,6 +299,14 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 	}
 	result, err := lookup(ctx, semanticindex.Query{File: name, Offset: *args.ByteOffset,
 		IncludeDeclaration: args.IncludeDeclaration == nil || *args.IncludeDeclaration}, references)
+	if err == nil || errors.Is(err, semanticindex.ErrUnsupported) {
+		// The facts match an offset by byte containment. Refuse a position
+		// that the native route refuses before it can select an identifier
+		// or become an unsupported query.
+		if positionErr := s.validateSavedPosition(ctx, identity, inputs, path, *args.ByteOffset); positionErr != nil {
+			return nil, positionErr
+		}
+	}
 	switch {
 	case errors.Is(err, semanticindex.ErrUnsupported):
 		return nil, contract.NewError(contract.CodeIndexQuery, identity, err)
@@ -328,6 +339,39 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 		locations = append(locations, location)
 	}
 	return locations, nil
+}
+
+// validateSavedPosition reads the origin file through the generation's read
+// authority and applies the native position rules: the offset must lie in the
+// file and must not split a UTF-8 code point or a CRLF line ending. The bytes
+// must match the generation's inventory, which a latest query's checkout proof
+// verifies afterwards. A file that no longer matches is not ready; that
+// includes the origin of a historical query that changed after its snapshot.
+func (s *indexedSession) validateSavedPosition(ctx context.Context, identity contract.Identity, inputs *lineDirectiveInputs, path string, offset int) error {
+	if inputs == nil {
+		return contract.NewError(contract.CodeBackendFailure, identity, errors.New("indexed generation has no read authority"))
+	}
+	// The inventory already admitted the file under this budget.
+	source, err := watch.ReadSelectedSource(ctx, inputs.options, inputs.inventory, path, s.pool.maxBytes)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		code := contract.CodeNotReady
+		switch typed, ok := errors.AsType[*contract.Error](err); {
+		case ok:
+			code = typed.Data().Code
+		case errors.Is(err, safefs.ErrTooLarge):
+			code = contract.CodeResourceExhausted
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, watch.ErrUnobservedSource), errors.Is(err, safefs.ErrNotRegular):
+			code = contract.CodePermissionDenied
+		}
+		return contract.NewError(code, identity, err)
+	}
+	if _, err := keeper.UTF16Position(source.Data, offset); err != nil {
+		return contract.NewError(contract.CodeInvalidConfiguration, identity, err)
+	}
+	return nil
 }
 
 // directiveError keeps the request identity on a budget or cancellation

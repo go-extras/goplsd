@@ -50,8 +50,9 @@ type indexLineDirective struct {
 
 // lineDirectiveInputs is the read authority of one indexed generation: the
 // observed identities of its read roots and the inventory that the
-// post-lookup checkout proof verifies. Every file a mapping reads must be an
-// inventory entry, and its bytes must match that entry's fingerprint.
+// post-lookup checkout proof verifies. Every file a mapping or a position
+// check reads must be an inventory entry, and its bytes must match that
+// entry's fingerprint.
 type lineDirectiveInputs struct {
 	options   watch.Options
 	inventory watch.Snapshot

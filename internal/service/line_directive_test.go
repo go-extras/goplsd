@@ -455,7 +455,7 @@ func TestLineDirectivesRequireLatestInputs(t *testing.T) {
 	f := newDirectiveFixture(t)
 	s := &indexedSession{root: f.root}
 	zero := 0
-	_, err := s.indexedLocations(t.Context(), contract.Identity{}, indexArguments{URI: watch.PathURI(f.gen), ByteOffset: &zero, LineDirectives: true},
+	_, err := s.indexedLocations(t.Context(), contract.Identity{}, f.inputs(t), indexArguments{URI: watch.PathURI(f.gen), ByteOffset: &zero, LineDirectives: true},
 		false, true, func(context.Context, semanticindex.Query, bool) (semanticindex.Result, error) {
 			t.Fatal("a snapshot read with line directives reached the index")
 			return semanticindex.Result{}, nil

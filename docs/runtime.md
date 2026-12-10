@@ -231,7 +231,11 @@ not part of navigation. Adding, deleting, or renaming a selected test file, or
 changing a test-only dependency API, publishes a new indexed generation.
 
 The indexed connection accepts an absolute saved-file `uri` and a zero-based
-UTF-8 `byteOffset` into an identifier for each lookup.
+UTF-8 `byteOffset` into an identifier for each lookup. As on the native route,
+an offset past the end of the file, inside a UTF-8 code point, or between the
+two bytes of a CRLF line ending returns `invalid_configuration`. The check
+reads the saved file and uses it only when its bytes match the indexed
+generation's inventory.
 
 | Tool | Result |
 | --- | --- |
@@ -389,7 +393,9 @@ To request a particular published version, copy `snapshot` from
 into the next batch's `snapshot` argument. Use the snapshot's canonical
 saved-file URIs, such as those returned in its locations. The answer uses the
 requested immutable input version and reports `fresh: false` because it does
-not observe disk changes. The token does not retain a snapshot. If the
+not observe disk changes. Only the byte offset check reads the saved file;
+when a query's file no longer matches the snapshot, the batch returns
+`not_ready`. The token does not retain a snapshot. If the
 generation is replaced, retired, or unavailable, omit the token to get a
 newly verified version. After an edit, omit `snapshot` whenever the request
 must reflect the saved bytes.
