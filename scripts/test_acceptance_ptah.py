@@ -68,7 +68,7 @@ def complete_result():
         "releasedOracle": released(), "localOracle": local(), "nestedModules": nested_evidence(),
         "checkouts": {"repository": {"beforeSHA256": "a", "afterSHA256": "a"},
                       "sibling": {"beforeSHA256": "b", "afterSHA256": "b"},
-                      "generated": ["go.work"], "worktreeA": {"status": "PASS", "removed": ["go.work"]}},
+                      "generated": ["go.work"], "worktreeA": {"status": "PASS", "changes": {"go.work": "removed"}}},
         "baseline": {"status": "PASS", "sibling": {"answers": released()}},
         "dependencyEdit": dict(passed), "bodyEdit": dict(passed), "rename": dict(passed),
         "invalidAPI": {"status": "PASS", "refusals": invalid_rows()},
@@ -213,8 +213,8 @@ class TestScopeVerdictTests(unittest.TestCase):
                 self.assertEqual(ptah.test_scope_verdict(evidence, FIXTURE)[0], "FAIL")
 
 
-def ok(matches=True):
-    return {"kind": "ok", "matches": matches}
+def ok(matches=True, identity=None):
+    return {"kind": "ok", "matches": matches, "identity": identity}
 
 
 def refused(code, message="refused"):
@@ -303,13 +303,49 @@ class ConnectionOutcomeTests(unittest.TestCase):
             return ptah.connection_outcome(None, None, None, released())
 
     def test_replies_are_classified(self):
-        self.assertEqual(self.outcome([(released(), {})]), ok())
+        identity = {"backendEpoch": 1, "contextId": "c-a", "generation": 9}
+        self.assertEqual(self.outcome([(released(), {"identity": identity})]), ok(identity=identity))
         self.assertEqual(self.outcome([(local(), {})]), ok(False))
         error = scale.RPCError("tools/call", -32000, {"code": "stale_generation"})
         self.assertEqual(self.outcome(error)["code"], "stale_generation")
         self.assertIsNone(self.outcome(scale.RPCError("tools/call", -32603))["code"])
         self.assertEqual(self.outcome(ValueError("indexed query failed: unknown_context"))["code"], "unknown_context")
         self.assertEqual(self.outcome(ValueError("query is outside the selected source profile: x"))["kind"], "invalid")
+
+
+BEFORE_EDIT = {"backendEpoch": 1, "contextId": "c-a", "generation": 8}
+REPAIRED = {"backendEpoch": 1, "contextId": "c-a", "generation": 13}
+
+
+class RepairedVerdictTests(unittest.TestCase):
+    def test_a_later_generation_the_repaired_context_or_retirement_passes(self):
+        replacement = {"backendEpoch": 2, "contextId": "c-b", "generation": 3}
+        cases = {
+            "later generation": ([ok(identity=dict(BEFORE_EDIT, generation=9))], REPAIRED),
+            "after waiting": ([refused("not_ready"), ok(identity=REPAIRED)], REPAIRED),
+            # Generations of different contexts are not compared: 3 is below the pre-edit 8.
+            "replacement context": ([ok(identity=replacement)], replacement),
+            "retired twice": ([refused("stale_generation"), refused("unknown_context")], REPAIRED),
+        }
+        for name, (outcomes, repaired) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(ptah.repaired_verdict(outcomes, BEFORE_EDIT, repaired), ("PASS", None))
+
+    def test_the_pre_edit_generation_or_an_unrelated_context_fails(self):
+        cases = {
+            "pre-edit generation": ([ok(identity=BEFORE_EDIT)], "generation before the exported-API edit"),
+            "older generation": ([ok(identity=dict(BEFORE_EDIT, generation=5))], "generation before"),
+            "unrelated context": ([ok(identity={"backendEpoch": 1, "contextId": "c-x", "generation": 20})],
+                                  "context that the repaired connection does not use"),
+            "no identity": ([ok()], "context that the repaired connection does not use"),
+            "old answer": ([ok(False, identity=REPAIRED)], "previous source state"),
+            "retired only once": ([refused("stale_generation")], "only once"),
+        }
+        for name, (outcomes, reason) in cases.items():
+            with self.subTest(case=name):
+                status, observed = ptah.repaired_verdict(outcomes, BEFORE_EDIT, REPAIRED)
+                self.assertEqual(status, "FAIL")
+                self.assertIn(reason, observed)
 
 
 class DependencyEditVerdictTests(unittest.TestCase):
@@ -367,7 +403,7 @@ class ReduceResultTests(unittest.TestCase):
             "restartStore": change(("restart", "storeHits"), 0),
             "repositoryCheckout": change(("checkouts", "repository", "afterSHA256"), "c"),
             "siblingCheckout": change(("checkouts", "sibling"), {}),
-            "worktreeA": change(("checkouts", "worktreeA"), {"status": "PASS", "removed": []}),
+            "worktreeA": change(("checkouts", "worktreeA"), {"status": "PASS", "changes": {}}),
         }
         for name, apply in cases.items():
             with self.subTest(check=name):
@@ -382,8 +418,90 @@ class ReduceResultTests(unittest.TestCase):
         result["restart"]["storeErrors"] = 1
         self.assertEqual(ptah.reduce_result(result, FIXTURE)["checks"]["restartStore"], "FAIL")
         result = complete_result()
-        result["checkouts"].update(generated=[], worktreeA={"status": "PASS", "removed": []})
+        result["checkouts"].update(generated=[], worktreeA={"status": "PASS", "changes": {}})
         self.assertEqual(ptah.reduce_result(result, FIXTURE)["checks"]["worktreeA"], "FAIL")
+        result = complete_result()
+        result["checkouts"]["worktreeA"]["changes"] = {"go.work": "changed"}
+        self.assertEqual(ptah.reduce_result(result, FIXTURE)["checks"]["worktreeA"], "FAIL")
+
+
+class WorkspaceRemovalTests(unittest.TestCase):
+    """Both removal checkpoints require go.work to be gone; an allowed path with new bytes is not a removal."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="ptah-removal-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        write_files(self.root, {"go.mod": b"module example.com/root\n",
+                                "go.work": FIXTURE["workspace"]["content"].encode()})
+        self.baseline = guard.snapshot_checkout(self.root)
+
+    def checkpoints(self):
+        """Run the first-lifetime check, then reduce the final record; return the reduced worktreeA check."""
+        ptah.check_a(guard.snapshot_checkout(self.root), self.baseline, FIXTURE["editAuthority"],
+                     dict.fromkeys(["go.work"], "removed"), "the workspace removal")
+        result = complete_result()
+        result["checkouts"]["worktreeA"] = ptah.worktree_a_after(self.baseline, self.root, ["go.work"])
+        return ptah.reduce_result(result, FIXTURE)
+
+    def test_a_removed_workspace_passes(self):
+        (self.root / "go.work").unlink()
+        verdict = self.checkpoints()
+        self.assertEqual(verdict["status"], "PASS", verdict["reason"])
+
+    def test_a_rewritten_workspace_fails_at_both_checkpoints(self):
+        (self.root / "go.work").write_bytes(b"go 1.27.4\n\nuse .\n")
+        with self.assertRaisesRegex(navigation.CandidateFailure, r"changed \{'go.work': 'changed'\} in worktree A"):
+            self.checkpoints()
+        result = complete_result()
+        result["checkouts"]["worktreeA"] = ptah.worktree_a_after(self.baseline, self.root, ["go.work"])
+        self.assertEqual(result["checkouts"]["worktreeA"], {"status": "PASS", "changes": {"go.work": "changed"}})
+        self.assertEqual(ptah.reduce_result(result, FIXTURE)["checks"]["worktreeA"], "FAIL")
+
+
+class StoreDrainTests(unittest.TestCase):
+    def test_a_store_that_saved_nothing_is_blocked(self):
+        for saved in ({}, {"saved": 0, "failed": 0, "dropped": 0, "pending": 0},
+                      {"saved": 0, "failed": 4, "dropped": 0, "pending": 0}):
+            with self.subTest(saved=saved), self.assertRaisesRegex(ptah.Blocked, "saved no artifacts"):
+                ptah.drained_store(saved)
+
+    def test_failed_or_dropped_writes_after_saves_fail(self):
+        ptah.drained_store({"saved": 6703, "failed": 0, "dropped": 0, "pending": 0})
+        for saved, reason in (({"saved": 6703, "failed": 2, "dropped": 0}, "failed 2 and dropped 0"),
+                              ({"saved": 6703, "failed": 0, "dropped": 1}, "failed 0 and dropped 1")):
+            with self.subTest(saved=saved), self.assertRaisesRegex(navigation.CandidateFailure, reason):
+                ptah.drained_store(saved)
+
+    def test_the_scenario_records_the_counters_of_a_failed_drain(self):
+        saved = {"saved": 6703, "failed": 2, "dropped": 0, "pending": 0}
+        with tempfile.TemporaryDirectory(prefix="ptah-drain-") as directory:
+            work = Path(directory).resolve()
+            env = {"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOFLAGS": "-mod=readonly", "GOWORK": "off"}
+            trees = {"local": SimpleNamespace(directories=["provider-sdk"]),
+                     "released": SimpleNamespace(env=env, directories=["cmd"], spec={"indexTests": True, "tags": []})}
+
+            @contextmanager
+            def owned_runtime():
+                yield work / "runtime"
+
+            @contextmanager
+            def running_service(*_):
+                yield SimpleNamespace(pid=1)
+
+            result = {}
+            second = mock.Mock()
+            with ExitStack() as stack:
+                for name, value in (("running_service", running_service), ("register", lambda *_: {}),
+                                    ("first_lifetime", lambda *_: None), ("second_lifetime", second)):
+                    stack.enter_context(mock.patch.object(ptah, name, value))
+                stack.enter_context(mock.patch.object(ptah.restart, "owned_runtime", owned_runtime))
+                stack.enter_context(mock.patch.object(ptah.runtime, "Trace", FakeTrace))
+                stack.enter_context(mock.patch.object(ptah.scale_indexed_mcp, "wait_for_saves", return_value=saved))
+                with self.assertRaisesRegex(navigation.CandidateFailure, "failed 2 and dropped 0"):
+                    ptah.run_scenario(SimpleNamespace(), work, work / "repository", FIXTURE, trees, {}, {}, {}, result)
+        self.assertEqual(result["lifetimes"], {"first": {"saved": saved}})
+        second.assert_not_called()
 
 
 class ReplaceOnceTests(unittest.TestCase):
@@ -478,6 +596,10 @@ class FakeTrace:
 
     def __exit__(self, *exc):
         return False
+
+    @contextmanager
+    def own(self, pid, role):
+        yield
 
     def record(self):
         return {}
@@ -616,30 +738,98 @@ class StatusMappingTests(unittest.TestCase):
         self.assertEqual((code, result["status"]), (1, "BLOCKED"))
         code, result = self.main("PASS")
         self.assertEqual((code, result["status"]), (0, "PASS"))
+        self.assertEqual(result["driverSHA256"], scale.digest(Path(ptah.__file__)))
+
+
+class OutputPathTests(unittest.TestCase):
+    def main(self, place):
+        """Run main with the output that place returns; return the exit code, stderr and whether run started."""
+        with tempfile.TemporaryDirectory(prefix="ptah-output-") as directory:
+            work = Path(directory).resolve()
+            repository = work / "prepared" / "repository"
+            repository.mkdir(parents=True)
+            (work / "manifest.json").write_text("{}")
+            output = place(work, repository)
+            argv = ["--prepared", str(work / "prepared"), "--scope", "s", "--oracle", "o", "--output", str(output),
+                    "--provider-sdk-scope", "p", "--sqlsyntax-scope", "q",
+                    "--broker", "/bin/sh", "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json")]
+            before = guard.snapshot_checkout(repository)["sha256"]
+
+            def run(args, run_work, result):
+                result.update(status="PASS")
+            with mock.patch.object(ptah, "run", side_effect=run) as started, \
+                    mock.patch.object(ptah.scale, "resolve_go", lambda go: go), \
+                    redirect_stderr(io.StringIO()) as stderr:
+                code = ptah.main(argv)
+            self.assertEqual(guard.snapshot_checkout(repository)["sha256"], before)
+            return code, stderr.getvalue(), started.called, output.resolve().is_file()
+
+    def test_an_output_inside_the_prepared_checkout_is_refused_before_the_run(self):
+        code, stderr, started, written = self.main(lambda work, repository: repository / "result.json")
+        self.assertEqual((code, started, written), (2, False, False))
+        self.assertIn("--output must be outside the prepared checkout", stderr)
+
+    @unittest.skipUnless(ptah.os.name == "posix", "creates a symbolic link")
+    def test_an_output_reaching_the_checkout_through_a_link_is_refused(self):
+        def linked_directory(work, repository):
+            (work / "results").symlink_to(repository, target_is_directory=True)
+            return work / "results" / "result.json"
+
+        def linked_file(work, repository):
+            (work / "result.json").symlink_to(repository / "result.json")
+            return work / "result.json"
+        for name, place in (("directory", linked_directory), ("file", linked_file)):
+            with self.subTest(link=name):
+                code, stderr, started, written = self.main(place)
+                self.assertEqual((code, started, written), (2, False, False))
+                self.assertIn("outside the prepared checkout", stderr)
+
+    def test_an_output_outside_the_checkout_is_written(self):
+        code, _, started, written = self.main(lambda work, repository: work / "result.json")
+        self.assertEqual((code, started, written), (0, True, True))
+
+    def test_the_disposable_worktrees_are_refused(self):
+        prepared, work = Path("/prepared"), Path("/tmp/si-ptah-x")
+        self.assertIn("disposable worktrees", ptah.output_problem(work / "trees" / "a" / "r.json", prepared, work))
+        self.assertIsNone(ptah.output_problem(Path("/results/r.json"), prepared, work))
 
 
 class WorktreeCleanupTests(unittest.TestCase):
+    STALE = "/elsewhere/stale"
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="ptah-trees-")
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name).resolve() / "trees"
-        self.calls, self.listed, self.fail_add, self.fail_remove = [], "", set(), set()
+        self.calls, self.fail_add, self.fail_remove = [], set(), {}
+        # Another worktree of the repository whose directory is gone; cleanup must leave it registered.
+        self.registered = {self.STALE}
 
     def git(self, repository, *args, env):
+        """Model git's worktree registrations: add registers, remove by path drops one, list prints them."""
         self.calls.append(args[:2])
         if args[:2] == ("worktree", "add"):
             root = Path(args[4])
             root.mkdir()
             (root / "file.go").write_text("package a\n")
+            self.registered.add(args[4])
             if root.name in self.fail_add:
                 raise subprocess.CalledProcessError(128, "git worktree add")
         elif args[:2] == ("worktree", "remove"):
-            if Path(args[3]).name in self.fail_remove:
+            name = Path(args[3]).name
+            if self.fail_remove.get(name, 0) > 0:
+                self.fail_remove[name] -= 1
                 raise subprocess.CalledProcessError(128, "git worktree remove")
-            ptah.shutil.rmtree(args[3])
-        elif args[:2] == ("worktree", "prune"):
-            self.assertFalse((self.work / "a").exists() or (self.work / "b").exists())
-        return self.listed if args[:2] == ("worktree", "list") else ""
+            if args[3] not in self.registered:
+                raise subprocess.CalledProcessError(128, "git worktree remove: not a working tree")
+            self.registered.discard(args[3])
+            if Path(args[3]).exists():
+                ptah.shutil.rmtree(args[3])
+        elif args[:2] == ("worktree", "list"):
+            return "".join(f"worktree {left}\nHEAD {'0' * 40}\ndetached\n\n" for left in sorted(self.registered))
+        else:
+            self.fail(f"unexpected git command {args}")
+        return ""
 
     def enter(self, body=None):
         problems = []
@@ -650,34 +840,62 @@ class WorktreeCleanupTests(unittest.TestCase):
                     body()
         return problems
 
-    def test_a_failed_remove_is_recorded_and_pruned_after_deletion(self):
-        self.fail_remove = {"a"}
+    def test_a_failed_remove_is_recorded_and_the_registration_dropped_by_its_path(self):
+        self.fail_remove = {"a": 1}
         problems = self.enter()
         self.assertEqual(len(problems), 1)
         self.assertIn("git worktree remove a failed", problems[0])
-        self.assertEqual(self.calls[-2:], [("worktree", "prune"), ("worktree", "list")])
+        self.assertEqual(self.calls[-2:], [("worktree", "list"), ("worktree", "remove")])
         self.assertFalse((self.work / "a").exists())
+        self.assertEqual(self.registered, {self.STALE})
+
+    def test_a_registration_that_cannot_be_removed_is_recorded(self):
+        self.fail_remove = {"a": 2}
+        problems = self.enter()
+        self.assertEqual(len(problems), 2)
+        self.assertIn("the registration of worktree a remains", problems[1])
+        self.assertEqual(self.registered, {self.STALE, str(self.work / "a")})
 
     def test_cleanup_runs_after_a_partial_add_and_a_failing_body(self):
         self.fail_add = {"b"}
         with self.assertRaises(subprocess.CalledProcessError):
             self.enter()
-        self.assertIn(("worktree", "prune"), self.calls)
         self.assertEqual(list(self.work.iterdir()), [])
-        self.fail_add = set()
+        self.assertEqual(self.registered, {self.STALE})
         self.calls.clear()
         self.work.rmdir()
+        self.fail_add = set()
 
         def fail():
             raise navigation.CandidateFailure("wrong answer")
         with self.assertRaises(navigation.CandidateFailure):
             self.enter(fail)
         self.assertEqual(self.calls.count(("worktree", "remove")), 2)
+        self.assertEqual(self.registered, {self.STALE})
 
-    def test_entries_left_after_prune_are_recorded(self):
-        self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'a'}\nprunable\n"
-        problems = self.enter()
-        self.assertEqual(problems, ["1 worktree entries remain after prune"])
+    def test_an_unrelated_stale_registration_survives_in_a_real_repository(self):
+        env = ptah.git_environment()
+        base = self.work.parent
+        repository = base / "repository"
+        repository.mkdir()
+        (repository / "a.go").write_bytes(b"package a\n")
+        scale.git(repository, "-c", "init.defaultBranch=main", "init", "-q", env=env)
+        scale.git(repository, "add", "a.go", env=env)
+        author = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+                  "GIT_COMMITTER_EMAIL": "t@example.com"}
+        scale.git(repository, "commit", "-q", "-m", "base", env=dict(env, **author))
+        revision = scale.git(repository, "rev-parse", "HEAD", env=env)
+        stale = base / "stale"
+        scale.git(repository, "worktree", "add", "--quiet", "--detach", str(stale), revision, env=env)
+        ptah.shutil.rmtree(stale)
+        problems = []
+        with ptah.worktrees(repository, revision, self.work, env, problems) as roots:
+            self.assertTrue(all((root / "a.go").is_file() for root in roots))
+        listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+        registered = [line.removeprefix("worktree ") for line in listed.splitlines() if line.startswith("worktree ")]
+        self.assertEqual(registered, [str(repository), str(stale)])
+        self.assertEqual(problems, [])
+        self.assertEqual(list(self.work.iterdir()), [])
 
 
 class AttachedClientTests(unittest.TestCase):
@@ -704,6 +922,97 @@ class AttachedClientTests(unittest.TestCase):
             self.attach([scale.RPCError("initialize", -32000, {"code": "invalid_configuration"})])
         with self.assertRaises(scale.RPCError):
             self.attach([scale.RPCError("initialize", -32000, {"code": "timeout"})], deadline=time.monotonic() - 1)
+
+
+class Clock:
+    """A monotonic clock that only the test moves."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+class AnswerTimingTests(unittest.TestCase):
+    """Each timer ends when the correct answer arrives, not when a client or trace shuts down."""
+
+    def setUp(self):
+        self.clock = Clock()
+        self.tree = SimpleNamespace(spec={"profileID": "ptah-local-workspace"}, mainModules=[".", "provider-sdk",
+                                                                                            "sqlsyntax"])
+        self.context = {"identity": dict(BEFORE_EDIT, generation=9), "scope": {"mainModules": 3}}
+        self.reads, self.closed = 0, 0
+
+    def install(self, stack, replies, shutdown=0.0, failure=None, trace_exit=0.0):
+        replies = iter(replies)
+        clock = self.clock
+
+        def read(peer, tree, trace, queries=None, frontend="indexed"):
+            self.reads += 1
+            clock.advance(2)
+            reply = next(replies)
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply, self.context
+
+        @contextmanager
+        def client(args, directory, tree, frontend="indexed", profile="default"):
+            try:
+                yield "peer"
+            finally:
+                self.closed += 1
+                clock.advance(shutdown)
+                if failure is not None:
+                    raise failure
+
+        class Trace(FakeTrace):
+            def __exit__(self, *exc):
+                clock.advance(trace_exit)
+                return False
+
+        for name, value in (("read_answers", read), ("client", client)):
+            stack.enter_context(mock.patch.object(ptah, name, value))
+        stack.enter_context(mock.patch.object(ptah.runtime, "Trace", Trace))
+        stack.enter_context(mock.patch.object(ptah.time, "monotonic", clock))
+        stack.enter_context(mock.patch.object(ptah.time, "sleep", clock.advance))
+
+    def attach(self, replies, expected=None, **install):
+        with ExitStack() as stack:
+            self.install(stack, replies, **install)
+            since = self.clock()
+            return ptah.attach_answers(None, None, SimpleNamespace(pid=1), self.tree, expected or local(), since,
+                                       since + 60)
+
+    def test_the_attach_time_leaves_out_the_client_shutdown(self):
+        observed = self.attach([local()], shutdown=5)
+        self.assertEqual(observed["elapsedMs"], 2000)
+        self.assertEqual(self.closed, 1)
+
+    def test_refused_attempts_count_until_the_correct_answer(self):
+        refusal = scale.RPCError("tools/call", -32000, {"code": "not_ready"})
+        observed = self.attach([refusal, local()], shutdown=5)
+        # Read, close the refused client, wait, then read the answer; the last shutdown is left out.
+        self.assertAlmostEqual(observed["elapsedMs"], 9200)
+        self.assertEqual((observed["retries"], self.closed), (["not_ready"], 2))
+
+    def test_a_client_that_answers_but_does_not_shut_down_fails_without_a_retry(self):
+        failure = subprocess.TimeoutExpired("goplsd mcp", 5)
+        with self.assertRaisesRegex(navigation.CandidateFailure, "answered but did not shut down"):
+            self.attach([local(), local()], failure=failure)
+        self.assertEqual(self.reads, 1)
+        with self.assertRaisesRegex(navigation.CandidateFailure, "differs from the independent oracle"):
+            self.attach([released()], failure=failure)
+
+    def test_the_await_time_leaves_out_the_trace_shutdown(self):
+        with ExitStack() as stack:
+            self.install(stack, [local()], trace_exit=3)
+            observed = ptah.await_answers(SimpleNamespace(pid=1), "peer", self.tree, local(), self.clock() + 60,
+                                          successor=BEFORE_EDIT)
+        self.assertEqual(observed["elapsedMs"], 2000)
 
 
 NESTED_ONLY = "cache/download/example.com/telemetry/@v/v1.48.0.mod"
@@ -971,6 +1280,29 @@ class WorkspaceFillTests(unittest.TestCase):
                     ptah.Blocked, "rewrote a file linked to a prepared cache: example.com/old@v1.0.0/old.go"):
                 self.fill(side_effect=append(failure))
 
+    def test_a_damaged_zip_hash_is_repaired_in_the_union_only(self):
+        damaged = "cache/download/example.com/telemetry/@v/v1.48.0.ziphash"
+        write_files(self.nested, {damaged: b""})
+        ptah.shutil.rmtree(self.union)
+        ptah.union_module_cache([self.released, self.nested], self.union)
+        sources = [tree_state(cache) for cache in (self.released, self.nested)]
+
+        def repair(failure=None):
+            def change(root, cache):
+                # checkMod finds no valid hash, and hashZip truncates and rewrites the file in place.
+                with (cache / damaged).open("r+b") as record:
+                    record.truncate(0)
+                    record.write(b"h1:repaired=")
+                return failure
+            return change
+        self.fill(side_effect=repair())
+        self.assertEqual((self.union / damaged).read_bytes(), b"h1:repaired=")
+        self.assertEqual([tree_state(cache) for cache in (self.released, self.nested)], sources)
+        (self.union / damaged).write_bytes(b"")
+        with self.assertRaisesRegex(ptah.Blocked, "the online workspace fill failed: .*checksum mismatch"):
+            self.fill(side_effect=repair("go: verifying example.com/telemetry@v1.48.0: checksum mismatch"))
+        self.assertEqual([tree_state(cache) for cache in (self.released, self.nested)], sources)
+
     def test_module_paths_are_unescaped(self):
         added = {"cache/download/github.com/!burnt!sushi/toml/@v/v1.4.0.zip": 7,
                  "cache/download/github.com/!burnt!sushi/toml/@v/v1.4.0.info": 3,
@@ -1036,22 +1368,27 @@ class UnionModuleCacheTests(unittest.TestCase):
         finally:
             self.assertEqual([tree_state(cache) for cache in (self.first, self.second)], before)
 
-    def test_files_are_linked_once_and_version_lists_merged(self):
+    def test_module_files_are_linked_once_metadata_copied_and_version_lists_merged(self):
         counts = self.merge()
-        self.assertEqual(counts, {"linked": 7, "copied": 0, "shared": 3, "versionLists": 1})
+        self.assertEqual(counts, {"linked": 4, "copied": 0, "metadata": 3, "shared": 3, "versionLists": 1})
         self.assertEqual((self.union / "cache/download/example.com/a/@v/list").read_text(), "v1.0.0\nv1.1.0\n")
         self.assertFalse((self.union / "cache/download/example.com/a/@v/list").samefile(
             self.first / "cache/download/example.com/a/@v/list"))
         for name, cache in (("example.com/a@v1.0.0/a.go", self.first), ("example.com/a@v1.1.0/a.go", self.second),
                             ("cache/download/example.com/shared/@v/v1.0.0.zip", self.first)):
             self.assertTrue((self.union / name).samefile(cache / name), name)
+        # Go may rewrite these in place, so they are the union's own files.
+        for name, cache in (("cache/download/example.com/a/@v/v1.1.0.mod", self.second),
+                            ("cache/download/example.com/shared/@v/v1.0.0.lock", self.first)):
+            self.assertEqual((self.union / name).read_bytes(), (cache / name).read_bytes())
+            self.assertFalse((self.union / name).samefile(cache / name), name)
         self.assertTrue((self.union / "example.com/empty@v1.0.0").is_dir())
         self.assertFalse((self.union / "cache/vcs").exists() or (self.union / "cache/download/sumdb").exists())
 
     def test_files_are_copied_where_links_fail(self):
         with mock.patch.object(ptah.os, "link", side_effect=OSError(18, "Invalid cross-device link")):
             counts = self.merge()
-        self.assertEqual(counts, {"linked": 0, "copied": 7, "shared": 3, "versionLists": 1})
+        self.assertEqual(counts, {"linked": 0, "copied": 4, "metadata": 3, "shared": 3, "versionLists": 1})
         name = "example.com/a@v1.1.0/a.go"
         self.assertEqual((self.union / name).read_bytes(), (self.second / name).read_bytes())
         self.assertFalse((self.union / name).samefile(self.second / name))
@@ -1136,7 +1473,11 @@ class NestedScopeTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
-    def test_a_foreign_nested_scope_is_blocked_before_any_oracle(self):
+    TOOLS = {"backendSHA256": "b" * 64, "backendManifestSHA256": "m" * 64, "sdkSHA256": "s" * 64,
+             "goVersion": "go version go1.27.4 linux/amd64"}
+
+    def main(self, sqlsyntax=None):
+        """Run main through preflight with the scenario replaced; return the code, the result and the scenario."""
         with tempfile.TemporaryDirectory(prefix="ptah-preflight-") as directory:
             work = Path(directory).resolve()
             repository = work / "prepared" / "repository"
@@ -1145,26 +1486,44 @@ class PreflightTests(unittest.TestCase):
             source = {"corpus": FIXTURE["corpus"], "revision": FIXTURE["revision"]}
             scale.dump(work / "prepared" / "source.json", source)
             (work / "modcache").mkdir()
-            scale.dump(work / "released.json", campaign_spec(work / "modcache"))
-            scale.dump(work / "oracle.json", {"answers": {name: {} for name in ROOT}})
-            (work / "manifest.json").write_text("{}")
+            scale.dump(work / "released.json",
+                       campaign_spec(work / "modcache", profileID=FIXTURE["profiles"]["released"]))
+            scale.dump(work / "oracle.json", {"answers": {name: {} for name in ROOT}, "checkouts": {
+                "source": {"afterSHA256": guard.snapshot_checkout(repository)["sha256"]}}})
+            scale.dump(work / "manifest.json", {"format": 1, "variant": "v0.24.0-goplsd.4"})
             sdk = write_scope(work / "sdk", "provider-sdk", repository, "provider-sdk", work / "modcache")
             parser = write_scope(work / "sqlsyntax", "sqlsyntax", repository, "sqlsyntax", work / "modcache",
-                                 preparation={"corpus": "etcd"})
+                                 **(sqlsyntax or {}))
             argv = ["--prepared", str(work / "prepared"), "--scope", str(work / "released.json"),
                     "--oracle", str(work / "oracle.json"), "--output", str(work / "result.json"),
                     "--provider-sdk-scope", str(sdk), "--sqlsyntax-scope", str(parser),
                     "--broker", "/bin/sh", "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json"),
                     "--go", "/bin/sh"]
-            with mock.patch.object(ptah.restart, "verify_inputs"), \
-                    mock.patch.object(ptah.scale, "resolve_go", lambda go: go), \
-                    mock.patch.object(ptah, "scenario") as scenario:
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(ptah.restart, "verify_inputs"))
+                stack.enter_context(mock.patch.object(ptah.scale, "resolve_go", lambda go: go))
+                stack.enter_context(mock.patch.object(ptah.navigation, "native_tools", return_value=self.TOOLS))
+                stack.enter_context(mock.patch.object(ptah.oracle, "verify_prepared_checkout"))
+                stack.enter_context(mock.patch.object(ptah.runtime, "observed_system",
+                                                      return_value={"target": "linux/amd64"}))
+                scenario = stack.enter_context(mock.patch.object(ptah, "scenario"))
                 code = ptah.main(argv)
-            result = json.loads((work / "result.json").read_text())
+            return code, json.loads((work / "result.json").read_text()), scenario
+
+    def test_a_foreign_nested_scope_is_blocked_before_any_oracle(self):
+        code, result, scenario = self.main({"preparation": {"corpus": "etcd"}})
         self.assertEqual((code, result["status"], result["stage"]), (1, "BLOCKED", "preflight"))
         self.assertIn("the sqlsyntax scope does not belong to this run: it was prepared for corpus 'etcd'",
                       result["reason"])
         scenario.assert_not_called()
+
+    def test_the_result_names_the_tools_and_the_driver_before_the_scenario(self):
+        code, result, scenario = self.main()
+        scenario.assert_called_once()
+        # The replaced scenario records no evidence, so the run ends BLOCKED after preflight.
+        self.assertEqual((code, result["status"]), (1, "BLOCKED"))
+        self.assertEqual(result["tools"], dict(self.TOOLS, backendVersion="v0.24.0-goplsd.4"))
+        self.assertEqual(result["driverSHA256"], scale.digest(Path(ptah.__file__)))
 
 
 class ScenarioCacheTests(unittest.TestCase):
@@ -1225,7 +1584,8 @@ class ScenarioCacheTests(unittest.TestCase):
                              [False, True, True])
             self.assertEqual(result["workspaceFill"]["patterns"], ["./cmd/...", "./internal/released/..."])
             self.assertEqual(list(result["workspaceFill"]["added"]["modules"]), [f"{TELEMETRY}@v1.48.0"])
-            self.assertEqual(result["moduleCache"], {"linked": 3, "copied": 0, "shared": 0, "versionLists": 0})
+            self.assertEqual(result["moduleCache"], {"linked": 2, "copied": 0, "metadata": 1, "shared": 0,
+                                                     "versionLists": 0})
             self.assertEqual(result["workspaceModules"], {"localReplacements": [], "moduleGraphListed": False})
             self.assertEqual(result["stage"], "workspace oracles")
 

@@ -1025,22 +1025,38 @@ profile, the prepared source's corpus and revision, and the scope's digest.
 The scope itself must name the same profile, read the same prepared
 checkout, use the released profile's target, and carry the current
 catalog's per-corpus `profileManifestSHA256`. Any mismatch is BLOCKED before
-an oracle runs, and the result records each nested scope's digest.
+an oracle runs, and the result records each nested scope's digest. It also
+records the tools: under `tools`, the private gopls digest, its manifest's
+digest and variant, and the Go executable's digest and `go version` output,
+the same identity the oracle record is bound to; and the driver file's
+digest as `driverSHA256`. `--output` must resolve, after symbolic links,
+outside the prepared checkout and outside the driver's temporary directory
+that holds both disposable worktrees. Otherwise the driver exits with
+status 2 before it starts and writes no result.
 
 Worktree A's workspace uses the checkout's `provider-sdk` and `sqlsyntax`
 modules. Their `go.mod` files can require newer modules than the released
 ones, and only their own profiles' caches hold those. The driver therefore
-links the three prepared module caches into one union cache in its
-temporary directory, copying a file where a hard link fails. A file that
-two caches hold with different bytes, a symbolic link, or an interrupted
-extraction is BLOCKED. Version lists are merged. VCS mirrors and the
-checksum database cache are left out because GOPROXY and GOSUMDB are off.
-The prepared caches are not changed. Put the temporary directory on the
-file system that holds the prepared profiles, or the union is a full copy.
+merges the three prepared module caches into one union cache in its
+temporary directory. Extracted module files and zips are hard-linked, or
+copied where a hard link fails; Go never writes them in place. The other
+download metadata (version lists, `.info`, `.mod`, zip hashes and lock
+files) is always copied, because Go edits version lists in place, rewrites
+a missing or damaged zip hash in place, and opens lock files for writing.
+A file that two caches hold with different bytes, a symbolic link, or an
+interrupted extraction is BLOCKED. Version lists are merged. VCS mirrors
+and the checksum database cache are left out because GOPROXY and GOSUMDB
+are off. The prepared caches are not changed. Put the temporary directory
+on the file system that holds the prepared profiles, or the union is a
+full copy.
 
 The driver adds two disposable worktrees at the pinned revision and runs
 `go work init` offline in worktree A; the generated `go.work` must match the
-recorded bytes, and Go must discover it in A only.
+recorded bytes, and Go must discover it in A only. Cleanup removes A and B
+by their exact paths. A registration that a failed remove or add leaves
+behind is removed by its path once the directory is deleted; the prepared
+repository's other worktree registrations, stale or not, are left alone.
+Cleanup problems are recorded in `worktreeCleanup`.
 
 The prepared caches still miss modules that A's workspace needs. In
 workspace mode the local modules pull further root-module packages into
@@ -1057,16 +1073,16 @@ That means Go's default proxy and checksum database, `GOFLAGS=-mod=readonly`,
 and the union as `GOMODCACHE`. Go downloads exactly what those packages and
 their tests need, and verifies it against `go.sum`, `go.work.sum`, or the
 checksum database. Only `go.work.sum` may change in A; a change to any
-`go.mod` or `go.sum` is BLOCKED. Go writes cache files under a temporary
-name and renames them, which replaces the union's link and leaves the
-prepared file alone. The files Go rewrites in place, version lists and
-checksum database state, are the union's own copies. A linked file that
-still changes is BLOCKED. A network or verification failure is BLOCKED and
-names the Go command. The result records that the step ran online, Go's
-proxy and checksum settings, the commands, the selected patterns, the
-modules added with the sizes of their `go.mod` and zip files, and a digest
-of the final union inventory. The run needs network access for this step
-only.
+`go.mod` or `go.sum` is BLOCKED. Go writes a zip under a temporary name and
+renames it, which replaces the union's link and leaves the prepared file
+alone; the metadata it may rewrite in place is already the union's own
+copy, so a damaged zip hash that Go repairs changes only the union. A
+linked file that still changes is BLOCKED. A network or verification
+failure is BLOCKED and names the Go command. The result records that the
+step ran online, Go's proxy and checksum settings, the commands, the
+selected patterns, the modules added with the sizes of their `go.mod` and
+zip files, and a digest of the final union inventory. The run needs network
+access for this step only.
 
 Everything after the fill runs offline. A whole-workspace
 `go list -deps -test -e` writes any `go.work.sum` entries before the
@@ -1102,15 +1118,28 @@ Private gopls answers every valid source state before the daemon starts:
 - An exported-API edit that breaks a consumer must give a typed
   `workspace_load_failed` refusal on the existing indexed connection and on
   new indexed and hybrid connections, without native fallback. After the
-  repair a new connection must answer within `maxRecoveryMs`. The old
-  connection may answer from the repaired state or end with a
-  retired-binding error. After such an error it is asked again for up to
-  10 seconds, at least once, and every reply must be another retired-binding
-  error or the current answer.
+  repair a new connection must answer within `maxRecoveryMs`, measured
+  from the repair to the arrival of the correct answer. Every recorded
+  `elapsedMs` ends when the answer arrives, so it leaves out the client's
+  shutdown and the trace's; a client that answers but does not shut down
+  is FAIL. The old connection may answer from the repaired state or end
+  with a retired-binding error. The repaired bytes equal the pre-edit
+  ones, so its answer must come from a later generation of the pre-edit
+  context, or from the context that served the new connection; the result
+  keeps the identity of each reply and the pre-edit identity as
+  `residentBefore`. After a retired-binding error it is asked again for
+  up to 10 seconds, at least once, and every reply must be another
+  retired-binding error or the current answer.
 - Removing A's workspace returns it to the released answers, with the same
-  rule for the old connection. A restart over the same store must
-  report store hits and no store errors, and recreating and removing the
-  workspace again repeats both switches.
+  rule for the old connection. The generated inputs must be removed, not
+  rewritten: right after the removal and at the end of the run, a
+  `go.work` or `go.work.sum` with other bytes is FAIL, and the result
+  records the change kind of each path in A. Before the restart, the first
+  daemon's artifact saves must drain. A store that saved nothing cannot
+  exercise the restart and is BLOCKED; once it saved, a failed or dropped
+  write is FAIL. The result keeps the store counters in both cases. A
+  restart over the same store must report store hits and no store errors,
+  and recreating and removing the workspace again repeats both switches.
 - `provider-sdk` and `sqlsyntax` are opened as their own contexts with one
   main module. With tests, the answers must match the nested profiles'
   oracles; without tests, the test query must be refused with
