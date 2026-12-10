@@ -4,6 +4,7 @@ import ast
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -451,6 +452,8 @@ class CorpusBindingTests(unittest.TestCase):
                   self.assertRaisesRegex(ValueError, "differs from the pinned revision, manifests")):
                 shared_index_oracle.read_campaign_queries(prepared, query_ids)
 
+    # verify_prepared_workspace pins roots as POSIX paths; campaign hosts are Linux and macOS.
+    @unittest.skipIf(os.name == "nt", "frozen campaign scopes pin POSIX roots")
     def test_frozen_cell_scope_and_oracle_follow_only_their_corpus_configuration(self):
         prepared, query_ids = self.prepare_alpha()
         source = acceptance_profiles.load(prepared / "source.json")
