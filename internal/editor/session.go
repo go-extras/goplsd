@@ -213,7 +213,20 @@ func (s *session) start(ctx context.Context) error {
 	if message.Method != "initialize" || len(message.ID) == 0 {
 		return s.failure(contract.CodeInvalidConfiguration, errors.New("first LSP request must initialize"))
 	}
-	if err = s.prepareInitialize(&message); err != nil {
+	if err := s.forwardInitialize(ctx, message); err != nil {
+		return s.refuseInitialize(message.ID, err)
+	}
+	return nil
+}
+
+// forwardInitialize checks the editor's initialize request against the
+// selected context, opens the native session, and sends the request to it.
+func (s *session) forwardInitialize(ctx context.Context, message envelope) error {
+	if err := s.prepareInitialize(&message); err != nil {
+		if _, typed := errors.AsType[*contract.Error](err); !typed {
+			// Untyped errors come from decoding the editor's parameters.
+			err = s.failure(contract.CodeInvalidConfiguration, err)
+		}
 		return err
 	}
 	s.initID = message.key
@@ -231,7 +244,7 @@ func (s *session) start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return errors.Join(err, upstream.Close())
 	}
-	raw, err = marshalFrame(message)
+	raw, err := marshalFrame(message)
 	if err != nil {
 		return err
 	}
@@ -240,6 +253,31 @@ func (s *session) start(ctx context.Context) error {
 		return err
 	}
 	return s.writeUp(ctx, raw)
+}
+
+// refuseInitialize answers the editor's initialize request with the failure
+// that ends the session and returns that failure. The client waits for this
+// response; a stream that only closes looks like a crashed server. The write
+// has its own bound because the startup deadline may already have expired.
+// A session that is already closing is not answered.
+func (s *session) refuseInitialize(id json.RawMessage, cause error) error {
+	if s.ctx.Err() != nil {
+		return cause
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, s.registry.limits.CloseTimeout)
+	defer cancel()
+	typed, ok := errors.AsType[*contract.Error](cause)
+	if !ok {
+		typed = fail(contract.CodeBackendFailure, s.identity(), cause)
+	}
+	raw, err := marshalFrame(map[string]any{"jsonrpc": "2.0", "id": id, "error": typed.LSPError()})
+	if err == nil {
+		err = s.writeDown(ctx, raw)
+	}
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
 }
 func (s *session) run(ctx, startup context.Context, initialized func()) error {
 	s.workers.Go(func() { s.sendError(s.readUp()) })
@@ -892,11 +930,11 @@ func (s *session) readUp() error {
 					} `json:"capabilities"`
 				}
 				if json.Unmarshal(message.Result, &initialized) != nil || initialized.Capabilities.PositionEncoding != "" && initialized.Capabilities.PositionEncoding != "utf-16" {
-					return s.failure(contract.CodeUnsupportedBackend, nil)
+					return s.refuseInitialize(request.id, s.failure(contract.CodeUnsupportedBackend, nil))
 				}
 				message.Result, err = filterCommands(message.Result)
 				if err != nil {
-					return err
+					return s.refuseInitialize(request.id, err)
 				}
 				raw, err = marshalFrame(message)
 				if err != nil {

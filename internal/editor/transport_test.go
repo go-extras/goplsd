@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/lspwire"
 	"github.com/go-extras/goplsd/internal/supervisor"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -149,6 +151,36 @@ func TestForeignNativeReplyCannotReachEditor(t *testing.T) {
 		c.Assert(err, qt.Not(qt.ErrorIs), io.EOF)
 	case <-time.After(time.Second):
 		t.Fatal("foreign reply was accepted")
+	}
+}
+
+// The broker refuses a native initialize result outside its contract. The
+// editor still gets a response to its initialize request before the close.
+func TestRefusedNativeInitializeResultAnswersEditor(t *testing.T) {
+	c := qt.New(t)
+	f := proxy(t)
+	f.session.mu.Lock()
+	f.session.initID = "s:init"
+	f.session.pending["s:init"] = requestState{id: json.RawMessage(`"init"`), method: "initialize"}
+	f.session.mu.Unlock()
+	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"capabilities": map[string]any{"positionEncoding": "utf-8"}}})
+	response := receive(t, f.editor, f.editorReader)
+	c.Assert(string(response.ID), qt.Equals, `"init"`)
+	c.Assert(response.Result, qt.IsNil)
+	var failure struct {
+		Code int              `json:"code"`
+		Data contract.Failure `json:"data"`
+	}
+	c.Assert(json.Unmarshal(response.Error, &failure), qt.IsNil)
+	c.Assert(failure.Code, qt.Equals, -32803)
+	c.Assert(failure.Data.Code, qt.Equals, contract.CodeUnsupportedBackend)
+	select {
+	case err := <-f.failures:
+		typed, ok := errors.AsType[*contract.Error](err)
+		c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
+		c.Assert(typed.Data().Code, qt.Equals, contract.CodeUnsupportedBackend)
+	case <-time.After(time.Second):
+		t.Fatal("refused native initialize result did not end the session")
 	}
 }
 func TestCancelledLSPRequestPreservesOriginalID(t *testing.T) {

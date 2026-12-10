@@ -24,7 +24,10 @@ goplsd lsp --root /absolute/path/to/repo --client-name "primary editor"
 
 `--root` and optional `--profile` select the registered checkout and build
 profile. A current `--context` ID is an alternative. The explicit root must
-match the editor's LSP initialization root; a different workspace is refused.
+match the editor's LSP initialization root; a different workspace or more than
+one workspace folder is refused. The refusal is the error response to
+`initialize`, with the typed failure in its `data`, and the connection then
+closes.
 Use a separate LSP connection for each checkout. There is no per-project port
 file. Add `--runtime-dir` to each command when the service uses a custom runtime
 directory. On Windows, use the absolute `goplsd.exe` path and native paths in
