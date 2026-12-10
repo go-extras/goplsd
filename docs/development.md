@@ -1254,11 +1254,24 @@ the deadline. Only the two-folder LSP client, which must be refused at
   the repair the driver records the time to the first correct answer on a
   new client, and then judges the resident client as an existing client,
   where `workspace_load_failed` may also precede the answer.
-- `workspace` writes a `go.work` for the root and `gopls`, with sums
-  prepared offline from the two profile module caches, into clone C. Before
-  any oracle reads it, `go list -m -json all` and `go list -deps -test -e`
-  over both modules run with `GOPROXY=off`; a failure or a package error is
-  BLOCKED and names the command. The oracles must leave `go.work` and
+- `workspace` writes a `go.work` for the root and `gopls` into clone C. Its
+  module graph needs modules that neither profile's cache holds, so every
+  step of this cell, its oracles and its daemon read a union cache in the
+  driver's work directory. The union hard-links both prepared caches, except
+  that every file under `cache/download` other than a zip is copied, because
+  Go rewrites zip hashes, version lists and lock files in place. The driver
+  then runs `go list -m -json all` and `go list -deps -test -e` over both
+  modules once online, with `GOPROXY=https://proxy.golang.org`,
+  `GOSUMDB=sum.golang.org`, `GOFLAGS=-mod=readonly` and
+  `GOTOOLCHAIN=local`, which writes only the union and `go.work.sum`. The
+  result records those commands, their exit codes, the module versions they
+  added and the union's inventory digest. This fill is the driver's only
+  online step, so the host needs access to the proxy and checksum database.
+  Before any oracle reads the workspace, the same two commands run again
+  with `GOPROXY=off`; a failure or a package error is BLOCKED and names the
+  command. The prepared caches are digested before the union is built and
+  again after the last cell; a difference blocks the evidence criterion.
+  The oracles must leave `go.work` and
   `go.work.sum` byte-identical to the bytes the product later receives. A
   new client must answer from two main modules before the existing
   root-only client is judged. After the files are removed, a new client must
@@ -1292,9 +1305,9 @@ before the run: a JSON object with `format` 1, `corpus`, the broker's
 `candidateSHA256`, a `baselineSHA256`, a `frozenAt` time earlier than the
 run, and `max` values for `firstCorrectAnswerMs`, `warmDefinitionP95Ms`,
 `warmReferencesP95Ms`, `peakSampledMemoryBytes`,
-`restartFirstCorrectAnswerMs` and `recoveryMs`. The fixture anchors and the
-workspace module set have not yet been verified against the corpus; an
-anchor that does not resolve blocks the cells that use it. Prepare the three
+`restartFirstCorrectAnswerMs` and `recoveryMs`. Every fixture and catalog
+anchor occurs once in its file at the pinned revision; an anchor that does
+not resolve blocks the cells that use it. Prepare the three
 profiles with `prepare-profile --native-preflight`, and create the
 `--output` directory first.
 

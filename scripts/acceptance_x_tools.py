@@ -12,6 +12,12 @@ root and gopls modules in clone C, and the controlled method-reference
 corpus. Only then do owned daemons replay those states through indexed,
 hybrid and LSP frontends. The prepared checkout stays byte-identical.
 
+The go.work in clone C selects modules that neither prepared cache holds.
+Its steps read a union of the root and nested caches, hard-linked in the
+driver's work directory, which the driver fills online once with what the
+strict offline gate needs. That fill is the only online step; the prepared
+caches are digested before it and again at the end of the run.
+
 Every acceptance criterion maps to named cell checks. A wrong successful
 answer is FAIL; a fixture, preparation or environment that cannot produce
 the evidence is BLOCKED, and a criterion without evidence is never PASS.
@@ -36,6 +42,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -104,6 +111,14 @@ BUDGET_METRICS = {"firstCorrectAnswerMs": ("root", "firstCorrectAnswerMs"),
                   "recoveryMs": ("parentEdits", "recoveryMs")}
 IDENTITY = ("candidateSHA256", "backendSHA256", "backendManifestSHA256", "sdkSHA256", "fixtureSHA256",
             "sourceManifestSHA256", "queryCatalogSHA256", "profileManifestSHA256", "scopeSHA256", "sourceRevision")
+# Offline Go commands read neither VCS mirrors nor the checksum database cache
+# (GOPROXY and GOSUMDB are off), and both hold files that change in place.
+UNSHARED_CACHE = (("cache", "vcs"), ("cache", "download", "sumdb"))
+# The workspace fill is the driver's only online step. It uses Go's public
+# proxy and checksum database, the profile's readonly module mode and the
+# local toolchain, as the #241 driver fills its union module cache.
+ONLINE_FILL = {"GOPROXY": "https://proxy.golang.org", "GOSUMDB": "sum.golang.org", "GOFLAGS": "-mod=readonly",
+               "GOTOOLCHAIN": "local"}
 ENVIRONMENT_ERRORS = (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError)
 
 
@@ -576,6 +591,10 @@ def evidence_verdict(result):
     if result.get("cleanup"):
         # A leftover worktree entry stays in the prepared repository's Git metadata.
         return "BLOCKED", "cleanup left owned resources behind: " + "; ".join(result["cleanup"][:3])
+    changed_caches = sorted(name for name, row in (result.get("preparedModuleCaches") or {}).items()
+                            if not row.get("after") or row.get("after") != row.get("before"))
+    if changed_caches:
+        return "BLOCKED", "a prepared module cache changed during the run: " + ", ".join(changed_caches)
     return "PASS", None
 
 
@@ -999,8 +1018,198 @@ def prepare_edits(args, fixture, nested_lane, nested_oracle, clone, ctx):
     return SimpleNamespace(lane=lane, baseline=baseline, states=states)
 
 
-def file_proxy(caches):
-    return "|".join((Path(cache) / "cache" / "download").as_uri() for cache in caches)
+def prepared_caches(fixture, root_lane, nested_lane):
+    """Name the root and nested profiles' module caches, without repeats."""
+    caches = {}
+    for key, lane in (("root", root_lane), ("nested", nested_lane)):
+        cache = Path(lane.spec["moduleCache"]).resolve(strict=True)
+        if not cache.is_dir():
+            raise Blocked(f"the {fixture['profiles'][key]} module cache is not a directory")
+        if cache not in caches.values():
+            caches[fixture["profiles"][key]] = cache
+    return caches
+
+
+def same_bytes(first, second):
+    if os.path.samefile(first, second):
+        return True
+    if first.stat().st_size != second.stat().st_size:
+        return False
+    with first.open("rb") as left, second.open("rb") as right:
+        while True:
+            chunk = left.read(1 << 20)
+            if chunk != right.read(1 << 20):
+                return False
+            if not chunk:
+                return True
+
+
+def linkable(relative):
+    """Whether the union may hard-link this module cache file.
+
+    Go never writes an extracted module file or a downloaded zip in place:
+    it extracts a module once and saves a zip under a temporary name that it
+    renames. In cache/download it edits each version list in place, rewrites
+    a missing or damaged zip hash in place (checkMod, then hashZip), and
+    opens lock files for writing. Those files are small, so every file there
+    except the zip is copied instead of being judged one by one.
+    """
+    parts = relative.parts
+    return parts[0] != "cache" or (parts[:2] == ("cache", "download") and relative.suffix == ".zip")
+
+
+def union_module_cache(caches, target):
+    """Merge prepared module caches into the new directory target without changing them.
+
+    Extracted module files and zips are hard-linked where the file system
+    allows it and copied otherwise. The download metadata next to the zips
+    is always copied, so a Go command that rewrites it in place changes only
+    the union. Module path and version name every entry, so a file present
+    in several caches must have the same bytes. Different bytes, a symbolic
+    link or an interrupted extraction is BLOCKED. Each module's version list
+    names the versions its cache holds, so the lists are merged instead.
+    """
+    target.mkdir()
+    counts = {"linked": 0, "copied": 0, "metadata": 0, "shared": 0, "versionLists": 0}
+    lists = {}
+    for cache in caches:
+        for directory, names, entries in os.walk(cache):
+            base = Path(directory)
+            relative = base.relative_to(cache)
+            names[:] = [name for name in names if (relative / name).parts not in UNSHARED_CACHE]
+            (target / relative).mkdir(exist_ok=True)
+            for name in (*names, *entries):
+                if (base / name).is_symlink() or name.endswith(".partial"):
+                    raise Blocked(f"a prepared module cache holds a linked or interrupted entry: "
+                                  f"{(relative / name).as_posix()}")
+            for name in entries:
+                source, destination = base / name, target / relative / name
+                if name == "list" and base.name == "@v":
+                    lines = source.read_text(encoding="utf-8").splitlines()
+                    lists.setdefault(destination, set()).update(line.strip() for line in lines if line.strip())
+                elif destination.exists():
+                    if not same_bytes(source, destination):
+                        raise Blocked(f"the prepared module caches hold different bytes for "
+                                      f"{(relative / name).as_posix()}")
+                    counts["shared"] += 1
+                elif not linkable(relative / name):
+                    shutil.copy2(source, destination)
+                    counts["metadata"] += 1
+                else:
+                    try:
+                        os.link(source, destination)
+                        counts["linked"] += 1
+                    except OSError:
+                        shutil.copy2(source, destination)
+                        counts["copied"] += 1
+    for destination, versions in lists.items():
+        # A new file, never a link, so a later rewrite cannot reach a prepared cache.
+        # Go sorts the versions when it reads the list.
+        destination.write_text("".join(version + "\n" for version in sorted(versions)), encoding="utf-8")
+        counts["versionLists"] += 1
+    return counts
+
+
+def cache_files(cache):
+    """Map each file below a module cache to its size and identity, without following links."""
+    files = {}
+    for directory, _, entries in os.walk(cache):
+        for name in entries:
+            path = Path(directory) / name
+            info = path.lstat()
+            files[path.relative_to(cache).as_posix()] = (info.st_size, info.st_ino, info.st_nlink, info.st_mtime_ns)
+    return files
+
+
+def cache_inventory(cache):
+    """Digest every file's path, size and bytes below a module cache, without following links."""
+    rows, total = [], 0
+    for relative, (size, *_) in sorted(cache_files(cache).items()):
+        path = cache / relative
+        content = "link:" + os.readlink(path) if path.is_symlink() else scale.digest(path)
+        rows.append(f"{relative}\t{size}\t{content}\n")
+        total += size
+    return {"files": len(rows), "bytes": total, "sha256": hashlib.sha256("".join(rows).encode()).hexdigest()}
+
+
+def unescape_module(text):
+    """Undo the module cache's case encoding, where !x stands for X."""
+    return re.sub(r"!([a-z])", lambda match: match.group(1).upper(), text)
+
+
+def added_modules(added):
+    """Return path@version with the sizes of the go.mod and zip files a fill downloaded."""
+    modules = {}
+    for relative, size in sorted(added.items()):
+        prefix, separator, name = relative.partition("/@v/")
+        stem, _, extension = name.rpartition(".")
+        if (separator and prefix.startswith("cache/download/") and not prefix.startswith("cache/download/sumdb/")
+                and extension in ("mod", "zip")):
+            module = unescape_module(prefix.removeprefix("cache/download/")) + "@" + unescape_module(stem)
+            modules.setdefault(module, {})[extension] = size
+    return modules
+
+
+def run_go(go, words, root, env, timeout, commands):
+    """Run one Go command of the online fill and record its exit code; a failure is BLOCKED naming it."""
+    line = "go " + shlex.join(words)
+    done = subprocess.run([str(go), *words], cwd=root, env=env, capture_output=True, text=True, timeout=timeout,
+                          check=False)
+    commands.append({"command": line, "exitCode": done.returncode})
+    if done.returncode:
+        raise Blocked(f"the online workspace fill failed: '{line}' exited {done.returncode}: "
+                      + " ".join(done.stderr.split())[-400:])
+    return done.stdout
+
+
+def fill_workspace_cache(go, root, env, steps, timeout):
+    """Download what the strict offline workspace gate needs into the union cache, online.
+
+    env is the offline workspace environment whose GOMODCACHE is the union;
+    the fill replaces only ONLINE_FILL and runs the gate's own commands, so
+    it adds exactly the modules and checksums the gate reads. Downloads are
+    verified against go.sum, go.work.sum or the checksum database. Version
+    lists, zip hashes and lock files in the union are its own copies; zips
+    and extracted files are links, and Go replaces a zip by renaming a new
+    file. A linked file that still changed means a prepared cache changed,
+    which is BLOCKED.
+    """
+    online = dict(env, **ONLINE_FILL)
+    union = Path(online["GOMODCACHE"])
+    before = cache_files(union)
+    commands = []
+    try:
+        settings = json.loads(run_go(go, ["env", "-json", *ONLINE_FILL, "GONOSUMDB", "GOPRIVATE"], root, online,
+                                     timeout, commands))
+        for label, words in steps:
+            output = run_go(go, words, root, online, timeout, commands)
+            errors = package_errors(output) if "-e" in words else []
+            if errors:
+                raise Blocked(f"the online workspace fill reported package errors for '{label}': " + "; ".join(errors))
+    finally:
+        # Checked even after a failed download, since a prepared cache is what would have changed.
+        after = cache_files(union)
+        rewritten = [relative for relative, (size, inode, links, mtime) in before.items()
+                     if links > 1 and relative in after and after[relative][1] == inode
+                     and (after[relative][0], after[relative][3]) != (size, mtime)]
+        if rewritten:
+            raise Blocked(f"the online workspace fill rewrote a file linked to a prepared cache: {rewritten[0]}")
+    added = {relative: row[0] for relative, row in after.items() if relative not in before}
+    return {"online": True, "environment": settings, "commands": commands,
+            "added": {"modules": added_modules(added), "files": len(added), "bytes": sum(added.values())},
+            "inventory": cache_inventory(union)}
+
+
+def prepared_cache_record(prepared):
+    """Digest each prepared module cache again next to its digest from before the union was built."""
+    record = {}
+    for name, row in (prepared or {}).items():
+        try:
+            after = cache_inventory(row["path"])
+        except OSError as error:
+            after = {"error": error.strerror or str(error)}
+        record[name] = {"before": row["before"], "after": after}
+    return record
 
 
 def module_patterns(modules):
@@ -1021,17 +1230,22 @@ def package_errors(output):
     return errors[:3]
 
 
+def workspace_steps(patterns, tags):
+    """The Go commands of the strict offline workspace gate, which the online fill runs first."""
+    return (("go list -m -json all", ["list", "-m", "-json", "all"]),
+            ("go list -deps -test -e " + " ".join(patterns),
+             ["list", "-deps", "-test", "-e", "-pgo=off", "-json=ImportPath,Error,DepsErrors", tags, *patterns]))
+
+
 def check_workspace_modules(go, root, env, patterns, tags, timeout):
     """Resolve the generated workspace offline before any oracle reads it.
 
     A missing module or checksum is BLOCKED here, naming the command, instead
-    of surfacing later as a product refusal. The whole-module load writes any
-    go.work.sum entries before the inputs are pinned.
+    of surfacing later as a product refusal. The online fill has already
+    written any go.work.sum entries, so the inputs are pinned after this.
     """
     offline = dict(env, GOPROXY="off")
-    steps = (("go list -m -json all", ["list", "-m", "-json", "all"]),
-             ("go list -deps -test -e " + " ".join(patterns),
-              ["list", "-deps", "-test", "-e", "-pgo=off", "-json=ImportPath,Error,DepsErrors", tags, *patterns]))
+    steps = workspace_steps(patterns, tags)
     for label, words in steps:
         done = subprocess.run([str(go), *words], cwd=root, env=offline, capture_output=True, text=True,
                               timeout=timeout, check=False)
@@ -1044,35 +1258,43 @@ def check_workspace_modules(go, root, env, patterns, tags, timeout):
 
 
 def prepare_workspace(args, fixture, root_lane, nested_lane, clone, ctx):
-    """Create the go.work in clone C, prepare its sums offline, capture both bindings and remove it."""
+    """Create the go.work in clone C over a union module cache, capture both bindings and remove it.
+
+    No prepared profile covers the generated workspace: its module graph
+    joins both modules' requirements and needs modules that neither the root
+    nor the nested cache holds. The driver therefore merges both caches into
+    a union in its work directory, fills the union online with what the
+    strict offline gate needs, and runs that gate. The oracles and the
+    daemon of the workspace cell read only the union; the prepared caches
+    are digested first, and the run compares them again at its end.
+    """
     work = ctx.work / "workspace"
     work.mkdir()
+    if root_lane.env["GOFLAGS"] != ONLINE_FILL["GOFLAGS"]:
+        raise Blocked("the online workspace fill needs a readonly module-mode profile")
+    caches = prepared_caches(fixture, root_lane, nested_lane)
+    ctx.preparedCaches = {name: {"path": cache, "before": cache_inventory(cache)} for name, cache in caches.items()}
     union = work / "modcache"
-    union.mkdir()
-    caches = [root_lane.spec["moduleCache"], nested_lane.spec["moduleCache"]]
+    ctx.workspaceCache = {"union": union_module_cache(list(caches.values()), union)}
     baseline = guard.snapshot_checkout(clone)
     filters = workspace_filters(root_lane.filters, nested_lane.filters)
-    # The union cache is filled only from the two prepared caches through file proxies.
     local = scale.environment(work, args.go, offline=True)
     Path(local["HOME"]).mkdir()
     local.update({key: root_lane.env[key] for key in ("GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED")},
-                 GOMODCACHE=str(union), GOCACHE=str(work / "build"), GOPROXY=file_proxy(caches), GOWORK="off")
-
-    def go(*words, env):
-        done = subprocess.run([str(args.go), *words], cwd=clone, env=env, capture_output=True, text=True,
-                              timeout=args.timeout, check=False)
-        if done.returncode:
-            raise Blocked(f"offline 'go {' '.join(words[:2])}' failed for the workspace lane: "
-                          + " ".join(done.stderr.split())[:400]
-                          + "; the two prepared module caches must hold the workspace's modules")
-
+                 GOMODCACHE=str(union), GOCACHE=str(work / "build"), GOWORK="off")
     tags = "-tags=" + ",".join(root_lane.profile["tags"])
     modules = fixture["workspace"]["modules"]
+    patterns = module_patterns(modules)
+    initialized = subprocess.run([str(args.go), "work", "init", *(module if module == "." else "./" + module
+                                                                  for module in modules)],
+                                 cwd=clone, env=local, capture_output=True, text=True, timeout=args.timeout, check=False)
+    if initialized.returncode:
+        raise Blocked("offline 'go work init' failed for the workspace lane: "
+                      + " ".join(initialized.stderr.split())[:400])
     workspace = dict(local, GOWORK=str(clone / "go.work"))
-    go("list", "-deps", "-test", "-pgo=off", "-json=Dir", tags, *root_lane.patterns, env=local)
-    go("work", "init", *(module if module == "." else "./" + module for module in modules), env=local)
-    go("mod", "download", env=workspace)
-    checked = check_workspace_modules(args.go, clone, workspace, module_patterns(modules), tags, args.timeout)
+    ctx.workspaceCache["fill"] = fill_workspace_cache(args.go, clone, workspace, workspace_steps(patterns, tags),
+                                                      args.timeout)
+    checked = check_workspace_modules(args.go, clone, workspace, patterns, tags, args.timeout)
     generated = sorted(name for name in fixture["workspace"]["editAuthority"] if (clone / name).exists())
     status, paths = changed(baseline, guard.snapshot_checkout(clone), generated)
     if status != "PASS" or paths != generated or "go.work" not in generated:
@@ -2151,6 +2373,9 @@ def oracle_record(ctx):
                                "insideOffset": ctx.positions.insideOffset}
     if ctx.edits:
         record["parentEdits"] = ctx.edits.states
+    if ctx.workspaceCache:
+        # Kept when a later workspace step blocks, so a failed fill still shows what it ran.
+        record["workspaceCache"] = ctx.workspaceCache
     if ctx.workspace:
         record["workspace"] = {"answers": ctx.workspace.answers, "restored": ctx.workspace.restoredAnswers,
                                "mainModules": ctx.workspace.modules, "workspaceSHA256": ctx.workspace.workspaceSHA256,
@@ -2184,7 +2409,7 @@ def run(args, work, result):
     result.update(stage="oracles", phase="oracles")
     ctx = SimpleNamespace(work=work, fixture=fixture, inputs=inputs, lanes={}, oracles={}, oracleTraces={}, blocked={},
                           positions=None, edits=None, workspace=None, method=None, mirrorProof=None, testKinds={},
-                          withoutTests=None)
+                          withoutTests=None, preparedCaches=None, workspaceCache=None)
     cleanup = result.setdefault("cleanup", [])
     try:
         with guard.read_only_checkout(inputs.repository) as checkout:
@@ -2214,6 +2439,9 @@ def run(args, work, result):
                     raise Blocked("capturing the oracles changed the prepared checkout")
                 result["phase"] = "product"
                 product_cells(args, ctx, result)
+                # The workspace daemon read the union too, so the prepared caches are compared after it stopped.
+                if ctx.preparedCaches:
+                    result["preparedModuleCaches"] = prepared_cache_record(ctx.preparedCaches)
     except guard.EvidenceError as error:
         raise evidence_failure(error, result) from error
 

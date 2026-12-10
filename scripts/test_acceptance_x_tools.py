@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -67,17 +68,15 @@ type Program struct{ members []Member }
 
 func (p *Program) Count() int { return len(p.members) }
 """
-MAPS = """package moremaps
+LRU = """package lru
 
-func KeySlice[M ~map[K]V, K comparable, V any](m M) []K {
-\tresult := make([]K, 0, len(m))
-\tfor key := range m {
-\t\tresult = append(result, key)
-\t}
-\treturn result
+type Cache[K comparable, V any] struct{ values map[K]V }
+
+func New[K comparable, V any](capacity int) *Cache[K, V] {
+\treturn &Cache[K, V]{values: make(map[K]V, capacity)}
 }
 
-var _ = KeySlice(map[string]int{})
+var _ = New[string, int](1)
 """
 
 
@@ -97,7 +96,7 @@ def nested_tree(root):
         "go/ssa/ssa.go": SSA,
         "gopls/go.mod": ("module example.test/xtools/gopls\n\ngo 1.26\n\nrequire example.test/xtools v0.0.0\n\n"
                          "replace example.test/xtools => ../\n"),
-        "gopls/internal/util/moremaps/maps.go": MAPS,
+        "gopls/internal/util/lru/lru.go": LRU,
     })
 
 
@@ -361,7 +360,7 @@ class VerdictTests(unittest.TestCase):
     def test_unresolved_fixture_probe_blocks(self):
         answers = {row["id"]: {} for row in FIXTURE["probes"]["nested"]}
         self.assertEqual(xtools.fixture_probe_verdict({}, answers, "nested", FIXTURE)[0], "PASS")
-        excluded = {"x-gopls-keyslice-generic": "outside the selected sources"}
+        excluded = {"x-gopls-lru-new-generic": "outside the selected sources"}
         self.assertEqual(xtools.fixture_probe_verdict(excluded, answers, "nested", FIXTURE)[0], "BLOCKED")
         self.assertEqual(xtools.fixture_probe_verdict({}, {}, "nested", FIXTURE)[0], "BLOCKED")
 
@@ -430,6 +429,24 @@ class ReducerTests(unittest.TestCase):
         reduced = xtools.reduce_result(result, budget())
         self.assertEqual(reduced["criteria"]["evidence"]["status"], "BLOCKED")
         self.assertIn("worktree remove", reduced["criteria"]["evidence"]["reason"])
+
+    def test_a_changed_prepared_module_cache_blocks_the_evidence(self):
+        digest = {"files": 1, "bytes": 2, "sha256": "a"}
+        result = passing_result()
+        result["preparedModuleCaches"] = {"tools": {"before": digest, "after": digest}}
+        self.assertEqual(xtools.reduce_result(result, budget())["status"], "PASS")
+        for after in (dict(digest, sha256="b"), {"error": "Permission denied"}, None):
+            with self.subTest(after=after):
+                result["preparedModuleCaches"]["gopls-source"] = {"before": digest, "after": after}
+                reduced = xtools.reduce_result(result, budget())
+                self.assertEqual(reduced["criteria"]["evidence"]["status"], "BLOCKED")
+                self.assertIn("gopls-source", reduced["criteria"]["evidence"]["reason"])
+
+    def test_the_oracle_record_keeps_a_partial_workspace_cache(self):
+        ctx = SimpleNamespace(blocked={"workspace": "fill failed"}, oracles={}, oracleTraces={}, lanes={},
+                              mirrorProof=None, testKinds={}, positions=None, edits=None, workspace=None, method=None,
+                              workspaceCache={"union": {"linked": 3}})
+        self.assertEqual(xtools.oracle_record(ctx)["workspaceCache"], {"union": {"linked": 3}})
 
     def test_finish_reports_a_cell_without_evidence(self):
         cell = xtools.finish({})
@@ -835,9 +852,6 @@ class PathTests(unittest.TestCase):
         # A nested profile without filters keeps the whole gopls module under the root's filters.
         self.assertEqual(xtools.workspace_filters(["-", "+go/packages"], []), ["-", "+go/packages", "+gopls"])
 
-    def test_file_proxy_lists_both_caches(self):
-        self.assertEqual(xtools.file_proxy(["/a", "/b"]), "file:///a/cache/download|file:///b/cache/download")
-
     def test_eligible_queries_name_each_exclusion(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "tree"
@@ -1002,6 +1016,33 @@ class CellTests(unittest.TestCase):
         self.assertEqual(xtools.oracle_step(ctx, ["nested"], "nested", lambda: 7), 7)
         self.assertEqual(xtools.oracle_step(ctx, ["nested"], "nested", lambda a, *, b: a + b, 2, b=5), 7)
 
+    @unittest.skipIf(os.name == "nt", "the fake broker is a POSIX script")
+    def test_multi_folder_reads_a_refusal_before_the_close(self):
+        broker = f"""#!{sys.executable}
+import json, os, sys
+header = b""
+while not header.endswith(b"\\r\\n\\r\\n"):
+    header += sys.stdin.buffer.read(1)
+request = json.loads(sys.stdin.buffer.read(int(header.split(b":")[1].strip())))
+assert len(request["params"]["workspaceFolders"]) == 2
+if os.environ["FAKE_MODE"] == "refuse":
+    body = json.dumps({{"jsonrpc": "2.0", "id": request["id"], "error": {{
+        "code": -32602, "message": "context selection is ambiguous", "data": {{"code": "ambiguous_context"}}}}}})
+    sys.stdout.buffer.write(b"Content-Length: %d\\r\\n\\r\\n%s" % (len(body), body.encode()))
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "gopls").mkdir()
+            (root / "goplsd").write_text(broker, encoding="utf-8")
+            (root / "goplsd").chmod(0o755)
+            args = SimpleNamespace(broker=root / "goplsd", timeout=30)
+            outcomes = {mode: xtools.multi_folder(args, root / "runtime", dict(os.environ, FAKE_MODE=mode),
+                                                  root / "gopls", root)
+                        for mode in ("refuse", "close")}
+        # A typed refusal followed by the close is the refusal; a close without one is not.
+        self.assertEqual(outcomes, {"refuse": {"kind": "error", "code": "ambiguous_context"},
+                                    "close": {"kind": "closed", "code": None, "error": "protocol stream closed"}})
+
     def test_cells_without_an_oracle_stay_blocked(self):
         blocked = {name: f"{name} oracle failed" for name in ("root", "withoutTests", "nested", "parentEdits",
                                                               "workspace", "methodBoundary")}
@@ -1064,6 +1105,229 @@ esac
             go = self.fake_go(root, clean, deps_exit=1)
             with self.assertRaisesRegex(xtools.Blocked, "offline 'go list -deps -test -e ./...' failed"):
                 xtools.check_workspace_modules(go, root, {"PATH": os.defpath}, ["./..."], "-tags=", 30)
+
+
+def module_cache(root, modules, zip_text="zip"):
+    """Write a small prepared module cache with extracted files, download metadata and checksum state."""
+    for path, version in modules:
+        download = f"cache/download/{path}/@v/{version}"
+        write_tree(root, {f"{path}@{version}/go.mod": f"module {path}\n", f"{download}.mod": f"module {path}\n",
+                          f"{download}.info": f'{{"Version": "{version}"}}', f"{download}.zip": f"{zip_text} {path}",
+                          f"{download}.ziphash": f"h1:{path}"})
+        with (root / f"cache/download/{path}/@v/list").open("a", encoding="utf-8") as listed:
+            listed.write(version + "\n")
+    write_tree(root, {"cache/download/sumdb/sum.golang.org/latest": "tree", "cache/vcs/0123/HEAD": "ref"})
+    return root
+
+
+# A stand-in for go in the workspace preparation. Online it "downloads"
+# example.test/New v1.2.0 into GOMODCACHE and records its checksum in
+# go.work.sum; offline it fails unless that module is already there.
+FILL_GO = """#!/bin/sh
+echo "$GOPROXY|$GOSUMDB|$GOFLAGS|$GOTOOLCHAIN|$GOMODCACHE|$GOWORK|$*" >> "{calls}"
+new="$GOMODCACHE/cache/download/example.test/!new/@v"
+case "$1" in
+  env) printf '{{"GOPROXY": "%s", "GOSUMDB": "%s", "GOFLAGS": "%s", "GOTOOLCHAIN": "%s"}}' \\
+         "$GOPROXY" "$GOSUMDB" "$GOFLAGS" "$GOTOOLCHAIN" ;;
+  work) printf 'go 1.27\\n\\nuse (\\n\\t.\\n\\t./gopls\\n)\\n' > go.work ;;
+  list)
+    {extra}
+    if [ "$GOPROXY" = off ]; then
+      [ -f "$new/v1.2.0.mod" ] || {{ echo "go: example.test/New@v1.2.0: module lookup disabled" >&2; exit 1; }}
+    else
+      mkdir -p "$new" && printf 'module example.test/New\\n' > "$new/v1.2.0.mod" && printf 'zip' > "$new/v1.2.0.zip"
+      printf 'example.test/New v1.2.0/go.mod h1:new\\n' > go.work.sum
+    fi
+    case "$2" in
+      -m) echo '{{"Path": "example.test/xtools", "Main": true}}' ;;
+      *) echo '{deps}' ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+"""
+
+
+@unittest.skipIf(os.name == "nt", "the fake go is a POSIX shell script")
+class WorkspaceCacheTests(unittest.TestCase):
+    def fake_go(self, root, extra=":", deps='{"ImportPath": "a"}'):
+        go = root / "go"
+        go.write_text(FILL_GO.format(calls=root / "calls", extra=extra, deps=deps), encoding="utf-8")
+        go.chmod(0o755)
+        return go
+
+    def calls(self, root):
+        return [line.split("|") for line in (root / "calls").read_text(encoding="utf-8").splitlines()]
+
+    def test_union_links_module_files_and_copies_download_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = module_cache(root / "tools", [("example.test/shared", "v1.0.0"), ("example.test/a", "v1.0.0")])
+            second = module_cache(root / "gopls", [("example.test/shared", "v1.0.0"), ("example.test/shared", "v1.1.0"),
+                                                   ("example.test/b", "v1.0.0")])
+            before = {cache: xtools.cache_inventory(cache) for cache in (first, second)}
+            union = root / "union"
+            counts = xtools.union_module_cache([first, second], union)
+            download = Path("cache/download/example.test/a/@v")
+            for relative in ("example.test/a@v1.0.0/go.mod", download / "v1.0.0.zip"):
+                self.assertTrue(os.path.samefile(union / relative, first / relative), relative)
+            for name in ("v1.0.0.mod", "v1.0.0.info", "v1.0.0.ziphash"):
+                self.assertFalse(os.path.samefile(union / download / name, first / download / name), name)
+                self.assertEqual((union / download / name).read_bytes(), (first / download / name).read_bytes())
+            self.assertEqual((union / "cache/download/example.test/shared/@v/list").read_text(encoding="utf-8"),
+                             "v1.0.0\nv1.1.0\n")
+            self.assertFalse((union / "cache/download/sumdb").exists())
+            self.assertFalse((union / "cache/vcs").exists())
+            self.assertEqual((counts["versionLists"], counts["shared"]), (3, 5))
+            # Go rewrites a zip hash in place; only the union's copy may change.
+            (union / download / "v1.0.0.ziphash").write_text("h1:rewritten", encoding="utf-8")
+            self.assertEqual({cache: xtools.cache_inventory(cache) for cache in (first, second)}, before)
+
+    def test_union_refuses_different_bytes_links_and_interrupted_extractions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = module_cache(root / "tools", [("example.test/a", "v1.0.0")])
+            other = module_cache(root / "other", [("example.test/a", "v1.0.0")], zip_text="different")
+            with self.assertRaisesRegex(xtools.Blocked, "different bytes for cache/download/example.test/a/@v/v1.0.0.zip"):
+                xtools.union_module_cache([first, other], root / "conflict")
+            linked = module_cache(root / "linked", [("example.test/b", "v1.0.0")])
+            (linked / "example.test/b@v1.0.0/alias.go").symlink_to(linked / "example.test/b@v1.0.0/go.mod")
+            with self.assertRaisesRegex(xtools.Blocked, "linked or interrupted entry: example.test/b@v1.0.0/alias.go"):
+                xtools.union_module_cache([linked], root / "symlink")
+            partial = module_cache(root / "partial", [("example.test/c", "v1.0.0")])
+            (partial / "example.test/c@v1.0.0.partial").write_text("", encoding="utf-8")
+            with self.assertRaisesRegex(xtools.Blocked, "interrupted entry"):
+                xtools.union_module_cache([partial], root / "interrupted")
+
+    def test_fill_runs_the_gate_commands_online_into_the_union_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prepared = module_cache(root / "tools", [("example.test/a", "v1.0.0")])
+            before = xtools.cache_inventory(prepared)
+            union = root / "union"
+            xtools.union_module_cache([prepared], union)
+            go = self.fake_go(root)
+            env = {"PATH": os.defpath, "GOMODCACHE": str(union), "GOPROXY": "off", "GOSUMDB": "off",
+                   "GOFLAGS": "-mod=mod", "GOTOOLCHAIN": "auto", "GOWORK": str(root / "go.work")}
+            steps = xtools.workspace_steps(["./...", "./gopls/..."], "-tags=")
+            fill = xtools.fill_workspace_cache(go, root, env, steps, 30)
+            self.assertEqual(fill["commands"], [
+                {"command": "go env -json GOPROXY GOSUMDB GOFLAGS GOTOOLCHAIN GONOSUMDB GOPRIVATE", "exitCode": 0},
+                {"command": "go list -m -json all", "exitCode": 0},
+                {"command": "go list -deps -test -e -pgo=off -json=ImportPath,Error,DepsErrors -tags= ./... ./gopls/...",
+                 "exitCode": 0}])
+            self.assertEqual(fill["environment"], xtools.ONLINE_FILL)
+            self.assertEqual({tuple(call[:5]) for call in self.calls(root)},
+                             {("https://proxy.golang.org", "sum.golang.org", "-mod=readonly", "local", str(union))})
+            self.assertEqual(fill["added"], {"modules": {"example.test/New@v1.2.0": {"mod": 24, "zip": 3}},
+                                             "files": 2, "bytes": 27})
+            self.assertEqual(fill["inventory"], xtools.cache_inventory(union))
+            self.assertEqual(xtools.cache_inventory(prepared), before)
+            # The strict gate then finds every module offline.
+            self.assertEqual(xtools.check_workspace_modules(go, root, env, ["./...", "./gopls/..."], "-tags=", 30),
+                             [label for label, _ in steps])
+            self.assertEqual([call[0] for call in self.calls(root)][-2:], ["off", "off"])
+
+    def test_fill_failures_and_package_errors_are_blocked(self):
+        cases = {"exit": ('[ "$2" = -m ] && { echo "go: proxy.golang.org: dial tcp: refused" >&2; exit 1; }',
+                          '{"ImportPath": "a"}', "'go list -m -json all' exited 1: go: proxy.golang.org"),
+                 "package error": (":", '{"ImportPath": "a", "Error": {"Err": "no required module provides x"}}',
+                                   "reported package errors for 'go list -deps -test -e ./...': a: no required")}
+        for name, (extra, deps, message) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "union").mkdir()
+                go = self.fake_go(root, extra=extra, deps=deps)
+                env = {"PATH": os.defpath, "GOMODCACHE": str(root / "union")}
+                with self.assertRaisesRegex(xtools.Blocked, message):
+                    xtools.fill_workspace_cache(go, root, env, xtools.workspace_steps(["./..."], "-tags="), 30)
+
+    def test_fill_that_rewrites_a_linked_file_is_blocked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prepared = module_cache(root / "tools", [("example.test/a", "v1.0.0")])
+            union = root / "union"
+            xtools.union_module_cache([prepared], union)
+            go = self.fake_go(root, extra='printf x >> "$GOMODCACHE/example.test/a@v1.0.0/go.mod"')
+            env = {"PATH": os.defpath, "GOMODCACHE": str(union)}
+            with self.assertRaisesRegex(xtools.Blocked, "rewrote a file linked to a prepared cache: "
+                                                        "example.test/a@v1.0.0/go.mod"):
+                xtools.fill_workspace_cache(go, root, env, xtools.workspace_steps(["./..."], "-tags="), 30)
+
+    def test_prepared_cache_record_reports_a_change_and_a_missing_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            caches = {name: module_cache(root / name, [("example.test/a", "v1.0.0")]) for name in ("tools", "gopls")}
+            prepared = {name: {"path": cache, "before": xtools.cache_inventory(cache)} for name, cache in caches.items()}
+            record = xtools.prepared_cache_record(prepared)
+            self.assertTrue(all(row["before"] == row["after"] for row in record.values()))
+            (caches["tools"] / "example.test/a@v1.0.0/go.mod").write_text("module changed\n", encoding="utf-8")
+            shutil.rmtree(caches["gopls"])
+            record = xtools.prepared_cache_record(prepared)
+            self.assertNotEqual(record["tools"]["after"], record["tools"]["before"])
+            self.assertEqual(record["gopls"]["after"], {"files": 0, "bytes": 0, "sha256": xtools.hashlib.sha256().hexdigest()})
+
+    def test_prepare_workspace_reads_only_the_union(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            clone = root / "clone"
+            write_tree(clone, {"go.mod": "module example.test/xtools\n", "a.go": "package a\n",
+                               "gopls/go.mod": "module example.test/xtools/gopls\n", "gopls/internal/b.go": "package b\n"})
+            tools = module_cache(root / "tools", [("example.test/a", "v1.0.0")])
+            gopls = module_cache(root / "gopls", [("example.test/b", "v1.0.0")])
+            env = {"GOOS": "linux", "GOARCH": "amd64", "GOFLAGS": "-mod=readonly", "CGO_ENABLED": "0"}
+            root_lane = SimpleNamespace(spec={"moduleCache": str(tools)}, env=env, filters=[], patterns=["./..."],
+                                        profile={"tags": []}, queries=[{"id": "r", "file": "a.go"}])
+            nested_lane = SimpleNamespace(spec={"moduleCache": str(gopls)}, env=env, filters=["-", "+internal"],
+                                          patterns=["./internal/..."], profile={"tags": []},
+                                          queries=[{"id": "n", "file": "internal/b.go"}])
+            built, seen = [], []
+
+            def build_lane(args, spec, work, roots, *, gowork, patterns, tests, filters, queries, name,
+                           module_cache=None):
+                built.append({"gowork": gowork, "patterns": patterns, "name": name, "moduleCache": module_cache})
+                return SimpleNamespace(name=name, queries=queries, env={"GOMODCACHE": str(module_cache)})
+
+            def captured(args, lane, queries=None):
+                seen.append((lane.name, sorted(path.name for path in clone.iterdir())))
+                return {query["id"]: {} for query in lane.queries}, {"operations": []}
+
+            def main_modules(go, tree, repository, environment, expected, timeout):
+                return [{"directory": directory} for directory in expected]
+
+            ctx = SimpleNamespace(work=root / "work", preparedCaches=None, workspaceCache=None)
+            ctx.work.mkdir()
+            args = SimpleNamespace(go=self.fake_go(root), timeout=30)
+            with mock.patch.object(xtools, "build_lane", build_lane), mock.patch.object(xtools, "captured", captured), \
+                    mock.patch.object(xtools.profiles, "main_modules", main_modules):
+                ws = xtools.prepare_workspace(args, FIXTURE, root_lane, nested_lane, clone, ctx)
+            union = ctx.work / "workspace" / "modcache"
+            self.assertEqual([(row["name"], row["moduleCache"], row["gowork"]) for row in built],
+                             [("workspace", union, str(clone / "go.work")), ("workspace-restored", union, "off")])
+            self.assertEqual(built[0]["patterns"], ["./...", "./gopls/internal/..."])
+            # The oracle read go.work and its sums; afterwards clone C is back to its baseline.
+            self.assertEqual(seen, [("workspace", ["a.go", "go.mod", "go.work", "go.work.sum", "gopls"]),
+                                    ("workspace-restored", ["a.go", "go.mod", "gopls"])])
+            self.assertEqual(ws.generated, ["go.work", "go.work.sum"])
+            self.assertEqual(ws.moduleChecks, ["go list -m -json all", "go list -deps -test -e ./... ./gopls/..."])
+            self.assertEqual(sorted(ws.answers), ["n", "r"])
+            # go work init and the gate run offline around the online fill, all over the union.
+            calls = self.calls(root)
+            self.assertEqual([call[0] for call in calls], ["off", *["https://proxy.golang.org"] * 3, "off", "off"])
+            self.assertEqual({call[4] for call in calls}, {str(union)})
+            self.assertEqual({call[5] for call in calls[1:]}, {str(clone / "go.work")})
+            cache = ctx.workspaceCache
+            self.assertEqual(list(cache["fill"]["added"]["modules"]), ["example.test/New@v1.2.0"])
+            self.assertGreater(cache["union"]["linked"], 0)
+            record = xtools.prepared_cache_record(ctx.preparedCaches)
+            self.assertEqual(sorted(record), ["gopls-source", "tools"])
+            self.assertTrue(all(row["before"] == row["after"] for row in record.values()))
+
+    def test_a_vendor_profile_cannot_be_filled(self):
+        lane = SimpleNamespace(env={"GOFLAGS": "-mod=vendor"})
+        with tempfile.TemporaryDirectory() as directory:
+            ctx = SimpleNamespace(work=Path(directory), preparedCaches=None, workspaceCache=None)
+            with self.assertRaisesRegex(xtools.Blocked, "readonly module-mode profile"):
+                xtools.prepare_workspace(SimpleNamespace(), FIXTURE, lane, lane, Path(directory), ctx)
 
 
 class WithoutTestsTests(unittest.TestCase):

@@ -51,11 +51,11 @@
         "includeDeclaration": true
       },
       {
-        "id": "x-gopls-keyslice-generic",
+        "id": "x-gopls-lru-new-generic",
         "kind": "generic",
-        "file": "gopls/internal/util/moremaps/maps.go",
-        "anchor": "func KeySlice[",
-        "token": "KeySlice",
+        "file": "gopls/internal/util/lru/lru.go",
+        "anchor": "func New[",
+        "token": "New",
         "operations": ["definition", "references"],
         "includeDeclaration": true
       }
