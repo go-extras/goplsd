@@ -1,6 +1,6 @@
 # Semantic artifact format
 
-This document describes version 2. The engine restores and saves payloads through an
+This document describes version 3. The engine restores and saves payloads through an
 optional persister, which the service configures only with the
 [persistent artifact store](semantic-artifact-store.md#default-location-and-overrides).
 It is the first step of the #122 prototype, the canonical artifact format in the
@@ -62,9 +62,13 @@ The body holds, in order:
    method index.
 
 The method index writes each method descriptor and each receiver method set
-once, in the order of first use, and the facts and memberships refer to them
-by position. Each receiver stores its method descriptors in strictly increasing
-method ID order. A restored index shares these records as a built one does.
+once, in the order of first use, and the facts, memberships, and anonymous
+interface uses refer to them by position. Each receiver stores its method
+descriptors in strictly increasing method ID order. The anonymous interface
+uses are the methods of anonymous interfaces that the package calls, in method
+ID order; a reference query refuses when one in the declaring package
+corresponds to the queried method and is not already a target. A restored
+index shares these records as a built one does.
 
 Only the postings layout, which the product uses, is represented. Encoding
 the plain or the uncompressed dense layout of the tests fails.
@@ -108,6 +112,7 @@ whose digest matches from making a lookup index out of range or panic:
   the decoded total equals the stored reference count;
 - map entries are in ascending order without repeats;
 - method refusals are known values;
+- anonymous interface uses are in method ID order;
 - no bytes follow the body.
 
 The reader copies what it keeps and does not retain the payload. Any error
@@ -155,8 +160,8 @@ start tries again.
 
 Any change to the body or to the meaning of a field needs a new version. The
 golden vector test freezes the bytes for the current version. A new version
-records its own vector. Version 1 payloads are refused and their packages
-are recomputed. The fuzz test signs arbitrary bodies, so it exercises the
+records its own vector. Payloads of versions 1 and 2 are refused and their
+packages are recomputed. Version 3 added the anonymous interface uses. The fuzz test signs arbitrary bodies, so it exercises the
 structural checks instead of the digest. Every body it accepts must encode
 again and decode to an equal artifact.
 

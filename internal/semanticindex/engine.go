@@ -891,9 +891,9 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 	targets := map[string]struct{}{selected.symbol: {}}
 	originOnlyPackage := ""
 	if references {
+		declaringPackage, _, declared := strings.Cut(selected.symbol, "\x00")
 		if selected.instantiated {
-			declaringPackage, _, ok := strings.Cut(selected.symbol, "\x00")
-			if ok && selectedPackage != declaringPackage {
+			if declared && selectedPackage != declaringPackage {
 				// Native gopls resolves direct and corresponding local uses
 				// from the declaration, but skips its cross-package search
 				// when the imported instance has no object path.
@@ -934,11 +934,18 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 					return false
 				}
 			}
-			s.each(func(pkg binding) bool {
+			// declaringFacts holds the declaring package and its test
+			// variant, which native gopls searches for uses of every
+			// corresponding method.
+			var declaringFacts []factIndex
+			s.eachPackage(func(name string, pkg binding) bool {
 				if ctx.Err() != nil {
 					return false
 				}
 				if pkg.workspace && pkg.artifact.facts != nil {
+					if declared && pkg.canonicalPath(name) == declaringPackage {
+						declaringFacts = append(declaringFacts, pkg.artifact.facts)
+					}
 					corresponding, reason := pkg.artifact.facts.correspondingMethods(method, acceptCorrespondence)
 					if reason != methodSupported {
 						refusal = reason
@@ -952,6 +959,12 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 			})
 			if err := ctx.Err(); err != nil {
 				return Result{}, err
+			}
+			for _, facts := range declaringFacts {
+				if refusal != methodSupported {
+					break
+				}
+				refusal = facts.anonymousUseRefusal(method, targets)
 			}
 			if refusal != methodSupported {
 				return Result{}, fmt.Errorf("%w: method correspondence cannot prove %s", ErrUnsupported, refusal)
@@ -1228,7 +1241,7 @@ func (e *Engine) Stats() any {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var payloadBytes, pinnedBytes, generations, deltas, referenced, postings, occurrences, declarations, refs int64
-	var methodFacts, methodMemberships, methodReceiverSets, methodSetEntries int64
+	var methodFacts, methodMemberships, methodAnonymousUses, methodReceiverSets, methodSetEntries int64
 	for _, payload := range e.artifacts {
 		payloadBytes += int64(len(payload.exports))
 		for _, src := range payload.pinned {
@@ -1243,9 +1256,10 @@ func (e *Engine) Stats() any {
 			for _, list := range facts.refs {
 				refs += int64(len(list))
 			}
-			indexed, memberships, receivers, entries := facts.methods.counts()
+			indexed, memberships, anonymousUses, receivers, entries := facts.methods.counts()
 			methodFacts += indexed
 			methodMemberships += memberships
+			methodAnonymousUses += anonymousUses
 			methodReceiverSets += receivers
 			methodSetEntries += entries
 		case *denseFacts:
@@ -1253,9 +1267,10 @@ func (e *Engine) Stats() any {
 			declarations += int64(len(facts.defs))
 			refs += int64(facts.refCount)
 			postings += int64(facts.postingBytes())
-			indexed, memberships, receivers, entries := facts.methods.counts()
+			indexed, memberships, anonymousUses, receivers, entries := facts.methods.counts()
 			methodFacts += indexed
 			methodMemberships += memberships
+			methodAnonymousUses += anonymousUses
 			methodReceiverSets += receivers
 			methodSetEntries += entries
 		}
@@ -1310,7 +1325,7 @@ func (e *Engine) Stats() any {
 		"referencedPayloads":          referenced, "uniquePayloads": len(e.artifacts), "exportPayloadBytes": payloadBytes,
 		"pinnedSourceBytes": pinnedBytes,
 		"postingsBytes":     postings, "occurrences": occurrences, "declarations": declarations, "references": refs,
-		"methodFacts": methodFacts, "methodMemberships": methodMemberships,
+		"methodFacts": methodFacts, "methodMemberships": methodMemberships, "methodAnonymousUses": methodAnonymousUses,
 		"methodReceiverSets": methodReceiverSets, "methodSetEntries": methodSetEntries,
 		"heapAllocBytes": memory.HeapAlloc, "heapInuseBytes": memory.HeapInuse,
 		"totalAllocBytes": memory.TotalAlloc}

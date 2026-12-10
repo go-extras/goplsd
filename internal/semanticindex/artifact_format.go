@@ -21,7 +21,7 @@ import (
 // test fails until it gets one.
 const (
 	artifactMagic         = "GPLSDART"
-	artifactFormatVersion = 2
+	artifactFormatVersion = 3
 	artifactHeaderSize    = len(artifactMagic) + 2
 )
 
@@ -297,7 +297,7 @@ func (w *artifactWriter) putMethods(methods methodIndex) {
 	}
 	receivers := make(map[*receiverMethodSet]int)
 	var receiverOrder []*receiverMethodSet
-	all := slices.Concat(methods.facts, methods.memberships)
+	all := slices.Concat(methods.facts, methods.memberships, methods.anonymousUses)
 	for _, fact := range all {
 		if fact.descriptor == nil || fact.receiver == nil {
 			w.err = cmp.Or(w.err, fmt.Errorf("%w: incomplete method fact", errArtifactLayout))
@@ -335,7 +335,7 @@ func (w *artifactWriter) putMethods(methods methodIndex) {
 		w.putUint(flags)
 		w.putUint(uint64(receiver.refusal))
 	}
-	for _, facts := range [][]methodFact{methods.facts, methods.memberships} {
+	for _, facts := range [][]methodFact{methods.facts, methods.memberships, methods.anonymousUses} {
 		w.putLength(len(facts))
 		for _, fact := range facts {
 			w.putString(fact.symbol)
@@ -713,5 +713,15 @@ func (r *artifactReader) readMethods() methodIndex {
 		return result
 	}
 	facts := readFacts()
-	return methodIndex{facts: facts, memberships: readFacts()}
+	memberships := readFacts()
+	anonymousUses := readFacts()
+	// A query finds the uses of a method ID by binary search. A use it
+	// missed would turn a refusal into an incomplete answer.
+	if !slices.IsSortedFunc(anonymousUses, func(left, right methodFact) int {
+		return cmp.Compare(left.descriptor.id, right.descriptor.id)
+	}) {
+		r.fail()
+		return methodIndex{}
+	}
+	return methodIndex{facts: facts, memberships: memberships, anonymousUses: anonymousUses}
 }

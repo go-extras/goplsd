@@ -15,6 +15,15 @@ interface and concrete signatures, and the concrete side of an alias
 correspondence. Constraint interfaces and function-local named argument types
 remain conservative refusals.
 
+Issue #298 later showed that the admitted concrete side of the alias
+correspondence was not exact. The pinned gopls v0.24.0 returns three locations
+for the corpus query on `pinger.Ping()`: the declaration, `pinger.Ping()`, and
+`alias.Ping()`, a call through `type AliasPinger = interface{ Ping() }` in the
+same package. The candidate returned two. The index now refuses that query, so
+the current corpus expects 11 complete queries and 3 classified refusals. The
+table and the measurements below describe the study of `fd89534`, which used
+the earlier corpus.
+
 | Outcome | Master | Candidate | Change |
 | --- | ---: | ---: | ---: |
 | Complete queries | 7 / 14 | 12 / 14 | +5 queries, +35.7 percentage points |
@@ -27,7 +36,10 @@ This is coverage of a fixed representative corpus, not a population-wide
 success rate. Its source and expected location counts are pinned in
 [`method-reference-corpus.json`](../research/qualification/method-reference-corpus.json).
 The corpus SHA-256 is
-`c9afdbefc8449f033746e0aae1490a91692f8a3267b79c80024b94b50eb26271`.
+`8d1691cf45d00af8245ebaa4f07cc61dad1b22387b547e690e10b3574ddf95e3`. The
+study measured the earlier corpus,
+`c9afdbefc8449f033746e0aae1490a91692f8a3267b79c80024b94b50eb26271`, which
+expected two locations for the `pinger.Ping()` query instead of a refusal.
 
 ## Semantic scope
 
@@ -36,12 +48,29 @@ The corpus SHA-256 is
 | Named concrete/interface | Complete | Native gopls differential |
 | Generic instantiations | Complete | Native gopls differential; external instantiated uses retain declaring-package scope |
 | Structural interface signatures | Complete | Native differential for representative signatures plus an independent collision regression |
-| Aliases | Complete | Native differential, including the native concrete-query asymmetry |
+| Aliases | Complete, except in the declaring package as below | Native differential across packages, including the native concrete-query asymmetry |
 | Promoted methods | Complete | Multiple embedded receiver paths in the native differential |
 | Pointer and value receiver sets | Complete | Concrete/interface and pointer-only receiver cases |
 | Package-private methods | Complete | Package-qualified identity distinguishes equal spellings in different packages |
 | Constraint interfaces | Refused | Identity proof intentionally not serialized |
 | Function-local named types | Refused | Package artifacts cannot provide a stable local declaration identity |
+| Anonymous interface uses in the declaring package | Refused | No package offers an anonymous interface as a candidate; the same-package native differential checks the refusal and the fallback |
+
+Native gopls searches for a method in two ways. Across packages it uses an
+index of package-level named types, which leaves out aliases and anonymous
+interfaces. In the declaring package of the queried method, and in its test
+variant, it checks every method use whose receiver implements, or is
+implemented by, the queried receiver. There a call through an anonymous
+interface counts too: a literal such as `interface{ Ping() }`, an alias of
+one, or one declared in another package. The index records each method of an
+anonymous interface that a package calls. When such a call in the declaring
+package corresponds to the queried method, and no candidate already made its
+method a target, the query returns `unsupported_index_query`, and
+the hybrid tool answers it from native gopls. A call on a value of a type
+parameter declared in that package needs no refusal: the type parameter is a
+candidate of its own. When the concrete type and the call are in different
+packages, native gopls does not find the call either, and the index stays
+complete.
 
 Method signatures are serialized as structural fingerprints. Package-scope
 named types use package path plus object name, aliases are resolved
@@ -181,6 +210,8 @@ from the qualification evidence map.
   sample of Go code.
 - Constraint interfaces and function-local named argument types remain
   unsupported for complete cross-receiver reference search.
+- A reference query is refused when the declaring package of the method calls
+  a corresponding method of an anonymous interface that no candidate covers.
 - External occurrences of instantiated generic methods preserve the pinned
   native gopls declaring-package boundary.
 - Definitions can have a wider supported slice than complete method-reference

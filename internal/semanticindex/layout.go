@@ -221,3 +221,7 @@ func (d *denseFacts) method(symbol string) (methodFact, bool) {
 func (d *denseFacts) correspondingMethods(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
 	return d.methods.corresponding(selected, accepts)
 }
+
+func (d *denseFacts) anonymousUseRefusal(selected methodFact, targets map[string]struct{}) methodRefusal {
+	return d.methods.anonymousUseRefusal(selected, targets)
+}

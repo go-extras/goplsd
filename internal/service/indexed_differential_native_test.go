@@ -246,6 +246,78 @@ func TestIndexedMCPDifferentialEditsAfterStoreRestore(t *testing.T) {
 	checkDifferentialEdits(t, ctx, second, mainIndex, childIndex, child)
 }
 
+// samePackageAlias declares a concrete method and, in the same package, calls
+// it and the method of an anonymous interface that its receiver implements.
+const samePackageAlias = `package samepackage
+
+type AliasPinger = interface{ Ping() }
+type Pinger struct{}
+
+func (Pinger) Ping() {}
+
+func Use(alias AliasPinger, pinger Pinger) {
+	alias.Ping()
+	pinger.Ping()
+}
+`
+
+// Native gopls searches the declaring package of a concrete method for every
+// corresponding use, so it also finds alias.Ping(). The index has no
+// candidate for an anonymous interface: it refuses the query, and the hybrid
+// tool answers it from gopls. The differential probes keep the cross-package
+// layout of the same types indexed.
+func TestIndexedMCPDifferentialSamePackageAnonymousInterface(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: differentialProfiles})
+	for _, name := range []string{"api.go", "external.go"} {
+		c.Assert(os.Remove(filepath.Join(f.root, name)), qt.IsNil)
+	}
+	c.Assert(os.WriteFile(filepath.Join(f.root, "go.mod"), []byte("module example.test/samepackage\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	path := filepath.Join(f.root, "pinger.go")
+	c.Assert(os.WriteFile(path, []byte(samePackageAlias), 0o600), qt.IsNil)
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+	hybrid, closeHybrid := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Hybrid: true})
+	defer closeHybrid()
+
+	// The query on the interface method stays indexed and exact.
+	compareIndexedWithNative(t, ctx, f, indexed, f.root, []differentialProbe{
+		{name: "same-package alias interface method", file: "pinger.go", anchor: "alias.Ping()", identifier: "Ping"},
+	})
+
+	concrete := differentialProbe{name: "same-package alias concrete method", file: "pinger.go", anchor: "pinger.Ping()", identifier: "Ping"}
+	arguments := indexedProbeArguments(t, f.root, concrete)
+	refused, err := indexed.CallTool(ctx, &mcp.CallToolParams{Name: indexReferences, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, refused, contract.CodeIndexQuery)
+
+	fallback, err := hybrid.CallTool(ctx, &mcp.CallToolParams{Name: hybridReferences, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	c.Assert(fallback.IsError, qt.IsFalse, qt.Commentf("%v", fallback.Content))
+	navigation := navigationPayload(t, fallback)
+	c.Assert(navigation.Engine, qt.Equals, "native-gopls")
+	oracle, closeOracle := openDifferentialOracle(t, ctx, f, f.root)
+	defer closeOracle()
+	want := nativeProbeLocations(t, ctx, oracle, f.root, concrete, true)
+	sortIndexLocations(navigation.Locations)
+	sortIndexLocations(want)
+	c.Assert(navigation.Locations, qt.DeepEquals, want)
+
+	// The answer is the declaration and both calls, alias.Ping() included.
+	canonical, err := project.CanonicalPath(path)
+	c.Assert(err, qt.IsNil)
+	var expected []indexLocation
+	for _, anchor := range []string{"func (Pinger) Ping()", "alias.Ping()", "pinger.Ping()"} {
+		line, character := lspPoint(samePackageAlias, strings.Index(samePackageAlias, anchor)+strings.Index(anchor, "Ping("))
+		expected = append(expected, indexLocation{URI: watch.PathURI(canonical), Range: indexRange{
+			Start: indexPoint{Line: line, Character: character}, End: indexPoint{Line: line, Character: character + len("Ping")},
+		}})
+	}
+	c.Assert(want, qt.DeepEquals, expected)
+}
+
 // prepareDifferentialFixture replaces the editor fixture's sources with the
 // differential application and adds a linked worktree whose application
 // differs. It returns the worktree root.

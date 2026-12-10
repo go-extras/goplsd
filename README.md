@@ -258,10 +258,11 @@ that did not work.
 - **Method references are bounded by exact correspondence.** The index supports
   aliases, generic instantiations, structural interfaces, promoted methods,
   pointer/value method sets, and package-private names when it can prove the
-  complete result. Constraint interfaces and function-local named types remain
-  explicit refusals. A fixed 14-query decision corpus has 12 complete queries;
-  the earlier repository sample refused 54 of 80 methods before this expansion
-  and is not a population-wide failure rate. See the
+  complete result. Constraint interfaces, function-local named types, and a
+  method whose own package calls a corresponding method of an anonymous
+  interface remain explicit refusals. A fixed 14-query decision corpus has 11
+  complete queries; the earlier repository sample refused 54 of 80 methods
+  before this expansion and is not a population-wide failure rate. See the
   [method-reference report](docs/indexed-method-reference-results.md).
 - **A saved edit rebuilds the native session of that checkout.** With
   `goplsd mcp`, the first query after a saved change waits for gopls to load
