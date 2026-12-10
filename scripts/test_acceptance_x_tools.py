@@ -1000,6 +1000,7 @@ class CellTests(unittest.TestCase):
         self.assertEqual(list(ctx.blocked), ["workspace"])
         self.assertIn("AttributeError", ctx.blocked["workspace"])
         self.assertEqual(xtools.oracle_step(ctx, ["nested"], "nested", lambda: 7), 7)
+        self.assertEqual(xtools.oracle_step(ctx, ["nested"], "nested", lambda a, *, b: a + b, 2, b=5), 7)
 
     def test_cells_without_an_oracle_stay_blocked(self):
         blocked = {name: f"{name} oracle failed" for name in ("root", "withoutTests", "nested", "parentEdits",

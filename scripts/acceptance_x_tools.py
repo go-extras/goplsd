@@ -2068,10 +2068,10 @@ DEPENDENTS = {"root": ("root", "rootPositions", "restart", "workspace"), "rootWi
               "nested": ("nested", "parentEdits", "workspace")}
 
 
-def oracle_step(ctx, cells, label, function, *arguments):
+def oracle_step(ctx, cells, label, function, *arguments, **keywords):
     """Run one oracle preparation; a failure blocks the dependent cells, never the others."""
     try:
-        return function(*arguments)
+        return function(*arguments, **keywords)
     except Exception as error:  # Nothing the product did can fail an oracle step.
         expected = isinstance(error, (oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS))
         reason = str(error) if expected else f"{type(error).__name__}: {error}"
