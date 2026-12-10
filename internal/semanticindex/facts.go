@@ -51,7 +51,12 @@ type receiverMethodSet struct {
 	methods         []*methodDescriptor
 	isInterface     bool
 	searchCandidate bool
-	refusal         methodRefusal
+	// localOnly marks a type parameter or a function-local type. Native
+	// gopls leaves both out of its cross-package method-set index, so such
+	// a receiver corresponds only in the declaring package of the queried
+	// method. See localCorresponding.
+	localOnly bool
+	refusal   methodRefusal
 }
 
 type methodDescriptor struct {
@@ -261,6 +266,7 @@ type factIndex interface {
 	references(symbol string) []Span
 	method(symbol string) (methodFact, bool)
 	correspondingMethods(methodFact, func(string) bool) ([]string, methodRefusal)
+	localCorrespondingMethods(methodFact, func(string) bool) ([]string, methodRefusal)
 	interfaceUseRefusal(selected methodFact, targets map[string]struct{}) methodRefusal
 }
 
@@ -853,6 +859,15 @@ func (b *methodBuilder) newReceiverMethodSet(receiver types.Type) *receiverMetho
 	if _, alias := base.(*types.Alias); alias {
 		result.searchCandidate = false
 	}
+	// The gopls index holds only package-level types. A type parameter or a
+	// function-local type matches only in the search of the declaring package.
+	switch local := types.Unalias(base).(type) {
+	case *types.TypeParam:
+		result.localOnly = true
+	case *types.Named:
+		object := local.Obj()
+		result.localOnly = object.Pkg() != nil && object.Parent() != nil && object.Parent() != object.Pkg().Scope()
+	}
 	if named, ok := types.Unalias(base).(*types.Named); ok {
 		for parameter := range named.TypeParams().TypeParams() {
 			constraint, ok := parameter.Constraint().Underlying().(*types.Interface)
@@ -899,6 +914,36 @@ func (b *methodBuilder) interfaceReceiver(iface types.Type) *receiverMethodSet {
 		b.interfaces[iface] = receiver
 	}
 	return receiver
+}
+
+// declaresMethodSet reports whether the type that declares fn has the
+// method set of receiver. In the declaring package of a queried method,
+// native gopls compares each use by the receiver of its method, never by a
+// type parameter or a function-local type that has the method. Such a
+// receiver stands for that type only when their method sets are equal; a
+// method that it gets from an embedded type with fewer methods is decided by
+// that type.
+func (b *methodBuilder) declaresMethodSet(fn *types.Func, receiver *receiverMethodSet) bool {
+	declaring := effectiveMethodReceiver(fn)
+	if types.IsInterface(declaring) != receiver.isInterface {
+		return false
+	}
+	methods := types.NewMethodSet(declaring)
+	if methods.Len() != len(receiver.methods) {
+		return false
+	}
+	descriptors := make([]*methodDescriptor, 0, methods.Len())
+	for selection := range methods.Methods() {
+		method, ok := selection.Obj().(*types.Func)
+		if !ok {
+			return false
+		}
+		descriptors = append(descriptors, b.describe(method))
+	}
+	slices.SortFunc(descriptors, func(left, right *methodDescriptor) int { return cmp.Compare(left.id, right.id) })
+	return slices.EqualFunc(descriptors, receiver.methods, func(left, right *methodDescriptor) bool {
+		return compareMethodDescriptors(left, right) == 0
+	})
 }
 
 func (m *methodIndex) record(fn *types.Func, symbol string, builder *methodBuilder) {
@@ -997,7 +1042,8 @@ func compareReceiverMethodSets(left, right *receiverMethodSet) int {
 		return order
 	}
 	return cmp.Or(compareBools(left.isInterface, right.isInterface),
-		compareBools(left.searchCandidate, right.searchCandidate), cmp.Compare(left.refusal, right.refusal))
+		compareBools(left.searchCandidate, right.searchCandidate), compareBools(left.localOnly, right.localOnly),
+		cmp.Compare(left.refusal, right.refusal))
 }
 
 func compareBools(left, right bool) int {
@@ -1041,6 +1087,21 @@ func (m methodIndex) method(symbol string) (methodFact, bool) {
 }
 
 func (m methodIndex) corresponding(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
+	return m.correspondingWith(selected, accepts, false)
+}
+
+// localCorresponding must be called only with the facts of the package that
+// declares selected, or of its test variant. It returns the methods that
+// correspond to selected through a type parameter or a function-local type.
+// Native gopls finds their uses only there, so their references count only
+// there. The package keeps a membership for such a receiver only when the
+// receiver has the method set of the type that declares the method; native
+// gopls compares a use by that type. See declaresMethodSet.
+func (m methodIndex) localCorresponding(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
+	return m.correspondingWith(selected, accepts, true)
+}
+
+func (m methodIndex) correspondingWith(selected methodFact, accepts func(string) bool, local bool) ([]string, methodRefusal) {
 	at, found := slices.BinarySearchFunc(m.memberships, selected.descriptor.id, func(fact methodFact, id string) int {
 		return cmp.Compare(fact.descriptor.id, id)
 	})
@@ -1054,7 +1115,7 @@ func (m methodIndex) corresponding(selected methodFact, accepts func(string) boo
 		if candidate.symbol == selected.symbol || accepts != nil && !accepts(candidate.symbol) {
 			continue
 		}
-		if !candidate.receiver.searchCandidate {
+		if !candidate.receiver.searchCandidate || candidate.receiver.localOnly != local {
 			continue
 		}
 		corresponding, reason := selectedMethodsCorrespond(selected, candidate)
@@ -1353,6 +1414,9 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 			continue
 		}
 		for _, method := range methods.members[receiver] {
+			if receiver.localOnly && !methods.declaresMethodSet(method, receiver) {
+				continue
+			}
 			a.methods.recordMembership(method, keyFor(method), receiver, &methods)
 		}
 	}
@@ -1407,6 +1471,10 @@ func (a *plainFacts) method(symbol string) (methodFact, bool) {
 
 func (a *plainFacts) correspondingMethods(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
 	return a.methods.corresponding(selected, accepts)
+}
+
+func (a *plainFacts) localCorrespondingMethods(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
+	return a.methods.localCorresponding(selected, accepts)
 }
 
 func (a *plainFacts) interfaceUseRefusal(selected methodFact, targets map[string]struct{}) methodRefusal {

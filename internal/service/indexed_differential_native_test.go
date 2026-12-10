@@ -246,6 +246,94 @@ func TestIndexedMCPDifferentialEditsAfterStoreRestore(t *testing.T) {
 	checkDifferentialEdits(t, ctx, second, mainIndex, childIndex, child)
 }
 
+// typeParameterPinger declares a concrete method and calls it directly and
+// through a type parameter of its own package.
+const typeParameterPinger = `package pinger
+
+type Pinger struct{}
+
+func (Pinger) Ping() {}
+
+func CallLocal[T interface{ Ping() }](value T) { value.Ping() }
+
+func Use() { Pinger{}.Ping() }
+`
+
+// typeParameterCaller calls the same method through a type parameter, through
+// a function-local interface, and directly.
+const typeParameterCaller = `package caller
+
+import "example.test/typeparameter/pinger"
+
+func Call[T interface{ Ping() }](value T) { value.Ping() }
+
+func Local(concrete pinger.Pinger) {
+	type Local interface{ Ping() }
+	var local Local = concrete
+	local.Ping()
+}
+
+func Use() {
+	Call(pinger.Pinger{})
+	pinger.Pinger{}.Ping()
+}
+`
+
+// Native gopls matches a call through a type parameter or a function-local
+// interface only in the declaring package of the queried method. Its
+// cross-package search uses an index of package-level types, so the calls in
+// Call and Local are not references to Pinger.Ping, while the call in
+// CallLocal is. A query on a constraint method searches other packages for
+// the concrete method, and a query on the function-local method searches only
+// its own package. The index must return the same locations.
+func TestIndexedMCPDifferentialTypeParameterAcrossPackages(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: differentialProfiles})
+	for _, name := range []string{"api.go", "external.go"} {
+		c.Assert(os.Remove(filepath.Join(f.root, name)), qt.IsNil)
+	}
+	c.Assert(os.WriteFile(filepath.Join(f.root, "go.mod"), []byte("module example.test/typeparameter\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	sources := map[string]string{"pinger/pinger.go": typeParameterPinger, "caller/caller.go": typeParameterCaller}
+	for name, source := range sources {
+		path := filepath.Join(f.root, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
+	}
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+
+	concrete := differentialProbe{name: "concrete method", file: "pinger/pinger.go", anchor: "{}.Ping()", identifier: "Ping"}
+	results := compareIndexedWithNative(t, ctx, f, indexed, f.root, []differentialProbe{
+		concrete,
+		{name: "constraint method", file: "caller/caller.go", anchor: "{ value.Ping() }", identifier: "Ping"},
+		{name: "function-local interface method", file: "caller/caller.go", anchor: "local.Ping()", identifier: "Ping"},
+	})
+	c.Assert(results["constraint method"][1], qt.HasLen, 5)
+	c.Assert(results["function-local interface method"][1], qt.HasLen, 4)
+
+	// The concrete method has its declaration, the call through CallLocal,
+	// and the two direct calls, but no call in Call or Local.
+	var expected []indexLocation
+	for _, use := range []struct{ file, anchor string }{
+		{"pinger/pinger.go", "func (Pinger) Ping()"},
+		{"pinger/pinger.go", "{ value.Ping() }"},
+		{"pinger/pinger.go", "Pinger{}.Ping()"},
+		{"caller/caller.go", "pinger.Pinger{}.Ping()"},
+	} {
+		source := sources[use.file]
+		canonical, err := project.CanonicalPath(filepath.Join(f.root, filepath.FromSlash(use.file)))
+		c.Assert(err, qt.IsNil)
+		line, character := lspPoint(source, strings.Index(source, use.anchor)+strings.LastIndex(use.anchor, "Ping"))
+		expected = append(expected, indexLocation{URI: watch.PathURI(canonical), Range: indexRange{
+			Start: indexPoint{Line: line, Character: character}, End: indexPoint{Line: line, Character: character + len("Ping")},
+		}})
+	}
+	sortIndexLocations(expected)
+	c.Assert(results[concrete.name][1], qt.DeepEquals, expected)
+}
+
 // samePackageAlias declares a concrete method and, in the same package, calls
 // it and the method of an anonymous interface that its receiver implements.
 const samePackageAlias = `package samepackage

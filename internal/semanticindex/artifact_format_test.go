@@ -22,7 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-const goldenArtifactPath = "testdata/artifact-format-v4.hex"
+const goldenArtifactPath = "testdata/artifact-format-v5.hex"
 
 // goldenArtifact uses every field of the format. Its payload is fixed by
 // goldenArtifactPath.
@@ -32,6 +32,7 @@ func goldenArtifact(t *testing.T) *artifact {
 		reader = "example.test/fixture\x00object\x00Reader"
 		read   = "example.test/fixture\x00method\x00Reader.Read"
 		item   = "example.test/fixture\x00method\x00Item.Read"
+		local  = "example.test/fixture\x00local\x00a.go:5:20"
 		use    = "example.test/fixture\x00object\x00Use"
 	)
 	span := func(file string, line, start, end int) Span {
@@ -43,6 +44,7 @@ func goldenArtifact(t *testing.T) *artifact {
 	concrete := &receiverMethodSet{methods: []*methodDescriptor{shared}, refusal: methodLocalNamedType}
 	anonymous := &receiverMethodSet{methods: []*methodDescriptor{tricky, shared}, isInterface: true}
 	external := &receiverMethodSet{methods: []*methodDescriptor{shared}, isInterface: true, searchCandidate: true}
+	typeParameter := &receiverMethodSet{methods: []*methodDescriptor{shared}, isInterface: true, searchCandidate: true, localOnly: true}
 	plain := &plainFacts{
 		byFile: map[string][]occurrence{
 			"a.go": {
@@ -63,7 +65,10 @@ func goldenArtifact(t *testing.T) *artifact {
 				{symbol: item, descriptor: shared, receiver: concrete},
 				{symbol: read, descriptor: shared, receiver: iface},
 			},
-			memberships: []methodFact{{symbol: item, descriptor: shared, receiver: concrete}},
+			memberships: []methodFact{
+				{symbol: local, descriptor: shared, receiver: typeParameter},
+				{symbol: item, descriptor: shared, receiver: concrete},
+			},
 			anonymousUses: []methodFact{
 				{symbol: "", descriptor: tricky, receiver: anonymous},
 				{symbol: read, descriptor: shared, receiver: anonymous},
@@ -177,7 +182,7 @@ func TestArtifactFormatRefusesDamagedPayloads(t *testing.T) {
 	}
 
 	body := golden[:len(golden)-sha256.Size]
-	for _, version := range []uint16{0, 1, 2, 3, 0xffff} {
+	for _, version := range []uint16{0, 1, 2, 3, 4, 0xffff} {
 		future := slices.Clone(body)
 		binary.LittleEndian.PutUint16(future[versionAt:], version)
 		refused("another version", resign(future), errArtifactVersion)
@@ -283,6 +288,8 @@ type Item struct{ Value int }
 
 func (item Item) Read() int { return item.Value }
 
+func ReadGeneric[T Reader](value T) int { return value.Read() }
+
 type Alias = Item
 
 type Box[T any] struct{ Value T }
@@ -328,6 +335,9 @@ func TestArtifactFormatRoundTripsCheckedPackages(t *testing.T) {
 	if !ok || len(dense.methods.facts) == 0 || len(dense.methods.memberships) == 0 ||
 		len(dense.methods.anonymousUses) == 0 || len(dense.methods.externalUses) == 0 || len(dense.postings) == 0 {
 		t.Fatalf("fixture does not exercise methods and references: %#v", payload.facts)
+	}
+	if !slices.ContainsFunc(dense.methods.memberships, func(fact methodFact) bool { return fact.receiver.localOnly }) {
+		t.Fatal("fixture does not exercise a type parameter receiver")
 	}
 	roundTripArtifact(t, "checked package", payload)
 }

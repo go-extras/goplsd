@@ -889,9 +889,12 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		definitionSymbol = selected.definition
 	}
 	targets := map[string]struct{}{selected.symbol: {}}
+	// localTargets holds the targets whose references count only in the
+	// declaring package and its test variant, where native gopls finds them.
+	var localTargets map[string]struct{}
+	declaringPackage, _, declared := strings.Cut(selected.symbol, "\x00")
 	originOnlyPackage := ""
 	if references {
-		declaringPackage, _, declared := strings.Cut(selected.symbol, "\x00")
 		if selected.instantiated {
 			if declared && selectedPackage != declaringPackage {
 				// Native gopls resolves direct and corresponding local uses
@@ -964,6 +967,27 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 				if refusal != methodSupported {
 					break
 				}
+				var corresponding []string
+				corresponding, refusal = facts.localCorrespondingMethods(method, acceptCorrespondence)
+				for _, symbol := range corresponding {
+					if _, global := targets[symbol]; !global {
+						if localTargets == nil {
+							localTargets = make(map[string]struct{})
+						}
+						localTargets[symbol] = struct{}{}
+					}
+				}
+			}
+			maps.Copy(targets, localTargets)
+			if strings.Contains(selected.symbol, localSymbol) {
+				// A method without an object path, such as one of a
+				// function-local interface, has no cross-package search.
+				localTargets = maps.Clone(targets)
+			}
+			for _, facts := range declaringFacts {
+				if refusal != methodSupported {
+					break
+				}
 				refusal = facts.interfaceUseRefusal(method, targets)
 			}
 			if refusal != methodSupported {
@@ -984,7 +1008,11 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 			def = &loc
 		}
 		if references && pkg.workspace && (originOnlyPackage == "" || pkg.canonicalPath(name) == originOnlyPackage) {
+			declaring := declared && pkg.canonicalPath(name) == declaringPackage
 			for symbol := range targets {
+				if _, local := localTargets[symbol]; local && !declaring {
+					continue
+				}
 				matches = append(matches, pkg.artifact.facts.references(symbol)...)
 			}
 		}
