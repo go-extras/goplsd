@@ -139,6 +139,7 @@ type Engine struct {
 	goPath      string
 	buildKey    string
 	persister   *Persister
+	owner       *persistOwner // identifies this engine to persister; see Close
 	reuse       bool
 	tests       bool
 	layout      string
@@ -193,7 +194,8 @@ type Config struct {
 	Layout        string
 	// Persister, when set on a reusing engine, restores package artifacts
 	// that are missing from memory and saves the ones this engine checks.
-	// The caller closes it after the engine is no longer used.
+	// The caller closes it after the engine is no longer used; see also
+	// Engine.Close.
 	Persister *Persister
 }
 
@@ -207,8 +209,21 @@ func New(config Config) *Engine {
 		goPath: config.GoExecutable, buildKey: config.BuildKey, layout: config.Layout, reuse: config.Reuse, tests: config.Tests,
 		persister:   config.Persister,
 		environment: environment, maxBytes: config.MaxInputBytes, maxFiles: config.MaxInputFiles, buildSlot: make(chan struct{}, 1),
-		artifacts: make(map[string]*artifact), checkouts: make(map[string]*checkout),
+		artifacts: make(map[string]*artifact), checkouts: make(map[string]*checkout), owner: new(persistOwner),
 		totals: Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)},
+	}
+}
+
+// Close tells the engine's persister that the engine is no longer used. The
+// persister then releases the artifacts it keeps for a retry of this
+// engine's refused saves, so they do not outlive the engine; their packages
+// are type-checked again after the next restart. Close never waits for the
+// persister or its store, and a second call does nothing more. A
+// publication after Close still saves its packages, but the persister keeps
+// none of them for a retry.
+func (e *Engine) Close() {
+	if e.persister != nil {
+		e.persister.forget(e.owner)
 	}
 }
 
@@ -522,7 +537,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		retainArtifact(e.artifacts, pkg.artifact)
 	}
 	if len(checked) > 0 {
-		e.persister.save(checked)
+		e.persister.save(e.owner, checked)
 	}
 	e.keepGraph(p, prior, discovery)
 	e.base = base

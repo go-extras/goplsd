@@ -60,7 +60,9 @@ restore payloads by key after a memory miss and save the packages it checks in
 the background; the service configures a persister only with the
 experimental artifact store. Its tests restart an engine over one store and
 compare answers after a restore, a damaged payload, a failing store, and an
-edit between lifetimes.
+edit between lifetimes. A store with a byte quota covers the bounded chunks
+of a save, the retry of refused artifacts after a later successful commit,
+and their release when their engine is dropped.
 `scripts/scale_editor_index_lookup.py` measures the floor of an editor fast
 path for #125. It attaches one editor through goplsd and times definition and
 references on the open corpus, then times the same probes through an indexed
@@ -648,11 +650,15 @@ store's database and WAL bytes, and owned process samples:
   memory-only analysis with an `artifactStoreUnavailable` reason. When the
   file system fills after the store opened, saves must fail and roll back
   while answers stay correct. After space is freed, a restart must open the
-  store and read no damaged payload. A small file system cannot hold the
-  first-load batch of a real corpus, and the writer drops a batch that does
-  not fit. If that batch saved nothing, the driver appends a comment to one
-  query file in a disposable clone. The comment re-keys only the packages
-  that compile that file, and the same lifetime must save their batch. On
+  store, read no damaged payload, and save at least one artifact of its
+  first load. A small file system cannot hold the first-load batch of a
+  real corpus, but the persister commits a batch in chunks, so the chunks
+  that fit are saved. If the first load failed some artifacts, the driver
+  appends a comment to one query file in a disposable clone. The comment
+  re-keys only the packages that compile that file. The driver records
+  their batch, and whether the saves after the edit exceed the edit's own
+  artifacts, which shows that the persister saved refused artifacts after
+  a later successful commit. This evidence does not decide the verdict. On
   macOS the driver creates and detaches its own 48 MiB disk image.
   Elsewhere, pass an empty mount of at most 256 MiB with
   `--small-filesystem`, such as a container tmpfs; without one the scenario

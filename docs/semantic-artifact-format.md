@@ -139,6 +139,9 @@ because they name a build cache file that may be trimmed before the next
 start, and the engine does not look up a package it loads from compiler
 export data. `Persister.Close` waits for queued saves until its context ends and
 then cancels the rest; the writer stops after the payload it is encoding.
+The service calls `Engine.Close` when it drops an index engine, and the
+persister then releases the refused payloads it kept for that engine's
+retry, as the [store notes](semantic-artifact-store.md) describe.
 
 The store keeps the first payload of a key, so a payload damaged on disk
 would fail on every start, and since reading it counts as use, the age bound

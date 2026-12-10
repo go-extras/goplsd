@@ -302,6 +302,10 @@ func (p *indexPool) releaseLocked(shard string, group *indexGroup) {
 	group.users--
 	if group.users == 0 {
 		delete(p.groups, shard)
+		// Nothing uses the engine any more, so the persister may release
+		// the refused artifacts it keeps for the engine's retry. Close does
+		// not wait for the persister.
+		group.engine.Close()
 	}
 }
 

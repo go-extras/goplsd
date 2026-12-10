@@ -530,6 +530,9 @@ the first attach saves almost every payload in one transaction and SQLite
 keeps a transaction's pages in the WAL until a checkpoint copies them.
 After the service stopped, the WAL had been checkpointed and removed, and
 51.9 MB remained.
+The persister now commits a batch in chunks of at most 16 MiB of payloads,
+so a first attach no longer writes one transaction of that size; this
+cell has not been measured again.
 
 ### Decision rule for the #44 gates with the schema 2 store
 

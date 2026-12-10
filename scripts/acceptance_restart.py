@@ -50,8 +50,11 @@ PROBE_TAG = "goplsdrestartprobe"
 # A file system the scenario fills must be dedicated and small enough to fill quickly.
 SMALL_FILESYSTEM_BYTES = 256 << 20
 SMALL_IMAGE = "48m"
-# The artifact store counters that classify every artifact the persister was given.
+# The artifact store counters that classify every attempt to save an artifact.
 SAVE_OUTCOMES = ("saved", "failed", "dropped")
+# A retried artifact was refused once, so its retry adds a second outcome.
+# The other two counters record refused artifacts that were not retried.
+RETRY_COUNTERS = ("retried", "retryDropped", "retryReleased")
 # Owned children of a killed daemon must exit on their own within this bound.
 ORPHAN_SECONDS = 30
 # A shutdown request must withdraw the listener within this bound to count as begun.
@@ -335,18 +338,30 @@ def embedded_asset(record):
     return None
 
 
+def given_artifacts(counts):
+    """Return the artifacts the persister was given: every outcome less the second outcome of each retry."""
+    return sum(counts[key] for key in SAVE_OUTCOMES) - counts["retried"]
+
+
 def recovery_evidence(recovered):
     """Return the recovered lifetime's first-load save counts and, after an edit, the counts of its batch.
 
     The persister's counters are cumulative for the lifetime, so the edit's
-    batch is the difference between the two drains.
+    batch is the difference between the two drains. That batch's successful
+    commit retries the artifacts the first load could not save, so more
+    saves than the edit's own artifacts show that refused artifacts were
+    saved in the same lifetime.
     """
-    first = {key: (recovered["saved"] or {}).get(key, 0) for key in SAVE_OUTCOMES}
-    evidence = {"firstLoad": dict(first, artifacts=sum(first.values())), "edit": None}
+    counters = SAVE_OUTCOMES + RETRY_COUNTERS
+    first = {key: (recovered["saved"] or {}).get(key, 0) for key in counters}
+    evidence = {"firstLoad": dict(first, artifacts=given_artifacts(first)), "edit": None}
     edit = recovered.get("edit")
     if edit is not None:
         after = edit["saved"] or {}
-        evidence["edit"] = {"file": edit["file"], "batch": {key: after.get(key, 0) - first[key] for key in SAVE_OUTCOMES}}
+        batch = {key: after.get(key, 0) - first[key] for key in counters}
+        own = given_artifacts(batch)
+        evidence["edit"] = {"file": edit["file"], "batch": dict(batch, artifacts=own),
+                            "retainedSaved": batch["saved"] > own}
     return evidence
 
 
@@ -354,9 +369,9 @@ def full_filesystem_verdict(full, filling, recovered):
     """Judge the documented capacity policy: memory-only at a full start, rolled-back saves, then recovery.
 
     A small file system cannot hold the first-load batch of a real corpus,
-    and the persister drops a batch that does not fit, so that batch's
-    failure is evidence, not a defect. The store then shows that it accepts
-    writes again with the smaller batch an edit queues in the same lifetime.
+    but the persister commits a batch in bounded chunks, so after space is
+    freed the first load must save the chunks that fit. The batch after an
+    edit is evidence of the retry, not a condition of the verdict.
     """
     if not full["index"].get("artifactStoreUnavailable"):
         return "FAIL", "a full file system did not leave memory-only analysis with an artifactStoreUnavailable reason"
@@ -369,11 +384,8 @@ def full_filesystem_verdict(full, filling, recovered):
     reads = [recovered["answers"]] + ([edit["answers"]] if edit is not None else [])
     if any(answers["counters"].get("storeErrors", 0) for answers in reads):
         return "FAIL", "a restart after the full file system read a damaged payload"
-    evidence = recovery_evidence(recovered)
-    if evidence["firstLoad"]["saved"]:
-        return "PASS", None
-    if evidence["edit"] is None or evidence["edit"]["batch"]["saved"] < 1:
-        return "FAIL", "the store saved nothing after space was freed, not even the batch after an edit"
+    if recovery_evidence(recovered)["firstLoad"]["saved"] < 1:
+        return "FAIL", "the first load saved nothing after space was freed"
     return "PASS", None
 
 
@@ -878,13 +890,14 @@ class Scenarios:
                 "recovery": recovery_evidence(recovered), "lives": lives}
 
     def recovered_life(self, directory, store, tree):
-        """Answer and drain the store; if the first-load batch saved nothing, edit one file and drain again.
+        """Answer and drain the store; if the first load failed some artifacts, edit one file and drain again.
 
         An appended comment changes no package API, and an importer's key
         covers its dependencies' APIs, not their source bytes
         (internal/semanticindex/inputs.go, importerKey). The edit therefore
         re-keys only the packages that compile the file, a test variant
-        included, and their batch fits once space is free.
+        included. If their small batch fits, its commit makes the persister
+        retry the artifacts the first load could not save.
         The file is restored after the lifetime, so the daemon never sees
         the revert.
         """
@@ -899,7 +912,7 @@ class Scenarios:
                     service(self.args, self.spec, env, root, trace, directory, store) as (peer, _, project):
                 observed = self.answers(peer, trace, directory, tree=tree, expected=expected)
                 saved = indexed_scale.wait_for_saves(self.args, directory, env)
-                if not saved.get("saved"):
+                if saved.get("failed"):
                     # Replaced whole, so the running daemon never reads a partly written file.
                     edits.write_files(root, {name: original + SUCCESSOR_EDIT}, atomic=True)
                     changed = dict(expected, checkoutSHA256=guard.snapshot_checkout(root)["sha256"])
