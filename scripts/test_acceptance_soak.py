@@ -350,6 +350,87 @@ class WorkerTests(unittest.TestCase):
                 worker.locations(None)
             self.assertEqual(raised.exception.category, "wrong")
 
+    def attaching(self, outcomes):
+        """A worker whose MCP clients answer initialize with outcomes, one client per attempt."""
+        clients = []
+
+        class FakeAgent:
+            def __init__(self, *args):
+                self.closed = False
+                self.proc = SimpleNamespace(pid=1000 + len(clients))
+                clients.append(self)
+
+            def open(self):
+                return outcomes[len(clients) - 1]
+
+            def close(self):
+                self.closed = True
+
+        base = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, base)
+        (base / "w").mkdir()
+        (base / "sdk").mkdir()
+        worker = self.worker(base / "w", base / "sdk", set(), cohort_index=3)
+        # A known batch limit skips the catalog request this fake cannot answer.
+        worker.maximum = 1
+        worker.soak.args = worker.soak.runtime = worker.soak.env = None
+        worker.soak.own = lambda pid: None
+        worker.soak.tree = SimpleNamespace(add=lambda pid, role: None)
+        return worker, clients, FakeAgent
+
+    def test_a_timed_out_attach_retries_through_a_new_client(self):
+        worker, clients, fake = self.attaching(["timeout", None])
+        original = soak.overlays.Agent
+        soak.overlays.Agent = fake
+        try:
+            worker.attach(budget=60)
+        finally:
+            soak.overlays.Agent = original
+        self.assertEqual(len(clients), 2)
+        self.assertTrue(clients[0].closed)
+        self.assertIs(worker.agent, clients[1])
+        self.assertEqual(worker.soak.ledger.counts["indexed:attach"]["retried"], 1)
+
+    def test_another_attach_refusal_is_not_retried(self):
+        worker, clients, fake = self.attaching(["permission_denied", None])
+        original = soak.overlays.Agent
+        soak.overlays.Agent = fake
+        try:
+            with self.assertRaisesRegex(soak.Unexpected, "ptah-current indexed attach refused: permission_denied"):
+                worker.attach(budget=60)
+        finally:
+            soak.overlays.Agent = original
+        self.assertEqual(len(clients), 1)
+        self.assertTrue(clients[0].closed)
+
+    def test_a_failed_branch_check_returns_the_worktree_to_the_base(self):
+        worker, _, _ = self.attaching([])
+        worker.project.base = "base"
+        commands, checks = [], []
+        worker.git = lambda *args: commands.append(args)
+
+        def verify(after_change, budget=None):
+            checks.append(worker.state)
+            if worker.state == "branch":
+                raise soak.Unexpected("refusal", "goplsd_index_definition was refused with timeout")
+
+        worker.verify = verify
+        with self.assertRaises(soak.Unexpected):
+            worker.branch_event()
+        self.assertEqual(commands, [("checkout", "--quiet", worker.branch),
+                                    ("checkout", "--quiet", "--force", "--detach", "base")])
+        self.assertEqual(worker.state, "original")
+        self.assertEqual(checks, ["branch"])
+
+    def test_a_batch_error_names_the_corpus_and_cohort(self):
+        worker, _, _ = self.attaching([])
+        worker.project.queries = [{"id": "q1", "operations": ["definition"]}]
+        worker.arguments = lambda query, operation: {}
+        payload = {"engine": "shared-index", "coverage": "complete", "results": [{"locations": None}]}
+        worker.recovering = lambda name, arguments, kind: ({"structuredContent": payload}, 0)
+        with self.assertRaisesRegex(soak.Unexpected, "^ptah-current indexed batch q1 definition: "):
+            worker.batch()
+
     def test_a_saved_change_needs_a_successor_generation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -378,6 +459,87 @@ class WorkerTests(unittest.TestCase):
             meta["_meta"][soak.indexed_scale.CONTEXT_META]["fresh"] = False
             with self.assertRaises(soak.Unexpected):
                 worker.identity_of(meta)
+
+
+@unittest.skipIf(shutil.which("go") is None, "needs a go command")
+class NativeInputTests(unittest.TestCase):
+    """Native and hybrid corpora must load every package offline before any agent attaches."""
+
+    def module(self, root, source):
+        root.mkdir()
+        (root / "go.mod").write_text("module example.com/m\n\ngo 1.22\n")
+        (root / "a.go").write_text(source)
+
+    def env(self, base):
+        env = dict(os.environ, GOPROXY="off", GOSUMDB="off", GOFLAGS="-mod=readonly", GOWORK="off",
+                   GOCACHE=str(base / "cache"), GOMODCACHE=str(base / "modcache"), GOTOOLCHAIN="local")
+        return env
+
+    def test_complete_module_passes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            self.module(base / "m", "package m\n\nimport \"strings\"\n\nvar _ = strings.ToUpper\n")
+            soak.check_native_inputs(shutil.which("go"), base / "m", self.env(base), [], 60, "c")
+
+    def test_missing_module_blocks_with_the_corpus(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            self.module(base / "m", "package m\n\nimport _ \"example.com/missing/pkg\"\n")
+            with self.assertRaisesRegex(soak.Blocked, "^c: native and hybrid agents need whole-module offline inputs"):
+                soak.check_native_inputs(shutil.which("go"), base / "m", self.env(base), [], 60, "c")
+
+
+class WorktreeAliasTests(unittest.TestCase):
+    """A selected file reached through an in-checkout symlink stays valid in every worktree."""
+
+    def tree(self, root):
+        (root / "tests/integration").mkdir(parents=True)
+        (root / "tests/integration/example_test.go").write_text("package integration\n")
+        (root / "client").mkdir()
+        # A Path target uses the native separator; Windows rejects a link target spelled with "/".
+        try:
+            (root / "client/example_test.go").symlink_to(Path("..", "tests", "integration", "example_test.go"))
+        except OSError as error:
+            self.skipTest(f"symlinks are unavailable: {error}")
+
+    def test_aliases_rebind_to_each_worktree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worktree = Path(directory).resolve() / "worktree"
+            self.tree(worktree)
+            aliases = [(("checkout", "client/example_test.go"), ("checkout", "tests/integration/example_test.go"))]
+            bound = soak.worktree_aliases(worktree, aliases)
+            self.assertEqual(bound, {worktree / "client/example_test.go": worktree / "tests/integration/example_test.go"})
+            scope = oracle_test_scope.Scope({"checkout": worktree}, {})
+            scope.selected_aliases = bound
+            selected = {("checkout", "tests/integration/example_test.go")}
+            location = {"uri": (worktree / "client/example_test.go").as_uri(),
+                        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 7}}}
+            found = soak.navigation.normalized_locations(scope, selected, [location])
+            self.assertEqual(found, [("checkout", "tests/integration/example_test.go", 0, 0, 0, 7)])
+
+    def test_an_unselected_file_reached_through_an_alias_names_the_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worktree = Path(directory).resolve() / "worktree"
+            self.tree(worktree)
+            scope = oracle_test_scope.Scope({"checkout": worktree}, {})
+            location = {"uri": (worktree / "client/example_test.go").as_uri(),
+                        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 7}}}
+            with self.assertRaisesRegex(ValueError, "checkout:tests/integration/example_test.go "
+                                                    "through an alias: checkout:client/example_test.go$"):
+                soak.navigation.normalized_locations(scope, set(), [location])
+
+    def test_alias_escaping_the_worktree_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            main, worktree = base / "main", base / "worktree"
+            self.tree(main)
+            (worktree / "tests/integration").mkdir(parents=True)
+            (worktree / "tests/integration/example_test.go").write_text("package integration\n")
+            (worktree / "client").mkdir()
+            (worktree / "client/example_test.go").symlink_to(main / "tests/integration/example_test.go")
+            aliases = [(("checkout", "client/example_test.go"), ("checkout", "tests/integration/example_test.go"))]
+            with self.assertRaises(soak.Blocked):
+                soak.worktree_aliases(worktree, aliases)
 
 
 @unittest.skipIf(shutil.which("git") is None, "needs git")
@@ -417,7 +579,7 @@ class WorktreeTests(unittest.TestCase):
             original = "//go:build !ts_omit_ssh\n\npackage p\n\nfunc Aaa() {}\n"
             (repository / "a.go").write_bytes(original.encode())
             self.git(repository, env, "add", "a.go")
-            project = SimpleNamespace(repository=repository, revision=revision, churn="a.go", fixed={}, corpus="c",
+            project = SimpleNamespace(repository=repository, revision=revision, churn="a.go", fixed={}, aliases=[], corpus="c",
                                       record={"checkouts": {"source": {
                                           "afterSHA256": soak.guard.snapshot_checkout(repository)["sha256"]}}},
                                       verified=False)
