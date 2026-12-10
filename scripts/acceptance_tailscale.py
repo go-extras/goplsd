@@ -77,6 +77,8 @@ WORKTREE_CONTEXTS = (("linux", "linux-amd64"), ("darwin", "darwin-arm64"), ("win
 EDITED_WORKTREE, EDITED_PROFILE, BYSTANDER = "windows", "windows-amd64", "linux-amd64"
 EDITED_FILE, SHARED_FILE = PLATFORM_FILES[True], "atomicfile/atomicfile.go"
 PACKAGE_LINE = b"package atomicfile\n"
+# The undefined name goes after the import block: a declaration before it is a syntax error, not a type error.
+IMPORTS_END = b'\t"golang.org/x/sys/windows"\n)\n'
 COMMENT_LINE = b"// goplsd tailscale platform edit\n"
 UNDEFINED = "goplsdTailscaleUndefined"
 LOAD_FAILURE = restart.LOAD_FAILURE
@@ -931,7 +933,7 @@ def oracle_failure_states(args, root, windows, linux):
     """Capture private gopls diagnostics for the intentional Windows type error in one worktree."""
     baseline = guard.snapshot_checkout(root)["sha256"]
     path = root / EDITED_FILE
-    original, _ = insert_line(path, PACKAGE_LINE, f"var _ = {UNDEFINED}\n".encode())
+    original, _ = insert_line(path, IMPORTS_END, f"var _ = {UNDEFINED}\n".encode())
     try:
         states = {"edited": native_check(args, root, windows.env, EDITED_FILE),
                   "bystander": native_check(args, root, linux.env, SHARED_FILE)}
@@ -1483,7 +1485,7 @@ class Story:
         before = {view.label: self.await_answers(view, view.expected)["context"]["identity"] for view in bystanders}
         query = next(query for query in edited.queries if query["id"] == PLATFORM_QUERY)
         baseline = guard.snapshot_checkout(root)["sha256"]
-        original, _ = insert_line(root / EDITED_FILE, PACKAGE_LINE, f"var _ = {UNDEFINED}\n".encode())
+        original, _ = insert_line(root / EDITED_FILE, IMPORTS_END, f"var _ = {UNDEFINED}\n".encode())
         try:
             refusals = {"resident": self.settled(lambda: self.refusal(edited, query)),
                         "new": self.settled(lambda: self.attach_refusal(edited, query))}
@@ -1842,7 +1844,7 @@ def oracle_navigation(args, bound, repository, build):
     return rows
 
 
-def oracle_recovery(args, profile, repository, root, build, line, observe):
+def oracle_recovery(args, profile, repository, root, build, after, line, observe):
     """Time a new private gopls from the restore of one edit until it answers every query correctly.
 
     The edit and the restore are those of the product cell, and the product's recovery also ends with a
@@ -1852,7 +1854,7 @@ def oracle_recovery(args, profile, repository, root, build, line, observe):
     """
     path = root / EDITED_FILE
     baseline = guard.snapshot_checkout(root)["sha256"]
-    original, inserted = insert_line(path, PACKAGE_LINE, line)
+    original, inserted = insert_line(path, after, line)
     try:
         edited = observe(inserted)
     finally:
@@ -1887,8 +1889,9 @@ def oracle_recoveries(args, profile, repository, root, build):
             raise Blocked("private gopls did not report the frozen Windows type error")
         return checked
 
-    return {"platformEdit": oracle_recovery(args, profile, repository, root, build, COMMENT_LINE, follows),
-            "intentionalFailure": oracle_recovery(args, profile, repository, root, build,
+    return {"platformEdit": oracle_recovery(args, profile, repository, root, build, PACKAGE_LINE, COMMENT_LINE,
+                                            follows),
+            "intentionalFailure": oracle_recovery(args, profile, repository, root, build, IMPORTS_END,
                                                   f"var _ = {UNDEFINED}\n".encode(), reports)}
 
 

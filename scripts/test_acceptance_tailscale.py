@@ -432,19 +432,35 @@ class CalibrationTests(unittest.TestCase):
             profile = SimpleNamespace(expected={"q": {"definition": []}})
             with mock.patch.object(tailscale, "oracle_client", client), \
                     mock.patch.object(tailscale.runtime, "Trace", lambda: FakeTrace(traces)):
-                row = tailscale.oracle_recovery(None, profile, root, root, root / "build", tailscale.COMMENT_LINE,
+                row = tailscale.oracle_recovery(None, profile, root, root, root / "build", tailscale.PACKAGE_LINE,
+                                                tailscale.COMMENT_LINE,
                                                 observe)
                 self.assertEqual((started, row["edited"]), ([content], {"insertedLine": 3}))
                 self.assertGreaterEqual(row["recoveryMs"], row["restoreToTraceMs"])
                 self.assertGreaterEqual(row["restoreToTraceMs"], 0)
                 with self.assertRaises(tailscale.Blocked):
-                    tailscale.oracle_recovery(None, profile, root, root, root / "build", tailscale.COMMENT_LINE,
+                    tailscale.oracle_recovery(None, profile, root, root, root / "build", tailscale.PACKAGE_LINE,
+                                                tailscale.COMMENT_LINE,
                                               mock.Mock(side_effect=tailscale.Blocked("did not follow the edit")))
                 self.assertEqual(path.read_bytes(), content)
                 with self.assertRaises(tailscale.Blocked):
                     tailscale.oracle_recovery(None, SimpleNamespace(expected={}), root, root, root / "build",
-                                              tailscale.COMMENT_LINE, observe)
+                                              tailscale.PACKAGE_LINE, tailscale.COMMENT_LINE, observe)
             self.assertEqual(len(started), 2)
+
+
+class IntentionalFailureTests(unittest.TestCase):
+    def test_the_undefined_name_follows_the_import_block(self):
+        content = (b"// Copyright\n\npackage atomicfile\n\nimport (\n\t\"os\"\n\n\t\"golang.org/x/sys/windows\"\n)\n\n"
+                   b"func rename(src, dst string) error {\n\treturn os.Rename(src, dst)\n}\n")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "atomicfile_windows.go"
+            path.write_bytes(content)
+            line = f"var _ = {tailscale.UNDEFINED}\n".encode()
+            original, inserted = tailscale.insert_line(path, tailscale.IMPORTS_END, line)
+            lines = path.read_bytes().splitlines(keepends=True)
+            self.assertEqual((original, lines[inserted], lines[inserted - 1]), (content, line, b")\n"))
+            self.assertLess(lines.index(b"import (\n"), inserted)
 
 
 class SDKTests(unittest.TestCase):
