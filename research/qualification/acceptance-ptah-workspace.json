@@ -45,7 +45,7 @@
     ],
     "postgres-dependency-value": [
       "modcache",
-      "ptah.run/sqlsyntax@v0.2.0/pgsyntax/pgsyntax.go"
+      "ptah.run/sqlsyntax@v0.2.0/pgsyntax/value.go"
     ]
   },
   "localDefinitions": {
@@ -59,7 +59,7 @@
     ],
     "postgres-dependency-value": [
       "checkout",
-      "sqlsyntax/pgsyntax/pgsyntax.go"
+      "sqlsyntax/pgsyntax/value.go"
     ]
   },
   "bodyEdit": {
