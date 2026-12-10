@@ -512,6 +512,14 @@ def safe_digest(path):
         return None
 
 
+def safe_entry_digest(path):
+    """Digest Tailscale's own entry of a shared manifest, so another corpus's edits keep this record valid."""
+    try:
+        return scale.manifest_entry_digest(path, CORPUS)
+    except (OSError, ValueError):
+        return None
+
+
 def input_digests(args):
     """Digests of every supplied input, recorded first so that a BLOCKED result carries them."""
     return {"scopes": [safe_digest(path) for path in args.scope],
@@ -1811,10 +1819,11 @@ def main(argv):
         status = "FAIL"
     elif status == "PASS" and result.get("reason"):
         status = "BLOCKED"
+    profile_catalog = safe_entry_digest(profiles.PROFILES)
+    query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
     result.update(status=status, criteria=criteria, corpus=CORPUS, sourceRevision=REVISION,
                   candidateSHA256=safe_digest(args.broker), driverSHA256=safe_digest(Path(__file__)),
-                  profileCatalogSHA256=safe_digest(profiles.PROFILES),
-                  queryCatalogSHA256=safe_digest(oracle.ACCEPTANCE_QUERIES))
+                  profileCatalogSHA256=profile_catalog, queryCatalogSHA256=query_catalog)
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if status == "PASS" else 1
 
