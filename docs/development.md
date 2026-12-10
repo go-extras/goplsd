@@ -1635,6 +1635,16 @@ and preferred toolchain. This foundation uses Go 1.26.11 as the compatibility
 floor and Go 1.27.5 for development and analysis. CI disables automatic toolchain
 switching so the minimum-version job actually exercises that compiler.
 
+A toolchain update needs one change in the code. `qualifiedLoader` in
+[internal/service/indexed.go](../internal/service/indexed.go) names the Go
+releases whose package loader is known to select files by their headers alone.
+For any other release the index hashes complete files and saves no package
+graph, and the artifact restart tests fail. Before adding a release, compare
+its `go/build`, `go/parser`, and `cmd/go` loader sources with the last listed
+release. When they differ, run `scripts/probe_go_metadata_coverage.py` with the
+new SDK. See
+[the header check](indexed-mcp-reconciliation.md#checking-only-the-go-header-where-it-determines-selection).
+
 The external feasibility backend is stock gopls v0.24.0, whose own build
 requires Go 1.27 or newer. Use the preferred compiler for `make backend-tools`
 and `make feasibility`. The experiment is Linux-only and locates its ephemeral
