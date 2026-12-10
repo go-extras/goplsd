@@ -422,6 +422,15 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(worker.state, "original")
         self.assertEqual(checks, ["branch"])
 
+    def test_a_batch_error_names_the_corpus_and_cohort(self):
+        worker, _, _ = self.attaching([])
+        worker.project.queries = [{"id": "q1", "operations": ["definition"]}]
+        worker.arguments = lambda query, operation: {}
+        payload = {"engine": "shared-index", "coverage": "complete", "results": [{"locations": None}]}
+        worker.recovering = lambda name, arguments, kind: ({"structuredContent": payload}, 0)
+        with self.assertRaisesRegex(soak.Unexpected, "^ptah-current indexed batch q1 definition: "):
+            worker.batch()
+
     def test_a_saved_change_needs_a_successor_generation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -452,7 +461,6 @@ class WorkerTests(unittest.TestCase):
                 worker.identity_of(meta)
 
 
-@unittest.skipIf(shutil.which("git") is None, "needs git")
 @unittest.skipIf(shutil.which("go") is None, "needs a go command")
 class NativeInputTests(unittest.TestCase):
     """Native and hybrid corpora must load every package offline before any agent attaches."""
@@ -489,7 +497,10 @@ class WorktreeAliasTests(unittest.TestCase):
         (root / "tests/integration/example_test.go").write_text("package integration\n")
         (root / "client").mkdir()
         # A Path target uses the native separator; Windows rejects a link target spelled with "/".
-        (root / "client/example_test.go").symlink_to(Path("..", "tests", "integration", "example_test.go"))
+        try:
+            (root / "client/example_test.go").symlink_to(Path("..", "tests", "integration", "example_test.go"))
+        except OSError as error:
+            self.skipTest(f"symlinks are unavailable: {error}")
 
     def test_aliases_rebind_to_each_worktree(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -506,6 +517,17 @@ class WorktreeAliasTests(unittest.TestCase):
             found = soak.navigation.normalized_locations(scope, selected, [location])
             self.assertEqual(found, [("checkout", "tests/integration/example_test.go", 0, 0, 0, 7)])
 
+    def test_an_unselected_file_reached_through_an_alias_names_the_alias(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worktree = Path(directory).resolve() / "worktree"
+            self.tree(worktree)
+            scope = oracle_test_scope.Scope({"checkout": worktree}, {})
+            location = {"uri": (worktree / "client/example_test.go").as_uri(),
+                        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 7}}}
+            with self.assertRaisesRegex(ValueError, "checkout:tests/integration/example_test.go "
+                                                    "through an alias: checkout:client/example_test.go$"):
+                soak.navigation.normalized_locations(scope, set(), [location])
+
     def test_alias_escaping_the_worktree_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory).resolve()
@@ -520,6 +542,7 @@ class WorktreeAliasTests(unittest.TestCase):
                 soak.worktree_aliases(worktree, aliases)
 
 
+@unittest.skipIf(shutil.which("git") is None, "needs git")
 class WorktreeTests(unittest.TestCase):
     def git(self, repository, env, *words):
         return subprocess.run(["git", "-C", str(repository), *words], env=env, check=True,

@@ -758,7 +758,7 @@ class Worker:
                 try:
                     found = self.locations(row.get("locations"))
                 except Unexpected as error:
-                    raise Unexpected(error.category, f"{self.corpus} batch {query['id']} {operation}: {error}") from error
+                    raise Unexpected(error.category, f"{self.corpus} {self.cohort} batch {query['id']} {operation}: {error}") from error
                 if found != self.expected(query, operation):
                     raise Unexpected("wrong", f"batch {query['id']} {operation} differs from the oracle")
             self.check_identity(self.identity_of(result), False)

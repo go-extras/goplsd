@@ -46,7 +46,8 @@ def normalized_locations(scope, selected, response):
         physical = path.resolve(strict=True)
         identity = scope.root_relative(physical)
         if identity not in selected:
-            raise ValueError(f"native location outside selected source files: {identity[0]}:{identity[1]}")
+            through = f" through an alias: {alias_spelling(scope, path)}" if path != physical else ""
+            raise ValueError(f"native location outside selected source files: {identity[0]}:{identity[1]}{through}")
         if path != physical and scope.selected_aliases.get(path) != physical:
             raise ValueError(f"native location outside selected source files: {identity[0]}:{identity[1]} "
                              f"through an unexpected alias: {alias_spelling(scope, path)}")
