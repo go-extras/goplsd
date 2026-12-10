@@ -1,11 +1,13 @@
 """Regressions for the Ptah released and local workspace driver (#241)."""
 
 from contextlib import ExitStack, contextmanager, redirect_stderr
+import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -68,7 +70,8 @@ def complete_result():
         "releasedOracle": released(), "localOracle": local(), "nestedModules": nested_evidence(),
         "checkouts": {"repository": {"beforeSHA256": "a", "afterSHA256": "a"},
                       "sibling": {"beforeSHA256": "b", "afterSHA256": "b"},
-                      "generated": ["go.work"], "worktreeA": {"status": "PASS", "changes": {"go.work": "removed"}}},
+                      "generated": ["go.work"],
+                      "worktreeA": {"status": "PASS", "changes": {"go.work": "removed"}, "remaining": []}},
         "baseline": {"status": "PASS", "sibling": {"answers": released()}},
         "dependencyEdit": dict(passed), "bodyEdit": dict(passed), "rename": dict(passed),
         "invalidAPI": {"status": "PASS", "refusals": invalid_rows()},
@@ -221,6 +224,10 @@ def refused(code, message="refused"):
     return {"kind": "error", "code": code, "message": message}
 
 
+def unanswered():
+    return {"kind": "unanswered", "message": "protocol response deadline"}
+
+
 class RetiredVerdictTests(unittest.TestCase):
     def test_waiting_then_current_answers_or_repeated_retirement_pass(self):
         cases = {
@@ -229,6 +236,8 @@ class RetiredVerdictTests(unittest.TestCase):
             "retired then current": [refused("stale_generation"), ok()],
             "retired twice": [refused("unknown_context"), refused("unknown_context")],
             "mixed retired codes": [refused("stale_generation"), refused("unavailable_root"), refused("stale_generation")],
+            "retired twice, then cut by the watch": [refused("stale_generation"), refused("stale_generation"),
+                                                     unanswered()],
         }
         for name, outcomes in cases.items():
             with self.subTest(case=name):
@@ -246,6 +255,10 @@ class RetiredVerdictTests(unittest.TestCase):
             "untyped": ([refused(None, "tools/call: -32603")], "without a typed code: tools/call: -32603"),
             "answer outside the state": ([{"kind": "invalid", "message": "query is outside the selected source"}],
                                          "outside the current source state: query is outside"),
+            "no reply": ([unanswered()], "did not reply before the deadline"),
+            "not ready, then no reply": ([refused("not_ready"), unanswered()], "did not reply before the deadline"),
+            "retired, then no reply in the watch": ([refused("stale_generation"), unanswered()],
+                                                    "did not reply within the watch"),
         }
         for name, (outcomes, reason) in cases.items():
             with self.subTest(case=name):
@@ -256,40 +269,53 @@ class RetiredVerdictTests(unittest.TestCase):
 
 
 class ExistingConnectionTests(unittest.TestCase):
-    def probe(self, *outcomes):
-        replies = iter(outcomes)
-        calls = []
+    def observe(self, *outcomes, deadline=30, watch=10, step=0.0):
+        """Probe with the outcomes in order on a test clock, each probe taking step seconds.
 
-        def ask():
-            calls.append(None)
+        deadline is relative to the start. Return the outcomes and the cutoff each probe was given.
+        """
+        clock, replies, cutoffs = Clock(), iter(outcomes), []
+
+        def probe(cutoff):
+            cutoffs.append(cutoff)
+            clock.advance(step)
             return next(replies)
-        return ask, calls
-
-    def observe(self, *outcomes, deadline=None, watch=10):
-        ask, calls = self.probe(*outcomes)
-        with mock.patch.object(ptah.time, "sleep"):
-            observed = ptah.existing_connection(ask, time.monotonic() + 30 if deadline is None else deadline, watch)
-        return observed, len(calls)
+        with mock.patch.object(ptah.time, "monotonic", clock), mock.patch.object(ptah.time, "sleep", clock.advance):
+            observed = ptah.existing_connection(probe, clock() + deadline, watch)
+        return observed, cutoffs
 
     def test_a_stale_generation_followed_by_an_old_answer_fails(self):
-        observed, calls = self.observe(refused("stale_generation"), ok(False), ok())
-        self.assertEqual(calls, 2)
+        observed, cutoffs = self.observe(refused("stale_generation"), ok(False), ok())
+        self.assertEqual(len(cutoffs), 2)
         self.assertEqual(observed, [refused("stale_generation"), ok(False)])
         self.assertEqual(ptah.retired_verdict(observed)[0], "FAIL")
 
     def test_a_retired_connection_is_asked_again_after_the_deadline(self):
-        observed, calls = self.observe(refused("stale_generation"), refused("stale_generation"),
-                                       deadline=time.monotonic() - 1)
-        self.assertEqual(calls, 2)
-        self.assertEqual(ptah.retired_verdict(observed)[0], "PASS")
+        # The step deadline has passed; the watch still starts at the retired-binding error.
+        observed, cutoffs = self.observe(*[refused("stale_generation")] * 3, deadline=-1, step=5)
+        self.assertEqual(cutoffs, [999.0, 1015.0, 1015.0])
+        self.assertEqual(ptah.retired_verdict(observed), ("PASS", None))
 
     def test_a_retired_connection_is_watched_until_it_answers(self):
-        observed, calls = self.observe(refused("stale_generation"), refused("stale_generation"), ok())
-        self.assertEqual(calls, 3)
+        observed, cutoffs = self.observe(refused("stale_generation"), refused("stale_generation"), ok())
+        self.assertEqual(len(cutoffs), 3)
         self.assertEqual(ptah.retired_verdict(observed)[0], "PASS")
 
+    def test_the_watch_cutoff_bounds_every_later_probe(self):
+        observed, cutoffs = self.observe(refused("not_ready"), refused("stale_generation"),
+                                         refused("stale_generation"), unanswered(), step=1)
+        # Waiting probes end by the step deadline; after the first retired-binding error, at 1002.2, by 1012.2.
+        self.assertEqual([round(cutoff, 6) for cutoff in cutoffs], [1030.0, 1030.0, 1012.2, 1012.2])
+        self.assertEqual(observed[-1], unanswered())
+        self.assertEqual(ptah.retired_verdict(observed), ("PASS", None))
+
+    def test_a_follow_up_cut_by_the_watch_fails(self):
+        observed, _ = self.observe(refused("stale_generation"), unanswered(), ok())
+        self.assertEqual(observed, [refused("stale_generation"), unanswered()])
+        self.assertIn("did not reply within the watch", ptah.retired_verdict(observed)[1])
+
     def test_waiting_stops_at_the_deadline_and_on_other_codes(self):
-        observed, _ = self.observe(refused("not_ready"), deadline=time.monotonic() - 1)
+        observed, _ = self.observe(refused("not_ready"), deadline=-1)
         self.assertEqual(observed, [refused("not_ready")])
         observed, _ = self.observe(refused("not_ready"), refused("workspace_load_failed"))
         self.assertEqual(observed[-1]["code"], "workspace_load_failed")
@@ -300,7 +326,7 @@ class ExistingConnectionTests(unittest.TestCase):
 class ConnectionOutcomeTests(unittest.TestCase):
     def outcome(self, effect):
         with mock.patch.object(ptah, "read_answers", side_effect=effect):
-            return ptah.connection_outcome(None, None, None, released())
+            return ptah.connection_outcome(None, None, None, released(), 0)
 
     def test_replies_are_classified(self):
         identity = {"backendEpoch": 1, "contextId": "c-a", "generation": 9}
@@ -311,6 +337,36 @@ class ConnectionOutcomeTests(unittest.TestCase):
         self.assertIsNone(self.outcome(scale.RPCError("tools/call", -32603))["code"])
         self.assertEqual(self.outcome(ValueError("indexed query failed: unknown_context"))["code"], "unknown_context")
         self.assertEqual(self.outcome(ValueError("query is outside the selected source profile: x"))["kind"], "invalid")
+        self.assertEqual(self.outcome(TimeoutError("protocol response deadline")), unanswered())
+
+    def test_every_call_of_a_probe_ends_by_the_cutoff(self):
+        clock = Clock()
+        peer = SimpleNamespace(timeout=600, timeouts=[])
+
+        def call(method, params):
+            peer.timeouts.append(peer.timeout)
+            clock.advance(4)
+            return {}
+        peer.call = call
+        with mock.patch.object(ptah.time, "monotonic", clock):
+            bounded = ptah.BoundedPeer(peer, clock() + 10)
+            for _ in range(4):
+                bounded.call("tools/call", {})
+            self.assertEqual(ptah.BoundedPeer(peer, clock() + 900).call("tools/call", {}), {})
+        self.assertEqual(peer.timeouts, [10, 6, 2, 0, 600])
+        self.assertEqual(peer.timeout, 600)
+
+    def test_a_real_peer_stops_waiting_at_the_cutoff(self):
+        requests, responses = os.pipe(), os.pipe()
+        for descriptor in (*requests, *responses):
+            self.addCleanup(os.close, descriptor)
+        # The request waits in one pipe, and no reply ever arrives in the other.
+        peer = scale.Peer(responses[0], requests[1], 600, lsp=False)
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            ptah.BoundedPeer(peer, started + .2).call("tools/call", {})
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(peer.timeout, 600)
 
 
 BEFORE_EDIT = {"backendEpoch": 1, "contextId": "c-a", "generation": 8}
@@ -423,6 +479,12 @@ class ReduceResultTests(unittest.TestCase):
         result = complete_result()
         result["checkouts"]["worktreeA"]["changes"] = {"go.work": "changed"}
         self.assertEqual(ptah.reduce_result(result, FIXTURE)["checks"]["worktreeA"], "FAIL")
+        for worktree in ({"status": "PASS", "changes": {"go.work": "removed"}, "remaining": ["go.work"]},
+                         {"status": "PASS", "changes": {"go.work": "removed"}}):
+            with self.subTest(worktreeA=worktree):
+                result = complete_result()
+                result["checkouts"]["worktreeA"] = worktree
+                self.assertEqual(ptah.reduce_result(result, FIXTURE)["checks"]["worktreeA"], "FAIL")
 
 
 class WorkspaceRemovalTests(unittest.TestCase):
@@ -438,8 +500,7 @@ class WorkspaceRemovalTests(unittest.TestCase):
 
     def checkpoints(self):
         """Run the first-lifetime check, then reduce the final record; return the reduced worktreeA check."""
-        ptah.check_a(guard.snapshot_checkout(self.root), self.baseline, FIXTURE["editAuthority"],
-                     dict.fromkeys(["go.work"], "removed"), "the workspace removal")
+        ptah.check_removed(self.root, self.baseline, FIXTURE["editAuthority"], ["go.work"])
         result = complete_result()
         result["checkouts"]["worktreeA"] = ptah.worktree_a_after(self.baseline, self.root, ["go.work"])
         return ptah.reduce_result(result, FIXTURE)
@@ -455,21 +516,46 @@ class WorkspaceRemovalTests(unittest.TestCase):
             self.checkpoints()
         result = complete_result()
         result["checkouts"]["worktreeA"] = ptah.worktree_a_after(self.baseline, self.root, ["go.work"])
-        self.assertEqual(result["checkouts"]["worktreeA"], {"status": "PASS", "changes": {"go.work": "changed"}})
+        self.assertEqual(result["checkouts"]["worktreeA"], {"status": "PASS", "changes": {"go.work": "changed"},
+                                                            "remaining": ["go.work"]})
         self.assertEqual(ptah.reduce_result(result, FIXTURE)["checks"]["worktreeA"], "FAIL")
+
+    def test_an_entry_left_at_the_workspace_path_fails_at_both_checkpoints(self):
+        """The snapshot lists only files and links, so an empty directory reads as a removal there."""
+        (self.root / "go.work").unlink()
+        (self.root / "go.work").mkdir()
+        self.assertEqual(ptah.changes(self.baseline, guard.snapshot_checkout(self.root), ["go.work"])[1],
+                         {"go.work": "removed"})
+        with self.assertRaisesRegex(navigation.CandidateFailure, r"left an entry at \['go.work'\] in worktree A"):
+            self.checkpoints()
+        result = complete_result()
+        result["checkouts"]["worktreeA"] = ptah.worktree_a_after(self.baseline, self.root, ["go.work"])
+        self.assertEqual(result["checkouts"]["worktreeA"]["remaining"], ["go.work"])
+        self.assertEqual(ptah.reduce_result(result, FIXTURE)["checks"]["worktreeA"], "FAIL")
+
+    @unittest.skipUnless(ptah.os.name == "posix", "creates a symbolic link")
+    def test_a_dangling_link_at_the_workspace_path_is_not_a_removal(self):
+        (self.root / "go.work").unlink()
+        (self.root / "go.work").symlink_to(self.root / "missing.work")
+        with self.assertRaises(navigation.CandidateFailure):
+            self.checkpoints()
+        self.assertEqual(ptah.remaining_entries(self.root, ["go.work", "go.work.sum"]), ["go.work"])
 
 
 class StoreDrainTests(unittest.TestCase):
-    def test_a_store_that_saved_nothing_is_blocked(self):
-        for saved in ({}, {"saved": 0, "failed": 0, "dropped": 0, "pending": 0},
-                      {"saved": 0, "failed": 4, "dropped": 0, "pending": 0}):
-            with self.subTest(saved=saved), self.assertRaisesRegex(ptah.Blocked, "saved no artifacts"):
+    def test_a_store_without_a_writer_or_without_writes_is_blocked(self):
+        # The daemon reports no counters when the store is unavailable; wait_for_saves then returns {}.
+        for saved, reason in (({}, "no artifact store writer"),
+                              ({"saved": 0, "failed": 0, "dropped": 0, "pending": 0}, "attempted no artifact writes")):
+            with self.subTest(saved=saved), self.assertRaisesRegex(ptah.Blocked, reason):
                 ptah.drained_store(saved)
 
-    def test_failed_or_dropped_writes_after_saves_fail(self):
+    def test_failed_or_dropped_writes_fail_with_or_without_saves(self):
         ptah.drained_store({"saved": 6703, "failed": 0, "dropped": 0, "pending": 0})
         for saved, reason in (({"saved": 6703, "failed": 2, "dropped": 0}, "failed 2 and dropped 0"),
-                              ({"saved": 6703, "failed": 0, "dropped": 1}, "failed 0 and dropped 1")):
+                              ({"saved": 6703, "failed": 0, "dropped": 1}, "failed 0 and dropped 1"),
+                              ({"saved": 0, "failed": 4, "dropped": 0, "pending": 0}, "failed 4 and dropped 0"),
+                              ({"saved": 0, "failed": 0, "dropped": 3, "pending": 0}, "failed 0 and dropped 3")):
             with self.subTest(saved=saved), self.assertRaisesRegex(navigation.CandidateFailure, reason):
                 ptah.drained_store(saved)
 
@@ -742,12 +828,16 @@ class StatusMappingTests(unittest.TestCase):
 
 
 class OutputPathTests(unittest.TestCase):
-    def main(self, place):
-        """Run main with the output that place returns; return the exit code, stderr and whether run started."""
+    def main(self, place, inspect=None):
+        """Run main with the output that place returns; return the exit code, stderr and whether run started.
+
+        inspect, if given, sees the directory and the output before they are removed.
+        """
         with tempfile.TemporaryDirectory(prefix="ptah-output-") as directory:
             work = Path(directory).resolve()
             repository = work / "prepared" / "repository"
             repository.mkdir(parents=True)
+            (repository / "main.go").write_bytes(b"package main\n")
             (work / "manifest.json").write_text("{}")
             output = place(work, repository)
             argv = ["--prepared", str(work / "prepared"), "--scope", "s", "--oracle", "o", "--output", str(output),
@@ -762,6 +852,8 @@ class OutputPathTests(unittest.TestCase):
                     redirect_stderr(io.StringIO()) as stderr:
                 code = ptah.main(argv)
             self.assertEqual(guard.snapshot_checkout(repository)["sha256"], before)
+            if inspect:
+                inspect(work, output)
             return code, stderr.getvalue(), started.called, output.resolve().is_file()
 
     def test_an_output_inside_the_prepared_checkout_is_refused_before_the_run(self):
@@ -787,6 +879,49 @@ class OutputPathTests(unittest.TestCase):
     def test_an_output_outside_the_checkout_is_written(self):
         code, _, started, written = self.main(lambda work, repository: work / "result.json")
         self.assertEqual((code, started, written), (0, True, True))
+
+    def test_an_output_that_cannot_be_created_is_refused_before_the_run(self):
+        def directory(work, repository):
+            (work / "results").mkdir()
+            return work / "results"
+        for name, place, reason in (("missing directory", lambda work, _: work / "missing" / "result.json",
+                                     "the directory of --output does not exist"),
+                                    ("directory", directory, "--output names a directory")):
+            with self.subTest(case=name):
+                code, stderr, started, _ = self.main(place)
+                self.assertEqual((code, started), (2, False))
+                self.assertIn(reason, stderr)
+
+    @unittest.skipUnless(ptah.os.name == "posix" and ptah.os.geteuid() != 0, "needs POSIX permissions without root")
+    def test_an_unwritable_output_directory_is_refused_before_the_run(self):
+        def locked(work, repository):
+            # Empty, so the temporary directory can still be removed.
+            (work / "locked").mkdir(mode=0o500)
+            return work / "locked" / "result.json"
+        code, stderr, started, _ = self.main(locked)
+        self.assertEqual((code, started), (2, False))
+        self.assertIn("the directory of --output is not writable", stderr)
+
+    def test_a_hard_link_to_a_checkout_file_is_replaced_not_written_through(self):
+        def linked(work, repository):
+            os.link(repository / "main.go", work / "result.json")
+            return work / "result.json"
+
+        def inspect(work, output):
+            self.assertEqual((work / "prepared" / "repository" / "main.go").read_bytes(), b"package main\n")
+            self.assertFalse(output.samefile(work / "prepared" / "repository" / "main.go"))
+            self.assertEqual(json.loads(output.read_text())["status"], "PASS")
+            self.assertEqual(sorted(path.name for path in work.iterdir()), ["manifest.json", "prepared", "result.json"])
+        code, _, started, written = self.main(linked, inspect)
+        self.assertEqual((code, started, written), (0, True, True))
+
+    def test_a_late_write_failure_is_reported_without_a_partial_file(self):
+        def inspect(work, output):
+            self.assertEqual(sorted(path.name for path in work.iterdir()), ["manifest.json", "prepared"])
+        with mock.patch.object(ptah.os, "replace", side_effect=OSError(28, "No space left on device")):
+            code, stderr, started, written = self.main(lambda work, repository: work / "result.json", inspect)
+        self.assertEqual((code, started, written), (1, True, False))
+        self.assertIn("the PASS result could not be written: [Errno 28] No space left on device", stderr)
 
     def test_the_disposable_worktrees_are_refused(self):
         prepared, work = Path("/prepared"), Path("/tmp/si-ptah-x")
@@ -826,7 +961,9 @@ class WorktreeCleanupTests(unittest.TestCase):
             if Path(args[3]).exists():
                 ptah.shutil.rmtree(args[3])
         elif args[:2] == ("worktree", "list"):
-            return "".join(f"worktree {left}\nHEAD {'0' * 40}\ndetached\n\n" for left in sorted(self.registered))
+            end = "\0" if "-z" in args else "\n"
+            return "".join(f"worktree {left}{end}HEAD {'0' * 40}{end}detached{end}{end}"
+                           for left in sorted(self.registered))
         else:
             self.fail(f"unexpected git command {args}")
         return ""
@@ -873,28 +1010,59 @@ class WorktreeCleanupTests(unittest.TestCase):
         self.assertEqual(self.calls.count(("worktree", "remove")), 2)
         self.assertEqual(self.registered, {self.STALE})
 
+    @unittest.skipUnless(ptah.os.name == "posix", "a file name cannot hold a newline")
+    def test_a_registration_under_a_path_with_a_newline_is_dropped_by_its_path(self):
+        self.work = self.work.parent / "line\nbreak" / "trees"
+        self.work.parent.mkdir()
+        self.fail_remove = {"a": 1}
+        problems = self.enter()
+        self.assertEqual(len(problems), 1)
+        self.assertEqual(self.registered, {self.STALE})
+
+    def registrations(self, repository, env):
+        listed = scale.git(repository, "worktree", "list", "--porcelain", "-z", env=env)
+        return [Path(field.removeprefix("worktree ")).resolve() for field in listed.split("\0")
+                if field.startswith("worktree ")]
+
     def test_an_unrelated_stale_registration_survives_in_a_real_repository(self):
-        env = ptah.git_environment()
         base = self.work.parent
-        repository = base / "repository"
-        repository.mkdir()
-        (repository / "a.go").write_bytes(b"package a\n")
+        repository, decoy = base / "repository", base / "decoy"
+        for item in (repository, decoy):
+            item.mkdir()
+            (item / "a.go").write_bytes(b"package a\n")
+        clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        scale.git(decoy, "init", "-q", env=dict(clean, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull))
+        # A caller's repository settings, as during a bisect, must not redirect the test's or the driver's git.
+        inherited = {"GIT_DIR": str(decoy / ".git"), "GIT_WORK_TREE": str(decoy),
+                     "GIT_INDEX_FILE": str(decoy / ".git" / "index")}
+        with mock.patch.dict(os.environ, inherited):
+            env = ptah.git_environment()
+        self.assertFalse({key for key in env if key.startswith("GIT_")} - {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"})
         scale.git(repository, "-c", "init.defaultBranch=main", "init", "-q", env=env)
         scale.git(repository, "add", "a.go", env=env)
         author = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
                   "GIT_COMMITTER_EMAIL": "t@example.com"}
         scale.git(repository, "commit", "-q", "-m", "base", env=dict(env, **author))
         revision = scale.git(repository, "rev-parse", "HEAD", env=env)
+        self.assertFalse((decoy / ".git" / "index").exists())
         stale = base / "stale"
         scale.git(repository, "worktree", "add", "--quiet", "--detach", str(stale), revision, env=env)
         ptah.shutil.rmtree(stale)
+        real_git, failed = scale.git, []
+
+        def git(root, *args, env):
+            # The first remove of A fails, so its registration is found in git's own listing and removed.
+            if args[:2] == ("worktree", "remove") and Path(args[3]).name == "a" and not failed:
+                failed.append(args[3])
+                raise subprocess.CalledProcessError(128, "git worktree remove")
+            return real_git(root, *args, env=env)
         problems = []
-        with ptah.worktrees(repository, revision, self.work, env, problems) as roots:
-            self.assertTrue(all((root / "a.go").is_file() for root in roots))
-        listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
-        registered = [line.removeprefix("worktree ") for line in listed.splitlines() if line.startswith("worktree ")]
-        self.assertEqual(registered, [str(repository), str(stale)])
-        self.assertEqual(problems, [])
+        with mock.patch.object(ptah.scale, "git", git):
+            with ptah.worktrees(repository, revision, self.work, env, problems) as roots:
+                self.assertTrue(all((root / "a.go").is_file() for root in roots))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("git worktree remove a failed", problems[0])
+        self.assertEqual(self.registrations(repository, env), [repository.resolve(), stale.resolve()])
         self.assertEqual(list(self.work.iterdir()), [])
 
 
@@ -1000,12 +1168,15 @@ class AnswerTimingTests(unittest.TestCase):
         self.assertEqual((observed["retries"], self.closed), (["not_ready"], 2))
 
     def test_a_client_that_answers_but_does_not_shut_down_fails_without_a_retry(self):
-        failure = subprocess.TimeoutExpired("goplsd mcp", 5)
-        with self.assertRaisesRegex(navigation.CandidateFailure, "answered but did not shut down"):
-            self.attach([local(), local()], failure=failure)
-        self.assertEqual(self.reads, 1)
-        with self.assertRaisesRegex(navigation.CandidateFailure, "differs from the independent oracle"):
-            self.attach([released()], failure=failure)
+        for failure in (subprocess.TimeoutExpired("goplsd mcp", 5),
+                        ptah.ClientExit("the ptah-indexed-default client exited with status 1")):
+            with self.subTest(failure=failure):
+                self.reads = 0
+                with self.assertRaisesRegex(navigation.CandidateFailure, "answered but did not shut down"):
+                    self.attach([local(), local()], failure=failure)
+                self.assertEqual(self.reads, 1)
+                with self.assertRaisesRegex(navigation.CandidateFailure, "differs from the independent oracle"):
+                    self.attach([released()], failure=failure)
 
     def test_the_await_time_leaves_out_the_trace_shutdown(self):
         with ExitStack() as stack:
@@ -1013,6 +1184,63 @@ class AnswerTimingTests(unittest.TestCase):
             observed = ptah.await_answers(SimpleNamespace(pid=1), "peer", self.tree, local(), self.clock() + 60,
                                           successor=BEFORE_EDIT)
         self.assertEqual(observed["elapsedMs"], 2000)
+
+
+# Answers MCP initialize, reads until its input closes, then exits with the status in argv[1] or keeps running.
+FAKE_CLIENT = """import json, sys, time
+request = json.loads(sys.stdin.readline())
+sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {}}) + "\\n")
+sys.stdout.flush()
+for _ in sys.stdin:
+    pass
+if sys.argv[1] == "hang":
+    time.sleep(60)
+sys.exit(int(sys.argv[1]))
+"""
+
+
+class ClientExitTests(unittest.TestCase):
+    """A client that scale.process has to terminate, or that exits with an error, fails after its work is done."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="ptah-client-")
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve()
+        (self.work / "client.py").write_text(FAKE_CLIENT, encoding="utf-8")
+
+    def attach(self, behavior, body=None):
+        real = scale.process
+
+        def process(argv, env, cwd, role, sampler):
+            self.assertEqual(argv[1:3], ["mcp", "--root"])
+            return real([sys.executable, str(self.work / "client.py"), behavior], env, cwd, role, sampler)
+        tree = SimpleNamespace(root=self.work, env=dict(os.environ))
+        args = SimpleNamespace(broker=Path("goplsd"), timeout=30)
+        with mock.patch.object(ptah.scale, "process", process), mock.patch.object(ptah, "CLIENT_EXIT_SECONDS", .5):
+            with ptah.client(args, self.work / "run", tree) as peer:
+                self.assertIsInstance(peer, scale.Peer)
+                if body:
+                    body()
+
+    def test_a_client_that_exits_cleanly_passes(self):
+        self.attach("0")
+
+    def test_a_client_that_exits_with_an_error_fails(self):
+        with self.assertRaisesRegex(ptah.ClientExit, "the ptah-indexed-default client exited with status 3"):
+            self.attach("3")
+
+    def test_a_client_that_must_be_terminated_fails(self):
+        started = time.monotonic()
+        with self.assertRaisesRegex(ptah.ClientExit, "still running 0.5 s after its input closed and had to be "
+                                                     "terminated"):
+            self.attach("hang")
+        self.assertLess(time.monotonic() - started, 20)
+
+    def test_an_error_in_the_body_is_not_replaced(self):
+        def fail():
+            raise navigation.CandidateFailure("wrong answer")
+        with self.assertRaisesRegex(navigation.CandidateFailure, "wrong answer"):
+            self.attach("3", fail)
 
 
 NESTED_ONLY = "cache/download/example.com/telemetry/@v/v1.48.0.mod"
@@ -1334,6 +1562,42 @@ def read_only(root):
     return restore
 
 
+class ReadOnlyCachesTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="ptah-guard-")
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve()
+        self.cache = self.work / "released"
+        write_files(self.cache, {"example.com/old@v1.0.0/old.go": b"package old\n", DAMAGED_HASH: b"",
+                                 "cache/download/example.com/old/@v/v1.0.0.zip": b"zip\n"})
+
+    def test_the_union_and_private_copies_leave_a_prepared_cache_unchanged(self):
+        with ptah.read_only_caches([self.cache]) as changed:
+            ptah.union_module_cache([self.cache], self.work / "union")
+            copies, _ = ptah.private_caches([self.cache], self.work)
+            repair_zip_hash(copies[self.cache])
+            repair_zip_hash(self.work / "union")
+            self.assertEqual(changed(), [])
+        self.assertTrue((copies[self.cache] / "example.com/old@v1.0.0/old.go").samefile(
+            self.cache / "example.com/old@v1.0.0/old.go"))
+        self.assertEqual((self.cache / DAMAGED_HASH).read_bytes(), b"")
+
+    def test_a_change_to_a_prepared_cache_is_caught(self):
+        def through_link():
+            os.link(self.cache / DAMAGED_HASH, self.work / "linked.ziphash")
+            repair_zip_hash(self.cache)
+
+        def added():
+            (self.cache / "example.com/old@v1.0.0/new.go").write_bytes(b"package old\n")
+        for name, change, path in (("in place", through_link, DAMAGED_HASH),
+                                   ("added", added, "example.com/old@v1.0.0/new.go")):
+            with self.subTest(change=name):
+                with self.assertRaisesRegex(guard.EvidenceError, f"a prepared module cache changed: \\['{path}'\\]"):
+                    with ptah.read_only_caches([self.cache]) as changed:
+                        change()
+                        self.assertEqual(changed(), [path])
+
+
 class UnionModuleCacheTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="ptah-union-")
@@ -1491,14 +1755,16 @@ class PreflightTests(unittest.TestCase):
             scale.dump(work / "oracle.json", {"answers": {name: {} for name in ROOT}, "checkouts": {
                 "source": {"afterSHA256": guard.snapshot_checkout(repository)["sha256"]}}})
             scale.dump(work / "manifest.json", {"format": 1, "variant": "v0.24.0-goplsd.4"})
+            # A file that exists on every platform; run digests the broker before the scenario.
+            (work / "tool").write_bytes(b"tool\n")
             sdk = write_scope(work / "sdk", "provider-sdk", repository, "provider-sdk", work / "modcache")
             parser = write_scope(work / "sqlsyntax", "sqlsyntax", repository, "sqlsyntax", work / "modcache",
                                  **(sqlsyntax or {}))
             argv = ["--prepared", str(work / "prepared"), "--scope", str(work / "released.json"),
                     "--oracle", str(work / "oracle.json"), "--output", str(work / "result.json"),
                     "--provider-sdk-scope", str(sdk), "--sqlsyntax-scope", str(parser),
-                    "--broker", "/bin/sh", "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json"),
-                    "--go", "/bin/sh"]
+                    "--broker", str(work / "tool"), "--backend", str(work / "tool"),
+                    "--backend-manifest", str(work / "manifest.json"), "--go", str(work / "tool")]
             with ExitStack() as stack:
                 stack.enter_context(mock.patch.object(ptah.restart, "verify_inputs"))
                 stack.enter_context(mock.patch.object(ptah.scale, "resolve_go", lambda go: go))
@@ -1524,16 +1790,29 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual((code, result["status"]), (1, "BLOCKED"))
         self.assertEqual(result["tools"], dict(self.TOOLS, backendVersion="v0.24.0-goplsd.4"))
         self.assertEqual(result["driverSHA256"], scale.digest(Path(ptah.__file__)))
+        self.assertEqual(result["candidateSHA256"], hashlib.sha256(b"tool\n").hexdigest())
+
+
+DAMAGED_HASH = "cache/download/example.com/old/@v/v1.0.0.ziphash"
+
+
+def repair_zip_hash(cache):
+    """Rewrite a damaged zip hash in place, as Go's checkMod does in whatever cache it reads."""
+    if (cache / DAMAGED_HASH).exists():
+        with (cache / DAMAGED_HASH).open("r+b") as record:
+            record.truncate(0)
+            record.write(b"h1:repaired=")
 
 
 class ScenarioCacheTests(unittest.TestCase):
-    def test_workspace_steps_read_the_union_and_nested_oracles_their_own_caches(self):
+    def test_workspace_steps_read_the_union_and_other_selections_private_copies(self):
         with tempfile.TemporaryDirectory(prefix="ptah-scenario-") as directory:
             work = Path(directory).resolve()
             caches = {name: work / name for name in ("released", "provider-sdk", "sqlsyntax")}
-            write_files(caches["released"], {"example.com/old@v1.0.0/old.go": b"package old\n"})
+            write_files(caches["released"], {"example.com/old@v1.0.0/old.go": b"package old\n", DAMAGED_HASH: b""})
             write_files(caches["provider-sdk"], {NESTED_ONLY: b"module example.com/telemetry\n"})
             write_files(caches["sqlsyntax"], {"example.com/parser@v0.3.0/parser.go": b"package parser\n"})
+            sources = [tree_state(cache) for cache in caches.values()]
             root_a, root_b = work / "a", work / "b"
             write_files(root_a, {"cmd/main.go": b"package main\n", "internal/released/r.go": b"package r\n"})
             root_b.mkdir()
@@ -1542,6 +1821,7 @@ class ScenarioCacheTests(unittest.TestCase):
             def build_tree(args, base, tree_work, repository, root, queries, gowork, modules, *, profile_id,
                            tests=True):
                 trees.append((profile_id, base["moduleCache"]))
+                repair_zip_hash(Path(base["moduleCache"]))
                 if profile_id == "ptah-local-workspace":
                     raise ptah.Blocked("stop after the workspace check")
                 return SimpleNamespace(queries=[{"id": "test", "scope": "test"}], files=set(),
@@ -1572,19 +1852,26 @@ class ScenarioCacheTests(unittest.TestCase):
                     source = {"corpus": FIXTURE["corpus"], "revision": FIXTURE["revision"]}
                     ptah.scenario(SimpleNamespace(go=Path("/go/bin/go"), timeout=5), work, stack, FIXTURE, None,
                                   work / "repository", source, campaign_spec(caches["released"]), scopes, {}, result)
+            # The prepared-cache guard on the stack has run; no Go step wrote to a prepared cache.
+            self.assertEqual([tree_state(cache) for cache in caches.values()], sources)
             union = work / "modcache"
-            self.assertEqual(trees, [("provider-sdk", str(caches["provider-sdk"])),
-                                     ("sqlsyntax", str(caches["sqlsyntax"])),
-                                     ("ptah-released-sibling", str(caches["released"])),
-                                     ("ptah-workspace-removed", str(caches["released"])),
+            self.assertEqual(trees, [("provider-sdk", str(work / "modcache-1")),
+                                     ("sqlsyntax", str(work / "modcache-2")),
+                                     ("ptah-released-sibling", str(work / "modcache-0")),
+                                     ("ptah-workspace-removed", str(work / "modcache-0")),
                                      ("ptah-local-workspace", str(union))])
+            self.assertEqual((work / "modcache-0" / DAMAGED_HASH).read_bytes(), b"h1:repaired=")
+            self.assertEqual(result["moduleCacheCopies"], [
+                {"linked": 1, "copied": 0, "metadata": 1, "shared": 0, "versionLists": 0},
+                {"linked": 0, "copied": 0, "metadata": 1, "shared": 0, "versionLists": 0},
+                {"linked": 1, "copied": 0, "metadata": 0, "shared": 0, "versionLists": 0}])
             self.assertTrue(all(env["GOMODCACHE"] == str(union) for _, _, env in go.commands))
             # Online fill first, then the offline checks; the strict load needs what the fill added.
             self.assertEqual(["GOPROXY" in env for command, _, env in go.commands if command[0] == "list"],
                              [False, True, True])
             self.assertEqual(result["workspaceFill"]["patterns"], ["./cmd/...", "./internal/released/..."])
             self.assertEqual(list(result["workspaceFill"]["added"]["modules"]), [f"{TELEMETRY}@v1.48.0"])
-            self.assertEqual(result["moduleCache"], {"linked": 2, "copied": 0, "metadata": 1, "shared": 0,
+            self.assertEqual(result["moduleCache"], {"linked": 2, "copied": 0, "metadata": 2, "shared": 0,
                                                      "versionLists": 0})
             self.assertEqual(result["workspaceModules"], {"localReplacements": [], "moduleGraphListed": False})
             self.assertEqual(result["stage"], "workspace oracles")

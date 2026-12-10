@@ -1031,8 +1031,13 @@ digest and variant, and the Go executable's digest and `go version` output,
 the same identity the oracle record is bound to; and the driver file's
 digest as `driverSHA256`. `--output` must resolve, after symbolic links,
 outside the prepared checkout and outside the driver's temporary directory
-that holds both disposable worktrees. Otherwise the driver exits with
-status 2 before it starts and writes no result.
+that holds both disposable worktrees, and its directory must exist and be
+writable. Otherwise the driver exits with status 2 before it starts and
+writes no result. The result is written to a new file in that directory
+and then renamed over `--output`, so an existing file there is replaced,
+never written through; a hard link to it keeps its bytes. If that late
+write fails, the driver prints the status, the reason, and the error, and
+exits with status 1.
 
 Worktree A's workspace uses the checkout's `provider-sdk` and `sqlsyntax`
 modules. Their `go.mod` files can require newer modules than the released
@@ -1046,17 +1051,29 @@ a missing or damaged zip hash in place, and opens lock files for writing.
 A file that two caches hold with different bytes, a symbolic link, or an
 interrupted extraction is BLOCKED. Version lists are merged. VCS mirrors
 and the checksum database cache are left out because GOPROXY and GOSUMDB
-are off. The prepared caches are not changed. Put the temporary directory
-on the file system that holds the prepared profiles, or the union is a
-full copy.
+are off. Any Go command that loads a module's packages can rewrite that
+module's zip hash in place, so no step reads a prepared cache directly:
+the released, workspace-removed, and nested-module selections, their
+oracles, and the nested-module daemons read private copies of their own
+profiles' caches, made in the same way as the union and recorded in
+`moduleCacheCopies`. The driver checks that every prepared cache keeps the
+same files with the same sizes, file identities, and modification times,
+once before the product runs, where a change is BLOCKED, and again at the
+end, where it is FAIL. Put the
+temporary directory on the file system that holds the prepared profiles,
+or the union and each copy is a full copy.
 
 The driver adds two disposable worktrees at the pinned revision and runs
 `go work init` offline in worktree A; the generated `go.work` must match the
-recorded bytes, and Go must discover it in A only. Cleanup removes A and B
-by their exact paths. A registration that a failed remove or add leaves
-behind is removed by its path once the directory is deleted; the prepared
-repository's other worktree registrations, stale or not, are left alone.
-Cleanup problems are recorded in `worktreeCleanup`.
+recorded bytes, and Go must discover it in A only. Git runs without the
+caller's `GIT_` variables, so a `GIT_DIR` exported during a bisect cannot
+point it at another repository. Cleanup removes A and B by their exact
+paths. A registration that a failed remove or add leaves behind is removed
+by its path once the directory is deleted. The driver finds it in
+`git worktree list --porcelain -z` by comparing resolved paths, so a path
+with a newline or one that Git prints with forward slashes on Windows still
+matches; the prepared repository's other worktree registrations, stale or
+not, are left alone. Cleanup problems are recorded in `worktreeCleanup`.
 
 The prepared caches still miss modules that A's workspace needs. In
 workspace mode the local modules pull further root-module packages into
@@ -1097,14 +1114,15 @@ local replacement. The result records those files, whether the listing
 ran, the digest of `go.work.sum`, and the step that wrote it.
 
 The workspace oracles and edit oracles for A read the filled union cache.
-The nested-module oracles and their daemons read their own profiles' caches,
-and B's oracles read the released profile's cache. One Git-discovered
-project with an empty `gowork` profile serves both worktrees through one
-daemon, so the registration stays fixed while A's workspace changes. That
-daemon has a single GOMODCACHE, the union, which B reads as well. B's
-`go.mod` and `go.sum` still select the released versions, a module version
-has the same bytes in every cache, and B's answers are compared with its
-released-cache oracle, which must match the qualified released oracle.
+The nested-module oracles and their daemons read private copies of their
+own profiles' caches, and B's oracles read a private copy of the released
+profile's cache. One Git-discovered project with an empty `gowork` profile
+serves both worktrees through one daemon, so the registration stays fixed
+while A's workspace changes. That daemon has a single GOMODCACHE, the
+union, which B reads as well. B's `go.mod` and `go.sum` still select the
+released versions, a module version has the same bytes in every cache, and
+B's answers are compared with its released-cache oracle, which must match
+the qualified released oracle.
 Private gopls answers every valid source state before the daemon starts:
 - The root queries resolve to the released `provider-sdk` and `sqlsyntax`
   modules in B and to the local modules in A. Both lifetimes compare A and B
@@ -1121,25 +1139,35 @@ Private gopls answers every valid source state before the daemon starts:
   repair a new connection must answer within `maxRecoveryMs`, measured
   from the repair to the arrival of the correct answer. Every recorded
   `elapsedMs` ends when the answer arrives, so it leaves out the client's
-  shutdown and the trace's; a client that answers but does not shut down
-  is FAIL. The old connection may answer from the repaired state or end
+  shutdown and the trace's. Every MCP client the driver attaches must exit
+  with status 0 within 2 seconds after its input closes; one that has to
+  be terminated, or exits with another status, is FAIL after its answers
+  are judged. The old connection may answer from the repaired state or end
   with a retired-binding error. The repaired bytes equal the pre-edit
   ones, so its answer must come from a later generation of the pre-edit
   context, or from the context that served the new connection; the result
   keeps the identity of each reply and the pre-edit identity as
-  `residentBefore`. After a retired-binding error it is asked again for
-  up to 10 seconds, at least once, and every reply must be another
-  retired-binding error or the current answer.
+  `residentBefore`. After the first retired-binding error it is watched
+  for 10 seconds, even past the step's deadline, and no request runs past
+  the end of the watch. It is asked again until then and at least once
+  more, and every reply must be another retired-binding error or the
+  current answer. A follow-up that gets no reply within the watch is FAIL;
+  a later request still open when the watch ends is recorded as
+  `unanswered` and ends the watch.
 - Removing A's workspace returns it to the released answers, with the same
   rule for the old connection. The generated inputs must be removed, not
   rewritten: right after the removal and at the end of the run, a
-  `go.work` or `go.work.sum` with other bytes is FAIL, and the result
-  records the change kind of each path in A. Before the restart, the first
-  daemon's artifact saves must drain. A store that saved nothing cannot
-  exercise the restart and is BLOCKED; once it saved, a failed or dropped
-  write is FAIL. The result keeps the store counters in both cases. A
-  restart over the same store must report store hits and no store errors,
-  and recreating and removing the workspace again repeats both switches.
+  `go.work` or `go.work.sum` with other bytes is FAIL, and so is any entry
+  left at either path, such as a directory or a dangling link. The result
+  records the change kind of each path in A and, at the end, the generated
+  paths that still exist as `remaining`. Before the restart, the first
+  daemon's artifact saves must drain. A daemon that reports no store
+  counters runs without its store writer, as when the store is unavailable,
+  and is BLOCKED, as is a writer that was given no artifacts. A write that
+  the writer failed or dropped is FAIL, even when no write succeeded. The
+  result keeps the store counters in each case. A restart over the same
+  store must report store hits and no store errors, and recreating and
+  removing the workspace again repeats both switches.
 - `provider-sdk` and `sqlsyntax` are opened as their own contexts with one
   main module. With tests, the answers must match the nested profiles'
   oracles; without tests, the test query must be refused with

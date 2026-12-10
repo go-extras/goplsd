@@ -63,7 +63,10 @@ PHASES = ("baseline", "dependencyEdit", "bodyEdit", "rename", "invalidAPI", "rep
 REVISION = re.compile(r"[0-9a-f]{40}")
 # After a retired-binding error the old connection is watched this long, and
 # at least once more, so a later answer from the old state is still caught.
+# Every request in the watch ends by its cutoff.
 RETIRED_WATCH_SECONDS = 10
+# An MCP client must exit with status 0 this long after its input closes.
+CLIENT_EXIT_SECONDS = 2
 # Offline Go commands read neither VCS mirrors nor the checksum database cache
 # (GOPROXY and GOSUMDB are off), and both hold files that change in place.
 UNSHARED_CACHE = (("cache", "vcs"), ("cache", "download", "sumdb"))
@@ -288,7 +291,9 @@ def retired_verdict(outcomes):
     The connection may wait while not ready, follow the new state, or end with
     a retired-binding error. After such an error every later reply must be
     another retired-binding error or the current answer, and there must be at
-    least one later reply. An answer from the old state always fails.
+    least one later reply. An answer from the old state always fails. A
+    request that is still open at the cutoff ends the outcomes unanswered;
+    that is FAIL unless a reply already followed the retired-binding error.
     """
     if not outcomes:
         return "FAIL", "the existing connection was not asked"
@@ -298,6 +303,11 @@ def retired_verdict(outcomes):
         if kind == "ok":
             if outcome.get("matches") is not True:
                 return "FAIL", "the existing connection answered from a previous source state"
+        elif kind == "unanswered":
+            if retired_at is None:
+                return "FAIL", "the existing connection did not reply before the deadline"
+            if index == retired_at + 1:
+                return "FAIL", "the existing connection did not reply within the watch after a retired-binding error"
         elif kind == "invalid":
             return "FAIL", ("the existing connection returned an answer outside the current source state: "
                             f"{outcome.get('message')}")
@@ -419,10 +429,10 @@ def reduce_result(result, fixture):
         if not observed.get("beforeSHA256") or observed.get("beforeSHA256") != observed.get("afterSHA256"):
             checks[name + "Checkout"] = ("FAIL", f"the {name} checkout changed")
     generated = checkouts.get("generated") or []
-    if ("go.work" not in generated
-            or checkouts.get("worktreeA") != {"status": "PASS", "changes": dict.fromkeys(generated, "removed")}):
+    removed = {"status": "PASS", "changes": dict.fromkeys(generated, "removed"), "remaining": []}
+    if "go.work" not in generated or checkouts.get("worktreeA") != removed:
         checks["worktreeA"] = ("FAIL", "worktree A changed outside the generated workspace inputs, "
-                                       "or a generated input was rewritten instead of removed")
+                                       "or a generated input was rewritten or left in place instead of removed")
     failed = {name: reason for name, (status, reason) in checks.items() if status != "PASS"}
     return {"status": "FAIL" if failed else "PASS",
             "reason": "; ".join(f"{key}: {value}" for key, value in failed.items()) or None,
@@ -430,7 +440,13 @@ def reduce_result(result, fixture):
 
 
 def git_environment():
-    return dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    """The caller's environment for git, without system or global configuration.
+
+    Every GIT_ variable is dropped: a caller's GIT_DIR, GIT_WORK_TREE or
+    GIT_INDEX_FILE, as during a bisect, would point git at another repository.
+    """
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    return dict(environment, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
 
 
 def nested_scope(path, fixture, key, source, repository, base):
@@ -557,6 +573,44 @@ def union_module_cache(caches, target):
     return counts
 
 
+def private_caches(caches, work):
+    """Copy each prepared module cache as the union is made, so Go's in-place writes reach only the copy.
+
+    Any Go command that loads a module's packages can rewrite its zip hash
+    in place (checkMod), so no step reads a prepared cache directly.
+    """
+    copies, counts = {}, []
+    for index, cache in enumerate(caches):
+        copies[cache] = work / f"modcache-{index}"
+        counts.append(union_module_cache([cache], copies[cache]))
+    return copies, counts
+
+
+@contextmanager
+def read_only_caches(caches):
+    """Require every prepared module cache to keep its files, sizes, identities and times while the caller runs.
+
+    Link counts are not compared, since the union and the private copies
+    link the files. The caller gets a function that lists the paths changed
+    so far, to check before the guard reports on exit.
+    """
+    before = [cache_files(cache) for cache in caches]
+
+    def changed():
+        paths = []
+        for cache, files in zip(caches, before):
+            after = cache_files(cache)
+            paths += sorted(relative for relative in files.keys() | after.keys()
+                            if relative not in files or relative not in after
+                            or files[relative][:2] + files[relative][3:] != after[relative][:2] + after[relative][3:])
+        return paths[:5]
+    try:
+        yield changed
+    finally:
+        if paths := changed():
+            raise guard.EvidenceError(f"a prepared module cache changed: {paths}")
+
+
 def served_tree(tree, cache):
     """The same selection as the daemon sees it, through the union module cache.
 
@@ -603,16 +657,18 @@ def worktrees(repository, revision, work, env, problems):
                 except OSError as error:
                     problems.append(f"could not delete worktree {name}: {error.strerror or error}")
         try:
-            listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+            listed = scale.git(repository, "worktree", "list", "--porcelain", "-z", env=env)
         except (OSError, subprocess.SubprocessError) as error:
             problems.append(f"git worktree list failed: {error}")
             listed = ""
-        # Only A and B live below work. A registration left by a failed remove or add is
-        # dropped by its exact path; with the directory gone, git removes just that entry.
-        prefix = str(work.resolve()) + os.sep
-        for line in listed.splitlines():
-            left = line.removeprefix("worktree ")
-            if line.startswith("worktree ") and left.startswith(prefix):
+        # A registration left by a failed remove or add is dropped by its exact path; with the
+        # directory gone, git removes just that entry. Fields end with NUL, so a path may hold a
+        # newline. Git may print a path differently from how it was given, such as C:/ on
+        # Windows, so resolved paths are compared.
+        owned = {(work / name).resolve() for name in ("a", "b")}
+        for field in listed.split("\0"):
+            left = field.removeprefix("worktree ")
+            if field.startswith("worktree ") and Path(left).resolve() in owned:
                 try:
                     scale.git(repository, "worktree", "remove", "--force", left, env=env)
                 except (OSError, subprocess.SubprocessError) as error:
@@ -818,14 +874,38 @@ def register(args, directory, env, root, filters, profile_map, name):
     return scale_request_path.control(args, directory, env, "project", "add", "--config", config)
 
 
+class ClientExit(RuntimeError):
+    """An MCP client did not exit with status 0 once its input closed."""
+
+
 @contextmanager
 def client(args, directory, tree, frontend="indexed", profile="default"):
+    """Attach one MCP client; after a body that completes, the client must exit cleanly.
+
+    Closing its input asks the client to exit. scale.process terminates a
+    client that has not exited after its own grace period and returns
+    normally, so the exit is checked here: a client still running after
+    CLIENT_EXIT_SECONDS, or one that exits with another status, raises
+    ClientExit once it has been stopped.
+    """
+    role = f"ptah-{frontend}-{profile}"
     command = [args.broker, "mcp", "--root", tree.root, "--runtime-dir", directory, "--" + frontend,
                "--profile", profile]
-    with scale.process(command, tree.env, tree.root, f"ptah-{frontend}-{profile}", None) as proc:
+    with scale.process(command, tree.env, tree.root, role, None) as proc:
         peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=False)
         peer.initialize(tree.root)
         yield peer
+        proc.stdin.close()
+        try:
+            proc.wait(timeout=CLIENT_EXIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        code = proc.returncode
+    if code is None:
+        raise ClientExit(f"the {role} client was still running {CLIENT_EXIT_SECONDS} s after its input closed "
+                         "and had to be terminated")
+    if code != 0:
+        raise ClientExit(f"the {role} client exited with status {code}")
 
 
 def attached_client(stack, args, directory, tree, deadline, frontend="indexed", profile="default"):
@@ -1002,10 +1082,27 @@ def settled_refusal(probe, deadline):
         time.sleep(.2)
 
 
-def connection_outcome(peer, tree, trace, expected):
-    """Ask an existing connection once and classify the reply, with its context identity, for retired_verdict."""
+class BoundedPeer:
+    """Ends every call of peer by the monotonic time cutoff, sooner than the peer's own timeout if need be."""
+
+    def __init__(self, peer, cutoff):
+        self.peer, self.cutoff = peer, cutoff
+
+    def call(self, method, params):
+        timeout = self.peer.timeout
+        self.peer.timeout = min(timeout, max(self.cutoff - time.monotonic(), 0))
+        try:
+            return self.peer.call(method, params)
+        finally:
+            self.peer.timeout = timeout
+
+
+def connection_outcome(peer, tree, trace, expected, cutoff):
+    """Ask an existing connection once, by cutoff; classify the reply and its context identity for retired_verdict."""
     try:
-        answers, context = read_answers(peer, tree, trace)
+        answers, context = read_answers(BoundedPeer(peer, cutoff), tree, trace)
+    except TimeoutError as error:
+        return {"kind": "unanswered", "message": str(error)}
     except scale.RPCError as error:
         return {"kind": "error", "code": error.failure, "message": str(error)}
     except ValueError as error:
@@ -1021,19 +1118,22 @@ def existing_connection(probe, deadline, watch=RETIRED_WATCH_SECONDS):
     """Probe an existing connection after a change and return every outcome.
 
     It waits while the connection is not ready and stops at the first answer.
-    After the first retired-binding error it keeps asking until the deadline,
-    cut to watch seconds, and at least once more.
+    The first retired-binding error replaces the deadline with a cutoff watch
+    seconds later, even past the deadline; the connection is asked until then,
+    and at least once more. probe takes the current cutoff and must end its
+    request by then, so the watch is a hard limit and a request still open at
+    the cutoff ends the outcomes unanswered.
     """
     outcomes, retired = [], False
     while True:
-        outcome = probe()
+        outcome = probe(deadline)
         outcomes.append(outcome)
         if outcome["kind"] != "error":
             return outcomes
         code = outcome["code"]
         if code in freshness.RETIRED:
             if not retired:
-                retired, deadline = True, min(deadline, time.monotonic() + watch)
+                retired, deadline = True, time.monotonic() + watch
             elif time.monotonic() >= deadline:
                 return outcomes
         elif retired or code not in ("not_ready", "timeout") or time.monotonic() >= deadline:
@@ -1099,10 +1199,22 @@ def recreate_workspace(root, inputs):
         (root / name).write_bytes(content)
 
 
+def remaining_entries(root, names):
+    """The names that still have a file system entry below root of any kind, such as a directory or a dangling link.
+
+    A checkout snapshot lists files and links only, so an empty directory
+    left at a removed path would look removed there.
+    """
+    return [name for name in names if os.path.lexists(root / name)]
+
+
 def worktree_a_after(baseline, root, generated):
-    """Compare A with its baseline after the scenario; reduce_result requires every generated input removed."""
+    """Compare A with its baseline after the scenario and list generated paths that still exist.
+
+    reduce_result requires every generated input removed and nothing left at its path.
+    """
     status, changed = changes(baseline, guard.snapshot_checkout(root), generated)
-    return {"status": status, "changes": changed}
+    return {"status": status, "changes": changed, "remaining": remaining_entries(root, generated)}
 
 
 def check_a(snapshot, baseline, allowances, expected, label):
@@ -1110,6 +1222,15 @@ def check_a(snapshot, baseline, allowances, expected, label):
     status, changed = changes(baseline, snapshot, allowances)
     if status != "PASS" or changed != expected:
         raise navigation.CandidateFailure(f"{label} changed {changed} in worktree A")
+
+
+def check_removed(root, baseline, allowances, generated):
+    """Require the generated inputs removed from A, not rewritten or replaced by another kind of entry."""
+    # Removed, not rewritten: a go.work with other bytes is still a workspace.
+    check_a(guard.snapshot_checkout(root), baseline, allowances, dict.fromkeys(generated, "removed"),
+            "the workspace removal")
+    if remaining := remaining_entries(root, generated):
+        raise navigation.CandidateFailure(f"the workspace removal left an entry at {remaining} in worktree A")
 
 
 def first_lifetime(args, directory, daemon, fixture, trees, oracles, states, inputs, result):
@@ -1216,8 +1337,9 @@ def first_lifetime(args, directory, daemon, fixture, trees, oracles, states, inp
         repair = attach_answers(args, directory, daemon, local, local_oracle, repaired_at,
                                 repaired_at + fixture["maxRecoveryMs"] / 1000, (*TRANSIENT, LOAD_FAILURE))
         with runtime.Trace() as trace:
-            resident = existing_connection(lambda: connection_outcome(peer_a, local, trace, local_oracle),
-                                           time.monotonic() + timeout)
+            resident = existing_connection(
+                lambda cutoff: connection_outcome(peer_a, local, trace, local_oracle, cutoff),
+                time.monotonic() + timeout)
         status, reason = repaired_verdict(resident, last_a, repair["context"]["identity"])
         in_budget = repair["elapsedMs"] <= fixture["maxRecoveryMs"]
         repair.update(status="PASS" if in_budget and status == "PASS" else "FAIL", reason=reason,
@@ -1230,8 +1352,9 @@ def first_lifetime(args, directory, daemon, fixture, trees, oracles, states, inp
         result["stage"] = "workspace removal"
         remove_workspace(local.root, inputs)
         with runtime.Trace() as trace:
-            old = existing_connection(lambda: connection_outcome(peer_a, local_off, trace, released_oracle),
-                                      time.monotonic() + timeout)
+            old = existing_connection(
+                lambda cutoff: connection_outcome(peer_a, local_off, trace, released_oracle, cutoff),
+                time.monotonic() + timeout)
         status, reason = retired_verdict(old)
         if status != "PASS":
             result["workspaceRemoved"] = {"status": "FAIL", "reason": reason, "oldConnection": old}
@@ -1240,9 +1363,7 @@ def first_lifetime(args, directory, daemon, fixture, trees, oracles, states, inp
         reconnected = attach_answers(args, directory, daemon, local_off, released_oracle, now, now + timeout)
         result["workspaceRemoved"] = {"status": "PASS", "oldConnection": old, "reconnected": reconnected,
                                       "sibling": sibling()}
-        # Removed, not rewritten: a go.work with other bytes is still a workspace.
-        check_a(guard.snapshot_checkout(local.root), baseline, authority, dict.fromkeys(inputs, "removed"),
-                "the workspace removal")
+        check_removed(local.root, baseline, authority, inputs)
 
 
 def second_lifetime(args, directory, daemon, env, trees, oracles, inputs, result):
@@ -1270,16 +1391,20 @@ def second_lifetime(args, directory, daemon, env, trees, oracles, inputs, result
 def drained_store(saved):
     """Judge the artifact store counters once the first daemon's saves have drained.
 
-    A store that saved nothing, including one the daemon reports no
-    counters for, cannot exercise the restart: BLOCKED. Once writes
-    succeed, the store setup works, so a failed or dropped write is a
-    product failure.
+    The daemon reports these counters only while its store writer runs; it
+    reports none when the store is unavailable, and that setup cannot
+    exercise the restart: BLOCKED. A write the writer failed or dropped is
+    a product failure, whether or not any write succeeded. A writer that
+    was given no artifacts at all is BLOCKED.
     """
-    if not saved.get("saved"):
-        raise Blocked("the first lifetime saved no artifacts, so this store setup cannot exercise the restart")
+    if not saved:
+        raise Blocked("the daemon reported no artifact store writer, so this store setup cannot exercise the restart")
     if saved.get("failed") or saved.get("dropped"):
         raise navigation.CandidateFailure(f"the first lifetime failed {saved.get('failed', 0)} and dropped "
                                           f"{saved.get('dropped', 0)} of its artifact writes")
+    if not saved.get("saved"):
+        raise Blocked("the first lifetime attempted no artifact writes, "
+                      "so this store setup cannot exercise the restart")
 
 
 def run_scenario(args, work, repository, fixture, trees, oracles, states, inputs, result):
@@ -1552,13 +1677,19 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, sco
     over that workspace reads one union of the three prepared caches. The
     union is then filled online with what the workspace selection needs; it
     is the only online step, and everything after it runs offline. The
-    released and nested oracles keep their own profiles' caches.
+    released and nested selections read private copies of their own
+    profiles' caches, so no step reads a prepared cache.
     """
     result["stage"] = "module cache"
     caches = module_caches(base, scopes)
+    changed_caches = stack.enter_context(read_only_caches(caches))
     union = work / "modcache"
     result["moduleCache"] = union_module_cache(caches, union)
     workspace_base = dict(base, moduleCache=str(union))
+    copies, result["moduleCacheCopies"] = private_caches(caches, work)
+
+    def private(spec):
+        return dict(spec, moduleCache=str(copies[Path(spec["moduleCache"]).resolve(strict=True)]))
 
     result["stage"] = "nested-module oracles"
     nested = {}
@@ -1566,8 +1697,8 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, sco
         recipe, _, _ = profiles.load_recipe(source, fixture["profiles"][key])
         queries = relative_queries(prepared, fixture["queries"][key], Path(module))
         # The nested profiles read the prepared checkout, as the campaign's nested cells do.
-        tree = build_tree(args, scopes[key], work / f"nested-{module}", repository, repository / module, queries,
-                          None, [module], profile_id=fixture["profiles"][key])
+        tree = build_tree(args, private(scopes[key]), work / f"nested-{module}", repository, repository / module,
+                          queries, None, [module], profile_id=fixture["profiles"][key])
         with runtime.Trace() as trace:
             expected = native_answers(args, tree, trace)
         navigation.verify_definition_files(recipe.get("definitionFiles", {}), expected)
@@ -1585,9 +1716,9 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, sco
     root_queries = relative_queries(prepared, fixture["queries"]["root"])
     sdk_queries = [query for query in relative_queries(prepared, fixture["queries"]["providerSDK"])
                    if query["scope"] != "test"]
-    released = build_tree(args, base, work / "released", root_b, root_b, root_queries, None, ["."],
+    released = build_tree(args, private(base), work / "released", root_b, root_b, root_queries, None, ["."],
                           profile_id="ptah-released-sibling")
-    local_off = build_tree(args, base, work / "local-off", root_a, root_a, root_queries, None, ["."],
+    local_off = build_tree(args, private(base), work / "local-off", root_a, root_a, root_queries, None, ["."],
                            profile_id="ptah-workspace-removed")
     if local_off.files != released.files:
         raise Blocked("worktree A without its workspace selects different sources than B")
@@ -1649,6 +1780,8 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, sco
     for name, root in (("repository", repository), ("sibling", root_b)):
         if guard.snapshot_checkout(root)["sha256"] != result["checkouts"][name]["beforeSHA256"]:
             raise Blocked(f"capturing the oracles changed the {name} checkout")
+    if changed := changed_caches():
+        raise Blocked(f"capturing the oracles changed a prepared module cache: {changed}")
     with product_phase(result):
         result["stage"] = "nested modules"
         result["nestedModules"] = {key: nested_module(args, work / f"nested-{NESTED[key]}", tree, expected, test_query)
@@ -1677,6 +1810,37 @@ def output_problem(output, prepared, work):
         if output.is_relative_to(root):
             return f"--output must be outside {name}"
     return None
+
+
+def destination_problem(output):
+    """Name why no result file can be created at output, or return None, before the run starts.
+
+    A late write can still fail, for example on a full disk; main reports that separately.
+    """
+    if not output.parent.is_dir():
+        return "the directory of --output does not exist"
+    if output.is_dir():
+        return "--output names a directory"
+    if not os.access(output.parent, os.W_OK | os.X_OK):
+        return "the directory of --output is not writable"
+    return None
+
+
+def write_result(output, result):
+    """Write result to a new file beside output, then move it into place.
+
+    Replacing the directory entry never writes through an existing file,
+    so another hard link to it, such as one to a checkout file, keeps its
+    bytes.
+    """
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{output.name}.", suffix=".tmp", dir=output.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write((json.dumps(result, sort_keys=True, indent=2) + "\n").encode())
+        os.replace(temporary, output)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def run(args, work, result):
@@ -1744,7 +1908,7 @@ def main(argv):
     try:
         with tempfile.TemporaryDirectory(prefix="si-ptah-") as directory:
             work = Path(directory).resolve()
-            problem = output_problem(output, args.prepared, work)
+            problem = output_problem(output, args.prepared, work) or destination_problem(output)
             if problem is not None:
                 print(f"{Path(__file__).name}: error: {problem}", file=sys.stderr)
                 return 2
@@ -1757,7 +1921,12 @@ def main(argv):
         result.update(status="BLOCKED", reason=str(error))
     except Exception as error:  # A malformed reply must still leave a result file.
         result.update(status=unexpected_status(result), reason=f"{type(error).__name__}: {error}")
-    scale.dump(output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
+    try:
+        write_result(output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
+    except OSError as error:
+        print(f"{Path(__file__).name}: error: the {result['status']} result could not be written: {error}; "
+              f"reason: {result.get('reason')}", file=sys.stderr)
+        return 1
     return 0 if result["status"] == "PASS" else 1
 
 
