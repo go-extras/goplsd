@@ -16,7 +16,7 @@
     {
       "id": "server-range-request",
       "file": "server/etcdserver/api/v3rpc/key.go",
-      "anchor": "(r *pb.RangeRequest) error {",
+      "anchor": "Range(ctx context.Context, r *pb.RangeRequest)",
       "token": "RangeRequest",
       "operations": ["definition"],
       "includeDeclaration": true,
