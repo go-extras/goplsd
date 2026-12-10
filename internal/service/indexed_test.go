@@ -333,7 +333,8 @@ func TestIndexedBatchBoundsWorkAndRetainedResults(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	source := filepath.Join(root, "source.go")
 	c.Assert(os.WriteFile(source, []byte("package fixture\n"), 0o600), qt.IsNil)
-	session := &indexedSession{root: root, pool: &indexPool{maxResultBytes: 24}}
+	inputs := scannedInputs(t, root)
+	session := &indexedSession{root: root, pool: &indexPool{maxBytes: 1 << 20, maxResultBytes: 24}}
 	query := map[string]any{"operation": "references", "uri": watch.PathURI(source), "byteOffset": 0}
 	lookups := 0
 	lookup := func(context.Context, semanticindex.Query, bool) (semanticindex.Result, error) {
@@ -342,7 +343,7 @@ func TestIndexedBatchBoundsWorkAndRetainedResults(t *testing.T) {
 	}
 	expectFailure := func(queries []map[string]any, code contract.Code) {
 		t.Helper()
-		result, err := session.lookupIndexedTool(t.Context(), contract.Identity{}, nil, &mcp.CallToolParams{
+		result, err := session.lookupIndexedTool(t.Context(), contract.Identity{}, inputs, &mcp.CallToolParams{
 			Name: indexBatch, Arguments: map[string]any{"queries": queries},
 		}, lookup)
 		c.Assert(result, qt.IsNil)
