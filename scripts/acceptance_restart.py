@@ -53,7 +53,8 @@ SMALL_IMAGE = "48m"
 # The artifact store counters that classify every attempt to save an artifact.
 SAVE_OUTCOMES = ("saved", "failed", "dropped")
 # A retried artifact was refused once, so its retry adds a second outcome.
-RETRY_COUNTERS = ("retried", "retryDropped")
+# The other two counters record refused artifacts that were not retried.
+RETRY_COUNTERS = ("retried", "retryDropped", "retryReleased")
 # Owned children of a killed daemon must exit on their own within this bound.
 ORPHAN_SECONDS = 30
 # A shutdown request must withdraw the listener within this bound to count as begun.

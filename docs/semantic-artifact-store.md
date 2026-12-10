@@ -88,20 +88,31 @@ than payloads, and commits them once more after a later commit of artifacts
 succeeds, such as the batch of the next edit after space was freed. A store
 that keeps refusing gets no retries, and the persister runs no timer for
 them. Kept artifacts stay in memory until their retry or the end of the
-lifetime, even after an engine drops them. Refused artifacts beyond that bound, artifacts still kept when the
-service stops, and artifacts the store never accepts again in that lifetime
-are type-checked after the next restart.
+lifetime, unless their index engine is dropped first, for example when the
+last context of its profile shard is evicted while the disk stays full. The
+service then closes the engine, and the persister releases the artifacts it
+kept for that engine and keeps none of its later refusals. Closing an engine
+never waits for the writer or the store; a retry already being written
+finishes, and what the store refuses again is released. Refused artifacts
+beyond that bound, artifacts released with their engine, artifacts still
+kept when the service stops, and artifacts the store never accepts again in
+that lifetime are type-checked after the next restart.
 
 `goplsd status --json` reports `storeHits`, `storeMisses`, and `storeErrors`
 for resident index groups, and `artifactStore` with the saved, dropped, and
 failed payload counts, `pending`, the payloads queued or being written, and
 `encodeNanos` and `writeNanos`, the writer's total time encoding payloads and
 committing them, and `discarded`, the damaged payloads removed on restore.
-`retried` counts the payloads committed again after a refusal, and
+`retried` counts the payloads committed again after a refusal,
 `retryDropped` the refused payloads not kept because 4096 were kept
-already. `failed` counts every attempt the store refused, so a payload
-saved by its retry counts as both failed and saved; `pending` includes a
-retry only while it is being written. Other builds' databases and unused payloads are removed
+already, and `retryReleased` the refused payloads released, or not kept,
+because their engine was dropped. `failed` counts every attempt the store
+refused, so a payload saved by its retry counts as both failed and saved,
+and each refusal other than at shutdown ends in `retried`, `retryDropped`,
+or `retryReleased` unless its payload is still kept. `pending` includes a
+retry only while it is being written. All counters are read in one state,
+so whenever `pending` is zero, `saved + failed + dropped - retried` is the
+number of payloads the engines handed to the persister. Other builds' databases and unused payloads are removed
 as described below; to reset the store, delete the directory while the
 service is stopped.
 
@@ -195,9 +206,12 @@ look older than they are.
 - With `SetMaxBytes`, `PutArtifacts` first removes the payloads used longest
   ago, other than those it writes, until the new payloads fit. If they still
   do not fit, it writes nothing and returns `ErrFull`; the persister counts
-  that chunk's payloads as failed and keeps them for a retry. Only a batch
-  larger than the limit can make one of its chunks remove payloads that an
-  earlier chunk of the same batch wrote.
+  that chunk's payloads as failed and keeps them for a retry. Each commit
+  protects only the payloads it writes, so a later chunk can remove payloads
+  that an earlier chunk of the same batch wrote, whatever the batch's size.
+  Removal goes by last use in whole seconds and then by key, so an earlier
+  chunk's payloads can come before others used in the same second, or
+  before payloads used later by a clock that was then set back.
 - `PrunePayloads` removes the payloads not used within an age, and then the
   ones used longest ago until the rest fit a byte limit.
 - Neither removes a payload a root names. The service publishes no roots, so
@@ -283,8 +297,14 @@ quota. A batch larger than the quota saves the chunks that fit. After the
 quota grows, the next successful save also saves the refused artifacts, once.
 A store that keeps refusing gets one commit per chunk and no retry, the
 retry bound counts the excess in `retryDropped`, and `Close` cancels a
-running retry without keeping its artifacts. `pending` returns to zero in
-each case.
+running retry without keeping its artifacts. Closing one engine releases
+only its kept artifacts, whether the writer is idle, in another engine's
+commit, or in a retry of those artifacts, and with a full queue; the other
+engine's artifacts are retried after the next success. `pending` returns
+to zero in each case, and the counters agree with `pending` in every
+commit and for a reader running beside the writer. In `internal/service`,
+closing the last session of a profile shard drops its engine, and the
+persister releases what it kept for it.
 
 After a clean close, SQLite has to recreate its WAL index. On a
 dedicated Linux tmpfs this failed with `SQLITE_IOERR_SHMSIZE` (4874).

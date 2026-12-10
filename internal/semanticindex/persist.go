@@ -29,7 +29,9 @@ type ArtifactStore interface {
 // Pending is a gauge: the artifacts and package graphs queued or being
 // written now, a graph counting as one. Failed counts the artifacts the
 // writer did not save, once per attempt, so an artifact retried and then
-// saved counts in both Failed and Saved. Discarded
+// saved counts in both Failed and Saved. Stats reports one state of all
+// counters, so whenever Pending is zero, Saved+Failed+Dropped-Retried is
+// the number of artifacts the persister was given. Discarded
 // counts damaged payloads removed so that the rebuilt package's save
 // replaces them.
 // EncodeNanos and WriteNanos add up the writer's time encoding payloads and
@@ -49,9 +51,14 @@ type PersisterStats struct {
 	GraphsFailed int64 `json:"graphsFailed"`
 	// Retried counts artifacts the writer committed again after the store
 	// refused them; RetryDropped counts refused artifacts it did not keep
-	// for that because it already kept persistRetryArtifacts.
-	Retried      int64 `json:"retried"`
-	RetryDropped int64 `json:"retryDropped"`
+	// for that because it already kept persistRetryArtifacts; RetryReleased
+	// counts refused artifacts it released, or did not keep, because the
+	// engine that saved them closed. Each refusal other than Close's counts
+	// once in Failed and ends in one of Retried, RetryDropped, and
+	// RetryReleased, unless its artifact is still kept.
+	Retried       int64 `json:"retried"`
+	RetryDropped  int64 `json:"retryDropped"`
+	RetryReleased int64 `json:"retryReleased"`
 }
 
 // The bounds of one SaveArtifacts call and of the artifacts kept for a
@@ -60,7 +67,8 @@ type PersisterStats struct {
 // about the same size and that batch needs about 13 commits. The writer
 // holds at most one chunk of payloads and the payload after it, and a
 // commit adds about one chunk to the SQLite WAL. The retry bound covers that whole first load; it keeps
-// pointers to artifacts that an engine normally still retains.
+// pointers to artifacts that an engine normally still retains, and releases
+// them when that engine closes.
 const (
 	persistChunkBytes     = 16 << 20
 	persistChunkArtifacts = 256
@@ -80,7 +88,8 @@ type persistLimits struct {
 // The writer commits a batch in chunks, so the store accepts the chunks
 // that fit when it lacks room for the whole batch. It keeps the artifacts
 // of a refused chunk and commits them once more after a later commit
-// succeeds; see retention.
+// succeeds, unless the engine that saved them closes first; see retention
+// and forget.
 //
 // A restored artifact is used only under the key that the engine computed
 // from the current verified inputs, so the store never decides freshness.
@@ -96,15 +105,34 @@ type Persister struct {
 	mu     sync.Mutex
 	closed bool
 	queue  chan persistJob
+	// wake tells the writer that an engine closed; see forget.
+	wake chan struct{}
 
-	saved, dropped, failed, pending, discarded atomic.Int64
-	encodeNanos, writeNanos                    atomic.Int64
-	graphsSaved, graphsFailed                  atomic.Int64
-	retried, retryDropped                      atomic.Int64
+	// statsMu guards stats. Every change is one step under it, and none is
+	// held across a store call, so save never waits for the store and Stats
+	// never shows a retry counted without its outcome, or Pending at zero
+	// before the outcomes of the work it covered.
+	statsMu sync.Mutex
+	stats   PersisterStats
 }
 
-// persistJob is a batch of artifacts or one package graph.
+// persistOwner identifies the engine that saved an artifact, so the writer
+// can release the artifacts it keeps for a retry once that engine closes.
+// Each engine allocates its own, so its address tells engines apart and a
+// kept artifact does not keep its engine alive. Only the engine sets closed.
+type persistOwner struct {
+	closed atomic.Bool
+}
+
+// ownedArtifact is an artifact and the engine that saved it.
+type ownedArtifact struct {
+	*artifact
+	owner *persistOwner
+}
+
+// persistJob is one engine's batch of artifacts or one package graph.
 type persistJob struct {
+	owner    *persistOwner
 	batch    []*artifact
 	graphKey string
 	graph    []byte
@@ -121,7 +149,7 @@ func NewPersister(store ArtifactStore, depth int) *Persister {
 func newPersister(store ArtifactStore, depth int, limits persistLimits) *Persister {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &Persister{store: store, limits: limits, ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		queue: make(chan persistJob, max(depth, 1))}
+		queue: make(chan persistJob, max(depth, 1)), wake: make(chan struct{}, 1)}
 	go p.run()
 	return p
 }
@@ -130,28 +158,69 @@ func (p *Persister) run() {
 	defer close(p.done)
 	defer p.cancel()
 	// kept belongs to this goroutine. Artifacts it still holds when the
-	// writer stops were counted as failed when the store refused them.
+	// writer stops were counted as failed when the store refused them; the
+	// ones of closed engines are counted as released too, so the count does
+	// not depend on whether the writer took a wake signal before it stopped.
 	var kept retention
-	for job := range p.queue {
-		if job.graph != nil {
-			p.writeGraph(job.graphKey, job.graph)
-			p.pending.Add(-1)
-			continue
+	for {
+		select {
+		case job, ok := <-p.queue:
+			if !ok {
+				p.releaseClosed(&kept)
+				return
+			}
+			p.handle(job, &kept)
+		case <-p.wake:
+			p.releaseClosed(&kept)
 		}
-		p.write(job.batch, &kept)
-		written := len(job.batch)
-		for {
+	}
+}
+
+// count applies one change to the counters under statsMu.
+func (p *Persister) count(change func(*PersisterStats)) {
+	p.statsMu.Lock()
+	defer p.statsMu.Unlock()
+	change(&p.stats)
+}
+
+// releaseClosed releases the kept artifacts of closed engines.
+func (p *Persister) releaseClosed(kept *retention) {
+	if released := kept.release(); released > 0 {
+		p.count(func(s *PersisterStats) { s.RetryReleased += int64(released) })
+	}
+}
+
+// handle writes one job and then the retries that its successful commits
+// made due.
+func (p *Persister) handle(job persistJob, kept *retention) {
+	if job.graph != nil {
+		p.writeGraph(job.graphKey, job.graph)
+		p.count(func(s *PersisterStats) { s.Pending-- })
+		return
+	}
+	batch := make([]ownedArtifact, len(job.batch))
+	for i, value := range job.batch {
+		batch[i] = ownedArtifact{artifact: value, owner: job.owner}
+	}
+	p.write(batch, kept)
+	written := len(batch)
+	for {
+		// An engine that closed while the writer was busy loses its kept
+		// artifacts before they are retried.
+		released := kept.release()
+		retry := kept.take(p.ctx)
+		p.count(func(s *PersisterStats) {
+			s.RetryReleased += int64(released)
 			// A retry is pending before the work it follows stops being
 			// pending, so the gauge reaches zero only when the writer idles.
-			retry := kept.take(p.ctx)
-			p.pending.Add(int64(len(retry) - written))
-			if len(retry) == 0 {
-				break
-			}
-			p.retried.Add(int64(len(retry)))
-			p.write(retry, &kept)
-			written = len(retry)
+			s.Pending += int64(len(retry) - written)
+			s.Retried += int64(len(retry))
+		})
+		if len(retry) == 0 {
+			return
 		}
+		p.write(retry, kept)
+		written = len(retry)
 	}
 }
 
@@ -161,19 +230,53 @@ func (p *Persister) run() {
 // encodes them again for the retry. An artifact is retried once after a
 // commit that succeeded after its own commit failed, so a store that keeps
 // refusing costs no repeated work, and every retry follows a success,
-// which saves at least one artifact.
+// which saves at least one artifact. The artifacts of an engine that
+// closed are released instead: that engine no longer holds them, and its
+// packages are type-checked again after the next restart.
 type retention struct {
-	artifacts []*artifact
+	artifacts []ownedArtifact
 	// due counts the leading artifacts kept before the latest successful
 	// commit.
 	due int
 }
 
-// keep adds artifacts up to limit and returns how many did not fit.
-func (r *retention) keep(artifacts []*artifact, limit int) int {
-	n := min(len(artifacts), limit-len(r.artifacts))
-	r.artifacts = append(r.artifacts, artifacts[:n]...)
-	return len(artifacts) - n
+// keep adds the artifacts of engines that have not closed, up to limit. It
+// returns how many belonged to a closed engine and how many did not fit.
+func (r *retention) keep(artifacts []ownedArtifact, limit int) (released, dropped int) {
+	for _, value := range artifacts {
+		switch {
+		case value.owner.closed.Load():
+			released++
+		case len(r.artifacts) < limit:
+			r.artifacts = append(r.artifacts, value)
+		default:
+			dropped++
+		}
+	}
+	return released, dropped
+}
+
+// release removes the artifacts of closed engines and returns how many.
+// The rest keep their order and whether they are due.
+func (r *retention) release() int {
+	live, due := r.artifacts[:0], 0
+	for i, value := range r.artifacts {
+		if value.owner.closed.Load() {
+			continue
+		}
+		if i < r.due {
+			due++
+		}
+		live = append(live, value)
+	}
+	released := len(r.artifacts) - len(live)
+	// The array behind live must not keep the released artifacts alive.
+	clear(r.artifacts[len(live):])
+	if len(live) == 0 {
+		live = nil
+	}
+	r.artifacts, r.due = live, due
+	return released
 }
 
 // succeeded records a successful commit.
@@ -183,12 +286,12 @@ func (r *retention) succeeded() {
 
 // take removes and returns the artifacts due for a retry, or nil once ctx
 // has ended.
-func (r *retention) take(ctx context.Context) []*artifact {
+func (r *retention) take(ctx context.Context) []ownedArtifact {
 	if r.due == 0 || ctx.Err() != nil {
 		return nil
 	}
 	retry, rest := r.artifacts[:r.due:r.due], r.artifacts[r.due:]
-	r.artifacts, r.due = append([]*artifact(nil), rest...), 0
+	r.artifacts, r.due = append([]ownedArtifact(nil), rest...), 0
 	return retry
 }
 
@@ -197,7 +300,7 @@ func (r *retention) take(ctx context.Context) []*artifact {
 // the store must keep fails the write.
 func (p *Persister) writeGraph(key string, graph []byte) {
 	if p.ctx.Err() != nil {
-		p.graphsFailed.Add(1)
+		p.count(func(s *PersisterStats) { s.GraphsFailed++ })
 		return
 	}
 	started := time.Now()
@@ -211,22 +314,25 @@ func (p *Persister) writeGraph(key string, graph []byte) {
 	if err == nil {
 		err = p.store.SaveArtifacts(p.ctx, map[string][]byte{key: graph})
 	}
-	p.writeNanos.Add(int64(time.Since(started)))
-	if err != nil {
-		p.graphsFailed.Add(1)
-		return
-	}
-	p.graphsSaved.Add(1)
+	elapsed := time.Since(started)
+	p.count(func(s *PersisterStats) {
+		s.WriteNanos += int64(elapsed)
+		if err != nil {
+			s.GraphsFailed++
+		} else {
+			s.GraphsSaved++
+		}
+	})
 }
 
 // chunk holds the payloads of one commit and the artifacts they encode.
 type chunk struct {
-	artifacts []*artifact
+	artifacts []ownedArtifact
 	payloads  map[string][]byte
 	size      int
 }
 
-func (c *chunk) add(value *artifact, data []byte) {
+func (c *chunk) add(value ownedArtifact, data []byte) {
 	if c.payloads == nil {
 		c.payloads = make(map[string][]byte)
 	}
@@ -245,20 +351,26 @@ func (c *chunk) reset() {
 // larger payload alone. It encodes a payload, commits the chunk that the
 // payload would overflow, and goes on, so it never holds more than one
 // chunk and the next payload. It counts each artifact as saved or failed.
-func (p *Persister) write(batch []*artifact, kept *retention) {
+func (p *Persister) write(batch []ownedArtifact, kept *retention) {
 	var current chunk
 	for i, value := range batch {
 		// After Close cancels, stop before the next payload rather than
 		// encoding the rest of a large batch.
 		if p.ctx.Err() != nil {
-			p.failed.Add(int64(len(current.artifacts) + len(batch) - i))
+			failed := int64(len(current.artifacts) + len(batch) - i)
+			p.count(func(s *PersisterStats) { s.Failed += failed })
 			return
 		}
 		started := time.Now()
-		data, err := encodeArtifact(value)
-		p.encodeNanos.Add(int64(time.Since(started)))
+		data, err := encodeArtifact(value.artifact)
+		elapsed := time.Since(started)
+		p.count(func(s *PersisterStats) {
+			s.EncodeNanos += int64(elapsed)
+			if err != nil {
+				s.Failed++
+			}
+		})
 		if err != nil {
-			p.failed.Add(1)
 			continue
 		}
 		if len(current.artifacts) > 0 && current.size+len(data) > p.limits.chunkBytes {
@@ -275,44 +387,55 @@ func (p *Persister) write(batch []*artifact, kept *retention) {
 }
 
 // commit saves c with one SaveArtifacts call and empties it. When the store
-// refuses c for a reason other than Close, kept takes c's artifacts.
+// refuses c for a reason other than Close, kept takes c's artifacts whose
+// engine has not closed.
 func (p *Persister) commit(c *chunk, kept *retention) {
 	defer c.reset()
+	n := int64(len(c.artifacts))
 	if p.ctx.Err() != nil {
-		p.failed.Add(int64(len(c.artifacts)))
+		p.count(func(s *PersisterStats) { s.Failed += n })
 		return
 	}
 	started := time.Now()
 	err := p.store.SaveArtifacts(p.ctx, c.payloads)
-	p.writeNanos.Add(int64(time.Since(started)))
-	if err == nil {
-		p.saved.Add(int64(len(c.artifacts)))
+	elapsed := time.Since(started)
+	var released, dropped int
+	switch {
+	case err == nil:
 		kept.succeeded()
-		return
+	case p.ctx.Err() == nil:
+		released, dropped = kept.keep(c.artifacts, p.limits.retryArtifacts)
 	}
-	p.failed.Add(int64(len(c.artifacts)))
-	if p.ctx.Err() == nil {
-		p.retryDropped.Add(int64(kept.keep(c.artifacts, p.limits.retryArtifacts)))
-	}
+	p.count(func(s *PersisterStats) {
+		s.WriteNanos += int64(elapsed)
+		if err == nil {
+			s.Saved += n
+		} else {
+			s.Failed += n
+		}
+		s.RetryReleased += int64(released)
+		s.RetryDropped += int64(dropped)
+	})
 }
 
-// save queues artifacts without blocking. The artifacts are immutable once
-// published, so encoding them later races with no reader.
-func (p *Persister) save(batch []*artifact) {
+// save queues the artifacts that owner's engine checked without blocking.
+// The artifacts are immutable once published, so encoding them later races
+// with no reader.
+func (p *Persister) save(owner *persistOwner, batch []*artifact) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	n := int64(len(batch))
 	if p.closed {
-		p.dropped.Add(int64(len(batch)))
+		p.count(func(s *PersisterStats) { s.Dropped += n })
 		return
 	}
 	// Counted before the send, so the writer never takes the gauge below
 	// zero.
-	p.pending.Add(int64(len(batch)))
+	p.count(func(s *PersisterStats) { s.Pending += n })
 	select {
-	case p.queue <- persistJob{batch: batch}:
+	case p.queue <- persistJob{owner: owner, batch: batch}:
 	default:
-		p.pending.Add(-int64(len(batch)))
-		p.dropped.Add(int64(len(batch)))
+		p.count(func(s *PersisterStats) { s.Pending -= n; s.Dropped += n })
 	}
 }
 
@@ -323,15 +446,32 @@ func (p *Persister) saveGraph(key string, graph []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		p.graphsFailed.Add(1)
+		p.count(func(s *PersisterStats) { s.GraphsFailed++ })
 		return
 	}
-	p.pending.Add(1)
+	p.count(func(s *PersisterStats) { s.Pending++ })
 	select {
 	case p.queue <- persistJob{graphKey: key, graph: graph}:
 	default:
-		p.pending.Add(-1)
-		p.graphsFailed.Add(1)
+		p.count(func(s *PersisterStats) { s.Pending--; s.GraphsFailed++ })
+	}
+}
+
+// forget marks owner's engine closed, so the writer releases the artifacts
+// it keeps for that engine's retry and keeps none of its later refusals;
+// their packages are type-checked again after the next restart. A batch
+// already queued or being written is still saved.
+//
+// forget never waits for the writer, and it needs no room in the queue:
+// the writer reads the mark itself, before every retry it takes and
+// whenever it takes the wake signal. The signal holds one value, so a send
+// that finds it full is covered by the signal already there, and after
+// Close no writer is left to need it.
+func (p *Persister) forget(owner *persistOwner) {
+	owner.closed.Store(true)
+	select {
+	case p.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -368,7 +508,7 @@ func (p *Persister) restore(ctx context.Context, key string, stats *Work) *artif
 		// fail on every restart. Removing it lets the rebuilt package's save
 		// store it again; if that fails, the next restart tries again.
 		if discarded, err := p.store.DiscardArtifact(ctx, key); err == nil && discarded {
-			p.discarded.Add(1)
+			p.count(func(s *PersisterStats) { s.Discarded++ })
 		}
 		return nil
 	}
@@ -376,19 +516,19 @@ func (p *Persister) restore(ctx context.Context, key string, stats *Work) *artif
 	return result
 }
 
-// Stats reports the background saves so far.
+// Stats reports the background saves so far, all counters from one state.
 func (p *Persister) Stats() PersisterStats {
-	return PersisterStats{Saved: p.saved.Load(), Dropped: p.dropped.Load(), Failed: p.failed.Load(),
-		Pending: p.pending.Load(), EncodeNanos: p.encodeNanos.Load(), WriteNanos: p.writeNanos.Load(),
-		Discarded: p.discarded.Load(), GraphsSaved: p.graphsSaved.Load(), GraphsFailed: p.graphsFailed.Load(),
-		Retried: p.retried.Load(), RetryDropped: p.retryDropped.Load()}
+	p.statsMu.Lock()
+	defer p.statsMu.Unlock()
+	return p.stats
 }
 
 // Close stops accepting artifacts and waits until the queued ones are
 // saved. When ctx ends first, it cancels the remaining writes, waits for the
 // writer to stop, and returns ctx's error. Artifacts kept for a retry that
 // no later commit triggered are not tried again; they stay counted as
-// failed. The caller closes the store afterwards.
+// failed, and those of closed engines as released. Close does not wait for
+// engines to close. The caller closes the store afterwards.
 func (p *Persister) Close(ctx context.Context) error {
 	p.mu.Lock()
 	if !p.closed {

@@ -480,7 +480,7 @@ class FullFileSystemTests(unittest.TestCase):
     def edit(saved, failed=2941, retried=0, errors=0):
         """The recovered lifetime's cumulative save counters after the edit's batch drained."""
         return {"file": "pkg/leaf.go",
-                "saved": {"saved": saved, "failed": failed, "dropped": 0, "pending": 0, "retried": retried, "retryDropped": 0},
+                "saved": {"saved": saved, "failed": failed, "dropped": 0, "pending": 0, "retried": retried, "retryDropped": 0, "retryReleased": 0},
                 "answers": {"counters": counters(errors=errors)}}
 
     def verdict(self, recovered):
@@ -506,10 +506,10 @@ class FullFileSystemTests(unittest.TestCase):
         recovered = self.life(saved=self.PARTIAL, edit=self.edit(saved=256 + 1 + 2941, retried=2941))
         self.assertEqual(self.verdict(recovered), "PASS")
         self.assertEqual(restart.recovery_evidence(recovered),
-                         {"firstLoad": {"saved": 256, "failed": 2941, "dropped": 0, "retried": 0, "retryDropped": 0,
+                         {"firstLoad": {"saved": 256, "failed": 2941, "dropped": 0, "retried": 0, "retryDropped": 0, "retryReleased": 0,
                                         "artifacts": 3197},
                           "edit": {"file": "pkg/leaf.go",
-                                   "batch": {"saved": 2942, "failed": 0, "dropped": 0, "retried": 2941, "retryDropped": 0,
+                                   "batch": {"saved": 2942, "failed": 0, "dropped": 0, "retried": 2941, "retryDropped": 0, "retryReleased": 0,
                                              "artifacts": 1},
                                    "retainedSaved": True}})
 
@@ -536,7 +536,7 @@ class FullFileSystemTests(unittest.TestCase):
         recovered = self.life(saved={"saved": 3197, "failed": 0, "dropped": 0, "pending": 0})
         self.assertEqual(self.verdict(recovered), "PASS")
         self.assertEqual(restart.recovery_evidence(recovered),
-                         {"firstLoad": {"saved": 3197, "failed": 0, "dropped": 0, "retried": 0, "retryDropped": 0,
+                         {"firstLoad": {"saved": 3197, "failed": 0, "dropped": 0, "retried": 0, "retryDropped": 0, "retryReleased": 0,
                                         "artifacts": 3197},
                           "edit": None})
 

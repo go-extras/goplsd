@@ -61,7 +61,8 @@ the background; the service configures a persister only with the
 experimental artifact store. Its tests restart an engine over one store and
 compare answers after a restore, a damaged payload, a failing store, and an
 edit between lifetimes. A store with a byte quota covers the bounded chunks
-of a save and the retry of refused artifacts after a later successful commit.
+of a save, the retry of refused artifacts after a later successful commit,
+and their release when their engine is dropped.
 `scripts/scale_editor_index_lookup.py` measures the floor of an editor fast
 path for #125. It attaches one editor through goplsd and times definition and
 references on the open corpus, then times the same probes through an indexed
