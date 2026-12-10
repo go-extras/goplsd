@@ -1,8 +1,10 @@
 """Regressions for the nested x/tools, test-variant and exact-position acceptance driver."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
+from datetime import timedelta
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -433,6 +435,227 @@ class ReducerTests(unittest.TestCase):
         cell = xtools.finish({})
         self.assertEqual(cell["status"], "BLOCKED")
         self.assertEqual(cell["reason"], "no evidence was recorded")
+
+
+ORACLE = {"firstCorrectAnswerMs": 1234.2, "warmDefinitionP95Ms": 0.4, "warmReferencesP95Ms": 10,
+          "peakSampledMemoryBytes": 1000001, "restartFirstCorrectAnswerMs": 50.25, "recoveryMs": 7.5}
+PARENT = "package packages\n\nfunc Load(cfg *Config, patterns ...string) {\n}\n\ntype Config struct{}\n"
+
+
+class FakeTrace(xtools.runtime.Trace):
+    """A trace without the process sampler; the fake gopls adds its own memory sample."""
+
+    def __enter__(self):
+        self.memory_kind = "pssBytes"
+        self.started = time.monotonic_ns()
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+
+class FakeGopls:
+    """Stands in for private gopls; every query fails while the parent API is renamed."""
+
+    def __init__(self, memory=True):
+        self.memory, self.launches, self.notifications = memory, [], []
+
+    @contextmanager
+    def session(self, args, lane, trace):
+        self.launches.append(lane.name)
+        if self.memory:
+            trace.resources.append({"startMs": trace.millis(time.monotonic_ns()), "cpuSeconds": .5, "pssBytes": 1000})
+        yield SimpleNamespace(send=lambda **message: self.notifications.append(message))
+
+    def answer(self, peer, lane, trace, queries=None):
+        parent = lane.roots.get("repository", lane.root) / "go/packages/packages.go"
+        renamed = parent.is_file() and b"LoadAcceptanceRenamed" in parent.read_bytes()
+
+        def locate(query):
+            if renamed:
+                raise ValueError("missing required native navigation answer")
+            return [["checkout", query["file"], 2, 5, 2, 9]]
+
+        return {query["id"]: {operation: trace.call(operation, locate, query, probe=query["id"])
+                              for operation in query["operations"]} for query in lane.queries}
+
+
+def calibration_lane(name, roots):
+    # scale.stats reports a p95 from 20 samples: four probes in each of the five warm rounds.
+    queries = [{"id": f"x-load-{number}", "file": "go/packages/packages.go", "operations": ["definition", "references"]}
+               for number in range(4)]
+    return SimpleNamespace(name=name, root=roots["checkout"], roots=roots, queries=queries, patterns=["./..."],
+                           tests=True, gowork="off", filters=[], profile={"tags": []}, excluded={})
+
+
+class CalibrationTests(unittest.TestCase):
+    def test_rule_doubles_times_and_recovery_and_adds_half_to_memory(self):
+        frozen = xtools.freeze_budget(ORACLE, "b" * 64, "c" * 64, "2026-12-08T10:00:00+00:00")
+        self.assertEqual(frozen["rule"], {"timeFactor": 2.0, "memoryFactor": 1.5, "recoveryFactor": 2.0})
+        self.assertEqual(frozen["max"], {"firstCorrectAnswerMs": 2469, "warmDefinitionP95Ms": 1,
+                                         "warmReferencesP95Ms": 20, "peakSampledMemoryBytes": 1500002,
+                                         "restartFirstCorrectAnswerMs": 101, "recoveryMs": 15})
+        self.assertTrue(all(type(limit) is int for limit in frozen["max"].values()))
+        self.assertEqual(frozen["oracle"], ORACLE)
+        self.assertEqual({key: frozen[key] for key in ("format", "corpus", "candidateSHA256", "baselineSHA256")},
+                         {"format": 1, "corpus": "x-tools-current", "candidateSHA256": "c" * 64,
+                          "baselineSHA256": "b" * 64})
+        # An exact product stays as it is.
+        exact = xtools.freeze_budget(dict(ORACLE, peakSampledMemoryBytes=100, recoveryMs=2.5), "b" * 64, "c" * 64,
+                                     "2026-12-08T10:00:00+00:00")
+        self.assertEqual((exact["max"]["peakSampledMemoryBytes"], exact["max"]["recoveryMs"]), (150, 5))
+
+    def test_a_missing_or_unusable_metric_freezes_nothing(self):
+        for name in xtools.BUDGET_METRICS:
+            for value in (None, 0, -1.0, float("nan"), float("inf"), True, "12"):
+                observed = dict(ORACLE, **{name: value})
+                if value is None:
+                    del observed[name]
+                with self.subTest(metric=name, value=value), self.assertRaisesRegex(xtools.Blocked, name):
+                    xtools.freeze_budget(observed, "b" * 64, "c" * 64, "2026-12-08T10:00:00+00:00")
+        with self.assertRaises(ValueError):
+            xtools.freeze_budget(ORACLE, "not a digest", "c" * 64, "2026-12-08T10:00:00+00:00")
+
+    def test_private_gopls_starts_the_backend_with_the_lane_settings(self):
+        launched = []
+
+        @contextmanager
+        def lsp(args, env, root, mode, runtime, sampler, stderr_path=None, profile_env=None):
+            launched.append(mode)
+            yield SimpleNamespace(initialize=lambda root, options: launched.append(options))
+
+        trace = SimpleNamespace(tree=None, call=lambda kind, function, *arguments, **options: function(*arguments, **options))
+        lane = SimpleNamespace(env={}, root=Path("/x"), profile={"tags": ["integration"]}, filters=["-", "+go"])
+        with mock.patch.object(xtools.scale, "lsp", lsp), xtools.private_gopls(SimpleNamespace(), lane, trace):
+            pass
+        # Mode "independent" runs the backend's "serve"; mode "broker" would run goplsd.
+        self.assertEqual(launched, ["independent", {"buildFlags": ["-tags=integration"], "directoryFilters": ["-", "+go"]}])
+
+    def arguments(self, root, *extra):
+        for name in ("goplsd", "gopls", "go"):
+            # The broker leaves a mark if anything runs it.
+            (root / name).write_text('#!/bin/sh\ntouch "$0.ran"\nexit 1\n')
+            (root / name).chmod(0o755)
+        (root / "manifest.json").write_text("{}")
+        return ["--calibrate", "--prepared", str(root / "prepared"), "--scope", f"tools={root}/scope.json",
+                "--broker", str(root / "goplsd"), "--backend", str(root / "gopls"),
+                "--backend-manifest", str(root / "manifest.json"), "--go", str(root / "go"),
+                "--output", str(root / "calibration.json"), *extra]
+
+    @contextmanager
+    def fakes(self, root, gopls):
+        repository, clone = root / "repository", root / "clone"
+        for tree in (repository, clone):
+            write_tree(tree, {"go/packages/packages.go": PARENT, "gopls/go.mod": "module example.test/gopls\n"})
+        identity = {name: "0" * 64 for name in xtools.IDENTITY}
+        identity["candidateSHA256"] = xtools.scale.digest(root / "goplsd")
+        inputs = SimpleNamespace(repository=repository, specs={"root": {}, "nested": {}}, identity=identity)
+        lanes = {"tools": calibration_lane("tools", {"checkout": repository}),
+                 "gopls-source": calibration_lane("gopls-source", {"checkout": repository / "gopls",
+                                                                   "repository": repository})}
+
+        @contextmanager
+        def clones(repository, revision, work, names, problems):
+            self.assertEqual(names, ("b",))
+            yield {"b": clone}
+
+        replacements = (
+            (xtools, "preflight", lambda args, fixture: inputs),
+            (xtools, "lane_inputs", lambda fixture, inputs, key: ({}, [])),
+            (xtools, "profile_lane", lambda args, spec, work, roots, queries, name: lanes[name]),
+            (xtools, "edits_lane", lambda args, nested, tree, work: calibration_lane(
+                "edits", {"checkout": tree / "gopls", "repository": tree})),
+            (xtools, "clones", clones),
+            (xtools, "private_gopls", gopls.session),
+            (xtools, "native_pass", gopls.answer),
+            (xtools, "run", mock.Mock(side_effect=AssertionError("the candidate run started"))),
+            (xtools.scale_request_path, "serve", mock.Mock(side_effect=AssertionError("goplsd started"))),
+            (xtools.scale, "resolve_go", lambda go: go),
+            (xtools.runtime, "Trace", FakeTrace),
+            (xtools.time, "sleep", lambda seconds: None),
+        )
+        with ExitStack() as stack:
+            for target, name, value in replacements:
+                stack.enter_context(mock.patch.object(target, name, value))
+            yield
+
+    @unittest.skipIf(os.name == "nt", "the fake broker is a POSIX shell script")
+    def test_calibration_freezes_a_budget_without_starting_goplsd(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            argv = self.arguments(root, "--budget", str(root / "budget.json"))
+            gopls = FakeGopls()
+            with self.fakes(root, gopls):
+                code = xtools.main(argv)
+            raw = json.loads((root / "calibration.json").read_text(encoding="utf-8"))
+            self.assertEqual((code, raw["status"]), (0, "PASS"), raw.get("reason"))
+            self.assertFalse((root / "goplsd.ran").exists(), "the calibration ran the broker")
+            self.assertEqual(gopls.launches, ["tools", "tools", "edits"])
+            self.assertEqual([message["method"] for message in gopls.notifications],
+                             ["workspace/didChangeWatchedFiles"] * 2)
+            self.assertEqual((root / "clone/go/packages/packages.go").read_text(encoding="utf-8"), PARENT)
+            self.assertEqual(raw["cells"]["root"]["metrics"]["peakSampledMemoryBytes"], 1000)
+            self.assertIn("no artifact store", raw["cells"]["restart"]["note"])
+            self.assertEqual(raw["cells"]["parentEdits"]["invalidState"]["attempts"], {})
+            self.assertEqual(raw["tool"]["mode"], "calibrate")
+
+            frozen = json.loads((root / "budget.json").read_text(encoding="utf-8"))
+            self.assertEqual(frozen["baselineSHA256"], xtools.scale.digest(root / "calibration.json"))
+            self.assertEqual(frozen["candidateSHA256"], xtools.scale.digest(root / "goplsd"))
+            self.assertEqual(frozen["oracle"], raw["metrics"])
+            self.assertEqual(frozen["max"], {name: math.ceil(value * (1.5 if name == "peakSampledMemoryBytes" else 2))
+                                             for name, value in raw["metrics"].items()})
+
+            # The produced budget gates a run of that candidate which starts after it was frozen.
+            frozen_at = xtools.acceptance_verdict.parse_timestamp(frozen["frozenAt"])
+            result = passing_result()
+            result.update(startedAt=(frozen_at + timedelta(seconds=1)).isoformat())
+            result["identity"]["candidateSHA256"] = frozen["candidateSHA256"]
+            for name, (cell, key) in xtools.BUDGET_METRICS.items():
+                result["cells"][cell]["metrics"][key] = frozen["max"][name]
+            self.assertEqual(xtools.performance_verdict(result, frozen)[:2], ("PASS", None))
+            self.assertEqual(xtools.reduce_result(result, frozen)["status"], "PASS")
+            other = deepcopy(result)
+            other["identity"]["candidateSHA256"] = "d" * 64
+            self.assertEqual(xtools.performance_verdict(other, frozen)[0], "BLOCKED")
+            for started in (frozen_at, frozen_at - timedelta(seconds=1)):
+                self.assertEqual(xtools.performance_verdict(dict(result, startedAt=started.isoformat()), frozen)[0],
+                                 "BLOCKED")
+            slower = deepcopy(result)
+            slower["cells"]["parentEdits"]["metrics"]["recoveryMs"] = frozen["max"]["recoveryMs"] + 1
+            self.assertEqual(xtools.performance_verdict(slower, frozen)[0], "FAIL")
+
+    @unittest.skipIf(os.name == "nt", "the fake broker is a POSIX shell script")
+    def test_a_metric_that_cannot_be_measured_writes_no_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            argv = self.arguments(root, "--budget", str(root / "budget.json"))
+            with self.fakes(root, FakeGopls(memory=False)):
+                self.assertEqual(xtools.main(argv), 1)
+            raw = json.loads((root / "calibration.json").read_text(encoding="utf-8"))
+            self.assertEqual(raw["status"], "BLOCKED")
+            self.assertIn("peakSampledMemoryBytes", raw["reason"])
+            self.assertIn("recoveryMs", raw["cells"]["parentEdits"]["metrics"])
+            self.assertFalse((root / "budget.json").exists())
+            self.assertFalse((root / "goplsd.ran").exists())
+
+    def test_calibration_writes_only_new_files_and_needs_no_log_directory(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch("sys.stderr"):
+            root = Path(directory)
+            argv = self.arguments(root)
+            parsed = xtools.parse_args(argv + ["--budget", str(root / "budget.json")])
+            self.assertTrue(parsed.calibrate)
+            self.assertIsNone(parsed.log_dir)
+            (root / "budget.json").write_text("{}")
+            cases = {"no budget": argv, "an existing budget": argv + ["--budget", str(root / "budget.json")],
+                     "the budget as output": argv + ["--budget", str(root / "calibration.json")],
+                     "a candidate run without a log directory": argv[1:]}
+            for name, words in cases.items():
+                with self.subTest(case=name), self.assertRaises(SystemExit):
+                    xtools.parse_args(words)
+            (root / "calibration.json").write_text("{}")
+            with self.assertRaises(SystemExit):
+                xtools.parse_args(argv + ["--budget", str(root / "new-budget.json")])
 
 
 class ConvergenceTests(unittest.TestCase):

@@ -1298,13 +1298,51 @@ anchor that does not resolve blocks the cells that use it. Prepare the three
 profiles with `prepare-profile --native-preflight`, and create the
 `--output` directory first.
 
+`--calibrate` freezes that budget from the independent private gopls before
+any candidate timing, as #240 requires. It starts no `goplsd` and reads
+`--broker` only for its digest. After the same preflight it selects the
+`root` and `nested` lanes from the same profiles, scopes and initialization
+settings as the oracles, and measures each metric the way the candidate
+cells define it:
+- one private gopls lifetime on `root` gives the first correct answer from
+  process start, the warm p95 of each operation over the fixture's warm
+  rounds, and the peak owned process-tree memory sample of that lifetime;
+- after that process exits, a fresh private gopls on the same tree is timed
+  from its start to the end of its first pass that equals the first
+  lifetime. Private gopls has no artifact store, so only its own file cache
+  in the lane's environment carries over, and the raw record says so;
+- in a disposable clone, a resident private gopls on the nested lane answers
+  the valid state and then the frozen invalid API edit; recovery runs from
+  the restore to the end of its first pass that equals the valid state. The
+  driver reports each file change through `workspace/didChangeWatchedFiles`
+  and asks again every 0.2 seconds, like the candidate's repair probe.
+
+The raw record (`--output`) holds the driver digest, the scope of each lane,
+the input digests, host facts and every operation and process sample. The
+budget (`--budget`) follows the owner's rule: time limits are twice the
+oracle's measurement, the memory limit 1.5 times, and the recovery limit
+twice the calibrated recovery, each rounded up to an integer. It records
+`rule`, the `oracle` values, `max`, the broker's `candidateSHA256`, the raw
+file's SHA-256 as `baselineSHA256` and `frozenAt`, and is the file the
+candidate run reads with `--budget`. Both files must be new. A calibration
+that cannot measure every metric writes its raw record as BLOCKED with the
+reason, writes no budget and exits 1. Calibrate on the host that runs the
+candidate, with the same broker binary, then run the candidate.
+
 ```sh
+python3 scripts/acceptance_x_tools.py --calibrate --prepared "$source" \
+  --scope tools="$tools/scope.json" \
+  --scope tools-without-tests="$tools_without_tests/scope.json" \
+  --scope gopls-source="$gopls_source/scope.json" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --output "$calibration" --budget "$budget"
+
 python3 scripts/acceptance_x_tools.py --prepared "$source" \
   --scope tools="$tools/scope.json" \
   --scope tools-without-tests="$tools_without_tests/scope.json" \
   --scope gopls-source="$gopls_source/scope.json" \
   --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
-  --go "$go" --log-dir "$logs" --output "$result"
+  --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
 ```
 
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and

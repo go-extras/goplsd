@@ -15,6 +15,12 @@ hybrid and LSP frontends. The prepared checkout stays byte-identical.
 Every acceptance criterion maps to named cell checks. A wrong successful
 answer is FAIL; a fixture, preparation or environment that cannot produce
 the evidence is BLOCKED, and a criterion without evidence is never PASS.
+
+With --calibrate no goplsd starts. The driver times the independent private
+gopls on the root lane, on a restarted root lane and on the parent API repair
+in clone B, writes that raw record to --output and freezes --budget from it:
+time limits are twice the measurement, memory 1.5 times, recovery twice,
+each rounded up to an integer.
 """
 
 import argparse
@@ -22,8 +28,10 @@ from collections import Counter
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
+from fractions import Fraction
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -521,10 +529,14 @@ def steady_memory(record):
     return statistics.median(values) if values else None
 
 
+def budget_observations(cells):
+    """Read each budget metric from the cell that records it, in a candidate run or a calibration."""
+    return {name: ((cells.get(cell) or {}).get("metrics") or {}).get(key) for name, (cell, key) in BUDGET_METRICS.items()}
+
+
 def performance_verdict(result, budget):
     """Compare recorded metrics with a frozen budget; a missing budget or metric blocks the verdict."""
-    cells = result.get("cells") or {}
-    observed = {name: ((cells.get(cell) or {}).get("metrics") or {}).get(key) for name, (cell, key) in BUDGET_METRICS.items()}
+    observed = budget_observations(result.get("cells") or {})
     if budget is None:
         return "BLOCKED", "no frozen x-tools-current performance and recovery budget was supplied", observed
     identity = result.get("identity") or {}
@@ -731,15 +743,30 @@ def build_lane(args, spec, work, roots, *, gowork, patterns, tests, filters, que
                            gowork=gowork, patterns=patterns, spec=spec)
 
 
+def gopls_settings(lane):
+    """The initialization options every private gopls of a lane receives."""
+    tags = lane.profile["tags"]
+    return {"buildFlags": ["-tags=" + ",".join(tags)] if tags else [], "directoryFilters": lane.filters}
+
+
+@contextmanager
+def private_gopls(args, lane, trace):
+    """Start an independent private gopls over the lane's profile and wait for its initial workspace load."""
+    with scale.lsp(args, lane.env, lane.root, "independent", None, trace.tree, profile_env={}) as peer:
+        trace.call("initialize", peer.initialize, lane.root, options=gopls_settings(lane))
+        yield peer
+
+
+def native_pass(peer, lane, trace, queries=None):
+    """Ask every query of the lane, or the given ones, once on a private gopls session."""
+    return {query["id"]: navigation.query(peer, lane.root, query, lane.scope, lane.files, trace)
+            for query in (lane.queries if queries is None else queries)}
+
+
 def native_answers(args, lane, trace, queries=None):
     """Answer queries through an independent private gopls over the lane's profile."""
-    tags = lane.profile["tags"]
-    settings = {"buildFlags": ["-tags=" + ",".join(tags)] if tags else [], "directoryFilters": lane.filters}
-    with guard.read_only_checkout(lane.root), \
-            scale.lsp(args, lane.env, lane.root, "independent", None, trace.tree, profile_env={}) as peer:
-        trace.call("initialize", peer.initialize, lane.root, options=settings)
-        return {query["id"]: navigation.query(peer, lane.root, query, lane.scope, lane.files, trace)
-                for query in (lane.queries if queries is None else queries)}
+    with guard.read_only_checkout(lane.root), private_gopls(args, lane, trace) as peer:
+        return native_pass(peer, lane, trace, queries)
 
 
 def captured(args, lane, queries=None):
@@ -933,13 +960,19 @@ def prepare_positions(args, fixture, root_lane, clone, ctx):
     return state
 
 
-def prepare_edits(args, fixture, nested_lane, nested_oracle, clone, ctx):
-    """Capture private-gopls states for the parent edits observed from the nested module in clone B."""
-    lane = build_lane(args, nested_lane.spec, ctx.work / "edits", {"checkout": clone / "gopls", "repository": clone},
+def edits_lane(args, nested_lane, clone, work):
+    """Select the nested profile in clone B, whose parent module the parent edits change."""
+    lane = build_lane(args, nested_lane.spec, work, {"checkout": clone / "gopls", "repository": clone},
                       gowork="off", patterns=nested_lane.patterns, tests=True, filters=nested_lane.filters,
                       queries=nested_lane.queries, name="edits")
     if [query["id"] for query in lane.queries] != [query["id"] for query in nested_lane.queries]:
         raise Blocked("clone B selects other nested queries than the prepared checkout")
+    return lane
+
+
+def prepare_edits(args, fixture, nested_lane, nested_oracle, clone, ctx):
+    """Capture private-gopls states for the parent edits observed from the nested module in clone B."""
+    lane = edits_lane(args, nested_lane, clone, ctx.work / "edits")
     changes = fixture["parentEdits"]
     consumer = changes["invalidAPI"]["diagnosticFile"].removeprefix("gopls/")
     baseline = guard.snapshot_checkout(clone)
@@ -1822,6 +1855,213 @@ def method_phase(cell, args, ctx):
                 coverage=coverage(expected, refusals, fallback))
 
 
+# ---- oracle calibration ------------------------------------------------------------------------------------------
+
+# The project owner's rule for #240: each limit is the independent private
+# gopls measurement on the same host times its factor, rounded up.
+RULE = {"timeFactor": 2.0, "memoryFactor": 1.5, "recoveryFactor": 2.0}
+FACTORS = {"firstCorrectAnswerMs": "timeFactor", "warmDefinitionP95Ms": "timeFactor",
+           "warmReferencesP95Ms": "timeFactor", "peakSampledMemoryBytes": "memoryFactor",
+           "restartFirstCorrectAnswerMs": "timeFactor", "recoveryMs": "recoveryFactor"}
+# The candidate's repair probe asks again after this pause; the calibration does the same.
+POLL_SECONDS = .2
+FILE_CHANGED = 2  # LSP FileChangeType.Changed
+RESTART_NOTE = ("private gopls has no artifact store: the second lifetime is a new process on the same tree and "
+                "environment, without the first lifetime's in-memory state; only gopls's own file cache under the "
+                "lane's environment remains")
+RECOVERY_NOTE = ("one resident private gopls in clone B is told about each change of the parent file through "
+                 "workspace/didChangeWatchedFiles and asked full passes until it answers the valid state; the time "
+                 "runs from the restore to the end of that pass")
+
+
+def unmeasured(observed):
+    """Name the budget metrics without a positive measurement."""
+    return sorted(name for name in BUDGET_METRICS
+                  if not acceptance_verdict.metric(observed.get(name)) or observed[name] <= 0)
+
+
+def freeze_budget(observed, baseline, candidate, frozen_at, rule=RULE):
+    """Apply the owner's rule to the oracle measurements; a metric without a positive value blocks."""
+    missing = unmeasured(observed)
+    if missing:
+        raise Blocked("the calibration did not measure " + ", ".join(missing))
+    if not DIGEST.fullmatch(str(baseline)) or not DIGEST.fullmatch(str(candidate)):
+        raise ValueError("the budget needs the SHA-256 of the raw calibration and of the candidate")
+    # Fraction keeps the product exact, so an integral limit is not raised by a rounding error.
+    limits = {name: math.ceil(Fraction(observed[name]) * Fraction(rule[FACTORS[name]])) for name in BUDGET_METRICS}
+    return {"format": 1, "corpus": "x-tools-current", "candidateSHA256": candidate, "baselineSHA256": baseline,
+            "frozenAt": frozen_at, "rule": dict(rule), "oracle": {name: observed[name] for name in BUDGET_METRICS},
+            "max": limits}
+
+
+def oracle_lifetime(args, lane, repeats):
+    """Time one private gopls lifetime from its process start: a first pass, then the warm rounds.
+
+    The checkout guard walks the tree outside the trace, so the walk is not timed.
+    """
+    with guard.read_only_checkout(lane.root):
+        with runtime.Trace() as trace:
+            with private_gopls(args, lane, trace) as peer:
+                answers = native_pass(peer, lane, trace)
+                navigation.repeat_navigation(repeats, trace, answers, lambda: native_pass(peer, lane, trace))
+    return answers, deepcopy(trace.record())
+
+
+def oracle_restart(args, lane, expected):
+    """Start a fresh private gopls on the same tree after the first exited; time its first correct pass.
+
+    Like the candidate's restart, the time runs from the start of the new
+    lifetime to the end of the first pass that equals the first lifetime.
+    """
+    with guard.read_only_checkout(lane.root):
+        with runtime.Trace() as trace:
+            with private_gopls(args, lane, trace) as peer:
+                answers = native_pass(peer, lane, trace)
+                elapsed = trace.millis(time.monotonic_ns())
+    if answers != expected:
+        raise Blocked(compare(answers, expected, "the restarted private gopls")[1])
+    return {"metrics": {"firstCorrectAnswerMs": elapsed}, "artifactStore": None, "note": RESTART_NOTE,
+            "runtime": deepcopy(trace.record())}
+
+
+def native_until(peer, lane, trace, accept, deadline, failure):
+    """Ask full passes until accept takes one; a failed pass counts as None and is asked again."""
+    attempts = Counter()
+    while True:
+        try:
+            answers = native_pass(peer, lane, trace)
+        except ValueError as error:  # scale.RPCError is a ValueError.
+            answers, reason = None, f"{type(error).__name__}: {error}"[:200]
+        else:
+            reason = "earlier-state"
+        if accept(answers):
+            return {"answers": answers, "at": time.monotonic(), "attempts": dict(attempts)}
+        attempts[reason] += 1
+        if time.monotonic() >= deadline:
+            raise Blocked(f"{failure}: {dict(attempts)}")
+        time.sleep(POLL_SECONDS)
+
+
+def oracle_recovery(args, fixture, lane):
+    """Time private gopls from restoring the frozen invalid parent API to the correct nested answer."""
+    invalid = fixture["parentEdits"]["invalidAPI"]
+    repository = lane.roots["repository"]
+    changed_file = {"changes": [{"uri": (repository / invalid["file"]).as_uri(), "type": FILE_CHANGED}]}
+    original = (repository / invalid["file"]).read_bytes()
+    edited = apply_edit(original, invalid)
+    with guard.read_only_checkout(lane.root):
+        with runtime.Trace() as trace:
+            with private_gopls(args, lane, trace) as peer:
+                baseline = native_pass(peer, lane, trace)
+                write_files(repository, {invalid["file"]: edited})
+                try:
+                    peer.send(method="workspace/didChangeWatchedFiles", params=changed_file)
+                    broken = native_until(peer, lane, trace, lambda answers: answers != baseline,
+                                          time.monotonic() + args.timeout,
+                                          "private gopls did not observe the invalid API edit")
+                finally:
+                    write_files(repository, {invalid["file"]: original})
+                    restored_at = time.monotonic()
+                peer.send(method="workspace/didChangeWatchedFiles", params=changed_file)
+                repaired = native_until(peer, lane, trace, lambda answers: answers == baseline,
+                                        restored_at + args.timeout,
+                                        "private gopls did not answer the valid state after the restore")
+    return {"metrics": {"recoveryMs": (repaired["at"] - restored_at) * 1000}, "note": RECOVERY_NOTE,
+            "edit": invalid["file"], "answers": baseline, "invalidState": {"attempts": broken["attempts"]},
+            "repair": {"attempts": repaired["attempts"]}, "runtime": deepcopy(trace.record())}
+
+
+def lane_scope(lane):
+    """Describe a calibrated lane without its private paths."""
+    return {"name": lane.name, "roots": sorted(lane.roots), "patterns": lane.patterns, "tests": lane.tests,
+            "gowork": lane.gowork, "tags": lane.profile["tags"], "settings": gopls_settings(lane),
+            "queries": [query["id"] for query in lane.queries], "excluded": lane.excluded}
+
+
+def host_load():
+    return list(os.getloadavg()) if hasattr(os, "getloadavg") else None
+
+
+def calibrate(args, work, record):
+    """Measure every budget metric on the independent private gopls; goplsd is never started.
+
+    The cells use the candidate run's names, so budget_observations reads both.
+    """
+    fixture = load_fixture()
+    inputs = preflight(args, fixture)
+    record["identity"].update(inputs.identity)
+    repeats, cleanup = fixture["warmRepeats"], record.setdefault("cleanup", [])
+    record.update(stage="lanes", oracle={"backend": "independent private gopls", "warmRepeats": repeats,
+                                         "pollSeconds": POLL_SECONDS},
+                  hostLoad={"start": host_load()}, cells={})
+    cells = record["cells"]
+    with guard.read_only_checkout(inputs.repository) as checkout:
+        record["checkouts"] = {"repository": checkout}
+        lanes = {}
+        for key in ("root", "nested"):
+            roots, queries = lane_inputs(fixture, inputs, key)
+            lanes[key] = profile_lane(args, inputs.specs[key], work / f"lane-{key}", roots, queries,
+                                      fixture["profiles"][key])
+        record["scope"] = {key: dict(lane_scope(lane), profile=fixture["profiles"][key]) for key, lane in lanes.items()}
+        record["stage"] = "root"
+        answers, first = oracle_lifetime(args, lanes["root"], repeats)
+        cells["root"] = {"answers": answers, "runtime": first}
+        cells["root"]["metrics"] = runtime.navigation_metrics(first, answers, repeats)
+        record["stage"] = "restart"
+        cells["restart"] = oracle_restart(args, lanes["root"], answers)
+        record["stage"] = "parentEdits"
+        with clones(inputs.repository, fixture["revision"], work / "clones", ("b",), cleanup) as trees:
+            clone = trees["b"]
+            baseline = guard.snapshot_checkout(clone)["sha256"]
+            if baseline != guard.snapshot_checkout(inputs.repository)["sha256"]:
+                raise Blocked("the disposable clone differs from the prepared checkout bytes")
+            lane = edits_lane(args, lanes["nested"], clone, work / "edits")
+            record["scope"]["parentEdits"] = dict(lane_scope(lane), profile=fixture["profiles"]["nested"])
+            cells["parentEdits"] = oracle_recovery(args, fixture, lane)
+            if guard.snapshot_checkout(clone)["sha256"] != baseline:
+                raise Blocked("the recovery calibration did not restore clone B")
+    record["hostLoad"]["end"] = host_load()
+    if cleanup:
+        raise Blocked("cleanup left owned resources behind: " + "; ".join(cleanup[:3]))
+
+
+def write_new(path, value):
+    """Write a JSON file that must not exist; a frozen budget and its raw record are never replaced."""
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(json.dumps(value, sort_keys=True, indent=2, default=str) + "\n")
+
+
+def calibration_main(args):
+    """Write the raw calibration record, then freeze the budget only if every metric was measured."""
+    record = {"format": 1, "kind": "oracle calibration", "corpus": "x-tools-current", "status": "BLOCKED",
+              "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(), "rule": dict(RULE),
+              "tool": {"driver": "scripts/acceptance_x_tools.py", "driverSHA256": scale.digest(Path(__file__)),
+                       "mode": "calibrate", "python": platform.python_version()}}
+    try:
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+        record["identity"] = input_digests(args)
+        record["system"] = system_evidence(args)
+        args.manifest = args.manifest.resolve(strict=True)
+        args.backend_manifest = args.manifest
+        with tempfile.TemporaryDirectory(prefix="si-x-tools-calibration-") as directory:
+            calibrate(args, Path(directory).resolve(), record)
+        record["metrics"] = budget_observations(record["cells"])
+        missing = unmeasured(record["metrics"])
+        if missing:
+            raise Blocked("the calibration did not measure " + ", ".join(missing))
+        record.update(status="PASS", stage="complete")
+    except Exception as error:  # Nothing a calibration observes is a candidate failure.
+        known = isinstance(error, (restart.Blocked, oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS))
+        record.update(status="BLOCKED", reason=str(error) if known else f"{type(error).__name__}: {error}")
+    record["recordedAt"] = datetime.now(timezone.utc).isoformat()
+    write_new(args.output, record)
+    if record["status"] != "PASS":
+        return 1
+    write_new(args.budget, freeze_budget(record["metrics"], scale.digest(args.output),
+                                         record["identity"]["candidateSHA256"], datetime.now(timezone.utc).isoformat()))
+    return 0
+
+
 # ---- driver ------------------------------------------------------------------------------------------------------
 
 DEPENDENTS = {"root": ("root", "rootPositions", "restart", "workspace"), "rootWithoutTests": ("withoutTests",),
@@ -1840,20 +2080,33 @@ def oracle_step(ctx, cells, label, function, *arguments):
         return None
 
 
+def lane_inputs(fixture, inputs, key):
+    """Return the original roots of one prepared profile and its catalog and fixture queries."""
+    spec = inputs.specs[key]
+    catalog = {query["id"]: query for query in profiles.corpus_queries(fixture["corpus"])}
+    _, _, selected = profiles.load_recipe(inputs.source, fixture["profiles"][key])
+    roots = {identity: Path(path).resolve(strict=True) for identity, path in spec["original"]["roots"].items()}
+    probes = fixture["probes"]["nested" if key == "nested" else "root"]
+    queries = relative_queries([catalog[query["id"]] for query in selected] + probes,
+                               roots["checkout"].relative_to(inputs.repository))
+    return roots, queries
+
+
+def profile_lane(args, spec, work, roots, queries, name):
+    """Select a prepared profile over its original roots, for its oracle and for the calibration."""
+    original = spec["original"]
+    return build_lane(args, spec, work, roots, gowork=original["workspace"], patterns=original["patterns"],
+                      tests=spec["indexTests"], filters=spec["directoryFilters"], queries=queries, name=name)
+
+
 def prepared_lanes(args, ctx):
     """Select the three prepared profiles and capture their oracles, the test-free one from its mirror."""
     fixture, inputs = ctx.fixture, ctx.inputs
-    catalog = {query["id"]: query for query in profiles.corpus_queries(fixture["corpus"])}
     for key, name in fixture["profiles"].items():
         spec, cells = inputs.specs[key], DEPENDENTS[key]
-        _, _, selected = profiles.load_recipe(inputs.source, name)
-        roots = {identity: Path(path).resolve(strict=True) for identity, path in spec["original"]["roots"].items()}
-        probes = fixture["probes"]["nested" if key == "nested" else "root"]
-        queries = relative_queries([catalog[query["id"]] for query in selected] + probes,
-                                   roots["checkout"].relative_to(inputs.repository))
-        lane = oracle_step(ctx, cells, f"{name} lane", build_lane, args, spec, ctx.work / f"lane-{key}", roots,
-                           gowork=spec["original"]["workspace"], patterns=spec["original"]["patterns"],
-                           tests=spec["indexTests"], filters=spec["directoryFilters"], queries=queries, name=name)
+        roots, queries = lane_inputs(fixture, inputs, key)
+        lane = oracle_step(ctx, cells, f"{name} lane", profile_lane, args, spec, ctx.work / f"lane-{key}", roots,
+                           queries, name)
         if lane is None:
             continue
         ctx.lanes[key] = lane
@@ -2019,15 +2272,32 @@ def parse_args(argv):
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--budget", type=Path, help="frozen x-tools-current performance and recovery budget")
+    parser.add_argument("--calibrate", action="store_true",
+                        help="time only the independent private gopls, write the raw record to --output and freeze "
+                             "--budget from it; goplsd is not started and --broker is only digested")
+    parser.add_argument("--budget", type=Path,
+                        help="frozen x-tools-current performance and recovery budget; with --calibrate, the new "
+                             "budget file to write")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--log-dir", type=Path, required=True, help="a new directory for the service logs")
+    parser.add_argument("--log-dir", type=Path, help="a new directory for the service logs; not used with --calibrate")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
     if not args.output.resolve().parent.is_dir():
         parser.error("the --output directory must exist")
+    if args.calibrate:
+        if args.budget is None:
+            parser.error("--calibrate needs --budget, the new budget file to write")
+        if not args.budget.resolve().parent.is_dir():
+            parser.error("the --budget directory must exist")
+        if args.budget.resolve() == args.output.resolve():
+            parser.error("--budget and --output must be different files")
+        for option, target in (("--output", args.output), ("--budget", args.budget)):
+            if target.exists() or target.is_symlink():
+                parser.error(f"{option} must name a new file with --calibrate")
+    elif args.log_dir is None:
+        parser.error("--log-dir is required unless --calibrate is given")
     names = [name for name, _ in args.scope]
     if len(names) != len(set(names)):
         parser.error("each --scope profile must be unique")
@@ -2037,6 +2307,8 @@ def parse_args(argv):
 
 def main(argv):
     args = parse_args(argv)
+    if args.calibrate:
+        return calibration_main(args)
     result = {"status": "BLOCKED", "stage": "preflight", "phase": "preflight",
               "startedAt": datetime.now(timezone.utc).isoformat(), "cells": {}}
     budget = None
