@@ -25,6 +25,7 @@ writes no budget.
 """
 
 import argparse
+from collections import Counter
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
@@ -102,6 +103,10 @@ GENERATION_RACES = ("changed index generation", "generation changed during")
 # Typed codes a refused launcher may print instead of answering initialize.
 STDERR_CODES = re.compile(r"\b(workspace_load_failed|unsupported_index_profile|invalid_configuration|not_ready|"
                           r"timeout|stale_generation)\b")
+# The pause before a resident context that has not followed an edit or a restore is asked again. The calibration
+# asks private gopls with the same pause.
+POLL_SECONDS = .2
+FILE_CHANGED = 2  # LSP FileChangeType.Changed
 ALTERNATING_ROUNDS = 3
 BUDGET_METRICS = ("firstCorrectAnswerMs", "warmDefinitionP95Ms", "warmReferencesP95Ms", "peakSampledMemoryBytes",
                   "recoveryMs")
@@ -742,16 +747,17 @@ def private_gopls(args, env, root, sampler):
 def oracle_client(args, profile, repository, root, build, trace):
     """One initialized private gopls for a profile in one checkout, started inside trace.
 
-    It yields the process ID and a function that asks every query of the profile once, as the alternate SDK
-    oracle does. build is the Go build cache the calibration's oracle processes share.
+    It yields the process ID, the LSP peer and ask, which asks every query of the profile once and records the
+    calls in the trace it is given, because the process may outlive the trace it started in. build is the Go
+    build cache the calibration's oracle processes share.
     """
     env = dict(profile.env, GOCACHE=str(build))
     scope = checkout_scope(profile, repository, root)
     options = {"buildFlags": ["-tags=" + ",".join(profile.spec["tags"])], "directoryFilters": []}
     with private_gopls(args, env, root, trace.tree) as (pid, peer):
         trace.call("initialize", peer.initialize, root, options=options)
-        yield pid, lambda: {query["id"]: navigation.query(peer, root, query, scope, profile.files, trace)
-                            for query in profile.queries}
+        yield SimpleNamespace(pid=pid, peer=peer, ask=lambda trace: {
+            query["id"]: navigation.query(peer, root, query, scope, profile.files, trace) for query in profile.queries})
 
 
 def settings(spec, go, cache, extra=None):
@@ -1080,7 +1086,7 @@ class Story:
                     retries.append(code)
                 if time.monotonic() >= deadline:
                     raise navigation.CandidateFailure(f"{view.label} did not become ready: {retries[-5:]}")
-                time.sleep(.2)
+                time.sleep(POLL_SECONDS)
         identity = context["identity"]
         if answers != expected:
             raise navigation.CandidateFailure(f"{view.label} answered differently from its independent oracle")
@@ -1125,7 +1131,7 @@ class Story:
                     raise
                 if time.monotonic() >= deadline:
                     raise navigation.CandidateFailure(f"a new {view.label} connection did not recover: {retries[-5:]}")
-                time.sleep(.2)
+                time.sleep(POLL_SECONDS)
             elapsed = (time.monotonic() - since) * 1000
         if keep:
             self.keep(view, client)
@@ -1820,81 +1826,156 @@ def probe_counts(cells):
 # Oracle-only calibration.
 
 
-def oracle_navigation(args, bound, repository, build):
+RECOVERY_NOTE = ("one resident private gopls serves the edited profile on the Windows worktree while every profile's "
+                 "private gopls stays loaded on the prepared checkout; it returns the frozen answers, is told about "
+                 "the edit through workspace/didChangeWatchedFiles and must show it, and is told about the restore "
+                 "the same way; the time runs from the restore to the end of the first complete pass that returns "
+                 "every frozen answer")
+
+
+@contextmanager
+def sampled_oracles(running):
+    """A trace that samples every private gopls in running, as a product trace samples the one daemon."""
+    with runtime.Trace() as trace, ExitStack() as owned:
+        for pid in running:
+            owned.enter_context(trace.own(pid, "backend"))
+        yield trace
+
+
+def oracle_navigation(args, bound, repository, build, processes):
     """Time one private gopls per profile on the prepared checkout as `concurrent` times each client.
 
     Each trace starts before its process, so the first correct answer includes the start and the initial
     load, as the product's includes the attach. An oracle keeps running while the later profiles are
     measured, and every trace samples all running oracles, as each `concurrent` trace samples the one
-    daemon that keeps every earlier profile attached.
+    daemon that keeps every earlier profile attached. The oracles stay in processes, which the caller
+    closes after the recoveries; closing asks each one to shut down, so one that died earlier is an error.
+    Returns the measurements and the profile of each running process ID.
     """
     rows, running = {}, {}
-    with ExitStack() as processes:
-        for name, profile in bound.items():
-            with runtime.Trace() as trace, ExitStack() as owned:
-                for pid in running:
-                    owned.enter_context(trace.own(pid, "backend"))
-                pid, ask = processes.enter_context(oracle_client(args, profile, repository, repository, build, trace))
-                answers = ask()
-                if answers != profile.expected:
-                    raise Blocked(f"the {name} private gopls differs from its frozen oracle record")
-                navigation.repeat_navigation(args.warm_repeats, trace, answers, ask)
-            running[pid] = name
-            recorded = trace.record()
-            rows[name] = {"analysisTarget": profile.spec["target"], "runningOracles": len(running),
-                          "runtime": recorded, "metrics": metrics_row(recorded, answers, args.warm_repeats)}
-    return rows
+    for name, profile in bound.items():
+        with sampled_oracles(running) as trace:
+            client = processes.enter_context(oracle_client(args, profile, repository, repository, build, trace))
+            answers = client.ask(trace)
+            if answers != profile.expected:
+                raise Blocked(f"the {name} private gopls differs from its frozen oracle record")
+            navigation.repeat_navigation(args.warm_repeats, trace, answers,
+                                         lambda client=client, trace=trace: client.ask(trace))
+        running[client.pid] = name
+        recorded = trace.record()
+        rows[name] = {"analysisTarget": profile.spec["target"], "runningOracles": len(running),
+                      "runtime": recorded, "metrics": metrics_row(recorded, answers, args.warm_repeats)}
+    return rows, running
 
 
-def oracle_recovery(args, profile, repository, root, build, after, line, observe):
-    """Time a new private gopls from the restore of one edit until it answers every query correctly.
+def resident_until(resident, trace, accept, deadline, failure):
+    """Ask complete passes until accept takes one; return when that pass ended and the rejected attempts.
 
-    The edit and the restore are those of the product cell, and the product's recovery also ends with a
-    complete correct answer set. Private gopls here has no file watcher that could follow the restore, so a
-    fresh start stands in for recovery, as in campaign-control. observe gets the inserted line number and
-    must show that private gopls saw the edited state.
+    As in the product's repair, a failed pass counts as rejected and the next one follows after POLL_SECONDS,
+    until the deadline. The peer's own timeout bounds each request.
+    """
+    attempts = Counter()
+    while True:
+        try:
+            answers = resident.ask(trace)
+        except TimeoutError as error:
+            raise Blocked(f"{failure}: {error}") from error
+        except ValueError as error:  # scale.RPCError is a ValueError.
+            reason = f"{type(error).__name__}: {error}"[:200]
+        else:
+            answered = time.monotonic_ns()
+            if accept(answers):
+                return answered, dict(attempts)
+            reason = "other answers"
+        attempts[reason] += 1
+        if time.monotonic() >= deadline:
+            raise Blocked(f"{failure}: {dict(attempts)}")
+        time.sleep(POLL_SECONDS)
+
+
+def published_error(peer, path, line, deadline):
+    """Read what the resident private gopls publishes until it reports the undefined name at line of path."""
+    while True:
+        try:
+            message = peer.receive(deadline)
+        except TimeoutError as error:
+            raise Blocked("the resident private gopls did not publish the frozen Windows type error") from error
+        parameters = message.get("params") or {}
+        if message.get("method") == "textDocument/publishDiagnostics" and oracle.location_path(parameters) == path:
+            for item in parameters["diagnostics"]:
+                if (item.get("severity") == 1 and item["range"]["start"]["line"] == line
+                        and UNDEFINED in item["message"]):
+                    return {key: item[key] for key in ("message", "range", "severity")}
+        peer.observe(message)
+
+
+def oracle_recovery(args, profile, root, resident, running, after, line, follow):
+    """Time the resident private gopls from the restore of one edit until it returns every frozen answer.
+
+    The edit, the restore and the end, a complete correct pass, are those of the product cell. The daemon
+    finds both writes itself; gopls leaves file watching to its client, so it is notified of them. follow gets
+    the trace, the inserted line number and a deadline, and must show that the resident process saw the
+    edited state.
     """
     path = root / EDITED_FILE
+    changed = {"changes": [{"uri": path.as_uri(), "type": FILE_CHANGED}]}
     baseline = guard.snapshot_checkout(root)["sha256"]
-    original, inserted = insert_line(path, after, line)
-    try:
-        edited = observe(inserted)
-    finally:
-        path.write_bytes(original)
-        restored = time.monotonic_ns()
-    with runtime.Trace() as trace:
-        with oracle_client(args, profile, repository, root, build, trace) as (_, ask):
-            answers = ask()
-            answered = time.monotonic_ns()
+    with sampled_oracles(running) as trace:
+        if resident.ask(trace) != profile.expected:
+            raise Blocked("the resident private gopls differs from its frozen oracle record before the edit")
+        original, inserted = insert_line(path, after, line)
+        try:
+            resident.peer.send(method="workspace/didChangeWatchedFiles", params=changed)
+            edited = follow(trace, inserted, time.monotonic() + args.timeout)
+        finally:
+            path.write_bytes(original)
+            restored = time.monotonic_ns()
+            deadline = time.monotonic() + args.timeout
+        resident.peer.send(method="workspace/didChangeWatchedFiles", params=changed)
+        answered, attempts = resident_until(
+            resident, trace, lambda answers: answers == profile.expected, deadline,
+            "the resident private gopls did not return the frozen answers after the restore")
     if guard.snapshot_checkout(root)["sha256"] != baseline:
         raise Blocked("the oracle edit did not restore the Windows worktree")
-    if answers != profile.expected:
-        raise Blocked("private gopls did not return the frozen answers after the restore")
-    return {"edited": edited, "restoreToTraceMs": (trace.started - restored) / 1e6,
-            "recoveryMs": (answered - restored) / 1e6, "runtime": trace.record()}
+    return {"edited": edited, "restoredAtMs": trace.millis(restored), "answeredAtMs": trace.millis(answered),
+            "recoveryMs": (answered - restored) / 1e6, "rejectedPasses": attempts, "runningOracles": len(running),
+            "runtime": trace.record()}
 
 
-def oracle_recoveries(args, profile, repository, root, build):
-    """The private gopls counterparts of the platformEdit and intentionalFailure recoveries."""
-    def follows(inserted):
+def oracle_recoveries(args, profile, repository, root, build, running):
+    """The private gopls counterparts of the platformEdit and intentionalFailure recoveries.
+
+    One resident private gopls serves the worktree for both edits, as the daemon keeps one context for it,
+    and the processes in running stay loaded next to it. Returns the recoveries and the trace of its start.
+    """
+    def follows(trace, inserted, deadline):
         moved = shift_answers(profile.expected, EDITED_FILE, inserted)
         if moved == profile.expected:
             raise Blocked("the platform edit moves no frozen Windows answer")
-        with runtime.Trace() as trace, oracle_client(args, profile, repository, root, build, trace) as (_, ask):
-            if ask() != moved:
-                raise Blocked("private gopls did not follow the platform edit")
-        return {"answers": "shifted by the inserted line", "runtime": trace.record()}
+        _, attempts = resident_until(resident, trace, lambda answers: answers == moved, deadline,
+                                     "the resident private gopls did not follow the platform edit")
+        return {"answers": "shifted by the inserted line", "rejectedPasses": attempts}
 
-    def reports(_):
+    def reports(trace, inserted, deadline):
+        published = published_error(resident.peer, root / EDITED_FILE, inserted, deadline)
+        # The inserted line moves the answers here too. Without that a stale pass could end the recovery.
+        _, attempts = resident_until(resident, trace, lambda answers: answers != profile.expected, deadline,
+                                     "the resident private gopls kept the frozen answers during the type error")
         checked = native_check(args, root, dict(profile.env, GOCACHE=str(build)), EDITED_FILE)
         if not checked["marker"]:
-            raise Blocked("private gopls did not report the frozen Windows type error")
-        return checked
+            raise Blocked("gopls check did not confirm the frozen Windows type error")
+        return {"published": published, "answers": "differ from the frozen answers", "rejectedPasses": attempts,
+                "independentCheck": checked}
 
-    return {"platformEdit": oracle_recovery(args, profile, repository, root, build, PACKAGE_LINE, COMMENT_LINE,
-                                            follows),
-            "intentionalFailure": oracle_recovery(args, profile, repository, root, build, IMPORTS_END,
-                                                  f"var _ = {UNDEFINED}\n".encode(), reports)}
+    with ExitStack() as processes:
+        with sampled_oracles(running) as trace:
+            resident = processes.enter_context(oracle_client(args, profile, repository, root, build, trace))
+        loaded = {**running, resident.pid: f"{profile.name} on the {EDITED_WORKTREE} worktree"}
+        rows = {"platformEdit": oracle_recovery(args, profile, root, resident, loaded, PACKAGE_LINE, COMMENT_LINE,
+                                                follows),
+                "intentionalFailure": oracle_recovery(args, profile, root, resident, loaded, IMPORTS_END,
+                                                      f"var _ = {UNDEFINED}\n".encode(), reports)}
+    return rows, {"loaded": sorted(loaded.values()), "runtime": trace.record()}
 
 
 def calibrated_values(samples):
@@ -1957,17 +2038,21 @@ def calibrate(args, work, result):
                                  "goBuild": "empty at the start, shared by every oracle process"}
         result["warmRepeats"] = args.warm_repeats
         result["loadBefore"] = load_average()
-        result["stage"] = "navigation"
-        samples["navigation"] = oracle_navigation(args, bound, repository, build)
-        result["stage"] = "worktrees"
-        base = base_commit(repository, REVISION, git_env, args.timeout)
-        trees = stack.enter_context(worktrees(repository, base, [EDITED_WORKTREE], work / "trees", git_env,
-                                              args.timeout, result.setdefault("worktreeCleanup", [])))
-        root = trees[EDITED_WORKTREE]
-        if guard.snapshot_checkout(root)["sha256"] != upstream["beforeSHA256"]:
-            raise Blocked(f"the {EDITED_WORKTREE} worktree differs from the checkout the oracles saw")
-        result["stage"] = "recovery"
-        samples["recovery"] = oracle_recoveries(args, bound[EDITED_PROFILE], repository, root, build)
+        result["recoveryMethod"] = {"resident": EDITED_PROFILE, "pollSeconds": POLL_SECONDS, "note": RECOVERY_NOTE}
+        # The profile oracles stay loaded through the recoveries, as the daemon keeps its contexts.
+        with ExitStack() as oracles:
+            result["stage"] = "navigation"
+            samples["navigation"], running = oracle_navigation(args, bound, repository, build, oracles)
+            result["stage"] = "worktrees"
+            base = base_commit(repository, REVISION, git_env, args.timeout)
+            trees = stack.enter_context(worktrees(repository, base, [EDITED_WORKTREE], work / "trees", git_env,
+                                                  args.timeout, result.setdefault("worktreeCleanup", [])))
+            root = trees[EDITED_WORKTREE]
+            if guard.snapshot_checkout(root)["sha256"] != upstream["beforeSHA256"]:
+                raise Blocked(f"the {EDITED_WORKTREE} worktree differs from the checkout the oracles saw")
+            result["stage"] = "recovery"
+            samples["recovery"], samples["recoveryResident"] = oracle_recoveries(
+                args, bound[EDITED_PROFILE], repository, root, build, running)
         result["loadAfter"] = load_average()
 
 

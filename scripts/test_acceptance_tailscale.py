@@ -1,6 +1,6 @@
 """Regressions for the Tailscale platform and feature-profile driver."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -227,9 +227,13 @@ class FakeTrace:
                                 "startMs": float(len(self.operations)), "elapsedMs": 1.0, "status": "returned"})
         return value
 
+    def millis(self, instant):
+        return (instant - self.started) / 1e6
+
     def record(self):
-        return {"operations": list(self.operations), "ownedProcessSamples": [], "memoryKind": None,
-                "resourceSampleLimitReached": False}
+        """Every sampled process counts as 1000 bytes, so the peak shows how many were loaded."""
+        return {"operations": list(self.operations), "memoryKind": "pssBytes", "resourceSampleLimitReached": False,
+                "ownedProcessSamples": [{"startMs": 0.0, "cpuSeconds": 1.0, "pssBytes": 1000 * len(self.sampled)}]}
 
 
 ORACLE_VALUES = {"firstCorrectAnswerMs": 100.2, "warmDefinitionP95Ms": 3.0001, "warmReferencesP95Ms": 7.5,
@@ -390,7 +394,10 @@ class CalibrationTests(unittest.TestCase):
                 mock.patch.object(tailscale.navigation, "query", ask), \
                 mock.patch.object(tailscale.runtime, "Trace", lambda: FakeTrace(traces)):
             try:
-                rows = tailscale.oracle_navigation(args, bound, work / "repository", work / "build")
+                with ExitStack() as processes:
+                    rows, running = tailscale.oracle_navigation(args, bound, work / "repository", work / "build",
+                                                                processes)
+                    self.assertEqual((alive, list(running.values())), (set(running), list(bound)))
             finally:
                 self.assertEqual(alive, set())
         self.assertEqual({(tuple(argv), cache, role) for argv, cache, role in launched},
@@ -411,42 +418,235 @@ class CalibrationTests(unittest.TestCase):
             self.oracles({"linux-amd64": None, "windows-amd64": {"q": {"definition": []}}})
         self.assertIn("windows-amd64", str(raised.exception))
 
-    def test_the_recovery_edit_is_restored_before_a_new_oracle_starts(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            path = root / tailscale.EDITED_FILE
-            path.parent.mkdir(parents=True)
-            content = b"//go:build windows\n\npackage atomicfile\n\nfunc rename() error { return nil }\n"
-            path.write_bytes(content)
-            started, traces = [], []
+    def resident(self, **behavior):
+        """Run --calibrate over fake private gopls processes; see ResidentWorld."""
+        world = ResidentWorld(self, **behavior)
+        code, record, budget, _, _ = self.main(world.calibrate)
+        self.assertEqual(world.alive, set())
+        self.assertEqual((world.tree / tailscale.EDITED_FILE).read_bytes(), WINDOWS_SOURCE)
+        return world, code, record, budget
 
-            @contextmanager
-            def client(args, profile, repository, checkout, build, trace):
-                started.append(path.read_bytes())
-                yield 1, lambda: {"q": {"definition": []}}
+    def test_a_resident_private_gopls_follows_each_edit_and_is_timed_from_the_restore(self):
+        world, code, record, budget = self.resident(stale=1)
+        self.assertEqual((code, record["status"], record.get("reason")), (0, "PASS", None))
+        # A stale pass is rejected after the edit and after the restore. The type error is read from what the
+        # resident process publishes before it is asked again.
+        restored = [("notified", "frozen"), ("answered", "comment"), ("answered", "frozen")]
+        failed = [("notified", "frozen"), ("answered", "undefined"), ("answered", "frozen")]
+        self.assertEqual(world.events, [
+            ("answered", "frozen"), ("notified", "comment"), ("answered", "frozen"), ("answered", "comment"), *restored,
+            ("answered", "frozen"), ("notified", "undefined"), ("published", "undefined"), ("answered", "undefined"),
+            ("checked", "undefined"), *failed])
+        # Two passes of one second and one pause; the waits before the restore are longer and are not counted.
+        for row in record["samples"]["recovery"].values():
+            self.assertAlmostEqual(row["recoveryMs"], 2000 + 1000 * tailscale.POLL_SECONDS, places=3)
+            self.assertAlmostEqual(row["answeredAtMs"] - row["restoredAtMs"], row["recoveryMs"], places=3)
+            self.assertEqual(row["rejectedPasses"], {"other answers": 1})
+        self.assertEqual(json.loads(budget.read_text())["max"]["recoveryMs"], 4400)
+        published = record["samples"]["recovery"]["intentionalFailure"]["edited"]["published"]
+        self.assertIn(tailscale.UNDEFINED, published["message"])
 
-            def observe(inserted):
-                self.assertEqual(path.read_bytes().splitlines(keepends=True)[inserted], tailscale.COMMENT_LINE)
-                return {"insertedLine": inserted}
+    def test_every_profile_oracle_stays_loaded_and_sampled_during_the_recoveries(self):
+        world, _, record, _ = self.resident()
+        profiles = list(tailscale.PROFILES)
+        everyone = {100 + number for number in range(len(profiles) + 1)}
+        # The resident is the last process; nothing else starts for either recovery.
+        self.assertEqual(world.launched, [*((name, "repository") for name in profiles),
+                                          (tailscale.EDITED_PROFILE, tailscale.EDITED_WORKTREE)])
+        self.assertTrue(world.during)
+        self.assertEqual({frozenset(alive) for alive in world.during}, {frozenset(everyone)})
+        self.assertEqual([set(trace.sampled) for trace in world.traces[len(profiles):]], [everyone] * 3)
+        samples = record["samples"]
+        self.assertEqual([row["runningOracles"] for row in samples["recovery"].values()], [len(everyone)] * 2)
+        self.assertEqual(len(samples["recoveryResident"]["loaded"]), len(everyone))
+        # The peak memory limit still comes from the navigation traces, as the candidate's does.
+        self.assertEqual(record["measured"]["peakSampledMemoryBytes"], 1000 * len(profiles))
+        self.assertEqual(record["recoveryMethod"], {"resident": tailscale.EDITED_PROFILE,
+                                                    "note": tailscale.RECOVERY_NOTE,
+                                                    "pollSeconds": tailscale.POLL_SECONDS})
 
-            profile = SimpleNamespace(expected={"q": {"definition": []}})
-            with mock.patch.object(tailscale, "oracle_client", client), \
-                    mock.patch.object(tailscale.runtime, "Trace", lambda: FakeTrace(traces)):
-                row = tailscale.oracle_recovery(None, profile, root, root, root / "build", tailscale.PACKAGE_LINE,
-                                                tailscale.COMMENT_LINE,
-                                                observe)
-                self.assertEqual((started, row["edited"]), ([content], {"insertedLine": 3}))
-                self.assertGreaterEqual(row["recoveryMs"], row["restoreToTraceMs"])
-                self.assertGreaterEqual(row["restoreToTraceMs"], 0)
-                with self.assertRaises(tailscale.Blocked):
-                    tailscale.oracle_recovery(None, profile, root, root, root / "build", tailscale.PACKAGE_LINE,
-                                                tailscale.COMMENT_LINE,
-                                              mock.Mock(side_effect=tailscale.Blocked("did not follow the edit")))
-                self.assertEqual(path.read_bytes(), content)
-                with self.assertRaises(tailscale.Blocked):
-                    tailscale.oracle_recovery(None, SimpleNamespace(expected={}), root, root, root / "build",
-                                              tailscale.PACKAGE_LINE, tailscale.COMMENT_LINE, observe)
-            self.assertEqual(len(started), 2)
+    def test_a_resident_that_misses_a_change_blocks_the_calibration_without_a_budget(self):
+        # The notifications are the comment, its restore, the undefined name and its restore.
+        for ignored, reason in ((1, "did not follow the platform edit"), (2, "did not return the frozen answers"),
+                                (3, "did not publish the frozen Windows type error"),
+                                (4, "did not return the frozen answers")):
+            with self.subTest(ignored=ignored):
+                world, code, record, budget = self.resident(ignored=ignored)
+                self.assertEqual((code, record["status"], record["stage"]), (1, "BLOCKED", "recovery"))
+                self.assertIn(reason, record["reason"])
+                self.assertNotIn("recovery", record["samples"])
+                self.assertFalse(budget.exists())
+                self.assertEqual(sum(kind == "notified" for kind, _ in world.events), ignored)
+                # The wait is bounded by --timeout, with at most one more pause and pass.
+                self.assertLessEqual(world.clock.now - world.notified, world.timeout + 2)
+
+    def test_an_unconfirmed_type_error_blocks_and_restores_the_worktree(self):
+        _, code, record, budget = self.resident(confirmed=False)
+        self.assertEqual((code, record["status"]), (1, "BLOCKED"))
+        self.assertIn("gopls check did not confirm", record["reason"])
+        self.assertFalse(budget.exists())
+
+    def test_a_resident_that_dies_after_the_edit_blocks_and_restores_the_worktree(self):
+        _, code, record, budget = self.resident(dies=True)
+        self.assertEqual((code, record["status"]), (1, "BLOCKED"))
+        self.assertIn("protocol stream closed", record["reason"])
+        self.assertFalse(budget.exists())
+
+
+WINDOWS_SOURCE = (b'//go:build windows\n\npackage atomicfile\n\nimport (\n\t"os"\n\n\t"golang.org/x/sys/windows"\n)\n\n'
+                  b"func rename(src, dst string) error { return nil }\n")
+CALIBRATE = tailscale.calibrate
+
+
+def source_state(content):
+    """Name the state of the edited Windows file by the line inserted into it."""
+    return ("comment" if tailscale.COMMENT_LINE in content else
+            "undefined" if tailscale.UNDEFINED.encode() in content else "frozen")
+
+
+def source_answers(content):
+    """Every probe names the declaration in the edited file, so an inserted line moves the answers."""
+    line = content[:content.index(b"func rename")].count(b"\n")
+    return {"definition": [span(tailscale.EDITED_FILE, line)], "references": [span(tailscale.EDITED_FILE, line)]}
+
+
+class ResidentWorld:
+    """Fake private gopls processes that see a file change only when they are told about it.
+
+    The notification numbered ignored is dropped, the next stale passes after a notification still answer from
+    the state before it, and with dies the resident process ends at the first edit. Only the events of the
+    process on the Windows worktree are kept.
+    """
+
+    def __init__(self, case, ignored=None, stale=0, confirmed=True, dies=False):
+        directory = tempfile.TemporaryDirectory()
+        case.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve()
+        self.prepared, self.repository = self.work / "prepared", self.work / "prepared" / "repository"
+        self.tree = self.work / "tree"
+        for root in (self.repository, self.tree):
+            (root / tailscale.EDITED_FILE).parent.mkdir(parents=True)
+            (root / tailscale.EDITED_FILE).write_bytes(WINDOWS_SOURCE)
+        (self.work / "sdk").mkdir()
+        (self.prepared / "source.json").write_text(json.dumps({"corpus": tailscale.CORPUS,
+                                                               "revision": tailscale.REVISION}))
+        self.ignored, self.stale, self.confirmed, self.dies = ignored, stale, confirmed, dies
+        self.clock, self.timeout, self.notified = Clock(), 5, None
+        self.launched, self.alive, self.during, self.events, self.traces = [], set(), [], [], []
+        self.before = guard.snapshot_checkout(self.repository)["sha256"]
+
+    def event(self, kind, content):
+        self.events.append((kind, source_state(content)))
+        self.during.append(set(self.alive))
+
+    def disk(self):
+        return (self.tree / tailscale.EDITED_FILE).read_bytes()
+
+    @contextmanager
+    def process(self, argv, env, cwd, role, sampler, stderr_path=None):
+        pid = 100 + len(self.launched)
+        self.launched.append((env["PROFILE"], tailscale.EDITED_WORKTREE if cwd == self.tree else cwd.name))
+        self.alive.add(pid)
+        sampler.add(pid, role)
+        try:
+            yield SimpleNamespace(pid=pid, stdout=SimpleNamespace(fileno=lambda: 0),
+                                  stdin=SimpleNamespace(fileno=lambda: 1))
+        finally:
+            self.alive.discard(pid)
+
+    def query(self, peer, root, spec, scope, selected, trace):
+        self.clock.sleep(1)
+        content = peer.answering()
+        if root == self.tree:
+            self.event("answered", content)
+        return {operation: trace.call(operation, lambda: source_answers(content)[operation], probe=spec["id"])
+                for operation in spec["operations"]}
+
+    def check(self, args, root, env, relative):
+        self.clock.sleep(60)
+        self.event("checked", self.disk())
+        return {"file": relative, "marker": self.confirmed and source_state(self.disk()) == "undefined"}
+
+    def calibrate(self, args, work, result):
+        world = self
+
+        class Peer:
+            def __init__(self, *_args, **_kwargs):
+                self.notifications, self.lag, self.earlier, self.outbox = 0, 0, None, []
+
+            def initialize(self, root, options=None):
+                self.path = root / tailscale.EDITED_FILE
+                self.seen = self.path.read_bytes()
+
+            def answering(self):
+                if self.lag:
+                    self.lag -= 1
+                    return self.earlier
+                return self.seen
+
+            def send(self, method, params):
+                changes = [{"uri": self.path.as_uri(), "type": 2}]
+                if (method, params) != ("workspace/didChangeWatchedFiles", {"changes": changes}):
+                    raise AssertionError(f"unexpected notification {method} {params}")
+                self.notifications += 1
+                world.notified = world.clock.now
+                world.event("notified", self.path.read_bytes())
+                if world.dies:
+                    raise EOFError("protocol stream closed")
+                if self.notifications == world.ignored:
+                    return
+                self.earlier, self.seen, self.lag = self.seen, self.path.read_bytes(), world.stale
+                self.outbox.append({"method": "$/progress", "params": {}})
+                if source_state(self.seen) == "undefined":
+                    # Reading the published error comes first, so the process has caught up by then.
+                    self.lag = 0
+                    line = self.seen[:self.seen.index(b"var _")].count(b"\n")
+                    where = {"start": {"line": line, "character": 8}, "end": {"line": line, "character": 32}}
+                    error = {"severity": 1, "range": where, "message": f"undefined: {tailscale.UNDEFINED} [windows]"}
+                    self.outbox.append({"method": "textDocument/publishDiagnostics",
+                                        "params": {"uri": self.path.as_uri(), "diagnostics": [error]}})
+
+            def receive(self, deadline):
+                if not self.outbox:
+                    world.clock.now = deadline
+                    raise TimeoutError("protocol response deadline")
+                world.clock.sleep(1)
+                message = self.outbox.pop(0)
+                if message["method"] == "textDocument/publishDiagnostics":
+                    world.event("published", self.seen)
+                return message
+
+            def observe(self, message):
+                pass
+
+            def close(self):
+                pass
+
+        @contextmanager
+        def worktrees(*_args):
+            yield {tailscale.EDITED_WORKTREE: self.tree}
+
+        query = {"id": "q", "operations": ["definition", "references"]}
+        bound = {name: SimpleNamespace(name=name, env={"PROFILE": name}, spec={"tags": ["t"], "target": "linux/amd64"},
+                                       fixed={"sdk": self.work / "sdk"}, aliases={}, files=set(), queries=[query],
+                                       expected={"q": source_answers(WINDOWS_SOURCE)},
+                                       record={"checkouts": {"source": {"afterSHA256": self.before}}})
+                 for name in tailscale.PROFILES}
+        # Twenty warm rounds of one query give the twenty samples a p95 needs.
+        args.prepared, args.warm_repeats, args.timeout = self.prepared, 20, self.timeout
+        cell = {"status": "PASS", "evidence": {"profiles": {}, "blocked": {}}}
+        with mock.patch.multiple(tailscale, bind_profiles=lambda *_args: (bound, cell), native_check=self.check,
+                                 share_module_cache=lambda *_args: (None, {}), worktrees=worktrees,
+                                 base_commit=lambda *_args: tailscale.REVISION), \
+                mock.patch.multiple(tailscale.runtime, observed_system=lambda *_args: {"target": "linux/amd64"},
+                                    Trace=lambda: FakeTrace(self.traces)), \
+                mock.patch.multiple(tailscale.navigation, native_tools=lambda *_args: {}, query=self.query), \
+                mock.patch.object(tailscale.oracle, "verify_prepared_checkout"), \
+                mock.patch.multiple(tailscale.scale, run=lambda *_args: "go version", process=self.process,
+                                    Peer=Peer), \
+                mock.patch.multiple(tailscale.time, monotonic=self.clock.monotonic, sleep=self.clock.sleep,
+                                    monotonic_ns=lambda: round(self.clock.now * 1e9)):
+            CALIBRATE(args, work, result)
 
 
 class IntentionalFailureTests(unittest.TestCase):

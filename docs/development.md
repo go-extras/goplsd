@@ -1891,14 +1891,30 @@ and every trace samples all running oracles, because each `concurrent` trace
 samples the one daemon that keeps every earlier profile attached. The oracle
 processes share one empty Go build cache, as the service does.
 
-Private gopls in this harness has no file watcher that could follow a
-restore, so recovery is measured as in `campaign-control`: a new private
-gopls is timed from the restore until it returns every frozen answer. The
-Windows worktree gets the `platformEdit` comment line and then the
-`intentionalFailure` undefined name. Private gopls must first see each
-edited state: the shifted answers, then the type error from `gopls check`.
+Recovery is measured with a resident private gopls, because the candidate
+recovers in a daemon that is already loaded. The six profile oracles keep
+running on the prepared checkout and stay in the trace. One more private
+gopls serves `windows-amd64` on the Windows worktree for both recoveries.
+Before each edit it must return the frozen answers. The driver then writes
+the `platformEdit` comment line or the `intentionalFailure` undefined name
+and reports the change through `workspace/didChangeWatchedFiles`, since gopls
+leaves file watching to its client. The same process must show that it
+followed the edit: the answers shifted by the inserted line, or the type
+error in the diagnostics it publishes together with answers that differ from
+the frozen ones. A separate `gopls check` confirms the type error. The driver
+restores the file, starts the timer, reports the change again, and stops the
+timer at the end of the first complete pass that returns every frozen answer.
+A rejected pass is asked again after 0.2 seconds, as in the candidate's
+recovery, and `--timeout` limits the wait. A resident process that misses an
+edit or a restore blocks the calibration. The raw file describes the method
+in `recoveryMethod` and lists the loaded processes in
+`samples.recoveryResident`. At this point the candidate's daemon also holds
+the other worktree contexts, the feature levels and the alternate SDK; the
+calibration does not load counterparts for them.
+
 The slowest value of each metric over the profiles and both recoveries is
-reduced as the candidate's is.
+reduced as the candidate's is. Peak memory comes from the profile traces
+only, on both sides.
 
 The budget is then frozen automatically by the owner's rule: every time
 limit is twice the oracle's value, peak memory 1.5 times, and recovery
