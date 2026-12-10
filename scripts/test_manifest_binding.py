@@ -8,9 +8,11 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import acceptance_cell
 import acceptance_control
 import acceptance_profiles
 import acceptance_runtime
@@ -62,6 +64,8 @@ HASHERS = {"digest", "file_digest", "stream_digest", "update", "new", "md5", "sh
            "blake2b", "blake2s"}
 DERIVED_PATHS = {"parent", "parents", "with_name", "with_suffix", "with_stem", "joinpath"}
 READERS = {"read_bytes", "read_text", "open"}
+PATH_CONSTRUCTORS = {"Path", "PurePath", "PosixPath", "WindowsPath"}
+PATH_FORMS = {"resolve", "absolute", "expanduser"}
 SHELL_DIGEST = re.compile(r"(?:sha\d*sum|shasum|Get-FileHash|openssl\s+dgst|hashlib)[^\n]*" + MANIFEST_FILE.pattern)
 
 
@@ -82,6 +86,22 @@ def whole_manifest_digests(source, filename="<script>"):
         if isinstance(node, ast.Attribute):
             return node.attr in MANIFEST_CONSTANTS
         return isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(MANIFEST_FILE.search(node.value))
+
+    def is_path_value(node):
+        # A value that names a manifest path when bound to a local name:
+        # Path(...) or PurePath(...) over one, a resolved or absolute form,
+        # or a join whose last part is a manifest file.
+        if is_path(node):
+            return True
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return is_path_value(node.right)
+        if not isinstance(node, ast.Call):
+            return False
+        function = node.func
+        name = function.attr if isinstance(function, ast.Attribute) else getattr(function, "id", None)
+        if name in PATH_CONSTRUCTORS:
+            return any(is_path_value(argument) for argument in node.args)
+        return name in PATH_FORMS and isinstance(function, ast.Attribute) and is_path_value(function.value)
 
     def is_content(node):
         if isinstance(node, ast.Name):
@@ -121,7 +141,7 @@ def whole_manifest_digests(source, filename="<script>"):
     while changed:
         changed = False
         for target, value, loop in assignments:
-            if is_path(value) and not loop:
+            if is_path_value(value) and not loop:
                 group = paths
             elif is_content(value) or loop and reads_chunks(value):
                 group = contents
@@ -268,6 +288,9 @@ class WholeManifestDigestGuardTests(unittest.TestCase):
             "scale.digest(oracle.ACCEPTANCE_SOURCES.with_name('acceptance-profiles.json'))",
             "raw = ACCEPTANCE_QUERIES.read_bytes()",
             "from shared_index_oracle import ACCEPTANCE_QUERIES as catalog\nscale.digest(catalog)",
+            "catalog = Path('research/qualification/acceptance-queries.json')\nscale.digest(catalog)",
+            "catalog = pathlib.Path(ROOT / 'acceptance-profiles.json').resolve()\nscale.digest(catalog)",
+            "catalog = ROOT / 'qualification' / 'acceptance-controls.json'\nhashlib.sha256(catalog.read_bytes())",
         )
         for snippet in whole:
             with self.subTest(snippet=snippet):
@@ -279,11 +302,27 @@ class WholeManifestDigestGuardTests(unittest.TestCase):
             "hashlib.sha256((ACCEPTANCE_SOURCES.parent / 'fixture-inputs' / name).read_bytes())",
             "scale.digest(args.plan)",
             "json.loads(ACCEPTANCE_SOURCES.read_text(encoding='utf-8'))",
+            "inputs = Path(ACCEPTANCE_SOURCES.parent / 'fixture-inputs' / name)\nscale.digest(inputs)",
         )
         for snippet in per_entry:
             with self.subTest(snippet=snippet):
                 self.assertEqual(whole_manifest_digests(snippet), [])
         self.assertTrue(SHELL_DIGEST.search("sha256sum research/qualification/acceptance-queries.json"))
+
+
+class CellRecordTests(unittest.TestCase):
+    def test_a_cell_with_a_stale_source_digest_is_a_blocked_record(self):
+        with tempfile.TemporaryDirectory(prefix="cell-record-") as directory:
+            plan = Path(directory) / "plan.json"
+            plan.write_text("{}", encoding="utf-8")
+            args = SimpleNamespace(prepared=Path(directory), plan=plan, frontend="indexed")
+            cell = {"id": "alpha/indexed", "identity": {"sourceManifestSHA256": "0" * 64}}
+            refusal = ValueError("the frozen cell's source manifest digest differs")
+            with patch.object(acceptance_cell.acceptance_verdict, "validate_case", side_effect=refusal):
+                result = acceptance_cell.record(args, {"candidateRevision": "a" * 40}, cell)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("source manifest digest differs", result["reason"])
+        self.assertEqual(result["cell"], "alpha/indexed")
 
 
 def mark_alpha_source(document):
