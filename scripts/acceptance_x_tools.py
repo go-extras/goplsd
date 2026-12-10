@@ -657,6 +657,8 @@ def preflight(args, fixture):
         tools = navigation.native_tools(args.go, args.backend, args.manifest)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise Blocked(f"{error}; build the pinned private gopls and pass its manifest") from error
+    # Bound by this corpus's profile entry, as prepare-profile records it.
+    profile_digest = scale.manifest_entry_digest(profiles.PROFILES, source["corpus"])
     specs, preparations = {}, {}
     for key, name in fixture["profiles"].items():
         path = args.scope.get(name)
@@ -667,7 +669,7 @@ def preflight(args, fixture):
         root = repository / profiles.load_recipe(source, name)[0]["root"]
         if (preparation.get("status") != "PASS" or preparation.get("profile") != name
                 or preparation.get("sourceRevision") != fixture["revision"] or preparation.get("scopeSHA256") != scale.digest(path)
-                or spec.get("profileID") != name or spec.get("profileManifestSHA256") != scale.digest(profiles.PROFILES)
+                or spec.get("profileID") != name or spec.get("profileManifestSHA256") != profile_digest
                 or Path(spec["original"]["roots"]["checkout"]).resolve() != root.resolve()):
             raise Blocked(f"the {name} profile was prepared for other inputs; " + remedy(args, name))
         if preparation.get("sdkSHA256") != tools["sdkSHA256"]:
@@ -684,7 +686,7 @@ def preflight(args, fixture):
                 "backendManifestSHA256": tools["backendManifestSHA256"], "sdkSHA256": tools["sdkSHA256"],
                 "goVersion": tools["goVersion"], "fixtureSHA256": scale.digest(FIXTURE),
                 "sourceManifestSHA256": source["sourceManifestSHA256"], "queryCatalogSHA256": source["queryCatalogSHA256"],
-                "profileManifestSHA256": scale.digest(profiles.PROFILES), "sourceRevision": source["revision"],
+                "profileManifestSHA256": profile_digest, "sourceRevision": source["revision"],
                 "methodCorpusSHA256": scale.digest(FIXTURE.with_name(fixture["methodBoundary"]["corpus"])),
                 "scopeSHA256": {key: scale.digest(args.scope[name]) for key, name in fixture["profiles"].items()}}
     return SimpleNamespace(prepared=prepared, repository=repository, source=source, specs=specs,
