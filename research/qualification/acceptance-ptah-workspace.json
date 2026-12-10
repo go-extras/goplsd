@@ -75,6 +75,7 @@
     "newName": "AcceptanceSessions",
     "expectedFiles": [
       "provider-sdk/provider/provider.go",
+      "provider-sdk/runtime/serve_example_test.go",
       "provider-sdk/runtime/server.go"
     ]
   },
@@ -100,6 +101,7 @@
     "go.work",
     "go.work.sum",
     "provider-sdk/provider/provider.go",
+    "provider-sdk/runtime/serve_example_test.go",
     "provider-sdk/runtime/server.go"
   ],
   "maxRecoveryMs": 120000,
