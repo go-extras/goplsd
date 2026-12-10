@@ -1276,15 +1276,46 @@ precondition blocks; an unexplained error, a malformed reply or a change to
 the prepared checkout is FAIL. Every outcome writes the result file. Input
 digests and the host and toolchain are recorded first, and `worktreeCleanup`
 lists linked worktrees that could not be removed. Performance needs
-`--budget`, a JSON document with `format` 1, `frozenAt`, the broker's
+`--budget`, a JSON document with `format` 1, a time-zone-qualified
+`frozenAt` earlier than the run's `startedAt`, the broker's
 `candidateSHA256` and limits on `firstCorrectAnswerMs`,
 `warmDefinitionP95Ms`, `warmReferencesP95Ms`, `peakSampledMemoryBytes`,
-`steadySampledMemoryBytes` or `recoveryMs`. Without one, the performance
-verdict, and with it the run, is BLOCKED; `semanticStatus` still records the
-scenario verdicts. The driver starts no etcd cluster. On a host with umask
-002, set `umask 077` before the run.
+`steadySampledMemoryBytes` or `recoveryMs`. Without a valid budget, the
+performance verdict, and with it the run, is BLOCKED; `semanticStatus` still
+records the scenario verdicts. The driver starts no etcd cluster. On a host
+with umask 002, set `umask 077` before the run.
+
+The budget comes from an oracle-only calibration on the same host, run
+before any candidate timing, as #240 requires. `--calibrate` runs the same
+input checks, oracles and worktree setup, then times only the independent
+private gopls, with the same profile, settings and warm rounds and with the
+candidate's metric definitions: the first correct answer from process
+start, the warm p95 of each operation, steady memory as the median
+owned-process sample during the warm rounds, and peak memory as the highest
+sample of every timed oracle process. Recovery is measured as for the
+candidate: each of the three frozen invalid edits is applied and restored,
+and the time runs from the restore to the complete correct answer of a new
+private gopls; the slowest of the three counts. The timed runs share one
+fresh build cache, as the daemon's sessions do. `--broker` is only digested
+and goplsd never starts; `--budget` and `--log-dir` are refused.
+
+The owner's rule freezes the budget automatically: time limits are twice
+the oracle's value, memory limits 1.5 times, and the recovery limit twice
+the calibrated oracle recovery, each rounded up to a whole millisecond or
+byte. `--output` receives the raw calibration record: the tool, scope,
+oracle and fixture digests, host facts, and every operation and memory
+sample. `--budget-output`, which must not exist yet, receives the budget
+with `baselineSHA256` (the SHA-256 of the raw record), `rule`, the oracle
+values under `oracle`, the limits, `candidateSHA256` and `frozenAt` in UTC.
+A calibration that cannot measure every metric is BLOCKED, exits non-zero
+and writes no budget. Calibrate first, then run the candidate with that
+budget:
 
 ```sh
+python3 scripts/acceptance_etcd.py --calibrate --prepared "$etcd_prepared" \
+  --scope "$etcd_scope" --oracle "$etcd_oracle" --broker "$broker" \
+  --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
+  --output "$etcd_calibration" --budget-output "$etcd_budget"
 python3 scripts/acceptance_etcd.py --prepared "$etcd_prepared" \
   --scope "$etcd_scope" --oracle "$etcd_oracle" --broker "$broker" \
   --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \

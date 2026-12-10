@@ -10,6 +10,11 @@ only in disposable linked worktrees and in the external copy; the prepared
 checkout stays byte-identical, and sessions on it must keep their answers and
 contexts throughout. A wrong successful answer is FAIL; a fixture or
 environment that cannot exercise a scenario is BLOCKED, never PASS.
+
+With --calibrate the driver runs the same preflight, times only the
+independent private gopls with the candidate's metric definitions, and
+freezes the performance budget from it by the owner's rule. goplsd never
+starts; the broker is only digested.
 """
 
 import argparse
@@ -17,6 +22,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -35,6 +41,7 @@ import acceptance_overlays as overlays
 import acceptance_profiles as profiles
 import acceptance_restart as restart
 import acceptance_runtime as runtime
+import acceptance_verdict
 import oracle_test_scope
 import scale
 import scale_indexed_mcp
@@ -74,6 +81,12 @@ REVISION = re.compile(r"[0-9a-f]{40}")
 BUDGET_METRICS = ("firstCorrectAnswerMs", "warmDefinitionP95Ms", "warmReferencesP95Ms", "peakSampledMemoryBytes",
                   "steadySampledMemoryBytes", "recoveryMs")
 RECOVERIES = ("externalRestore", "unavailableRepair", "checksumRepair")
+# The owner's rule for freezing a budget after the oracle-only calibration (#240): each limit is the
+# independent oracle's value on the same host times the factor of its kind, rounded up.
+CALIBRATION_RULE = {"timeFactor": 2.0, "memoryFactor": 1.5, "recoveryFactor": 2.0}
+FACTORS = {"firstCorrectAnswerMs": "timeFactor", "warmDefinitionP95Ms": "timeFactor",
+           "warmReferencesP95Ms": "timeFactor", "peakSampledMemoryBytes": "memoryFactor",
+           "steadySampledMemoryBytes": "memoryFactor", "recoveryMs": "recoveryFactor"}
 CHANGES = ("removeUse", "unavailable", "checksums", "sibling")
 HIDDEN = ".hidden-by-acceptance"
 # After a retired-binding error the old connection is watched this long, and
@@ -416,22 +429,47 @@ def metric(value):
     return type(value) in (int, float) and value >= 0 and value == value and value != float("inf")
 
 
-def performance_verdict(budget, observed, candidate):
-    """Compare recorded metrics with a frozen budget; a missing budget or metric blocks the verdict."""
+def performance_verdict(budget, observed, candidate, started):
+    """Compare recorded metrics with a budget frozen for this candidate before the run started.
+
+    A missing, malformed or late budget, or an unrecorded limited metric, blocks the verdict.
+    """
     if budget is None:
         return {"status": "BLOCKED", "reason": "no frozen etcd performance budget was supplied", "observed": observed}
-    limits = budget.get("limits")
-    if (budget.get("format") != 1 or not isinstance(budget.get("frozenAt"), str) or not budget["frozenAt"]
-            or budget.get("candidateSHA256") != candidate or not isinstance(limits, dict) or not limits
-            or any(key not in BUDGET_METRICS or not metric(value) for key, value in limits.items())):
+    limits = budget.get("limits") if isinstance(budget, dict) else None
+    if (not isinstance(limits, dict) or budget.get("format") != 1 or budget.get("candidateSHA256") != candidate
+            or not limits or any(key not in BUDGET_METRICS or not metric(value) for key, value in limits.items())):
         return {"status": "BLOCKED", "reason": "the budget is invalid or frozen for another candidate",
                 "observed": observed}
+    try:
+        frozen = acceptance_verdict.parse_timestamp(budget.get("frozenAt"))
+        begun = acceptance_verdict.parse_timestamp(started)
+    except (TypeError, ValueError):
+        return {"status": "BLOCKED", "reason": "the budget or the run lacks a time-zone-qualified time",
+                "observed": observed}
+    if frozen >= begun:
+        return {"status": "BLOCKED", "reason": "the budget was not frozen before this run started", "observed": observed}
     missing = [key for key in limits if not metric(observed.get(key))]
     if missing:
         return {"status": "BLOCKED", "reason": "unrecorded budget metrics: " + ", ".join(missing), "observed": observed}
     exceeded = [key for key, value in limits.items() if observed[key] > value]
     return {"status": "FAIL" if exceeded else "PASS", "observed": observed, "limits": limits,
             "reason": "exceeded: " + ", ".join(exceeded) if exceeded else None}
+
+
+def frozen_budget(values, candidate, baseline, frozen_at, rule=CALIBRATION_RULE):
+    """The budget performance_verdict reads, with every limit frozen from the oracle's values by rule.
+
+    Limits are whole milliseconds or bytes, rounded up. A value the
+    calibration did not measure blocks the budget instead of leaving a limit out.
+    """
+    missing = [key for key in BUDGET_METRICS if not metric(values.get(key))]
+    if missing:
+        raise Blocked("the calibration did not measure " + ", ".join(missing))
+    oracle_values = {key: values[key] for key in BUDGET_METRICS}
+    return {"format": 1, "frozenAt": frozen_at, "candidateSHA256": candidate, "baselineSHA256": baseline,
+            "rule": dict(rule), "oracle": oracle_values,
+            "limits": {key: math.ceil(value * rule[FACTORS[key]]) for key, value in oracle_values.items()}}
 
 
 def steady_memory(record):
@@ -664,16 +702,46 @@ def build_tree(args, base, fixed, env, work, label, checkout, lane, gowork, patt
                            queries=queries, filters=filters, spec=spec, mainModules=main, packages=len(packages))
 
 
+@contextmanager
+def private_gopls(args, tree, trace, env=None):
+    """Start an independent private gopls over the tree's profile; yield a function that answers its queries.
+
+    The process tree belongs to trace, so its memory is sampled like the candidate's.
+    """
+    settings = {"buildFlags": ["-tags=" + ",".join(tree.spec["tags"])], "directoryFilters": tree.filters}
+    with scale.lsp(args, tree.env if env is None else env, tree.root, "independent", None, trace.tree,
+                   profile_env={}) as peer:
+        trace.call("initialize", peer.initialize, tree.root, options=settings)
+        yield lambda: {query["id"]: navigation.query(peer, tree.checkout, query, tree.scope, tree.files, trace)
+                       for query in tree.queries}
+
+
 def native_answers(args, tree):
     """Answer the tree's queries through an independent private gopls over the same profile."""
-    settings = {"buildFlags": ["-tags=" + ",".join(tree.spec["tags"])], "directoryFilters": tree.filters}
     with runtime.Trace() as trace:
-        with guard.read_only_checkout(tree.checkout), \
-                scale.lsp(args, tree.env, tree.root, "independent", None, trace.tree, profile_env={}) as peer:
-            trace.call("initialize", peer.initialize, tree.root, options=settings)
-            answers = {query["id"]: navigation.query(peer, tree.checkout, query, tree.scope, tree.files, trace)
-                       for query in tree.queries}
+        with guard.read_only_checkout(tree.checkout), private_gopls(args, tree, trace) as answer:
+            answers = answer()
     return answers, trace.record()
+
+
+def oracle_timing(args, tree, env, expected, repeats=0, since=None):
+    """Time a new private gopls over the tree as the candidate's attach is timed.
+
+    The trace starts just before the process, so its first correct answer
+    counts from process start. elapsedMs runs from since, by default the
+    trace start, to the first complete answer set, as the candidate's
+    recovery does. The answers must equal the preflight oracle's; the warm
+    rounds repeat them.
+    """
+    with runtime.Trace() as trace:
+        since = time.monotonic() if since is None else since
+        with private_gopls(args, tree, trace, env) as answer:
+            answers = answer()
+            elapsed = (time.monotonic() - since) * 1000
+            if answers != expected:
+                raise Blocked(f"the timed {tree.label} oracle differs from its preflight answers")
+            navigation.repeat_navigation(repeats, trace, answers, answer)
+    return {"elapsedMs": elapsed, "runtime": trace.record()}
 
 
 def native_check(args, tree, relative):
@@ -999,6 +1067,7 @@ class Campaign:
             except (OSError, ValueError) as error:
                 raise Blocked(f"seed {query['id']} does not resolve once at the pinned revision: {error}") from error
         self.repository, self.source, self.base, self.observed = repository, source, base, observed
+        self.tools = record["tools"]
         (self.work / "env").mkdir()
         self.env, self.fixed = oracle.campaign_environment(args.go, base, self.work / "env", args.timeout)
         self.workspace_queries = catalog + [seeds[name] for name in fixture["workspace"]["seeds"]]
@@ -1190,6 +1259,72 @@ class Campaign:
             raise Blocked("the SDK does not select the sibling worktree's module")
         self.states["sibling"] = SimpleNamespace(line=line)
         self.result["oracle"]["sibling"] = {"siblingMainModule": True, "mainModules": len(modules)}
+
+    # Oracle-only calibration.
+
+    def invalid_edits(self):
+        """The candidate's recoveries in its order, each with its frozen invalid edit, tree and restored answers.
+
+        Applying an edit returns its repair.
+        """
+        changes = self.fixture["workspaceChanges"]
+
+        def external():
+            # The replacement is restored while the probe still names the sentinel, as before externalRestore.
+            restore_replacement, restore_probe = retarget(self.trees["c"], self.fixture, self.external)
+            try:
+                restore_replacement()
+            except BaseException:
+                restore_probe()
+                raise
+            return restore_probe
+
+        return (("externalRestore", external, self.c_lane, self.lane_oracle),
+                ("unavailableRepair", lambda: break_workspace(self.trees["w"], "unavailable", changes["unavailable"]),
+                 self.w_ws, self.ws_oracle),
+                ("checksumRepair", lambda: break_workspace(self.trees["w"], "checksums", changes["checksums"]),
+                 self.w_ws, self.ws_oracle))
+
+    def calibrate(self):
+        """Measure every budgeted metric with the independent private gopls only; goplsd never starts.
+
+        The metric definitions are the candidate's. The timed runs share one
+        fresh build cache, as the daemon's runs do. Every sample is recorded
+        before a missing value blocks the calibration.
+        """
+        self.result["tool"] = dict(self.tools, driverSHA256=scale.digest(Path(__file__).resolve()))
+        blocked = [f"{name}: {self.blocked[name]}" for name in ("external-replacement", "workspace-membership")
+                   if name in self.blocked]
+        if blocked:
+            raise Blocked("the oracles did not confirm the recoveries' invalid states: " + "; ".join(blocked))
+        cache, repeats = self.work / "calibration-build", self.fixture["warmRepeats"]
+        row = self.result["calibration"] = {"rule": CALIBRATION_RULE, "warmRepeats": repeats, "recoveries": {}}
+        self.result["stage"] = "calibration root workspace"
+        row["workspace"] = oracle_timing(self.args, self.ws, dict(self.ws.env, GOCACHE=str(cache)), self.ws_oracle,
+                                         repeats)
+        recorded = row["workspace"]["runtime"]
+        measured = dict(runtime.navigation_metrics(recorded, self.ws_oracle, repeats),
+                        steadySampledMemoryBytes=steady_memory(recorded))
+        for name, invalid, tree, expected in self.invalid_edits():
+            self.result["stage"] = "calibration " + name
+            repair = invalid()
+            repair()
+            repaired = time.monotonic()
+            row["recoveries"][name] = oracle_timing(self.args, tree, dict(tree.env, GOCACHE=str(cache)), expected,
+                                                    since=repaired)
+        timed = [row["workspace"], *row["recoveries"].values()]
+        peaks = [runtime.metrics(item["runtime"], {}).get("peakSampledMemoryBytes") for item in timed]
+        measured.update(peakSampledMemoryBytes=max(peaks) if all(map(metric, peaks)) else None,
+                        recoveryMs=max(item["elapsedMs"] for item in row["recoveries"].values()))
+        row.update(measured=measured, oracle={key: measured.get(key) for key in BUDGET_METRICS})
+        disposable = {name: {"baselineSHA256": self.baselines[name],
+                             "afterSHA256": guard.snapshot_checkout(self.trees[name])["sha256"]} for name in ("c", "w")}
+        self.result["checkouts"]["disposable"] = disposable
+        if any(item["baselineSHA256"] != item["afterSHA256"] for item in disposable.values()):
+            raise Blocked("the calibration did not restore its disposable worktrees")
+        missing = [key for key in BUDGET_METRICS if not metric(row["oracle"][key])]
+        if missing:
+            raise Blocked("the calibration did not measure " + ", ".join(missing))
 
     # Product phases.
 
@@ -1470,7 +1605,8 @@ class Campaign:
                                                                  for kind in ("accepted", "refused", "fallback")}}
         observed = observed_metrics(self.result["scenarios"], self.result["lifetimes"], self.recovery)
         self.result["metrics"] = {"lifetimes": self.result["lifetimes"], "recoveryMs": self.recovery}
-        self.result[PERFORMANCE] = performance_verdict(self.budget, observed, scale.digest(self.args.broker))
+        self.result[PERFORMANCE] = performance_verdict(self.budget, observed, scale.digest(self.args.broker),
+                                                       self.result.get("startedAt"))
         verdicts = dict(self.result["scenarios"], **{UNAFFECTED: self.result["unaffected"],
                                                      PERFORMANCE: self.result[PERFORMANCE]})
         self.result["criteria"] = criteria(verdicts)
@@ -1491,11 +1627,16 @@ def record_inputs(args, result):
 
 
 def run(args, work, result):
+    """Qualify the candidate, or with --calibrate time only the independent oracle after the same preflight."""
     record_inputs(args, result)
+    if args.calibrate and "candidateSHA256" not in result:
+        raise Blocked("the budget must name the candidate, but --broker is not a readable file")
     fixture = load_fixture()
     modules = check_catalog(fixture)
     result.update(fixture={"sha256": scale.digest(FIXTURE)}, corpus=fixture["corpus"],
-                  sourceRevision=fixture["revision"], serviceLimits={"maxContexts": 24, "maxInitializing": 6})
+                  sourceRevision=fixture["revision"])
+    if not args.calibrate:
+        result["serviceLimits"] = {"maxContexts": 24, "maxInitializing": 6}
     campaign = Campaign(args, work, fixture, modules, result)
     # An unreadable budget blocks the run before the scenarios, not after them.
     campaign.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
@@ -1504,15 +1645,42 @@ def run(args, work, result):
             campaign.bind(stack)
             campaign.disposable(stack)
             campaign.state_oracles()
-            with product_phase(result):
-                campaign.run_product()
-                result["checkouts"]["disposable"] = {
-                    name: {"baselineSHA256": digest, "afterSHA256": guard.snapshot_checkout(campaign.trees[name])["sha256"]}
-                    for name, digest in campaign.baselines.items()}
+            if args.calibrate:
+                campaign.calibrate()
+            else:
+                with product_phase(result):
+                    campaign.run_product()
+                    result["checkouts"]["disposable"] = {
+                        name: {"baselineSHA256": digest,
+                               "afterSHA256": guard.snapshot_checkout(campaign.trees[name])["sha256"]}
+                        for name, digest in campaign.baselines.items()}
     except guard.EvidenceError as error:
         raise evidence_failure(error, result) from error
+    if args.calibrate:
+        result.update(status="PASS", reason=None, stage="complete")
+        return
     campaign.finish()
     result["stage"] = "complete"
+
+
+def write_budget(args, result):
+    """Freeze the budget from a complete calibration record on disk; any other calibration writes none."""
+    if result["status"] != "PASS":
+        print(f"etcd calibration {result['status']}: {result.get('reason')}; no budget written", file=sys.stderr)
+        return 1
+    budget = frozen_budget(result["calibration"]["oracle"], result["candidateSHA256"], scale.digest(args.output),
+                           datetime.now(timezone.utc).isoformat())
+    created = False
+    try:
+        with args.budget_output.open("x", encoding="utf-8") as stream:
+            created = True
+            stream.write(json.dumps(budget, sort_keys=True, indent=2) + "\n")
+    except OSError as error:
+        if created:
+            args.budget_output.unlink(missing_ok=True)
+        print(f"etcd calibration: the frozen budget was not written: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def parse_args(argv):
@@ -1525,10 +1693,24 @@ def parse_args(argv):
     parser.add_argument("--go", default="go")
     parser.add_argument("--budget", type=Path, help="frozen performance budget for this candidate")
     parser.add_argument("--log-dir", type=Path, help="keep the daemon logs of both lifetimes here")
+    parser.add_argument("--calibrate", action="store_true",
+                        help="time only the independent private gopls and freeze the budget; goplsd never starts")
+    parser.add_argument("--budget-output", type=Path, help="where --calibrate writes the frozen budget")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    if not args.calibrate:
+        if args.budget_output:
+            parser.error("--budget-output needs --calibrate")
+    elif args.budget or args.log_dir:
+        parser.error("--calibrate times no candidate; --budget and --log-dir do not apply")
+    elif args.budget_output is None:
+        parser.error("--calibrate needs --budget-output")
+    elif (args.budget_output.exists() or not args.budget_output.parent.is_dir()
+          or args.budget_output.resolve() == args.output.resolve()):
+        parser.error("--budget-output must name a new file in an existing directory; a frozen budget is never "
+                     "replaced")
     return args
 
 
@@ -1537,7 +1719,7 @@ def main(argv):
     # Raised limits keep retired contexts of the mutation steps from turning into capacity refusals.
     args.frontend, args.extended, args.mode = "indexed", True, "wall"
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
-              "scenarios": {}}
+              **({"mode": "calibration"} if args.calibrate else {"scenarios": {}})}
     try:
         args.go = scale.resolve_go(scale.absolute_program(args.go))
         args.manifest = args.manifest.resolve(strict=True)
@@ -1552,6 +1734,8 @@ def main(argv):
     except Exception as error:  # A malformed input or reply must still leave a result file.
         result.update(status=unexpected_status(result), reason=f"{result['stage']}: {type(error).__name__}: {error}")
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
+    if args.calibrate:
+        return write_budget(args, result)
     return 0 if result["status"] == "PASS" else 1
 
 

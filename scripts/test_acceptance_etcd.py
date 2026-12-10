@@ -1,7 +1,9 @@
 """Regressions for the etcd nested-root, go.work and local-replacement driver (#243)."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr
 import copy
+from datetime import datetime, timedelta
+import io
 import json
 from pathlib import Path
 import shutil
@@ -234,17 +236,29 @@ class VerdictTest(unittest.TestCase):
 
     def test_performance_verdict_needs_a_frozen_budget_and_every_limited_metric(self):
         observed = {"firstCorrectAnswerMs": 900.0, "recoveryMs": None}
-        budget = {"format": 1, "frozenAt": "2026-12-01", "candidateSHA256": "abc",
+        budget = {"format": 1, "frozenAt": "2026-12-01T10:00:00+00:00", "candidateSHA256": "abc",
                   "limits": {"firstCorrectAnswerMs": 1000}}
-        self.assertEqual(etcd.performance_verdict(None, observed, "abc")["status"], "BLOCKED")
-        self.assertEqual(etcd.performance_verdict(budget, observed, "other")["status"], "BLOCKED")
-        self.assertEqual(etcd.performance_verdict(budget, observed, "abc")["status"], "PASS")
-        self.assertEqual(etcd.performance_verdict(dict(budget, limits={"firstCorrectAnswerMs": 800}), observed,
-                                                  "abc")["status"], "FAIL")
-        self.assertEqual(etcd.performance_verdict(dict(budget, limits={"recoveryMs": 10}), observed, "abc")["status"],
-                         "BLOCKED")
-        self.assertEqual(etcd.performance_verdict(dict(budget, limits={"unknownMs": 10}), observed, "abc")["status"],
-                         "BLOCKED")
+        # One second after frozenAt in another offset; a string comparison would misorder the next cases.
+        started = "2026-12-01T12:00:01+02:00"
+
+        def verdict(supplied, candidate="abc", begun=started):
+            return etcd.performance_verdict(supplied, observed, candidate, begun)
+
+        self.assertEqual(verdict(None)["status"], "BLOCKED")
+        self.assertEqual(verdict(budget, "other")["status"], "BLOCKED")
+        self.assertEqual(verdict(budget)["status"], "PASS")
+        self.assertEqual(verdict(dict(budget, limits={"firstCorrectAnswerMs": 800}))["status"], "FAIL")
+        self.assertEqual(verdict(dict(budget, limits={"recoveryMs": 10}))["status"], "BLOCKED")
+        self.assertEqual(verdict(dict(budget, limits={"unknownMs": 10}))["status"], "BLOCKED")
+        self.assertEqual(verdict([budget])["status"], "BLOCKED")
+        late = {"naive frozenAt": (dict(budget, frozenAt="2026-12-01"), started),
+                "missing frozenAt": ({key: value for key, value in budget.items() if key != "frozenAt"}, started),
+                "naive start": (budget, "2026-12-01T12:00:00"),
+                "frozen at the start": (budget, "2026-12-01T12:00:00+02:00"),
+                "frozen after the start": (budget, "2026-12-01T11:59:59+02:00")}
+        for name, (supplied, begun) in late.items():
+            with self.subTest(name):
+                self.assertEqual(verdict(supplied, begun=begun)["status"], "BLOCKED")
 
     def test_steady_memory_uses_warm_samples_only(self):
         record = {"memoryKind": "pssBytes", "resourceSampleLimitReached": False,
@@ -272,12 +286,13 @@ class VerdictTest(unittest.TestCase):
             broker.write_bytes(b"candidate")
             budget = Path(directory) / "budget.json"
             limits = {"firstCorrectAnswerMs": 10, "recoveryMs": 10}
-            budget.write_text(json.dumps({"format": 1, "frozenAt": "2026-12-01", "candidateSHA256": scale.digest(broker),
-                                          "limits": limits}), encoding="utf-8")
+            budget.write_text(json.dumps({"format": 1, "frozenAt": "2026-12-01T00:00:00+00:00",
+                                          "candidateSHA256": scale.digest(broker), "limits": limits}), encoding="utf-8")
             for supplied, status in ((None, "BLOCKED"), (budget, "PASS")):
                 with self.subTest(budget=bool(supplied)):
                     result = {"scenarios": {name: {"status": "PASS"} for name in etcd.SCENARIOS},
-                              "lifetimes": {"first": {"peakSampledMemoryBytes": 1}}}
+                              "lifetimes": {"first": {"peakSampledMemoryBytes": 1}},
+                              "startedAt": "2026-12-02T00:00:00+00:00"}
                     result["scenarios"]["root-workspace"]["metrics"] = {"firstCorrectAnswerMs": 5}
                     campaign = etcd.Campaign(SimpleNamespace(budget=supplied, broker=broker), Path(directory), FIXTURE,
                                              [], result)
@@ -290,6 +305,229 @@ class VerdictTest(unittest.TestCase):
                     self.assertEqual((result["coverage"]["accepted"], result["coverage"]["refused"]), (3, 1))
                     lifecycle = result["criteria"]["lifecycleMeasurements"]["status"]
                     self.assertEqual(lifecycle, status)
+
+
+ANSWERS = {f"q{index}": {"definition": [span("checkout", "a.go", index + 1)],
+                         "references": [span("checkout", "b.go", index + 1)]} for index in range(4)}
+
+
+def timing(elapsed=0.0, memory=(900, 101, 301, 201), repeats=FIXTURE["warmRepeats"]):
+    """A timed oracle record over ANSWERS with every round, and memory samples unless memory is None.
+
+    qN's definition takes 10+N ms and its references 30+N ms. Operations
+    start every 50 ms from 100 ms, so the first returns at 110 ms and the warm
+    rounds run from 500 ms; only the first memory sample falls before them.
+    """
+    operations, start = [{"operation": "initialize", "probe": None, "round": 0, "startMs": 0.0, "elapsedMs": 50.0,
+                          "status": "returned"}], 100.0
+    for round_number in range(repeats + 1):
+        for probe in ANSWERS:
+            for operation, base in (("definition", 10), ("references", 30)):
+                operations.append({"operation": operation, "probe": probe, "round": round_number, "startMs": start,
+                                   "elapsedMs": float(base + int(probe[1:])), "status": "returned"})
+                start += 50
+    kind = None if memory is None else "pssBytes"
+    samples = [dict({"startMs": at, "cpuSeconds": 1.0}, **({kind: value} if kind else {}))
+               for at, value in zip((150.0, 600.0, 1200.0, 1800.0), memory or (0,) * 4)]
+    return {"elapsedMs": elapsed, "runtime": {"operations": operations, "ownedProcessSamples": samples,
+                                              "memoryKind": kind, "resourceSampleLimitReached": False}}
+
+
+class CalibrationRuleTest(unittest.TestCase):
+    def test_limits_are_the_oracle_values_times_the_rule_rounded_up(self):
+        values = {"firstCorrectAnswerMs": 1234.2, "warmDefinitionP95Ms": 10, "warmReferencesP95Ms": 0.3,
+                  "steadySampledMemoryBytes": 1000001, "peakSampledMemoryBytes": 2000000, "recoveryMs": 4500.25,
+                  "warmDefinitionP50Ms": 9.0}
+        budget = etcd.frozen_budget(values, "c" * 64, "b" * 64, "2026-12-10T08:00:00+00:00")
+        self.assertEqual(budget["limits"], {"firstCorrectAnswerMs": 2469, "warmDefinitionP95Ms": 20,
+                                            "warmReferencesP95Ms": 1, "steadySampledMemoryBytes": 1500002,
+                                            "peakSampledMemoryBytes": 3000000, "recoveryMs": 9001})
+        self.assertTrue(all(type(limit) is int for limit in budget["limits"].values()))
+        self.assertEqual(budget["oracle"], {key: values[key] for key in etcd.BUDGET_METRICS})
+        self.assertEqual(budget["rule"], {"timeFactor": 2.0, "memoryFactor": 1.5, "recoveryFactor": 2.0})
+        self.assertEqual((budget["format"], budget["candidateSHA256"], budget["baselineSHA256"]),
+                         (1, "c" * 64, "b" * 64))
+
+    def test_an_unmeasured_value_freezes_no_budget(self):
+        values = dict.fromkeys(etcd.BUDGET_METRICS, 1)
+        for key in etcd.BUDGET_METRICS:
+            for value in (None, -1, float("nan"), True):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(etcd.Blocked, key):
+                    etcd.frozen_budget(dict(values, **{key: value}), "c", "b", "2026-12-10T08:00:00+00:00")
+
+
+class OracleTimingTest(unittest.TestCase):
+    def test_the_private_gopls_is_timed_from_the_given_instant_with_warm_rounds(self):
+        tree = SimpleNamespace(label="c-lane", spec={"tags": ["e2e"]}, filters=["-tests"], env={"GOCACHE": "/own"},
+                               root=Path("/w/client/v3"), checkout=Path("/w"), scope=None, files=None,
+                               queries=[{"id": "q"}])
+        expected, started = {"q": {"definition": [span("checkout", "a.go")]}}, []
+
+        @contextmanager
+        def lsp(args, env, root, mode, runtime, sampler, stderr_path=None, profile_env=None):
+            started.append((env["GOCACHE"], root, mode, profile_env))
+            yield SimpleNamespace(initialize=lambda root, options: started.append(options))
+
+        def query(peer, root, spec, scope, selected, trace):
+            return {"definition": trace.call("definition", lambda: expected["q"]["definition"], probe=spec["id"])}
+
+        with mock.patch.object(etcd.scale, "lsp", lsp), mock.patch.object(etcd.navigation, "query", query):
+            timed = etcd.oracle_timing(SimpleNamespace(), tree, {"GOCACHE": "/shared"}, expected, 2,
+                                       time.monotonic() - 2)
+            with self.assertRaisesRegex(etcd.Blocked, "timed c-lane oracle differs"):
+                etcd.oracle_timing(SimpleNamespace(), tree, {"GOCACHE": "/shared"}, {"q": {}})
+        self.assertGreaterEqual(timed["elapsedMs"], 2000)
+        self.assertEqual(started[:2], [("/shared", tree.root, "independent", {}),
+                                       {"buildFlags": ["-tags=e2e"], "directoryFilters": ["-tests"]}])
+        self.assertEqual([(row["operation"], row["round"]) for row in timed["runtime"]["operations"]],
+                         [("initialize", 0), ("definition", 0), ("definition", 1), ("definition", 2)])
+
+
+class CalibrateMainTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="etcd-calibrate-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        # Running the broker in any way leaves a marker beside it.
+        self.broker = self.root / "goplsd"
+        self.broker.write_text('#!/bin/sh\ntouch "$0.started"\n', encoding="utf-8")
+        self.broker.chmod(0o755)
+        self.manifest = self.root / "manifest.json"
+        self.manifest.write_text("{}", encoding="utf-8")
+        self.output, self.budget = self.root / "calibration.json", self.root / "budget.json"
+        self.argv = ["--prepared", str(self.root), "--scope", "s", "--oracle", "o", "--output", str(self.output),
+                     "--broker", str(self.broker), "--backend", sys.executable, "--backend-manifest", str(self.manifest)]
+        self.events, self.launched = [], []
+
+    def calibrate(self, timings):
+        """Run main --calibrate with the preflight and the timed private gopls replaced by fakes."""
+        records = iter(timings)
+
+        def bind(campaign, stack):
+            campaign.result.update(system={"target": "linux/amd64"}, checkouts={"repository": {}})
+            campaign.tools = {"backendSHA256": "a" * 64}
+            campaign.ws = SimpleNamespace(label="workspace", env={"GOCACHE": "/oracle-build"})
+            campaign.ws_oracle, campaign.lane_oracle = ANSWERS, {"lane": {}}
+
+        def disposable(campaign, stack):
+            campaign.trees = {name: self.root / name for name in ("c", "w", "s")}
+            campaign.baselines, campaign.external = dict.fromkeys(campaign.trees, "base"), self.root / "external"
+            campaign.c_lane = SimpleNamespace(label="c-lane", env={"GOCACHE": "/c-build"})
+            campaign.w_ws = SimpleNamespace(label="w-workspace", env={"GOCACHE": "/w-build"})
+
+        def oracle_timing(args, tree, env, expected, repeats=0, since=None):
+            self.events.append(("timed", tree.label, Path(env["GOCACHE"]).name, repeats, since is not None))
+            return next(records)
+
+        def retarget(checkout, fixture, destination):
+            self.events.append("retarget " + checkout.name)
+            return lambda: self.events.append("restore replacement"), lambda: self.events.append("remove probe")
+
+        def break_workspace(checkout, key, change):
+            self.events.append(f"break {key} in {checkout.name}")
+            return lambda: self.events.append("repair " + key)
+
+        real = subprocess.Popen
+
+        def popen(argv, *args, **kwargs):
+            self.launched.append([str(item) for item in argv])
+            return real(argv, *args, **kwargs)
+
+        forbidden = mock.Mock(side_effect=AssertionError("the calibration reached a goplsd path"))
+        with mock.patch.multiple(etcd.Campaign, bind=bind, disposable=disposable, state_oracles=lambda campaign: None,
+                                 run_product=forbidden), \
+                mock.patch.multiple(etcd, oracle_timing=oracle_timing, retarget=retarget,
+                                    break_workspace=break_workspace, lifetime=forbidden), \
+                mock.patch.object(etcd.scale_request_path, "serve", forbidden), \
+                mock.patch.object(etcd.scale, "process", forbidden), \
+                mock.patch.object(etcd.guard, "snapshot_checkout", return_value={"sha256": "base"}), \
+                mock.patch.object(etcd.scale, "resolve_go", lambda go: go), \
+                mock.patch.object(subprocess, "Popen", popen), redirect_stderr(io.StringIO()):
+            code = etcd.main(["--calibrate", "--budget-output", str(self.budget), *self.argv])
+        forbidden.assert_not_called()
+        return code, json.loads(self.output.read_text(encoding="utf-8"))
+
+    def passing(self):
+        return [timing(), timing(elapsed=1500.25, memory=(1201, 5, 5, 5)), timing(elapsed=1000.0),
+                timing(elapsed=1200.0)]
+
+    def test_calibration_never_starts_the_broker(self):
+        code, record = self.calibrate(self.passing())
+        self.assertEqual((code, record["status"], record["mode"]), (0, "PASS", "calibration"))
+        self.assertFalse(Path(str(self.broker) + ".started").exists())
+        self.assertFalse(any(str(self.broker) in argv for argv in self.launched))
+        self.assertNotIn("scenarios", record)
+        # The candidate's recoveries in its order: each repair precedes a new timed oracle on the restored tree.
+        self.assertEqual(self.events, [
+            ("timed", "workspace", "calibration-build", FIXTURE["warmRepeats"], False),
+            "retarget c", "restore replacement", "remove probe", ("timed", "c-lane", "calibration-build", 0, True),
+            "break unavailable in w", "repair unavailable", ("timed", "w-workspace", "calibration-build", 0, True),
+            "break checksums in w", "repair checksums", ("timed", "w-workspace", "calibration-build", 0, True)])
+
+    def test_the_frozen_budget_follows_the_rule_and_binds_its_candidate_and_time(self):
+        code, record = self.calibrate(self.passing())
+        self.assertEqual(code, 0)
+        budget = json.loads(self.budget.read_text(encoding="utf-8"))
+        candidate = scale.digest(self.broker)
+        self.assertEqual(set(budget), {"format", "frozenAt", "candidateSHA256", "baselineSHA256", "rule", "oracle",
+                                       "limits"})
+        self.assertEqual((budget["candidateSHA256"], budget["baselineSHA256"]), (candidate, scale.digest(self.output)))
+        self.assertEqual(budget["oracle"], {"firstCorrectAnswerMs": 110.0, "warmDefinitionP95Ms": 13.0,
+                                            "warmReferencesP95Ms": 33.0, "steadySampledMemoryBytes": 201,
+                                            "peakSampledMemoryBytes": 1201, "recoveryMs": 1500.25})
+        self.assertEqual(budget["limits"], {"firstCorrectAnswerMs": 220, "warmDefinitionP95Ms": 26,
+                                            "warmReferencesP95Ms": 66, "steadySampledMemoryBytes": 302,
+                                            "peakSampledMemoryBytes": 1802, "recoveryMs": 3001})
+        self.assertEqual(budget["oracle"], record["calibration"]["oracle"])
+        self.assertEqual(set(record["calibration"]["recoveries"]), set(etcd.RECOVERIES))
+        self.assertTrue(record["calibration"]["workspace"]["runtime"]["ownedProcessSamples"])
+        self.assertEqual((record["tool"]["backendSHA256"], record["candidateSHA256"]), ("a" * 64, candidate))
+        frozen = datetime.fromisoformat(budget["frozenAt"])
+        self.assertEqual(frozen.utcoffset(), timedelta(0))
+
+        def verdict(observed, digest=candidate, started=frozen + timedelta(seconds=1)):
+            return etcd.performance_verdict(budget, observed, digest, started.isoformat())
+
+        within = dict(budget["limits"])
+        self.assertEqual(verdict(within)["status"], "PASS")
+        self.assertEqual(verdict(dict(within, recoveryMs=3002))["status"], "FAIL")
+        self.assertEqual(verdict(within, digest="0" * 64)["status"], "BLOCKED")
+        late = verdict(within, started=frozen - timedelta(seconds=1))
+        self.assertEqual((late["status"], late["reason"]), ("BLOCKED", "the budget was not frozen before this run started"))
+
+    def test_a_calibration_without_a_candidate_digest_writes_no_budget(self):
+        self.broker.unlink()
+        code, record = self.calibrate([])
+        self.assertEqual((code, record["status"], record["stage"]), (1, "BLOCKED", "preflight"))
+        self.assertIn("--broker", record["reason"])
+        self.assertFalse(self.budget.exists())
+
+    def test_a_missing_metric_writes_no_budget(self):
+        timings = self.passing()
+        timings[0] = timing(memory=None)
+        code, record = self.calibrate(timings)
+        self.assertEqual((code, record["status"]), (1, "BLOCKED"))
+        self.assertIn("did not measure peakSampledMemoryBytes, steadySampledMemoryBytes", record["reason"])
+        self.assertFalse(self.budget.exists())
+        self.assertIsNone(record["calibration"]["oracle"]["steadySampledMemoryBytes"])
+        self.assertEqual(record["calibration"]["oracle"]["recoveryMs"], 1500.25)
+
+    def test_calibration_options_exclude_candidate_timing(self):
+        fresh = str(self.root / "fresh.json")
+        self.budget.write_text("{}", encoding="utf-8")
+        cases = {
+            "budget input": ["--calibrate", "--budget-output", fresh, "--budget", str(self.budget)],
+            "daemon logs": ["--calibrate", "--budget-output", fresh, "--log-dir", str(self.root / "logs")],
+            "no budget output": ["--calibrate"],
+            "existing budget": ["--calibrate", "--budget-output", str(self.budget)],
+            "budget over the record": ["--calibrate", "--budget-output", str(self.output)],
+            "budget in a missing directory": ["--calibrate", "--budget-output", str(self.root / "missing" / "b.json")],
+            "budget output without calibration": ["--budget-output", fresh],
+        }
+        for name, extra in cases.items():
+            with self.subTest(name), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                etcd.parse_args(self.argv + extra)
+        self.assertTrue(etcd.parse_args(self.argv + ["--calibrate", "--budget-output", fresh]).calibrate)
 
 
 class RetiredConnectionTest(unittest.TestCase):
