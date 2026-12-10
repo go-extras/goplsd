@@ -59,6 +59,68 @@ def digest(path):
     return result.hexdigest()
 
 
+def read_manifest(path):
+    """Parse a shared JSON manifest, refusing repeated fields and non-finite numbers."""
+    name = Path(path).name
+
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError(f"{name} repeats the JSON field {key!r}")
+            result[key] = value
+        return result
+
+    def constant(value):
+        raise ValueError(f"{name} contains the non-finite number {value}")
+
+    return json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+
+
+def manifest_entry_digests(path, collection="corpora"):
+    """Return the SHA-256 of each entry's effective configuration in a shared manifest.
+
+    A shared manifest configures several entries in one collection: an object
+    keyed by entry id, or a list of objects that carry an "id". An entry's
+    effective configuration is the manifest reduced to that one entry. It keeps
+    every other top-level member, such as "format" or the profile "defaults",
+    because those settings apply to every entry. The digest covers canonical
+    JSON, so whitespace and key order do not count. Editing one entry changes
+    only its own digest, and editing a shared setting changes all of them.
+    """
+    name = Path(path).name
+    document = read_manifest(path)
+    if not isinstance(document, dict) or collection not in document:
+        raise ValueError(f"{name} has no {collection!r} collection")
+    entries = document[collection]
+    if isinstance(entries, dict):
+        reduced = {key: {key: entry} for key, entry in entries.items()}
+    elif isinstance(entries, list):
+        reduced = {}
+        for entry in entries:
+            key = entry.get("id") if isinstance(entry, dict) else None
+            if not isinstance(key, str) or not key or key in reduced:
+                raise ValueError(f"{name} has a {collection} entry without a unique id")
+            reduced[key] = [entry]
+    else:
+        raise ValueError(f"{name} has a malformed {collection!r} collection")
+    shared = {key: value for key, value in document.items() if key != collection}
+    result = {}
+    for key, entry in reduced.items():
+        encoded = json.dumps(dict(shared, **{collection: entry}), sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=False, allow_nan=False).encode("utf-8")
+        result[key] = hashlib.sha256(encoded).hexdigest()
+    return result
+
+
+def manifest_entry_digest(path, key, collection="corpora"):
+    """Return the SHA-256 of one entry's effective configuration; see manifest_entry_digests."""
+    digests = manifest_entry_digests(path, collection)
+    if key not in digests:
+        raise ValueError(f"{Path(path).name} has no {collection} entry {key!r}")
+    return digests[key]
+
+
 def run(*args, cwd=None, env=None, timeout=120):
     return subprocess.check_output(args, cwd=cwd, env=env, timeout=timeout, text=True).strip()
 

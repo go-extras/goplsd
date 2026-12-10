@@ -27,6 +27,11 @@ CONTROLS = oracle.ACCEPTANCE_SOURCES.with_name("acceptance-controls.json")
 RECOVERY_METRIC = "firstCorrectAfterRestoreMs"
 
 
+def control_digest(name):
+    """Digest one control's entry and the shared settings, so editing another control keeps its evidence valid."""
+    return scale.manifest_entry_digest(CONTROLS, name, collection="controls")
+
+
 def verify_recovery_plan(path, baseline_path, identity, candidate_digest, started, load_before):
     require = acceptance_verdict.require
     require(path is not None and baseline_path is not None, "recovery qualification needs a frozen plan and oracle baseline")
@@ -149,7 +154,7 @@ def verify_passing_control(proof, control):
 
         return acceptance_edits.verify_passing_edits(proof, control)
     diagnostic = proof["nativeDiagnostic"]
-    if (proof["fixturePatchSHA256"] != patch_digest(control) or proof["controlsManifestSHA256"] != scale.digest(CONTROLS)
+    if (proof["fixturePatchSHA256"] != patch_digest(control) or proof["controlsManifestSHA256"] != control_digest(proof["control"])
             or proof["invalidStateCode"] != control["indexedError"]
             or control["diagnosticText"] not in diagnostic["message"]
             or proof["restoredCheckout"]["beforeSHA256"] != proof["restoredCheckout"]["afterSHA256"]
@@ -219,7 +224,7 @@ def run(args, work, result):
     expected = oracle.capture_campaign_oracle(probe_args, oracle_spec, prepared, queries, go, reference_work)
     result.update(sourceRevision=source_record["revision"], target=spec["target"], backend=expected["tools"],
                   fixturePatchSHA256=patch_digest(control),
-                  controlsManifestSHA256=scale.digest(CONTROLS), sourceFile=query["file"],
+                  controlsManifestSHA256=control_digest(args.control), sourceFile=query["file"],
                   scopeSHA256=scale.digest(scope_path), originalFileSHA256=scale.digest(mutation),
                   mutationFile=mutation.relative_to(root).as_posix())
     identity = {key: result[key] for key in ("control", "sourceRevision", "target", "backend", "fixturePatchSHA256",

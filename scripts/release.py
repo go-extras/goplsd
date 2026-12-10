@@ -636,6 +636,7 @@ def native_smoke_specs(host):
 
 
 def verify_smoke_cell(cell, corpus, target, manifest, fixture, catalog, queries):
+    # catalog is the digest of this corpus's own query catalog entry.
     from acceptance_navigation import verify_mcp_catalog
     from acceptance_smoke import SMOKE, assert_scope
 
@@ -678,14 +679,14 @@ def verify_smoke_cell(cell, corpus, target, manifest, fixture, catalog, queries)
 
 
 def native_smoke_evidence(directory, manifest, archive_sha):
+    from scale import manifest_entry_digests
     from shared_index_oracle import ACCEPTANCE_QUERIES, ACCEPTANCE_SOURCES
 
     host = manifest["goos"] + "/" + manifest["goarch"]
     fixtures = {fixture["id"]: fixture for fixture in read_json(ACCEPTANCE_SOURCES)["corpora"]}
-    query_bytes = ACCEPTANCE_QUERIES.read_bytes()
-    catalog = hashlib.sha256(query_bytes).hexdigest()
+    catalogs = manifest_entry_digests(ACCEPTANCE_QUERIES)
     queries = {corpus: {item["id"]: set(item["operations"]) for item in fixture["queries"]}
-               for corpus, fixture in strict_json(query_bytes)["corpora"].items()}
+               for corpus, fixture in read_json(ACCEPTANCE_QUERIES)["corpora"].items()}
     records, sdk = {}, set()
     for name, (target, corpora) in native_smoke_specs(host).items():
         try:
@@ -696,7 +697,8 @@ def native_smoke_evidence(directory, manifest, archive_sha):
                     or report["archiveSHA256"] != archive_sha or set(report["cells"]) != set(corpora)):
                 raise ValueError("the report does not cover the expected archive, target, and corpora")
             for corpus in corpora:
-                sdk.add(verify_smoke_cell(report["cells"][corpus], corpus, target, manifest, fixtures[corpus], catalog, queries))
+                sdk.add(verify_smoke_cell(report["cells"][corpus], corpus, target, manifest, fixtures[corpus],
+                                          catalogs[corpus], queries))
             records[name] = hashlib.sha256(raw).hexdigest()
         except (OSError, KeyError, TypeError, ValueError, IndexError, AttributeError) as error:
             raise ValueError(f"Invalid native smoke evidence {name}: {error}") from error

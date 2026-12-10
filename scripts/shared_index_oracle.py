@@ -653,7 +653,8 @@ def acceptance_source_blobs(fixture):
 def verify_campaign_source(source, fixture, source_digest, queries):
     checksum = fixture.get("workspaceChecksumFile", {}).get("sha256")
     if (source["corpus"] != fixture["id"] or source["revision"] != fixture["revision"]
-            or source["sourceManifestSHA256"] != source_digest or source["queryCatalogSHA256"] != scale.digest(ACCEPTANCE_QUERIES)
+            or source["sourceManifestSHA256"] != source_digest
+            or source["queryCatalogSHA256"] != scale.manifest_entry_digest(ACCEPTANCE_QUERIES, fixture["id"])
             or source["gitBlobs"] != acceptance_source_blobs(fixture)
             or any(type(source.get(key)) is not int or source[key] != count for key, count in fixture["sourceCounts"].items())
             or source.get("workspaceChecksumSHA256") != checksum
@@ -675,7 +676,8 @@ def read_campaign_queries(prepared, names):
     catalog = json.loads(ACCEPTANCE_QUERIES.read_text(encoding="utf-8"))["corpora"]
     fixtures = {fixture["id"]: fixture for fixture in json.loads(ACCEPTANCE_SOURCES.read_text(encoding="utf-8"))["corpora"]}
     queries = catalog[source["corpus"]]["queries"]
-    verify_campaign_source(source, fixtures[source["corpus"]], scale.digest(ACCEPTANCE_SOURCES), queries)
+    source_digest = scale.manifest_entry_digest(ACCEPTANCE_SOURCES, source["corpus"])
+    verify_campaign_source(source, fixtures[source["corpus"]], source_digest, queries)
     specifications = {q["id"]: q for q in queries}
     if not names or not set(names) <= specifications.keys() or len(set(names)) != len(names):
         raise ValueError("missing, unknown, or repeated campaign query")
@@ -953,7 +955,8 @@ def prepare_acceptance_source(argv):
         if counts != fixture["sourceCounts"]:
             raise ValueError("source manifest does not match the pinned file counts")
         result = {"corpus": args.corpus, "revision": fixture["revision"],
-                  "sourceManifestSHA256": scale.digest(ACCEPTANCE_SOURCES), "gitBlobs": wanted, **counts}
+                  "sourceManifestSHA256": scale.manifest_entry_digest(ACCEPTANCE_SOURCES, args.corpus),
+                  "gitBlobs": wanted, **counts}
         if checksum := fixture.get("workspaceChecksumFile"):
             if "committedWorkspace" not in fixture or "go.work.sum" in files:
                 raise ValueError("workspace checksum input requires a new file beside the committed go.work")
@@ -975,7 +978,7 @@ def prepare_acceptance_source(argv):
         if query_catalog["format"] != 1 or args.corpus not in query_catalog["corpora"]:
             raise ValueError("missing or unsupported acceptance query catalog")
         queries = query_catalog["corpora"][args.corpus]["queries"]
-        result["queryCatalogSHA256"] = scale.digest(ACCEPTANCE_QUERIES)
+        result["queryCatalogSHA256"] = scale.manifest_entry_digest(ACCEPTANCE_QUERIES, args.corpus)
         result["queryPoints"] = acceptance_query_points(repository, queries, set(files))
         scale.dump(prepared / "source.json", result)
     except BaseException:
@@ -995,7 +998,8 @@ def report_campaign(argv):
         plan = json.loads(args.plan.read_text(encoding="utf-8"))
         records = [json.loads(path.read_text(encoding="utf-8")) for path in args.cell]
         sources = json.loads(ACCEPTANCE_SOURCES.read_text(encoding="utf-8"))
-        verdict = acceptance_verdict.reduce(plan, scale.digest(args.plan), records, sources, scale.digest(ACCEPTANCE_SOURCES))
+        verdict = acceptance_verdict.reduce(plan, scale.digest(args.plan), records, sources,
+                                            scale.manifest_entry_digests(ACCEPTANCE_SOURCES))
     except (OSError, KeyError, TypeError, ValueError) as error:
         verdict = {"status": "BLOCKED", "reason": str(error)}
     scale.dump(args.output, verdict)

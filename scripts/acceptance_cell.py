@@ -82,12 +82,13 @@ def record(args, plan, cell):
     source_path = args.prepared / "source.json"
     sources = load(oracle.ACCEPTANCE_SOURCES)
     fixtures = {fixture["id"]: fixture for fixture in sources["corpora"]}
-    acceptance_verdict.validate_case(cell, fixtures, scale.digest(oracle.ACCEPTANCE_SOURCES))
-    identity = cell["identity"]
+    identity = cell.get("identity")
     started = datetime.now(timezone.utc)
     record = {"cell": cell["id"], "planSHA256": scale.digest(args.plan), "candidateRevision": plan["candidateRevision"],
               "identity": identity, "startedAt": started.isoformat(), "frontend": args.frontend}
     try:
+        # A cell frozen before entry digests, or for another corpus configuration, is a BLOCKED record.
+        acceptance_verdict.validate_case(cell, fixtures, scale.manifest_entry_digests(oracle.ACCEPTANCE_SOURCES))
         performance = cell.get("performanceRequired", False)
         frozen = acceptance_verdict.parse_timestamp(plan["frozenAt"])
         if frozen > started or performance and frozen == started:

@@ -282,6 +282,8 @@ def compile_cgo(go, directory, root, env, tags, packages, timeout):
 
 def prepare(go, prepared, directory, source, name, timeout, *, native=False, warm_repeats=0):
     recipe, modules, queries = load_recipe(source, name)
+    # Bind the spec to this corpus's profiles and the shared defaults only.
+    profile_digest = scale.manifest_entry_digest(PROFILES, source["corpus"])
     query_ids = [q["id"] for q in queries]
     oracle.read_campaign_queries(prepared, query_ids)
     repository = (prepared / "repository").resolve(strict=True)
@@ -352,7 +354,7 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
                                                                   scope.fixed, graph, tags, timeout)
     filters = recipe.get("directoryFilters", ["-", *(f"+{item}" for item in selected)] if selected and selected != ["."] else [])
     spec = {key: recipe[key] for key in ("moduleMode", "indexTests", "cgo", "tags")}
-    spec.update(profileID=name, profileManifestSHA256=scale.digest(PROFILES), moduleCache=str(cache), target=target,
+    spec.update(profileID=name, profileManifestSHA256=profile_digest, moduleCache=str(cache), target=target,
                 directoryFilters=filters, captureNativeCatalog=True, warmRepeats=warm_repeats,
                 original={"roots": targets, "workspace": workspace, "patterns": patterns})
     if definitions := recipe.get("definitionFiles"):

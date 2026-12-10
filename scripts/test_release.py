@@ -22,6 +22,7 @@ import acceptance_smoke
 import previous_release
 import release
 import release_provenance
+import scale
 import shared_index_oracle
 import windows_release
 from pe_signature import signature_fields, verify_signing_delta
@@ -331,7 +332,7 @@ class ReleaseTests(unittest.TestCase):
                 answers = {query: {operation: [[*paths[corpus], 0, 0, 0, 3]] for operation in spec["operations"]}}
                 oracle = {"status": "PASS", "corpus": corpus, "sourceRevision": sources[corpus], "queries": [query],
                           "analysisTarget": target, "indexTests": True, "checkouts": {"source": checkout}, "tools": tools,
-                          "queryCatalogSHA256": release.digest(shared_index_oracle.ACCEPTANCE_QUERIES),
+                          "queryCatalogSHA256": scale.manifest_entry_digest(shared_index_oracle.ACCEPTANCE_QUERIES, corpus),
                           "scopeSHA256": "3" * 64, "answers": answers}
                 oracle_bytes = release.encoded(oracle)
                 if suffix:
@@ -403,6 +404,26 @@ class ReleaseTests(unittest.TestCase):
         report.unlink()
         with self.assertRaisesRegex(ValueError, "Missing"):
             release.collect_evidence(self.root, jobs, "a" * 40)
+
+    def test_smoke_evidence_follows_only_its_corpus_query_catalog(self):
+        archive, _, manifest = self.bundle("linux/amd64")
+        self.smoke_reports(archive, manifest)
+        catalog = release.read_json(shared_index_oracle.ACCEPTANCE_QUERIES)
+        edited = self.root / "acceptance-queries.json"
+
+        def verify(corpus=None):
+            document = copy.deepcopy(catalog)
+            if corpus:
+                queries = document["corpora"][corpus]["queries"]
+                queries.append(dict(queries[0], id="added-query"))
+            edited.write_bytes(release.encoded(document))
+            with mock.patch.object(shared_index_oracle, "ACCEPTANCE_QUERIES", edited):
+                return release.native_smoke_evidence(self.root, manifest, release.digest(archive))
+
+        recorded = verify()
+        self.assertEqual(verify("kubernetes"), recorded)
+        with self.assertRaisesRegex(ValueError, "tailscale lacks matching pinned oracle"):
+            verify("tailscale")
 
     def test_collection_rejects_missing_native_smoke_evidence(self):
         for target in sorted(release.TARGETS):
