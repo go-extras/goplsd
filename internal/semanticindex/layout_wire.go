@@ -61,6 +61,7 @@ type methodWire struct {
 	Facts         []wireMethod
 	Memberships   []wireMethod
 	AnonymousUses []wireMethod
+	ExternalUses  []wireMethod
 }
 
 func wireMethods(methods methodIndex) methodWire {
@@ -99,6 +100,9 @@ func wireMethods(methods methodIndex) methodWire {
 	}
 	for _, use := range methods.anonymousUses {
 		result.AnonymousUses = append(result.AnonymousUses, encode(use))
+	}
+	for _, use := range methods.externalUses {
+		result.ExternalUses = append(result.ExternalUses, encode(use))
 	}
 	return result
 }

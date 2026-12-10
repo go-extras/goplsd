@@ -180,8 +180,9 @@ profile, navigation fallback, and snapshot rules.
   modification time and size match; files younger than two seconds are read
   again. Filesystem events only start the rebuild early.
 - **Outside its scope it refuses.** An unsupported query returns
-  `unsupported_index_query`, never a partial result, and the agent uses the
-  native tools instead.
+  `unsupported_index_query` instead of a partial result, and the agent uses
+  the native tools. One known case is not refused yet; see the
+  [method-reference limitations](docs/indexed-method-reference-results.md#limitations).
 
 ## Measured, not estimated
 
@@ -260,9 +261,11 @@ that did not work.
   pointer/value method sets, and package-private names when it can prove the
   complete result. Constraint interfaces, function-local named types, and a
   method whose own package calls a corresponding method of an anonymous
-  interface remain explicit refusals. A fixed 14-query decision corpus has 11
-  complete queries; the earlier repository sample refused 54 of 80 methods
-  before this expansion and is not a population-wide failure rate. See the
+  interface, or of a named interface such as `error` that no indexed
+  workspace package declares, remain explicit refusals. A fixed 14-query
+  decision corpus has 11 complete queries; the earlier repository sample
+  refused 54 of 80 methods before this expansion and is not a
+  population-wide failure rate. See the
   [method-reference report](docs/indexed-method-reference-results.md).
 - **A saved edit rebuilds the native session of that checkout.** With
   `goplsd mcp`, the first query after a saved change waits for gopls to load

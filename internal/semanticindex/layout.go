@@ -222,6 +222,6 @@ func (d *denseFacts) correspondingMethods(selected methodFact, accepts func(stri
 	return d.methods.corresponding(selected, accepts)
 }
 
-func (d *denseFacts) anonymousUseRefusal(selected methodFact, targets map[string]struct{}) methodRefusal {
-	return d.methods.anonymousUseRefusal(selected, targets)
+func (d *denseFacts) interfaceUseRefusal(selected methodFact, targets map[string]struct{}) methodRefusal {
+	return d.methods.interfaceUseRefusal(selected, targets)
 }

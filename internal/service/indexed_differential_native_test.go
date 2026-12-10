@@ -318,6 +318,82 @@ func TestIndexedMCPDifferentialSamePackageAnonymousInterface(t *testing.T) {
 	c.Assert(want, qt.DeepEquals, expected)
 }
 
+// samePackageError declares two Error methods and, in the same package,
+// calls both and the method of the predeclared error interface. Only the
+// first method implements error.
+const samePackageError = `package samepackage
+
+type MyErr struct{}
+
+func (MyErr) Error() string { return "same package" }
+
+type Code struct{}
+
+func (Code) Error() int { return 1 }
+
+func Use(err error, mine MyErr, code Code) {
+	_ = err.Error()
+	_ = mine.Error()
+	_ = code.Error()
+}
+`
+
+// Native gopls searches the declaring package of a concrete method for every
+// corresponding use, so it also finds err.Error() for MyErr.Error. No indexed
+// package offers error as a candidate: the index refuses the query, and the
+// hybrid tool answers it from gopls. Code.Error does not implement error, so
+// its query stays indexed and exact.
+func TestIndexedMCPDifferentialSamePackageExternalInterface(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: differentialProfiles})
+	for _, name := range []string{"api.go", "external.go"} {
+		c.Assert(os.Remove(filepath.Join(f.root, name)), qt.IsNil)
+	}
+	c.Assert(os.WriteFile(filepath.Join(f.root, "go.mod"), []byte("module example.test/samepackage\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	path := filepath.Join(f.root, "errors.go")
+	c.Assert(os.WriteFile(path, []byte(samePackageError), 0o600), qt.IsNil)
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+	hybrid, closeHybrid := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Hybrid: true})
+	defer closeHybrid()
+
+	compareIndexedWithNative(t, ctx, f, indexed, f.root, []differentialProbe{
+		{name: "same-package method that does not implement error", file: "errors.go", anchor: "code.Error()", identifier: "Error"},
+	})
+
+	concrete := differentialProbe{name: "same-package error implementation", file: "errors.go", anchor: "mine.Error()", identifier: "Error"}
+	arguments := indexedProbeArguments(t, f.root, concrete)
+	refused, err := indexed.CallTool(ctx, &mcp.CallToolParams{Name: indexReferences, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, refused, contract.CodeIndexQuery)
+
+	fallback, err := hybrid.CallTool(ctx, &mcp.CallToolParams{Name: hybridReferences, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	c.Assert(fallback.IsError, qt.IsFalse, qt.Commentf("%v", fallback.Content))
+	navigation := navigationPayload(t, fallback)
+	c.Assert(navigation.Engine, qt.Equals, "native-gopls")
+	oracle, closeOracle := openDifferentialOracle(t, ctx, f, f.root)
+	defer closeOracle()
+	want := nativeProbeLocations(t, ctx, oracle, f.root, concrete, true)
+	sortIndexLocations(navigation.Locations)
+	sortIndexLocations(want)
+	c.Assert(navigation.Locations, qt.DeepEquals, want)
+
+	// The answer is the declaration and both calls, err.Error() included.
+	canonical, err := project.CanonicalPath(path)
+	c.Assert(err, qt.IsNil)
+	var expected []indexLocation
+	for _, anchor := range []string{"func (MyErr) Error()", "err.Error()", "mine.Error()"} {
+		line, character := lspPoint(samePackageError, strings.Index(samePackageError, anchor)+strings.Index(anchor, "Error("))
+		expected = append(expected, indexLocation{URI: watch.PathURI(canonical), Range: indexRange{
+			Start: indexPoint{Line: line, Character: character}, End: indexPoint{Line: line, Character: character + len("Error")},
+		}})
+	}
+	c.Assert(want, qt.DeepEquals, expected)
+}
+
 // prepareDifferentialFixture replaces the editor fixture's sources with the
 // differential application and adds a linked worktree whose application
 // differs. It returns the worktree root.

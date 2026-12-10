@@ -964,7 +964,7 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 				if refusal != methodSupported {
 					break
 				}
-				refusal = facts.anonymousUseRefusal(method, targets)
+				refusal = facts.interfaceUseRefusal(method, targets)
 			}
 			if refusal != methodSupported {
 				return Result{}, fmt.Errorf("%w: method correspondence cannot prove %s", ErrUnsupported, refusal)
@@ -1241,7 +1241,7 @@ func (e *Engine) Stats() any {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var payloadBytes, pinnedBytes, generations, deltas, referenced, postings, occurrences, declarations, refs int64
-	var methodFacts, methodMemberships, methodAnonymousUses, methodReceiverSets, methodSetEntries int64
+	var methods methodCounts
 	for _, payload := range e.artifacts {
 		payloadBytes += int64(len(payload.exports))
 		for _, src := range payload.pinned {
@@ -1256,23 +1256,13 @@ func (e *Engine) Stats() any {
 			for _, list := range facts.refs {
 				refs += int64(len(list))
 			}
-			indexed, memberships, anonymousUses, receivers, entries := facts.methods.counts()
-			methodFacts += indexed
-			methodMemberships += memberships
-			methodAnonymousUses += anonymousUses
-			methodReceiverSets += receivers
-			methodSetEntries += entries
+			methods.add(facts.methods.counts())
 		case *denseFacts:
 			occurrences += int64(len(facts.sites))
 			declarations += int64(len(facts.defs))
 			refs += int64(facts.refCount)
 			postings += int64(facts.postingBytes())
-			indexed, memberships, anonymousUses, receivers, entries := facts.methods.counts()
-			methodFacts += indexed
-			methodMemberships += memberships
-			methodAnonymousUses += anonymousUses
-			methodReceiverSets += receivers
-			methodSetEntries += entries
+			methods.add(facts.methods.counts())
 		}
 	}
 	liveKeys := make(map[string]struct{})
@@ -1325,8 +1315,9 @@ func (e *Engine) Stats() any {
 		"referencedPayloads":          referenced, "uniquePayloads": len(e.artifacts), "exportPayloadBytes": payloadBytes,
 		"pinnedSourceBytes": pinnedBytes,
 		"postingsBytes":     postings, "occurrences": occurrences, "declarations": declarations, "references": refs,
-		"methodFacts": methodFacts, "methodMemberships": methodMemberships, "methodAnonymousUses": methodAnonymousUses,
-		"methodReceiverSets": methodReceiverSets, "methodSetEntries": methodSetEntries,
+		"methodFacts": methods.facts, "methodMemberships": methods.memberships,
+		"methodAnonymousUses": methods.anonymousUses, "methodExternalUses": methods.externalUses,
+		"methodReceiverSets": methods.receivers, "methodSetEntries": methods.entries,
 		"heapAllocBytes": memory.HeapAlloc, "heapInuseBytes": memory.HeapInuse,
 		"totalAllocBytes": memory.TotalAlloc}
 }
