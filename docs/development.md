@@ -1040,18 +1040,48 @@ file system that holds the prepared profiles, or the union is a full copy.
 
 The driver adds two disposable worktrees at the pinned revision and runs
 `go work init` offline in worktree A; the generated `go.work` must match the
-recorded bytes, and Go must discover it in A only. A whole-workspace
-`go list -deps -test -e` then runs offline in A over the union cache, so a
-missing module or checksum is BLOCKED before any oracle reads A and
-`go.work.sum` exists before the baseline. goplsd lists the whole module
-graph only to select local replacements. The driver therefore runs
-`go list -m -json -e=false -mod=readonly all` first, with goplsd's flags,
-only when `go.work` or a member `go.mod` declares a local replacement. The
-result records those files, whether the listing ran, the digest of
-`go.work.sum`, and the step that wrote it.
+recorded bytes, and Go must discover it in A only.
 
-The workspace oracles and edit oracles for A read the union cache. The
-nested-module oracles and their daemons read their own profiles' caches,
+The prepared caches still miss modules that A's workspace needs. In
+workspace mode the local modules pull further root-module packages into
+A's selection, and their tests can import modules that no catalog profile
+selects. `prepare-profile` cannot prepare this ahead of time: it prepares
+catalog profiles over the prepared checkout, while the workspace exists
+only in the driver's disposable worktree, and its selection follows from
+minimal version selection across all three modules. So after the
+worktrees exist, and before any oracle reads A, the driver fills the union
+cache online. It runs prepare-profile's dependency closure over A: the
+directories of the local queries and of B's selection, with tests and the
+profile's tags, using the online environment that `prepare-profile` uses.
+That means Go's default proxy and checksum database, `GOFLAGS=-mod=readonly`,
+and the union as `GOMODCACHE`. Go downloads exactly what those packages and
+their tests need, and verifies it against `go.sum`, `go.work.sum`, or the
+checksum database. Only `go.work.sum` may change in A; a change to any
+`go.mod` or `go.sum` is BLOCKED. Go writes cache files under a temporary
+name and renames them, which replaces the union's link and leaves the
+prepared file alone. The files Go rewrites in place, version lists and
+checksum database state, are the union's own copies. A linked file that
+still changes is BLOCKED. A network or verification failure is BLOCKED and
+names the Go command. The result records that the step ran online, Go's
+proxy and checksum settings, the commands, the selected patterns, the
+modules added with the sizes of their `go.mod` and zip files, and a digest
+of the final union inventory. The run needs network access for this step
+only.
+
+Everything after the fill runs offline. A whole-workspace
+`go list -deps -test -e` writes any `go.work.sum` entries before the
+baseline. Because it tolerates package errors, the fill's patterns must
+then load with `go list -deps -test -pgo=off` and the profile's tags,
+without `-e`. Those patterns cover every package the oracles and the daemon
+load in A, so a missing module is BLOCKED here rather than in an oracle.
+goplsd lists the whole module graph only to select local replacements. The
+driver therefore runs `go list -m -json -e=false -mod=readonly all` first,
+with goplsd's flags, only when `go.work` or a member `go.mod` declares a
+local replacement. The result records those files, whether the listing
+ran, the digest of `go.work.sum`, and the step that wrote it.
+
+The workspace oracles and edit oracles for A read the filled union cache.
+The nested-module oracles and their daemons read their own profiles' caches,
 and B's oracles read the released profile's cache. One Git-discovered
 project with an empty `gowork` profile serves both worktrees through one
 daemon, so the registration stays fixed while A's workspace changes. That

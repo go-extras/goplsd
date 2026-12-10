@@ -3,6 +3,7 @@
 from contextlib import ExitStack, contextmanager, redirect_stderr
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -702,6 +703,11 @@ class AttachedClientTests(unittest.TestCase):
 
 
 NESTED_ONLY = "cache/download/example.com/telemetry/@v/v1.48.0.mod"
+TELEMETRY = "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+TEST_ONLY_MOD = f"cache/download/{TELEMETRY}/@v/v1.48.0.mod"
+TEST_ONLY = {TEST_ONLY_MOD: b"module go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp\n",
+             f"cache/download/{TELEMETRY}/@v/v1.48.0.zip": b"zip bytes\n",
+             f"{TELEMETRY}@v1.48.0/client.go": b"package otlptracehttp\n"}
 
 
 def write_files(root, files):
@@ -715,11 +721,25 @@ def campaign_spec(cache, **changes):
                  "moduleMode": "readonly", "cgo": False, "tags": [], "moduleCache": str(cache)}, **changes)
 
 
-class FakeGo:
-    """Answers the workspace check's Go commands; a listing fails unless GOMODCACHE holds the nested module."""
+def module_version(name):
+    module, _, version = name.removeprefix("cache/download/").partition("/@v/")
+    return f"{module}@{version.removesuffix('.mod')}"
 
-    def __init__(self, replacements=(), failing=None, writes=None):
+
+class FakeGo:
+    """Answers the driver's Go commands over a module cache on disk.
+
+    An offline listing fails as Go does unless GOMODCACHE holds the files it
+    needs; the strict selection load also needs strict. The online listing
+    downloads its files into GOMODCACHE under a temporary name, as Go does,
+    and prints the package directories.
+    """
+
+    def __init__(self, replacements=(), failing=None, writes=None, needs=(NESTED_ONLY,), strict=(), downloads=None,
+                 network=True, packages=(), side_effect=None):
         self.replacements, self.failing, self.writes = set(replacements), failing, writes
+        self.needs, self.strict, self.downloads = needs, strict, downloads or {}
+        self.network, self.packages, self.side_effect = network, packages, side_effect
         self.commands = []
 
     def run(self, go, *argv, cwd=None, env=None, timeout=None):
@@ -732,14 +752,37 @@ class FakeGo:
         return json.dumps({"Replace": [{"Old": {"Path": "example.com/original"}, "New": target}]})
 
     def process(self, argv, cwd, env, **_):
-        self.commands.append((argv[1:], cwd, env))
-        origin = "go list -m all" if argv[1:3] == ["list", "-m"] else "workspace load"
+        command = argv[1:]
+        self.commands.append((command, cwd, env))
+        if command[:2] == ["env", "-json"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps({
+                "GOPROXY": "https://proxy.golang.org,direct", "GOSUMDB": "sum.golang.org", "GONOSUMDB": "",
+                "GOPRIVATE": "", "GOFLAGS": env["GOFLAGS"]}), "")
+        cache = Path(env["GOMODCACHE"])
+        if "GOPROXY" not in env:
+            if not self.network:
+                return subprocess.CompletedProcess(argv, 1, "", f"go: {TELEMETRY}@v1.48.0: Get "
+                                                                "\"https://proxy.golang.org/\": dial tcp: lookup "
+                                                                "proxy.golang.org: no such host")
+            for name, content in self.downloads.items():
+                if not (cache / name).exists():
+                    (cache / name).parent.mkdir(parents=True, exist_ok=True)
+                    (cache / (name + ".tmp")).write_bytes(content)
+                    os.replace(cache / (name + ".tmp"), cache / name)
+            failure = self.side_effect(cwd, cache) if self.side_effect else None
+            if failure:
+                return subprocess.CompletedProcess(argv, 1, "", failure)
+            return subprocess.CompletedProcess(argv, 0, "".join(f"{cwd / package}\n" for package in self.packages), "")
+        origin = ("go list -m all" if command[:2] == ["list", "-m"] else
+                  "workspace load" if "-e" in command else "selection load")
         if origin == self.writes:
             (cwd / "go.work.sum").write_text("sum\n")
         if origin == self.failing:
             return subprocess.CompletedProcess(argv, 1, "", "missing go.sum entry")
-        if not (Path(env["GOMODCACHE"]) / NESTED_ONLY).is_file():
-            return subprocess.CompletedProcess(argv, 1, "", "go: example.com/telemetry@v1.48.0: module lookup "
+        needed = [*self.needs, *(self.strict if origin == "selection load" else ())]
+        missing = [name for name in needed if not (cache / name).is_file()]
+        if missing:
+            return subprocess.CompletedProcess(argv, 1, "", f"go: {module_version(missing[0])}: module lookup "
                                                             "disabled by GOPROXY=off")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -771,15 +814,16 @@ class WorkspaceModulesTests(unittest.TestCase):
         work = self.work / f"check-{len(list(self.work.glob('check-*')))}"
         with FakeGo(**fake).installed() as go:
             record = ptah.check_workspace_modules(args, campaign_spec(cache or self.union), work, self.root,
-                                                  self.root / "go.work", FIXTURE, observed)
+                                                  self.root / "go.work", FIXTURE, observed, ["./cmd/..."])
         return go, observed, record
 
     def test_the_union_cache_lets_the_whole_workspace_load_offline(self):
         go, observed, record = self.check(writes="workspace load")
         self.assertEqual(go.go_commands(), [["list", "-deps", "-test", "-e", "-tags=", "./...", "./provider-sdk/...",
-                                             "./sqlsyntax/..."]])
+                                             "./sqlsyntax/..."],
+                                            ["list", "-deps", "-test", "-pgo=off", "-tags=", "./cmd/..."]])
         self.assertEqual(record, {"localReplacements": [], "moduleGraphListed": False})
-        self.assertEqual(observed, {"origin": "workspace load", "commands": ["workspace load"]})
+        self.assertEqual(observed, {"origin": "workspace load", "commands": ["workspace load", "selection load"]})
         for _, cwd, env in go.commands:
             self.assertEqual((cwd, env["GOWORK"], env["GOMODCACHE"]), (self.root, str(self.root / "go.work"),
                                                                        str(self.union)))
@@ -793,7 +837,8 @@ class WorkspaceModulesTests(unittest.TestCase):
         for declared in ("go.work", "provider-sdk/go.mod"):
             with self.subTest(declared=declared):
                 go, observed, record = self.check(replacements=[declared], writes="go list -m all")
-                self.assertEqual([command[:2] for command in go.go_commands()], [["list", "-m"], ["list", "-deps"]])
+                self.assertEqual([command[:2] for command in go.go_commands()],
+                                 [["list", "-m"], ["list", "-deps"], ["list", "-deps"]])
                 self.assertEqual(go.go_commands()[0], ["list", "-m", "-json", "-e=false", "-mod=readonly", "all"])
                 self.assertEqual(record, {"localReplacements": [declared], "moduleGraphListed": True})
                 self.assertEqual(observed["origin"], "go list -m all")
@@ -811,6 +856,122 @@ class WorkspaceModulesTests(unittest.TestCase):
         (self.root / "go.work.sum").write_text("sum\n")
         _, observed, _ = self.check()
         self.assertEqual(observed["origin"], "go work init")
+
+
+class WorkspaceFillTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="ptah-fill-")
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve()
+        self.root = self.work / "a"
+        write_files(self.root, {"go.mod": b"module example.com/root\n", "go.sum": b"", "go.work": b"go 1.27.4\n",
+                                "cmd/main.go": b"package main\n", "internal/a/a.go": b"package a\n"})
+        self.released, self.nested = self.work / "released", self.work / "nested"
+        write_files(self.released, {"example.com/old@v1.0.0/old.go": b"package old\n"})
+        write_files(self.nested, {NESTED_ONLY: b"module example.com/telemetry\n"})
+        self.union = self.work / "union"
+        ptah.union_module_cache([self.released, self.nested], self.union)
+        self.sources = [tree_state(cache) for cache in (self.released, self.nested)]
+
+    def fill(self, origins=("cmd",), **fake):
+        observed = {"origin": None}
+        args = SimpleNamespace(go=Path("/go/bin/go"), timeout=5)
+        work = self.work / f"fill-{len(list(self.work.glob('fill-*')))}"
+        settings = dict({"downloads": TEST_ONLY, "packages": ["cmd", "internal/a"]}, **fake)
+        with FakeGo(**settings).installed() as go:
+            record = ptah.fill_workspace_cache(args, campaign_spec(self.union), work, self.root, self.root / "go.work",
+                                               set(map(Path, origins)), observed)
+        return go, record, observed
+
+    def check(self, **fake):
+        args = SimpleNamespace(go=Path("/go/bin/go"), timeout=5)
+        work = self.work / f"check-{len(list(self.work.glob('check-*')))}"
+        with FakeGo(strict=[TEST_ONLY_MOD], **fake).installed():
+            return ptah.check_workspace_modules(args, campaign_spec(self.union), work, self.root, self.root / "go.work",
+                                                FIXTURE, {"origin": None}, ["./cmd/...", "./internal/a/..."])
+
+    def test_offline_loading_fails_until_the_fill_adds_the_module(self):
+        with self.assertRaisesRegex(ptah.Blocked, f"selection load failed offline in worktree A: go: {TELEMETRY}"
+                                                  "@v1.48.0: module lookup disabled"):
+            self.check()
+        go, record, observed = self.fill()
+        self.check()
+        listings = [(command, env) for command, _, env in go.commands if command[0] == "list"]
+        self.assertEqual([command[-2:] for command, _ in listings],
+                         [["{{.Dir}}", "./cmd/..."], ["./cmd/...", "./internal/a/..."]])
+        for _, env in listings:
+            self.assertFalse({"GOPROXY", "GOSUMDB", "GOVCS"} & env.keys())
+            self.assertEqual((env["GOFLAGS"], env["GOMODCACHE"], env["GOWORK"]),
+                             ("-mod=readonly", str(self.union), str(self.root / "go.work")))
+        self.assertEqual(record["patterns"], ["./cmd/...", "./internal/a/..."])
+        self.assertTrue(record["online"])
+        self.assertEqual(record["environment"]["GOSUMDB"], "sum.golang.org")
+        self.assertEqual(record["commands"][0], "go env -json GOPROXY GOSUMDB GONOSUMDB GOPRIVATE GOFLAGS")
+        self.assertEqual(record["commands"][1], "go list -deps -test -pgo=off -tags= -f '{{.Dir}}' ./cmd/...")
+        self.assertEqual(record["added"], {"modules": {f"{TELEMETRY}@v1.48.0": {"mod": len(TEST_ONLY[TEST_ONLY_MOD]),
+                                                                                 "zip": 10}},
+                                           "files": 3, "bytes": sum(map(len, TEST_ONLY.values()))})
+        self.assertEqual(record["inventory"]["files"], 5)
+        self.assertEqual(record["inventory"], ptah.cache_inventory(self.union))
+        self.assertRegex(record["inventory"]["sha256"], "^[0-9a-f]{64}$")
+        self.assertEqual([tree_state(cache) for cache in (self.released, self.nested)], self.sources)
+        self.assertTrue(all((self.union / name).is_file() for name in TEST_ONLY))
+        self.assertIsNone(observed["origin"])
+
+    def test_a_network_failure_is_blocked_naming_the_command(self):
+        before = ptah.cache_inventory(self.union)
+        with self.assertRaises(ptah.Blocked) as caught:
+            self.fill(network=False)
+        self.assertIn("the online workspace fill failed: go list -deps -test -pgo=off -tags= -f '{{.Dir}}' "
+                      "./cmd/...: go: ", str(caught.exception))
+        self.assertIn("no such host", str(caught.exception))
+        self.assertEqual(ptah.cache_inventory(self.union), before)
+
+    def test_the_strict_gate_fails_when_a_module_is_still_missing(self):
+        _, record, _ = self.fill(downloads={})
+        self.assertEqual(record["added"], {"modules": {}, "files": 0, "bytes": 0})
+        with self.assertRaisesRegex(ptah.Blocked, "selection load failed offline in worktree A"):
+            self.check()
+
+    def test_the_selection_follows_local_imports_like_local_dependency_scope(self):
+        write_files(self.work, {"elsewhere/x.go": b"package x\n"})
+        _, record, _ = self.fill(origins=("internal",), packages=["internal/a", "cmd", str(self.work / "elsewhere")])
+        self.assertEqual(record["patterns"], ["./cmd/...", "./internal/..."])
+
+    def test_only_go_work_sum_may_change_in_worktree_a(self):
+        def write(name):
+            def change(root, cache):
+                (root / name).write_text("added\n")
+            return change
+        _, _, observed = self.fill(side_effect=write("go.work.sum"))
+        self.assertEqual(observed["origin"], "workspace fill")
+        (self.root / "go.work.sum").unlink()
+        with self.assertRaisesRegex(ptah.Blocked, r"the online workspace fill changed \['go.sum'\] in worktree A"):
+            self.fill(side_effect=write("go.sum"))
+
+    def test_a_linked_file_written_in_place_is_blocked_but_a_replacement_is_not(self):
+        def replace(root, cache):
+            (cache / "replacement.tmp").write_bytes(b"module example.com/telemetry // new\n")
+            os.replace(cache / "replacement.tmp", cache / NESTED_ONLY)
+        self.fill(side_effect=replace)
+        self.assertEqual([tree_state(cache) for cache in (self.released, self.nested)], self.sources)
+
+        def append(failure=None):
+            def change(root, cache):
+                with (cache / "example.com/old@v1.0.0/old.go").open("ab") as linked:
+                    linked.write(b"// changed\n")
+                return failure
+            return change
+        for failure in (None, "go: lookup proxy.golang.org: no such host"):
+            with self.subTest(failure=failure), self.assertRaisesRegex(
+                    ptah.Blocked, "rewrote a file linked to a prepared cache: example.com/old@v1.0.0/old.go"):
+                self.fill(side_effect=append(failure))
+
+    def test_module_paths_are_unescaped(self):
+        added = {"cache/download/github.com/!burnt!sushi/toml/@v/v1.4.0.zip": 7,
+                 "cache/download/github.com/!burnt!sushi/toml/@v/v1.4.0.info": 3,
+                 "cache/download/sumdb/sum.golang.org/lookup/x@v1.0.0": 9}
+        self.assertEqual(ptah.added_modules(added), {"github.com/BurntSushi/toml@v1.4.0": {"zip": 7}})
 
 
 def tree_state(root):
@@ -1011,7 +1172,7 @@ class ScenarioCacheTests(unittest.TestCase):
             write_files(caches["provider-sdk"], {NESTED_ONLY: b"module example.com/telemetry\n"})
             write_files(caches["sqlsyntax"], {"example.com/parser@v0.3.0/parser.go": b"package parser\n"})
             root_a, root_b = work / "a", work / "b"
-            root_a.mkdir()
+            write_files(root_a, {"cmd/main.go": b"package main\n", "internal/released/r.go": b"package r\n"})
             root_b.mkdir()
             trees = []
 
@@ -1020,7 +1181,8 @@ class ScenarioCacheTests(unittest.TestCase):
                 trees.append((profile_id, base["moduleCache"]))
                 if profile_id == "ptah-local-workspace":
                     raise ptah.Blocked("stop after the workspace check")
-                return SimpleNamespace(queries=[{"id": "test", "scope": "test"}])
+                return SimpleNamespace(queries=[{"id": "test", "scope": "test"}], files=set(),
+                                       directories=["internal/released"])
 
             @contextmanager
             def worktrees(*_):
@@ -1033,9 +1195,11 @@ class ScenarioCacheTests(unittest.TestCase):
             scopes = {key: campaign_spec(caches[module], profileID=module) for key, module in ptah.NESTED.items()}
             result = {"checkouts": {}}
             with ExitStack() as stack:
-                go = stack.enter_context(FakeGo().installed())
+                go = stack.enter_context(FakeGo(strict=[TEST_ONLY_MOD], downloads=TEST_ONLY,
+                                                packages=["cmd", "internal/released"]).installed())
+                queries = [{"id": "q", "file": "cmd/main.go", "scope": "production"}]
                 for name, value in (("build_tree", build_tree), ("worktrees", worktrees),
-                                    ("relative_queries", lambda *_: []), ("native_answers", lambda *_: {}),
+                                    ("relative_queries", lambda *_: queries), ("native_answers", lambda *_: {}),
                                     ("prepare_workspace", lambda *_: root_a / "go.work")):
                     stack.enter_context(mock.patch.object(ptah, name, value))
                 stack.enter_context(mock.patch.object(ptah.navigation, "verify_definition_files"))
@@ -1048,11 +1212,18 @@ class ScenarioCacheTests(unittest.TestCase):
             union = work / "modcache"
             self.assertEqual(trees, [("provider-sdk", str(caches["provider-sdk"])),
                                      ("sqlsyntax", str(caches["sqlsyntax"])),
+                                     ("ptah-released-sibling", str(caches["released"])),
+                                     ("ptah-workspace-removed", str(caches["released"])),
                                      ("ptah-local-workspace", str(union))])
-            self.assertEqual(go.go_commands()[0][:2], ["list", "-deps"])
             self.assertTrue(all(env["GOMODCACHE"] == str(union) for _, _, env in go.commands))
+            # Online fill first, then the offline checks; the strict load needs what the fill added.
+            self.assertEqual(["GOPROXY" in env for command, _, env in go.commands if command[0] == "list"],
+                             [False, True, True])
+            self.assertEqual(result["workspaceFill"]["patterns"], ["./cmd/...", "./internal/released/..."])
+            self.assertEqual(list(result["workspaceFill"]["added"]["modules"]), [f"{TELEMETRY}@v1.48.0"])
             self.assertEqual(result["moduleCache"], {"linked": 3, "copied": 0, "shared": 0, "versionLists": 0})
             self.assertEqual(result["workspaceModules"], {"localReplacements": [], "moduleGraphListed": False})
+            self.assertEqual(result["stage"], "workspace oracles")
 
     def test_the_daemon_sees_the_oracle_selection_through_the_union(self):
         with tempfile.TemporaryDirectory(prefix="ptah-served-") as directory:

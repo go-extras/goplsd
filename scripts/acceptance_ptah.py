@@ -6,13 +6,15 @@ the recorded three-module go.work; sibling B keeps the released graph. Both
 belong to one Git-discovered project whose profile discovers go.work per
 worktree, so the registration stays frozen while workspace membership
 changes. Steps over A's workspace read one union of the released and nested
-profiles' prepared module caches. Independent private-gopls oracles are
-captured for every valid source state before the daemon starts. The product
-then has to match them through one daemon across body-only, rename and
-invalid exported-API edits, the repair, workspace removal and an
-artifact-store restart. Nested modules are opened as their own contexts with
-tests included and excluded. A wrong successful answer is FAIL; a fixture or
-environment that cannot exercise the story is BLOCKED, never PASS.
+profiles' prepared module caches, which the driver first fills online with
+the modules A's selection needs; everything after that runs offline.
+Independent private-gopls oracles are captured for every valid source state
+before the daemon starts. The product then has to match them through one
+daemon across body-only, rename and invalid exported-API edits, the repair,
+workspace removal and an artifact-store restart. Nested modules are opened
+as their own contexts with tests included and excluded. A wrong successful
+answer is FAIL; a fixture or environment that cannot exercise the story is
+BLOCKED, never PASS.
 """
 
 import argparse
@@ -24,6 +26,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1280,17 +1283,19 @@ def local_replacements(go, root, workspace, modules, env, timeout):
     return declared
 
 
-def check_workspace_modules(args, base, work, root, workspace, fixture, observed):
+def check_workspace_modules(args, base, work, root, workspace, fixture, observed, selection):
     """Check A's workspace offline as goplsd will resolve and load it, before any oracle reads A.
 
-    base must name the union module cache. A missing module or checksum is
-    BLOCKED here instead of surfacing as a product refusal. goplsd lists the
-    whole module graph only to select local replacements, so that listing
-    runs only when a workspace file declares one. The whole-workspace load
-    always runs and writes any go.work.sum entries before the baseline
-    snapshot, so private gopls has nothing left to add. goplsd keeps
-    go.work.sum read-only during its listing; it reads the file this check
-    completed.
+    base must name the filled union module cache. A missing module or
+    checksum is BLOCKED here instead of surfacing as a product refusal.
+    goplsd lists the whole module graph only to select local replacements,
+    so that listing runs only when a workspace file declares one. The
+    whole-workspace load always runs and writes any go.work.sum entries
+    before the baseline snapshot, so private gopls has nothing left to add.
+    goplsd keeps go.work.sum read-only during its listing; it reads the file
+    this check completed. The whole-workspace load tolerates package errors,
+    so the selection the oracles and the daemon load, with its tests, must
+    then load without -e.
     """
     (work / "environment").mkdir(parents=True)
     environment, _ = oracle.campaign_environment(args.go, base, work / "environment", args.timeout)
@@ -1300,7 +1305,9 @@ def check_workspace_modules(args, base, work, root, workspace, fixture, observed
     replacements = local_replacements(args.go, root, workspace, modules, environment, args.timeout)
     patterns = ["./..." if module == "." else f"./{module}/..." for module in modules]
     steps = [("go list -m all", ["list", "-m", "-json", "-e=false", "-mod=readonly", "all"])] if replacements else []
-    steps.append(("workspace load", ["list", "-deps", "-test", "-e", "-tags=" + ",".join(base["tags"]), *patterns]))
+    tags = "-tags=" + ",".join(base["tags"])
+    steps.append(("workspace load", ["list", "-deps", "-test", "-e", tags, *patterns]))
+    steps.append(("selection load", ["list", "-deps", "-test", "-pgo=off", tags, *selection]))
     for origin, command in steps:
         checked = subprocess.run([str(args.go), *command], cwd=root, env=environment, capture_output=True,
                                  text=True, timeout=args.timeout, check=False)
@@ -1311,12 +1318,141 @@ def check_workspace_modules(args, base, work, root, workspace, fixture, observed
     return {"localReplacements": replacements, "moduleGraphListed": bool(replacements)}
 
 
+def online_environment(environment):
+    """prepare-profile's online settings: the offline campaign environment without its proxy, checksum and VCS switches.
+
+    Go then uses its default proxy and checksum database, so every download
+    is verified against go.sum, go.work.sum or the checksum database.
+    """
+    return {key: value for key, value in environment.items() if key not in ("GOPROXY", "GOSUMDB", "GOVCS")}
+
+
+def run_go(go, command, root, env, timeout, purpose, commands):
+    """Run and record one Go command; a failure is BLOCKED naming the command."""
+    line = "go " + shlex.join(command)
+    commands.append(line)
+    checked = subprocess.run([str(go), *command], cwd=root, env=env, capture_output=True, text=True, timeout=timeout,
+                             check=False)
+    if checked.returncode != 0:
+        shown = line if len(line) <= 400 else line[:400] + " ..."
+        raise Blocked(f"{purpose} failed: {shown}: {checked.stderr.strip()[-500:]}")
+    return checked.stdout
+
+
+def online_selection(go, root, env, origins, tags, timeout, commands):
+    """Close origins under A's local imports with tests, online, and return the package patterns.
+
+    This is acceptance_profiles.local_dependency_scope, which builds the
+    oracles' selection, run with captured errors. Go downloads every module
+    the listed packages and their tests need on the way.
+    """
+    directories = {Path(origin) for origin in origins}
+    while True:
+        patterns = profiles.package_patterns(directories)
+        output = run_go(go, ["list", "-deps", "-test", "-pgo=off", "-tags=" + ",".join(tags), "-f", "{{.Dir}}",
+                             *patterns], root, env, timeout, "the online workspace fill", commands)
+        closure = set(directories)
+        for line in output.splitlines():
+            if line.strip():
+                directory = Path(line.strip()).resolve(strict=True)
+                if directory.is_relative_to(root):
+                    closure.add(directory.relative_to(root))
+        reduced = {directory for directory in closure if not any(parent in closure for parent in directory.parents)}
+        if reduced == directories:
+            return patterns
+        directories = reduced
+
+
+def cache_files(cache):
+    """Map each file below a module cache to its size and identity, without following links."""
+    files = {}
+    for directory, _, entries in os.walk(cache):
+        for name in entries:
+            path = Path(directory) / name
+            info = path.lstat()
+            files[path.relative_to(cache).as_posix()] = (info.st_size, info.st_ino, info.st_nlink, info.st_mtime_ns)
+    return files
+
+
+def cache_inventory(cache):
+    """Digest every file's path and size, and the bytes of each module's go.mod, info and zip hash record."""
+    rows, total = [], 0
+    for relative, (size, *_) in sorted(cache_files(cache).items()):
+        content = scale.digest(cache / relative) if relative.endswith((".mod", ".info", ".ziphash")) else ""
+        rows.append(f"{relative}\t{size}\t{content}\n")
+        total += size
+    return {"files": len(rows), "bytes": total, "sha256": hashlib.sha256("".join(rows).encode()).hexdigest()}
+
+
+def unescape_module(text):
+    """Undo the module cache's case encoding, where !x stands for X."""
+    return re.sub(r"!([a-z])", lambda match: match.group(1).upper(), text)
+
+
+def added_modules(added):
+    """Return path@version with the sizes of the go.mod and zip files the fill downloaded."""
+    modules = {}
+    for relative, size in sorted(added.items()):
+        prefix, separator, name = relative.partition("/@v/")
+        stem, _, extension = name.rpartition(".")
+        if (separator and prefix.startswith("cache/download/") and not prefix.startswith("cache/download/sumdb/")
+                and extension in ("mod", "zip")):
+            module = unescape_module(prefix.removeprefix("cache/download/")) + "@" + unescape_module(stem)
+            modules.setdefault(module, {})[extension] = size
+    return modules
+
+
+def fill_workspace_cache(args, base, work, root, workspace, origins, observed):
+    """Download what A's workspace selection needs into the union cache, online, as prepare-profile fills a profile.
+
+    No prepared profile covers the generated workspace: in workspace mode
+    the local modules pull further root-module packages and their tests into
+    the selection. Only the driver-owned union is written. Go rewrites only
+    version lists and checksum database state in place, and the union holds
+    those as its own files; every other file Go writes under a temporary
+    name and renames, which replaces the union's link. A linked file that
+    still changed, or a change in A other than go.work.sum, is BLOCKED.
+    """
+    (work / "environment").mkdir(parents=True)
+    offline, _ = oracle.campaign_environment(args.go, base, work / "environment", args.timeout)
+    if offline["GOFLAGS"] != "-mod=readonly":
+        raise Blocked("the online workspace fill needs a readonly module-mode profile")
+    env = dict(online_environment(offline), GOWORK=str(workspace), GOCACHE=str(work / "build"))
+    union = Path(env["GOMODCACHE"])
+    before = cache_files(union)
+    checkout = guard.snapshot_checkout(root)
+    commands = []
+    try:
+        settings = json.loads(run_go(args.go, ["env", "-json", "GOPROXY", "GOSUMDB", "GONOSUMDB", "GOPRIVATE",
+                                               "GOFLAGS"], root, env, args.timeout, "the online workspace fill",
+                                     commands))
+        patterns = online_selection(args.go, root, env, origins, base["tags"], args.timeout, commands)
+    finally:
+        # Checked even after a failed download, since the prepared cache is what would have changed.
+        after = cache_files(union)
+        rewritten = [relative for relative, (size, inode, links, mtime) in before.items()
+                     if links > 1 and relative in after and after[relative][1] == inode
+                     and (after[relative][0], after[relative][3]) != (size, mtime)]
+        if rewritten:
+            raise Blocked(f"the online workspace fill rewrote a file linked to a prepared cache: {rewritten[0]}")
+    note_workspace_sum(root, observed, "workspace fill")
+    status, changed = changes(checkout, guard.snapshot_checkout(root), ["go.work.sum"])
+    if status != "PASS":
+        raise Blocked(f"the online workspace fill changed {changed} in worktree A")
+    added = {relative: row[0] for relative, row in after.items() if relative not in before}
+    return {"online": True, "environment": settings, "commands": commands, "patterns": patterns,
+            "added": {"modules": added_modules(added), "files": len(added), "bytes": sum(added.values())},
+            "inventory": cache_inventory(union)}
+
+
 def scenario(args, work, stack, fixture, prepared, repository, source, base, scopes, record, result):
     """Capture every oracle, then run the product phases; the caller's stack keeps the checkouts guarded.
 
     Worktree A's workspace uses the local provider-sdk and sqlsyntax modules,
     whose requirements only their own profiles' caches hold, so every step
     over that workspace reads one union of the three prepared caches. The
+    union is then filled online with what the workspace selection needs; it
+    is the only online step, and everything after it runs offline. The
     released and nested oracles keep their own profiles' caches.
     """
     result["stage"] = "module cache"
@@ -1346,24 +1482,35 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, sco
     result["checkouts"]["sibling"] = stack.enter_context(guard.read_only_checkout(root_b))
     workspace = prepare_workspace(args, fixture, work, root_a, root_b)
 
-    result["stage"] = "workspace modules"
-    workspace_sum = {"origin": None}
-    result["workspaceModules"] = check_workspace_modules(args, workspace_base, work / "workspace-check", root_a,
-                                                         workspace, fixture, workspace_sum)
-
-    result["stage"] = "workspace oracles"
+    result["stage"] = "released selection"
     root_queries = relative_queries(prepared, fixture["queries"]["root"])
     sdk_queries = [query for query in relative_queries(prepared, fixture["queries"]["providerSDK"])
                    if query["scope"] != "test"]
-    local = build_tree(args, workspace_base, work / "local", root_a, root_a, root_queries + sdk_queries, workspace,
-                       fixture["workspace"]["modules"], profile_id="ptah-local-workspace")
-    note_workspace_sum(root_a, workspace_sum, "workspace selection")
     released = build_tree(args, base, work / "released", root_b, root_b, root_queries, None, ["."],
                           profile_id="ptah-released-sibling")
     local_off = build_tree(args, base, work / "local-off", root_a, root_a, root_queries, None, ["."],
                            profile_id="ptah-workspace-removed")
     if local_off.files != released.files:
         raise Blocked("worktree A without its workspace selects different sources than B")
+
+    result["stage"] = "workspace fill"
+    workspace_sum = {"origin": None}
+    note_workspace_sum(root_a, workspace_sum, "go work init")
+    # The daemon loads A through the union of both selections' filters, so the fill covers both.
+    origins = {Path(query["file"]).parent for query in root_queries + sdk_queries}
+    origins |= set(map(Path, released.directories))
+    result["workspaceFill"] = fill_workspace_cache(args, workspace_base, work / "workspace-fill", root_a, workspace,
+                                                   origins, workspace_sum)
+
+    result["stage"] = "workspace modules"
+    result["workspaceModules"] = check_workspace_modules(args, workspace_base, work / "workspace-check", root_a,
+                                                         workspace, fixture, workspace_sum,
+                                                         result["workspaceFill"]["patterns"])
+
+    result["stage"] = "workspace oracles"
+    local = build_tree(args, workspace_base, work / "local", root_a, root_a, root_queries + sdk_queries, workspace,
+                       fixture["workspace"]["modules"], profile_id="ptah-local-workspace")
+    note_workspace_sum(root_a, workspace_sum, "workspace selection")
     # One registration serves both worktrees, so the oracles use its union of filters.
     filters = selection_filters(sorted(set(local.directories) | set(released.directories)))
     for tree in (local, released, local_off):
