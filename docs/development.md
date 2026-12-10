@@ -1876,16 +1876,69 @@ type error uses only one platform file, and host-specific native tools on
 release hosts are not covered. The driver has not yet run on a prepared
 corpus.
 
+Freeze the budget first with `--calibrate`, an oracle-only run on the host
+that will run the candidate, with the same prepared profiles and
+`--warm-repeats`. It never starts goplsd: `--broker` only supplies the
+candidate digest. Every pinned profile must be bound, pass the offline
+preflight and load from the shared module cache, as above. Each profile's
+independent private gopls then answers that profile's queries on the
+prepared checkout and is timed as `concurrent` times a client. The trace
+starts before the process, so the first correct answer includes its start
+and initial load, and the warm rounds give the p95 values (a p95 needs 20
+warm samples per operation; the pinned queries reach that from two warm
+rounds). Each oracle keeps running while the later profiles are measured,
+and every trace samples all running oracles, because each `concurrent` trace
+samples the one daemon that keeps every earlier profile attached. The oracle
+processes share one empty Go build cache, as the service does.
+
+Private gopls in this harness has no file watcher that could follow a
+restore, so recovery is measured as in `campaign-control`: a new private
+gopls is timed from the restore until it returns every frozen answer. The
+Windows worktree gets the `platformEdit` comment line and then the
+`intentionalFailure` undefined name. Private gopls must first see each
+edited state: the shifted answers, then the type error from `gopls check`.
+The slowest value of each metric over the profiles and both recoveries is
+reduced as the candidate's is.
+
+The budget is then frozen automatically by the owner's rule: every time
+limit is twice the oracle's value, peak memory 1.5 times, and recovery
+twice the oracle's recovery, each rounded up to an integer. All five
+budgeted metrics have an oracle measurement, so none is left out. The
+artifact-store restart has no oracle counterpart, but it is not a budgeted
+metric; its timings stay in the `restart` cell. `--output` receives the
+raw calibration: the tool, scope, private gopls identity, input and catalog
+digests, host facts, load averages and every trace. `--budget-output`
+receives the budget in the format `--budget` reads, with `baselineSHA256`
+(the digest of the raw file), `rule`, the oracle values under `oracle`,
+`candidateSHA256` and `frozenAt`. A missing metric, an oracle that disagrees
+with its record, a missing profile or an existing budget file writes no
+budget; the raw file is BLOCKED with the reason and the exit status is 1.
+The budget binds only the candidate digest and the time it was frozen, so
+the host, profiles and warm repeats of the candidate run must match the raw
+calibration.
+
 ```sh
-python3 scripts/acceptance_tailscale.py --prepared "$prepared" \
+python3 scripts/acceptance_tailscale.py --calibrate --prepared "$prepared" \
   --scope "$linux_amd64_scope" --oracle "$linux_amd64_oracle" \
+  --scope "$linux_arm64_scope" --oracle "$linux_arm64_oracle" \
+  --scope "$darwin_amd64_scope" --oracle "$darwin_amd64_oracle" \
+  --scope "$darwin_arm64_scope" --oracle "$darwin_arm64_oracle" \
   --scope "$windows_amd64_scope" --oracle "$windows_amd64_oracle" \
   --scope "$no_ssh_scope" --oracle "$no_ssh_oracle" \
   --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
-  --go "$go" --log-dir "$logs" --output "$result"
-```
+  --go "$go" --output "$calibration" --budget-output "$budget"
 
-Repeat the `--scope` and `--oracle` pair for the other profiles.
+python3 scripts/acceptance_tailscale.py --prepared "$prepared" \
+  --scope "$linux_amd64_scope" --oracle "$linux_amd64_oracle" \
+  --scope "$linux_arm64_scope" --oracle "$linux_arm64_oracle" \
+  --scope "$darwin_amd64_scope" --oracle "$darwin_amd64_oracle" \
+  --scope "$darwin_arm64_scope" --oracle "$darwin_arm64_oracle" \
+  --scope "$windows_amd64_scope" --oracle "$windows_amd64_oracle" \
+  --scope "$no_ssh_scope" --oracle "$no_ssh_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --alternate-go "$alternate_go" --budget "$budget" \
+  --log-dir "$logs" --output "$result"
+```
 
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens

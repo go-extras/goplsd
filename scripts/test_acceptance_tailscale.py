@@ -196,6 +196,257 @@ class PerformanceTests(unittest.TestCase):
         self.assertIsNone(tailscale.steady_memory(dict(recorded, operations=[{"round": 0, "startMs": 0}])))
 
 
+class FakeTrace:
+    """Record timed operations and the processes a trace samples, without sampling real processes."""
+
+    def __init__(self, traces):
+        self.operations, self.round, self.sampled, self.started = [], 0, [], time.monotonic_ns()
+        self.tree = self
+        traces.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+    def add(self, pid, role):
+        self.sampled.append(pid)
+
+    def exited(self, pid, role):
+        pass
+
+    @contextmanager
+    def own(self, pid, role):
+        self.sampled.append(pid)
+        yield
+
+    def call(self, kind, function, *args, probe=None, **kwargs):
+        value = function(*args, **kwargs)
+        self.operations.append({"operation": kind, "probe": probe, "round": self.round,
+                                "startMs": float(len(self.operations)), "elapsedMs": 1.0, "status": "returned"})
+        return value
+
+    def record(self):
+        return {"operations": list(self.operations), "ownedProcessSamples": [], "memoryKind": None,
+                "resourceSampleLimitReached": False}
+
+
+ORACLE_VALUES = {"firstCorrectAnswerMs": 100.2, "warmDefinitionP95Ms": 3.0001, "warmReferencesP95Ms": 7.5,
+                 "peakSampledMemoryBytes": 1001, "recoveryMs": 250.25}
+
+
+def calibration_samples(drop=None):
+    """Two profiles and both recoveries whose worst values are ORACLE_VALUES, without the metric drop."""
+    navigation = {key: value for key, value in ORACLE_VALUES.items() if key != "recoveryMs"}
+    smaller = {key: value / 2 for key, value in navigation.items()}
+    samples = {"navigation": {"linux-amd64": {"metrics": dict(smaller, steadySampledMemoryBytes=10)},
+                              "windows-amd64": {"metrics": navigation}},
+               "recovery": {"platformEdit": {"recoveryMs": 12.0},
+                            "intentionalFailure": {"recoveryMs": ORACLE_VALUES["recoveryMs"]}}}
+    for row in samples["navigation"].values():
+        row["metrics"].pop(drop, None)
+    if drop == "recoveryMs":
+        samples["recovery"] = {}
+    return samples
+
+
+class CalibrationTests(unittest.TestCase):
+    def test_the_owner_rule_scales_each_metric_and_rounds_up(self):
+        self.assertEqual(set(tailscale.FACTORS), set(tailscale.BUDGET_METRICS))
+        self.assertEqual(tailscale.RULE, {"timeFactor": 2.0, "memoryFactor": 1.5, "recoveryFactor": 2.0})
+        limits = tailscale.frozen_limits(ORACLE_VALUES)
+        self.assertEqual(limits, {"firstCorrectAnswerMs": 201, "warmDefinitionP95Ms": 7, "warmReferencesP95Ms": 15,
+                                  "peakSampledMemoryBytes": 1502, "recoveryMs": 501})
+        self.assertTrue(all(type(value) is int for value in limits.values()))
+
+    def test_samples_reduce_to_the_worst_value_and_need_every_metric(self):
+        self.assertEqual(tailscale.calibrated_values(calibration_samples()), ORACLE_VALUES)
+        for metric in tailscale.BUDGET_METRICS:
+            with self.assertRaises(tailscale.Blocked) as raised:
+                tailscale.calibrated_values(calibration_samples(drop=metric))
+            self.assertIn(metric, str(raised.exception))
+
+    def main(self, calibrate, budget_exists=False):
+        """Run --calibrate with a fake measurement; any product entry point fails the test."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        work = Path(directory.name)
+        (work / "manifest.json").write_text("{}\n")
+        broker = work / "goplsd"
+        broker.write_text(f"#!/bin/sh\ntouch {work / 'broker-ran'}\n")
+        broker.chmod(0o755)
+        raw, budget = work / "calibration.json", work / "budget.json"
+        if budget_exists:
+            budget.write_text("{}\n")
+        argv = ["--calibrate", "--prepared", str(work / "prepared"), "--scope", "s", "--oracle", "o",
+                "--broker", str(broker), "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json"),
+                "--output", str(raw), "--budget-output", str(budget)]
+        product = mock.Mock(side_effect=AssertionError("the calibration reached the product"))
+        with mock.patch.object(tailscale.scale, "resolve_go", return_value=Path("/bin/sh")), \
+                mock.patch.object(tailscale, "calibrate", calibrate), \
+                mock.patch.object(tailscale, "run", product), mock.patch.object(tailscale, "Story", product), \
+                mock.patch.object(tailscale.scale_request_path, "serve", product), \
+                mock.patch.object(tailscale.scale, "process", product):
+            code = tailscale.main(argv)
+        self.assertFalse((work / "broker-ran").exists())
+        product.assert_not_called()
+        return code, json.loads(raw.read_text()), budget, scale.digest(broker), raw
+
+    def test_calibration_freezes_a_budget_for_the_candidate_without_starting_it(self):
+        def calibrate(args, work, result):
+            result["samples"].update(calibration_samples())
+
+        before = datetime.now(timezone.utc)
+        code, record, path, candidate, raw = self.main(calibrate)
+        self.assertEqual((code, record["status"], record["mode"]), (0, "PASS", "calibration"))
+        self.assertEqual(record["candidateSHA256"], candidate)
+        self.assertEqual(record["measured"], ORACLE_VALUES)
+        budget = json.loads(path.read_text())
+        self.assertEqual(budget, {"format": 1, "candidateSHA256": candidate, "frozenAt": budget["frozenAt"],
+                                  "max": tailscale.frozen_limits(ORACLE_VALUES), "baselineSHA256": scale.digest(raw),
+                                  "rule": tailscale.RULE, "oracle": ORACLE_VALUES})
+        frozen = datetime.fromisoformat(budget["frozenAt"])
+        self.assertEqual(frozen.utcoffset(), timedelta(0))
+        self.assertGreaterEqual(frozen, max(before, datetime.fromisoformat(record["recordedAt"])))
+        within = {key: value // 1 for key, value in budget["max"].items()}
+        started = frozen + timedelta(seconds=1)
+        self.assertEqual(tailscale.performance_verdict(within, budget, candidate, started), ("PASS", None))
+        self.assertEqual(tailscale.performance_verdict(dict(within, recoveryMs=502), budget, candidate, started),
+                         ("FAIL", "performance limit exceeded: recoveryMs"))
+        status, reason = tailscale.performance_verdict(within, budget, "0" * 64, started)
+        self.assertEqual(status, "BLOCKED")
+        self.assertIn("candidate", reason)
+        status, reason = tailscale.performance_verdict(within, budget, candidate, frozen - timedelta(seconds=1))
+        self.assertEqual((status, reason), ("BLOCKED", "the budget was frozen after candidate timing began"))
+
+    def test_a_calibration_that_misses_a_metric_writes_no_budget(self):
+        def calibrate(args, work, result):
+            result["samples"].update(calibration_samples(drop="peakSampledMemoryBytes"))
+
+        code, record, path, _, _ = self.main(calibrate)
+        self.assertEqual((code, record["status"]), (1, "BLOCKED"))
+        self.assertIn("peakSampledMemoryBytes", record["reason"])
+        self.assertFalse(path.exists())
+
+        code, record, path, _, _ = self.main(mock.Mock(side_effect=tailscale.Blocked("the darwin-amd64 oracle "
+                                                                                     "differs")))
+        self.assertEqual((code, record["status"], record["reason"]), (1, "BLOCKED", "the darwin-amd64 oracle differs"))
+        self.assertFalse(path.exists())
+
+    def test_an_existing_budget_is_never_replaced(self):
+        measured = mock.Mock()
+        code, record, path, _, _ = self.main(measured, budget_exists=True)
+        self.assertEqual((code, record["status"]), (1, "BLOCKED"))
+        self.assertIn("never replaced", record["reason"])
+        self.assertEqual(path.read_text(), "{}\n")
+        measured.assert_not_called()
+
+    def oracles(self, expected):
+        """Run oracle_navigation over fake private gopls processes, one per expected answer set."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        work = Path(directory.name).resolve()
+        (work / "repository").mkdir()
+        (work / "sdk").mkdir()
+        query = {"id": "q", "operations": ["definition", "references"]}
+        answer = {"q": {"definition": [span("a.go", 1)], "references": [span("a.go", 1), span("b.go", 2)]}}
+        bound = {name: SimpleNamespace(env={"GOOS": "linux"}, spec={"tags": ["t"], "target": "linux/amd64"},
+                                       fixed={"sdk": work / "sdk"}, aliases={}, files={("checkout", "a.go")},
+                                       queries=[query], expected=answer if wanted is None else wanted)
+                 for name, wanted in expected.items()}
+        launched, alive, during, traces = [], set(), [], []
+
+        @contextmanager
+        def process(argv, env, cwd, role, sampler, stderr_path=None):
+            pid = 100 + len(launched)
+            launched.append((list(argv), env["GOCACHE"], role))
+            alive.add(pid)
+            sampler.add(pid, role)
+            try:
+                yield SimpleNamespace(pid=pid, stdout=SimpleNamespace(fileno=lambda: 0),
+                                      stdin=SimpleNamespace(fileno=lambda: 1))
+            finally:
+                alive.discard(pid)
+
+        class Peer:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def initialize(self, root, options=None):
+                self.options = options
+
+            def close(self):
+                pass
+
+        def ask(peer, root, spec, scope, selected, trace):
+            during.append(set(alive))
+            return {operation: trace.call(operation, lambda: answer["q"][operation], probe=spec["id"])
+                    for operation in spec["operations"]}
+
+        # Twenty warm rounds of one query give the twenty samples a p95 needs.
+        args = SimpleNamespace(backend=Path("/private/gopls"), timeout=30, warm_repeats=20)
+        with mock.patch.object(tailscale.scale, "process", process), mock.patch.object(tailscale.scale, "Peer", Peer), \
+                mock.patch.object(tailscale.navigation, "query", ask), \
+                mock.patch.object(tailscale.runtime, "Trace", lambda: FakeTrace(traces)):
+            try:
+                rows = tailscale.oracle_navigation(args, bound, work / "repository", work / "build")
+            finally:
+                self.assertEqual(alive, set())
+        self.assertEqual({(tuple(argv), cache, role) for argv, cache, role in launched},
+                         {(("/private/gopls", "serve"), str(work / "build"), "backend")})
+        return rows, traces, during
+
+    def test_every_oracle_keeps_running_and_is_sampled_by_each_later_profile(self):
+        rows, traces, during = self.oracles({"linux-amd64": None, "windows-amd64": None, "no-ssh": None})
+        self.assertEqual([trace.sampled for trace in traces], [[100], [100, 101], [100, 101, 102]])
+        self.assertEqual(during[-1], {100, 101, 102})
+        self.assertEqual([row["runningOracles"] for row in rows.values()], [1, 2, 3])
+        metrics = rows["no-ssh"]["metrics"]
+        self.assertEqual(metrics["firstCorrectAnswerMs"], 2.0)
+        self.assertIn("warmReferencesP95Ms", metrics)
+
+    def test_an_oracle_that_differs_from_its_record_blocks_and_stops_every_oracle(self):
+        with self.assertRaises(tailscale.Blocked) as raised:
+            self.oracles({"linux-amd64": None, "windows-amd64": {"q": {"definition": []}}})
+        self.assertIn("windows-amd64", str(raised.exception))
+
+    def test_the_recovery_edit_is_restored_before_a_new_oracle_starts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            path = root / tailscale.EDITED_FILE
+            path.parent.mkdir(parents=True)
+            content = b"//go:build windows\n\npackage atomicfile\n\nfunc rename() error { return nil }\n"
+            path.write_bytes(content)
+            started, traces = [], []
+
+            @contextmanager
+            def client(args, profile, repository, checkout, build, trace):
+                started.append(path.read_bytes())
+                yield 1, lambda: {"q": {"definition": []}}
+
+            def observe(inserted):
+                self.assertEqual(path.read_bytes().splitlines(keepends=True)[inserted], tailscale.COMMENT_LINE)
+                return {"insertedLine": inserted}
+
+            profile = SimpleNamespace(expected={"q": {"definition": []}})
+            with mock.patch.object(tailscale, "oracle_client", client), \
+                    mock.patch.object(tailscale.runtime, "Trace", lambda: FakeTrace(traces)):
+                row = tailscale.oracle_recovery(None, profile, root, root, root / "build", tailscale.COMMENT_LINE,
+                                                observe)
+                self.assertEqual((started, row["edited"]), ([content], {"insertedLine": 3}))
+                self.assertGreaterEqual(row["recoveryMs"], row["restoreToTraceMs"])
+                self.assertGreaterEqual(row["restoreToTraceMs"], 0)
+                with self.assertRaises(tailscale.Blocked):
+                    tailscale.oracle_recovery(None, profile, root, root, root / "build", tailscale.COMMENT_LINE,
+                                              mock.Mock(side_effect=tailscale.Blocked("did not follow the edit")))
+                self.assertEqual(path.read_bytes(), content)
+                with self.assertRaises(tailscale.Blocked):
+                    tailscale.oracle_recovery(None, SimpleNamespace(expected={}), root, root, root / "build",
+                                              tailscale.COMMENT_LINE, observe)
+            self.assertEqual(len(started), 2)
+
+
 class SDKTests(unittest.TestCase):
     def evidence(self, **changes):
         value = {"resolved": {"path": "/sdk/bin/go", "sha256": "s", "version": "go1.27.4"},
@@ -304,6 +555,17 @@ class ParsingTests(unittest.TestCase):
         with self.assertRaises(SystemExit), open(os.devnull, "w") as sink, \
                 mock.patch("sys.stderr", sink):
             tailscale.parse_args(self.base() + ["--warm-repeats", "21"])
+
+    def test_calibration_takes_a_new_budget_file_and_no_service_options(self):
+        calibrate = self.base()[:-2] + ["--calibrate", "--budget-output", "budget.json"]
+        args = tailscale.parse_args(calibrate)
+        self.assertEqual((args.calibrate, args.budget_output, args.log_dir), (True, Path("budget.json"), None))
+        for argv in (calibrate[:-2], calibrate[:-1] + ["out"], calibrate + ["--log-dir", "logs"],
+                     calibrate + ["--budget", "b.json"], calibrate + ["--alternate-go", "go"],
+                     self.base() + ["--budget-output", "budget.json"], self.base()[:-2]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), open(os.devnull, "w") as sink, \
+                    mock.patch("sys.stderr", sink):
+                tailscale.parse_args(argv)
 
     def test_failure_codes_are_typed(self):
         self.assertEqual(tailscale.failure_code(scale.RPCError("tools/call", -32000, {"code": "not_ready"})),

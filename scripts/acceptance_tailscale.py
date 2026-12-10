@@ -15,6 +15,13 @@ keeps its raw evidence, and each acceptance criterion of the issue is reduced
 from named cells. Anything that goes wrong before the product phase is
 BLOCKED; after it, a wrong answer or an unexplained error is FAIL. A
 criterion without evidence is BLOCKED, never PASS.
+
+With --calibrate the driver never starts goplsd. It measures the budgeted
+metrics with each profile's independent private gopls on the same prepared
+inputs, writes the raw samples, and freezes the performance budget for the
+candidate digest: time limits are twice the oracle's measurement, memory 1.5
+times, recovery twice, each rounded up. A calibration that misses a metric
+writes no budget.
 """
 
 import argparse
@@ -22,6 +29,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -95,6 +103,11 @@ STDERR_CODES = re.compile(r"\b(workspace_load_failed|unsupported_index_profile|i
 ALTERNATING_ROUNDS = 3
 BUDGET_METRICS = ("firstCorrectAnswerMs", "warmDefinitionP95Ms", "warmReferencesP95Ms", "peakSampledMemoryBytes",
                   "recoveryMs")
+# The owner's rule for freezing a budget from the oracle-only calibration, and the factor of each metric.
+RULE = {"timeFactor": 2.0, "memoryFactor": 1.5, "recoveryFactor": 2.0}
+FACTORS = {"firstCorrectAnswerMs": "timeFactor", "warmDefinitionP95Ms": "timeFactor",
+           "warmReferencesP95Ms": "timeFactor", "peakSampledMemoryBytes": "memoryFactor",
+           "recoveryMs": "recoveryFactor"}
 COMMIT_ENV = {"GIT_AUTHOR_NAME": "acceptance", "GIT_AUTHOR_EMAIL": "acceptance@example.invalid",
               "GIT_COMMITTER_NAME": "acceptance", "GIT_COMMITTER_EMAIL": "acceptance@example.invalid",
               "GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"}
@@ -692,6 +705,16 @@ def rebind_aliases(aliases, repository, root):
     return {moved(alias): moved(physical) for alias, physical in aliases.items()}
 
 
+def checkout_scope(source, repository, root):
+    """The scope of one profile in one checkout.
+
+    Symlink aliases selected in the prepared checkout exist again in each worktree.
+    """
+    scope = oracle_test_scope.Scope({"checkout": root}, source.fixed)
+    scope.selected_aliases = rebind_aliases(source.aliases, repository, root)
+    return scope
+
+
 def native_check(args, root, env, relative):
     """Run private gopls check on one file and record whether it reports the frozen undefined name."""
     checked = subprocess.run([str(args.backend), "check", "-severity=error", relative], cwd=root, env=env,
@@ -699,6 +722,34 @@ def native_check(args, root, env, relative):
     output = checked.stdout + checked.stderr
     return {"file": relative, "exitCode": checked.returncode, "marker": UNDEFINED in output,
             "outputSHA256": hashlib.sha256(output.encode()).hexdigest()}
+
+
+@contextmanager
+def private_gopls(args, env, root, sampler):
+    """Start independent private gopls as scale.lsp does and yield its process ID and LSP peer.
+
+    The process ID lets a later trace sample a process that keeps running.
+    """
+    with scale.process([str(args.backend), "serve"], env, root, "backend", sampler) as proc:
+        peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout)
+        yield proc.pid, peer
+        peer.close()
+
+
+@contextmanager
+def oracle_client(args, profile, repository, root, build, trace):
+    """One initialized private gopls for a profile in one checkout, started inside trace.
+
+    It yields the process ID and a function that asks every query of the profile once, as the alternate SDK
+    oracle does. build is the Go build cache the calibration's oracle processes share.
+    """
+    env = dict(profile.env, GOCACHE=str(build))
+    scope = checkout_scope(profile, repository, root)
+    options = {"buildFlags": ["-tags=" + ",".join(profile.spec["tags"])], "directoryFilters": []}
+    with private_gopls(args, env, root, trace.tree) as (pid, peer):
+        trace.call("initialize", peer.initialize, root, options=options)
+        yield pid, lambda: {query["id"]: navigation.query(peer, root, query, scope, profile.files, trace)
+                            for query in profile.queries}
 
 
 def settings(spec, go, cache, extra=None):
@@ -927,10 +978,7 @@ class Story:
         root = self.root(checkout)
         key = (checkout, source.name)
         if key not in self.scopes:
-            scope = oracle_test_scope.Scope({"checkout": root}, source.fixed)
-            # Symlink aliases selected in the prepared checkout exist again in each worktree.
-            scope.selected_aliases = rebind_aliases(source.aliases, self.repository, root)
-            self.scopes[key] = scope
+            self.scopes[key] = checkout_scope(source, self.repository, root)
         return SimpleNamespace(label=f"{checkout}/{registered}", checkout=checkout, registered=registered, root=root,
                                scope=self.scopes[key], files=source.files, profile=source.profile,
                                queries=source.queries, expected=source.expected)
@@ -1765,6 +1813,202 @@ def probe_counts(cells):
             "navigation": "indexed; hybrid clients are used only for native diagnostics"}
 
 
+# Oracle-only calibration.
+
+
+def oracle_navigation(args, bound, repository, build):
+    """Time one private gopls per profile on the prepared checkout as `concurrent` times each client.
+
+    Each trace starts before its process, so the first correct answer includes the start and the initial
+    load, as the product's includes the attach. An oracle keeps running while the later profiles are
+    measured, and every trace samples all running oracles, as each `concurrent` trace samples the one
+    daemon that keeps every earlier profile attached.
+    """
+    rows, running = {}, {}
+    with ExitStack() as processes:
+        for name, profile in bound.items():
+            with runtime.Trace() as trace, ExitStack() as owned:
+                for pid in running:
+                    owned.enter_context(trace.own(pid, "backend"))
+                pid, ask = processes.enter_context(oracle_client(args, profile, repository, repository, build, trace))
+                answers = ask()
+                if answers != profile.expected:
+                    raise Blocked(f"the {name} private gopls differs from its frozen oracle record")
+                navigation.repeat_navigation(args.warm_repeats, trace, answers, ask)
+            running[pid] = name
+            recorded = trace.record()
+            rows[name] = {"analysisTarget": profile.spec["target"], "runningOracles": len(running),
+                          "runtime": recorded, "metrics": metrics_row(recorded, answers, args.warm_repeats)}
+    return rows
+
+
+def oracle_recovery(args, profile, repository, root, build, line, observe):
+    """Time a new private gopls from the restore of one edit until it answers every query correctly.
+
+    The edit and the restore are those of the product cell, and the product's recovery also ends with a
+    complete correct answer set. Private gopls here has no file watcher that could follow the restore, so a
+    fresh start stands in for recovery, as in campaign-control. observe gets the inserted line number and
+    must show that private gopls saw the edited state.
+    """
+    path = root / EDITED_FILE
+    baseline = guard.snapshot_checkout(root)["sha256"]
+    original, inserted = insert_line(path, PACKAGE_LINE, line)
+    try:
+        edited = observe(inserted)
+    finally:
+        path.write_bytes(original)
+        restored = time.monotonic_ns()
+    with runtime.Trace() as trace:
+        with oracle_client(args, profile, repository, root, build, trace) as (_, ask):
+            answers = ask()
+            answered = time.monotonic_ns()
+    if guard.snapshot_checkout(root)["sha256"] != baseline:
+        raise Blocked("the oracle edit did not restore the Windows worktree")
+    if answers != profile.expected:
+        raise Blocked("private gopls did not return the frozen answers after the restore")
+    return {"edited": edited, "restoreToTraceMs": (trace.started - restored) / 1e6,
+            "recoveryMs": (answered - restored) / 1e6, "runtime": trace.record()}
+
+
+def oracle_recoveries(args, profile, repository, root, build):
+    """The private gopls counterparts of the platformEdit and intentionalFailure recoveries."""
+    def follows(inserted):
+        moved = shift_answers(profile.expected, EDITED_FILE, inserted)
+        if moved == profile.expected:
+            raise Blocked("the platform edit moves no frozen Windows answer")
+        with runtime.Trace() as trace, oracle_client(args, profile, repository, root, build, trace) as (_, ask):
+            if ask() != moved:
+                raise Blocked("private gopls did not follow the platform edit")
+        return {"answers": "shifted by the inserted line", "runtime": trace.record()}
+
+    def reports(_):
+        checked = native_check(args, root, dict(profile.env, GOCACHE=str(build)), EDITED_FILE)
+        if not checked["marker"]:
+            raise Blocked("private gopls did not report the frozen Windows type error")
+        return checked
+
+    return {"platformEdit": oracle_recovery(args, profile, repository, root, build, COMMENT_LINE, follows),
+            "intentionalFailure": oracle_recovery(args, profile, repository, root, build,
+                                                  f"var _ = {UNDEFINED}\n".encode(), reports)}
+
+
+def calibrated_values(samples):
+    """Reduce the samples as reduce_story reduces the product's; every budgeted metric must be measured."""
+    rows = [row["metrics"] for row in samples.get("navigation", {}).values()]
+    rows += [{"recoveryMs": row.get("recoveryMs")} for row in samples.get("recovery", {}).values()]
+    values = worst_metrics(rows)
+    missing = [key for key in BUDGET_METRICS if key not in values]
+    if missing:
+        raise Blocked("the calibration did not measure " + ", ".join(missing))
+    return values
+
+
+def frozen_limits(values):
+    """Apply the owner's rule to each calibrated metric and round every limit up to an integer."""
+    return {key: math.ceil(RULE[FACTORS[key]] * value) for key, value in values.items()}
+
+
+def freeze_budget(values, baseline, candidate, frozen_at):
+    """The budget performance_verdict accepts, with the raw calibration digest, the rule and the oracle values."""
+    return {"format": 1, "candidateSHA256": candidate, "frozenAt": frozen_at.isoformat(), "max": frozen_limits(values),
+            "baselineSHA256": baseline, "rule": dict(RULE), "oracle": dict(values)}
+
+
+def load_average():
+    return list(os.getloadavg()) if hasattr(os, "getloadavg") else None
+
+
+def calibrate(args, work, result):
+    """Measure the budgeted metrics with each profile's independent private gopls; goplsd is never started."""
+    result["candidateSHA256"] = scale.digest(args.broker)
+    prepared = args.prepared.resolve(strict=True)
+    repository = (prepared / "repository").resolve(strict=True)
+    result["system"] = dict(runtime.observed_system(args.go, repository), goVersion=scale.run(args.go, "version"))
+    check_catalog()
+    source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
+    if source.get("corpus") != CORPUS or source.get("revision") != REVISION:
+        raise Blocked("the prepared source is not the pinned Tailscale revision")
+    git_env = git_environment()
+    oracle.verify_prepared_checkout(repository, source, git_env)
+    result["oracle"] = dict(navigation.native_tools(args.go, args.backend, args.manifest),
+                            engine="independent private gopls", command="gopls serve")
+    samples = result["samples"]
+    with ExitStack() as stack:
+        upstream = stack.enter_context(guard.read_only_checkout(repository))
+        result["checkouts"] = {"repository": upstream}
+        result["stage"] = "profiles"
+        bound, cell = bind_profiles(args, prepared, repository, work, result["system"])
+        result["profiles"] = {key: cell["evidence"][key] for key in ("profiles", "blocked")}
+        if cell["status"] != "PASS":
+            raise Blocked("the calibration needs every pinned profile: " + cell["reason"])
+        if {profile.record["checkouts"]["source"]["afterSHA256"] for profile in bound.values()} \
+                != {upstream["beforeSHA256"]}:
+            raise Blocked("source bytes do not match the independent oracles")
+        result["stage"] = "shared module cache"
+        _, result["moduleCache"] = share_module_cache(args, bound, repository, work)
+        # One empty Go build cache for every oracle process, as the service starts with one for every profile.
+        build = work / "calibration-build"
+        result["cacheStates"] = {"module": "prepared, shared by every profile",
+                                 "goBuild": "empty at the start, shared by every oracle process"}
+        result["warmRepeats"] = args.warm_repeats
+        result["loadBefore"] = load_average()
+        result["stage"] = "navigation"
+        samples["navigation"] = oracle_navigation(args, bound, repository, build)
+        result["stage"] = "worktrees"
+        base = base_commit(repository, REVISION, git_env, args.timeout)
+        trees = stack.enter_context(worktrees(repository, base, [EDITED_WORKTREE], work / "trees", git_env,
+                                              args.timeout, result.setdefault("worktreeCleanup", [])))
+        root = trees[EDITED_WORKTREE]
+        if guard.snapshot_checkout(root)["sha256"] != upstream["beforeSHA256"]:
+            raise Blocked(f"the {EDITED_WORKTREE} worktree differs from the checkout the oracles saw")
+        result["stage"] = "recovery"
+        samples["recovery"] = oracle_recoveries(args, bound[EDITED_PROFILE], repository, root, build)
+        result["loadAfter"] = load_average()
+
+
+def write_budget(path, budget):
+    """Create the budget file; an existing budget is never replaced."""
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(json.dumps(budget, sort_keys=True, indent=2) + "\n")
+
+
+def calibration_main(args):
+    """Write the raw calibration and, only when every budgeted metric was measured, the frozen budget."""
+    result = {"status": "BLOCKED", "stage": "preflight", "mode": "calibration",
+              "scope": "independent private gopls calibration", "startedAt": datetime.now(timezone.utc).isoformat(),
+              "samples": {}}
+    try:
+        result["inputs"] = input_digests(args)
+        # Check where the budget goes before anything is measured.
+        if args.budget_output.exists() or not args.budget_output.parent.is_dir():
+            raise Blocked("--budget-output must name a new file in an existing directory; "
+                          "a frozen budget is never replaced")
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+        args.manifest = args.manifest.resolve(strict=True)
+        with tempfile.TemporaryDirectory(prefix="si-tailscale-calibration-", ignore_cleanup_errors=True) as directory:
+            calibrate(args, Path(directory).resolve(), result)
+        result["measured"] = calibrated_values(result["samples"])
+        result.update(status="PASS", stage="complete")
+    except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        # Blocked and a changed checkout are ValueErrors; without a product phase every error blocks.
+        result["reason"] = str(error)
+    except Exception as error:  # A malformed reply must still leave a result file.
+        result["reason"] = f"{type(error).__name__}: {error}"
+    result.setdefault("candidateSHA256", safe_digest(args.broker))
+    profile_catalog = safe_entry_digest(profiles.PROFILES)
+    query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
+    result.update(tool={"name": "acceptance_tailscale.py", "mode": "calibrate",
+                        "driverSHA256": safe_digest(Path(__file__))},
+                  corpus=CORPUS, sourceRevision=REVISION, profileCatalogSHA256=profile_catalog,
+                  queryCatalogSHA256=query_catalog)
+    scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
+    if result["status"] != "PASS":
+        return 1
+    write_budget(args.budget_output, freeze_budget(result["measured"], scale.digest(args.output),
+                                                   result["candidateSHA256"], datetime.now(timezone.utc)))
+    return 0
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepared", type=Path, required=True, help="prepared Tailscale source (repository/, source.json)")
@@ -1772,26 +2016,41 @@ def parse_args(argv):
                         help="a prepared profile's scope.json; repeat once per profile")
     parser.add_argument("--oracle", type=Path, action="append", required=True,
                         help="the campaign-oracle result for the --scope in the same position")
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
+    parser.add_argument("--broker", type=scale.absolute_program, required=True,
+                        help="the candidate goplsd; with --calibrate only its digest is recorded")
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
     parser.add_argument("--alternate-go", help="a second verified Go SDK for the SDK-identity cell")
     parser.add_argument("--budget", type=Path, help="a performance budget frozen for this candidate")
+    parser.add_argument("--calibrate", action="store_true",
+                        help="measure the budgeted metrics with independent private gopls only and freeze a budget")
+    parser.add_argument("--budget-output", type=Path, help="with --calibrate, the new budget file to write")
     parser.add_argument("--warm-repeats", type=int, default=5)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--log-dir", type=Path, required=True, help="a new directory for the service logs")
+    parser.add_argument("--output", type=Path, required=True,
+                        help="the result file; with --calibrate, the raw calibration")
+    parser.add_argument("--log-dir", type=Path, help="a new directory for the service logs")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     if args.timeout <= 0 or not 1 <= args.warm_repeats <= 20:
         parser.error("--timeout must be positive and --warm-repeats between 1 and 20")
     if len(args.scope) != len(args.oracle):
         parser.error("give one --oracle for each --scope")
+    if args.calibrate:
+        if args.budget or args.alternate_go or args.log_dir:
+            parser.error("--calibrate starts no service and freezes a new budget; it takes no --budget, "
+                         "--alternate-go or --log-dir")
+        if args.budget_output is None or args.budget_output.absolute() == args.output.absolute():
+            parser.error("--calibrate needs --budget-output, a file other than --output")
+    elif args.budget_output or args.log_dir is None:
+        parser.error("--budget-output needs --calibrate, and a candidate run needs --log-dir")
     return args
 
 
 def main(argv):
     args = parse_args(argv)
+    if args.calibrate:
+        return calibration_main(args)
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               "cells": {}}
     try:
