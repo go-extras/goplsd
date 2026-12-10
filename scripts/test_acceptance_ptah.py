@@ -496,6 +496,7 @@ func ValidateDescription(value *protocol.Description, required []string) error {
 }
 """
 SERVER = "package runtime\n\nvar _ provider.Sessions\n"
+EXAMPLE = "package runtime_test\n\ntype owner struct{ provider.Sessions }\n"
 
 
 def replacement(line, start, end, text):
@@ -509,7 +510,7 @@ class CaptureStatesTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
         for name, text in (("provider-sdk/provider/provider.go", PROVIDER), ("provider-sdk/runtime/server.go", SERVER),
-                           ("provider-sdk/other.go", "package sdk\n")):
+                           ("provider-sdk/runtime/serve_example_test.go", EXAMPLE), ("provider-sdk/other.go", "package sdk\n")):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text(text)
         self.baseline = guard.snapshot_checkout(self.root)
@@ -522,7 +523,9 @@ class CaptureStatesTests(unittest.TestCase):
 
     def rename(self):
         return {"changes": {self.uri("provider-sdk/provider/provider.go"): [replacement(2, 5, 13, "AcceptanceSessions")],
-                            self.uri("provider-sdk/runtime/server.go"): [replacement(2, 15, 23, "AcceptanceSessions")]}}
+                            self.uri("provider-sdk/runtime/server.go"): [replacement(2, 15, 23, "AcceptanceSessions")],
+                            self.uri("provider-sdk/runtime/serve_example_test.go"):
+                                [replacement(2, 28, 36, "AcceptanceSessions")]}}
 
     def capture(self, proposal):
         with ExitStack() as stack:
