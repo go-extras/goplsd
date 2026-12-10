@@ -581,6 +581,7 @@ class StatusMappingTests(unittest.TestCase):
                 result.update(status=effect)
 
             argv = ["--prepared", directory, "--scope", "s", "--oracle", "o", "--output", str(output),
+                    "--provider-sdk-scope", "p", "--sqlsyntax-scope", "q",
                     "--broker", "/bin/sh", "--backend", "/bin/sh", "--backend-manifest", str(manifest)]
             with mock.patch.object(ptah, "run", run), \
                     mock.patch.object(ptah.scale, "resolve_go", resolve or (lambda go: go)):
@@ -700,60 +701,398 @@ class AttachedClientTests(unittest.TestCase):
             self.attach([scale.RPCError("initialize", -32000, {"code": "timeout"})], deadline=time.monotonic() - 1)
 
 
+NESTED_ONLY = "cache/download/example.com/telemetry/@v/v1.48.0.mod"
+
+
+def write_files(root, files):
+    for name, content in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(content)
+
+
+def campaign_spec(cache, **changes):
+    return dict({"profileID": "released", "original": {"workspace": "off"}, "target": "linux/amd64",
+                 "moduleMode": "readonly", "cgo": False, "tags": [], "moduleCache": str(cache)}, **changes)
+
+
+class FakeGo:
+    """Answers the workspace check's Go commands; a listing fails unless GOMODCACHE holds the nested module."""
+
+    def __init__(self, replacements=(), failing=None, writes=None):
+        self.replacements, self.failing, self.writes = set(replacements), failing, writes
+        self.commands = []
+
+    def run(self, go, *argv, cwd=None, env=None, timeout=None):
+        if argv == ("env", "GOROOT"):
+            return "/sdk"
+        kind, _, _, name = argv
+        self.commands.append(([kind, "edit"], cwd, env))
+        local = Path(name).relative_to(cwd).as_posix() in self.replacements
+        target = {"Path": "../replacement"} if local else {"Path": "example.com/fork", "Version": "v1.0.0"}
+        return json.dumps({"Replace": [{"Old": {"Path": "example.com/original"}, "New": target}]})
+
+    def process(self, argv, cwd, env, **_):
+        self.commands.append((argv[1:], cwd, env))
+        origin = "go list -m all" if argv[1:3] == ["list", "-m"] else "workspace load"
+        if origin == self.writes:
+            (cwd / "go.work.sum").write_text("sum\n")
+        if origin == self.failing:
+            return subprocess.CompletedProcess(argv, 1, "", "missing go.sum entry")
+        if not (Path(env["GOMODCACHE"]) / NESTED_ONLY).is_file():
+            return subprocess.CompletedProcess(argv, 1, "", "go: example.com/telemetry@v1.48.0: module lookup "
+                                                            "disabled by GOPROXY=off")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def go_commands(self):
+        return [command for command, _, _ in self.commands if command[0] == "list"]
+
+    @contextmanager
+    def installed(self):
+        with mock.patch.object(ptah.scale, "run", self.run), mock.patch.object(ptah.subprocess, "run", self.process):
+            yield self
+
+
 class WorkspaceModulesTests(unittest.TestCase):
-    def check(self, failing=None, writes=None):
-        commands = []
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="ptah-modules-")
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve()
+        self.root = self.work / "a"
+        self.root.mkdir()
+        self.released, self.nested = self.work / "released", self.work / "nested"
+        write_files(self.released, {"cache/download/example.com/telemetry/@v/v1.48.0.lock": b""})
+        write_files(self.nested, {NESTED_ONLY: b"module example.com/telemetry\n"})
+        self.union = self.work / "union"
+        ptah.union_module_cache([self.released, self.nested], self.union)
 
-        def run(argv, cwd, env, **_):
-            commands.append((argv[1:], cwd, env["GOWORK"]))
-            origin = "go list -m all" if argv[1:3] == ["list", "-m"] else "workspace load"
-            if origin == writes:
-                (cwd / "go.work.sum").write_text("sum\n")
-            failed = origin == failing
-            return subprocess.CompletedProcess(argv, 1 if failed else 0, "", "missing go.sum entry" if failed else "")
+    def check(self, cache=None, **fake):
+        observed = {"origin": None}
+        args = SimpleNamespace(go=Path("/go/bin/go"), timeout=5)
+        work = self.work / f"check-{len(list(self.work.glob('check-*')))}"
+        with FakeGo(**fake).installed() as go:
+            record = ptah.check_workspace_modules(args, campaign_spec(cache or self.union), work, self.root,
+                                                  self.root / "go.work", FIXTURE, observed)
+        return go, observed, record
 
-        with tempfile.TemporaryDirectory(prefix="ptah-modules-") as directory:
-            root = Path(directory) / "a"
-            root.mkdir()
-            observed = {"origin": None}
-            args = SimpleNamespace(go=Path("/go/bin/go"), timeout=5)
-            with mock.patch.object(ptah.oracle, "campaign_environment", return_value=({}, {})), \
-                    mock.patch.object(ptah.subprocess, "run", run):
-                ptah.check_workspace_modules(args, {"tags": []}, Path(directory) / "check", root,
-                                             root / "go.work", FIXTURE, observed)
-            return commands, observed, root
+    def test_the_union_cache_lets_the_whole_workspace_load_offline(self):
+        go, observed, record = self.check(writes="workspace load")
+        self.assertEqual(go.go_commands(), [["list", "-deps", "-test", "-e", "-tags=", "./...", "./provider-sdk/...",
+                                             "./sqlsyntax/..."]])
+        self.assertEqual(record, {"localReplacements": [], "moduleGraphListed": False})
+        self.assertEqual(observed, {"origin": "workspace load", "commands": ["workspace load"]})
+        for _, cwd, env in go.commands:
+            self.assertEqual((cwd, env["GOWORK"], env["GOMODCACHE"]), (self.root, str(self.root / "go.work"),
+                                                                       str(self.union)))
 
-    def test_the_module_graph_and_whole_workspace_load_run_offline_in_a(self):
-        commands, observed, root = self.check(writes="workspace load")
-        self.assertEqual(observed["origin"], "workspace load")
-        self.assertEqual([command[0][:2] for command in commands], [["list", "-m"], ["list", "-deps"]])
-        self.assertEqual(commands[1][0][-3:], ["./...", "./provider-sdk/...", "./sqlsyntax/..."])
-        self.assertTrue(all(cwd == root and gowork == str(root / "go.work") for _, cwd, gowork in commands))
+    def test_the_released_cache_alone_is_blocked_naming_the_command(self):
+        with self.assertRaisesRegex(ptah.Blocked, "workspace load failed offline in worktree A: go: "
+                                                  "example.com/telemetry@v1.48.0: module lookup disabled"):
+            self.check(cache=self.released)
+
+    def test_a_local_replacement_lists_the_module_graph_as_goplsd_does(self):
+        for declared in ("go.work", "provider-sdk/go.mod"):
+            with self.subTest(declared=declared):
+                go, observed, record = self.check(replacements=[declared], writes="go list -m all")
+                self.assertEqual([command[:2] for command in go.go_commands()], [["list", "-m"], ["list", "-deps"]])
+                self.assertEqual(go.go_commands()[0], ["list", "-m", "-json", "-e=false", "-mod=readonly", "all"])
+                self.assertEqual(record, {"localReplacements": [declared], "moduleGraphListed": True})
+                self.assertEqual(observed["origin"], "go list -m all")
+                (self.root / "go.work.sum").unlink()
 
     def test_a_missing_checksum_is_blocked(self):
         with self.assertRaisesRegex(ptah.Blocked, "go list -m all failed offline in worktree A: missing go.sum"):
-            self.check(failing="go list -m all")
+            self.check(replacements=["go.mod"], failing="go list -m all")
+        with self.assertRaisesRegex(ptah.Blocked, "workspace load failed offline in worktree A: missing go.sum"):
+            self.check(failing="workspace load")
 
     def test_the_sum_origin_is_the_first_step_that_wrote_it(self):
-        _, observed, _ = self.check(writes="go list -m all")
-        self.assertEqual(observed["origin"], "go list -m all")
         _, observed, _ = self.check()
         self.assertIsNone(observed["origin"])
+        (self.root / "go.work.sum").write_text("sum\n")
+        _, observed, _ = self.check()
+        self.assertEqual(observed["origin"], "go work init")
+
+
+def tree_state(root):
+    """Paths, modes, modification times and bytes; link counts change when the union links a file."""
+    state = {}
+    for item in sorted(root.rglob("*")):
+        info = item.lstat()
+        state[item.relative_to(root).as_posix()] = (info.st_mode, info.st_mtime_ns,
+                                                    item.read_bytes() if item.is_file() else None)
+    return state
+
+
+def read_only(root):
+    """Leave a cache read-only, as Go leaves its extracted modules, and restore it for cleanup."""
+    paths = sorted(root.rglob("*"), reverse=True)
+    for item in paths:
+        item.chmod(0o444 if item.is_file() else 0o555)
+    root.chmod(0o555)
+
+    def restore():
+        for item in [root, *root.rglob("*")]:
+            if item.is_dir():
+                item.chmod(0o755)
+    return restore
+
+
+class UnionModuleCacheTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="ptah-union-")
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve()
+        self.first, self.second = self.work / "released", self.work / "provider-sdk"
+        shared = {"cache/download/example.com/shared/@v/v1.0.0.zip": b"zip\n",
+                  "cache/download/example.com/shared/@v/v1.0.0.lock": b"",
+                  "example.com/shared@v1.0.0/shared.go": b"package shared\n"}
+        write_files(self.first, dict(shared, **{
+            "cache/download/example.com/a/@v/v1.0.0.mod": b"module example.com/a\n",
+            "cache/download/example.com/a/@v/list": b"v1.0.0\n",
+            "example.com/a@v1.0.0/a.go": b"package a\n",
+            "cache/vcs/0123/FETCH_HEAD": b"first\n",
+            "cache/download/sumdb/sum.golang.org/latest": b"first tree\n"}))
+        write_files(self.second, dict(shared, **{
+            "cache/download/example.com/a/@v/v1.1.0.mod": b"module example.com/a\n",
+            "cache/download/example.com/a/@v/list": b"v1.1.0\nv1.0.0\n",
+            "example.com/a@v1.1.0/a.go": b"package a // v1.1.0\n",
+            "cache/vcs/0123/FETCH_HEAD": b"second\n",
+            "cache/download/sumdb/sum.golang.org/latest": b"second tree\n"}))
+        (self.second / "example.com/empty@v1.0.0").mkdir()
+        self.union = self.work / "union"
+
+    def merge(self):
+        restores = [read_only(cache) for cache in (self.first, self.second)]
+        for restore in restores:
+            self.addCleanup(restore)
+        before = [tree_state(cache) for cache in (self.first, self.second)]
+        try:
+            return ptah.union_module_cache([self.first, self.second], self.union)
+        finally:
+            self.assertEqual([tree_state(cache) for cache in (self.first, self.second)], before)
+
+    def test_files_are_linked_once_and_version_lists_merged(self):
+        counts = self.merge()
+        self.assertEqual(counts, {"linked": 7, "copied": 0, "shared": 3, "versionLists": 1})
+        self.assertEqual((self.union / "cache/download/example.com/a/@v/list").read_text(), "v1.0.0\nv1.1.0\n")
+        self.assertFalse((self.union / "cache/download/example.com/a/@v/list").samefile(
+            self.first / "cache/download/example.com/a/@v/list"))
+        for name, cache in (("example.com/a@v1.0.0/a.go", self.first), ("example.com/a@v1.1.0/a.go", self.second),
+                            ("cache/download/example.com/shared/@v/v1.0.0.zip", self.first)):
+            self.assertTrue((self.union / name).samefile(cache / name), name)
+        self.assertTrue((self.union / "example.com/empty@v1.0.0").is_dir())
+        self.assertFalse((self.union / "cache/vcs").exists() or (self.union / "cache/download/sumdb").exists())
+
+    def test_files_are_copied_where_links_fail(self):
+        with mock.patch.object(ptah.os, "link", side_effect=OSError(18, "Invalid cross-device link")):
+            counts = self.merge()
+        self.assertEqual(counts, {"linked": 0, "copied": 7, "shared": 3, "versionLists": 1})
+        name = "example.com/a@v1.1.0/a.go"
+        self.assertEqual((self.union / name).read_bytes(), (self.second / name).read_bytes())
+        self.assertFalse((self.union / name).samefile(self.second / name))
+
+    def test_different_bytes_under_one_name_are_blocked(self):
+        write_files(self.second, {"cache/download/example.com/shared/@v/v1.0.0.zip": b"other\n"})
+        with self.assertRaisesRegex(ptah.Blocked,
+                                    "different bytes for cache/download/example.com/shared/@v/v1.0.0.zip"):
+            self.merge()
+
+    @unittest.skipUnless(ptah.os.name == "posix", "creates a symbolic link")
+    def test_a_symbolic_link_is_blocked(self):
+        (self.first / "example.com/link.go").symlink_to(self.first / "example.com/a@v1.0.0/a.go")
+        with self.assertRaisesRegex(ptah.Blocked, "linked or interrupted entry: example.com/link.go"):
+            self.merge()
+
+    def test_an_interrupted_extraction_is_blocked(self):
+        write_files(self.first, {"cache/download/example.com/a/@v/v1.0.0.partial": b""})
+        with self.assertRaisesRegex(ptah.Blocked, "interrupted entry: cache/download/example.com/a/@v/v1.0.0.partial"):
+            self.merge()
+
+
+def write_scope(directory, profile, repository, module, cache, **changes):
+    """Write a prepared scope and its preparation record as prepare-profile does."""
+    directory.mkdir(parents=True)
+    spec = campaign_spec(cache, profileID=profile, original={
+        "workspace": "off", "roots": {"checkout": str(repository / module), "repository": str(repository)}},
+        profileManifestSHA256=scale.manifest_entry_digest(ptah.profiles.PROFILES, FIXTURE["corpus"]))
+    spec.update(changes.pop("spec", {}))
+    scale.dump(directory / "scope.json", spec)
+    preparation = {"status": "PASS", "corpus": FIXTURE["corpus"], "profile": profile,
+                   "sourceRevision": FIXTURE["revision"], "scopeSHA256": scale.digest(directory / "scope.json")}
+    preparation.update(changes.pop("preparation", {}))
+    scale.dump(directory / "preparation.json", preparation)
+    return directory / "scope.json"
+
+
+class NestedScopeTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="ptah-scope-")
+        self.addCleanup(directory.cleanup)
+        self.work = Path(directory.name).resolve()
+        self.repository = self.work / "prepared" / "repository"
+        for module in ptah.NESTED.values():
+            (self.repository / module).mkdir(parents=True)
+        self.cache = self.work / "modcache"
+        self.cache.mkdir()
+        self.source = {"corpus": FIXTURE["corpus"], "revision": FIXTURE["revision"]}
+        self.base = campaign_spec(self.work / "released")
+
+    def bind(self, key="providerSDK", profile=None, module=None, **changes):
+        profile = profile or FIXTURE["profiles"][key]
+        path = write_scope(self.work / f"scope-{len(list(self.work.glob('scope-*')))}", profile, self.repository,
+                           module or ptah.NESTED[key], self.cache, **changes)
+        return ptah.nested_scope(path, FIXTURE, key, self.source, self.repository, self.base)
+
+    def test_a_scope_of_this_source_and_catalog_is_accepted(self):
+        for key in ptah.NESTED:
+            with self.subTest(key=key):
+                self.assertEqual(self.bind(key)["profileID"], FIXTURE["profiles"][key])
+
+    def test_a_foreign_or_stale_scope_is_blocked(self):
+        cases = {
+            "wrong corpus": ({"preparation": {"corpus": "etcd"}}, "prepared for corpus 'etcd'"),
+            "wrong revision": ({"preparation": {"sourceRevision": "0" * 40}}, "prepared at revision"),
+            "wrong profile": ({"profile": "sqlsyntax", "module": "sqlsyntax"},
+                              "is profile 'sqlsyntax', not 'provider-sdk'"),
+            "test-excluded profile": ({"profile": "provider-sdk-without-tests"}, "not 'provider-sdk'"),
+            "stale digest": ({"spec": {"profileManifestSHA256": "0" * 64}}, "differs from the current catalog"),
+            "edited scope": ({"preparation": {"scopeSHA256": "0" * 64}}, "describes another scope"),
+            "failed preparation": ({"preparation": {"status": "BLOCKED"}}, "did not pass"),
+            "other checkout": ({"module": "sqlsyntax"}, "reads another prepared checkout"),
+            "other target": ({"spec": {"target": "darwin/arm64"}}, "target differs"),
+            "missing cache": ({"spec": {"moduleCache": str(self.work / "missing")}}, "module cache is missing"),
+        }
+        for name, (changes, reason) in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaisesRegex(ptah.Blocked, "the provider-sdk scope does not belong to this run"
+                                                          ) as caught:
+                    self.bind(**changes)
+                self.assertIn(reason, str(caught.exception))
+
+
+class PreflightTests(unittest.TestCase):
+    def test_a_foreign_nested_scope_is_blocked_before_any_oracle(self):
+        with tempfile.TemporaryDirectory(prefix="ptah-preflight-") as directory:
+            work = Path(directory).resolve()
+            repository = work / "prepared" / "repository"
+            for module in ptah.NESTED.values():
+                (repository / module).mkdir(parents=True)
+            source = {"corpus": FIXTURE["corpus"], "revision": FIXTURE["revision"]}
+            scale.dump(work / "prepared" / "source.json", source)
+            (work / "modcache").mkdir()
+            scale.dump(work / "released.json", campaign_spec(work / "modcache"))
+            scale.dump(work / "oracle.json", {"answers": {name: {} for name in ROOT}})
+            (work / "manifest.json").write_text("{}")
+            sdk = write_scope(work / "sdk", "provider-sdk", repository, "provider-sdk", work / "modcache")
+            parser = write_scope(work / "sqlsyntax", "sqlsyntax", repository, "sqlsyntax", work / "modcache",
+                                 preparation={"corpus": "etcd"})
+            argv = ["--prepared", str(work / "prepared"), "--scope", str(work / "released.json"),
+                    "--oracle", str(work / "oracle.json"), "--output", str(work / "result.json"),
+                    "--provider-sdk-scope", str(sdk), "--sqlsyntax-scope", str(parser),
+                    "--broker", "/bin/sh", "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json"),
+                    "--go", "/bin/sh"]
+            with mock.patch.object(ptah.restart, "verify_inputs"), \
+                    mock.patch.object(ptah.scale, "resolve_go", lambda go: go), \
+                    mock.patch.object(ptah, "scenario") as scenario:
+                code = ptah.main(argv)
+            result = json.loads((work / "result.json").read_text())
+        self.assertEqual((code, result["status"], result["stage"]), (1, "BLOCKED", "preflight"))
+        self.assertIn("the sqlsyntax scope does not belong to this run: it was prepared for corpus 'etcd'",
+                      result["reason"])
+        scenario.assert_not_called()
+
+
+class ScenarioCacheTests(unittest.TestCase):
+    def test_workspace_steps_read_the_union_and_nested_oracles_their_own_caches(self):
+        with tempfile.TemporaryDirectory(prefix="ptah-scenario-") as directory:
+            work = Path(directory).resolve()
+            caches = {name: work / name for name in ("released", "provider-sdk", "sqlsyntax")}
+            write_files(caches["released"], {"example.com/old@v1.0.0/old.go": b"package old\n"})
+            write_files(caches["provider-sdk"], {NESTED_ONLY: b"module example.com/telemetry\n"})
+            write_files(caches["sqlsyntax"], {"example.com/parser@v0.3.0/parser.go": b"package parser\n"})
+            root_a, root_b = work / "a", work / "b"
+            root_a.mkdir()
+            root_b.mkdir()
+            trees = []
+
+            def build_tree(args, base, tree_work, repository, root, queries, gowork, modules, *, profile_id,
+                           tests=True):
+                trees.append((profile_id, base["moduleCache"]))
+                if profile_id == "ptah-local-workspace":
+                    raise ptah.Blocked("stop after the workspace check")
+                return SimpleNamespace(queries=[{"id": "test", "scope": "test"}])
+
+            @contextmanager
+            def worktrees(*_):
+                yield root_a, root_b
+
+            @contextmanager
+            def read_only_checkout(_):
+                yield {}
+
+            scopes = {key: campaign_spec(caches[module], profileID=module) for key, module in ptah.NESTED.items()}
+            result = {"checkouts": {}}
+            with ExitStack() as stack:
+                go = stack.enter_context(FakeGo().installed())
+                for name, value in (("build_tree", build_tree), ("worktrees", worktrees),
+                                    ("relative_queries", lambda *_: []), ("native_answers", lambda *_: {}),
+                                    ("prepare_workspace", lambda *_: root_a / "go.work")):
+                    stack.enter_context(mock.patch.object(ptah, name, value))
+                stack.enter_context(mock.patch.object(ptah.navigation, "verify_definition_files"))
+                stack.enter_context(mock.patch.object(ptah.guard, "read_only_checkout", read_only_checkout))
+                stack.enter_context(mock.patch.object(ptah.runtime, "Trace", FakeTrace))
+                with self.assertRaisesRegex(ptah.Blocked, "stop after the workspace check"):
+                    source = {"corpus": FIXTURE["corpus"], "revision": FIXTURE["revision"]}
+                    ptah.scenario(SimpleNamespace(go=Path("/go/bin/go"), timeout=5), work, stack, FIXTURE, None,
+                                  work / "repository", source, campaign_spec(caches["released"]), scopes, {}, result)
+            union = work / "modcache"
+            self.assertEqual(trees, [("provider-sdk", str(caches["provider-sdk"])),
+                                     ("sqlsyntax", str(caches["sqlsyntax"])),
+                                     ("ptah-local-workspace", str(union))])
+            self.assertEqual(go.go_commands()[0][:2], ["list", "-deps"])
+            self.assertTrue(all(env["GOMODCACHE"] == str(union) for _, _, env in go.commands))
+            self.assertEqual(result["moduleCache"], {"linked": 3, "copied": 0, "shared": 0, "versionLists": 0})
+            self.assertEqual(result["workspaceModules"], {"localReplacements": [], "moduleGraphListed": False})
+
+    def test_the_daemon_sees_the_oracle_selection_through_the_union(self):
+        with tempfile.TemporaryDirectory(prefix="ptah-served-") as directory:
+            work = Path(directory).resolve()
+            root, released, union, sdk = work / "b", work / "released", work / "union", work / "sdk"
+            for item in (root, sdk):
+                item.mkdir()
+            write_files(released, {"example.com/a@v1.0.0/a.go": b"package a\n"})
+            ptah.union_module_cache([released], union)
+            scope = ptah.oracle_test_scope.Scope({"checkout": root}, {"sdk": sdk, "modcache": released})
+            scope.selected_aliases = {root / "alias.go": root / "real.go"}
+            tree = SimpleNamespace(root=root, env={"GOMODCACHE": str(released), "GOWORK": "off"}, scope=scope,
+                                   files={("modcache", "example.com/a@v1.0.0/a.go")}, spec={"profileID": "b"})
+            served = ptah.served_tree(tree, union)
+            self.assertEqual(served.env, {"GOMODCACHE": str(union), "GOWORK": "off"})
+            self.assertEqual(served.scope.identify(union / "example.com/a@v1.0.0/a.go"),
+                             ("modcache", "example.com/a@v1.0.0/a.go"))
+            self.assertEqual(served.scope.selected_aliases, scope.selected_aliases)
+            self.assertIs(served.files, tree.files)
+            self.assertEqual(tree.env["GOMODCACHE"], str(released))
 
 
 class ArgumentTests(unittest.TestCase):
     def arguments(self, *extra):
         return ["--prepared", "p", "--scope", "s.json", "--oracle", "o.json", "--output", "r.json",
+                "--provider-sdk-scope", "sdk/scope.json", "--sqlsyntax-scope", "sql/scope.json",
                 "--broker", "/bin/goplsd", "--backend", "/bin/gopls", "--backend-manifest", "m.json", *extra]
 
     def test_required_arguments_parse(self):
         args = ptah.parse_args(self.arguments("--timeout", "30"))
         self.assertEqual((args.prepared, args.manifest, args.timeout, args.go), (Path("p"), Path("m.json"), 30, "go"))
+        self.assertEqual({key: getattr(args, key + "_scope") for key in ptah.NESTED},
+                         {"providerSDK": Path("sdk/scope.json"), "sqlsyntax": Path("sql/scope.json")})
         self.assertTrue(args.broker.is_absolute())
 
     def test_invalid_arguments_exit(self):
+        arguments = self.arguments()
         cases = {"zero timeout": self.arguments("--timeout", "0"),
-                 "no manifest": self.arguments()[:-2],
+                 "no manifest": arguments[:-2],
+                 "no nested scope": arguments[:8] + arguments[10:],
                  "main modules": self.arguments("--main-modules", "2")}
         for name, argv in cases.items():
             with self.subTest(case=name), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

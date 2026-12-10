@@ -5,13 +5,14 @@ oracle and creates two disposable worktrees at that revision. Worktree A gets
 the recorded three-module go.work; sibling B keeps the released graph. Both
 belong to one Git-discovered project whose profile discovers go.work per
 worktree, so the registration stays frozen while workspace membership
-changes. Independent private-gopls oracles are captured for every valid
-source state before the daemon starts. The product then has to match them
-through one daemon across body-only, rename and invalid exported-API edits,
-the repair, workspace removal and an artifact-store restart. Nested modules
-are opened as their own contexts with tests included and excluded. A wrong
-successful answer is FAIL; a fixture or environment that cannot exercise the
-story is BLOCKED, never PASS.
+changes. Steps over A's workspace read one union of the released and nested
+profiles' prepared module caches. Independent private-gopls oracles are
+captured for every valid source state before the daemon starts. The product
+then has to match them through one daemon across body-only, rename and
+invalid exported-API edits, the repair, workspace removal and an
+artifact-store restart. Nested modules are opened as their own contexts with
+tests included and excluded. A wrong successful answer is FAIL; a fixture or
+environment that cannot exercise the story is BLOCKED, never PASS.
 """
 
 import argparse
@@ -60,6 +61,9 @@ REVISION = re.compile(r"[0-9a-f]{40}")
 # After a retired-binding error the old connection is watched this long, and
 # at least once more, so a later answer from the old state is still caught.
 RETIRED_WATCH_SECONDS = 10
+# Offline Go commands read neither VCS mirrors nor the checksum database cache
+# (GOPROXY and GOSUMDB are off), and both hold files that change in place.
+UNSHARED_CACHE = (("cache", "vcs"), ("cache", "download", "sumdb"))
 
 
 class Blocked(restart.Blocked):
@@ -399,6 +403,127 @@ def reduce_result(result, fixture):
 
 def git_environment():
     return dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+
+
+def nested_scope(path, fixture, key, source, repository, base):
+    """Read a nested profile's prepared scope and bind it to this source, its fixture profile and the catalog."""
+    name, module = fixture["profiles"][key], NESTED[key]
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    preparation = json.loads((path.parent / "preparation.json").read_text(encoding="utf-8"))
+    original = spec.get("original") if isinstance(spec.get("original"), dict) else {}
+    roots = original.get("roots")
+    if isinstance(roots, dict) and all(isinstance(value, str) for value in roots.values()):
+        roots = {identity: Path(value).resolve() for identity, value in roots.items()}
+    cache = spec.get("moduleCache")
+    problems = []
+    if preparation.get("status") != "PASS" or preparation.get("scopeSHA256") != scale.digest(path):
+        problems.append("its preparation record did not pass or describes another scope")
+    if preparation.get("corpus") != source["corpus"]:
+        problems.append(f"it was prepared for corpus {preparation.get('corpus')!r}")
+    if preparation.get("sourceRevision") != source["revision"]:
+        problems.append(f"it was prepared at revision {preparation.get('sourceRevision')!r}")
+    if spec.get("profileID") != name or preparation.get("profile") != name:
+        problems.append(f"it is profile {spec.get('profileID')!r}, not {name!r}")
+    if spec.get("profileManifestSHA256") != scale.manifest_entry_digest(profiles.PROFILES, source["corpus"]):
+        problems.append("its profile digest differs from the current catalog")
+    if roots != {"checkout": (repository / module).resolve(), "repository": repository}:
+        problems.append("it reads another prepared checkout")
+    if original.get("workspace") != "off" or spec.get("target") != base.get("target"):
+        problems.append("its workspace or target differs from the released profile's")
+    if not isinstance(cache, str) or not Path(cache).is_dir():
+        problems.append("its module cache is missing")
+    if problems:
+        raise Blocked(f"the {name} scope does not belong to this run: {'; '.join(problems)}")
+    return spec
+
+
+def module_caches(base, scopes):
+    """The released profile's module cache, then each nested profile's, without repeats."""
+    caches = []
+    for spec in (base, *scopes.values()):
+        cache = Path(spec["moduleCache"]).resolve(strict=True)
+        if not cache.is_dir():
+            raise Blocked(f"a prepared module cache is not a directory: {cache.name}")
+        if cache not in caches:
+            caches.append(cache)
+    return caches
+
+
+def same_bytes(first, second):
+    if os.path.samefile(first, second):
+        return True
+    if first.stat().st_size != second.stat().st_size:
+        return False
+    with first.open("rb") as left, second.open("rb") as right:
+        while True:
+            chunk = left.read(1 << 20)
+            if chunk != right.read(1 << 20):
+                return False
+            if not chunk:
+                return True
+
+
+def union_module_cache(caches, target):
+    """Merge prepared module caches into the new directory target without changing them.
+
+    Files are hard-linked where the file system allows it and copied
+    otherwise. Module path and version name every entry, so a file present in
+    several caches must have the same bytes. Different bytes, a symbolic link
+    or an interrupted extraction is BLOCKED. Each module's version list names
+    the versions its cache holds, so the lists are merged instead.
+    """
+    target.mkdir()
+    counts = {"linked": 0, "copied": 0, "shared": 0, "versionLists": 0}
+    lists = {}
+    for cache in caches:
+        for directory, names, entries in os.walk(cache):
+            base = Path(directory)
+            relative = base.relative_to(cache)
+            names[:] = [name for name in names if (relative / name).parts not in UNSHARED_CACHE]
+            (target / relative).mkdir(exist_ok=True)
+            for name in (*names, *entries):
+                if (base / name).is_symlink() or name.endswith(".partial"):
+                    raise Blocked(f"a prepared module cache holds a linked or interrupted entry: "
+                                  f"{(relative / name).as_posix()}")
+            for name in entries:
+                source, destination = base / name, target / relative / name
+                if name == "list" and base.name == "@v":
+                    lines = source.read_text(encoding="utf-8").splitlines()
+                    lists.setdefault(destination, set()).update(line.strip() for line in lines if line.strip())
+                elif destination.exists():
+                    if not same_bytes(source, destination):
+                        raise Blocked(f"the prepared module caches hold different bytes for "
+                                      f"{(relative / name).as_posix()}")
+                    counts["shared"] += 1
+                else:
+                    try:
+                        os.link(source, destination)
+                        counts["linked"] += 1
+                    except OSError:
+                        shutil.copy2(source, destination)
+                        counts["copied"] += 1
+    for destination, versions in lists.items():
+        # A new file, never a link, so a later rewrite cannot reach a prepared cache.
+        # Go sorts the versions when it reads the list.
+        destination.write_text("".join(version + "\n" for version in sorted(versions)), encoding="utf-8")
+        counts["versionLists"] += 1
+    return counts
+
+
+def served_tree(tree, cache):
+    """The same selection as the daemon sees it, through the union module cache.
+
+    Selected sources are identified relative to their root, so the oracle's
+    answers and files still apply.
+    """
+    old = tree.scope.fixed["modcache"]
+
+    def moved(path):
+        return cache / path.relative_to(old) if path.is_relative_to(old) else path
+
+    scope = oracle_test_scope.Scope(tree.scope.owned, dict(tree.scope.fixed, modcache=cache))
+    scope.selected_aliases = {moved(alias): moved(physical) for alias, physical in tree.scope.selected_aliases.items()}
+    return SimpleNamespace(**dict(vars(tree), env=dict(tree.env, GOMODCACHE=str(cache)), scope=scope))
 
 
 @contextmanager
@@ -930,8 +1055,9 @@ def first_lifetime(args, directory, daemon, fixture, trees, oracles, states, inp
         result["stage"] = "dependency edit"
         name = fixture["dependencyRename"]["query"]
         dependency = next(query for query in released.queries if query["id"] == name)
-        target = Path(released.scope.fixed["modcache"]) / fixture["releasedDefinitions"][name][1]
-        result["dependencyEdit"] = dependency_rename(args, directory, released, dependency, fixture, [target])
+        # The daemon reads the union cache; with copies instead of links the released file is a separate one.
+        targets = sorted({Path(cache) / fixture["releasedDefinitions"][name][1] for cache in trees["moduleCaches"]})
+        result["dependencyEdit"] = dependency_rename(args, directory, released, dependency, fixture, targets)
 
         result["stage"] = "body edit"
         body = fixture["bodyEdit"]
@@ -1056,7 +1182,12 @@ def second_lifetime(args, directory, daemon, env, trees, oracles, inputs, result
 
 
 def run_scenario(args, work, repository, fixture, trees, oracles, states, inputs, result):
-    """Serve A and B through one daemon, then restart it over the same store and registration."""
+    """Serve A and B through one daemon, then restart it over the same store and registration.
+
+    The daemon has one GOMODCACHE for both worktrees: the union cache that A's
+    workspace needs. B's go.mod and go.sum still select the released versions,
+    and B's answers are compared with oracles taken over the released cache.
+    """
     released = trees["released"]
     env = dict(released.env, GOCACHE=str(work / "service-build"))
     # The profile discovers go.work per worktree; a daemon GOWORK would override it.
@@ -1139,20 +1270,37 @@ def note_workspace_sum(root, observed, origin):
         observed["origin"] = origin
 
 
-def check_workspace_modules(args, base, work, root, workspace, fixture, observed):
-    """Resolve A's workspace offline, then load it as gopls does, before any oracle reads A.
+def local_replacements(go, root, workspace, modules, env, timeout):
+    """Return the workspace files that declare a replacement by a directory, as goplsd reads them."""
+    declared = []
+    for kind, path in (("work", workspace), *(("mod", root / module / "go.mod") for module in modules)):
+        document = json.loads(scale.run(go, kind, "edit", "-json", str(path), cwd=root, env=env, timeout=timeout))
+        if any(not (replacement.get("New") or {}).get("Version") for replacement in document.get("Replace") or ()):
+            declared.append(path.relative_to(root).as_posix())
+    return declared
 
-    A missing module or checksum is BLOCKED here instead of surfacing as a
-    product refusal. The whole-module load writes any go.work.sum entries
-    before the baseline snapshot, so private gopls has nothing left to add.
+
+def check_workspace_modules(args, base, work, root, workspace, fixture, observed):
+    """Check A's workspace offline as goplsd will resolve and load it, before any oracle reads A.
+
+    base must name the union module cache. A missing module or checksum is
+    BLOCKED here instead of surfacing as a product refusal. goplsd lists the
+    whole module graph only to select local replacements, so that listing
+    runs only when a workspace file declares one. The whole-workspace load
+    always runs and writes any go.work.sum entries before the baseline
+    snapshot, so private gopls has nothing left to add. goplsd keeps
+    go.work.sum read-only during its listing; it reads the file this check
+    completed.
     """
     (work / "environment").mkdir(parents=True)
     environment, _ = oracle.campaign_environment(args.go, base, work / "environment", args.timeout)
     environment.update(GOWORK=str(workspace), GOCACHE=str(work / "build"))
     note_workspace_sum(root, observed, "go work init")
-    patterns = ["./..." if module == "." else f"./{module}/..." for module in fixture["workspace"]["modules"]]
-    steps = (("go list -m all", ["list", "-m", "-json", "all"]),
-             ("workspace load", ["list", "-deps", "-test", "-e", "-tags=" + ",".join(base["tags"]), *patterns]))
+    modules = fixture["workspace"]["modules"]
+    replacements = local_replacements(args.go, root, workspace, modules, environment, args.timeout)
+    patterns = ["./..." if module == "." else f"./{module}/..." for module in modules]
+    steps = [("go list -m all", ["list", "-m", "-json", "-e=false", "-mod=readonly", "all"])] if replacements else []
+    steps.append(("workspace load", ["list", "-deps", "-test", "-e", "-tags=" + ",".join(base["tags"]), *patterns]))
     for origin, command in steps:
         checked = subprocess.run([str(args.go), *command], cwd=root, env=environment, capture_output=True,
                                  text=True, timeout=args.timeout, check=False)
@@ -1160,18 +1308,31 @@ def check_workspace_modules(args, base, work, root, workspace, fixture, observed
             raise Blocked(f"{origin} failed offline in worktree A: {checked.stderr.strip()[-500:]}")
         note_workspace_sum(root, observed, origin)
     observed["commands"] = [origin for origin, _ in steps]
+    return {"localReplacements": replacements, "moduleGraphListed": bool(replacements)}
 
 
-def scenario(args, work, stack, fixture, prepared, repository, source, base, record, result):
-    """Capture every oracle, then run the product phases; the caller's stack keeps the checkouts guarded."""
+def scenario(args, work, stack, fixture, prepared, repository, source, base, scopes, record, result):
+    """Capture every oracle, then run the product phases; the caller's stack keeps the checkouts guarded.
+
+    Worktree A's workspace uses the local provider-sdk and sqlsyntax modules,
+    whose requirements only their own profiles' caches hold, so every step
+    over that workspace reads one union of the three prepared caches. The
+    released and nested oracles keep their own profiles' caches.
+    """
+    result["stage"] = "module cache"
+    caches = module_caches(base, scopes)
+    union = work / "modcache"
+    result["moduleCache"] = union_module_cache(caches, union)
+    workspace_base = dict(base, moduleCache=str(union))
+
     result["stage"] = "nested-module oracles"
     nested = {}
     for key, module in NESTED.items():
         recipe, _, _ = profiles.load_recipe(source, fixture["profiles"][key])
         queries = relative_queries(prepared, fixture["queries"][key], Path(module))
         # The nested profiles read the prepared checkout, as the campaign's nested cells do.
-        tree = build_tree(args, base, work / f"nested-{module}", repository, repository / module, queries, None,
-                          [module], profile_id=fixture["profiles"][key])
+        tree = build_tree(args, scopes[key], work / f"nested-{module}", repository, repository / module, queries,
+                          None, [module], profile_id=fixture["profiles"][key])
         with runtime.Trace() as trace:
             expected = native_answers(args, tree, trace)
         navigation.verify_definition_files(recipe.get("definitionFiles", {}), expected)
@@ -1187,13 +1348,14 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, rec
 
     result["stage"] = "workspace modules"
     workspace_sum = {"origin": None}
-    check_workspace_modules(args, base, work / "workspace-check", root_a, workspace, fixture, workspace_sum)
+    result["workspaceModules"] = check_workspace_modules(args, workspace_base, work / "workspace-check", root_a,
+                                                         workspace, fixture, workspace_sum)
 
     result["stage"] = "workspace oracles"
     root_queries = relative_queries(prepared, fixture["queries"]["root"])
     sdk_queries = [query for query in relative_queries(prepared, fixture["queries"]["providerSDK"])
                    if query["scope"] != "test"]
-    local = build_tree(args, base, work / "local", root_a, root_a, root_queries + sdk_queries, workspace,
+    local = build_tree(args, workspace_base, work / "local", root_a, root_a, root_queries + sdk_queries, workspace,
                        fixture["workspace"]["modules"], profile_id="ptah-local-workspace")
     note_workspace_sum(root_a, workspace_sum, "workspace selection")
     released = build_tree(args, base, work / "released", root_b, root_b, root_queries, None, ["."],
@@ -1234,7 +1396,8 @@ def scenario(args, work, stack, fixture, prepared, repository, source, base, rec
     result["oracle"] = {"local": local_trace.record(), "released": released_trace.record(),
                         "nested": {key: row[3] for key, row in nested.items()}, "states": states}
 
-    trees = {"local": local, "released": released, "localOff": local_off, "baselineA": baseline_a}
+    trees = {"local": local, "released": served_tree(released, union), "localOff": served_tree(local_off, union),
+             "baselineA": baseline_a, "moduleCaches": (caches[0], union)}
     oracles = {"local": local_oracle, "released": released_oracle}
     # The read-only guards report only on exit; a change made by the oracles must not be charged to the product.
     for name, root in (("repository", repository), ("sibling", root_b)):
@@ -1263,11 +1426,16 @@ def run(args, work, result):
     restart.verify_inputs(args, record, prepared, args.scope)
     if not set(fixture["queries"]["root"]) <= set(record["answers"]):
         raise Blocked("the released oracle lacks the fixture's root queries")
+    scopes = {key: nested_scope(getattr(args, key + "_scope"), fixture, key, source, repository, base)
+              for key in NESTED}
+    catalog = scale.manifest_entry_digest(profiles.PROFILES, source["corpus"])
     oracle.verify_prepared_checkout(repository, source, git_environment())
     result.update(fixture={"sha256": scale.digest(FIXTURE), "editAuthority": fixture["editAuthority"]},
                   corpus=source["corpus"], sourceRevision=source["revision"],
                   candidateSHA256=scale.digest(args.broker), fixtureSHA256=scale.digest(FIXTURE),
                   scopeSHA256=scale.digest(args.scope), oracleSHA256=scale.digest(args.oracle),
+                  nestedScopeSHA256={key: scale.digest(getattr(args, key + "_scope")) for key in NESTED},
+                  profileManifestSHA256=catalog,
                   maxRecoveryMs=fixture["maxRecoveryMs"], system=runtime.observed_system(args.go, repository))
     try:
         with ExitStack() as stack:
@@ -1275,7 +1443,7 @@ def run(args, work, result):
             if upstream["beforeSHA256"] != record["checkouts"]["source"]["afterSHA256"]:
                 raise Blocked("source bytes do not match the independent oracle")
             result["checkouts"] = {"repository": upstream}
-            scenario(args, work, stack, fixture, prepared, repository, source, base, record, result)
+            scenario(args, work, stack, fixture, prepared, repository, source, base, scopes, record, result)
     except guard.EvidenceError as error:
         raise evidence_failure(error, result) from error
     result.update(reduce_result(result, fixture), stage="complete")
@@ -1285,6 +1453,9 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("prepared", "scope", "oracle", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    for key, module in NESTED.items():
+        parser.add_argument(f"--{module}-scope", dest=key + "_scope", type=Path, required=True,
+                            help=f"scope.json of the prepared {module} profile, next to its preparation.json")
     parser.add_argument("--broker", type=scale.absolute_program, required=True)
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)

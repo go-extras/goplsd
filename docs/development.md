@@ -1015,20 +1015,51 @@ python3 scripts/acceptance_soak.py --store default \
 ```
 
 `scripts/acceptance_ptah.py` (#241) checks Ptah's released and local
-nested-module workspaces. It takes the prepared Ptah source and the
-`released` profile's scope and oracle, and reads the frozen edits, queries,
-and expected definition files from
-`research/qualification/acceptance-ptah-workspace.json`. The driver adds two
-disposable worktrees at the pinned revision and runs `go work init` offline
-in worktree A; the generated `go.work` must match the recorded bytes, and Go
-must discover it in A only. `go list -m -json all` and a whole-workspace
-`go list -deps -test -e` then run offline in A, so a missing module or
-checksum is BLOCKED before any oracle runs and `go.work.sum` exists before
-the baseline. The result records the digest of `go.work.sum` and the step
-that wrote it. One Git-discovered project with an empty `gowork` profile
-serves both worktrees, so the registration stays fixed while A's workspace
-changes. Private gopls answers every valid source state before the daemon
-starts:
+nested-module workspaces. It takes the prepared Ptah source, the `released`
+profile's scope and oracle, and the prepared scopes of the `provider-sdk`
+and `sqlsyntax` profiles (`--provider-sdk-scope`, `--sqlsyntax-scope`). It
+reads the frozen edits, queries, and expected definition files from
+`research/qualification/acceptance-ptah-workspace.json`. Each nested scope
+needs a passing `preparation.json` beside it that names the fixture's
+profile, the prepared source's corpus and revision, and the scope's digest.
+The scope itself must name the same profile, read the same prepared
+checkout, use the released profile's target, and carry the current
+catalog's per-corpus `profileManifestSHA256`. Any mismatch is BLOCKED before
+an oracle runs, and the result records each nested scope's digest.
+
+Worktree A's workspace uses the checkout's `provider-sdk` and `sqlsyntax`
+modules. Their `go.mod` files can require newer modules than the released
+ones, and only their own profiles' caches hold those. The driver therefore
+links the three prepared module caches into one union cache in its
+temporary directory, copying a file where a hard link fails. A file that
+two caches hold with different bytes, a symbolic link, or an interrupted
+extraction is BLOCKED. Version lists are merged. VCS mirrors and the
+checksum database cache are left out because GOPROXY and GOSUMDB are off.
+The prepared caches are not changed. Put the temporary directory on the
+file system that holds the prepared profiles, or the union is a full copy.
+
+The driver adds two disposable worktrees at the pinned revision and runs
+`go work init` offline in worktree A; the generated `go.work` must match the
+recorded bytes, and Go must discover it in A only. A whole-workspace
+`go list -deps -test -e` then runs offline in A over the union cache, so a
+missing module or checksum is BLOCKED before any oracle reads A and
+`go.work.sum` exists before the baseline. goplsd lists the whole module
+graph only to select local replacements. The driver therefore runs
+`go list -m -json -e=false -mod=readonly all` first, with goplsd's flags,
+only when `go.work` or a member `go.mod` declares a local replacement. The
+result records those files, whether the listing ran, the digest of
+`go.work.sum`, and the step that wrote it.
+
+The workspace oracles and edit oracles for A read the union cache. The
+nested-module oracles and their daemons read their own profiles' caches,
+and B's oracles read the released profile's cache. One Git-discovered
+project with an empty `gowork` profile serves both worktrees through one
+daemon, so the registration stays fixed while A's workspace changes. That
+daemon has a single GOMODCACHE, the union, which B reads as well. B's
+`go.mod` and `go.sum` still select the released versions, a module version
+has the same bytes in every cache, and B's answers are compared with its
+released-cache oracle, which must match the qualified released oracle.
+Private gopls answers every valid source state before the daemon starts:
 - The root queries resolve to the released `provider-sdk` and `sqlsyntax`
   modules in B and to the local modules in A. Both lifetimes compare A and B
   with their oracles and report the module count.
@@ -1060,14 +1091,25 @@ checkout that changes. Before that point, such an error, a private gopls
 proposal that differs from the fixture, or a toolchain or workspace the
 driver cannot exercise is BLOCKED. Every error leaves a result file.
 Diagnostics come from
-private gopls, not `go_diagnostics`. Coverage and steady-memory medians,
-a calibrated recovery budget, and a module cache that the local workspace
-needs beyond the released profile's are not covered yet.
+private gopls, not `go_diagnostics`. Coverage and steady-memory medians and
+a calibrated recovery budget are not covered yet.
+
+Prepare the two nested profiles from the same prepared source with
+`--native-preflight`. A's whole-workspace load reads every package of both
+modules, not only the anchor packages of their queries. The nested contexts
+also attach hybrid navigation with preregistered refusals, which the
+campaign prepares with that preflight too.
 
 ```sh
+python3 scripts/shared_index_oracle.py prepare-profile --prepared "$prepared" \
+  --profile provider-sdk --go "$go" --directory "$sdk_profile" --native-preflight
+python3 scripts/shared_index_oracle.py prepare-profile --prepared "$prepared" \
+  --profile sqlsyntax --go "$go" --directory "$sqlsyntax_profile" --native-preflight
 python3 scripts/acceptance_ptah.py --prepared "$prepared" --scope "$scope" \
-  --oracle "$oracle" --broker "$broker" --backend "$backend" \
-  --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+  --oracle "$oracle" --provider-sdk-scope "$sdk_profile/scope.json" \
+  --sqlsyntax-scope "$sqlsyntax_profile/scope.json" --broker "$broker" \
+  --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
+  --output "$result"
 ```
 
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
