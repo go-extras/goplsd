@@ -1198,6 +1198,7 @@ python3 scripts/acceptance_ptah.py --prepared "$prepared" --scope "$scope" \
   --sqlsyntax-scope "$sqlsyntax_profile/scope.json" --broker "$broker" \
   --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
   --output "$result"
+```
 
 `scripts/acceptance_etcd.py` (#243) checks etcd's nested roots, go.work
 membership and local replacements. It takes the prepared etcd source with the
