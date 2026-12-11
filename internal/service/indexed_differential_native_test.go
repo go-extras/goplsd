@@ -592,6 +592,106 @@ func (Text) Read() string { return "" }
 	c.Assert(results[importing][1], qt.DeepEquals, expected)
 }
 
+// searchScopeSources has two targets that other types embed: the method of
+// fmt.Stringer, through naming.Wide, and the method of part.Part, through
+// naming.Whole. Package dependent imports naming, and unrelated does not.
+var searchScopeSources = map[string]string{
+	"naming/naming.go": `package naming
+
+import (
+	"fmt"
+
+	"example.test/searchscope/part"
+)
+
+type Wide interface{ fmt.Stringer }
+
+type Name struct{}
+
+func (Name) String() string { return "" }
+
+type Closer interface {
+	Close()
+	Reset()
+}
+
+type Whole struct{ part.Part }
+
+func (Whole) Reset() {}
+
+func Use(name Name, closer Closer) {
+	_ = name.String()
+	closer.Close()
+}
+`,
+	"part/part.go": `package part
+
+type Part struct{}
+
+func (Part) Close() {}
+
+func Use(part Part) { part.Close() }
+`,
+	"dependent/dependent.go": `package dependent
+
+import (
+	"fmt"
+
+	_ "example.test/searchscope/naming"
+	"example.test/searchscope/part"
+)
+
+func Use(value fmt.Stringer, part part.Part) {
+	_ = value.String()
+	part.Close()
+}
+`,
+	"unrelated/unrelated.go": `package unrelated
+
+import (
+	"fmt"
+
+	"example.test/searchscope/part"
+)
+
+func Use(value fmt.Stringer, part part.Part) {
+	_ = value.String()
+	part.Close()
+}
+`,
+}
+
+// A method that a candidate embeds counts only in the packages that depend
+// on the candidate's package or on the declaring package of the queried
+// method. The index must not return its uses from other packages, whether
+// the method belongs to an interface outside the workspace or to a type of
+// another workspace package.
+func TestIndexedMCPDifferentialEmbeddedMethodScope(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: differentialProfiles})
+	replaceFixtureSources(t, f.root, "module example.test/searchscope\n\ngo 1.26.11\n", searchScopeSources)
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+
+	const external, workspace = "method of an external interface", "method of a workspace type"
+	results := compareIndexedWithNative(t, ctx, f, indexed, f.root, []differentialProbe{
+		{name: external, file: "naming/naming.go", anchor: "name.String()", identifier: "String"},
+		{name: workspace, file: "naming/naming.go", anchor: "closer.Close()", identifier: "Close"},
+	})
+	c.Assert(results[external][1], qt.DeepEquals, fixtureLocations(t, f.root, searchScopeSources, "String", []fixtureUse{
+		{"naming/naming.go", ") String() string"},
+		{"naming/naming.go", "name.String()"},
+		{"dependent/dependent.go", "value.String()"},
+	}))
+	c.Assert(results[workspace][1], qt.DeepEquals, fixtureLocations(t, f.root, searchScopeSources, "Close", []fixtureUse{
+		{"naming/naming.go", "\tClose()\n\tReset()"},
+		{"naming/naming.go", "closer.Close()"},
+		{"dependent/dependent.go", "part.Close()"},
+	}))
+}
+
 // replaceFixtureSources replaces the editor fixture's sources and module
 // declaration with the given ones.
 func replaceFixtureSources(t *testing.T, root, declaration string, sources map[string]string) {

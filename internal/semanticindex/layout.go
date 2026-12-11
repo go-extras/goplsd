@@ -214,22 +214,6 @@ func (d *denseFacts) postingBytes() int {
 	return len(d.postings) + 20*len(d.refs)
 }
 
-func (d *denseFacts) method(symbol string) (methodFact, bool) {
-	return d.methods.method(symbol)
-}
-
-func (d *denseFacts) correspondingMethods(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
-	return d.methods.corresponding(selected, accepts)
-}
-
-func (d *denseFacts) localCorrespondingMethods(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
-	return d.methods.localCorresponding(selected, accepts)
-}
-
-func (d *denseFacts) concreteUseTargets(selected methodFact, targets map[string]struct{}) ([]string, methodRefusal) {
-	return d.methods.concreteUseTargets(selected, targets)
-}
-
-func (d *denseFacts) interfaceUseRefusal(selected methodFact, targets map[string]struct{}) methodRefusal {
-	return d.methods.interfaceUseRefusal(selected, targets)
+func (d *denseFacts) methodFacts() *methodIndex {
+	return &d.methods
 }

@@ -280,7 +280,11 @@ of a named interface that no indexed workspace package declares, such as
 `error` or `io.Reader`, because native gopls reports that call and the index
 has no candidate for it. A call there on a concrete type from outside the
 workspace, such as `*bytes.Buffer`, is returned when its method set
-corresponds to the queried interface.
+corresponds to the queried interface. Calls of a method that a corresponding
+type embeds are returned from the packages that native gopls searches: those
+that depend on the package of that type or on the declaring package. The
+[method-reference report](indexed-method-reference-results.md#semantic-scope)
+describes the rule.
 Supported definitions can point into the selected SDK, module-cache version,
 or local replacement. A reference query can include
 that declaration while searching references in the loaded workspace packages.
