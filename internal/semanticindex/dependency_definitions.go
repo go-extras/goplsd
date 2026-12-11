@@ -133,8 +133,9 @@ func (b *keyBuilder) dependencySource(pkg packageInput) *dependencySource {
 }
 
 // read verifies only the selected inputs of a requested package. No discovery
-// or external inventory scan is needed to recover declarations.
-func (d *dependencySource) read(ctx context.Context, path string, remaining *int64) (_ packageVersion, resultErr error) {
+// or external inventory scan is needed to recover declarations. A linked file
+// is read under links, the options of the inventory that covers the package.
+func (d *dependencySource) read(ctx context.Context, path string, links watch.Options, remaining *int64) (_ packageVersion, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return packageVersion{}, err
 	}
@@ -151,6 +152,9 @@ func (d *dependencySource) read(ctx context.Context, path string, remaining *int
 			return packageVersion{}, ErrInputBudget
 		}
 		data, _, err := safefs.ReadFile(ctx, root, file.name, file.size)
+		if errors.Is(err, safefs.ErrNotRegular) && links.LinkRoot != "" {
+			data, err = watch.ReadLinkedInput(ctx, links, filepath.Join(d.dir, file.name), file.size)
+		}
 		if err != nil {
 			return packageVersion{}, err
 		}
@@ -214,9 +218,21 @@ func (m dependencyMemo) find(symbol string, err error) (Span, bool, error) {
 	return loc, ok, nil
 }
 
+// linkOptions returns the link rules of the inventory that covers dir. An
+// artifact can be shared by several checkouts, so it does not hold them itself.
+func (s *snapshot) linkOptions(dir string) watch.Options {
+	if s.selection.observes(s.root, dir) {
+		return s.checkoutLinks
+	}
+	if s.external == nil {
+		return watch.Options{}
+	}
+	return s.external.options
+}
+
 func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, dependency *dependencySource) (map[string]Span, bool, error) {
 	remaining := s.dependencyNavigation.maxBytes
-	version, err := dependency.read(ctx, path, &remaining)
+	version, err := dependency.read(ctx, path, s.linkOptions(dependency.dir), &remaining)
 	if err != nil {
 		return nil, errors.Is(err, ErrInputBudget), err
 	}
@@ -227,7 +243,7 @@ func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, 
 			if artifact.dependency == nil {
 				return packageVersion{}, ErrUnsupported
 			}
-			return artifact.dependency.read(ctx, path, &remaining)
+			return artifact.dependency.read(ctx, path, s.linkOptions(artifact.dependency.dir), &remaining)
 		}}
 	if s.exports != nil {
 		// Publication sealed these exports; nothing is listed here. An import

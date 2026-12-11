@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -246,6 +249,94 @@ func TestIndexedMCPDifferentialEditsAfterStoreRestore(t *testing.T) {
 	checkDifferentialEdits(t, ctx, second, mainIndex, childIndex, child)
 }
 
+// typeParameterPinger declares a concrete method and calls it directly and
+// through a type parameter of its own package.
+const typeParameterPinger = `package pinger
+
+type Pinger struct{}
+
+func (Pinger) Ping() {}
+
+func CallLocal[T interface{ Ping() }](value T) { value.Ping() }
+
+func Use() { Pinger{}.Ping() }
+`
+
+// typeParameterCaller calls the same method through a type parameter, through
+// a function-local interface, and directly.
+const typeParameterCaller = `package caller
+
+import "example.test/typeparameter/pinger"
+
+func Call[T interface{ Ping() }](value T) { value.Ping() }
+
+func Local(concrete pinger.Pinger) {
+	type Local interface{ Ping() }
+	var local Local = concrete
+	local.Ping()
+}
+
+func Use() {
+	Call(pinger.Pinger{})
+	pinger.Pinger{}.Ping()
+}
+`
+
+// Native gopls matches a call through a type parameter or a function-local
+// interface only in the declaring package of the queried method. Its
+// cross-package search uses an index of package-level types, so the calls in
+// Call and Local are not references to Pinger.Ping, while the call in
+// CallLocal is. A query on a constraint method searches other packages for
+// the concrete method, and a query on the function-local method searches only
+// its own package. The index must return the same locations.
+func TestIndexedMCPDifferentialTypeParameterAcrossPackages(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: differentialProfiles})
+	for _, name := range []string{"api.go", "external.go"} {
+		c.Assert(os.Remove(filepath.Join(f.root, name)), qt.IsNil)
+	}
+	c.Assert(os.WriteFile(filepath.Join(f.root, "go.mod"), []byte("module example.test/typeparameter\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	sources := map[string]string{"pinger/pinger.go": typeParameterPinger, "caller/caller.go": typeParameterCaller}
+	for name, source := range sources {
+		path := filepath.Join(f.root, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
+	}
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+
+	concrete := differentialProbe{name: "concrete method", file: "pinger/pinger.go", anchor: "{}.Ping()", identifier: "Ping"}
+	results := compareIndexedWithNative(t, ctx, f, indexed, f.root, []differentialProbe{
+		concrete,
+		{name: "constraint method", file: "caller/caller.go", anchor: "{ value.Ping() }", identifier: "Ping"},
+		{name: "function-local interface method", file: "caller/caller.go", anchor: "local.Ping()", identifier: "Ping"},
+	})
+	c.Assert(results["constraint method"][1], qt.HasLen, 5)
+	c.Assert(results["function-local interface method"][1], qt.HasLen, 4)
+
+	// The concrete method has its declaration, the call through CallLocal,
+	// and the two direct calls, but no call in Call or Local.
+	var expected []indexLocation
+	for _, use := range []struct{ file, anchor string }{
+		{"pinger/pinger.go", "func (Pinger) Ping()"},
+		{"pinger/pinger.go", "{ value.Ping() }"},
+		{"pinger/pinger.go", "Pinger{}.Ping()"},
+		{"caller/caller.go", "pinger.Pinger{}.Ping()"},
+	} {
+		source := sources[use.file]
+		canonical, err := project.CanonicalPath(filepath.Join(f.root, filepath.FromSlash(use.file)))
+		c.Assert(err, qt.IsNil)
+		line, character := lspPoint(source, strings.Index(source, use.anchor)+strings.LastIndex(use.anchor, "Ping"))
+		expected = append(expected, indexLocation{URI: watch.PathURI(canonical), Range: indexRange{
+			Start: indexPoint{Line: line, Character: character}, End: indexPoint{Line: line, Character: character + len("Ping")},
+		}})
+	}
+	sortIndexLocations(expected)
+	c.Assert(results[concrete.name][1], qt.DeepEquals, expected)
+}
+
 // samePackageAlias declares a concrete method and, in the same package, calls
 // it and the method of an anonymous interface that its receiver implements.
 const samePackageAlias = `package samepackage
@@ -316,6 +407,333 @@ func TestIndexedMCPDifferentialSamePackageAnonymousInterface(t *testing.T) {
 		}})
 	}
 	c.Assert(want, qt.DeepEquals, expected)
+}
+
+// samePackageError declares two Error methods and, in the same package,
+// calls both and the method of the predeclared error interface. Only the
+// first method implements error.
+const samePackageError = `package samepackage
+
+type MyErr struct{}
+
+func (MyErr) Error() string { return "same package" }
+
+type Code struct{}
+
+func (Code) Error() int { return 1 }
+
+func Use(err error, mine MyErr, code Code) {
+	_ = err.Error()
+	_ = mine.Error()
+	_ = code.Error()
+}
+`
+
+// Native gopls searches the declaring package of a concrete method for every
+// corresponding use, so it also finds err.Error() for MyErr.Error. No indexed
+// package offers error as a candidate: the index refuses the query, and the
+// hybrid tool answers it from gopls. Code.Error does not implement error, so
+// its query stays indexed and exact.
+func TestIndexedMCPDifferentialSamePackageExternalInterface(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: differentialProfiles})
+	for _, name := range []string{"api.go", "external.go"} {
+		c.Assert(os.Remove(filepath.Join(f.root, name)), qt.IsNil)
+	}
+	c.Assert(os.WriteFile(filepath.Join(f.root, "go.mod"), []byte("module example.test/samepackage\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	path := filepath.Join(f.root, "errors.go")
+	c.Assert(os.WriteFile(path, []byte(samePackageError), 0o600), qt.IsNil)
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+	hybrid, closeHybrid := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Hybrid: true})
+	defer closeHybrid()
+
+	compareIndexedWithNative(t, ctx, f, indexed, f.root, []differentialProbe{
+		{name: "same-package method that does not implement error", file: "errors.go", anchor: "code.Error()", identifier: "Error"},
+	})
+
+	concrete := differentialProbe{name: "same-package error implementation", file: "errors.go", anchor: "mine.Error()", identifier: "Error"}
+	arguments := indexedProbeArguments(t, f.root, concrete)
+	refused, err := indexed.CallTool(ctx, &mcp.CallToolParams{Name: indexReferences, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	assertIndexedSnapshotFailure(t, refused, contract.CodeIndexQuery)
+
+	fallback, err := hybrid.CallTool(ctx, &mcp.CallToolParams{Name: hybridReferences, Arguments: arguments})
+	c.Assert(err, qt.IsNil)
+	c.Assert(fallback.IsError, qt.IsFalse, qt.Commentf("%v", fallback.Content))
+	navigation := navigationPayload(t, fallback)
+	c.Assert(navigation.Engine, qt.Equals, "native-gopls")
+	oracle, closeOracle := openDifferentialOracle(t, ctx, f, f.root)
+	defer closeOracle()
+	want := nativeProbeLocations(t, ctx, oracle, f.root, concrete, true)
+	sortIndexLocations(navigation.Locations)
+	sortIndexLocations(want)
+	c.Assert(navigation.Locations, qt.DeepEquals, want)
+
+	// The answer is the declaration and both calls, err.Error() included.
+	canonical, err := project.CanonicalPath(path)
+	c.Assert(err, qt.IsNil)
+	var expected []indexLocation
+	for _, anchor := range []string{"func (MyErr) Error()", "err.Error()", "mine.Error()"} {
+		line, character := lspPoint(samePackageError, strings.Index(samePackageError, anchor)+strings.Index(anchor, "Error("))
+		expected = append(expected, indexLocation{URI: watch.PathURI(canonical), Range: indexRange{
+			Start: indexPoint{Line: line, Character: character}, End: indexPoint{Line: line, Character: character + len("Error")},
+		}})
+	}
+	c.Assert(want, qt.DeepEquals, expected)
+}
+
+// externalConcreteReading declares an interface method and, in the same
+// package, calls it and the methods of concrete types that no workspace
+// package declares: from the standard library, from the module cache, and
+// from a local replacement. Text.Read has another signature.
+const externalConcreteReading = `package reading
+
+import (
+	"bytes"
+
+	"example.test/provider"
+	"example.test/replacement"
+)
+
+type Reader interface{ Read([]byte) (int, error) }
+
+func Use(reader Reader, buffer *bytes.Buffer, cached provider.Outer, replaced replacement.Source, text provider.Text) {
+	_, _ = reader.Read(nil)
+	_, _ = buffer.Read(nil)
+	_, _ = cached.Read(nil)
+	_, _ = replaced.Read(nil)
+	_ = text.Read()
+}
+`
+
+// externalConcreteCaller calls the interface method and the method of a
+// corresponding concrete type in another package.
+const externalConcreteCaller = `package caller
+
+import (
+	"bytes"
+
+	"example.test/externalconcrete/reading"
+)
+
+func Use(reader reading.Reader, buffer *bytes.Buffer) {
+	_, _ = reader.Read(nil)
+	_, _ = buffer.Read(nil)
+}
+`
+
+// Native gopls searches the declaring package of an interface method for
+// every corresponding use, so it also finds the calls on concrete types from
+// outside the workspace, whatever provides them. It does not find the same
+// call in another package. The index must return the same locations.
+func TestIndexedMCPDifferentialSamePackageExternalConcreteType(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cache, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: map[string]project.Profile{
+		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", Env: map[string]string{"GOMODCACHE": cache}},
+	}})
+	replacement, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	writeSourceFiles(t, replacement, map[string]string{
+		"go.mod": "module example.test/replacement\n\ngo 1.26.11\n",
+		"replacement.go": `package replacement
+
+type Source struct{}
+
+func (Source) Read([]byte) (int, error) { return 0, nil }
+`,
+	})
+	sources := map[string]string{"reading/reading.go": externalConcreteReading, "caller/caller.go": externalConcreteCaller}
+	replaceFixtureSources(t, f.root, fmt.Sprintf("module example.test/externalconcrete\n\ngo 1.26.11\n\n"+
+		"require (\n\texample.test/provider %s\n\texample.test/replacement v0.0.0\n)\n\nreplace example.test/replacement => %q\n",
+		testmodule.Version, filepath.ToSlash(replacement)), sources)
+	proxy := testmodule.Proxy(t, "example.test/provider", map[string]string{"provider.go": `package provider
+
+type Source struct{}
+
+func (*Source) Read([]byte) (int, error) { return 0, nil }
+
+type Outer struct{ *Source }
+
+type Text struct{}
+
+func (Text) Read() string { return "" }
+`})
+	// #nosec G204 -- The verified test Go SDK downloads only from the owned fixture proxy.
+	command := exec.CommandContext(ctx, testGo(t), "mod", "download", "-modcacherw", "example.test/provider")
+	command.Dir = f.root
+	command.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=",
+		"GOPROXY="+watch.PathURI(proxy), "GOSUMDB=off", "GONOPROXY=none", "GOMODCACHE="+cache)
+	output, err := command.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("download fixture: %s", output))
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+
+	const declaring, importing = "query in the declaring package", "query in an importing package"
+	results := compareIndexedWithNative(t, ctx, f, indexed, f.root, []differentialProbe{
+		{name: declaring, file: "reading/reading.go", anchor: "reader.Read(nil)", identifier: "Read"},
+		{name: importing, file: "caller/caller.go", anchor: "reader.Read(nil)", identifier: "Read"},
+	})
+	expected := fixtureLocations(t, f.root, sources, "Read", []fixtureUse{
+		{"reading/reading.go", "{ Read([]byte)"},
+		{"reading/reading.go", "reader.Read(nil)"},
+		{"reading/reading.go", "buffer.Read(nil)"},
+		{"reading/reading.go", "cached.Read(nil)"},
+		{"reading/reading.go", "replaced.Read(nil)"},
+		{"caller/caller.go", "reader.Read(nil)"},
+	})
+	c.Assert(results[declaring][1], qt.DeepEquals, expected)
+	c.Assert(results[importing][1], qt.DeepEquals, expected)
+}
+
+// searchScopeSources has two targets that other types embed: the method of
+// fmt.Stringer, through naming.Wide, and the method of part.Part, through
+// naming.Whole. Package dependent imports naming, and unrelated does not.
+var searchScopeSources = map[string]string{
+	"naming/naming.go": `package naming
+
+import (
+	"fmt"
+
+	"example.test/searchscope/part"
+)
+
+type Wide interface{ fmt.Stringer }
+
+type Name struct{}
+
+func (Name) String() string { return "" }
+
+type Closer interface {
+	Close()
+	Reset()
+}
+
+type Whole struct{ part.Part }
+
+func (Whole) Reset() {}
+
+func Use(name Name, closer Closer) {
+	_ = name.String()
+	closer.Close()
+}
+`,
+	"part/part.go": `package part
+
+type Part struct{}
+
+func (Part) Close() {}
+
+func Use(part Part) { part.Close() }
+`,
+	"dependent/dependent.go": `package dependent
+
+import (
+	"fmt"
+
+	_ "example.test/searchscope/naming"
+	"example.test/searchscope/part"
+)
+
+func Use(value fmt.Stringer, part part.Part) {
+	_ = value.String()
+	part.Close()
+}
+`,
+	"unrelated/unrelated.go": `package unrelated
+
+import (
+	"fmt"
+
+	"example.test/searchscope/part"
+)
+
+func Use(value fmt.Stringer, part part.Part) {
+	_ = value.String()
+	part.Close()
+}
+`,
+}
+
+// A method that a candidate embeds counts only in the packages that depend
+// on the candidate's package or on the declaring package of the queried
+// method. The index must not return its uses from other packages, whether
+// the method belongs to an interface outside the workspace or to a type of
+// another workspace package.
+func TestIndexedMCPDifferentialEmbeddedMethodScope(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: differentialProfiles})
+	replaceFixtureSources(t, f.root, "module example.test/searchscope\n\ngo 1.26.11\n", searchScopeSources)
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+
+	const external, workspace = "method of an external interface", "method of a workspace type"
+	results := compareIndexedWithNative(t, ctx, f, indexed, f.root, []differentialProbe{
+		{name: external, file: "naming/naming.go", anchor: "name.String()", identifier: "String"},
+		{name: workspace, file: "naming/naming.go", anchor: "closer.Close()", identifier: "Close"},
+	})
+	c.Assert(results[external][1], qt.DeepEquals, fixtureLocations(t, f.root, searchScopeSources, "String", []fixtureUse{
+		{"naming/naming.go", ") String() string"},
+		{"naming/naming.go", "name.String()"},
+		{"dependent/dependent.go", "value.String()"},
+	}))
+	c.Assert(results[workspace][1], qt.DeepEquals, fixtureLocations(t, f.root, searchScopeSources, "Close", []fixtureUse{
+		{"naming/naming.go", "\tClose()\n\tReset()"},
+		{"naming/naming.go", "closer.Close()"},
+		{"dependent/dependent.go", "part.Close()"},
+	}))
+}
+
+// replaceFixtureSources replaces the editor fixture's sources and module
+// declaration with the given ones.
+func replaceFixtureSources(t *testing.T, root, declaration string, sources map[string]string) {
+	t.Helper()
+	c := qt.New(t)
+	for _, name := range []string{"api.go", "external.go"} {
+		c.Assert(os.Remove(filepath.Join(root, name)), qt.IsNil)
+	}
+	writeSourceFiles(t, root, map[string]string{"go.mod": declaration})
+	writeSourceFiles(t, root, sources)
+}
+
+func writeSourceFiles(t *testing.T, root string, sources map[string]string) {
+	t.Helper()
+	c := qt.New(t)
+	for name, source := range sources {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
+	}
+}
+
+// fixtureUse names one expected location: the identifier in the first match
+// of anchor in file.
+type fixtureUse struct{ file, anchor string }
+
+func fixtureLocations(t *testing.T, root string, sources map[string]string, identifier string, uses []fixtureUse) []indexLocation {
+	t.Helper()
+	c := qt.New(t)
+	locations := make([]indexLocation, 0, len(uses))
+	for _, use := range uses {
+		source := sources[use.file]
+		offset := differentialOffset(t, source, differentialProbe{name: use.file, anchor: use.anchor, identifier: identifier})
+		canonical, err := project.CanonicalPath(filepath.Join(root, filepath.FromSlash(use.file)))
+		c.Assert(err, qt.IsNil)
+		line, character := lspPoint(source, offset)
+		locations = append(locations, indexLocation{URI: watch.PathURI(canonical), Range: indexRange{
+			Start: indexPoint{Line: line, Character: character}, End: indexPoint{Line: line, Character: character + len(identifier)},
+		}})
+	}
+	sortIndexLocations(locations)
+	return locations
 }
 
 // prepareDifferentialFixture replaces the editor fixture's sources with the
@@ -658,11 +1076,26 @@ func nativeProbeLocations(t *testing.T, ctx context.Context, client *keeper.Clie
 	for i, location := range locations {
 		path, err := watch.URIPath(location.URI)
 		c.Assert(err, qt.IsNil)
-		path, err = project.CanonicalPath(path)
-		c.Assert(err, qt.IsNil)
-		locations[i].URI = watch.PathURI(path)
+		locations[i].URI = watch.PathURI(canonicalResultPath(t, root, path))
 	}
 	return locations
+}
+
+// canonicalResultPath removes directory aliases from a native result. A link
+// that leaves root keeps its name, which is the only name root has for it.
+func canonicalResultPath(t *testing.T, root, path string) string {
+	t.Helper()
+	c := qt.New(t)
+	canonical, err := project.CanonicalPath(path)
+	c.Assert(err, qt.IsNil)
+	root, err = project.CanonicalPath(root)
+	c.Assert(err, qt.IsNil)
+	parent, err := project.CanonicalPath(filepath.Dir(path))
+	c.Assert(err, qt.IsNil)
+	if watch.Within(root, parent) && !watch.Within(root, canonical) {
+		return filepath.Join(parent, filepath.Base(path))
+	}
+	return canonical
 }
 
 func differentialOffset(t *testing.T, text string, probe differentialProbe) int {

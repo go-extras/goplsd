@@ -46,6 +46,7 @@ type wireReceiver struct {
 	Methods         []wireDescriptor
 	IsInterface     bool
 	SearchCandidate bool
+	LocalOnly       bool
 	Refusal         string
 }
 
@@ -61,6 +62,8 @@ type methodWire struct {
 	Facts         []wireMethod
 	Memberships   []wireMethod
 	AnonymousUses []wireMethod
+	ExternalUses  []wireMethod
+	ConcreteUses  []wireMethod
 }
 
 func wireMethods(methods methodIndex) methodWire {
@@ -83,7 +86,8 @@ func wireMethods(methods methodIndex) methodWire {
 			receiverIDs[fact.receiver] = id
 			result.Receivers = append(result.Receivers, wireReceiver{
 				Methods: encodeDescriptors(fact.receiver.methods), IsInterface: fact.receiver.isInterface,
-				SearchCandidate: fact.receiver.searchCandidate, Refusal: fact.receiver.refusal.String(),
+				SearchCandidate: fact.receiver.searchCandidate, LocalOnly: fact.receiver.localOnly,
+				Refusal: fact.receiver.refusal.String(),
 			})
 		}
 		return wireMethod{
@@ -99,6 +103,12 @@ func wireMethods(methods methodIndex) methodWire {
 	}
 	for _, use := range methods.anonymousUses {
 		result.AnonymousUses = append(result.AnonymousUses, encode(use))
+	}
+	for _, use := range methods.externalUses {
+		result.ExternalUses = append(result.ExternalUses, encode(use))
+	}
+	for _, use := range methods.concreteUses {
+		result.ConcreteUses = append(result.ConcreteUses, encode(use))
 	}
 	return result
 }

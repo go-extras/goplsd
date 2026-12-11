@@ -750,6 +750,7 @@ type keyBuilder struct {
 	workspace            map[string]watch.Fingerprint
 	checkoutInput        watch.Snapshot
 	external             map[string]watch.Fingerprint
+	externalScope        watch.Options
 	toolchain            string
 	namespace            string
 	tags                 []string
@@ -874,6 +875,10 @@ func (b *keyBuilder) readInput(path string, limit int64) ([]byte, error) {
 			return nil, openErr
 		}
 		data, _, err = safefs.ReadFile(b.ctx, root, filepath.Base(path), limit)
+		if errors.Is(err, safefs.ErrNotRegular) && b.externalScope.LinkRoot != "" {
+			// A local dependency can hold a link into the selected checkout.
+			data, err = watch.ReadLinkedInput(b.ctx, b.externalScope, path, limit)
+		}
 		if errors.Is(err, safefs.ErrTooLarge) {
 			err = ErrInputBudget
 		}

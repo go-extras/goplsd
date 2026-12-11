@@ -122,6 +122,11 @@ type snapshot struct {
 	goHeaders     bool
 	metadata      []byte
 	inputRevision string
+	// checkoutLinks holds the link rules of the checkout inventory.
+	checkoutLinks watch.Options
+	// imports says which packages the cross-package search for a method
+	// visits.
+	imports *importGraph
 	// exports holds the compiler exports of deferred dependency artifacts,
 	// as the listing of this or a later build verified them.
 	exports *compilerExportList
@@ -251,6 +256,9 @@ type Workspace struct {
 	SourceRoots       []string
 	ExcludedRoots     []string
 	FilterDirectories bool
+	// CheckoutRoot limits symbolic links in local dependencies: a link may
+	// name a regular file below it. It does not select any package.
+	CheckoutRoot string `json:"-"`
 }
 
 // observes reports whether the checkout inventory of root covers path. Besides
@@ -491,6 +499,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	defer discovery.exportListing.stop()
 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
+	if discovery.external != nil {
+		builder.externalScope = discovery.external.options
+	}
 	exports := newCompilerExportList(discovery.order, discovery.exportListing)
 	built, checked, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases, exports)
 	if err != nil {
@@ -518,7 +529,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		root: p.Root, selection: p.selection, tags: p.Tags, number: generation, content: content, contentKnown: contentKnown,
 		external: discovery.external, graph: discovery.graph,
 		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,
-		exports: exports, dependencyNavigation: e.dependencyNavigation}
+		checkoutLinks: p.checkoutInput.LinkOptions(),
+		imports:       newImportGraph(discovery.order), exports: exports, dependencyNavigation: e.dependencyNavigation}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}
@@ -542,6 +554,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, err
 	}
 	next.external = e.shareWitness(next.external)
+	next.imports = e.shareImports(next.imports)
 	for _, pkg := range built {
 		retainArtifact(e.artifacts, pkg.artifact)
 	}
@@ -946,12 +959,15 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 			return false
 		}
 		if pkg.workspace && pkg.artifact.facts != nil {
-			selected, found = pkg.artifact.facts.lookup(p.File, p.Offset)
-			if found {
-				selectedPackage = pkg.canonicalPath(name)
+			// The test variant of a package repeats its files. Like gopls,
+			// prefer the package without the test files.
+			ordinary := name == pkg.canonicalPath(name)
+			if occurrence, ok := pkg.artifact.facts.lookup(p.File, p.Offset); ok && (!found || ordinary) {
+				selected, selectedPackage, found = occurrence, name, true
+				return !ordinary
 			}
 		}
-		return !found
+		return true
 	})
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -963,87 +979,11 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 	if !references && selected.definition != "" {
 		definitionSymbol = selected.definition
 	}
-	targets := map[string]struct{}{selected.symbol: {}}
-	originOnlyPackage := ""
+	var search *methodSearch
 	if references {
-		declaringPackage, _, declared := strings.Cut(selected.symbol, "\x00")
-		if selected.instantiated {
-			if declared && selectedPackage != declaringPackage {
-				// Native gopls resolves direct and corresponding local uses
-				// from the declaration, but skips its cross-package search
-				// when the imported instance has no object path.
-				originOnlyPackage = declaringPackage
-			}
-		}
-		var method methodFact
-		var isMethod bool
-		s.each(func(pkg binding) bool {
-			if pkg.artifact.facts != nil {
-				method, isMethod = pkg.artifact.facts.method(selected.symbol)
-			}
-			return !isMethod
-		})
-		if isMethod {
-			if reason := firstMethodRefusal(method.descriptor.refusal, method.receiver.refusal); reason != methodSupported {
-				if err := ctx.Err(); err != nil {
-					return Result{}, err
-				}
-				return Result{}, fmt.Errorf("%w: method correspondence cannot prove %s", ErrUnsupported, reason)
-			}
-			refusal := methodSupported
-			var acceptCorrespondence func(string) bool
-			if originOnlyPackage != "" {
-				var originFacts []factIndex
-				s.eachPackage(func(name string, pkg binding) bool {
-					if pkg.workspace && pkg.artifact.facts != nil && pkg.canonicalPath(name) == originOnlyPackage {
-						originFacts = append(originFacts, pkg.artifact.facts)
-					}
-					return ctx.Err() == nil
-				})
-				acceptCorrespondence = func(symbol string) bool {
-					for _, facts := range originFacts {
-						if len(facts.references(symbol)) != 0 {
-							return true
-						}
-					}
-					return false
-				}
-			}
-			// declaringFacts holds the declaring package and its test
-			// variant, which native gopls searches for uses of every
-			// corresponding method.
-			var declaringFacts []factIndex
-			s.eachPackage(func(name string, pkg binding) bool {
-				if ctx.Err() != nil {
-					return false
-				}
-				if pkg.workspace && pkg.artifact.facts != nil {
-					if declared && pkg.canonicalPath(name) == declaringPackage {
-						declaringFacts = append(declaringFacts, pkg.artifact.facts)
-					}
-					corresponding, reason := pkg.artifact.facts.correspondingMethods(method, acceptCorrespondence)
-					if reason != methodSupported {
-						refusal = reason
-						return false
-					}
-					for _, symbol := range corresponding {
-						targets[symbol] = struct{}{}
-					}
-				}
-				return true
-			})
-			if err := ctx.Err(); err != nil {
-				return Result{}, err
-			}
-			for _, facts := range declaringFacts {
-				if refusal != methodSupported {
-					break
-				}
-				refusal = facts.anonymousUseRefusal(method, targets)
-			}
-			if refusal != methodSupported {
-				return Result{}, fmt.Errorf("%w: method correspondence cannot prove %s", ErrUnsupported, refusal)
-			}
+		var err error
+		if search, err = s.searchMethod(ctx, selected.symbol, selectedPackage, selected.instantiated); err != nil {
+			return Result{}, err
 		}
 	}
 	var matches []Span
@@ -1058,9 +998,15 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 		if loc, ok := pkg.artifact.facts.definition(definitionSymbol); ok {
 			def = &loc
 		}
-		if references && pkg.workspace && (originOnlyPackage == "" || pkg.canonicalPath(name) == originOnlyPackage) {
-			for symbol := range targets {
-				matches = append(matches, pkg.artifact.facts.references(symbol)...)
+		if references && pkg.workspace {
+			path := pkg.canonicalPath(name)
+			switch {
+			case search != nil:
+				matches = append(matches, search.references(name, path, pkg.artifact.facts)...)
+			case !selected.instantiated || path == symbolPackage(selected.symbol):
+				// gopls cannot name a method of an instantiated type in
+				// another package, and searches only its declaring package.
+				matches = append(matches, pkg.artifact.facts.references(selected.symbol)...)
 			}
 		}
 		return true
@@ -1316,7 +1262,7 @@ func (e *Engine) Stats() any {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var payloadBytes, pinnedBytes, generations, deltas, referenced, postings, occurrences, declarations, refs int64
-	var methodFacts, methodMemberships, methodAnonymousUses, methodReceiverSets, methodSetEntries int64
+	var methods methodCounts
 	for _, payload := range e.artifacts {
 		payloadBytes += int64(len(payload.exports))
 		for _, src := range payload.pinned {
@@ -1331,23 +1277,13 @@ func (e *Engine) Stats() any {
 			for _, list := range facts.refs {
 				refs += int64(len(list))
 			}
-			indexed, memberships, anonymousUses, receivers, entries := facts.methods.counts()
-			methodFacts += indexed
-			methodMemberships += memberships
-			methodAnonymousUses += anonymousUses
-			methodReceiverSets += receivers
-			methodSetEntries += entries
+			methods.add(facts.methods.counts())
 		case *denseFacts:
 			occurrences += int64(len(facts.sites))
 			declarations += int64(len(facts.defs))
 			refs += int64(facts.refCount)
 			postings += int64(facts.postingBytes())
-			indexed, memberships, anonymousUses, receivers, entries := facts.methods.counts()
-			methodFacts += indexed
-			methodMemberships += memberships
-			methodAnonymousUses += anonymousUses
-			methodReceiverSets += receivers
-			methodSetEntries += entries
+			methods.add(facts.methods.counts())
 		}
 	}
 	liveKeys := make(map[string]struct{})
@@ -1400,8 +1336,10 @@ func (e *Engine) Stats() any {
 		"referencedPayloads":          referenced, "uniquePayloads": len(e.artifacts), "exportPayloadBytes": payloadBytes,
 		"pinnedSourceBytes": pinnedBytes,
 		"postingsBytes":     postings, "occurrences": occurrences, "declarations": declarations, "references": refs,
-		"methodFacts": methodFacts, "methodMemberships": methodMemberships, "methodAnonymousUses": methodAnonymousUses,
-		"methodReceiverSets": methodReceiverSets, "methodSetEntries": methodSetEntries,
+		"methodFacts": methods.facts, "methodMemberships": methods.memberships,
+		"methodAnonymousUses": methods.anonymousUses, "methodExternalUses": methods.externalUses,
+		"methodConcreteUses": methods.concreteUses,
+		"methodReceiverSets": methods.receivers, "methodSetEntries": methods.entries,
 		"heapAllocBytes": memory.HeapAlloc, "heapInuseBytes": memory.HeapInuse,
 		"totalAllocBytes": memory.TotalAlloc}
 }

@@ -282,7 +282,11 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
 	if !snapshot {
-		path, err = project.CanonicalPath(path)
+		var inventory watch.Snapshot
+		if inputs != nil {
+			inventory = inputs.inventory
+		}
+		path, err = inventory.SourceName(path, project.CanonicalPath)
 		if err != nil {
 			return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
 		}

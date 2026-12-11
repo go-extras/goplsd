@@ -679,7 +679,8 @@ store's database and WAL bytes, and owned process samples:
 - An explicit store on a full, dedicated small file system must leave
   memory-only analysis with an `artifactStoreUnavailable` reason. When the
   file system fills after the store opened, saves must fail and roll back
-  while answers stay correct. After space is freed, a restart must open the
+  while answers stay correct. The driver fills it before a client attaches,
+  because the first load saves chunks while it runs. After space is freed, a restart must open the
   store, read no damaged payload, and save at least one artifact of its
   first load. A small file system cannot hold the first-load batch of a
   real corpus, but the persister commits a batch in chunks, so the chunks
@@ -1326,6 +1327,26 @@ resolver. Large inventories can verify independent subtrees concurrently
 within a fixed worker limit. An unfiltered directory already covered by a
 deep read does not need a second traversal when named as an explicit input.
 
+`watch.Options.LinkRoot` names the selected checkout for symbolic links that
+leave the read roots. `internal/watch/checkout_links.go` holds the rule: every
+directory that the link passes must belong to that checkout, and only the final
+regular file is read, with the usual file, byte, step, and handle limits. The
+checkout is pinned apart from the read roots. It is opened only for such a
+link and is never listed, watched, or passed to gopls. The target has no
+inventory entry of its own. `Snapshot.LinkedFile` and `Snapshot.LinkedTarget`
+tell the index and the edit guard about it. The external inventory sets
+`LinkRoot` only when it covers a directory of the checkout, so that sibling
+worktrees still share the observation of their other dependencies.
+
+```sh
+go test ./internal/watch -run 'CheckoutLink|CheckoutReplacement'
+go test ./internal/editguard -run LinkedFile
+go test ./internal/service -run SourceLinks
+```
+
+`TestIndexedMCPSourceLinksMatchNative` in the last command compares definitions
+and references with gopls and skips without `GOPLSD_TEST_PRIVATE_GOPLS`.
+
 The registration digest binds project directory filters to retained routing
 evidence. An explicitly configured vendored workspace can also reuse routing
 evidence when its declarations, module roots, and vendor directory belong to
@@ -1658,8 +1679,18 @@ provenance; `scripts/macos_release.py` owns the native signing/verification stag
 
 [go.mod](../go.mod) is the source of truth for the minimum supported Go version
 and preferred toolchain. This foundation uses Go 1.26.11 as the compatibility
-floor and Go 1.27.4 for development and analysis. CI disables automatic toolchain
+floor and Go 1.27.5 for development and analysis. CI disables automatic toolchain
 switching so the minimum-version job actually exercises that compiler.
+
+A toolchain update needs one change in the code. `qualifiedLoader` in
+[internal/service/indexed.go](../internal/service/indexed.go) names the Go
+releases whose package loader is known to select files by their headers alone.
+For any other release the index hashes complete files and saves no package
+graph, and the artifact restart tests fail. Before adding a release, compare
+its `go/build`, `go/parser`, and `cmd/go` loader sources with the last listed
+release. When they differ, run `scripts/probe_go_metadata_coverage.py` with the
+new SDK. See
+[the header check](indexed-mcp-reconciliation.md#checking-only-the-go-header-where-it-determines-selection).
 
 The external feasibility backend is stock gopls v0.24.0, whose own build
 requires Go 1.27 or newer. Use the preferred compiler for `make backend-tools`
@@ -1717,7 +1748,7 @@ an operating-system network sandbox.
 | Command | Purpose |
 | --- | --- |
 | `make build` | Build the local executable with trimmed filesystem paths |
-| `make test` | Unit tests with a two-minute per-package test timeout |
+| `make test` | Unit tests with a four-minute per-package test timeout |
 | `make test-race` | Internal package tests under the race detector, with a three-minute timeout |
 | `make smoke` | Build and run help/version; require explicit backend selection before starting `serve` |
 | `make fmt` | Apply gofmt and gci import formatting |
@@ -1841,10 +1872,14 @@ The installed check itself performs no network access.
 Renovate is the single configured dependency updater. Its configuration covers
 Go modules, action digests, Python requirements, and the tool-version file, with
 bounded PR volume and no automerge. Changing the minimum Go version is a deliberate compatibility
-decision, so automated updates to the `go` directive are disabled. Bot execution
-requires the GitHub App to have access to this repository; a configuration file
-alone does not establish that access. Weekly vulnerability scanning is a
-separate read-only GitHub Actions workflow.
+decision, so automated updates to the `go` directive are disabled. A `toolchain`
+update may be proposed on any day, because a Go patch release is the only fix
+for a vulnerability in the standard library; other updates wait for Monday.
+Files under `research/` record the inputs of finished studies and are not
+updated. Bot execution requires the GitHub App to have access to this repository
+and to be in interactive mode; see the
+[repository settings](repository-settings.md#security-and-dependency-automation).
+Weekly vulnerability scanning is a separate read-only GitHub Actions workflow.
 
 ## Linter adaptation from Ptah
 

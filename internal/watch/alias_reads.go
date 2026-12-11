@@ -52,7 +52,8 @@ func (s *scanner) recordFileAlias(logical, physical string) {
 
 // ReadAliasedFile reads a regular file selected through an alias in this
 // inventory. The alias must still name the same physical endpoint inside the
-// pinned read roots. Files selected by a forced configuration scan do not
+// pinned read roots or, with Options.LinkRoot, be a regular file of the
+// selected checkout. Files selected by a forced configuration scan do not
 // grant additional read authority. An ordinary path returns found=false.
 func (s Snapshot) ReadAliasedFile(ctx context.Context, path string, limit int64) (data []byte, found bool, resultErr error) {
 	target := s.fileAliases.target(path)
@@ -74,6 +75,7 @@ func (s Snapshot) ReadAliasedFile(ctx context.Context, path string, limit int64)
 	options := s.fileAliases.options
 	scan := scanner{ctx: ctx, options: options}
 	defer func() {
+		resultErr = errors.Join(resultErr, scan.closeLinkRoot(resultErr == nil))
 		for _, scope := range scan.scopes {
 			if resultErr == nil {
 				binding := options.bindings[scope.logical]
@@ -107,6 +109,12 @@ func (s Snapshot) ReadAliasedFile(ctx context.Context, path string, limit int64)
 		}
 		scan.scopes = append(scan.scopes, scanScope{logical: root, physical: base.physical, base: base})
 	}
+	// Only a link below a read root may use the checkout's link authority.
+	if !slices.ContainsFunc(scan.scopes, func(scope scanScope) bool {
+		return Within(scope.logical, path) || Within(scope.physical, path)
+	}) {
+		return nil, true, failure(contract.CodePermissionDenied, nil)
+	}
 	resolver := pathResolver{scanner: &scan}
 	defer func() { resultErr = errors.Join(resultErr, resolver.finish(resultErr == nil)) }()
 	cursor, pending, err := resolver.anchor(path, nil)
@@ -131,4 +139,43 @@ func (s Snapshot) ReadAliasedFile(ctx context.Context, path string, limit int64)
 		return nil, true, safefs.ErrChanged
 	}
 	return data, true, nil
+}
+
+// LinkOptions returns the pinned options under which this inventory resolved
+// files behind symbolic links. They are empty when it holds no such file.
+func (s Snapshot) LinkOptions() Options {
+	if s.fileAliases == nil {
+		return Options{}
+	}
+	return s.fileAliases.options
+}
+
+// ReadLinkedInput reads a file that a pinned scan of options found behind a
+// symbolic link in a deep or shallow root. It repeats the resolution under the
+// link authority of the same options. The caller must compare the bytes with
+// the digest in its inventory.
+func ReadLinkedInput(ctx context.Context, options Options, path string, limit int64) (data []byte, resultErr error) {
+	if !slices.ContainsFunc(slices.Concat(options.Roots, options.ShallowRoots), func(root string) bool { return Within(root, path) }) {
+		return nil, failure(contract.CodePermissionDenied, nil)
+	}
+	// Without scan scopes, every step needs the link authority.
+	scan := scanner{ctx: ctx, options: options}
+	defer func() {
+		resultErr = errors.Join(resultErr, scan.closeLinkRoot(resultErr == nil))
+		if resultErr != nil {
+			data = nil
+		}
+	}()
+	resolver := pathResolver{scanner: &scan}
+	defer func() { resultErr = errors.Join(resultErr, resolver.finish(resultErr == nil)) }()
+	cursor, pending, err := resolver.anchor(path, nil)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := resolver.resolve(cursor, pending, false)
+	if err != nil {
+		return nil, err
+	}
+	data, _, err = safefs.ReadFile(ctx, resolved.parent, resolved.name, limit)
+	return data, err
 }
