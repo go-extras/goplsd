@@ -1276,8 +1276,18 @@ than a minute past it, or a success well past it. Metrics are BLOCKED until the 
 first answer, warm p50/p95, CPU, peak and steady memory are recorded, along
 with per-lane coverage and the edits' warm metrics. The recovery budget
 applies only through `--recovery-plan` and `--baseline` from
-`campaign-control`; without them the criterion is BLOCKED. A measured
-recovery over the budget fails even when other metrics are missing. A wrong answer, a
+`campaign-control`; without them the criterion is BLOCKED. `--navigation-plan`
+limits the full lane's first answer, warm p95 of definitions and references,
+and the peak memory. The peak is the highest of that lane and both lifetimes
+of the edits. Prepare the full profile with `prepare-profile --warm-repeats`
+equal to `--warm-repeats` and record its oracle with `campaign-oracle
+--calibrate`: the same file is then `--oracle` and the baseline of the plan.
+The plan names that file under `baselineSHA256`, the broker under
+`candidateSHA256`, its `rule`, `frozenAt`, `maxReferenceLoad1Before`, and the
+four limits under `max`. A plan that is missing, or was frozen for other bytes,
+another host, other warm rounds, or after the run started, leaves the
+criterion BLOCKED. A measured value over either budget fails even when other
+metrics are missing. A wrong answer, a
 missing refusal or a checkout changed while a daemon served is FAIL. A missing
 profile, an oracle that disagrees with the worktree selection or the control,
 or a host problem is BLOCKED.
@@ -1305,6 +1315,7 @@ python3 scripts/acceptance_kubernetes.py --prepared "$prepared" \
   --test-excluded-scope "$without_tests_scope" --test-excluded-oracle "$without_tests_oracle" \
   --narrowed-scope "$api_scope" --narrowed-oracle "$api_oracle" \
   --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --navigation-plan "$navigation_plan" --recovery-plan "$recovery_plan" --baseline "$recovery_baseline" \
   --go "$go" --log-dir "$logs" --output "$result"
 ```
 

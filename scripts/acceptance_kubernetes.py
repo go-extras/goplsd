@@ -85,6 +85,8 @@ CRITERIA = {
     "lifecycleMetrics": ("full", "testExcluded", "hybridTestExcluded", "narrowed", "edits"),
 }
 REFUSALS = ("indexedRefusals", "hybridRefusals")
+# The full lane's values that a frozen navigation plan limits.
+NAVIGATION_METRICS = ("firstCorrectAnswerMs", "warmDefinitionP95Ms", "warmReferencesP95Ms", "peakSampledMemoryBytes")
 
 
 class Blocked(restart.Blocked):
@@ -506,12 +508,29 @@ def judge_paths(sections, plan):
     return "PASS", None
 
 
+def navigation_breaches(sections):
+    """Name the frozen navigation limits that a measured value exceeds.
+
+    The memory peak is the highest of the full lane and both lifetimes of the edits, which load the same workspace.
+    """
+    metrics = sections["full"].get("metrics") or {}
+    peaks = [metrics, *(((sections["edits"].get(lifetime) or {}).get("warmMetrics") or {})
+                        for lifetime in ("baseline", "restart"))]
+    peaks = [row.get("peakSampledMemoryBytes") for row in peaks]
+    observed = dict(metrics, peakSampledMemoryBytes=max(filter(verdicts.metric, peaks), default=None))
+    limits = (sections["full"].get("navigationBudget") or {}).get("max") or {}
+    return [f"{name} {observed[name]:.0f} over {limit}" for name, limit in sorted(limits.items())
+            if verdicts.metric(observed.get(name)) and observed[name] > limit]
+
+
 def judge_metrics(sections, plan):
     proof = sections["edits"]
     budget = proof.get("recoveryVerdict") or {"status": "BLOCKED", "reason": "missing frozen recovery budget"}
     if budget.get("status") == "FAIL":
         # A measured breach stands even when other metrics are missing.
         return "FAIL", budget.get("reason") or "the recovery exceeded its frozen budget"
+    if breaches := navigation_breaches(sections):
+        return "FAIL", "the full workspace exceeded its frozen navigation budget: " + ", ".join(breaches)
     metrics = sections["full"].get("metrics") or {}
     names = ("firstCorrectAnswerMs", "warmDefinitionP50Ms", "warmDefinitionP95Ms", "warmReferencesP50Ms",
              "warmReferencesP95Ms", "sampledCPUSeconds", "peakSampledMemoryBytes", "steadyMemoryBytes")
@@ -527,6 +546,9 @@ def judge_metrics(sections, plan):
         return "BLOCKED", "metrics not recorded: " + ", ".join(missing)
     if budget.get("status") != "PASS":
         return budget.get("status", "BLOCKED"), budget.get("reason") or "the recovery budget has no verdict"
+    navigation_budget = sections["full"].get("navigationBudget") or {}
+    if not navigation_budget.get("max"):
+        return "BLOCKED", navigation_budget.get("reason") or "missing frozen navigation budget"
     return "PASS", None
 
 
@@ -1083,9 +1105,10 @@ def attached_lane(args, directory, service, key, lane, tree, env, profile, plan,
     return peer
 
 
-def root_lifetime(args, work, plan, lanes, trees, result):
+def root_lifetime(args, work, plan, lanes, trees, repository, result):
     """Serve the full workspace lanes on the product worktree, then corrupt and repair its vendor tree."""
     sections = result["sections"]
+    budget = navigation_budget(args, lanes["full"], repository, result["startedAt"])
     full, tree = lanes["full"], trees["full"]
     excluded = lanes["testExcluded"] if "testExcluded" in trees else None
     env = dict(tree.env, GOCACHE=str(work / "service-build"))
@@ -1109,6 +1132,7 @@ def root_lifetime(args, work, plan, lanes, trees, result):
             state.peer = attached_lane(args, directory, service, "full", full, tree, env, "default", plan, sections,
                                        args.warm_repeats, keep=stack)
             row = sections["full"]
+            row["navigationBudget"] = budget
             row["mainModules"]["sdk"] = sdk
             row["crossModule"] = cross_module_evidence(tree.queries, row["answers"], plan["modules"])
             row["generated"] = generated_definitions(row["answers"])
@@ -1169,6 +1193,48 @@ def narrowed_lifetime(args, work, plan, lane, tree, result):
         sections["narrowed"].update(label="narrowed", selectedModule=plan["narrowedRoot"])
         sections["narrowed"]["mainModules"]["sdk"] = sdk
     lifetime["runtime"] = owner.record()
+
+
+def verify_navigation_plan(path, lane, candidate, started, system, repeats):
+    """Check a navigation plan against the calibration inside the full lane's own oracle; return its limits."""
+    require, plan = verdicts.require, profiles.load(path)
+    record, limits = lane.record, plan.get("max")
+    require(plan.get("format") == 1 and plan.get("candidateSHA256") == candidate
+            and plan.get("baselineSHA256") == lane.oracleSHA256,
+            "the navigation plan names different candidate or oracle bytes")
+    require(isinstance(limits, dict) and set(limits) == set(NAVIGATION_METRICS) and all(map(verdicts.metric, limits.values())),
+            "the navigation plan must limit exactly " + ", ".join(NAVIGATION_METRICS))
+    calibration = record.get("calibration")
+    require(isinstance(calibration, dict) and calibration.get("system") == system
+            and calibration.get("cacheStates") == runtime.CACHE_STATES,
+            "the oracle was not calibrated on this host with these cache states")
+    load_limit = plan.get("maxReferenceLoad1Before")
+    verdicts.require_reference_start(calibration.get("loadBefore"), load_limit, "navigation calibration")
+    require(verdicts.load_observation(calibration.get("loadAfter")), "missing reference host load after the calibration")
+    require(lane.spec.get("warmRepeats") == repeats, "the calibration ran other warm rounds than this run")
+    measured = runtime.navigation_metrics(record["runtime"], record["answers"], repeats)
+    require(measured == record["metrics"] and all(verdicts.metric(measured.get(name)) for name in NAVIGATION_METRICS),
+            "the calibration lacks a limited metric or differs from its raw timing evidence")
+    timestamp = verdicts.parse_timestamp
+    require(timestamp(record["recordedAt"]) < timestamp(plan["frozenAt"]) < timestamp(started),
+            "the navigation plan must be frozen after the calibration and before this run")
+    return {"planSHA256": scale.digest(path), "baselineSHA256": lane.oracleSHA256, "max": limits,
+            "oracle": {name: measured[name] for name in NAVIGATION_METRICS}, "rule": plan.get("rule"),
+            "maxReferenceLoad1Before": load_limit}
+
+
+def navigation_budget(args, lane, repository, started):
+    """Return the frozen limits of the full lane, or why they do not apply."""
+    if args.navigation_plan is None:
+        return {"reason": "missing frozen navigation budget"}
+    try:
+        budget = verify_navigation_plan(args.navigation_plan, lane, scale.digest(args.broker), started,
+                                        runtime.observed_system(args.go, repository, reference=True), args.warm_repeats)
+        # The calibration timed its private gopls from a settled host, after the same preparation.
+        budget["loadBefore"] = runtime.reference_start(budget["maxReferenceLoad1Before"], args.timeout, "navigation candidate")
+        return budget
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        return {"reason": f"the navigation plan does not apply: {error}"}
 
 
 def edit_identity(args, lane, source, proof, repository, preparation):
@@ -1297,6 +1363,7 @@ def preflight(args, result):
     result["inputs"] = {
         "lanes": {key: {"scopeSHA256": file_digest(scope), "oracleSHA256": file_digest(record)}
                   for key, (scope, record) in supplied.items() if scope is not None},
+        "navigationPlanSHA256": file_digest(args.navigation_plan) if args.navigation_plan else None,
         "recoveryPlanSHA256": file_digest(args.recovery_plan) if args.recovery_plan else None,
         "baselineSHA256": file_digest(args.baseline) if args.baseline else None,
         # Each shared manifest is bound by Kubernetes' own entries, so another corpus's edits keep this record valid.
@@ -1379,7 +1446,7 @@ def scenarios(args, work, plan, lanes, prepared, repository, source, git_env, ob
         if "full" not in trees or "oracle" not in trees:
             return
         stage(result, ["full", "testExcluded", "hybridTestExcluded", "vendor"],
-              root_lifetime, args, work, plan, lanes, trees, result)
+              root_lifetime, args, work, plan, lanes, trees, repository, result)
         result["stage"] = "edits"
         stage(result, ["edits"], edits_stage, args, work, plan, full, trees["oracle"], trees["full"], prepared,
               source, result)
@@ -1405,6 +1472,8 @@ def parse_args(argv):
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--log-dir", type=Path, help="existing directory for the daemon logs")
     parser.add_argument("--warm-repeats", type=int, default=20, help="warm rounds for the full lane and the edits, 0 to 20")
+    parser.add_argument("--navigation-plan", type=Path,
+                        help="frozen limits for the full lane, from the calibration that --oracle records")
     parser.add_argument("--recovery-plan", type=Path, help="frozen live-edits recovery plan from campaign-control")
     parser.add_argument("--baseline", type=Path, help="campaign-control --calibrate result named by the plan")
     parser.add_argument("--timeout", type=int, default=600)

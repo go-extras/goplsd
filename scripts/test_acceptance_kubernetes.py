@@ -87,6 +87,7 @@ def complete_result():
     full["metrics"] = dict.fromkeys(("firstCorrectAnswerMs", "warmDefinitionP50Ms", "warmDefinitionP95Ms",
                                      "warmReferencesP50Ms", "warmReferencesP95Ms", "sampledCPUSeconds",
                                      "peakSampledMemoryBytes", "steadyMemoryBytes"), 10.0)
+    full["navigationBudget"] = {"max": dict.fromkeys(kubernetes.NAVIGATION_METRICS, 20)}
     excluded = lane("testExcluded", answers, context="ctx-b")
     excluded["initialization"] = {"attempts": [initialized(30.0)]}
     narrowed = lane("narrowed", {"api-runtime-object": {"definition": [span("repository", "x.go")]}}, modules=1)
@@ -362,6 +363,13 @@ class ReduceTests(unittest.TestCase):
              "lifecycleMetrics", "FAIL"),
             (lambda sections: (sections["edits"].update(recoveryVerdict={"status": "FAIL", "reason": "over budget"}),
                                sections["full"]["metrics"].update(warmReferencesP95Ms=None)), "lifecycleMetrics", "FAIL"),
+            (lambda sections: sections["full"].update(navigationBudget={"reason": "no plan"}), "lifecycleMetrics", "BLOCKED"),
+            (lambda sections: sections["full"].pop("navigationBudget"), "lifecycleMetrics", "BLOCKED"),
+            (lambda sections: sections["full"]["metrics"].update(warmDefinitionP95Ms=20.5), "lifecycleMetrics", "FAIL"),
+            (lambda sections: sections["full"]["metrics"].update(firstCorrectAnswerMs=21, warmDefinitionP95Ms=None),
+             "lifecycleMetrics", "FAIL"),
+            (lambda sections: sections["edits"]["restart"]["warmMetrics"].update(peakSampledMemoryBytes=21),
+             "lifecycleMetrics", "FAIL"),
         ]
         for change, criterion, status in cases:
             with self.subTest(criterion=criterion, status=status):
@@ -865,8 +873,8 @@ class StatusMappingTests(unittest.TestCase):
             scope.write_text("{}")
             args = SimpleNamespace(scope=scope, oracle=base / "missing.json", test_excluded_scope=None,
                                    test_excluded_oracle=None, narrowed_scope=scope, narrowed_oracle=scope,
-                                   recovery_plan=None, baseline=None, backend=scope, manifest=scope, go=scope,
-                                   broker=scope, prepared=base)
+                                   recovery_plan=None, baseline=None, navigation_plan=None, backend=scope,
+                                   manifest=scope, go=scope, broker=scope, prepared=base)
             result = {}
             with mock.patch.object(kubernetes.runtime, "observed_system", return_value={"logicalCPUs": 8}) as observed:
                 kubernetes.preflight(args, result)
@@ -1116,6 +1124,75 @@ class EditStageTests(unittest.TestCase):
         edits = result["sections"]["edits"]
         self.assertEqual(edits["status"], "FAIL")
         self.assertEqual(edits["recoveryVerdict"]["status"], "BLOCKED")
+
+
+class NavigationPlanTests(unittest.TestCase):
+    system = {"logicalCPUs": 6}
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="k8s-plan-")
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "plan.json"
+        answers = {"a": {"definition": [span("checkout", "a.go")], "references": [span("checkout", "a.go")]}}
+        operations = [{"operation": operation, "probe": "a", "round": number, "status": "returned", "startMs": 100.0 * number,
+                       "elapsedMs": 5.0} for number in range(21) for operation in ("definition", "references")]
+        recorded = {"memoryKind": "pssBytes", "operations": operations, "resourceSampleLimitReached": False,
+                    "ownedProcessSamples": [{"startMs": 1.0, "cpuSeconds": 2.0, "pssBytes": 1000}]}
+        self.record = {"answers": answers, "runtime": recorded, "recordedAt": "2026-12-11T10:00:00+00:00",
+                       "metrics": kubernetes.runtime.navigation_metrics(recorded, answers, 20),
+                       "calibration": {"system": self.system, "cacheStates": kubernetes.runtime.CACHE_STATES,
+                                       "loadBefore": [1.0, 1.0, 1.0], "loadAfter": [2.0, 1.0, 1.0]}}
+        self.plan = {"format": 1, "candidateSHA256": "c", "baselineSHA256": "o", "frozenAt": "2026-12-11T10:01:00+00:00",
+                     "rule": {"timeFactor": 2.0, "memoryFactor": 1.5}, "maxReferenceLoad1Before": 6,
+                     "max": {"firstCorrectAnswerMs": 10, "warmDefinitionP95Ms": 10, "warmReferencesP95Ms": 10,
+                             "peakSampledMemoryBytes": 1500}}
+
+    def verify(self, repeats=20, system=None, started="2026-12-11T10:02:00+00:00"):
+        self.path.write_text(json.dumps(self.plan), encoding="utf-8")
+        bound = SimpleNamespace(record=self.record, oracleSHA256="o", spec={"warmRepeats": 20})
+        return kubernetes.verify_navigation_plan(self.path, bound, "c", started, system or self.system, repeats)
+
+    def test_a_plan_frozen_from_the_oracle_calibration_applies(self):
+        budget = self.verify()
+        self.assertEqual(budget["max"], self.plan["max"])
+        self.assertEqual(budget["oracle"]["peakSampledMemoryBytes"], 1000)
+
+    def test_a_plan_for_other_inputs_does_not_apply(self):
+        def limits(**changes):
+            return lambda: self.plan["max"].update(changes)
+
+        cases = [
+            (lambda: self.plan.update(candidateSHA256="other"), "different candidate or oracle"),
+            (lambda: self.plan.update(baselineSHA256="other"), "different candidate or oracle"),
+            (lambda: self.plan["max"].pop("warmDefinitionP95Ms"), "must limit exactly"),
+            (limits(steadyMemoryBytes=1), "must limit exactly"),
+            (limits(warmDefinitionP95Ms=float("inf")), "must limit exactly"),
+            (lambda: self.record.update(calibration=None), "not calibrated on this host"),
+            (lambda: self.record["calibration"].update(system={"logicalCPUs": 8}), "not calibrated on this host"),
+            (lambda: self.record["calibration"].update(loadBefore=[7.0, 1.0, 1.0]), "load"),
+            (lambda: self.record["calibration"].pop("loadAfter"), "load after the calibration"),
+            (lambda: self.record["metrics"].update(warmDefinitionP95Ms=50.0), "differs from its raw timing"),
+            (lambda: self.plan.update(frozenAt="2026-12-11T09:59:00+00:00"), "frozen after the calibration"),
+            (lambda: self.plan.update(frozenAt="2026-12-11T10:03:00+00:00"), "before this run"),
+        ]
+        for change, message in cases:
+            with self.subTest(message=message):
+                self.setUp()
+                change()
+                with self.assertRaisesRegex(ValueError, message):
+                    self.verify()
+        self.setUp()
+        with self.assertRaisesRegex(ValueError, "other warm rounds"):
+            self.verify(repeats=10)
+
+    def test_a_missing_or_unusable_plan_leaves_no_limits(self):
+        args = SimpleNamespace(navigation_plan=None)
+        self.assertEqual(kubernetes.navigation_budget(args, None, Path("."), "now"), {"reason": "missing frozen navigation budget"})
+        args = SimpleNamespace(navigation_plan=self.path, broker=self.path, go="go", warm_repeats=20, timeout=1)
+        with mock.patch.object(kubernetes.runtime, "observed_system", return_value=self.system):
+            budget = kubernetes.navigation_budget(args, None, Path("."), "now")
+        self.assertNotIn("max", budget)
+        self.assertIn("the navigation plan does not apply", budget["reason"])
 
 
 class VendorScenarioTests(unittest.TestCase):
