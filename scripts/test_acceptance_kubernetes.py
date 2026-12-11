@@ -941,6 +941,12 @@ class WorktreeCleanupTests(unittest.TestCase):
             self.enter(fail)
         self.assertEqual(self.calls.count(("worktree", "remove")), 2)
 
+    def test_only_entries_under_the_work_directory_are_owned(self):
+        roots = [self.work, self.work / "oracle", self.work.with_name("trees-other") / "oracle"]
+        self.listed = "".join(f"worktree {root.as_posix()}\nHEAD {'0' * 40}\n\n" for root in roots)
+        with mock.patch.object(kubernetes.scale, "git", self.git):
+            self.assertEqual(kubernetes.registered_worktrees(Path("/repository"), self.work, {}), [roots[1].as_posix()])
+
     def test_entries_left_after_the_cleanup_are_recorded(self):
         self.keep = True
         self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'oracle'}\nprunable\n"
@@ -1449,7 +1455,7 @@ class WorkspaceFixtureTests(unittest.TestCase):
                 scale.git(self.repository, "worktree", "lock", str(roots[0]), env=git_env)
                 shutil.rmtree(roots[1])
             listed = scale.git(self.repository, "worktree", "list", "--porcelain", env=git_env)
-            self.assertIn(f"worktree {foreign}\n", listed)
+            self.assertIn(f"worktree {foreign.as_posix()}\n", listed)
             self.assertEqual(listed.count("worktree "), 2)
             self.assertEqual(len(problems), 1)
             self.assertIn("git worktree remove oracle failed", problems[0])

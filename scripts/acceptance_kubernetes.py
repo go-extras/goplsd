@@ -624,10 +624,11 @@ def git_environment():
 
 def registered_worktrees(repository, work, env):
     """List the worktrees of repository that are registered under work."""
-    prefix = str(work.resolve()) + os.sep
+    work = work.resolve()
     listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
     roots = [line.removeprefix("worktree ") for line in listed.splitlines() if line.startswith("worktree ")]
-    return [root for root in roots if root.startswith(prefix)]
+    # Git prints forward slashes on Windows too, so compare paths rather than text.
+    return [root for root in roots if Path(root) != work and Path(root).is_relative_to(work)]
 
 
 @contextmanager
