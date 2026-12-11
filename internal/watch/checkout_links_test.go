@@ -168,6 +168,10 @@ func TestCheckoutLinkKeepsItsBoundary(t *testing.T) {
 			options.LinkExcludedRoots = []string{f.target}
 			return "../tests/ex/example_test.go"
 		},
+		"missing excluded file": func(_ *testing.T, f linkedCheckout, options *Options) string {
+			options.LinkExcludedRoots = []string{f.path("tests/ex/missing_test.go")}
+			return "../tests/ex/missing_test.go"
+		},
 		"nested worktree": func(t *testing.T, f linkedCheckout, _ *Options) string {
 			write(t, f.path("tests/.git"), "gitdir: elsewhere\n")
 			return "../tests/ex/example_test.go"
@@ -440,6 +444,14 @@ func TestCheckoutLinkReplacementDuringTheReadIsNotFollowed(t *testing.T) {
 			symlink(t, filepath.Join(f.outer, "foreign.go"), f.target)
 			return contract.CodeUnavailableRoot
 		},
+		"by a checkout that starts in its directory": func(t *testing.T, f linkedCheckout) contract.Code {
+			write(t, f.path("tests/ex/.git"), "gitdir: elsewhere\n")
+			return ""
+		},
+		"by a checkout that starts above it": func(t *testing.T, f linkedCheckout) contract.Code {
+			write(t, f.path("tests/.git"), "gitdir: elsewhere\n")
+			return ""
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
@@ -459,9 +471,10 @@ func TestCheckoutLinkReplacementDuringTheReadIsNotFollowed(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(location.linked, qt.IsNotNil)
 
-			code := replace(t, fixture)
-			assertCode(t, s.walkLinkedFile(location, fixture.link, false), code)
-			c.Assert(s.result.Entries, qt.HasLen, 0)
+			if code := replace(t, fixture); code != "" {
+				assertCode(t, s.walkLinkedFile(location, fixture.link, false), code)
+				c.Assert(s.result.Entries, qt.HasLen, 0)
+			}
 			assertCode(t, resolver.finish(true), contract.CodeNotReady)
 		})
 	}

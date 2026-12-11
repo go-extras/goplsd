@@ -46,6 +46,7 @@ type pathResolver struct {
 	visited      []*directoryCursor // Directories that this resolution used.
 	linked       bool               // The resolution uses the checkout's link authority.
 	checkout     map[string]bool    // Physical directories proven to belong to the checkout.
+	unmarked     []unmarkedDirectory
 }
 
 type resolvedPath struct {
@@ -143,6 +144,9 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 				return resolvedPath{}, err
 			}
 		}
+		if r.linked && r.scanner.linksRefuse(candidate) {
+			return resolvedPath{}, failure(contract.CodePermissionDenied, nil)
+		}
 		info, err := cursor.root.Lstat(component)
 		if err != nil {
 			if missingRoot && errors.Is(err, os.ErrNotExist) {
@@ -151,7 +155,7 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 			return resolvedPath{}, failure(contract.CodeUnavailableRoot, err)
 		}
 		if r.linked {
-			if err := r.checkoutEntry(cursor.root, candidate, info); err != nil {
+			if err := withoutGitIdentity(cursor.root, info); err != nil {
 				return resolvedPath{}, err
 			}
 		}
@@ -320,6 +324,12 @@ func (r *pathResolver) finish(verify bool) (err error) {
 				}
 			}
 			err = errors.Join(err, unchangedEntry(observation.parent, observation.name, observation.info))
+		}
+		for _, directory := range r.unmarked {
+			if markErr := withoutGitEntry(directory.root, directory.name); markErr != nil {
+				// It became another checkout after the resolution accepted it.
+				err = errors.Join(err, failure(contract.CodeNotReady, markErr))
+			}
 		}
 	}
 	for _, directory := range slices.Backward(r.opened) {

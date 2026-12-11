@@ -141,7 +141,7 @@ func (r *pathResolver) checkoutDirectory(cursor *directoryCursor) error {
 	if relative == "." {
 		return nil
 	}
-	if err := withoutGitEntry(cursor.root, "."); err != nil {
+	if err := r.unmarkedDirectory(cursor.root, "."); err != nil {
 		return err
 	}
 	// A resolution can start below directories that it never opened.
@@ -149,7 +149,7 @@ func (r *pathResolver) checkoutDirectory(cursor *directoryCursor) error {
 		if r.checkout[filepath.Join(checkout.physical, parent)] {
 			break
 		}
-		if err := withoutGitEntry(checkout.root, parent); err != nil {
+		if err := r.unmarkedDirectory(checkout.root, parent); err != nil {
 			return err
 		}
 	}
@@ -157,6 +157,21 @@ func (r *pathResolver) checkoutDirectory(cursor *directoryCursor) error {
 		r.checkout = make(map[string]bool)
 	}
 	r.checkout[cursor.physical] = true
+	return nil
+}
+
+// unmarkedDirectory names a directory that had no .git entry. finish checks it
+// again, because a new entry does not change the directory's identity.
+type unmarkedDirectory struct {
+	root *os.Root
+	name string
+}
+
+func (r *pathResolver) unmarkedDirectory(root *os.Root, name string) error {
+	if err := withoutGitEntry(root, name); err != nil {
+		return err
+	}
+	r.unmarked = append(r.unmarked, unmarkedDirectory{root: root, name: name})
 	return nil
 }
 
@@ -175,12 +190,15 @@ func (s *scanner) linksExclude(path string) bool {
 	return slices.ContainsFunc(s.options.excludedLinks, func(root string) bool { return Within(root, path) })
 }
 
-// checkoutEntry refuses excluded names and the checkout's own .git entry. The
-// identity check covers spellings that the filesystem folds into .git.
-func (r *pathResolver) checkoutEntry(parent *os.Root, path string, info fs.FileInfo) error {
-	if strings.EqualFold(filepath.Base(path), ".git") || r.scanner.linksExclude(path) {
-		return failure(contract.CodePermissionDenied, nil)
-	}
+// linksRefuse reports whether a name is closed to links whether or not it
+// exists: an excluded one, and the checkout's own .git entry.
+func (s *scanner) linksRefuse(path string) bool {
+	return strings.EqualFold(filepath.Base(path), ".git") || s.linksExclude(path)
+}
+
+// withoutGitIdentity refuses an entry that is the .git entry of its parent
+// under a spelling that the filesystem folds into that name, or a hard link to it.
+func withoutGitIdentity(parent *os.Root, info fs.FileInfo) error {
 	if git, err := parent.Lstat(".git"); err == nil && os.SameFile(git, info) {
 		return failure(contract.CodePermissionDenied, nil)
 	}

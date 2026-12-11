@@ -71,6 +71,12 @@ func TestLinkedFileIsReadUnderItsLinkName(t *testing.T) {
 	assertCode(t, err, contract.CodeNotReady)
 	_, err = ResolveReadURI(policy, watch.PathURI(link))
 	assertCode(t, err, contract.CodeNotReady)
+
+	// This also holds when the later target is in a read root.
+	c.Assert(os.Remove(link), qt.IsNil)
+	requireSymlink(t, "own.go", link)
+	_, err = ResolveReadURI(policy, watch.PathURI(link))
+	assertCode(t, err, contract.CodeNotReady)
 }
 
 func TestLinkedFileHasNoEditAuthority(t *testing.T) {

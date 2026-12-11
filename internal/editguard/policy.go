@@ -153,6 +153,10 @@ func (v *validator) target(path string, edit bool) (string, error) {
 	if edit && (linked || v.policy.Snapshot.LinkedTarget(resolved)) {
 		return "", v.failure(contract.CodePermissionDenied, nil)
 	}
+	if linked && link.target != resolved {
+		// The link changed after the inventory that this policy holds.
+		return "", v.failure(contract.CodeNotReady, nil)
+	}
 	roots := v.policy.ReadRoots
 	if edit {
 		roots = v.policy.EditRoots
@@ -176,10 +180,6 @@ func (v *validator) target(path string, edit bool) (string, error) {
 		}
 	}
 	if !allowed && linked {
-		if link.target != resolved {
-			// The link changed after the inventory that this policy holds.
-			return "", v.failure(contract.CodeNotReady, nil)
-		}
 		resolved, allowed = link.path, true
 	}
 	if !allowed {
