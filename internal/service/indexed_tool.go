@@ -282,7 +282,11 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}
 	if !snapshot {
-		path, err = canonicalSource(inputs, path)
+		var inventory watch.Snapshot
+		if inputs != nil {
+			inventory = inputs.inventory
+		}
+		path, err = inventory.SourceName(path, project.CanonicalPath)
 		if err != nil {
 			return nil, contract.NewError(contract.CodePermissionDenied, identity, err)
 		}
@@ -339,23 +343,6 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 		locations = append(locations, location)
 	}
 	return locations, nil
-}
-
-// canonicalSource resolves a requested source to the name that the index uses.
-// A link to a checkout file outside the read roots has no other readable name,
-// so it keeps its own name below the canonical parent directory.
-func canonicalSource(inputs *lineDirectiveInputs, path string) (string, error) {
-	if inputs != nil && inputs.inventory.HasAliases {
-		parent, err := project.CanonicalPath(filepath.Dir(path))
-		if err != nil {
-			return "", err
-		}
-		link := filepath.Join(parent, filepath.Base(path))
-		if _, linked := inputs.inventory.LinkedFile(link); linked {
-			return link, nil
-		}
-	}
-	return project.CanonicalPath(path)
 }
 
 // validateSavedPosition reads the origin file through the generation's read

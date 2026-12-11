@@ -3,6 +3,7 @@ package editor
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -82,6 +83,28 @@ func TestMapLSPURIsLeavesConfigurationAndUnknownNativeFieldsOpaque(t *testing.T)
 	c.Assert(err, qt.IsNil)
 	c.Assert(strings.Count(string(mapped), long), qt.Equals, 1)
 	c.Assert(strings.Count(string(mapped), short), qt.Equals, 5)
+}
+
+func TestNativeURIKeepsTheNameOfALinkedFile(t *testing.T) {
+	c := qt.New(t)
+	f, link, target := linkedProxy(t)
+	s := f.session
+	c.Assert(s.nativeURI(watch.PathURI(link)), qt.Equals, watch.PathURI(link))
+
+	// Aliases of the directory and links inside the module are still resolved.
+	alias := filepath.Join(t.TempDir(), "alias")
+	c.Assert(os.Symlink(filepath.Dir(link), alias), qt.IsNil)
+	aliased := watch.PathURI(filepath.Join(alias, filepath.Base(link)))
+	c.Assert(s.nativeURI(aliased), qt.Equals, watch.PathURI(link))
+	c.Assert(s.clientURIs[watch.PathURI(link)], qt.Equals, aliased)
+	own, inside := filepath.Join(filepath.Dir(link), "own.go"), filepath.Join(filepath.Dir(link), "inside.go")
+	c.Assert(os.WriteFile(own, []byte("package source\n"), 0o600), qt.IsNil)
+	c.Assert(os.Symlink("own.go", inside), qt.IsNil)
+	snapshot, err := watch.Scan(t.Context(), s.watchOptions)
+	c.Assert(err, qt.IsNil)
+	s.inventory = snapshot
+	c.Assert(s.nativeURI(watch.PathURI(inside)), qt.Equals, watch.PathURI(own))
+	c.Assert(s.nativeURI(watch.PathURI(target)), qt.Equals, watch.PathURI(target))
 }
 
 func TestWindowsWorkspaceFoldersCallbackReturnsNativePath(t *testing.T) {

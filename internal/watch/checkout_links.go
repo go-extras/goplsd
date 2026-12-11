@@ -226,6 +226,23 @@ func (s Snapshot) LinkedFile(path string) (target string, linked bool) {
 	return target, true
 }
 
+// SourceName resolves path to the name that the inventory uses for it, where
+// canonical removes links and other spellings. A linked file has no other
+// readable name, so it keeps its own name below its canonical parent directory.
+func (s Snapshot) SourceName(path string, canonical func(string) (string, error)) (string, error) {
+	if s.HasAliases {
+		parent, err := canonical(filepath.Dir(path))
+		if err != nil {
+			return "", err
+		}
+		link := filepath.Join(parent, filepath.Base(path))
+		if _, linked := s.LinkedFile(link); linked {
+			return link, nil
+		}
+	}
+	return canonical(path)
+}
+
 // LinkedTarget reports whether path is the target of a linked file outside the
 // read roots. Such a file is readable under its link name and never editable.
 func (s Snapshot) LinkedTarget(path string) bool {

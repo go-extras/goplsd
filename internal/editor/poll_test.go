@@ -327,13 +327,16 @@ func TestEditorPollAttributesNativeFenceTimeoutWithoutLosingOverlay(t *testing.T
 	c.Check(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
 }
 
-func TestEditorPollReportsLinkedFilesUnderTheirLinkName(t *testing.T) {
+// linkedProxy selects a module whose linked.go is a link to source.go, which
+// lies in the checkout but outside the module.
+func linkedProxy(t *testing.T) (f *proxyFixture, link, target string) {
+	t.Helper()
 	c := qt.New(t)
-	f := refreshingProxy(t)
+	f = refreshingProxy(t)
 	s := f.session
 	checkout := s.spec.Root
-	module, target := filepath.Join(checkout, "module"), filepath.Join(checkout, "source.go")
-	link := filepath.Join(module, "linked.go")
+	module := filepath.Join(checkout, "module")
+	link, target = filepath.Join(module, "linked.go"), filepath.Join(checkout, "source.go")
 	c.Assert(os.Mkdir(module, 0o700), qt.IsNil)
 	if err := os.Symlink(filepath.FromSlash("../source.go"), link); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
@@ -344,6 +347,13 @@ func TestEditorPollReportsLinkedFilesUnderTheirLinkName(t *testing.T) {
 	s.watchOptions = options
 	s.inventory, err = watch.Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
+	return f, link, target
+}
+
+func TestEditorPollReportsLinkedFilesUnderTheirLinkName(t *testing.T) {
+	c := qt.New(t)
+	f, link, target := linkedProxy(t)
+	s := f.session
 	open := func(path string) error {
 		return change(t, s, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": watch.PathURI(path), "version": 1, "text": "package unsaved\n"}})
 	}
