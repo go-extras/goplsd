@@ -69,7 +69,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 	bracketExports := exports && p.inputs != nil && p.goHeaders && e.maxFiles > 0
 	start := time.Now()
 	order, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs,
-		exports && (!bracketExports || reuseObservation))
+		exports && (!bracketExports || reuseObservation), nil)
 	if err != nil {
 		return discoveredInputs{}, err
 	}
@@ -80,6 +80,11 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		stats.ExportsDeferred++
 	}
 	stats.elapsed("discovery", start)
+	var cache *cacheQuery
+	if !exports && !e.dryRunsExports(p) {
+		cache = e.queryCache(ctx, p, order)
+		defer cache.stop()
+	}
 	discovery := discoveredInputs{order: order}
 	defer func() {
 		if resultErr != nil && (prior == nil || discovery.external != prior.external) {
@@ -182,7 +187,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			stats.MetadataMatches++
 			return discovery, nil
 		}
-		complete, err := e.listObservedExports(ctx, p, stats, discovery.external, discovery.inputs)
+		complete, err := e.listObservedExports(ctx, p, stats, discovery.external, discovery.inputs, nil)
 		if err == nil && !sameGraph(order, complete) {
 			err = ErrInputsChanged
 		}
@@ -202,11 +207,12 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		// The manager has already observed the checkout. The external scope
 		// must also be observed before the authoritative export listing starts.
 		if !exports {
-			discovery.exportListing = e.listExports(ctx, p, discovery.external, discovery.inputs, order)
+			inCache := cache.take(order, stats)
+			discovery.exportListing = e.listExports(ctx, p, discovery.external, discovery.inputs, order, inCache)
 		}
 		return discovery, nil
 	}
-	confirmed, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, exports)
+	confirmed, err := packageOrder(ctx, e.goPath, p.Root, environment, p.Tags, e.tests, e.maxBytes, stats, p.selection, p.inputs, exports, nil)
 	if err != nil {
 		return discoveredInputs{}, err
 	}

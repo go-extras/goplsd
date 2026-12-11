@@ -106,7 +106,7 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 		return discoveredInputs{}, false, nil
 	}
 	start = time.Now()
-	order, err := e.listObservedExports(ctx, p, stats, guessed.external, guessed.inputs)
+	order, err := e.listObservedExports(ctx, p, stats, guessed.external, guessed.inputs, nil)
 	stats.elapsed("stored-graph-confirm", start)
 	if err != nil {
 		guessed.external.close()

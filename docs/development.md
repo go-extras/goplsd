@@ -1437,7 +1437,8 @@ The export listing asks only for packages whose exports the build cache
 already holds. A `go list -json=ImportPath,Stale,EmbedFiles` query over the same packages
 reports that without compiling anything. Other outside packages, for example
 all of them after a new module cache or build cache, are checked from source
-as gopls checks them. When discovery deferred their exports, the first checker
+as gopls checks them: only the declarations, because the index keeps no facts
+of these packages. When discovery deferred their exports, the first checker
 that imports one checks it, and every other such dependency the build has
 reached, in the order of the graph, so their sources can be parsed ahead too.
 Each becomes an artifact with its own export data, which the snapshot keeps
@@ -1465,6 +1466,16 @@ first proof. When discovery fixes the boundaries of unselected Go headers,
 the inventory keeps its reuse plan for those exact boundaries and the same
 pinned scope. An edit during listing rejects the build before it can publish
 or save artifacts for the changed inputs.
+
+On the first observed attach, the checks do not wait for the authoritative
+listing. While the external inventory is taken, a query asks Go which
+dependencies have exports in the build cache. The others are checked from
+observed source as soon as the inventory is ready, and only a check that
+imports a cached dependency waits for the listing to name its export. An
+answer that becomes outdated costs time but not correctness, because both ways
+to load a dependency give the same types. Publication still requires that the
+listing finishes, names the same packages and files, and finds the external
+scope unchanged. This applies to filtered profiles too.
 
 On the first observed attach of an unfiltered single-module checkout with
 SQLite and test indexing disabled, the authoritative graph listing can run

@@ -616,10 +616,6 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 			}
 		}
 	}
-	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: b.sizes, IgnoreFuncBodies: b.declarationsOnly}
-	if m := version.input.Module; m != nil && m.GoVersion != "" {
-		config.GoVersion = "go" + m.GoVersion
-	}
 	var info *types.Info
 	if b.declarationsOnly {
 		info = &types.Info{Defs: make(map[*ast.Ident]types.Object)}
@@ -629,6 +625,12 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 			Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
 			Implicits: make(map[ast.Node]types.Object),
 		}
+	}
+	// Without facts to index, only the declarations matter. gopls leaves out
+	// the function bodies of such packages too.
+	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: b.sizes, IgnoreFuncBodies: b.declarationsOnly || info == nil}
+	if m := version.input.Module; m != nil && m.GoVersion != "" {
+		config.GoVersion = "go" + m.GoVersion
 	}
 	start := time.Now()
 	b.stats.TypeChecks++
