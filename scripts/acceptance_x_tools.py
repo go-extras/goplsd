@@ -57,6 +57,7 @@ import acceptance_freshness as freshness
 import acceptance_guard as guard
 import acceptance_navigation as navigation
 import acceptance_profiles as profiles
+import acceptance_ptah as ptah
 import acceptance_restart as restart
 import acceptance_runtime as runtime
 import acceptance_verdict
@@ -404,13 +405,17 @@ def directive_verdict(definition, identity, line):
 
 
 def refused(row, codes=None):
-    """A refusal is a typed error with no locations, results or native fallback."""
-    return (isinstance(row, dict) and row.get("outcome") == "REFUSED" and not row.get("fallback")
-            and isinstance(row.get("errorCode"), str) and (codes is None or row["errorCode"] in codes))
+    """A refusal is a typed error with no locations, results or native fallback, seen before its deadline.
+
+    Without frozen codes any final code counts; a transient one refuses nothing.
+    """
+    return (isinstance(row, dict) and row.get("outcome") == "REFUSED" and not row.get("fallback") and not row.get("late")
+            and isinstance(row.get("errorCode"), str)
+            and (row["errorCode"] not in TRANSIENT if codes is None else row["errorCode"] in codes))
 
 
 def summary(row):
-    return {key: row.get(key) for key in ("kind", "outcome", "errorCode", "code", "engine", "fallback") if key in row}
+    return {key: row.get(key) for key in ("kind", "outcome", "errorCode", "code", "engine", "fallback", "late") if key in row}
 
 
 def refusal_verdict(rows, codes, label):
@@ -442,6 +447,8 @@ def batch_verdict(rows):
     for frontend, row in rows.items():
         if row.get("kind") != "error" or not isinstance(row.get("errorCode"), str):
             return "FAIL", f"the {frontend} mixed batch did not fail as a whole: {summary(row)}"
+        if row["errorCode"] in TRANSIENT:
+            return "FAIL", f"the {frontend} mixed batch was not judged, only refused with {row['errorCode']}"
         if row.get("results") or row.get("locations") or row.get("fallback"):
             return "FAIL", f"the {frontend} mixed batch returned partial results or a native fallback"
     return "PASS", None
@@ -519,11 +526,11 @@ def compare(observed, expected, label):
 
 
 def batch_sizes_verdict(rows):
-    if rows.get("operations", 0) < MAX_BATCH:
-        return "BLOCKED", f"the root lane has fewer than {MAX_BATCH} operations for a full batch"
     for size in ("1", str(MAX_BATCH)):
         if not (rows.get(size) or {}).get("matches"):
             return "FAIL", f"the {size}-query batches differ from the independent oracle"
+    if rows.get("operations", 0) < MAX_BATCH:
+        return "BLOCKED", f"the root lane has fewer than {MAX_BATCH} operations for a full batch"
     return "PASS", None
 
 
@@ -565,15 +572,17 @@ def performance_verdict(result, budget):
             or not DIGEST.fullmatch(str(budget.get("baselineSHA256"))) or frozen is None or not frozen < started):
         return "BLOCKED", "the budget was not frozen for this candidate before the run", observed
     limits = budget.get("max") or {}
+    exceeded = sorted(name for name, value in observed.items() if acceptance_verdict.metric(value)
+                      and acceptance_verdict.metric(limits.get(name)) and value > limits[name])
+    if exceeded:
+        # A measured breach stands even when another limit or metric is missing.
+        return "FAIL", "exceeded frozen limits: " + ", ".join(exceeded), observed
     missing = sorted(name for name in BUDGET_METRICS if not acceptance_verdict.metric(limits.get(name)))
     if missing:
         return "BLOCKED", "the budget lacks limits: " + ", ".join(missing), observed
     unmeasured = sorted(name for name, value in observed.items() if not acceptance_verdict.metric(value))
     if unmeasured:
         return "BLOCKED", "metrics were not recorded: " + ", ".join(unmeasured), observed
-    exceeded = sorted(name for name, value in observed.items() if value > limits[name])
-    if exceeded:
-        return "FAIL", "exceeded frozen limits: " + ", ".join(exceeded), observed
     return "PASS", None, observed
 
 
@@ -605,13 +614,16 @@ def reduce_result(result, budget=None):
     for name, needed in CRITERIA.items():
         statuses, reasons = [], []
         for cell, check in needed:
-            row = (cells.get(cell) or {}).get("checks", {}).get(check)
-            if row is None:
-                # A check missing from a failed or blocked cell takes that cell's outcome.
-                row = (cells.get(cell) or {}).get("error") or ["BLOCKED", "no evidence"]
+            row = (cells.get(cell) or {}).get("checks", {}).get(check) or ["BLOCKED", "no evidence"]
             statuses.append(row[0])
             if row[0] != "PASS":
                 reasons.append(f"{cell}.{check}: {row[1]}")
+        for cell in dict.fromkeys(cell for cell, _ in needed):
+            # The error may follow the cell's last check, as a failed restore does, so it counts next to the checks.
+            error = (cells.get(cell) or {}).get("error")
+            if error:
+                statuses.append(error[0])
+                reasons.append(f"{cell}: {error[1]}")
         criteria[name] = {"status": worst(statuses), "reason": "; ".join(reasons) or None}
     status, reason, observed = performance_verdict(result, budget)
     criteria["performance"] = {"status": status, "reason": reason, "observed": observed}
@@ -874,7 +886,6 @@ def clones(repository, revision, work, names, problems):
                 scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
             except (OSError, subprocess.SubprocessError) as error:
                 problems.append(f"git worktree remove {root.name} failed: {error}")
-        # prune drops only entries whose directory is gone, so delete what remove left behind first.
         for name in names:
             if (work / name).exists():
                 try:
@@ -882,16 +893,21 @@ def clones(repository, revision, work, names, problems):
                 except OSError as error:
                     problems.append(f"could not delete worktree {name}: {error.strerror or error}")
         try:
-            scale.git(repository, "worktree", "prune", env=env)
-            listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+            listed = scale.git(repository, "worktree", "list", "--porcelain", "-z", env=env)
         except (OSError, subprocess.SubprocessError) as error:
-            problems.append(f"git worktree prune failed: {error}")
-        else:
-            prefix = str(work.resolve()) + os.sep
-            stale = [line for line in listed.splitlines()
-                     if line.startswith("worktree ") and line.removeprefix("worktree ").startswith(prefix)]
-            if stale:
-                problems.append(f"{len(stale)} worktree entries remain after prune")
+            problems.append(f"git worktree list failed: {error}")
+            listed = ""
+        # A failed command can leave an entry without its directory, locked when add was killed.
+        # git worktree prune would also drop the entries of worktrees this run does not own.
+        # Git prints forward slashes on Windows too, so compare paths rather than text.
+        owned = {(work / name).resolve() for name in names}
+        for field in listed.split("\0"):
+            left = field.removeprefix("worktree ")
+            if field.startswith("worktree ") and Path(left).resolve() in owned:
+                try:
+                    scale.git(repository, "worktree", "remove", "--force", "--force", left, env=env)
+                except (OSError, subprocess.SubprocessError) as error:
+                    problems.append(f"the entry of worktree {Path(left).name} remains: {error}")
 
 
 def changed(before, after, allowances):
@@ -1055,11 +1071,11 @@ def prepare_edits(args, fixture, nested_lane, nested_oracle, clone, ctx):
     return SimpleNamespace(lane=lane, baseline=baseline, states=states)
 
 
-def prepared_caches(fixture, root_lane, nested_lane):
-    """Name the root and nested profiles' module caches, without repeats."""
+def prepared_caches(fixture, specs):
+    """Name the module caches of the given prepared profiles, without repeats."""
     caches = {}
-    for key, lane in (("root", root_lane), ("nested", nested_lane)):
-        cache = Path(lane.spec["moduleCache"]).resolve(strict=True)
+    for key, spec in specs.items():
+        cache = Path(spec["moduleCache"]).resolve(strict=True)
         if not cache.is_dir():
             raise Blocked(f"the {fixture['profiles'][key]} module cache is not a directory")
         if cache not in caches.values():
@@ -1238,9 +1254,9 @@ def fill_workspace_cache(go, root, env, steps, timeout):
 
 
 def prepared_cache_record(prepared):
-    """Digest each prepared module cache again next to its digest from before the union was built."""
+    """Digest each prepared module cache again next to its digest from before the workspace was prepared."""
     record = {}
-    for name, row in (prepared or {}).items():
+    for name, row in prepared.items():
         try:
             after = cache_inventory(row["path"])
         except OSError as error:
@@ -1302,15 +1318,14 @@ def prepare_workspace(args, fixture, root_lane, nested_lane, clone, ctx):
     nor the nested cache holds. The driver therefore merges both caches into
     a union in its work directory, fills the union online with what the
     strict offline gate needs, and runs that gate. The oracles and the
-    daemon of the workspace cell read only the union; the prepared caches
-    are digested first, and the run compares them again at its end.
+    daemon of the workspace cell read only the union; run digests the
+    prepared caches first and compares them again at its end.
     """
     work = ctx.work / "workspace"
     work.mkdir()
     if root_lane.env["GOFLAGS"] != ONLINE_FILL["GOFLAGS"]:
         raise Blocked("the online workspace fill needs a readonly module-mode profile")
-    caches = prepared_caches(fixture, root_lane, nested_lane)
-    ctx.preparedCaches = {name: {"path": cache, "before": cache_inventory(cache)} for name, cache in caches.items()}
+    caches = prepared_caches(fixture, {"root": root_lane.spec, "nested": nested_lane.spec})
     union = work / "modcache"
     ctx.workspaceCache = {"union": union_module_cache(list(caches.values()), union)}
     baseline = guard.snapshot_checkout(clone)
@@ -1490,6 +1505,8 @@ def attached_peer(open_connection, timeout, retries=None):
             try:
                 # A failed attempt has already stopped its process when enter_context raises.
                 peer = stack.enter_context(open_connection())
+                if time.monotonic() >= deadline:
+                    raise navigation.CandidateFailure(f"a client attached only after the deadline, after the codes {observed}")
                 break
             except scale.RPCError as error:
                 if error.failure not in TRANSIENT or time.monotonic() >= deadline:
@@ -1546,13 +1563,16 @@ def ready_read(peer, lane, trace, deadline):
         mark = len(trace.operations)
         try:
             answers, context = read(peer, lane, trace)
-            return answers, context, retries
         except (scale.RPCError, ValueError) as error:
             code = failure_code(error)
             if code not in TRANSIENT or time.monotonic() >= deadline:
                 raise
             retries.append({"code": code, "operations": trace.operations[mark:]})
             del trace.operations[mark:]
+        else:
+            if time.monotonic() >= deadline:
+                raise navigation.CandidateFailure("the first read ended after its deadline")
+            return answers, context, retries
         time.sleep(.2)
 
 
@@ -1577,16 +1597,19 @@ def earlier(row, modules, successor):
 
 
 def converge(probe, expected, deadline, *, label, modules=1, successor=None, tolerated=TRANSIENT, since=None):
-    """Repeat a probe until the expected binding answers; its first answer must equal the oracle."""
+    """Repeat a probe until the expected binding answers before the deadline; its first answer must equal the oracle."""
     since = time.monotonic() if since is None else since
     retries = Counter()
     while True:
         row = probe()
+        finished = time.monotonic()
         if row["kind"] == "ok" and not earlier(row, modules, successor):
             if row["answers"] != expected:
                 raise navigation.CandidateFailure(compare(row["answers"], expected, label)[1])
+            if finished >= deadline:
+                raise navigation.CandidateFailure(f"{label} reached the expected state only after the deadline: {dict(retries)}")
             return {"identity": row["identity"], "mainModules": row["mainModules"],
-                    "elapsedMs": (time.monotonic() - since) * 1000, "retries": dict(retries)}
+                    "elapsedMs": (finished - since) * 1000, "retries": dict(retries)}
         if row["kind"] != "ok" and row["code"] not in tolerated:
             raise navigation.CandidateFailure(f"{label} ended with {row['code']!r}: {row.get('error')}")
         retries[row.get("code") or "earlier-state"] += 1
@@ -1608,11 +1631,14 @@ def existing_connection(probe, deadline, *, waiting=WAITING, watch=RETIRED_WATCH
 
     It waits while the connection reports a waiting code and stops at the
     first answer. After the first retired-binding error it keeps asking until
-    the deadline, cut to watch seconds, and at least once more.
+    the deadline, cut to watch seconds, and at least once more. A reply that
+    missed the uncut deadline is marked late.
     """
     outcomes, retired = [], False
     while True:
         outcome = probe()
+        if not retired and time.monotonic() >= deadline:
+            outcome = dict(outcome, late=True)
         outcomes.append(outcome)
         if outcome["kind"] != "error":
             return outcomes
@@ -1651,6 +1677,8 @@ def retired_verdict(outcomes, *, waiting=WAITING):
             return "FAIL", f"the existing connection reported {code!r} after a retired-binding error"
         elif code not in waiting:
             return "FAIL", f"the existing connection ended with {code!r}, not a retired-binding error"
+    if any(outcome.get("late") and outcome.get("code") not in waiting for outcome in outcomes):
+        return "FAIL", "the existing connection settled only after the deadline"
     if outcomes[-1].get("kind") == "ok":
         return "PASS", None
     if retired_at is None:
@@ -1661,12 +1689,16 @@ def retired_verdict(outcomes, *, waiting=WAITING):
 
 
 def refused_state(probe, deadline):
-    """Repeat a probe until it is refused with a final code; earlier answers predate the change."""
+    """Repeat a probe until it is refused with a final code; earlier answers predate the change.
+
+    A reply that missed the deadline is marked late, which refused does not accept.
+    """
     attempts = Counter()
     while True:
         row = probe()
-        if row["outcome"] == "REFUSED" and row["errorCode"] not in TRANSIENT or time.monotonic() >= deadline:
-            return dict(row, attempts=dict(attempts))
+        late = time.monotonic() >= deadline
+        if late or row["outcome"] == "REFUSED" and row["errorCode"] not in TRANSIENT:
+            return dict(row, attempts=dict(attempts), late=late)
         attempts[row["errorCode"] or row["outcome"]] += 1
         time.sleep(.2)
 
@@ -2451,7 +2483,7 @@ def run(args, work, result):
     result.update(stage="oracles", phase="oracles")
     ctx = SimpleNamespace(work=work, fixture=fixture, inputs=inputs, lanes={}, oracles={}, oracleTraces={}, blocked={},
                           positions=None, edits=None, workspace=None, method=None, mirrorProof=None, testKinds={},
-                          withoutTests=None, preparedCaches=None, workspaceCache=None)
+                          withoutTests=None, workspaceCache=None)
     cleanup = result.setdefault("cleanup", [])
     try:
         with guard.read_only_checkout(inputs.repository) as checkout:
@@ -2472,6 +2504,9 @@ def run(args, work, result):
                 if nested is not None and "nested" in ctx.oracles:
                     ctx.edits = oracle_step(ctx, ["parentEdits"], "parent edit oracles", prepare_edits, args, fixture,
                                             nested, ctx.oracles["nested"], trees["b"], ctx)
+                # The test-excluded daemon reads a cache of its own, so all three are compared, also without a workspace.
+                caches = {name: {"path": cache, "before": cache_inventory(cache)}
+                          for name, cache in prepared_caches(fixture, inputs.specs).items()}
                 if root is not None and nested is not None:
                     ctx.workspace = oracle_step(ctx, ["workspace"], "workspace oracles", prepare_workspace, args,
                                                 fixture, root, nested, trees["c"], ctx)
@@ -2482,8 +2517,7 @@ def run(args, work, result):
                 result["phase"] = "product"
                 product_cells(args, ctx, result)
                 # The workspace daemon read the union too, so the prepared caches are compared after it stopped.
-                if ctx.preparedCaches:
-                    result["preparedModuleCaches"] = prepared_cache_record(ctx.preparedCaches)
+                result["preparedModuleCaches"] = prepared_cache_record(caches)
     except guard.EvidenceError as error:
         raise evidence_failure(error, result) from error
 
@@ -2519,11 +2553,11 @@ def system_evidence(args):
 
 
 def write_result(path, result):
-    """Write the result file; an unexpected value in a reply must not lose the whole record."""
+    """Replace the result file once it is complete; an unexpected value in a reply must not lose the whole record."""
     try:
-        scale.dump(path, result)
+        ptah.write_result(path, result)
     except (TypeError, ValueError):
-        path.write_text(json.dumps(result, sort_keys=True, indent=2, default=str) + "\n", encoding="utf-8")
+        ptah.write_result(path, json.loads(json.dumps(result, sort_keys=True, default=str)))
 
 
 def scope_argument(text):
@@ -2568,6 +2602,12 @@ def parse_args(argv):
                 parser.error(f"{option} must name a new file with --calibrate")
     elif args.log_dir is None:
         parser.error("--log-dir is required unless --calibrate is given")
+    # The checkout guard ends before the results are written, and it would charge a log to the candidate.
+    repository = (args.prepared / "repository").resolve()
+    for option, target in (("--output", args.output), ("--log-dir", args.log_dir),
+                           ("--budget", args.budget if args.calibrate else None)):
+        if target is not None and target.resolve().is_relative_to(repository):
+            parser.error(f"{option} must be outside the prepared checkout")
     names = [name for name, _ in args.scope]
     if len(names) != len(set(names)):
         parser.error("each --scope profile must be unique")
@@ -2591,6 +2631,8 @@ def main(argv):
         args.extended, args.mode = False, "wall"
         if args.budget is not None:
             budget = json.loads(args.budget.read_text(encoding="utf-8"))
+            if not isinstance(budget, dict):
+                raise Blocked("--budget is not a JSON object")
         args.log_dir.mkdir(parents=True)
         with tempfile.TemporaryDirectory(prefix="si-x-tools-") as directory:
             run(args, Path(directory).resolve(), result)
@@ -2602,7 +2644,11 @@ def main(argv):
     except Exception as error:  # A malformed reply must still leave a result file.
         result.update(status=unexpected_status(result), reason=f"{type(error).__name__}: {error}")
     if result["cells"] and "criteria" not in result:
-        result["criteria"] = reduce_result(result, budget)["criteria"]
+        reduced = reduce_result(result, budget)
+        result["criteria"] = reduced["criteria"]
+        if reduced["status"] == "FAIL" and result["status"] != "FAIL":
+            # What the cells confirmed stands when a later step, such as the cleanup, ends the run.
+            result.update(status="FAIL", reason=f"{reduced['reason']} | {result['reason']}")
     write_result(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if result["status"] == "PASS" else 1
 

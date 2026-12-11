@@ -1217,10 +1217,14 @@ preregistered test-file refusals and the mixed batch, and only after that
 starts one owned daemon per lane, each with its own log in the new
 `--log-dir`. Edits happen in three disposable worktrees of the prepared
 checkout; the prepared checkout and the mirror must stay byte-identical.
+The worktrees are removed with their Git entries, and entries of other
+worktrees stay, also when their directory is missing. `--output` and
+`--log-dir` must lie outside the prepared checkout.
 A client that gets the documented initialization timeout (`-32803` with
 `timeout` or `not_ready`) is retried through a new `goplsd` process until
-the deadline. Only the two-folder LSP client, which must be refused at
-`initialize`, is started once.
+the deadline. An attach, a first read, an expected answer or a refusal that
+arrives only after its deadline fails. Only the two-folder LSP client, which
+must be refused at `initialize`, is started once.
 - `root` answers the catalog and fixture probes through one indexed client
   with five warm rounds, then through 1- and 16-query batches. The driver
   checks each answer between the timed requests and keeps the files it has
@@ -1278,8 +1282,9 @@ the deadline. Only the two-folder LSP client, which must be refused at
   records them as `importedDirectories`.
   Before any oracle reads the workspace, the same two commands run again
   with `GOPROXY=off`; a failure or a package error is BLOCKED and names the
-  command. The prepared caches are digested before the union is built and
-  again after the last cell; a difference blocks the evidence criterion.
+  command. The module caches of all three profiles are digested before the
+  union is built and again after the last cell; a difference blocks the
+  evidence criterion.
   The oracles must leave `go.work` and
   `go.work.sum` byte-identical to the bytes the product later receives. A
   new client must answer from two main modules before the existing
@@ -1294,18 +1299,22 @@ the deadline. Only the two-folder LSP client, which must be refused at
 
 An existing client passes when it answers the current state, possibly after
 `not_ready` or `timeout`, or when it reports a retired binding
-(`stale_generation`, `unknown_context` or `unavailable_root`). After the
-first retired code the driver keeps asking for up to 10 seconds and at
-least once more; every later reply must be a retired code or the current
-answer. An answer from the old state fails.
+(`stale_generation`, `unknown_context` or `unavailable_root`). The first
+such reply must arrive before the deadline. After the first retired code the
+driver keeps asking for up to 10 seconds and at least once more; every later
+reply must be a retired code or the current answer. An answer from the old
+state fails.
 
 The result maps each acceptance criterion of the issue to named cell checks.
-A missing check takes its cell's FAIL or BLOCKED outcome, or is BLOCKED; it
-is never PASS. An error before the first product cell starts, including an
+A missing check is BLOCKED, never PASS. An error that ends a cell counts
+against every criterion that reads the cell, also when it follows the cell's
+last check. An error before the first product cell starts, including an
 oracle that disagrees with the fixture and a guarded checkout that changes,
-is BLOCKED; after that, an unexplained error is FAIL. Every exit writes the
-result file, which carries the input digests and host facts recorded at the
-start of preflight. A worktree that cannot be removed is listed under
+is BLOCKED; after that, an unexplained error is FAIL. A failure that a cell
+confirmed stays FAIL when a later step loses its evidence. Every exit writes
+the result file, which carries the input digests and host facts recorded at
+the start of preflight and replaces an earlier file only once it is
+complete. A worktree or an entry that cannot be removed is listed under
 `cleanup` and blocks the evidence criterion. The first correct answer, warm
 p50 and p95, CPU and memory samples, store counters, recovery time, and
 coverage, refusal and fallback counts are recorded per cell. The performance
@@ -1314,9 +1323,10 @@ before the run: a JSON object with `format` 1, `corpus`, the broker's
 `candidateSHA256`, a `baselineSHA256`, a `frozenAt` time earlier than the
 run, and `max` values for `firstCorrectAnswerMs`, `warmDefinitionP95Ms`,
 `warmReferencesP95Ms`, `peakSampledMemoryBytes`,
-`restartFirstCorrectAnswerMs` and `recoveryMs`. Every fixture and catalog
-anchor occurs once in its file at the pinned revision; an anchor that does
-not resolve blocks the cells that use it. Prepare the three
+`restartFirstCorrectAnswerMs` and `recoveryMs`. A measured value over its
+limit fails even when another limit or metric is missing. Every fixture and
+catalog anchor occurs once in its file at the pinned revision; an anchor
+that does not resolve blocks the cells that use it. Prepare the three
 profiles with `prepare-profile --native-preflight`, and create the
 `--output` directory first.
 
@@ -1346,10 +1356,11 @@ oracle's measurement, the memory limit 1.5 times, and the recovery limit
 twice the calibrated recovery, each rounded up to an integer. It records
 `rule`, the `oracle` values, `max`, the broker's `candidateSHA256`, the raw
 file's SHA-256 as `baselineSHA256` and `frozenAt`, and is the file the
-candidate run reads with `--budget`. Both files must be new. A calibration
-that cannot measure every metric writes its raw record as BLOCKED with the
-reason, writes no budget and exits 1. Calibrate on the host that runs the
-candidate, with the same broker binary, then run the candidate.
+candidate run reads with `--budget`. Both files must be new and lie outside
+the prepared checkout. A calibration that cannot measure every metric writes
+its raw record as BLOCKED with the reason, writes no budget and exits 1.
+Calibrate on the host that runs the candidate, with the same broker binary,
+then run the candidate.
 
 ```sh
 python3 scripts/acceptance_x_tools.py --calibrate --prepared "$source" \

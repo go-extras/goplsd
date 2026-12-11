@@ -130,6 +130,21 @@ def probe(rows):
     return lambda: rows.pop(0) if len(rows) > 1 else rows[0]
 
 
+@contextmanager
+def slow_clock(seconds):
+    """Let time pass only inside the replies of the wrapped function, seconds for each."""
+    now = [1000.0]
+
+    def slow(function):
+        def reply(*arguments, **keywords):
+            now[0] += seconds
+            return function(*arguments, **keywords)
+        return reply
+
+    with mock.patch.object(xtools.time, "monotonic", lambda: now[0]), mock.patch.object(xtools.time, "sleep"):
+        yield slow
+
+
 def passing_result():
     cells = {}
     for name, needed in xtools.CRITERIA.items():
@@ -301,6 +316,8 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(xtools.batch_verdict({"indexed": dict(whole, results=1)})[0], "FAIL")
         self.assertEqual(xtools.batch_verdict({"indexed": dict(whole, kind="ok", errorCode=None)})[0], "FAIL")
         self.assertEqual(xtools.batch_verdict({"indexed": dict(whole, fallback=True)})[0], "FAIL")
+        # A client that is only not ready has not judged the batch.
+        self.assertEqual(xtools.batch_verdict({"indexed": dict(whole, errorCode="not_ready")})[0], "FAIL")
         self.assertEqual(xtools.batch_verdict({})[0], "BLOCKED")
 
     def test_test_files_are_classified_by_package_clause(self):
@@ -346,6 +363,7 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(verdict({"indexed": {"boundary": refused, "inside": refused}})[0], "FAIL")
         self.assertEqual(verdict({"indexed": {"boundary": answered, "inside": dict(refused, errorCode=None)}})[0], "FAIL")
         self.assertEqual(verdict({"indexed": {"boundary": answered, "inside": dict(refused, fallback=True)}})[0], "FAIL")
+        self.assertEqual(verdict({"indexed": {"boundary": answered, "inside": dict(refused, errorCode="timeout")}})[0], "FAIL")
         self.assertEqual(verdict({})[0], "BLOCKED")
 
     def test_preregistered_refusals_use_each_declared_code(self):
@@ -371,6 +389,8 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(xtools.batch_sizes_verdict(passing)[0], "PASS")
         self.assertEqual(xtools.batch_sizes_verdict(dict(passing, operations=15))[0], "BLOCKED")
         self.assertEqual(xtools.batch_sizes_verdict(dict(passing, **{"16": {"matches": False}}))[0], "FAIL")
+        # A wrong answer is not excused by a lane that is too small for a full batch.
+        self.assertEqual(xtools.batch_sizes_verdict(dict(passing, operations=15, **{"1": {"matches": False}}))[0], "FAIL")
 
     def test_steady_memory_uses_warm_samples(self):
         record = {"memoryKind": "pssBytes",
@@ -416,6 +436,27 @@ class ReducerTests(unittest.TestCase):
         self.assertEqual(reduced["status"], "FAIL")
         result["cells"]["workspace"] = xtools.blocked_cell("no oracle")
         self.assertEqual(xtools.reduce_result(result, budget())["criteria"]["pathScope"]["status"], "BLOCKED")
+
+    def test_a_measured_breach_fails_when_other_metrics_or_limits_are_missing(self):
+        result = passing_result()
+        del result["cells"]["parentEdits"]["metrics"]
+        self.assertEqual(xtools.performance_verdict(result, budget())[0], "BLOCKED")
+        status, reason, _ = xtools.performance_verdict(result, budget(warmDefinitionP95Ms=1))
+        self.assertEqual((status, reason), ("FAIL", "exceeded frozen limits: warmDefinitionP95Ms"))
+        self.assertEqual(xtools.performance_verdict(passing_result(), budget(recoveryMs=None))[0], "BLOCKED")
+        self.assertEqual(xtools.performance_verdict(passing_result(), budget(recoveryMs=None, warmDefinitionP95Ms=1))[0],
+                         "FAIL")
+
+    def test_an_error_after_the_last_check_of_a_cell_counts(self):
+        for cell, criterion in (("rootPositions", "exactPositions"), ("restart", "lifecycle"), ("nested", "pathScope")):
+            for status in ("FAIL", "BLOCKED"):
+                with self.subTest(cell=cell, status=status):
+                    result = passing_result()
+                    result["cells"][cell]["error"] = [status, "the clone differs after the restore"]
+                    xtools.finish(result["cells"][cell])
+                    reduced = xtools.reduce_result(result, budget())
+                    self.assertEqual((reduced["status"], reduced["criteria"][criterion]["status"]), (status, status))
+                    self.assertIn(f"{cell}: the clone differs", reduced["criteria"][criterion]["reason"])
 
     def test_evidence_requires_identity_and_guarded_checkout(self):
         result = passing_result()
@@ -704,6 +745,30 @@ class ConvergenceTests(unittest.TestCase):
         with mock.patch.object(xtools.time, "sleep"), self.assertRaises(navigation.CandidateFailure):
             xtools.converge(probe([error("not_ready")]), self.expected, time.monotonic() - 1, label="t")
 
+    def test_a_state_reached_only_after_the_deadline_fails(self):
+        refused = {"outcome": "REFUSED", "errorCode": "workspace_load_failed", "fallback": False}
+        codes = {"workspace_load_failed"}
+        for seconds, status in ((4, "PASS"), (11, "FAIL")):
+            with self.subTest(seconds=seconds), slow_clock(seconds) as slow:
+                deadline = time.monotonic() + 10
+                current = slow(probe([ok(self.expected)]))
+                if status == "PASS":
+                    self.assertEqual(xtools.converge(current, self.expected, deadline, label="t")["elapsedMs"], 4000)
+                else:
+                    with self.assertRaisesRegex(navigation.CandidateFailure, "only after the deadline"):
+                        xtools.converge(current, self.expected, deadline, label="t")
+                row = xtools.refused_state(slow(probe([refused])), time.monotonic() + 10)
+                self.assertEqual(xtools.refusal_verdict({"resident": row}, codes, "t")[0], status)
+                for first in (xtools.connection_outcome(ok(self.expected), self.expected, 1), error("stale_generation")):
+                    outcomes = xtools.existing_connection(slow(probe([first])), time.monotonic() + 10)
+                    self.assertEqual(xtools.retired_verdict(outcomes)[0], status, outcomes)
+
+    def test_a_reply_after_the_cut_deadline_of_a_retired_connection_is_not_late(self):
+        # The watch after a retired code ends early on purpose; the reply that closes it still counts.
+        with slow_clock(4) as slow:
+            outcomes = xtools.existing_connection(slow(probe([error("stale_generation")])), time.monotonic() + 6, watch=1)
+        self.assertEqual((len(outcomes), xtools.retired_verdict(outcomes)[0]), (2, "PASS"))
+
     def test_existing_connection_watches_after_a_retired_code(self):
         expected, current = self.expected, ok(self.expected, modules=2)
         old = ok(self.expected, modules=1)
@@ -789,6 +854,24 @@ class AttachTests(unittest.TestCase):
                 xtools.attached_peer(opening, 0):
             pass
         self.assertEqual(len(attempts), 1)
+
+    def test_a_client_that_attaches_or_first_reads_after_the_deadline_fails(self):
+        opening, _ = self.opener([])
+        trace = SimpleNamespace(operations=[])
+        for seconds in (4, 11):
+            with self.subTest(seconds=seconds), slow_clock(seconds) as slow, \
+                    mock.patch.object(xtools, "read", slow(lambda *arguments: ({"q": {}}, {}))):
+                deadline = time.monotonic() + 10
+                if seconds < 10:
+                    self.assertEqual(xtools.ready_read(None, None, trace, deadline), ({"q": {}}, {}, []))
+                    with xtools.attached_peer(slow(opening), 10) as peer:
+                        self.assertEqual(peer, "peer")
+                    continue
+                with self.assertRaisesRegex(navigation.CandidateFailure, "first read ended after its deadline"):
+                    xtools.ready_read(None, None, trace, deadline)
+                with self.assertRaisesRegex(navigation.CandidateFailure, "attached only after the deadline"), \
+                        xtools.attached_peer(slow(opening), 10):
+                    self.fail("the late client was used")
 
     def test_ready_read_drops_the_timings_of_a_refused_pass(self):
         trace = SimpleNamespace(operations=[{"round": 0, "status": "returned", "operation": "initialize"}])
@@ -998,6 +1081,24 @@ class PreflightTests(unittest.TestCase):
                 self.assertIn("platform", result["system"])
                 self.assertIn("error", result["system"])
 
+    def test_a_confirmed_failure_survives_a_later_host_error(self):
+        for failed, status in ((True, "FAIL"), (False, "BLOCKED")):
+            def run(args, work, result, failed=failed):
+                result.update(passing_result(), phase="product")
+                if failed:
+                    result["cells"]["nested"]["checks"]["oracle"] = ["FAIL", "wrong answer"]
+                raise OSError("input/output error")
+
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(xtools, "run", run), \
+                    mock.patch.object(xtools.scale, "resolve_go", side_effect=lambda go: go):
+                root = Path(directory)
+                self.assertEqual(xtools.main(self.main_arguments(root)), 1)
+                result = json.loads((root / "result.json").read_text(encoding="utf-8"))
+                self.assertEqual(result["status"], status)
+                self.assertIn("input/output error", result["reason"])
+                self.assertEqual("nested.oracle: wrong answer" in result["reason"], failed)
+
     def test_guard_errors_block_before_the_product_phase(self):
         error = xtools.guard.EvidenceError("checkout changed")
         self.assertIsInstance(xtools.evidence_failure(error, {"phase": "oracles"}), xtools.Blocked)
@@ -1013,6 +1114,51 @@ class PreflightTests(unittest.TestCase):
             arguments = self.main_arguments(Path(directory))
             arguments[arguments.index("--output") + 1] = str(Path(directory) / "missing" / "result.json")
             xtools.parse_args(arguments)
+
+    def test_results_and_logs_stay_outside_the_prepared_checkout(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch("sys.stderr") as stderr:
+            root = Path(directory)
+            inside = root / "prepared" / "repository"
+            inside.mkdir(parents=True)
+            (root / "link").symlink_to(inside, target_is_directory=True)
+            arguments = self.main_arguments(root)
+
+            def replaced(option, path, words=arguments):
+                words = list(words)
+                words[words.index(option) + 1] = str(path)
+                return words
+
+            xtools.parse_args(replaced("--output", root / "prepared" / "result.json"))
+            # A candidate run only reads the budget.
+            xtools.parse_args([*arguments, "--budget", str(inside / "budget.json")])
+            calibration = ["--calibrate", *arguments, "--budget", str(root / "budget.json")]
+            xtools.parse_args(calibration)
+            for option, words in (("--output", replaced("--output", inside / "result.json")),
+                                  ("--output", replaced("--output", root / "link" / "result.json")),
+                                  ("--log-dir", replaced("--log-dir", inside / "logs")),
+                                  ("--budget", replaced("--budget", inside / "budget.json", calibration))):
+                with self.subTest(option=option):
+                    stderr.reset_mock()
+                    with self.assertRaises(SystemExit):
+                        xtools.parse_args(words)
+                    self.assertIn(f"{option} must be outside the prepared checkout", str(stderr.mock_calls))
+
+    def test_a_failed_write_keeps_the_earlier_result(self):
+        def full(descriptor, *_args, **_kwargs):
+            os.close(descriptor)
+            raise OSError("no space left on device")
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "result.json"
+            output.write_text("earlier", encoding="utf-8")
+            with mock.patch("acceptance_ptah.os.fdopen", full), self.assertRaises(OSError):
+                xtools.write_result(output, {"status": "PASS"})
+            self.assertEqual([path.name for path in Path(directory).iterdir()], ["result.json"])
+            self.assertEqual(output.read_text(encoding="utf-8"), "earlier")
+            # The old bytes also survive under another name, since the result is a new file.
+            os.link(output, Path(directory) / "other.json")
+            xtools.write_result(output, {"status": "PASS"})
+            self.assertEqual((Path(directory) / "other.json").read_text(encoding="utf-8"), "earlier")
 
     def test_result_survives_a_value_json_cannot_encode(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1333,7 +1479,8 @@ class WorkspaceCacheTests(unittest.TestCase):
             def main_modules(go, tree, repository, environment, expected, timeout):
                 return [{"directory": directory} for directory in expected]
 
-            ctx = SimpleNamespace(work=root / "work", preparedCaches=None, workspaceCache=None)
+            prepared = {cache: xtools.cache_inventory(cache) for cache in (tools, gopls)}
+            ctx = SimpleNamespace(work=root / "work", workspaceCache=None)
             ctx.work.mkdir()
             args = SimpleNamespace(go=self.fake_go(root), timeout=30)
             with mock.patch.object(xtools, "build_lane", build_lane), mock.patch.object(xtools, "captured", captured), \
@@ -1357,14 +1504,49 @@ class WorkspaceCacheTests(unittest.TestCase):
             cache = ctx.workspaceCache
             self.assertEqual(list(cache["fill"]["added"]["modules"]), ["example.test/New@v1.2.0"])
             self.assertGreater(cache["union"]["linked"], 0)
-            record = xtools.prepared_cache_record(ctx.preparedCaches)
-            self.assertEqual(sorted(record), ["gopls-source", "tools"])
-            self.assertTrue(all(row["before"] == row["after"] for row in record.values()))
+            self.assertEqual({cache: xtools.cache_inventory(cache) for cache in prepared}, prepared)
+
+    def test_a_run_compares_the_module_cache_of_every_profile(self):
+        def overwrite(path):
+            before = path.stat()
+            path.write_bytes(path.read_bytes().replace(b"module", b"broken"))
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        @contextmanager
+        def clones(repository, revision, work, names, problems):
+            yield dict.fromkeys(names, repository)
+
+        for changed in (None, *FIXTURE["profiles"].values()):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for tree in ("repository", "mirror"):
+                    write_tree(root / tree, {"a.go": "package a\n"})
+                caches = {name: module_cache(root / name, [("example.test/a", "v1.0.0")])
+                          for name in FIXTURE["profiles"].values()}
+                specs = {key: {"moduleCache": str(caches[name]), "mirror": {"roots": {"checkout": str(root / "mirror")}}}
+                         for key, name in FIXTURE["profiles"].items()}
+                inputs = SimpleNamespace(repository=root / "repository", specs=specs, identity={})
+
+                def product_cells(args, ctx, result, changed=changed):
+                    result.update(passing_result(), phase="product")
+                    if changed:
+                        overwrite(caches[changed] / "example.test/a@v1.0.0/go.mod")
+
+                result = {"cells": {}}
+                with mock.patch.object(xtools, "preflight", lambda args, fixture: inputs), \
+                        mock.patch.object(xtools, "clones", clones), mock.patch.object(xtools, "prepared_lanes"), \
+                        mock.patch.object(xtools, "prepare_method", return_value=None), \
+                        mock.patch.object(xtools, "product_cells", product_cells):
+                    xtools.run(None, root / "work", result)
+                self.assertEqual(sorted(result["preparedModuleCaches"]), sorted(caches))
+                evidence = xtools.evidence_verdict(result)
+                self.assertEqual(evidence, ("BLOCKED", f"a prepared module cache changed during the run: {changed}")
+                                 if changed else ("PASS", None))
 
     def test_a_vendor_profile_cannot_be_filled(self):
         lane = SimpleNamespace(env={"GOFLAGS": "-mod=vendor"})
         with tempfile.TemporaryDirectory() as directory:
-            ctx = SimpleNamespace(work=Path(directory), preparedCaches=None, workspaceCache=None)
+            ctx = SimpleNamespace(work=Path(directory), workspaceCache=None)
             with self.assertRaisesRegex(xtools.Blocked, "readonly module-mode profile"):
                 xtools.prepare_workspace(SimpleNamespace(), FIXTURE, lane, lane, Path(directory), ctx)
 
@@ -1406,50 +1588,72 @@ class WithoutTestsTests(unittest.TestCase):
 
 @unittest.skipIf(shutil.which("git") is None, "git is required")
 class CloneTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name).resolve()
+        self.repository, self.work, self.problems = self.base / "repository", self.base / "clones", []
+        nested_tree(self.repository)
+        for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "fixture"]):
+            self.git(*words)
+        self.revision = self.git("rev-parse", "HEAD").strip()
+
+    def git(self, *words):
+        return subprocess.run(["git", "-C", str(self.repository), *words], env=GIT_ENV, check=True,
+                              capture_output=True, text=True).stdout
+
+    def clones(self, *names):
+        return xtools.clones(self.repository, self.revision, self.work, names, self.problems)
+
+    def registered(self):
+        return [Path(line.removeprefix("worktree ")) for line in self.git("worktree", "list", "--porcelain").splitlines()
+                if line.startswith("worktree ")]
+
     def test_clones_match_the_checkout_and_are_removed(self):
-        with tempfile.TemporaryDirectory() as directory:
-            repository = Path(directory) / "repository"
-            nested_tree(repository)
-            for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "fixture"]):
-                subprocess.run(["git", "-C", str(repository), *words], env=GIT_ENV, check=True)
-            revision = subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], env=GIT_ENV, check=True,
-                                      capture_output=True, text=True).stdout.strip()
-            work = Path(directory) / "clones"
-            problems = []
-            with xtools.clones(repository, revision, work, ("a", "b"), problems) as trees:
-                expected = xtools.guard.snapshot_checkout(repository)["sha256"]
-                self.assertEqual({xtools.guard.snapshot_checkout(tree)["sha256"] for tree in trees.values()}, {expected})
-            self.assertFalse((work / "a").exists())
-            self.assertEqual(problems, [])
-            listed = subprocess.run(["git", "-C", str(repository), "worktree", "list"], env=GIT_ENV, check=True,
-                                    capture_output=True, text=True).stdout
-            self.assertEqual(len(listed.splitlines()), 1)
+        with self.clones("a", "b") as trees:
+            expected = xtools.guard.snapshot_checkout(self.repository)["sha256"]
+            self.assertEqual({xtools.guard.snapshot_checkout(tree)["sha256"] for tree in trees.values()}, {expected})
+        self.assertFalse((self.work / "a").exists())
+        self.assertEqual(self.problems, [])
+        self.assertEqual(self.registered(), [self.repository])
 
-    def test_a_failed_worktree_removal_is_reported_and_pruned(self):
-        with tempfile.TemporaryDirectory() as directory:
-            repository = Path(directory) / "repository"
-            nested_tree(repository)
-            for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "fixture"]):
-                subprocess.run(["git", "-C", str(repository), *words], env=GIT_ENV, check=True)
-            revision = subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], env=GIT_ENV, check=True,
-                                      capture_output=True, text=True).stdout.strip()
-            real = xtools.scale.git
+    def failing_git(self, force):
+        """Fail every worktree remove that has at most force --force options."""
+        real = xtools.scale.git
 
-            def git(root, *words, env):
-                if words[:2] == ("worktree", "remove"):
-                    raise subprocess.CalledProcessError(1, ["git", *words])
-                return real(root, *words, env=env)
+        def git(root, *words, env):
+            if words[:2] == ("worktree", "remove") and words.count("--force") <= force:
+                raise subprocess.CalledProcessError(1, ["git", *words])
+            return real(root, *words, env=env)
 
-            work, problems = Path(directory) / "clones", []
-            with mock.patch.object(xtools.scale, "git", git):
-                with xtools.clones(repository, revision, work, ("a",), problems):
-                    pass
-            self.assertEqual(len(problems), 1)
-            self.assertIn("git worktree remove a failed", problems[0])
-            self.assertFalse((work / "a").exists())
-            listed = subprocess.run(["git", "-C", str(repository), "worktree", "list"], env=GIT_ENV, check=True,
-                                    capture_output=True, text=True).stdout
-            self.assertEqual(len(listed.splitlines()), 1)
+        return mock.patch.object(xtools.scale, "git", git)
+
+    def test_a_failed_worktree_removal_is_reported_and_its_entry_removed(self):
+        with self.failing_git(1), self.clones("a"):
+            pass
+        self.assertEqual(len(self.problems), 1)
+        self.assertIn("git worktree remove a failed", self.problems[0])
+        self.assertFalse((self.work / "a").exists())
+        self.assertEqual(self.registered(), [self.repository])
+
+    def test_an_entry_that_stays_is_reported(self):
+        with self.failing_git(2), self.clones("a"):
+            pass
+        self.assertEqual(len(self.problems), 2)
+        self.assertIn("the entry of worktree a remains", self.problems[1])
+        self.assertEqual(len(self.registered()), 2)
+
+    def test_cleanup_removes_its_own_broken_entries_and_keeps_foreign_ones(self):
+        foreign = self.base / "foreign"
+        self.git("worktree", "add", "--quiet", "--detach", str(foreign), self.revision)
+        # Its directory is missing now, as on an unmounted volume.
+        foreign.rename(self.base / "unmounted")
+        with self.clones("a", "b") as trees:
+            self.git("worktree", "lock", str(trees["a"]))
+            shutil.rmtree(trees["b"])
+        self.assertEqual(self.registered(), [self.repository, foreign])
+        self.assertEqual(len(self.problems), 1)
+        self.assertIn("git worktree remove a failed", self.problems[0])
 
 
 @unittest.skipIf(shutil.which("go") is None, "go is required")
