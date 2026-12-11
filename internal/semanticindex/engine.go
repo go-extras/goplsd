@@ -623,6 +623,15 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	}
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
+	pending := &pendingDependencies{engine: e, builder: builder, batch: &batch, exports: exports, order: order, set: set,
+		restored: make(map[string]*artifact)}
+	batch.completePending = func() error {
+		err := pending.complete(ctx)
+		if err != nil && exportErr == nil {
+			exportErr = err
+		}
+		return err
+	}
 	ahead := newParseAhead(builder, order, batch.fset)
 	defer ahead.stop()
 	for i, input := range order {
@@ -703,12 +712,11 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		set[input.ImportPath] = binding{artifact: payload, workspace: !input.DepOnly,
 			packagePath: batch.packagePaths[input.ImportPath]}
 	}
-	restored, err := e.completePending(ctx, order, builder, &batch, set, exports)
-	if err != nil {
+	if err := pending.complete(ctx); err != nil {
 		return nil, nil, err
 	}
-	// A checker imported these pending dependencies from source because the
-	// build cache held no export for them.
+	// These pending dependencies were checked from source because the build
+	// cache held no export for them.
 	for _, path := range slices.Sorted(maps.Keys(batch.checkedPending)) {
 		pkg := set[path]
 		pkg.artifact = batch.checkedPending[path]
@@ -717,7 +725,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			checked = append(checked, pkg.artifact)
 		}
 	}
-	for path, payload := range restored {
+	for path, payload := range pending.restored {
 		pkg := set[path]
 		pkg.artifact = payload
 		set[path] = pkg
@@ -725,52 +733,98 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	return set, checked, nil
 }
 
-// completePending replaces each pending dependency that has no compiler
-// export and that no checker imported, so the build publishes no stub that
-// a later build would check from source the dependency may no longer hold.
-// It restores the dependency's checked artifact from the store, which it
-// returns by import path, or checks it from source as a checker would.
-func (e *Engine) completePending(ctx context.Context, order []packageInput, builder *keyBuilder, batch *packageBatch, set packageSet,
-	exports *compilerExportList,
-) (map[string]*artifact, error) {
-	restored := make(map[string]*artifact)
-	for _, input := range order {
-		stub := set[input.ImportPath].artifact
-		if stub == nil || !stub.exportPending || batch.checkedPending[input.ImportPath] != nil {
+// pendingDependencies completes the pending dependencies of a build that have
+// no compiler export, so the build publishes no stub that a later build would
+// check from source the dependency may no longer hold.
+type pendingDependencies struct {
+	engine  *Engine
+	builder *keyBuilder
+	batch   *packageBatch
+	exports *compilerExportList
+	order   []packageInput
+	set     packageSet
+	// next is the first position in order that was not considered yet.
+	next int
+	// restored holds, by import path, the artifacts taken from the store.
+	restored map[string]*artifact
+}
+
+// complete handles the packages of order that the build has keyed so far. It
+// takes the artifact of each pending dependency without an export from the
+// store or checks the dependency from source. Every one of them is needed
+// before publication, so the first checker that imports one completes them
+// all, in the order of the graph.
+func (d *pendingDependencies) complete(ctx context.Context) error {
+	var uncached []packageInput
+	for ; d.next < len(d.order); d.next++ {
+		input := d.order[d.next]
+		pkg, keyed := d.set[input.ImportPath]
+		if !keyed {
+			break
+		}
+		if pkg.artifact == nil || !pkg.artifact.exportPending {
 			continue
 		}
-		if exports != nil {
-			export, err := exports.path(ctx, batch.stats, input.ImportPath)
+		if d.exports != nil {
+			export, err := d.exports.path(ctx, d.batch.stats, input.ImportPath)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if export != "" {
 				continue
 			}
 		}
-		if e.persister != nil && e.reuse {
-			if payload := e.persister.restore(ctx, stub.key, batch.stats); payload != nil {
-				// The build keyed every pending stub; its version is not charged again.
-				version, ok := batch.sourceImports[input.ImportPath]
-				if !ok {
-					return nil, fmt.Errorf("pending dependency %s has no source", input.ImportPath)
-				}
-				if err := pinRestored(builder, payload, version); err != nil {
-					return nil, err
-				}
-				if payload.dependency == nil {
-					payload.dependency = stub.dependency
-				}
-				batch.artifacts[input.ImportPath] = payload
-				restored[input.ImportPath] = payload
-				continue
-			}
+		// It has to be checked from source, which parseAhead may now prepare.
+		input.ExportPending = false
+		uncached = append(uncached, input)
+	}
+	ahead := newParseAhead(d.builder, uncached, d.batch.fset)
+	defer ahead.stop()
+	for i, input := range uncached {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if _, err := batch.load(input.ImportPath); err != nil {
-			return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
+		stub := d.set[input.ImportPath].artifact
+		restored, err := d.restore(ctx, input, stub)
+		if err != nil {
+			return err
+		}
+		if restored {
+			ahead.hit(i)
+			continue
+		}
+		ahead.miss(i)
+		if err := d.batch.checkPending(stub, input.ImportPath, ahead.take(i, d.batch.stats)); err != nil {
+			return fmt.Errorf("check %s: %w", input.ImportPath, err)
 		}
 	}
-	return restored, nil
+	return nil
+}
+
+// restore replaces stub with the checked artifact that the store holds for
+// it, if any.
+func (d *pendingDependencies) restore(ctx context.Context, input packageInput, stub *artifact) (bool, error) {
+	if d.engine.persister == nil || !d.engine.reuse {
+		return false, nil
+	}
+	payload := d.engine.persister.restore(ctx, stub.key, d.batch.stats)
+	if payload == nil {
+		return false, nil
+	}
+	// The build keyed every pending stub; its version is not charged again.
+	version, ok := d.batch.sourceImports[input.ImportPath]
+	if !ok {
+		return false, fmt.Errorf("pending dependency %s has no source", input.ImportPath)
+	}
+	if err := pinRestored(d.builder, payload, version); err != nil {
+		return false, err
+	}
+	if payload.dependency == nil {
+		payload.dependency = stub.dependency
+	}
+	d.batch.artifacts[input.ImportPath] = payload
+	d.restored[input.ImportPath] = payload
+	return true, nil
 }
 
 // pinRestored reads and pins the source of a restored package outside the

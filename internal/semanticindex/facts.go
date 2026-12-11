@@ -275,9 +275,12 @@ type packageBatch struct {
 	// compilerExport returns the export file of the pending dependency at
 	// path, or "" when there is none and its source must be checked.
 	compilerExport func(path string) (string, error)
+	// completePending replaces the pending dependencies without an export by
+	// artifacts with export data of their own. A batch without it checks the
+	// types of such a dependency only.
+	completePending func() error
 	// checkedPending holds, by import path, the artifacts that a build
-	// checked from source for pending dependencies without an export. A
-	// batch without it checks their types only.
+	// checked from source for pending dependencies without an export.
 	checkedPending map[string]*artifact
 	// facts indexes the facts of checked packages beside later checks. A
 	// batch without it indexes them during the check.
@@ -337,8 +340,13 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		}
 	}
 	if export == "" && dependency.exportPending {
-		if b.checkedPending != nil {
-			return b.checkPending(dependency, path, start)
+		if b.completePending != nil {
+			if err := b.completePending(); err != nil {
+				return nil, err
+			}
+			if !b.artifacts[path].exportPending {
+				return b.load(path)
+			}
 		}
 		return b.loadSourceFallback(path, start, errors.New("dependency has no compiler export"))
 	}
@@ -409,25 +417,27 @@ func (b *packageBatch) loadSourceFallback(path string, start time.Time, cause er
 // replaces the stub in the build. Later builds then import it without
 // reading its source again, which may have changed outside the checkout
 // since the inventory observed it.
-func (b *packageBatch) checkPending(dependency *artifact, path string, start time.Time) (*types.Package, error) {
-	version, err := b.importSource(dependency, path)
-	if err != nil {
-		return nil, err
+func (b *packageBatch) checkPending(dependency *artifact, path string, parsed *parsedPackage) error {
+	start := time.Now()
+	version, ok := b.sourceImports[path]
+	if ok && parsed != nil {
+		version.sources, version.files = parsed.sources, parsed.files
+	} else {
+		var err error
+		if version, err = b.importSource(dependency, path); err != nil {
+			return err
+		}
 	}
 	checked, err := b.check(version)
 	b.stats.elapsed("uncached-export-check", start)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	checked.importerKey, checked.dependency = dependency.importerKey, dependency.dependency
 	delete(b.sourceImports, path)
 	b.artifacts[path] = checked
 	b.checkedPending[path] = checked
-	if pkg := b.packages[path]; pkg != nil {
-		return pkg, nil
-	}
-	// unsafe is never pending; any other check registers its package.
-	return nil, errors.New("checked dependency is unavailable")
+	return nil
 }
 
 // digestAPI records the digest of pkg's API, which keys its importers.

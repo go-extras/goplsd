@@ -1417,9 +1417,11 @@ already holds. A `go list -json=ImportPath,Stale,EmbedFiles` query over the same
 reports that without compiling anything. Other outside packages, for example
 all of them after a new module cache or build cache, are checked from source
 as gopls checks them. When discovery deferred their exports, the first checker
-that imports one checks it into an artifact with its own export data, which
-the snapshot keeps and the store saves, so later builds do not read the
-dependency's source again.
+that imports one checks it, and every other such dependency the build has
+reached, in the order of the graph, so their sources can be parsed ahead too.
+Each becomes an artifact with its own export data, which the snapshot keeps
+and the store saves, so later builds do not read the dependency's source
+again.
 
 With an artifact store, the engine also keeps the package graph of each
 checkout and profile. The first discovery after a restart can use that graph

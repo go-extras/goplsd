@@ -39,13 +39,25 @@ func writePipelineFixture(t *testing.T, root string) {
 }
 
 func TestPipelineBuildsTheSameArtifacts(t *testing.T) {
+	for name, cached := range map[string]bool{"cached dependencies": true, "empty build cache": false} {
+		t.Run(name, func(t *testing.T) { testPipelineArtifacts(t, cached) })
+	}
+}
+
+func testPipelineArtifacts(t *testing.T, cached bool) {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	writePipelineFixture(t, root)
 	_, prepared := declarationTestIndex(t)
-	buildDependencies(t, prepared.environment, root)
+	environment := prepared.environment
+	if cached {
+		buildDependencies(t, environment, root)
+	} else {
+		environment = append(slices.Clone(environment), "GOCACHE="+t.TempDir())
+	}
 	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 200, MaxBytes: 1 << 20, MaxRegistrations: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +66,7 @@ func TestPipelineBuildsTheSameArtifacts(t *testing.T) {
 		t.Helper()
 		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(cpus))
 		_, engine := declarationTestIndex(t)
-		engine.environment, engine.layout = prepared.environment, "postings"
+		engine.environment, engine.layout = environment, "postings"
 		engine.maxBytes, engine.maxFiles = 128<<20, 20000
 		publication, err := engine.AttachObserved(t.Context(), "pipeline", root, nil, inputs, true, Workspace{})
 		if err != nil {
@@ -66,7 +78,8 @@ func TestPipelineBuildsTheSameArtifacts(t *testing.T) {
 		}
 		encoded := make(map[string][]byte)
 		current.eachPackage(func(name string, pkg binding) bool {
-			if pkg.workspace {
+			// A dependency with a compiler export has no artifact to compare.
+			if pkg.workspace || pkg.artifact != nil && pkg.artifact.exports != nil {
 				if encoded[name], err = encodeArtifact(pkg.artifact); err != nil {
 					t.Fatalf("encode %s: %v", name, err)
 				}
@@ -77,7 +90,10 @@ func TestPipelineBuildsTheSameArtifacts(t *testing.T) {
 	}
 	serial, want := build(1)
 	beside, got := build(4)
-	if len(want) != pipelinePackages || !maps.EqualFunc(want, got, bytes.Equal) {
+	if checked := serial.StageNanos["uncached-export-check"] > 0; checked == cached {
+		t.Fatalf("dependencies checked from source: %v", checked)
+	}
+	if len(want) < pipelinePackages || cached != (len(want) == pipelinePackages) || !maps.EqualFunc(want, got, bytes.Equal) {
 		for _, name := range slices.Sorted(maps.Keys(want)) {
 			if !bytes.Equal(want[name], got[name]) {
 				t.Errorf("%s differs from the serial build", name)
@@ -85,7 +101,7 @@ func TestPipelineBuildsTheSameArtifacts(t *testing.T) {
 		}
 		t.Fatalf("serial build has %d artifacts, the other %d", len(want), len(got))
 	}
-	if serial.Parses != 2*pipelinePackages-1 || beside.Parses != serial.Parses || beside.TypeChecks != serial.TypeChecks ||
+	if cached && serial.Parses != 2*pipelinePackages-1 || beside.Parses != serial.Parses || beside.TypeChecks != serial.TypeChecks ||
 		beside.LogicalBytesRead != serial.LogicalBytesRead || beside.FactBytes != serial.FactBytes {
 		t.Fatalf("serial work %+v\nother work %+v", serial, beside)
 	}
