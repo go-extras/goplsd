@@ -1198,6 +1198,7 @@ python3 scripts/acceptance_ptah.py --prepared "$prepared" --scope "$scope" \
   --sqlsyntax-scope "$sqlsyntax_profile/scope.json" --broker "$broker" \
   --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
   --output "$result"
+```
 
 `scripts/acceptance_x_tools.py` (#245) qualifies the pinned
 `x-tools-current` source: the root `tools` module, its test-excluded
@@ -1221,7 +1222,10 @@ A client that gets the documented initialization timeout (`-32803` with
 the deadline. Only the two-folder LSP client, which must be refused at
 `initialize`, is started once.
 - `root` answers the catalog and fixture probes through one indexed client
-  with five warm rounds, then through 1- and 16-query batches. The first pass
+  with five warm rounds, then through 1- and 16-query batches. The driver
+  checks each answer between the timed requests and keeps the files it has
+  read, because goplsd scans the checkout again when more than 64 files were
+  opened since the last request. The first pass
   waits out `not_ready` and `timeout`; the timings of a refused pass are
   recorded under `attach` and left out of the warm-round trace. The oracle
   must reach both a same-package and an external `_test` package file.
@@ -1267,6 +1271,11 @@ the deadline. Only the two-folder LSP client, which must be refused at
   result records those commands, their exit codes, the module versions they
   added and the union's inventory digest. This fill is the driver's only
   online step, so the host needs access to the proxy and checksum database.
+  gopls imports packages of the root module that the `tools` profile filters
+  out, and goplsd refuses a selected package that needs an excluded
+  directory. The driver therefore adds every checkout directory that the
+  joined selection imports to the filters and patterns of both products and
+  records them as `importedDirectories`.
   Before any oracle reads the workspace, the same two commands run again
   with `GOPROXY=off`; a failure or a package error is BLOCKED and names the
   command. The prepared caches are digested before the union is built and
@@ -1279,9 +1288,9 @@ the deadline. Only the two-folder LSP client, which must be refused at
   judged.
 - `methodBoundary` loads the
   [method reference corpus](../research/qualification/method-reference-corpus.json):
-  supported cases must match, the constraint-interface and function-local
-  cases must be refused with `unsupported_index_query`, and hybrid singles
-  may use only the native-workspace fallback.
+  supported cases must match, the constraint-interface, function-local and
+  anonymous-interface cases must be refused with `unsupported_index_query`,
+  and hybrid singles may use only the native-workspace fallback.
 
 An existing client passes when it answers the current state, possibly after
 `not_ready` or `timeout`, or when it reports a retired binding

@@ -654,6 +654,43 @@ def workspace_filters(root_filters, nested_filters):
     return combined
 
 
+def admitted(directory, filters):
+    """Apply gopls directory filters to a checkout-relative directory; the last matching one decides."""
+    result = True
+    for item in filters:
+        prefix = item[1:]
+        if not prefix or directory == prefix or directory.startswith(prefix + "/"):
+            result = item[0] == "+"
+    return result
+
+
+def admit_imports(go, root, env, tags, patterns, filters, timeout):
+    """Extend the workspace selection with every checkout package that it imports.
+
+    gopls imports packages of the root module that the root profile filters
+    out. goplsd refuses a selected package that needs an excluded directory
+    (docs/runtime.md), so the joined selection has to be closed under imports.
+    Both products receive the result. Returns the patterns, the filters and
+    the added directories.
+    """
+    root, patterns, filters, added = Path(root).resolve(strict=True), list(patterns), list(filters), []
+    while filters:
+        packages = oracle_test_scope.graph(go, root, env, patterns, tags, timeout, tests=True)
+        physical = {Path(package["Dir"]).resolve(strict=True) for package in packages.values() if package.get("Dir")}
+        directories = sorted(path.relative_to(root).as_posix() for path in physical if path.is_relative_to(root))
+        missing = [directory for directory in directories if not admitted(directory, filters)]
+        if not missing:
+            break
+        if "." in missing:
+            raise Blocked("the workspace selection imports the checkout's root package, which its filters exclude")
+        for directory in missing:
+            if not admitted(directory, filters):
+                filters.append("+" + directory)
+                patterns.append(f"./{directory}/...")
+                added.append(directory)
+    return patterns, filters, added
+
+
 # ---- preparation and oracles -------------------------------------------------------------------------------------
 
 def git_environment():
@@ -1277,7 +1314,6 @@ def prepare_workspace(args, fixture, root_lane, nested_lane, clone, ctx):
     union = work / "modcache"
     ctx.workspaceCache = {"union": union_module_cache(list(caches.values()), union)}
     baseline = guard.snapshot_checkout(clone)
-    filters = workspace_filters(root_lane.filters, nested_lane.filters)
     local = scale.environment(work, args.go, offline=True)
     Path(local["HOME"]).mkdir()
     local.update({key: root_lane.env[key] for key in ("GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED")},
@@ -1301,11 +1337,15 @@ def prepare_workspace(args, fixture, root_lane, nested_lane, clone, ctx):
         raise Blocked("preparing the workspace changed files outside go.work and go.work.sum")
     inputs = {name: (clone / name).read_bytes() for name in generated}
     spec = root_lane.spec
+    selection, filters, imported = admit_imports(
+        args.go, clone, workspace, root_lane.profile["tags"], workspace_patterns(root_lane.patterns, nested_lane.patterns),
+        workspace_filters(root_lane.filters, nested_lane.filters), args.timeout)
+    # Without go.work the same filters admit the added root directories, and gopls is another module.
+    alone = root_lane.patterns + [f"./{directory}/..." for directory in imported if directory.split("/")[0] != "gopls"]
     queries = deepcopy(root_lane.queries) + [dict(query, file="gopls/" + query["file"]) for query in nested_lane.queries]
     try:
         lane = build_lane(args, spec, work / "lane", {"checkout": clone}, gowork=str(clone / "go.work"), tests=True,
-                          patterns=workspace_patterns(root_lane.patterns, nested_lane.patterns), filters=filters,
-                          queries=queries, name="workspace", module_cache=union)
+                          patterns=selection, filters=filters, queries=queries, name="workspace", module_cache=union)
         main_modules = profiles.main_modules(args.go, clone, clone, lane.env, modules, args.timeout)
         answers, trace = captured(args, lane)
         # The product receives these bytes; the oracle must have read the same ones.
@@ -1316,7 +1356,7 @@ def prepare_workspace(args, fixture, root_lane, nested_lane, clone, ctx):
         remove_files(clone, generated)
     if guard.snapshot_checkout(clone)["sha256"] != baseline["sha256"]:
         raise Blocked("removing the workspace did not restore clone C")
-    restored = build_lane(args, spec, work / "restored", {"checkout": clone}, gowork="off", patterns=root_lane.patterns,
+    restored = build_lane(args, spec, work / "restored", {"checkout": clone}, gowork="off", patterns=alone,
                           tests=True, filters=filters, queries=deepcopy(root_lane.queries), name="workspace-restored",
                           module_cache=union)
     missing = sorted({query["id"] for query in restored.queries} - {query["id"] for query in lane.queries})
@@ -1325,7 +1365,8 @@ def prepare_workspace(args, fixture, root_lane, nested_lane, clone, ctx):
     restored_answers, restored_trace = captured(args, restored)
     return SimpleNamespace(lane=lane, restored=restored, answers=answers, restoredAnswers=restored_answers,
                            inputs=inputs, generated=generated, baseline=baseline, filters=filters, modules=main_modules,
-                           moduleChecks=checked, traces={"workspace": trace, "restored": restored_trace},
+                           importedDirectories=imported, moduleChecks=checked,
+                           traces={"workspace": trace, "restored": restored_trace},
                            workspaceSHA256={name: hashlib.sha256(data).hexdigest() for name, data in inputs.items()})
 
 
@@ -2379,7 +2420,8 @@ def oracle_record(ctx):
     if ctx.workspace:
         record["workspace"] = {"answers": ctx.workspace.answers, "restored": ctx.workspace.restoredAnswers,
                                "mainModules": ctx.workspace.modules, "workspaceSHA256": ctx.workspace.workspaceSHA256,
-                               "moduleChecks": ctx.workspace.moduleChecks, "runtime": ctx.workspace.traces}
+                               "moduleChecks": ctx.workspace.moduleChecks,
+                               "importedDirectories": ctx.workspace.importedDirectories, "runtime": ctx.workspace.traces}
     if ctx.method:
         record["methodBoundary"] = {"answers": ctx.method.answers, "runtime": ctx.method.trace}
     return record

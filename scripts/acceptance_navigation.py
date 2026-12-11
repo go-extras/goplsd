@@ -52,7 +52,7 @@ def normalized_locations(scope, selected, response):
             raise ValueError(f"native location outside selected source files: {identity[0]}:{identity[1]} "
                              f"through an unexpected alias: {alias_spelling(scope, path)}")
         interval = item.get("targetSelectionRange") or item["range"]
-        lines = physical.read_text(encoding="utf-8").split("\n")
+        lines = scope.lines(physical)
         start = oracle.checked_position(interval["start"], lines)
         end = oracle.checked_position(interval["end"], lines)
         if start >= end:

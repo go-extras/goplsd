@@ -23,6 +23,7 @@ import shared_index_oracle as oracle
 
 
 FIXTURE = xtools.load_fixture()
+GO = shutil.which("go")
 GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
                GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
@@ -158,8 +159,9 @@ class FixtureTests(unittest.TestCase):
     def test_frozen_fixture_and_method_corpus_load(self):
         self.assertEqual(set(FIXTURE["probes"]), {"root", "nested"})
         _, supported, refused = xtools.method_corpus(FIXTURE)
-        self.assertEqual(len(supported), 12)
-        self.assertEqual({query["id"] for query in refused}, {"m-constraint-interface", "m-function-local-named-argument"})
+        self.assertEqual(len(supported), 11)
+        self.assertEqual({query["id"] for query in refused}, {"m-constraint-interface", "m-function-local-named-argument",
+                                                              "m-alias-concrete-asymmetry"})
         self.assertTrue(all(query["includeDeclaration"] for query in supported + refused))
 
     def test_invalid_fixtures_are_rejected(self):
@@ -851,6 +853,43 @@ class PathTests(unittest.TestCase):
         self.assertEqual(xtools.workspace_filters([], ["-", "+internal"]), [])
         # A nested profile without filters keeps the whole gopls module under the root's filters.
         self.assertEqual(xtools.workspace_filters(["-", "+go/packages"], []), ["-", "+go/packages", "+gopls"])
+
+    def test_the_last_matching_filter_decides(self):
+        filters = ["-", "+go/packages", "-go/packages/internal"]
+        for directory, expected in (("go/packages", True), ("go/packages/sub", True), ("go/packagestest", False),
+                                    ("go/packages/internal/x", False), ("imports", False)):
+            with self.subTest(directory):
+                self.assertEqual(xtools.admitted(directory, filters), expected)
+        self.assertTrue(xtools.admitted("imports", []))
+
+    @unittest.skipIf(GO is None, "go is not installed")
+    def test_the_workspace_selection_is_closed_under_imports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / "tree"
+            write_tree(root, {
+                "go.mod": "module example.test/tools\n\ngo 1.26\n",
+                "go/packages/p.go": "package packages\n",
+                "imports/i.go": "package imports\n\nimport _ \"example.test/tools/internal/gopathwalk\"\n",
+                "internal/gopathwalk/w.go": "package gopathwalk\n",
+                "internal/proxy/p.go": "package proxy\n",
+                "unused/u.go": "package unused\n",
+                "gopls/go.mod": "module example.test/tools/gopls\n\ngo 1.26\n",
+                "gopls/cache/c.go": "package cache\n\nimport _ \"example.test/tools/imports\"\n",
+                "gopls/cache/c_test.go": "package cache\n\nimport _ \"example.test/tools/internal/proxy\"\n",
+                "go.work": "go 1.26\n\nuse (\n\t.\n\t./gopls\n)\n"})
+            # A version manager's launcher fails in the fixture environment, so resolve the SDK binary first.
+            go = xtools.scale.resolve_go(GO)
+            env = xtools.scale.environment(Path(directory), go, offline=True)
+            env.update(GOWORK=str(root / "go.work"), GOFLAGS="-mod=readonly", GOCACHE=str(Path(directory) / "build"))
+            patterns, filters, added = xtools.admit_imports(
+                go, root, env, [], ["./go/packages/...", "./gopls/cache/..."], ["-", "+go/packages", "+gopls/cache"], 120)
+            self.assertEqual(added, ["imports", "internal/gopathwalk", "internal/proxy"])
+            self.assertEqual(filters, ["-", "+go/packages", "+gopls/cache", "+imports", "+internal/gopathwalk",
+                                       "+internal/proxy"])
+            self.assertEqual(patterns, ["./go/packages/...", "./gopls/cache/...", "./imports/...",
+                                        "./internal/gopathwalk/...", "./internal/proxy/..."])
+            # A selection without filters already holds every package.
+            self.assertEqual(xtools.admit_imports(None, root, env, [], ["./..."], [], 120), (["./..."], [], []))
 
     def test_eligible_queries_name_each_exclusion(self):
         with tempfile.TemporaryDirectory() as directory:
