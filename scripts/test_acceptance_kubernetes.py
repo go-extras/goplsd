@@ -1,7 +1,7 @@
 """Regressions for the Kubernetes staging workspace driver (#242)."""
 
 import ast
-from contextlib import ExitStack, contextmanager, redirect_stderr
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr
 from copy import deepcopy
 import io
 import json
@@ -360,6 +360,8 @@ class ReduceTests(unittest.TestCase):
             (lambda sections: sections["edits"].pop("recoveryVerdict"), "lifecycleMetrics", "BLOCKED"),
             (lambda sections: sections["edits"].update(recoveryVerdict={"status": "FAIL", "reason": "over budget"}),
              "lifecycleMetrics", "FAIL"),
+            (lambda sections: (sections["edits"].update(recoveryVerdict={"status": "FAIL", "reason": "over budget"}),
+                               sections["full"]["metrics"].update(warmReferencesP95Ms=None)), "lifecycleMetrics", "FAIL"),
         ]
         for change, criterion, status in cases:
             with self.subTest(criterion=criterion, status=status):
@@ -393,6 +395,16 @@ class ReduceTests(unittest.TestCase):
         self.assertEqual(verdict["status"], "BLOCKED")
         self.assertIn("product failed", verdict["reason"])
 
+    def test_unchecked_daemon_processes_block_a_pass_but_not_a_failure(self):
+        result = complete_result()
+        result["lifetimes"] = {"root": {"orphanProcesses": 0}, "narrowed": {"orphanProcesses": 0}}
+        self.assertEqual(kubernetes.reduce_result(result, PLAN)["status"], "PASS")
+        result["lifetimes"]["root"] = {"orphanProcesses": None, "processCheck": "could not list: ps"}
+        verdict = kubernetes.reduce_result(result, PLAN)
+        self.assertEqual((verdict["status"], verdict["reason"]), ("BLOCKED", "processCleanup: root: could not list: ps"))
+        result["sections"]["full"].update(status="FAIL", reason="wrong answer")
+        self.assertEqual(kubernetes.reduce_result(result, PLAN)["status"], "FAIL")
+
     def test_stage_charges_the_running_section_and_blocks_the_rest(self):
         result = {"stage": "root lifetime", "sections": {"full": {"status": "PASS"}, "testExcluded": {"status": "RUNNING"}}}
 
@@ -419,12 +431,15 @@ class ReduceTests(unittest.TestCase):
 class AttachTests(unittest.TestCase):
     def attach(self, outcomes, timeout=600, frontend="indexed"):
         calls = iter(outcomes)
-        seen = []
+        seen, self.timeouts = [], []
 
         @contextmanager
-        def fake(_args, _directory, _root, _env, chosen, profile, _sampler=None):
+        def fake(_args, _directory, _root, _env, chosen, profile, _sampler=None, timeout=None):
             seen.append((chosen, profile))
+            self.timeouts.append(timeout)
             outcome = next(calls)
+            if callable(outcome):
+                outcome = outcome()
             if isinstance(outcome, BaseException):
                 raise outcome
             yield outcome
@@ -458,6 +473,37 @@ class AttachTests(unittest.TestCase):
         self.assertEqual(kubernetes.initialization_verdict(attempts)[0], "FAIL")
         peer, _, _ = self.attach([scale.RPCError("initialize", -32803, {"code": "timeout"}), "peer"], timeout=0)
         self.assertIsNone(peer)
+
+    def test_one_deadline_bounds_every_attempt_and_a_late_success_is_refused(self):
+        now = [1000.0]
+
+        def after(seconds, outcome):
+            def step():
+                now[0] += seconds
+                return outcome
+            return step
+
+        not_ready = scale.RPCError("initialize", -32803, {"code": "not_ready"})
+        with mock.patch.object(kubernetes.time, "monotonic", lambda: now[0]):
+            peer, attempts, _ = self.attach([after(179.0, not_ready), after(0.5, "peer")], timeout=180)
+            self.assertEqual((peer, self.timeouts), ("peer", [180.0, 1.0]))
+            peer, attempts, _ = self.attach([after(179.0, not_ready), after(1.5, "peer")], timeout=180)
+            self.assertIsNone(peer)
+            self.assertEqual(attempts[-1]["message"], "initialized after the deadline")
+            self.assertEqual(kubernetes.initialization_verdict(attempts)[0], "FAIL")
+            peer, attempts, seen = self.attach([after(180.0, not_ready), "peer"], timeout=180)
+            self.assertIsNone(peer)
+            self.assertEqual(len(seen), 1)
+
+    def test_the_initialization_budget_does_not_limit_later_requests(self):
+        peer = mock.Mock()
+        process = mock.MagicMock()
+        with mock.patch.object(kubernetes.scale, "process", process), \
+                mock.patch.object(kubernetes.scale, "Peer", return_value=peer) as connect:
+            args = SimpleNamespace(broker=Path("/b"), timeout=600)
+            with kubernetes.client(args, Path("/r"), Path("/w"), {}, "indexed", "default", timeout=5) as opened:
+                self.assertIs(opened, peer)
+                self.assertEqual((connect.call_args.args[2], peer.timeout), (5, 600))
 
     def test_a_client_error_is_recorded_before_it_is_raised(self):
         peer = None
@@ -524,6 +570,31 @@ class FirstReadTests(unittest.TestCase):
                 self.read([error, "answers"])
         with self.assertRaises(ValueError):
             self.read([ValueError("indexed query failed: not_ready"), "answers"], deadline=0)
+        with self.assertRaisesRegex(navigation.CandidateFailure, "after its deadline"):
+            self.read(["answers"], deadline=0)
+
+    def test_a_client_that_recovers_after_the_deadline_is_a_failure(self):
+        lane, tree = SimpleNamespace(spec={}), SimpleNamespace(root=Path("/w"), scope=None, files=set(), queries=[])
+        now, budgets = [10.0], []
+
+        @contextmanager
+        def fake(*arguments):
+            budgets.append(arguments[-1])
+            yield "peer"
+
+        def answers(*_args):
+            now[0] += 4
+            return {}, {}
+
+        with mock.patch.object(kubernetes.time, "monotonic", lambda: now[0]), \
+                mock.patch.object(kubernetes, "client", fake), \
+                mock.patch.object(kubernetes.navigation, "mcp_answers", answers):
+            self.assertEqual(kubernetes.reconnect(None, Path("/r"), tree, {}, lane, 10.0, 15.0)["elapsedMs"], 4000)
+            with self.assertRaisesRegex(navigation.CandidateFailure, "only after the deadline"):
+                kubernetes.reconnect(None, Path("/r"), tree, {}, lane, 10.0, 17.0)
+            with self.assertRaisesRegex(navigation.CandidateFailure, "before the deadline"):
+                kubernetes.reconnect(None, Path("/r"), tree, {}, lane, 10.0, 17.0)
+        self.assertEqual(budgets, [5.0, 3.0])
 
 
 class WatchTests(unittest.TestCase):
@@ -593,7 +664,8 @@ class ResidentVerdictTests(unittest.TestCase):
             "code after": ([refused(LOAD), refused("backend_failure")], "backend_failure after"),
             "untyped": ([refused(None, "tools/call: -32603")], "untyped reply: tools/call: -32603"),
             "never refused": ([refused("not_ready"), refused("timeout")], "before the deadline"),
-            "once": ([refused(LOAD)], "only once"),
+            "once": ([refused(LOAD)], "did not settle"),
+            "only waits afterward": ([refused(LOAD), refused("not_ready"), refused("timeout")], "did not settle"),
         }
         for name, (outcomes, reason) in cases.items():
             with self.subTest(case=name):
@@ -607,6 +679,7 @@ class ResidentVerdictTests(unittest.TestCase):
             "not ready then current": [refused("not_ready"), refused("timeout"), ok()],
             "load failure then current": [refused(LOAD), ok()],
             "load failure kept": [refused(LOAD), refused(LOAD)],
+            "load failure kept across a wait": [refused(LOAD), refused("not_ready"), refused(LOAD)],
             "load failure then retired": [refused(LOAD), refused("stale_generation"), refused("unknown_context")],
             "retired then current": [refused("stale_generation"), ok()],
         }
@@ -625,6 +698,7 @@ class ResidentVerdictTests(unittest.TestCase):
             "untyped": ([refused(None, "tools/call: -32603")], "without a typed code: tools/call: -32603"),
             "outside the state": ([invalid("native location outside selected source files")], "outside the repaired"),
             "never ready": ([refused("not_ready"), refused("not_ready")], "still not ready"),
+            "waiting after a load failure": ([refused(LOAD), refused("not_ready"), refused("not_ready")], "still not ready"),
             "once": ([refused(LOAD)], "only once"),
         }
         for name, (outcomes, reason) in cases.items():
@@ -765,6 +839,24 @@ class StatusMappingTests(unittest.TestCase):
         self.assertEqual((code, result["status"]), (1, "BLOCKED"))
         self.assertIn("could not be written", result["reason"])
 
+    def test_a_failed_write_keeps_the_earlier_result_and_says_so(self):
+        def full(descriptor, *_args, **_kwargs):
+            os.close(descriptor)
+            raise OSError("no space left on device")
+
+        with tempfile.TemporaryDirectory(prefix="k8s-write-") as directory:
+            output = Path(directory) / "result.json"
+            output.write_text("earlier")
+            argv = ["--prepared", directory, "--scope", "s", "--oracle", "o", "--output", str(output),
+                    "--broker", "/bin/sh", "--backend", "/bin/sh", "--backend-manifest", str(output)]
+            with mock.patch.object(kubernetes, "preflight", side_effect=kubernetes.Blocked("fixture")), \
+                    mock.patch.object(kubernetes.scale, "resolve_go", lambda go: go), \
+                    mock.patch("acceptance_ptah.os.fdopen", full), redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(kubernetes.main(argv), 1)
+            self.assertIn("no result was written for this BLOCKED run: no space left", stderr.getvalue())
+            self.assertEqual([entry.name for entry in Path(directory).iterdir()], ["result.json"])
+            self.assertEqual(output.read_text(), "earlier")
+
     def test_preflight_records_digests_and_the_host_before_anything_else(self):
         with tempfile.TemporaryDirectory(prefix="k8s-preflight-") as directory:
             base = Path(directory)
@@ -792,7 +884,7 @@ class WorktreeCleanupTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="k8s-trees-")
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name).resolve() / "trees"
-        self.calls, self.listed, self.fail_add, self.fail_remove = [], "", set(), set()
+        self.calls, self.listed, self.keep, self.fail_add, self.fail_remove = [], "", False, set(), set()
 
     def git(self, repository, *args, env):
         self.calls.append(args[:2])
@@ -803,11 +895,14 @@ class WorktreeCleanupTests(unittest.TestCase):
             if root.name in self.fail_add:
                 raise subprocess.CalledProcessError(128, "git worktree add")
         elif args[:2] == ("worktree", "remove"):
-            if Path(args[3]).name in self.fail_remove:
+            root = Path(args[-1])
+            if args.count("--force") == 2:
+                self.assertFalse(root.exists())
+                self.listed = self.listed if self.keep else ""
+            elif root.name in self.fail_remove:
                 raise subprocess.CalledProcessError(128, "git worktree remove")
-            shutil.rmtree(args[3])
-        elif args[:2] == ("worktree", "prune"):
-            self.assertFalse((self.work / "oracle").exists() or (self.work / "product").exists())
+            else:
+                shutil.rmtree(root)
         return self.listed if args[:2] == ("worktree", "list") else ""
 
     def enter(self, body=None):
@@ -820,19 +915,20 @@ class WorktreeCleanupTests(unittest.TestCase):
                     body()
         return problems
 
-    def test_a_failed_remove_is_recorded_and_pruned_after_deletion(self):
+    def test_a_failed_remove_is_recorded_and_its_entry_removed_after_deletion(self):
         self.fail_remove = {"oracle"}
+        self.listed = f"worktree /repository\n\nworktree {self.work / 'oracle'}\n\nworktree /elsewhere/oracle\nprunable\n"
         problems = self.enter()
         self.assertEqual(len(problems), 1)
         self.assertIn("git worktree remove oracle failed", problems[0])
-        self.assertEqual(self.calls[-2:], [("worktree", "prune"), ("worktree", "list")])
+        self.assertEqual(self.calls[-3:], [("worktree", "list"), ("worktree", "remove"), ("worktree", "list")])
         self.assertFalse((self.work / "oracle").exists())
 
     def test_cleanup_runs_after_a_partial_add_and_a_failing_body(self):
         self.fail_add = {"product"}
         with self.assertRaises(subprocess.CalledProcessError):
             self.enter()
-        self.assertIn(("worktree", "prune"), self.calls)
+        self.assertNotIn(("worktree", "prune"), self.calls)
         self.assertEqual(list(self.work.iterdir()), [])
         self.fail_add = set()
         self.calls.clear()
@@ -845,9 +941,10 @@ class WorktreeCleanupTests(unittest.TestCase):
             self.enter(fail)
         self.assertEqual(self.calls.count(("worktree", "remove")), 2)
 
-    def test_entries_left_after_prune_are_recorded(self):
+    def test_entries_left_after_the_cleanup_are_recorded(self):
+        self.keep = True
         self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'oracle'}\nprunable\n"
-        self.assertEqual(self.enter(), ["1 worktree entries remain after prune"])
+        self.assertEqual(self.enter(), ["1 worktree entries remain after the cleanup"])
 
 
 @unittest.skipIf(kubernetes.os.name == "nt", "the driver does not list daemon processes on Windows")
@@ -866,7 +963,8 @@ class DaemonTests(unittest.TestCase):
         kill = kill or mock.Mock()
         with mock.patch.object(kubernetes.scale_request_path, "serve", serve), \
                 mock.patch.object(kubernetes.restart, "owned_processes", listing or (lambda pid: {4343: "Mon 1"})), \
-                mock.patch.object(kubernetes.restart, "survivors", lambda owned, seconds: survivors), \
+                mock.patch.object(kubernetes.restart, "survivors",
+                                  kubernetes.restart.survivors if survivors is None else lambda owned, seconds: survivors), \
                 mock.patch.object(kubernetes.restart, "kill_owned", kill):
             with kubernetes.daemon(args, Path("/r"), {}, SimpleNamespace(own=own), "root-daemon", record) as service:
                 self.assertEqual(service.pid, 4242)
@@ -897,7 +995,17 @@ class DaemonTests(unittest.TestCase):
 
         record, _ = self.run_daemon({4343: "Mon 1"}, listing=listing)
         self.assertIn("could not list", record["processCheck"])
-        self.assertEqual(record["orphanProcesses"], 0)
+        self.assertIsNone(record["orphanProcesses"])
+
+    def test_a_failed_check_after_shutdown_leaves_the_orphans_unknown(self):
+        def unknown(owned, seconds):
+            raise subprocess.TimeoutExpired("ps", 30)
+
+        with mock.patch.object(kubernetes.restart, "survivors", unknown):
+            record, kill = self.run_daemon(None)
+        self.assertIn("after shutdown", record["processCheck"])
+        self.assertIsNone(record["orphanProcesses"])
+        kill.assert_not_called()
 
 
 def edit_outputs():
@@ -1069,6 +1177,36 @@ class VendorScenarioTests(unittest.TestCase):
         self.assertIn("previous graph", row["reason"])
         self.assertEqual(row["resident"][-1], {"kind": "ok", "matches": False})
 
+    def test_a_host_error_during_the_repair_keeps_a_confirmed_failure(self):
+        snapshots = iter([guard.snapshot_checkout, guard.snapshot_checkout])
+
+        def snapshot(root):
+            step = next(snapshots, None)
+            if step is None:
+                raise OSError("input/output error")
+            return step(root)
+
+        for resident, status in (([self.refusal(), {"outcome": "ACCEPTED"}], "FAIL"),
+                                 ([self.refusal(), self.refusal()], "BLOCKED")):
+            snapshots = iter([guard.snapshot_checkout] * 2)
+            with self.subTest(status=status), mock.patch.object(kubernetes.guard, "read_only_checkout", nullcontext), \
+                    mock.patch.object(kubernetes.guard, "snapshot_checkout", snapshot):
+                row = self.scenario(resident, [self.answers])
+                self.assertEqual(row["status"], status)
+                self.assertIn("previous graph" if status == "FAIL" else "input/output error", row["reason"])
+
+    def test_an_overwritten_cache_file_fails(self):
+        cached = self.cache / "example.com/dep@v1.0.0/dep.go"
+        write(self.cache, {"example.com/dep@v1.0.0/dep.go": "package dep\n"})
+
+        def overwrite(*_args):
+            cached.write_text("package bad\n")
+            return {"message": self.control["diagnosticText"], "method": "private-gopls-check-stderr"}
+
+        row = self.scenario([self.refusal(), self.refusal()], [self.answers], diagnostic=overwrite)
+        self.assertEqual((row["status"], row["moduleCacheUnchanged"]), ("FAIL", False))
+        self.assertIn("module cache", row["reason"])
+
     def test_an_answer_outside_the_repaired_graph_fails(self):
         row = self.scenario([self.refusal(), self.refusal()],
                             [ValueError("native location outside selected source files")])
@@ -1090,13 +1228,25 @@ class BindLaneTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="k8s-bind-") as directory:
             prepared = Path(directory).resolve()
             (prepared / "repository").mkdir()
-            spec = {"profileID": "staging-api", "original": {"roots": {"checkout": "/elsewhere/staging/src/k8s.io/api",
+            spec = {"profileID": "staging-api", **PLAN["refusals"]["narrowed"], "original": {"roots": {"checkout": "/elsewhere/staging/src/k8s.io/api",
                                                                      "repository": "/elsewhere"}}}
             loaded = {Path("s"): spec, Path("o"): {}}
             with mock.patch.object(kubernetes.profiles, "load", lambda path: loaded[path]), \
                     mock.patch.object(kubernetes.restart, "verify_inputs", return_value=({}, [])), \
                     self.assertRaisesRegex(kubernetes.Blocked, "outside the prepared checkout"):
                 kubernetes.bind_lane(SimpleNamespace(), "narrowed", Path("s"), Path("o"), prepared, PLAN)
+
+
+    def test_a_scope_without_its_catalog_refusals_is_blocked(self):
+        for key in kubernetes.LANES:
+            for name in kubernetes.REFUSALS:
+                pinned = PLAN["refusals"][key]
+                spec = {"profileID": PLAN["profiles"][key], **pinned, name: {} if pinned[name] else {"x": "not_ready"}}
+                with self.subTest(lane=key, refusals=name), \
+                        mock.patch.object(kubernetes.profiles, "load", lambda path: spec), \
+                        mock.patch.object(kubernetes.restart, "verify_inputs", return_value=({}, [])), \
+                        self.assertRaisesRegex(kubernetes.Blocked, name):
+                    kubernetes.bind_lane(SimpleNamespace(), key, Path("s"), Path("o"), Path("/prepared"), PLAN)
 
 
 class NativeInputsTests(unittest.TestCase):
@@ -1119,6 +1269,20 @@ class ArgumentTests(unittest.TestCase):
                       ["--test-excluded-oracle", "x"], ["--recovery-plan", "x"], ["--log-dir", "/nonexistent/k8s"]):
             with self.subTest(extra=extra), self.assertRaises(SystemExit):
                 self.parse(*extra)
+
+    def test_results_and_logs_stay_outside_the_prepared_checkout(self):
+        with tempfile.TemporaryDirectory(prefix="k8s-destinations-") as directory:
+            base = Path(directory)
+            (base / "prepared/repository/logs").mkdir(parents=True)
+            (base / "link").symlink_to(base / "prepared/repository", target_is_directory=True)
+            prepared = ("--prepared", str(base / "prepared"))
+            self.assertEqual(self.parse(*prepared, "--output", str(base / "prepared/result.json")).prepared,
+                             base / "prepared")
+            for extra in (["--output", str(base / "prepared/repository/result.json")],
+                          ["--output", str(base / "link/result.json")],
+                          ["--log-dir", str(base / "prepared/repository/logs")]):
+                with self.subTest(extra=extra[0]), self.assertRaises(SystemExit):
+                    self.parse(*prepared, *extra)
 
 
 def write(root, files):
@@ -1271,6 +1435,25 @@ class WorkspaceFixtureTests(unittest.TestCase):
             listed = scale.git(self.repository, "worktree", "list", "--porcelain", env=git_env)
             self.assertEqual(listed.count("worktree "), 1)
         self.assertEqual(guard.snapshot_checkout(self.repository)["sha256"], before["sha256"])
+
+    @unittest.skipIf(GIT is None, "git is not installed")
+    def test_cleanup_removes_its_own_broken_entries_and_keeps_foreign_ones(self):
+        git_env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        with tempfile.TemporaryDirectory(prefix="k8s-foreign-") as directory:
+            foreign = Path(directory).resolve() / "foreign"
+            scale.git(self.repository, "worktree", "add", "--quiet", "--detach", str(foreign), self.revision, env=git_env)
+            # Its directory is missing now, as on an unmounted volume.
+            foreign.rename(foreign.with_name("unmounted"))
+            work, problems = Path(directory) / "trees", []
+            with kubernetes.worktrees(self.repository, self.revision, work, ["oracle", "product"], git_env, problems) as roots:
+                scale.git(self.repository, "worktree", "lock", str(roots[0]), env=git_env)
+                shutil.rmtree(roots[1])
+            listed = scale.git(self.repository, "worktree", "list", "--porcelain", env=git_env)
+            self.assertIn(f"worktree {foreign}\n", listed)
+            self.assertEqual(listed.count("worktree "), 2)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("git worktree remove oracle failed", problems[0])
+            scale.git(self.repository, "worktree", "remove", "--force", str(foreign), env=git_env)
 
 
 if __name__ == "__main__":

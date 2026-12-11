@@ -1211,15 +1211,19 @@ A lane that is not supplied is BLOCKED, as is every criterion that needs it.
 The prepared checkout must stay byte-identical. Every mutation happens in one
 of two disposable detached worktrees at the pinned revision, outside the
 checkout under the temporary directory. Each worktree must match the prepared
-snapshot at start, and both are removed and pruned on exit. Four daemon
-lifetimes cover the story:
+snapshot at start, and both are removed with their Git entries on exit.
+Entries of other worktrees stay, also when their directory is missing. Each
+scope must carry the refusals of its catalog profile, and `--output` and
+`--log-dir` must lie outside the prepared checkout. Four daemon lifetimes
+cover the story:
 
 - The root daemon serves the product worktree and registers both vendored
   profiles. Every attach, including the test-excluded and hybrid ones, is
   retried through a new `goplsd mcp` process while initialize returns the
   retryable `timeout` or `not_ready`. The first read waits out the same two
   codes; a failed read is kept with its code and left out of the timing
-  trace. The full lane checks the catalog and asks every positive query,
+  trace. One `--timeout` bounds all attempts of an attach, and another one the
+  first read; a success after it fails. The full lane checks the catalog and asks every positive query,
   followed by `--warm-repeats` warm rounds. The preregistered
   vendor-origin query must be refused with `unsupported_index_query` and no
   fallback. Answers must equal the oracle and must not leave the vendor tree
@@ -1233,11 +1237,13 @@ lifetimes cover the story:
   the frozen diagnostic, or the scenario is BLOCKED. The attached client may
   report `not_ready`, but its first other reply must be
   `workspace_load_failed`. It is then asked again for up to ten seconds, and
-  at least once more. It may repeat the refusal or retire its binding
+  at least once more. A later reply must confirm the refusal; `not_ready`
+  alone does not. It may repeat the refusal or retire its binding
   (`stale_generation`, `unknown_context` or `unavailable_root`); any answer
   is one from the previous graph and fails. A new client must be refused with
   `workspace_load_failed`. After the file is restored, the worktree must
-  match its baseline and the module cache must be unchanged. A new client must
+  match its baseline and the module cache must be unchanged, judged by the
+  type, size, inode and times of every entry. A new client must
   match the oracle again and report all 36 main modules. The attached client
   is watched the same way. It may answer from the repaired graph, keep the
   load failure or retire its binding, and after a retired-binding error it may
@@ -1270,7 +1276,8 @@ than a minute past it, or a success well past it. Metrics are BLOCKED until the 
 first answer, warm p50/p95, CPU, peak and steady memory are recorded, along
 with per-lane coverage and the edits' warm metrics. The recovery budget
 applies only through `--recovery-plan` and `--baseline` from
-`campaign-control`; without them the criterion is BLOCKED. A wrong answer, a
+`campaign-control`; without them the criterion is BLOCKED. A measured
+recovery over the budget fails even when other metrics are missing. A wrong answer, a
 missing refusal or a checkout changed while a daemon served is FAIL. A missing
 profile, an oracle that disagrees with the worktree selection or the control,
 or a host problem is BLOCKED.
@@ -1281,12 +1288,14 @@ unexpected type. Once a daemon serves, every error is charged to the
 candidate and fails. A section that passed does not stay PASS when later
 evidence in it fails. An error raised after every section of a stage
 finished is kept under `problems`. One example is daemon descendants still
-running ten seconds after shutdown: they are killed and fail the lifetime. A
-worktree that cannot be removed or pruned is recorded under
-`worktreeCleanup` and is BLOCKED. Corpus, candidate, tool, manifest and input
+running ten seconds after shutdown: they are killed and fail the lifetime.
+When the descendants cannot be listed, `orphanProcesses` is null and the
+result is BLOCKED. A worktree or an entry that cannot be removed is recorded
+under `worktreeCleanup` and is BLOCKED. Corpus, candidate, tool, manifest and input
 digests and the host are recorded before the run starts. A result is written
 in every case; when it cannot be judged or serialized, it is BLOCKED unless it
-already failed. `--timeout` must leave room to observe the initialization budget.
+already failed. It replaces an earlier file only once it is complete. If the
+file system refuses it, the driver says so on standard error and exits with 1. `--timeout` must leave room to observe the initialization budget.
 Keep the temporary directory on a local disk with room for two Kubernetes
 worktrees.
 

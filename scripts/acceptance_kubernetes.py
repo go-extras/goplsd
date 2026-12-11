@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import shutil
+import stat
 import statistics
 import subprocess
 import sys
@@ -41,6 +42,7 @@ import acceptance_freshness as freshness
 import acceptance_guard as guard
 import acceptance_navigation as navigation
 import acceptance_profiles as profiles
+from acceptance_ptah import write_result
 import acceptance_restart as restart
 import acceptance_runtime as runtime
 import acceptance_verdict as verdicts
@@ -82,6 +84,7 @@ CRITERIA = {
     "pathContainment": ("full", "testExcluded", "hybridTestExcluded", "narrowed"),
     "lifecycleMetrics": ("full", "testExcluded", "hybridTestExcluded", "narrowed", "edits"),
 }
+REFUSALS = ("indexedRefusals", "hybridRefusals")
 
 
 class Blocked(restart.Blocked):
@@ -126,6 +129,7 @@ def check_plan(lanes, manifest):
             "mainModules": {"full": len(full[1]), "testExcluded": len(full[1]), "hybridTestExcluded": len(full[1]),
                             "narrowed": 1},
             "positives": {key: [query["id"] for query in lanes[key][2]] for key in LANES},
+            "refusals": {key: {name: lanes[key][0].get(name, {}) for name in REFUSALS} for key in LANES},
             "generated": generated, "controls": {"vendor": vendor, "edit": edit}}
 
 
@@ -273,13 +277,14 @@ def corrupted_verdict(outcomes, code):
     """Judge an attached client while the vendor manifest is invalid.
 
     It may wait while not ready. Its first other reply must be the frozen load
-    failure; later replies may repeat it or retire the binding, and there must
-    be at least one. Any answer is one from the previous graph.
+    failure. At least one later reply must repeat it or retire the binding; a
+    reply that only waits does not count. Any answer is one from the previous
+    graph.
     """
     if not outcomes:
         return "FAIL", "the attached client was not asked while the vendor manifest was invalid"
-    refused = None
-    for index, outcome in enumerate(outcomes):
+    refused = confirmed = False
+    for outcome in outcomes:
         kind, observed = outcome.get("kind"), outcome.get("code")
         if kind == "ok":
             return "FAIL", "the attached client answered from the previous graph while the vendor manifest was invalid"
@@ -287,16 +292,18 @@ def corrupted_verdict(outcomes, code):
             return "FAIL", f"the attached client returned an untyped reply: {outcome.get('message')}"
         if observed in WAITING:
             continue
-        if refused is None:
+        if not refused:
             if observed != code:
                 return "FAIL", f"the attached client was refused with {observed}, not {code}"
-            refused = index
+            refused = True
         elif observed != code and observed not in freshness.RETIRED:
             return "FAIL", f"the attached client reported {observed} after {code}"
-    if refused is None:
+        else:
+            confirmed = True
+    if not refused:
         return "FAIL", f"the attached client was not refused with {code} before the deadline"
-    if refused == len(outcomes) - 1:
-        return "FAIL", f"the attached client was asked only once after {code}"
+    if not confirmed:
+        return "FAIL", f"the attached client did not settle on a refusal after {code}"
     return "PASS", None
 
 
@@ -331,7 +338,7 @@ def repaired_verdict(outcomes):
             settled = index
     if outcomes[-1].get("kind") == "ok":
         return "PASS", None
-    if settled is None:
+    if outcomes[-1].get("code") in WAITING:
         return "FAIL", "the attached client was still not ready at the deadline"
     if settled == len(outcomes) - 1:
         return "FAIL", "the attached client was asked only once after it settled"
@@ -413,11 +420,8 @@ def lane_verdict(row, expected, refusal_codes, key, main_modules, definition_fil
     return "PASS", None
 
 
-def vendor_verdict(row, control, expected, main_modules):
-    """Judge the vendor manifest corruption, its explicit refusals and the repaired state."""
-    code = control["indexedError"]
-    if any(row.get(name) is None for name in ("resident", "newClient", "residentAfterRepair", "reconnected")):
-        return "BLOCKED", "the vendor scenario did not record every phase"
+def refusals_verdict(row, code):
+    """Judge the attached and the new client while the vendor manifest is invalid."""
     status, reason = corrupted_verdict(row["resident"], code)
     if status != "PASS":
         return status, reason
@@ -426,6 +430,17 @@ def vendor_verdict(row, control, expected, main_modules):
         return "FAIL", "a new client answered from the previous graph while the vendor manifest was invalid"
     if observed.get("outcome") != "REFUSED" or observed.get("errorCode") != code:
         return "FAIL", f"a new client was not refused with {code}: {observed}"
+    return "PASS", None
+
+
+def vendor_verdict(row, control, expected, main_modules):
+    """Judge the vendor manifest corruption, its explicit refusals and the repaired state."""
+    code = control["indexedError"]
+    if any(row.get(name) is None for name in ("resident", "newClient", "residentAfterRepair", "reconnected")):
+        return "BLOCKED", "the vendor scenario did not record every phase"
+    status, reason = refusals_verdict(row, code)
+    if status != "PASS":
+        return status, reason
     if control["diagnosticText"] not in (row.get("diagnostic") or {}).get("message", ""):
         return "BLOCKED", "the Go SDK and private gopls did not confirm the frozen vendor failure"
     if not row.get("restored"):
@@ -492,6 +507,11 @@ def judge_paths(sections, plan):
 
 
 def judge_metrics(sections, plan):
+    proof = sections["edits"]
+    budget = proof.get("recoveryVerdict") or {"status": "BLOCKED", "reason": "missing frozen recovery budget"}
+    if budget.get("status") == "FAIL":
+        # A measured breach stands even when other metrics are missing.
+        return "FAIL", budget.get("reason") or "the recovery exceeded its frozen budget"
     metrics = sections["full"].get("metrics") or {}
     names = ("firstCorrectAnswerMs", "warmDefinitionP50Ms", "warmDefinitionP95Ms", "warmReferencesP50Ms",
              "warmReferencesP95Ms", "sampledCPUSeconds", "peakSampledMemoryBytes", "steadyMemoryBytes")
@@ -499,14 +519,12 @@ def judge_metrics(sections, plan):
     for key in ("full", "testExcluded", "hybridTestExcluded", "narrowed"):
         if not isinstance(sections[key].get("coverage"), dict):
             missing.append(key + ".coverage")
-    proof = sections["edits"]
     for lifetime in ("baseline", "restart"):
         warm = (proof.get(lifetime) or {}).get("warmMetrics") or {}
         missing += [f"edits.{lifetime}.{name}" for name in ("wireP50Ms", "wireP95Ms", "steadyMemoryBytes")
                     if not verdicts.metric(warm.get(name))]
     if missing:
         return "BLOCKED", "metrics not recorded: " + ", ".join(missing)
-    budget = proof.get("recoveryVerdict") or {"status": "BLOCKED", "reason": "missing frozen recovery budget"}
     if budget.get("status") != "PASS":
         return budget.get("status", "BLOCKED"), budget.get("reason") or "the recovery budget has no verdict"
     return "PASS", None
@@ -555,6 +573,10 @@ def reduce_result(result, plan):
     if problems:
         checks["stages"] = ("FAIL" if any(row["status"] == "FAIL" for row in problems) else "BLOCKED",
                             "; ".join(row["reason"] for row in problems))
+    unchecked = [f"{name}: {row['processCheck']}" for name, row in (result.get("lifetimes") or {}).items()
+                 if row.get("processCheck")]
+    if unchecked:
+        checks["processCleanup"] = ("BLOCKED", "; ".join(unchecked))
     if result.get("worktreeCleanup"):
         checks["worktreeCleanup"] = ("BLOCKED", "; ".join(result["worktreeCleanup"]))
     statuses = {status for status, _ in checks.values()}
@@ -600,6 +622,14 @@ def git_environment():
     return dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
 
 
+def registered_worktrees(repository, work, env):
+    """List the worktrees of repository that are registered under work."""
+    prefix = str(work.resolve()) + os.sep
+    listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+    roots = [line.removeprefix("worktree ") for line in listed.splitlines() if line.startswith("worktree ")]
+    return [root for root in roots if root.startswith(prefix)]
+
+
 @contextmanager
 def worktrees(repository, revision, work, names, env, problems):
     """Add detached worktrees outside the prepared checkout and always remove them again.
@@ -621,24 +651,23 @@ def worktrees(repository, revision, work, names, env, problems):
                 scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
             except (OSError, subprocess.SubprocessError) as error:
                 problems.append(f"git worktree remove {root.name} failed: {error}")
-        # prune drops only entries whose directory is gone, so delete what remove left behind first.
         for name in names:
             if (work / name).exists():
                 try:
                     shutil.rmtree(work / name)
                 except OSError as error:
                     problems.append(f"could not delete worktree {name}: {error.strerror or error}")
+        # A failed or partial command can leave an entry without a directory, locked when add was interrupted.
+        # git worktree prune would also drop entries of worktrees this run does not own.
         try:
-            scale.git(repository, "worktree", "prune", env=env)
-            listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+            for root in registered_worktrees(repository, work, env):
+                scale.git(repository, "worktree", "remove", "--force", "--force", root, env=env)
+            stale = registered_worktrees(repository, work, env)
         except (OSError, subprocess.SubprocessError) as error:
-            problems.append(f"git worktree prune failed: {error}")
+            problems.append(f"could not remove the remaining worktree entries: {error}")
         else:
-            prefix = str(work.resolve()) + os.sep
-            stale = [line.removeprefix("worktree ") for line in listed.splitlines()
-                     if line.startswith("worktree ") and line.removeprefix("worktree ").startswith(prefix)]
             if stale:
-                problems.append(f"{len(stale)} worktree entries remain after prune")
+                problems.append(f"{len(stale)} worktree entries remain after the cleanup")
 
 
 @contextmanager
@@ -673,6 +702,10 @@ def bind_lane(args, key, scope_path, oracle_path, prepared, plan):
     _, queries = restart.verify_inputs(args, record, prepared, scope_path)
     if spec.get("profileID") != plan["profiles"][key]:
         raise Blocked(f"the {key} scope is not the prepared {plan['profiles'][key]} profile")
+    for name in REFUSALS:
+        # The oracle binds only the scope it was given, so an edited scope and a new oracle would still agree.
+        if spec.get(name, {}) != plan["refusals"][key][name]:
+            raise Blocked(f"the {key} scope does not carry the {name} of its catalog profile")
     repository = (prepared / "repository").resolve(strict=True)
     if any(not Path(path).resolve().is_relative_to(repository) for path in spec["original"]["roots"].values()):
         # The narrowed lane serves these roots directly; they must be the guarded checkout.
@@ -685,7 +718,7 @@ def bind_lane(args, key, scope_path, oracle_path, prepared, plan):
         navigation.verify_definition_files(spec.get("definitionFiles", {}), record["answers"])
     except ValueError as error:
         raise Blocked(f"the {key} oracle: {error}") from error
-    names = sorted(set(spec.get("indexedRefusals", {})) | set(spec.get("hybridRefusals", {})))
+    names = sorted(set().union(*(spec.get(name, {}) for name in REFUSALS)))
     refusals = oracle.read_campaign_queries(prepared, names)[1] if names else []
     return SimpleNamespace(key=key, spec=spec, record=record, queries=queries, refusals=refusals,
                            scopeSHA256=scale.digest(scope_path), oracleSHA256=scale.digest(oracle_path))
@@ -728,14 +761,15 @@ def settings(spec, env):
 
 
 def daemon_processes(pid, record):
-    """Map the daemon's descendants to their start times, or record why they could not be listed."""
+    """Map the daemon's descendants to their start times, or record why they are unknown and return None."""
     if os.name == "nt":
-        return {}
+        record["processCheck"] = "the driver cannot list the daemon's processes on Windows"
+        return None
     try:
         return restart.owned_processes(pid)
     except (OSError, subprocess.SubprocessError) as error:
         record["processCheck"] = f"could not list the daemon's processes: {error}"
-        return {}
+        return None
 
 
 @contextmanager
@@ -743,10 +777,12 @@ def daemon(args, directory, env, trace, name, record):
     """Run one owned daemon lifetime with its log under --log-dir when given.
 
     The daemon's descendants are listed before shutdown. Any that still run
-    afterward are killed, and a lifetime that ended normally then fails.
+    afterward are killed, and a lifetime that ended normally then fails. When
+    the processes could not be checked, orphanProcesses stays None and
+    processCheck says why, which blocks the result.
     """
     log = (args.log_dir / f"{name}.log").open("w+b") if args.log_dir else tempfile.TemporaryFile()
-    owned, orphans = {}, {}
+    owned, orphans = None, None
     try:
         with log, scale_request_path.serve(SimpleNamespace(**vars(args), artifact_store=None), directory, env, log) as service, \
                 trace.own(service.pid, "broker"):
@@ -756,12 +792,13 @@ def daemon(args, directory, env, trace, name, record):
                 owned = daemon_processes(service.pid, record)
     finally:
         try:
-            orphans = restart.survivors(owned, restart.SHUTDOWN_SECONDS) if owned else {}
+            if owned is not None:
+                orphans = restart.survivors(owned, restart.SHUTDOWN_SECONDS) if owned else {}
             if orphans:
                 restart.kill_owned(orphans)
         except (OSError, subprocess.SubprocessError) as error:
             record["processCheck"] = f"could not check the daemon's processes after shutdown: {error}"
-        record["orphanProcesses"] = len(orphans)
+        record["orphanProcesses"] = None if orphans is None else len(orphans)
     if orphans:
         raise navigation.CandidateFailure(f"the {name} left {len(orphans)} processes running after shutdown")
 
@@ -773,11 +810,13 @@ def register(args, directory, env, root, filters, profile_map):
 
 
 @contextmanager
-def client(args, directory, root, env, frontend, profile, sampler=None):
+def client(args, directory, root, env, frontend, profile, sampler=None, timeout=None):
+    """Connect one client; timeout bounds its initialization and defaults to args.timeout."""
     command = [args.broker, "mcp", "--root", root, "--runtime-dir", directory, "--" + frontend, "--profile", profile]
     with scale.process(command, env, root, f"kubernetes-{frontend}-{profile}", sampler) as proc:
-        peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=False)
+        peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout if timeout is None else timeout, lsp=False)
         peer.initialize(root)
+        peer.timeout = args.timeout
         yield peer
 
 
@@ -787,29 +826,39 @@ def attach(args, stack, directory, tree, env, frontend, profile, trace, attempts
     docs/runtime.md: an initial attach past the initialization budget returns
     a retryable timeout and is retried through a new goplsd mcp process;
     docs/contracts.md lists not_ready as retryable too. Every attempt is
-    appended to attempts. Returns the open peer, kept in stack, or None when
-    no attach completed before the deadline.
+    appended to attempts. One deadline bounds them all. Returns the open peer,
+    kept in stack, or None when no attach completed before the deadline.
     """
-    deadline = time.monotonic() + args.timeout
+    started = time.monotonic()
+    deadline = started + args.timeout
     while True:
         attempt = ExitStack()
-        started = time.monotonic()
         try:
-            peer = attempt.enter_context(client(args, directory, tree.root, env, frontend, profile, trace.tree))
+            peer = attempt.enter_context(client(args, directory, tree.root, env, frontend, profile, trace.tree,
+                                                deadline - started))
         except scale.RPCError as error:
             attempt.close()
             attempts.append({"initialized": False, "code": error.failure, "message": str(error),
                              "elapsedSeconds": time.monotonic() - started})
-            if error.failure not in WAITING or time.monotonic() >= deadline:
+            if error.failure not in WAITING:
                 return None
             time.sleep(.2)
+            started = time.monotonic()
+            if started >= deadline:
+                return None
             continue
         except BaseException as error:
             attempt.close()
             attempts.append({"initialized": False, "code": None, "message": f"client error: {describe(error)}",
                              "elapsedSeconds": time.monotonic() - started})
             raise
-        attempts.append({"initialized": True, "elapsedSeconds": time.monotonic() - started})
+        finished = time.monotonic()
+        if finished >= deadline:
+            attempt.close()
+            attempts.append({"initialized": False, "code": None, "message": "initialized after the deadline",
+                             "elapsedSeconds": finished - started})
+            return None
+        attempts.append({"initialized": True, "elapsedSeconds": finished - started})
         stack.enter_context(attempt)
         return peer
 
@@ -819,19 +868,24 @@ def first_read(trace, ask, deadline):
 
     A failed pass is removed from the timing trace and kept with its code, so
     every planned operation still has exactly one timing; the first correct
-    answer is measured from the attach.
+    answer is measured from the attach. A pass that ends after the deadline
+    fails even when its answers are correct.
     """
     retries = []
     while True:
         mark = len(trace.operations)
         try:
-            return ask(), retries
+            found = ask()
         except ValueError as error:
             code = failure_code(error)
             if code not in WAITING or time.monotonic() >= deadline:
                 raise
             retries.append({"code": code, "operations": trace.operations[mark:]})
             del trace.operations[mark:]
+        else:
+            if time.monotonic() >= deadline:
+                raise navigation.CandidateFailure("the first read ended after its deadline")
+            return found, retries
         time.sleep(.2)
 
 
@@ -893,12 +947,15 @@ def attach_refusal(args, directory, tree, env, query):
 
 
 def reconnect(args, directory, tree, env, lane, since, deadline):
-    """Attach new clients until one answers; return the answers and the time from since."""
+    """Attach new clients until one answers before the deadline; return the answers and the time from since."""
     retries = []
     with runtime.Trace() as trace:
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise navigation.CandidateFailure(f"no new client recovered before the deadline: {retries}")
             try:
-                with client(args, directory, tree.root, env, "indexed", "default", trace.tree) as peer:
+                with client(args, directory, tree.root, env, "indexed", "default", trace.tree, remaining) as peer:
                     answers, context = navigation.mcp_answers(peer, lane.spec, "indexed", tree.scope, tree.files,
                                                               tree.root, tree.queries, trace)
                 break
@@ -908,7 +965,10 @@ def reconnect(args, directory, tree, env, lane, since, deadline):
                     raise navigation.CandidateFailure(f"a new client did not recover after the repair: {code or error}")
                 retries.append(code)
             time.sleep(.2)
-        elapsed = (time.monotonic() - since) * 1000
+        finished = time.monotonic()
+        if finished >= deadline:
+            raise navigation.CandidateFailure("a new client recovered only after the deadline")
+        elapsed = (finished - since) * 1000
     return {"answers": answers, "mainModules": (context.get("scope") or {}).get("mainModules"), "elapsedMs": elapsed,
             "retries": retries, "runtime": trace.record()}
 
@@ -921,6 +981,21 @@ def resident_definition(peer, root, query):
     return {"kind": "error", "code": observed.get("errorCode"), "message": "the vendored definition was refused"}
 
 
+def cache_state(cache):
+    """Map every module-cache entry to its type, size, identity and times.
+
+    The change time moves with every write, so a file that is overwritten in
+    place or replaced differs without reading the cache.
+    """
+    state = {}
+    for entry in cache.rglob("*"):
+        info = entry.lstat()
+        # Reading a directory or adding to it is seen through its entries.
+        state[entry.relative_to(cache).as_posix()] = (info.st_mode,) if stat.S_ISDIR(info.st_mode) else (
+            info.st_mode, info.st_size, info.st_ino, info.st_mtime_ns, info.st_ctime_ns)
+    return state
+
+
 def vendor_scenario(args, work, directory, env, resident, lane, tree, control, row, main_modules):
     """Corrupt the frozen vendor stanza in the product worktree, require explicit refusals, then repair.
 
@@ -930,7 +1005,7 @@ def vendor_scenario(args, work, directory, env, resident, lane, tree, control, r
     if query is None:
         raise Blocked(f"the vendor control query {control['query']} is not a bound positive query")
     cache = Path(lane.spec["moduleCache"])
-    cached = restart.cache_manifest(cache)
+    cached = cache_state(cache)
     baseline = guard.snapshot_checkout(tree.root)
     path, original, modified = controls.vendor_replacement(tree.root, lane.spec, control["replace"])
     row.update(query=query["id"], file=control["replace"]["file"], originalSHA256=control["replace"]["originalSHA256"],
@@ -952,6 +1027,10 @@ def vendor_scenario(args, work, directory, env, resident, lane, tree, control, r
             deadline = time.monotonic() + args.timeout
             row["resident"] = watch(lambda: resident_definition(resident, tree.root, query), deadline)
             row["newClient"] = settle(lambda: attach_refusal(args, directory, tree, env, query), deadline)
+        # isolated keeps a recorded FAIL, so a host error during the repair cannot turn it into BLOCKED.
+        status, reason = refusals_verdict(row, control["indexedError"])
+        if status == "FAIL":
+            row.update(status=status, reason=reason)
     finally:
         path.write_bytes(original)
         repaired = time.monotonic()
@@ -965,7 +1044,7 @@ def vendor_scenario(args, work, directory, env, resident, lane, tree, control, r
 
             row["residentAfterRepair"] = watch(lambda: connection_outcome(ask, lane.record["answers"]),
                                                time.monotonic() + args.timeout)
-    row["moduleCacheUnchanged"] = restart.cache_manifest(cache) == cached
+    row["moduleCacheUnchanged"] = cache_state(cache) == cached
     status, reason = vendor_verdict(row, control, lane.record["answers"], main_modules)
     row.update(status=status, reason=reason)
     return row
@@ -1340,6 +1419,12 @@ def parse_args(argv):
         parser.error("--recovery-plan and --baseline go together")
     if args.log_dir is not None and not args.log_dir.is_dir():
         parser.error("--log-dir must be an existing directory")
+    # The checkout guard ends before the result is written, so it could not report these files.
+    repository = (args.prepared / "repository").resolve()
+    for name in ("output", "log_dir"):
+        destination = getattr(args, name)
+        if destination is not None and destination.resolve().is_relative_to(repository):
+            parser.error(f"--{name.replace('_', '-')} must be outside the prepared checkout")
     return args
 
 
@@ -1376,13 +1461,19 @@ def main(argv):
     result["stage"] = "complete" if result["status"] == "PASS" else result["stage"]
     recorded = datetime.now(timezone.utc).isoformat()
     try:
-        scale.dump(args.output, dict(result, recordedAt=recorded))
-    except (TypeError, ValueError) as caught:
-        # Evidence that cannot be written cannot support a PASS.
-        result.update(status="FAIL" if result["status"] == "FAIL" else "BLOCKED",
-                      reason="; ".join(filter(None, (f"the full result could not be written: {caught}", result["reason"]))))
-        scale.dump(args.output, {key: result.get(key) for key in ("status", "reason", "stage", "startedAt", "corpus",
-                                                                  "candidateSHA256", "criteria")} | {"recordedAt": recorded})
+        try:
+            write_result(args.output, dict(result, recordedAt=recorded))
+        except (TypeError, ValueError) as caught:
+            # Evidence that cannot be written cannot support a PASS.
+            result.update(status="FAIL" if result["status"] == "FAIL" else "BLOCKED",
+                          reason="; ".join(filter(None, (f"the full result could not be written: {caught}",
+                                                         result["reason"]))))
+            write_result(args.output, {key: result.get(key) for key in (
+                "status", "reason", "stage", "startedAt", "corpus", "candidateSHA256", "criteria")} | {"recordedAt": recorded})
+    except OSError as caught:
+        # An earlier result at this path is still whole; say that it is not this run's.
+        print(f"no result was written for this {result['status']} run: {caught}", file=sys.stderr)
+        return 1
     return 0 if result["status"] == "PASS" else 1
 
 
