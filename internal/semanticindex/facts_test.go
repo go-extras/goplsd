@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -910,6 +911,7 @@ func queryPackagesFixture(t *testing.T, layout string, packages ...fixturePackag
 	t.Helper()
 	imports := make(map[string]*artifact)
 	base := make(packageSet, len(packages))
+	var order []packageInput
 	for _, pkg := range packages {
 		path := binding{}.canonicalPath(pkg.name)
 		batch := &packageBatch{
@@ -931,11 +933,32 @@ func queryPackagesFixture(t *testing.T, layout string, packages ...fixturePackag
 			imports[path] = payload
 		}
 		base[pkg.name] = binding{artifact: payload, workspace: pkg.workspace}
+		order = append(order, packageInput{ImportPath: pkg.name, DepOnly: !pkg.workspace, Imports: fixtureImports(t, sources)})
 	}
-	current := &snapshot{packageSnapshot: packageSnapshot{base: base}, checkout: "fixture", number: 1}
+	current := &snapshot{packageSnapshot: packageSnapshot{base: base}, checkout: "fixture", number: 1, imports: newImportGraph(order)}
 	return &Engine{checkouts: map[string]*checkout{
 		"fixture": {current: 1, versions: map[uint64]*snapshot{1: current}},
 	}}
+}
+
+func fixtureImports(t *testing.T, sources []source) []string {
+	t.Helper()
+	var imports []string
+	for _, src := range sources {
+		file, err := parser.ParseFile(token.NewFileSet(), src.name, src.data, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range file.Imports {
+			path, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			imports = append(imports, path)
+		}
+	}
+	slices.Sort(imports)
+	return slices.Compact(imports)
 }
 
 // Native gopls searches the declaring package of a queried method, and its

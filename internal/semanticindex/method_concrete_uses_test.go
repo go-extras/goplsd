@@ -426,7 +426,7 @@ func TestConcreteUseWithoutASymbolRefuses(t *testing.T) {
 	}{{read, methodExternalConcreteUse}, {text, methodSupported}} {
 		methods := methodIndex{concreteUses: []methodFact{{descriptor: test.method,
 			receiver: &receiverMethodSet{methods: []*methodDescriptor{test.method}, searchCandidate: true}}}}
-		symbols, refusal := methods.concreteUseTargets(selected, map[string]struct{}{selected.symbol: {}})
+		symbols, refusal := methods.concreteUseTargets(selected, func(string) bool { return false })
 		if len(symbols) != 0 || refusal != test.want {
 			t.Errorf("use of %s = %v, %v; want %v", test.method.fingerprint, symbols, refusal, test.want)
 		}

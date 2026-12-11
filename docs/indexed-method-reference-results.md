@@ -65,15 +65,23 @@ returns a call `buffer.Read(nil)` on a `*bytes.Buffer` in the same package.
 The index returned one location fewer and no refusal. It now returns the call.
 No corpus query is affected.
 
+Issue #309 found the opposite error. With `type Wide interface{ dep.Stringer }`
+as a candidate, the index returned the calls of `dep.Stringer.String` in every
+workspace package, and gopls only in the packages that depend on the one that
+declares `Wide`. The same happened to every method that a candidate embeds,
+also when a workspace package declares it. The index now follows the scope of
+the native search described below. No corpus query is affected.
+
 ## Semantic scope
 
 | Category | Candidate outcome | Exactness evidence |
 | --- | --- | --- |
 | Named concrete/interface | Complete | Native gopls differential |
-| Generic instantiations | Complete | Native gopls differential; external instantiated uses retain declaring-package scope |
+| Generic instantiations | Complete | Native gopls differential; a query on an instantiated use returns only uses in the declaring package |
 | Structural interface signatures | Complete | Native differential for representative signatures plus an independent collision regression |
 | Aliases | Complete, except in the declaring package as below | Native differential across packages, including the native concrete-query asymmetry |
 | Promoted methods | Complete | Multiple embedded receiver paths in the native differential |
+| Packages searched for a corresponding method | As in gopls | Native differential with a package that depends on the candidate and one that does not; engine cases with gopls locations, including test variants, in every layout |
 | Pointer and value receiver sets | Complete | Concrete/interface and pointer-only receiver cases |
 | Package-private methods | Complete | Package-qualified identity distinguishes equal spellings in different packages |
 | Constraint interfaces | Refused | Identity proof intentionally not serialized |
@@ -93,6 +101,28 @@ checks every method use whose receiver implements, or is implemented by, the
 queried receiver. The receiver it compares is the type that declares the
 selected method: for a call through a type parameter that is the constraint,
 or an interface that the constraint embeds.
+
+The cross-package search starts from the candidates, the indexed types whose
+method sets correspond to the queried receiver. A method that a candidate
+declares or embeds is a target. gopls looks for the uses of a target in two
+places:
+
+- the workspace packages that depend, directly or not, on a package with a
+  candidate or on the declaring package of the queried method;
+- the package that declares the target, if it has a candidate itself.
+
+A package that uses the target but depends on no such package is not searched,
+although its call is the same method. Test variants count as packages of their
+own here. The index keeps the import graph of the workspace packages with each
+snapshot and applies the same rule. Checkouts with equal graphs share one. For
+an unexported method, and for a method selected on an instance of a generic
+type, gopls searches only the declaring package, and so does the index.
+
+In the declaring package the rule is different: a use counts there when the
+type that declares the used method corresponds, whether or not a candidate
+embeds it. That package is searched as any other when it depends on a package
+with a candidate. The test files of a package can add methods to its types, so
+the ordinary package and its test variant compare their own method sets.
 
 In the declaring package three more kinds of call count. One is a call through
 an anonymous interface: a literal such as `interface{ Ping() }`, an alias of
@@ -120,12 +150,14 @@ queried method. A package therefore records the methods that it calls on
 concrete types of other packages only when they correspond to an interface
 method that it declares, and keeps only the part of the method set that its
 interfaces name. A corresponding method counts as a reference in the
-declaring package and its test variant, and nowhere else. The comparison
-uses the instance of a generic type that the call selects, as gopls does, but
-all instances share one list of references. A query is refused when only some
-of the called instances correspond. It is also refused when the type
-arguments are type parameters and gopls, which matches each method
-separately, finds a correspondence that no single instantiation satisfies.
+declaring package and its test variant, and nowhere else.
+
+In the declaring package gopls compares the instance of a generic type that a
+call selects, but the index keeps one list of references for all instances. A
+query is refused when only some of the called instances correspond. It is
+also refused when the type arguments are type parameters and gopls, which
+matches each method separately, finds a correspondence that no single
+instantiation satisfies. Both apply to interfaces and to concrete types.
 
 The index marks a type parameter or a function-local type as a candidate of
 the declaring package only. It considers the candidate only when it is
@@ -138,8 +170,7 @@ same method set, so that it compares what gopls compares. A method that the
 constraint or a local struct gets from an embedded type with fewer methods
 is decided by that type: by its own candidate when it is a package-level
 workspace type, and by the refusals above when it is anonymous or declared
-outside the workspace. When the queried method has no object path, the index
-counts every target only in the declaring package.
+outside the workspace.
 
 Method signatures are serialized as structural fingerprints. Package-scope
 named types use package path plus object name, aliases are resolved
@@ -283,18 +314,22 @@ from the qualification evidence map.
   a corresponding method of an anonymous interface, or of a named interface
   that no indexed workspace package declares, and no candidate covers it.
 - A reference query is refused when the declaring package calls the same
-  method on several instances of a generic type from outside the workspace
-  and only some of them correspond.
+  method on several instances of a generic type, only some of them
+  correspond, and the cross-package search does not cover the calls.
 - A partial result remains possible when the query itself starts on a method
   declared outside the workspace. For `buffer.Read(nil)` on a
   `*bytes.Buffer`, the index returns the declaration and the direct calls in
   the workspace. The pinned gopls also returns calls through corresponding
-  workspace interfaces.
+  workspace interfaces and the uses inside the dependency.
+- gopls always loads test files. When only the tests of a package import the
+  package of a candidate, gopls also searches the ordinary files of the
+  importing package. A profile without test variants does not see that import
+  and leaves these calls out.
 - Calls through type parameters and function-local types are references only
   in the declaring package of the queried method and its test variant, as in
   native gopls.
-- External occurrences of instantiated generic methods preserve the pinned
-  native gopls declaring-package boundary.
+- A query on a method of an instantiated generic type returns only uses in
+  the declaring package, as in native gopls, whatever package it starts in.
 - Definitions can have a wider supported slice than complete method-reference
   correspondence. The transport still reports unsupported reference queries
   explicitly.
