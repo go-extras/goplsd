@@ -22,7 +22,10 @@ type localReceiverQuery struct {
 }
 
 type localReceiverCase struct {
-	name    string
+	name string
+	// sources holds the files of module example.com/m, which is the checkout.
+	// Files below dep/ form module example.com/dep, a local replacement
+	// outside the checkout and the workspace.
 	sources map[string]string
 	queries []localReceiverQuery
 }
@@ -449,22 +452,22 @@ func UseImpl() { Impl{}.Ping() }
 // func Call[T interface{ Ping() }](v T) is therefore not a reference to
 // package a's Pinger.Ping, while the same call in package a is.
 func TestMethodReferencesThroughLocalReceivers(t *testing.T) {
+	checkReceiverCases(t, localReceiverCases)
+}
+
+// checkReceiverCases attaches each case in every layout and compares its
+// queries with the recorded locations of the pinned gopls.
+func checkReceiverCases(t *testing.T, cases []localReceiverCase) {
+	t.Helper()
 	goExe, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, layout := range []string{"plain", "dense", "postings"} {
 		t.Run(layout, func(t *testing.T) {
-			for _, item := range localReceiverCases {
+			for _, item := range cases {
 				t.Run(item.name, func(t *testing.T) {
-					root, err := filepath.EvalSymlinks(t.TempDir())
-					if err != nil {
-						t.Fatal(err)
-					}
-					writeDeclarationFixture(t, root, "go.mod", "module example.com/m\n\ngo 1.26\n")
-					for name, text := range item.sources {
-						writeDeclarationFixture(t, root, name, text)
-					}
+					root := writeReceiverFixture(t, item.sources)
 					engine := New(Config{GoExecutable: goExe, BuildKey: "local-receivers", Reuse: true, Tests: true, Layout: layout,
 						Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
 							"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
@@ -503,4 +506,29 @@ func TestMethodReferencesThroughLocalReceivers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// writeReceiverFixture writes the modules of a localReceiverCase and returns
+// the root of the checkout.
+func writeReceiverFixture(t *testing.T, sources map[string]string) string {
+	t.Helper()
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, dependency := filepath.Join(parent, "m"), filepath.Join(parent, "dep")
+	declaration := "module example.com/m\n\ngo 1.26\n"
+	for name, text := range sources {
+		if file, external := strings.CutPrefix(name, "dep/"); external {
+			writeDeclarationFixture(t, dependency, file, text)
+			continue
+		}
+		writeDeclarationFixture(t, root, name, text)
+	}
+	if _, err := os.Stat(dependency); err == nil {
+		writeDeclarationFixture(t, dependency, "go.mod", "module example.com/dep\n\ngo 1.26\n")
+		declaration += "\nrequire example.com/dep v1.0.0\n\nreplace example.com/dep => ../dep\n"
+	}
+	writeDeclarationFixture(t, root, "go.mod", declaration)
+	return root
 }

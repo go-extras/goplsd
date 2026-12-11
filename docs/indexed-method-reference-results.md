@@ -59,6 +59,12 @@ the same way `s.String()` through `fmt.Stringer` and `r.Read` through
 refuses these queries as well. No corpus query is affected, so the corpus
 counts did not change.
 
+Issue #308 found the same gap for concrete types. For a query on
+`type Reader interface{ Read([]byte) (int, error) }`, the pinned gopls also
+returns a call `buffer.Read(nil)` on a `*bytes.Buffer` in the same package.
+The index returned one location fewer and no refusal. It now returns the call.
+No corpus query is affected.
+
 ## Semantic scope
 
 | Category | Candidate outcome | Exactness evidence |
@@ -74,6 +80,7 @@ counts did not change.
 | Function-local named types | Refused | Package artifacts cannot provide a stable local declaration identity |
 | Calls through type parameters and function-local types | Complete; references only in the declaring package | Cross-package native differential; engine cases with gopls locations in every layout |
 | Anonymous interface uses in the declaring package | Refused | No package offers an anonymous interface as a candidate; the same-package native differential checks the refusal and the fallback |
+| Uses in the declaring package on a concrete type outside the workspace | Complete; refused when only some instances of a generic type correspond | Same-package native differential for the standard library, the module cache, and a local replacement; engine cases with gopls locations in every layout |
 | Uses in the declaring package through a named interface outside the workspace | Refused | Only indexed workspace packages offer their named interfaces as candidates; the same-package native differential checks the refusal and the fallback for `error` |
 
 Native gopls searches for a method in two ways. Across packages it uses an
@@ -87,23 +94,38 @@ queried receiver. The receiver it compares is the type that declares the
 selected method: for a call through a type parameter that is the constraint,
 or an interface that the constraint embeds.
 
-In the declaring package two more kinds of call count. One is a call through
+In the declaring package three more kinds of call count. One is a call through
 an anonymous interface: a literal such as `interface{ Ping() }`, an alias of
-one, or one declared in another package. The other is a call through a named
+one, or one declared in another package. Another is a call through a named
 interface that no workspace package declares, such as `error`,
 `fmt.Stringer`, or `io.Reader`, on a value of that type, of a struct that
-embeds it, or of a type parameter that it constrains. The index records each
-method of these interfaces that a package calls. When such a call in the
-declaring package corresponds to the queried method, and no candidate already
-made its method a target, the query returns `unsupported_index_query`, and
-the hybrid tool answers it from native gopls. A named interface of an indexed
-workspace package is a candidate, and so are a type parameter and an
-interface declared in the declaring package; when one of them corresponds to
-the queried method and holds the called method, the call needs no refusal.
-The method of `error` has no symbol that the index can name, so a
-corresponding call through `error` always refuses the query. When the
-concrete type and the call are in different packages, native gopls does not
-find the call either, and the index stays complete.
+embeds it, or of a type parameter that it constrains. The third is a call on
+a concrete type that no workspace package declares, such as `*bytes.Buffer`.
+
+The index records each method of the first two kinds that a package calls.
+When such a call in the declaring package corresponds to the queried method,
+and no candidate already made its method a target, the query returns
+`unsupported_index_query`, and the hybrid tool answers it from native gopls.
+A named interface of an indexed workspace package is a candidate, and so are
+a type parameter and an interface declared in the declaring package; when one
+of them corresponds to the queried method and holds the called method, the
+call needs no refusal. The method of `error` has no symbol that the index can
+name, so a corresponding call through `error` always refuses the query. When
+the concrete type and the call are in different packages, native gopls does
+not find the call either, and the index stays complete.
+
+The index answers the third kind itself. A concrete type corresponds only to
+an interface, and gopls finds the call only in the package that declares the
+queried method. A package therefore records the methods that it calls on
+concrete types of other packages only when they correspond to an interface
+method that it declares, and keeps only the part of the method set that its
+interfaces name. A corresponding method counts as a reference in the
+declaring package and its test variant, and nowhere else. The comparison
+uses the instance of a generic type that the call selects, as gopls does, but
+all instances share one list of references. A query is refused when only some
+of the called instances correspond. It is also refused when the type
+arguments are type parameters and gopls, which matches each method
+separately, finds a correspondence that no single instantiation satisfies.
 
 The index marks a type parameter or a function-local type as a candidate of
 the declaring package only. It considers the candidate only when it is
@@ -260,11 +282,14 @@ from the qualification evidence map.
 - A reference query is refused when the declaring package of the method calls
   a corresponding method of an anonymous interface, or of a named interface
   that no indexed workspace package declares, and no candidate covers it.
-- A partial result remains possible for an interface method whose declaring
-  package calls a corresponding method of a concrete type declared outside
-  the workspace. For `type Reader interface{ Read() int }` and a call
-  `buffer.Read()` on such a type in the same package, the pinned gopls
-  returns three locations and the index returns two, without a refusal.
+- A reference query is refused when the declaring package calls the same
+  method on several instances of a generic type from outside the workspace
+  and only some of them correspond.
+- A partial result remains possible when the query itself starts on a method
+  declared outside the workspace. For `buffer.Read(nil)` on a
+  `*bytes.Buffer`, the index returns the declaration and the direct calls in
+  the workspace. The pinned gopls also returns calls through corresponding
+  workspace interfaces.
 - Calls through type parameters and function-local types are references only
   in the declaring package of the queried method and its test variant, as in
   native gopls.

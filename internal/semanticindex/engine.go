@@ -973,9 +973,12 @@ func (s *snapshot) lookup(ctx context.Context, p Query, references bool) (Result
 				if refusal != methodSupported {
 					break
 				}
-				var corresponding []string
+				var corresponding, called []string
 				corresponding, refusal = facts.localCorrespondingMethods(method, acceptCorrespondence)
-				for _, symbol := range corresponding {
+				if refusal == methodSupported {
+					called, refusal = facts.concreteUseTargets(method, targets)
+				}
+				for _, symbol := range slices.Concat(corresponding, called) {
 					if _, global := targets[symbol]; !global {
 						if localTargets == nil {
 							localTargets = make(map[string]struct{})
@@ -1351,6 +1354,7 @@ func (e *Engine) Stats() any {
 		"postingsBytes":     postings, "occurrences": occurrences, "declarations": declarations, "references": refs,
 		"methodFacts": methods.facts, "methodMemberships": methods.memberships,
 		"methodAnonymousUses": methods.anonymousUses, "methodExternalUses": methods.externalUses,
+		"methodConcreteUses": methods.concreteUses,
 		"methodReceiverSets": methods.receivers, "methodSetEntries": methods.entries,
 		"heapAllocBytes": memory.HeapAlloc, "heapInuseBytes": memory.HeapInuse,
 		"totalAllocBytes": memory.TotalAlloc}

@@ -73,11 +73,12 @@ const (
 	methodLocalNamedType
 	methodConstraintInterface
 	methodGenericFunctionSignature
-	// methodAnonymousInterfaceUse and methodExternalInterfaceUse are
-	// reported only by a query. Artifacts never store them, and readRefusal
-	// refuses them.
+	// methodAnonymousInterfaceUse, methodExternalInterfaceUse, and
+	// methodExternalConcreteUse are reported only by a query. Artifacts never
+	// store them, and readRefusal refuses them.
 	methodAnonymousInterfaceUse
 	methodExternalInterfaceUse
+	methodExternalConcreteUse
 )
 
 func (reason methodRefusal) String() string {
@@ -94,6 +95,8 @@ func (reason methodRefusal) String() string {
 		return "anonymous interface use in the declaring package"
 	case methodExternalInterfaceUse:
 		return "external named interface use in the declaring package"
+	case methodExternalConcreteUse:
+		return "external concrete type use in the declaring package"
 	default:
 		return "unproved type identity"
 	}
@@ -130,11 +133,19 @@ type methodIndex struct {
 	// constraint. Such an interface is a candidate only when its own
 	// package is an indexed workspace package. See interfaceUseRefusal.
 	externalUses []methodFact
+	// concreteUses holds the methods of concrete types declared in another
+	// package that the package selects and that correspond to an interface
+	// method it declares. Native gopls finds such a use only in the package
+	// that declares the interface, and a concrete type never corresponds to
+	// another one, so no other use can matter to a query. The receivers keep
+	// only the methods that the interfaces of the package name. See
+	// recordConcreteUses and concreteUseTargets.
+	concreteUses []methodFact
 }
 
 // lists returns every list of method facts in the order of the artifact.
 func (m methodIndex) lists() [][]methodFact {
-	return [][]methodFact{m.facts, m.memberships, m.anonymousUses, m.externalUses}
+	return [][]methodFact{m.facts, m.memberships, m.anonymousUses, m.externalUses, m.concreteUses}
 }
 
 type methodBuilder struct {
@@ -144,7 +155,10 @@ type methodBuilder struct {
 	// interfaces holds the receivers of interface uses, keyed by an
 	// anonymous *types.Interface or by a *types.Named, which may be an
 	// instance of a generic interface.
-	interfaces   map[types.Type]*receiverMethodSet
+	interfaces map[types.Type]*receiverMethodSet
+	// concrete holds the key of each method of another package's concrete
+	// type that the package selects, until recordConcreteUses.
+	concrete     map[*types.Func]string
 	used         map[*types.Func]struct{}
 	packagePaths map[string]string
 }
@@ -267,6 +281,7 @@ type factIndex interface {
 	method(symbol string) (methodFact, bool)
 	correspondingMethods(methodFact, func(string) bool) ([]string, methodRefusal)
 	localCorrespondingMethods(methodFact, func(string) bool) ([]string, methodRefusal)
+	concreteUseTargets(selected methodFact, targets map[string]struct{}) ([]string, methodRefusal)
 	interfaceUseRefusal(selected methodFact, targets map[string]struct{}) methodRefusal
 }
 
@@ -916,6 +931,23 @@ func (b *methodBuilder) interfaceReceiver(iface types.Type) *receiverMethodSet {
 	return receiver
 }
 
+// concreteReceiver returns the method set of a pointer to declaring, a
+// concrete type of another package, with only the methods that required
+// names. Native gopls compares the selected instance of a generic type and
+// ignores the constraints of its type parameters. An instance without type
+// parameters in those methods therefore needs no refusal for them.
+func (b *methodBuilder) concreteReceiver(declaring types.Type, required map[string]struct{}) *receiverMethodSet {
+	receiver := b.newReceiverMethodSet(effectiveReceiver(declaring))
+	receiver.methods = slices.DeleteFunc(receiver.methods, func(method *methodDescriptor) bool {
+		_, named := required[method.id]
+		return !named
+	})
+	if !slices.ContainsFunc(receiver.methods, func(method *methodDescriptor) bool { return method.tricky }) {
+		receiver.refusal = methodSupported
+	}
+	return receiver
+}
+
 // declaresMethodSet reports whether the type that declares fn has the
 // method set of receiver. In the declaring package of a queried method,
 // native gopls compares each use by the receiver of its method, never by a
@@ -968,14 +1000,14 @@ func (m *methodIndex) recordMembership(fn *types.Func, symbol string, receiver *
 	})
 }
 
-// recordInterfaceUse records fn, which package self selects, if an interface
-// that self cannot offer as a candidate declares it: an anonymous interface,
-// or a named one that another package declares or that is predeclared. Go
-// gives an interface method the interface as its receiver, the named type
-// when there is one, and only interfaces declare methods on an interface
-// receiver. symbol is the key of the references to fn; it is empty when the
-// index cannot name the method.
-func (m *methodIndex) recordInterfaceUse(fn *types.Func, symbol string, self *types.Package, builder *methodBuilder) {
+// recordUse records fn, which package self selects, if self cannot offer the
+// type that declares it as a candidate: an anonymous interface, or a named
+// type that another package declares or that is predeclared. Go gives an
+// interface method the interface as its receiver, the named type when there
+// is one, and only interfaces declare methods on an interface receiver.
+// symbol is the key of the references to fn; it is empty when the index
+// cannot name the method.
+func (m *methodIndex) recordUse(fn *types.Func, symbol string, self *types.Package, builder *methodBuilder) {
 	receiver := fn.Signature().Recv()
 	if receiver == nil {
 		return
@@ -983,14 +1015,18 @@ func (m *methodIndex) recordInterfaceUse(fn *types.Func, symbol string, self *ty
 	if _, recorded := builder.used[fn]; recorded {
 		return
 	}
-	iface := types.Unalias(receiver.Type())
 	var uses *[]methodFact
-	switch value := iface.(type) {
+	declaring := declaringType(fn)
+	switch value := declaring.(type) {
 	case *types.Interface:
 		uses = &m.anonymousUses
 	case *types.Named:
-		// A named interface of this package is one of its memberships.
-		if !types.IsInterface(value) || value.Obj().Pkg() == self {
+		// A named type of this package is one of its memberships.
+		if value.Obj().Pkg() == self {
+			return
+		}
+		if !types.IsInterface(value) {
+			builder.concrete[fn] = symbol
 			return
 		}
 		uses = &m.externalUses
@@ -999,8 +1035,73 @@ func (m *methodIndex) recordInterfaceUse(fn *types.Func, symbol string, self *ty
 	}
 	builder.used[fn] = struct{}{}
 	*uses = append(*uses, methodFact{
-		symbol: symbol, descriptor: builder.describe(fn), receiver: builder.interfaceReceiver(iface),
+		symbol: symbol, descriptor: builder.describe(fn), receiver: builder.interfaceReceiver(declaring),
 	})
+}
+
+// declaringType returns the type on which method fn is declared, without an
+// alias or a pointer. A selected method of an instantiated type has the
+// instance as its receiver.
+func declaringType(fn *types.Func) types.Type {
+	declaring := types.Unalias(fn.Signature().Recv().Type())
+	if pointer, ok := declaring.(*types.Pointer); ok {
+		declaring = types.Unalias(pointer.Elem())
+	}
+	return declaring
+}
+
+// recordConcreteUses records the methods in builder.concrete that a query
+// can need, once facts holds every method that the package declares. Native
+// gopls matches such a use only when it searches the package for an
+// interface method that the package itself declares, so a method that
+// corresponds to none of them is left out. When one instance of a generic
+// type corresponds, every used instance is kept: they share the symbol, and
+// concreteUseTargets must see that only some of them correspond.
+func (m *methodIndex) recordConcreteUses(builder *methodBuilder) {
+	declared := make(map[string][]methodFact)
+	required := make(map[string]struct{})
+	for _, fact := range m.facts {
+		// A query on a refused method never reaches its uses.
+		if !fact.receiver.isInterface || firstMethodRefusal(fact.descriptor.refusal, fact.receiver.refusal) != methodSupported {
+			continue
+		}
+		declared[fact.descriptor.id] = append(declared[fact.descriptor.id], fact)
+		for _, method := range fact.receiver.methods {
+			required[method.id] = struct{}{}
+		}
+	}
+	receivers := make(map[types.Type]*receiverMethodSet)
+	instances := make(map[string][]methodFact)
+	needed := make(map[string]struct{})
+	for fn, symbol := range builder.concrete {
+		contracts := declared[methodID(fn, builder.packagePaths)]
+		if len(contracts) == 0 {
+			continue
+		}
+		declaring := declaringType(fn)
+		receiver := receivers[declaring]
+		if receiver == nil {
+			receiver = builder.concreteReceiver(declaring, required)
+			receivers[declaring] = receiver
+		}
+		use := methodFact{symbol: symbol, descriptor: builder.describe(fn), receiver: receiver}
+		corresponds := slices.ContainsFunc(contracts, func(contract methodFact) bool {
+			matched, reason := concreteUseCorresponds(contract, use)
+			return matched || reason != methodSupported
+		})
+		switch {
+		case symbol != "":
+			instances[symbol] = append(instances[symbol], use)
+			if corresponds {
+				needed[symbol] = struct{}{}
+			}
+		case corresponds:
+			m.concreteUses = append(m.concreteUses, use)
+		}
+	}
+	for symbol := range needed {
+		m.concreteUses = append(m.concreteUses, instances[symbol]...)
+	}
 }
 
 func (m *methodIndex) finish() {
@@ -1019,7 +1120,7 @@ func (m *methodIndex) finish() {
 	})
 	// The uses were collected from a map. Order them by content, and keep
 	// one of equal uses, so that equal packages have equal facts.
-	for _, uses := range []*[]methodFact{&m.anonymousUses, &m.externalUses} {
+	for _, uses := range []*[]methodFact{&m.anonymousUses, &m.externalUses, &m.concreteUses} {
 		slices.SortFunc(*uses, compareMethodFacts)
 		*uses = slices.CompactFunc(*uses, func(left, right methodFact) bool {
 			return compareMethodFacts(left, right) == 0
@@ -1167,15 +1268,69 @@ func uncoveredUseRefusal(uses []methodFact, selected methodFact, targets map[str
 	return methodSupported
 }
 
+// concreteUseTargets must be called with the facts of the package that
+// declares selected, or of its test variant. It returns the methods of
+// concrete types of other packages that the package calls and that
+// correspond to selected, without those that targets already holds. Native
+// gopls finds these calls only there, so their references count only there.
+//
+// The references of a method do not tell the instances of a generic type
+// apart. When only some of the instances that the package calls correspond,
+// or when the index cannot name the method, the query is refused.
+func (m methodIndex) concreteUseTargets(selected methodFact, targets map[string]struct{}) ([]string, methodRefusal) {
+	corresponding := make(map[string]bool)
+	at, _ := slices.BinarySearchFunc(m.concreteUses, selected.descriptor.id, func(fact methodFact, id string) int {
+		return cmp.Compare(fact.descriptor.id, id)
+	})
+	for ; at < len(m.concreteUses) && m.concreteUses[at].descriptor.id == selected.descriptor.id; at++ {
+		use := m.concreteUses[at]
+		if _, target := targets[use.symbol]; target && use.symbol != "" {
+			continue
+		}
+		matched, reason := concreteUseCorresponds(selected, use)
+		if reason != methodSupported {
+			return nil, reason
+		}
+		if previous, seen := corresponding[use.symbol]; seen && previous != matched || matched && use.symbol == "" {
+			return nil, methodExternalConcreteUse
+		}
+		corresponding[use.symbol] = matched
+	}
+	maps.DeleteFunc(corresponding, func(_ string, matched bool) bool { return !matched })
+	return slices.Sorted(maps.Keys(corresponding)), methodSupported
+}
+
+// concreteUseCorresponds reports whether use, a method of a concrete type of
+// another package, corresponds to selected. The index requires one
+// instantiation of the type parameters to satisfy the whole interface, as Go
+// does, while native gopls compares each method separately in the package it
+// searches. Where the two differ, the result is a refusal.
+func concreteUseCorresponds(selected, use methodFact) (bool, methodRefusal) {
+	matched, reason := selectedMethodsCorrespond(selected, use)
+	if matched || reason != methodSupported || !selected.receiver.isInterface {
+		return matched, reason
+	}
+	for _, required := range selected.receiver.methods {
+		at, found := slices.BinarySearchFunc(use.receiver.methods, required.id, func(method *methodDescriptor, id string) int {
+			return cmp.Compare(method.id, id)
+		})
+		if !found || !methodDescriptorsMatchWith(new(methodfingerprint.Matcher), use.receiver.methods[at], required) {
+			return false, methodSupported
+		}
+	}
+	return false, methodExternalConcreteUse
+}
+
 // methodCounts counts the facts of a method index for Engine.Stats.
 type methodCounts struct {
-	facts, memberships, anonymousUses, externalUses, receivers, entries int64
+	facts, memberships, anonymousUses, externalUses, concreteUses, receivers, entries int64
 }
 
 func (m methodIndex) counts() methodCounts {
 	seen := make(map[*receiverMethodSet]struct{})
 	result := methodCounts{facts: int64(len(m.facts)), memberships: int64(len(m.memberships)),
-		anonymousUses: int64(len(m.anonymousUses)), externalUses: int64(len(m.externalUses))}
+		anonymousUses: int64(len(m.anonymousUses)), externalUses: int64(len(m.externalUses)),
+		concreteUses: int64(len(m.concreteUses))}
 	for _, list := range m.lists() {
 		for _, fact := range list {
 			if _, ok := seen[fact.receiver]; !ok {
@@ -1193,6 +1348,7 @@ func (c *methodCounts) add(other methodCounts) {
 	c.memberships += other.memberships
 	c.anonymousUses += other.anonymousUses
 	c.externalUses += other.externalUses
+	c.concreteUses += other.concreteUses
 	c.receivers += other.receivers
 	c.entries += other.entries
 }
@@ -1298,6 +1454,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 		receivers:    make(map[types.Object]*receiverMethodSet),
 		members:      make(map[*receiverMethodSet][]*types.Func),
 		interfaces:   make(map[types.Type]*receiverMethodSet),
+		concrete:     make(map[*types.Func]string),
 		used:         make(map[*types.Func]struct{}),
 		packagePaths: packagePaths,
 	}
@@ -1387,7 +1544,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 				if declared {
 					a.methods.record(fn.Origin(), key, &methods)
 				} else {
-					a.methods.recordInterfaceUse(fn, key, self, &methods)
+					a.methods.recordUse(fn, key, self, &methods)
 				}
 			}
 			add(ident, key, declared, true, instantiated)
@@ -1420,6 +1577,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 			a.methods.recordMembership(method, keyFor(method), receiver, &methods)
 		}
 	}
+	a.methods.recordConcreteUses(&methods)
 	a.methods.finish()
 	for file := range a.byFile {
 		slices.SortFunc(a.byFile[file], func(a, b occurrence) int { return cmp.Compare(a.start, b.start) })
@@ -1475,6 +1633,10 @@ func (a *plainFacts) correspondingMethods(selected methodFact, accepts func(stri
 
 func (a *plainFacts) localCorrespondingMethods(selected methodFact, accepts func(string) bool) ([]string, methodRefusal) {
 	return a.methods.localCorresponding(selected, accepts)
+}
+
+func (a *plainFacts) concreteUseTargets(selected methodFact, targets map[string]struct{}) ([]string, methodRefusal) {
+	return a.methods.concreteUseTargets(selected, targets)
 }
 
 func (a *plainFacts) interfaceUseRefusal(selected methodFact, targets map[string]struct{}) methodRefusal {

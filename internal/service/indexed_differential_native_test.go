@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -480,6 +483,157 @@ func TestIndexedMCPDifferentialSamePackageExternalInterface(t *testing.T) {
 		}})
 	}
 	c.Assert(want, qt.DeepEquals, expected)
+}
+
+// externalConcreteReading declares an interface method and, in the same
+// package, calls it and the methods of concrete types that no workspace
+// package declares: from the standard library, from the module cache, and
+// from a local replacement. Text.Read has another signature.
+const externalConcreteReading = `package reading
+
+import (
+	"bytes"
+
+	"example.test/provider"
+	"example.test/replacement"
+)
+
+type Reader interface{ Read([]byte) (int, error) }
+
+func Use(reader Reader, buffer *bytes.Buffer, cached provider.Outer, replaced replacement.Source, text provider.Text) {
+	_, _ = reader.Read(nil)
+	_, _ = buffer.Read(nil)
+	_, _ = cached.Read(nil)
+	_, _ = replaced.Read(nil)
+	_ = text.Read()
+}
+`
+
+// externalConcreteCaller calls the interface method and the method of a
+// corresponding concrete type in another package.
+const externalConcreteCaller = `package caller
+
+import (
+	"bytes"
+
+	"example.test/externalconcrete/reading"
+)
+
+func Use(reader reading.Reader, buffer *bytes.Buffer) {
+	_, _ = reader.Read(nil)
+	_, _ = buffer.Read(nil)
+}
+`
+
+// Native gopls searches the declaring package of an interface method for
+// every corresponding use, so it also finds the calls on concrete types from
+// outside the workspace, whatever provides them. It does not find the same
+// call in another package. The index must return the same locations.
+func TestIndexedMCPDifferentialSamePackageExternalConcreteType(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cache, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: map[string]project.Profile{
+		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", Env: map[string]string{"GOMODCACHE": cache}},
+	}})
+	replacement, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	writeSourceFiles(t, replacement, map[string]string{
+		"go.mod": "module example.test/replacement\n\ngo 1.26.11\n",
+		"replacement.go": `package replacement
+
+type Source struct{}
+
+func (Source) Read([]byte) (int, error) { return 0, nil }
+`,
+	})
+	sources := map[string]string{"reading/reading.go": externalConcreteReading, "caller/caller.go": externalConcreteCaller}
+	replaceFixtureSources(t, f.root, fmt.Sprintf("module example.test/externalconcrete\n\ngo 1.26.11\n\n"+
+		"require (\n\texample.test/provider %s\n\texample.test/replacement v0.0.0\n)\n\nreplace example.test/replacement => %q\n",
+		testmodule.Version, filepath.ToSlash(replacement)), sources)
+	proxy := testmodule.Proxy(t, "example.test/provider", map[string]string{"provider.go": `package provider
+
+type Source struct{}
+
+func (*Source) Read([]byte) (int, error) { return 0, nil }
+
+type Outer struct{ *Source }
+
+type Text struct{}
+
+func (Text) Read() string { return "" }
+`})
+	// #nosec G204 -- The verified test Go SDK downloads only from the owned fixture proxy.
+	command := exec.CommandContext(ctx, testGo(t), "mod", "download", "-modcacherw", "example.test/provider")
+	command.Dir = f.root
+	command.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOWORK=off", "GOENV=off", "GOFLAGS=",
+		"GOPROXY="+watch.PathURI(proxy), "GOSUMDB=off", "GONOPROXY=none", "GOMODCACHE="+cache)
+	output, err := command.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("download fixture: %s", output))
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+
+	const declaring, importing = "query in the declaring package", "query in an importing package"
+	results := compareIndexedWithNative(t, ctx, f, indexed, f.root, []differentialProbe{
+		{name: declaring, file: "reading/reading.go", anchor: "reader.Read(nil)", identifier: "Read"},
+		{name: importing, file: "caller/caller.go", anchor: "reader.Read(nil)", identifier: "Read"},
+	})
+	expected := fixtureLocations(t, f.root, sources, "Read", []fixtureUse{
+		{"reading/reading.go", "{ Read([]byte)"},
+		{"reading/reading.go", "reader.Read(nil)"},
+		{"reading/reading.go", "buffer.Read(nil)"},
+		{"reading/reading.go", "cached.Read(nil)"},
+		{"reading/reading.go", "replaced.Read(nil)"},
+		{"caller/caller.go", "reader.Read(nil)"},
+	})
+	c.Assert(results[declaring][1], qt.DeepEquals, expected)
+	c.Assert(results[importing][1], qt.DeepEquals, expected)
+}
+
+// replaceFixtureSources replaces the editor fixture's sources and module
+// declaration with the given ones.
+func replaceFixtureSources(t *testing.T, root, declaration string, sources map[string]string) {
+	t.Helper()
+	c := qt.New(t)
+	for _, name := range []string{"api.go", "external.go"} {
+		c.Assert(os.Remove(filepath.Join(root, name)), qt.IsNil)
+	}
+	writeSourceFiles(t, root, map[string]string{"go.mod": declaration})
+	writeSourceFiles(t, root, sources)
+}
+
+func writeSourceFiles(t *testing.T, root string, sources map[string]string) {
+	t.Helper()
+	c := qt.New(t)
+	for name, source := range sources {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
+	}
+}
+
+// fixtureUse names one expected location: the identifier in the first match
+// of anchor in file.
+type fixtureUse struct{ file, anchor string }
+
+func fixtureLocations(t *testing.T, root string, sources map[string]string, identifier string, uses []fixtureUse) []indexLocation {
+	t.Helper()
+	c := qt.New(t)
+	locations := make([]indexLocation, 0, len(uses))
+	for _, use := range uses {
+		source := sources[use.file]
+		offset := differentialOffset(t, source, differentialProbe{name: use.file, anchor: use.anchor, identifier: identifier})
+		canonical, err := project.CanonicalPath(filepath.Join(root, filepath.FromSlash(use.file)))
+		c.Assert(err, qt.IsNil)
+		line, character := lspPoint(source, offset)
+		locations = append(locations, indexLocation{URI: watch.PathURI(canonical), Range: indexRange{
+			Start: indexPoint{Line: line, Character: character}, End: indexPoint{Line: line, Character: character + len(identifier)},
+		}})
+	}
+	sortIndexLocations(locations)
+	return locations
 }
 
 // prepareDifferentialFixture replaces the editor fixture's sources with the
