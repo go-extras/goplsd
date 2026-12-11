@@ -224,8 +224,8 @@ func rebasePath(fromRoot, toRoot, path string) string {
 }
 
 // reuseMetadata applies only between two exact input observations of the same
-// qualified checkout. It permits edits to selected Go bodies whose bounded
-// loader prefix remains identical. Full digests still key package artifacts,
+// qualified checkout. It permits edits to selected Go files whose loader
+// header keeps its meaning. Full digests still key package artifacts,
 // and both checkout and external scopes are verified again before publication.
 func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, bool) {
 	if !p.goHeaders || p.inputAliases || p.validate == nil || prior == nil || len(prior.metadata) == 0 ||
@@ -319,12 +319,15 @@ func verifyChangedGoHeaders(order []packageInput, prior *snapshot, changed map[s
 			if old.artifact == nil {
 				return false
 			}
-			header, ok := old.artifact.headers[logical(builder.root, path)]
+			previous, ok := old.artifact.headers[logical(builder.root, path)]
 			if !ok {
 				return false
 			}
 			data, err := builder.readInput(path, builder.workspace[path].Size)
-			if err != nil || len(data) < header.Bytes || sha256.Sum256(data[:header.Bytes]) != header.Digest {
+			if err != nil {
+				return false
+			}
+			if header, ok := watch.ProveGoHeader(data); !ok || header != previous {
 				return false
 			}
 			verified[path] = data

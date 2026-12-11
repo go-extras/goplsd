@@ -608,7 +608,7 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 	}
 	for _, src := range version.sources {
 		if result != nil && b.goHeaders && version.observed {
-			if header := watch.ProveGoHeader(src.data); header.Bytes != 0 {
+			if header, ok := watch.ProveGoHeader(src.data); ok {
 				if result.headers == nil {
 					result.headers = make(map[string]watch.GoHeader, len(version.sources))
 				}

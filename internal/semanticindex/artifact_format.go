@@ -21,7 +21,7 @@ import (
 // test fails until it gets one.
 const (
 	artifactMagic         = "GPLSDART"
-	artifactFormatVersion = 6
+	artifactFormatVersion = 7
 	artifactHeaderSize    = len(artifactMagic) + 2
 )
 
@@ -56,7 +56,7 @@ const (
 	siteBytes       = 4
 	overrideBytes   = 2
 	definitionBytes = 1 + len(coordinate{})
-	headerBytes     = 2 + sha256.Size
+	headerBytes     = 1 + sha256.Size
 	fileBytes       = 2 + sha256.Size
 	descriptorBytes = 4
 	receiverBytes   = 3
@@ -95,8 +95,7 @@ func encodeArtifact(a *artifact) ([]byte, error) {
 	for _, name := range slices.Sorted(maps.Keys(a.headers)) {
 		header := a.headers[name]
 		w.putString(name)
-		w.putInt(int64(header.Bytes))
-		w.buf = append(w.buf, header.Digest[:]...)
+		w.buf = append(w.buf, header[:]...)
 	}
 	if a.dependency != nil {
 		w.putDependency(a.dependency)
@@ -474,7 +473,7 @@ func (r *artifactReader) readHeaders() map[string]watch.GoHeader {
 		name := r.readString()
 		r.ascending(i == 0, previous, name)
 		previous = name
-		result[name] = watch.GoHeader{Bytes: r.readInt(), Digest: r.readDigest()}
+		result[name] = r.readDigest()
 	}
 	return result
 }

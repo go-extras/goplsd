@@ -295,7 +295,16 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 			return m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect)
 		}
 		if reconciler, ok := session.(SnapshotReconciler); ok {
-			return m.reconcileSnapshot(ctx, e, session, reconciler.ReconcileSnapshot, snapshot, inspect)
+			reconcile := reconciler.ReconcileSnapshot
+			if observer, ok := session.(SnapshotObserver); ok {
+				// A refresh after a failed load still holds the predecessor. Proving
+				// its external inputs lets the successor reuse the package graph.
+				// Without that proof the ordinary reconciler loads a new one.
+				if current, observed, err := observer.ObserveSnapshot(ctx); err == nil && current && observed != nil {
+					reconcile = observed
+				}
+			}
+			return m.reconcileSnapshot(ctx, e, session, reconcile, snapshot, inspect)
 		}
 	}
 	if subscriptions != nil {
