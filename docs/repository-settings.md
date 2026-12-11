@@ -45,6 +45,14 @@ The [configuration](../renovate.json) becomes the default-branch policy after it
 PR is merged. App presence does not prove that the first scheduled update has
 run. Keep bot automerge disabled and review changes through the same CI gate.
 
+The app is installed for all repositories of the organization. Mend's hosted app
+starts such repositories in
+[silent mode](https://docs.renovatebot.com/mend-hosted/hosted-apps-config/):
+it looks for updates but opens no pull request and no Dependency Dashboard
+issue. The configuration file cannot change that. An organization administrator
+switches this repository to interactive mode in the Mend Developer Portal. The
+Dependency Dashboard issue that appears afterwards shows that the bot is active.
+
 Dependabot alerts remain useful alongside Renovate. Separate Dependabot version
 and security-update PR automation is not enabled, avoiding competing update PRs.
 The weekly [vulnerability workflow](../.github/workflows/security.yml) is
