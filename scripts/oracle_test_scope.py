@@ -105,6 +105,7 @@ class Scope:
         if len({root for _, root in self.roots}) != len(self.roots):
             raise TestScopeBlocked("two root identities name the same directory")
         self.digests = {}
+        self.texts = {}
         self.selected_aliases = {}
 
     def identify(self, path):
@@ -121,6 +122,21 @@ class Scope:
         if path not in self.digests:
             self.digests[path] = scale.digest(path)
         return self.digests[path]
+
+    def lines(self, path):
+        """Return the lines of a source file, read again only after its identity, size or times change.
+
+        Answers are checked between timed requests. goplsd verifies a file
+        that another process opened before it answers the next request, and
+        scans the checkout again after more than 64 of them, so a check that
+        reopened every answer file would add its own cost to that request.
+        """
+        info = Path(path).stat()
+        state = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        known = self.texts.get(path)
+        if known is None or known[0] != state:
+            known = self.texts[path] = (state, Path(path).read_text(encoding="utf-8").split("\n"))
+        return known[1]
 
     def module(self, module):
         if not module:

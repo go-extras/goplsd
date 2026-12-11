@@ -250,6 +250,18 @@ class NativeNavigationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "splits a UTF-16 surrogate pair"):
                 acceptance_navigation.normalized_locations(scope, selected, [location])
 
+    def test_answer_files_are_read_once_until_they_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "a.go"
+            source.write_text("package a\n")
+            scope = oracle_test_scope.Scope({"checkout": root}, {})
+            self.assertEqual(scope.lines(source), ["package a", ""])
+            with patch.object(Path, "read_text", side_effect=AssertionError("the file was opened again")):
+                self.assertEqual(scope.lines(source), ["package a", ""])
+            source.write_text("package other\n")
+            self.assertEqual(scope.lines(source), ["package other", ""])
+
     def test_navigation_canonicalizes_only_graph_selected_aliases(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-navigation-alias-") as temporary:
             root = Path(temporary).resolve()
