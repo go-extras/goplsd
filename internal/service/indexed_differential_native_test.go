@@ -592,6 +592,136 @@ func (Text) Read() string { return "" }
 	c.Assert(results[importing][1], qt.DeepEquals, expected)
 }
 
+// dependencyMethodSources selects methods that package bytes and package io
+// declare. Package reading declares types that correspond to them, caller
+// imports it, and alone declares a corresponding type of its own. Package
+// plain calls the same methods and reaches no corresponding type.
+var dependencyMethodSources = map[string]string{
+	"reading/reading.go": `package reading
+
+import (
+	"bytes"
+	"io"
+)
+
+type Reader interface{ Read([]byte) (int, error) }
+
+type Grower interface {
+	Read([]byte) (int, error)
+	Grow(int)
+}
+
+type Missing interface {
+	Read([]byte) (int, error)
+	Missing()
+}
+
+type Text interface{ Read() string }
+
+type Mine struct{}
+
+func (Mine) Read([]byte) (int, error) { return 0, nil }
+
+type Holder struct{ *bytes.Buffer }
+
+func Use(reader Reader, grower Grower, missing Missing, text Text, mine Mine, holder Holder, buffer *bytes.Buffer, source io.Reader) {
+	reader.Read(nil)
+	grower.Read(nil)
+	missing.Read(nil)
+	text.Read()
+	mine.Read(nil)
+	holder.Read(nil)
+	buffer.Read(nil)
+	source.Read(nil)
+	buffer.Grow(1)
+}
+`,
+	"caller/caller.go": `package caller
+
+import (
+	"bytes"
+	"io"
+
+	"example.test/dependencymethod/reading"
+)
+
+func Use(reader reading.Reader, mine reading.Mine, buffer *bytes.Buffer, source io.Reader) {
+	reader.Read(nil)
+	mine.Read(nil)
+	buffer.Read(nil)
+	source.Read(nil)
+}
+`,
+	"alone/alone.go": `package alone
+
+type Reader interface{ Read([]byte) (int, error) }
+
+func Use(reader Reader) { reader.Read(nil) }
+`,
+	"plain/plain.go": `package plain
+
+import (
+	"bytes"
+	"io"
+)
+
+func Use(buffer *bytes.Buffer, source io.Reader) {
+	buffer.Read(nil)
+	source.Read(nil)
+	buffer.Len()
+}
+`,
+}
+
+// A query can start on a method that a dependency declares. Native gopls then
+// returns the uses through the corresponding types of workspace packages, and
+// the uses inside the dependency. The index searches only workspace packages,
+// so the test leaves the second kind out of the native result.
+func TestIndexedMCPDifferentialDependencyMethod(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{profiles: differentialProfiles})
+	replaceFixtureSources(t, f.root, "module example.test/dependencymethod\n\ngo 1.26.11\n", dependencyMethodSources)
+	indexed, closeIndexed := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
+	defer closeIndexed()
+	oracle, closeOracle := openDifferentialOracle(t, ctx, f, f.root)
+	defer closeOracle()
+	root, err := project.CanonicalPath(f.root)
+	c.Assert(err, qt.IsNil)
+
+	for _, probe := range []struct {
+		file, anchor, identifier string
+		uses                     int
+	}{
+		{"reading/reading.go", "buffer.Read(nil)", "Read", 8},
+		{"reading/reading.go", "source.Read(nil)", "Read", 14},
+		{"caller/caller.go", "buffer.Read(nil)", "Read", 8},
+		{"caller/caller.go", "source.Read(nil)", "Read", 14},
+		{"plain/plain.go", "buffer.Read(nil)", "Read", 8},
+		{"plain/plain.go", "source.Read(nil)", "Read", 14},
+		{"reading/reading.go", "holder.Read(nil)", "Read", 8},
+		{"reading/reading.go", "buffer.Grow(1)", "Grow", 1},
+		{"plain/plain.go", "buffer.Len()", "Len", 1},
+	} {
+		name := probe.file + " " + probe.anchor
+		query := differentialProbe{name: name, file: probe.file, anchor: probe.anchor, identifier: probe.identifier}
+		results := readIndexedLocations(t, ctx, indexed, f.root, []differentialProbe{query})[name]
+		definition, references := results[0], results[1]
+		c.Assert(definition, qt.DeepEquals, nativeProbeLocations(t, ctx, oracle, f.root, query, false), qt.Commentf("%s", name))
+		native := slices.DeleteFunc(nativeProbeLocations(t, ctx, oracle, f.root, query, true), func(location indexLocation) bool {
+			path, err := watch.URIPath(location.URI)
+			c.Assert(err, qt.IsNil)
+			return !watch.Within(root, path) && !slices.Contains(definition, location)
+		})
+		sortIndexLocations(references)
+		sortIndexLocations(native)
+		c.Check(references, qt.DeepEquals, native, qt.Commentf("%s", name))
+		// The declaration is one of the references.
+		c.Check(references, qt.HasLen, probe.uses+1, qt.Commentf("%s", name))
+	}
+}
+
 // searchScopeSources has two targets that other types embed: the method of
 // fmt.Stringer, through naming.Wide, and the method of part.Part, through
 // naming.Whole. Package dependent imports naming, and unrelated does not.

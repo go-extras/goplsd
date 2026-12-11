@@ -21,7 +21,9 @@ import (
 //
 // The local search looks only at the declaring package of the queried method
 // and its test variant. It compares each use there by the type that declares
-// the used method, whether or not that method is a target.
+// the used method, whether or not that method is a target. For a method of a
+// dependency it has no package to search: references are uses in workspace
+// packages.
 type methodSearch struct {
 	symbol string // the queried method
 	// declares holds the variants of the declaring package that contain the
@@ -99,9 +101,10 @@ type searchedPackage struct {
 // names, and the packages where their uses count. from is the workspace
 // package that contains the queried identifier, and instantiated says that
 // the identifier selects the method of an instance of a generic type. The
-// result is nil when no indexed package declares the method. The search fails
-// with ErrUnsupported when the index cannot prove the result of the pinned
-// gopls.
+// result is nil when symbol names no method, or an instance of a method that
+// a dependency without facts declares: only the uses of symbol itself count
+// then. The search fails with ErrUnsupported when the index cannot prove the
+// result of the pinned gopls.
 func (s *snapshot) searchMethod(ctx context.Context, symbol, from string, instantiated bool) (*methodSearch, error) {
 	search := &methodSearch{
 		symbol: symbol, declares: make(map[string]struct{}), targets: map[string]struct{}{symbol: {}},
@@ -134,8 +137,20 @@ func (s *snapshot) searchMethod(ctx context.Context, symbol, from string, instan
 		}
 		return ctx.Err() == nil
 	})
-	if err := ctx.Err(); err != nil || len(declared) == 0 {
+	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(declared) == 0 {
+		// The index keeps no facts of a dependency that it loads from its
+		// compiler export.
+		if instantiated || !methodSymbol(symbol) {
+			return nil, nil
+		}
+		fact, err := s.dependencyMethod(ctx, symbol)
+		if err != nil {
+			return nil, err
+		}
+		declared[declaringPath] = fact
 	}
 	if _, ordinary := declared[declaringPath]; ordinary {
 		// A variant that exists only for the tests of another package has
