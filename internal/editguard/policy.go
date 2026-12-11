@@ -141,10 +141,21 @@ func ResolveReadURI(policy Policy, uri string) (string, error) {
 // appear through an ancestor alias (such as /var on macOS), but the resolved
 // target must remain inside that root. Missing destinations resolve through the
 // nearest existing ancestor so a symlinked parent cannot escape.
+// An inventoried link to a checkout file outside the read roots is readable
+// under its link name, which target then returns. Neither of its names is
+// editable, also when the edit roots cover the file it names.
 func (v *validator) target(path string, edit bool) (string, error) {
 	resolved, err := canonical(path)
 	if err != nil {
 		return "", v.failure(contract.CodePermissionDenied, err)
+	}
+	link, linked := v.linkedFile(path)
+	if edit && (linked || v.policy.Snapshot.LinkedTarget(resolved)) {
+		return "", v.failure(contract.CodePermissionDenied, nil)
+	}
+	if linked && link.target != resolved {
+		// The link changed after the inventory that this policy holds.
+		return "", v.failure(contract.CodeNotReady, nil)
 	}
 	roots := v.policy.ReadRoots
 	if edit {
@@ -168,6 +179,9 @@ func (v *validator) target(path string, edit bool) (string, error) {
 			allowed = true
 		}
 	}
+	if !allowed && linked {
+		resolved, allowed = link.path, true
+	}
 	if !allowed {
 		return "", v.failure(contract.CodePermissionDenied, nil)
 	}
@@ -183,6 +197,40 @@ func (v *validator) target(path string, edit bool) (string, error) {
 		}
 	}
 	return resolved, nil
+}
+
+// linkedFile is an inventoried link whose target lies outside the read roots.
+type linkedFile struct {
+	path   string // Physical path of the link itself, below a read root.
+	key    string // Name of the link in the inventory.
+	target string
+}
+
+func (v *validator) linkedFile(path string) (linkedFile, bool) {
+	if !v.policy.Snapshot.HasAliases {
+		return linkedFile{}, false
+	}
+	parent, err := canonical(filepath.Dir(path))
+	if err != nil {
+		return linkedFile{}, false
+	}
+	physical := filepath.Join(parent, filepath.Base(path))
+	for _, root := range v.policy.ReadRoots {
+		identity, ok := v.policy.Snapshot.Roots[filepath.Clean(root)]
+		if !ok || !watch.Within(identity.Physical, physical) {
+			continue
+		}
+		relative, err := filepath.Rel(identity.Physical, physical)
+		if err != nil {
+			continue
+		}
+		// The inventory keeps the spelling of its root.
+		key := filepath.Join(root, relative)
+		if target, ok := v.policy.Snapshot.LinkedFile(key); ok {
+			return linkedFile{path: physical, key: key, target: target}, true
+		}
+	}
+	return linkedFile{}, false
 }
 
 // Filesystem identity closes the case-alias gap on case-insensitive volumes.

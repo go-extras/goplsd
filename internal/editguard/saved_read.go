@@ -46,6 +46,16 @@ func ReadSavedURI(ctx context.Context, policy Policy, uri string) (string, []byt
 		return "", nil, err
 	}
 	v := validator{policy: policy}
+	if link, linked := v.linkedFile(resolved); linked {
+		content, _, err := policy.Snapshot.ReadAliasedFile(ctx, link.key, int64(policy.MaxBytes))
+		if errors.Is(err, safefs.ErrTooLarge) {
+			return "", nil, v.failure(contract.CodeResourceExhausted, err)
+		}
+		if err != nil {
+			return "", nil, v.failure(contract.CodeNotReady, err)
+		}
+		return resolved, content, nil
+	}
 	root, name, err := v.openRootWithin(resolved, policy.ReadRoots)
 	if err != nil {
 		return "", nil, err

@@ -302,7 +302,7 @@ directory of the file that contains the directive. The service uses the same
 anchored path resolver as the checkout proof. Every source and target must
 resolve to an inventory entry in a selected read root, pass the directory
 filters and exclusions, and match the observed bytes. The target URI names
-the resolved file.
+the resolved file, or the link when that file lies outside the read roots.
 
 Other statuses give the reason without revealing the path. `outside_scope`
 includes filtered directories and excluded roots such as nested registered
@@ -359,8 +359,25 @@ directory membership outside Git. A stable file is unchanged when its
 modification time and size match. Files younger than two seconds are read again.
 An edit that restores both an old modification time and size is unsupported.
 When Go selects a source file through a symbolic link, the index reads its
-observed target through the pinned read roots. Retargeting the link invalidates
-the checkout observation.
+observed target. The target must be a regular file in a read root or elsewhere
+in the selected checkout, which is the selected worktree with Git discovery
+and the registered root with discovery `none`. In the second case only that
+file becomes readable, under the name of its link. Its directory is not
+listed, a query by the target's own path returns `permission_denied`, and no
+edit proposal may change the link or the target, even when the edit roots
+cover them. Native contexts and editor sessions follow the same rule, and so
+do links in local replacements inside the checkout.
+The whole context is refused with `permission_denied` when a link outside this
+rule is in the inventory: the link or a link it passes through leaves the
+checkout, or it enters an excluded root, `.git`, or a directory below the
+checkout root that has its own `.git` entry, such as a nested worktree or
+clone, or it names a directory or a special file outside the read roots.
+Each request verifies the link and its target, so an edited, retargeted, or
+deleted target is noticed as other saved changes are. File notifications do
+not cover links: a checkout whose inventory has one at attach reports
+`watchingCheckout: false`, and its idle index is rebuilt by the next request.
+Native contexts and editor sessions find the change at their next poll or
+request.
 Dependencies and the Go SDK are checked when the context attaches and after a
 `go.mod`, `go.sum`, `go.work`, `go.work.sum`, selected vendor-tree, or local
 replacement configuration change, rather than on every request.
