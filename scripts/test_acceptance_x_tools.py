@@ -85,7 +85,7 @@ def write_tree(root, files):
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def nested_tree(root):
@@ -236,7 +236,8 @@ class EditTests(unittest.TestCase):
             xtools.write_files(root, {"a.go": b"new", "go.work": b"go 1.27\n"})
             self.assertEqual((root / "a.go").read_bytes(), b"new")
             self.assertEqual((root / "go.work").read_bytes(), b"go 1.27\n")
-            self.assertEqual((root / "a.go").stat().st_mode & 0o777, 0o755)
+            if os.name != "nt":  # Windows keeps only the read-only bit.
+                self.assertEqual((root / "a.go").stat().st_mode & 0o777, 0o755)
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["a.go", "go.work"])
 
     def test_crlf_conversion_rejects_existing_carriage_returns(self):
@@ -1164,7 +1165,7 @@ class PreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "result.json"
             xtools.write_result(output, {"status": "FAIL", "path": Path("/x"), "raw": b"\xff"})
-            self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["path"], "/x")
+            self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["path"], str(Path("/x")))
 
 
 class CellTests(unittest.TestCase):
