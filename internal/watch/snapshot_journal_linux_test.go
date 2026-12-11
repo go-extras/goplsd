@@ -393,6 +393,116 @@ func TestSnapshotObservationCachesOnlyCurrentJournal(t *testing.T) {
 	}
 }
 
+// The journal watches every directory that a link passes, so it can vouch for
+// a checkout that contains links.
+func TestSnapshotJournalCoversLinks(t *testing.T) {
+	replaceLink := func(t *testing.T, link, target string) {
+		t.Helper()
+		next := link + ".next"
+		if err := os.Symlink(target, next); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(next, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, test := range []struct {
+		name   string
+		change func(t *testing.T, root string)
+	}{
+		{"unchanged", nil},
+		{"file target content", func(t *testing.T, root string) {
+			write(t, filepath.Join(root, "filtered", "deep", "target.txt"), "changed")
+		}},
+		{"file link target", func(t *testing.T, root string) {
+			replaceLink(t, filepath.Join(root, "file.txt"), "filtered/deep/other.txt")
+		}},
+		{"intermediate link target", func(t *testing.T, root string) {
+			replaceLink(t, filepath.Join(root, "filtered", "jump"), "another")
+		}},
+		{"intermediate directory", func(t *testing.T, root string) {
+			deep := filepath.Join(root, "filtered", "deep")
+			if err := os.Rename(deep, deep+".old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(root, "filtered", "another"), deep); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"new file in a linked directory", func(t *testing.T, root string) {
+			write(t, filepath.Join(root, "directory", "new.txt"), "new")
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, directory := range []string{"filtered/deep", "filtered/another", "directory"} {
+				if err := os.MkdirAll(filepath.Join(root, directory), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{"filtered/deep/target.txt", "filtered/deep/other.txt", "filtered/another/target.txt", "directory/file.txt"} {
+				write(t, filepath.Join(root, name), "same")
+			}
+			symlink(t, "filtered/jump/target.txt", filepath.Join(root, "file.txt"))
+			symlink(t, "deep", filepath.Join(root, "filtered", "jump"))
+			symlink(t, "directory", filepath.Join(root, "linked"))
+			options := testOptions(root)
+			options.Filters = []string{"-filtered"}
+			snapshot, journal, err := ScanTracked(t.Context(), options, Snapshot{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !snapshot.HasAliases || snapshot.FileLink(filepath.Join(root, "file.txt")) != filepath.Join(root, "filtered", "deep", "target.txt") {
+				t.Fatalf("inventory did not follow the links: %+v", snapshot.Entries)
+			}
+			if journal == nil {
+				if snapshotJournalFilesystem(root) {
+					t.Fatal("links cost the journal on a claimed supported filesystem")
+				}
+				t.Skip("filesystem does not support the snapshot journal")
+			}
+			t.Cleanup(func() {
+				if err := journal.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			if test.change != nil {
+				test.change(t, root)
+			}
+			if current, err := journal.Current(t.Context()); err != nil || current != (test.change == nil) {
+				t.Fatalf("journal after the change: current=%v err=%v", current, err)
+			}
+		})
+	}
+}
+
+// A link that leaves the read roots is also checked for nested checkouts,
+// which the journal does not watch.
+func TestSnapshotJournalRejectsLinkOutsideReadRoots(t *testing.T) {
+	checkout := t.TempDir()
+	root := filepath.Join(checkout, "module")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(checkout, "shared.txt"), "shared")
+	symlink(t, "../shared.txt", filepath.Join(root, "link.txt"))
+	options := testOptions(root)
+	options.LinkRoot = checkout
+	snapshot, journal, err := ScanTracked(t.Context(), options, Snapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, linked := snapshot.LinkedFile(filepath.Join(root, "link.txt")); !linked {
+		t.Fatal("inventory did not use the link authority")
+	}
+	if journal != nil {
+		if err := journal.Close(); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatal("tracked scan kept a journal for a link outside the read roots")
+	}
+}
+
 func TestSnapshotJournalRejectsLogicalRootAlias(t *testing.T) {
 	physical := t.TempDir()
 	if err := os.WriteFile(filepath.Join(physical, "source.go"), []byte("package source\n"), 0o600); err != nil {

@@ -33,6 +33,17 @@ func (a *observedFileAliases) sameTargets(other *observedFileAliases) bool {
 	return maps.Equal(a.targets, other.targets)
 }
 
+// FileLink returns the physical file that the inventory read for path through
+// a symbolic link, or "" when path names its file directly.
+func (s Snapshot) FileLink(path string) string { return s.fileAliases.target(path) }
+
+// SameFileLinks reports whether both inventories read the same files through
+// links. An entry holds only what its file contained, so replacing a link with
+// an equal file changes nothing else.
+func (s Snapshot) SameFileLinks(other Snapshot) bool {
+	return s.fileAliases.sameTargets(other.fileAliases)
+}
+
 func (s *scanner) recordFileAlias(logical, physical string) {
 	for _, scope := range s.scopes {
 		if !Within(scope.logical, logical) {

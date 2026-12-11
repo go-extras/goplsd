@@ -26,13 +26,13 @@ const maxRetainedGraph = 2 << 20
 // deliberately do not participate: the manager has already observed the bytes
 // and validates the same inventory again before publishing the session.
 // Checkouts with selected inputs outside root use ordinary Go discovery.
-func checkoutContentDigest(root string, inputs map[string]watch.Fingerprint) ([sha256.Size]byte, bool) {
-	if root == "" || len(inputs) == 0 {
+func checkoutContentDigest(root string, inputs watch.Snapshot) ([sha256.Size]byte, bool) {
+	if root == "" || len(inputs.Entries) == 0 {
 		return [sha256.Size]byte{}, false
 	}
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
-	for _, path := range slices.Sorted(maps.Keys(inputs)) {
+	for _, path := range slices.Sorted(maps.Keys(inputs.Entries)) {
 		name, err := filepath.Rel(root, path)
 		if err != nil || !filepath.IsLocal(name) {
 			return [sha256.Size]byte{}, false
@@ -44,14 +44,22 @@ func checkoutContentDigest(root string, inputs map[string]watch.Fingerprint) ([s
 		if name == ".git" || strings.HasPrefix(name, ".git/") {
 			continue
 		}
-		entry := inputs[path]
+		entry := inputs.Entries[path]
+		// Go embeds a regular file but not a link to one.
+		link := inputs.FileLink(path)
+		if link != "" {
+			if link, err = filepath.Rel(root, link); err != nil || !filepath.IsLocal(link) {
+				return [sha256.Size]byte{}, false
+			}
+		}
 		value := struct {
 			Path        string
 			Digest      [sha256.Size]byte
 			Size        int64
 			Mode        uint32
 			HeaderBytes int
-		}{name, entry.Digest, entry.Size, uint32(entry.Mode), entry.HeaderBytes}
+			Link        string
+		}{name, entry.Digest, entry.Size, uint32(entry.Mode), entry.HeaderBytes, filepath.ToSlash(link)}
 		if err := encoder.Encode(value); err != nil {
 			return [sha256.Size]byte{}, false
 		}
@@ -221,7 +229,7 @@ func rebasePath(fromRoot, toRoot, path string) string {
 // and both checkout and external scopes are verified again before publication.
 func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, bool) {
 	if !p.goHeaders || p.inputAliases || p.validate == nil || prior == nil || len(prior.metadata) == 0 ||
-		p.previous.HasAliases || p.previous.Revision == "" || p.previous.Revision != prior.inputRevision ||
+		p.previous.GoAliases || !p.previous.SameFileLinks(p.checkoutInput) || p.previous.Revision == "" || p.previous.Revision != prior.inputRevision ||
 		!slices.Equal(p.Tags, prior.tags) {
 		return discoveredInputs{}, false
 	}

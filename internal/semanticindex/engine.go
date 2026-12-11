@@ -177,7 +177,7 @@ type publishRequest struct {
 	Generation    uint64
 	inputs        map[string]watch.Fingerprint
 	inputRevision string
-	inputAliases  bool
+	inputAliases  bool // A link can decide which packages the Go command finds.
 	checkoutInput watch.Snapshot
 	previous      watch.Snapshot
 	validate      func(context.Context) error
@@ -310,7 +310,7 @@ func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags
 	workspace.SourceRoots = slices.Clone(workspace.SourceRoots)
 	workspace.ExcludedRoots = slices.Clone(workspace.ExcludedRoots)
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, selection: workspace, inputs: inputs.Entries,
-		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, checkoutInput: inputs, goHeaders: goHeaders}, false)
+		inputRevision: inputs.Revision, inputAliases: inputs.GoAliases, checkoutInput: inputs, goHeaders: goHeaders}, false)
 }
 
 // HoldForReplacement retains the current package facts and input witness for a
@@ -355,7 +355,7 @@ func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint
 		return Publication{}, errors.New("replacement requires checkout validation")
 	}
 	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries,
-		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, checkoutInput: inputs, previous: previous,
+		inputRevision: inputs.Revision, inputAliases: inputs.GoAliases, checkoutInput: inputs, previous: previous,
 		observed: observed, validate: validate, inspect: inspect}, true)
 }
 
@@ -407,7 +407,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	var content [sha256.Size]byte
 	var contentKnown bool
 	if !update && p.inputs != nil && !p.inputAliases {
-		content, contentKnown = checkoutContentDigest(p.Root, p.inputs)
+		content, contentKnown = checkoutContentDigest(p.Root, p.checkoutInput)
 	}
 	e.mu.Lock()
 	live := e.checkouts[p.Checkout]
@@ -425,7 +425,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 			p.Tags = prior.tags
 		}
 		if p.inputs != nil && !p.inputAliases {
-			content, contentKnown = checkoutContentDigest(p.Root, p.inputs)
+			content, contentKnown = checkoutContentDigest(p.Root, p.checkoutInput)
 		}
 	} else if live != nil {
 		e.mu.Unlock()

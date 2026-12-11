@@ -54,6 +54,7 @@ type resolvedPath struct {
 	name     string
 	physical string
 	missing  bool
+	file     bool        // The path names a regular file.
 	linked   fs.FileInfo // The checked file when only the link authority covers it.
 }
 
@@ -74,7 +75,10 @@ func (s *scanner) walkResolved(parent *os.Root, name, logical, physical string, 
 	if location.missing {
 		return nil
 	}
-	s.result.HasAliases = s.result.HasAliases || resolver.links != links
+	if resolver.links != links {
+		s.result.HasAliases = true
+		s.result.GoAliases = s.result.GoAliases || !location.file || goInputName(filepath.Base(logical))
+	}
 	if location.linked != nil {
 		return s.walkLinkedFile(location, logical, forced)
 	}
@@ -147,6 +151,11 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 		if r.linked && r.scanner.linksRefuse(candidate) {
 			return resolvedPath{}, failure(contract.CodePermissionDenied, nil)
 		}
+		// Every entry that decides this resolution lies in a directory that the
+		// journal watches from before the lookup.
+		if journal := r.scanner.journal; journal != nil {
+			journal.watchDirectory(cursor.physical)
+		}
 		info, err := cursor.root.Lstat(component)
 		if err != nil {
 			if missingRoot && errors.Is(err, os.ErrNotExist) {
@@ -194,7 +203,7 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 			continue
 		}
 		if len(pending) == 0 {
-			resolved := resolvedPath{parent: cursor.root, name: component, physical: candidate}
+			resolved := resolvedPath{parent: cursor.root, name: component, physical: candidate, file: info.Mode().IsRegular()}
 			if r.linked && info.Mode().IsRegular() {
 				resolved.linked = info
 			} else if r.linked || !r.scanner.canRead(candidate) {
@@ -220,6 +229,24 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 		r.observations = append(r.observations, pathObservation{parent: cursor.root, name: component, info: opened})
 		cursor = &directoryCursor{root: directory, physical: candidate, parent: cursor}
 	}
+}
+
+// goInputName reports whether a file of this name can decide which packages the
+// Go command finds and what it reads for them: a source file that go/build
+// considers, or a module or workspace declaration. An embedded file does not
+// count, because its content is covered by the digest of its own entry.
+func goInputName(name string) bool {
+	if name == "modules.txt" {
+		return true
+	}
+	switch filepath.Ext(name) {
+	case ".mod", ".sum", ".work":
+		return true
+	case ".go", ".c", ".cc", ".cpp", ".cxx", ".m", ".h", ".hh", ".hpp", ".hxx", ".f", ".F", ".for", ".f90",
+		".s", ".S", ".sx", ".swig", ".swigcxx", ".syso":
+		return !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_")
+	}
+	return false
 }
 
 // anchor consumes only a complete, already pinned root prefix. It never cleans

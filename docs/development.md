@@ -1314,7 +1314,12 @@ define the file list. Ordinary macOS and Windows notifications only start the
 same validated rebuild before a request arrives. On supported Linux filesystems,
 the fail-closed `SnapshotJournal` may retain the proof from a complete scan and
 establish that no selected change has occurred since it; unsupported or
-invalidated journals fall back to another complete traversal.
+invalidated journals fall back to another complete traversal. The resolver
+adds each directory that a symbolic link passes to the journal before it looks
+up the next name there. `Snapshot.GoAliases` reports a link that can decide
+which packages the Go command finds. Only such a link, and not one like
+`README.md`, keeps the index from reusing a package graph without a new
+listing.
 
 On APFS, a filter that starts by excluding everything and then includes
 literal paths lets the scanner verify a fully included subtree with directory
