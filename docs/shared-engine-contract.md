@@ -1,0 +1,165 @@
+# Shared engine compatibility contract
+
+Issue [#341](https://github.com/go-extras/goplsd/issues/341) replaces native
+gopls with a shared semantic engine. Its first step freezes what that engine
+must provide. This document describes the frozen contract. It does not claim
+that any part of the replacement exists: every editor method, admitted
+command and native MCP tool is still served by native gopls.
+
+## Baseline
+
+The contract is bound to the qualified private backend:
+
+| Field | Value |
+| --- | --- |
+| Upstream release | `gopls/v0.24.0` |
+| Private variant | `v0.24.0-goplsd.4` (`patches/gopls-v0.24.0-private-mcp.patch`) |
+| Source revision | `1f9922d1dcc5836d5c5bcb552c8fed230f885372` |
+| Module checksum | `h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=` |
+| MCP protocol and server version | `2025-11-25`, `v1.0.0` |
+
+`TestContractBaselineIsTheQualifiedBackend` checks these values against
+`scripts/build-backend.py`, the release fixture and the edit-guard audit, so a
+backend upgrade cannot change the baseline silently.
+
+## Where the contract lives
+
+[`internal/parity/contract.json`](../internal/parity/contract.json) is the
+canonical, machine-readable contract. Its fixtures in
+[`internal/parity/baseline`](../internal/parity/baseline) were captured from
+the qualified backend:
+
+- `lsp-initialize.json`: the client capabilities and initialization options
+  the harness sends, and the backend's `initialize` result.
+- `api.json`: `gopls api-json` without documentation text, which lists 45
+  user options, 248 analyzers (161 on by default), 8 code lenses and 8 inlay
+  hints.
+- `methods.json`: the protocol inventory derived from the pinned source. It
+  holds 45 implemented client methods and 31 that the baseline leaves
+  unimplemented. It also holds the 11 messages that the server sends.
+
+Each entry records its inputs, outputs, scope, supported profiles,
+configuration semantics, error behavior, current owner, status and
+conformance tests. Per-section defaults supply the shared wording, and
+`parity.Load` refuses an entry without any of these fields. A missing or
+partial entry must say what is missing. An excluded entry must give the
+reason.
+
+## Status
+
+| Surface | Entries | Missing | Partial | Shared | Excluded |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MCP tools and cross-project search | 18 | 12 | 2 | 3 | 1 |
+| LSP methods (client and server) | 57 | 55 | 0 | 0 | 2 |
+| `workspace/executeCommand` commands | 50 | 11 | 0 | 0 | 39 |
+| `gopls.apply_fix` fixes | 14 | 14 | 0 | 0 | 0 |
+| Code action kinds | 36 | 26 | 0 | 0 | 10 |
+| Code lenses | 8 | 0 | 0 | 0 | 8 |
+| Inlay hints | 8 | 8 | 0 | 0 | 0 |
+| Settings | 48 | 43 | 2 | 1 | 2 |
+| Analyzer diagnostics | 1 | 1 | 0 | 0 | 0 |
+
+The shared entries are the three `goplsd_index_*` tools and the
+`fileWatcher` setting, which goplsd owns. The partial entries are the Hybrid
+navigation tools and the `env` and `directoryFilters` settings.
+
+## Exclusions
+
+Excluded entries are outside the requirement because goplsd policy refuses
+them or makes them unusable. They are not missing functionality, and the
+contract records each reason:
+
+- `go_vulncheck` and the 39 commands outside the editor effect policy
+  (`internal/editor/commands.go`). They run programs or the go command, use
+  the network, write files directly, open listeners, or have no effect audit.
+- The 10 code action kinds whose command is one of those denied commands,
+  for example `source.assembly`, `source.test` and `refactor.move.moveType`.
+- All 8 code lenses. Every baseline lens runs a denied command.
+- `workspace/didChangeWorkspaceFolders`. An editor session is bound to the
+  folders it resolved at `initialize`, and goplsd ends the session with
+  `conflict`.
+- `window/showMessageRequest` and the `telemetryPrompt` setting. The baseline
+  prompts only for telemetry, and goplsd turns that off.
+- The `vulncheck` setting, which goplsd forces to `Off`.
+
+The upstream methods that gopls v0.24.0 leaves unimplemented, such as
+`textDocument/declaration` and `completionItem/resolve`, are not part of the
+contract.
+
+## Conformance
+
+`TestNativeSharedEngineBaseline` in `internal/service` covers each contract
+entry through goplsd against the qualified backend. It has 130 subtests, and
+each entry's conformance list names its subtest. The test:
+
+- calls every native MCP tool with all optional tools enabled and checks
+  that `go_vulncheck` is refused;
+- checks that the editor receives the frozen capabilities, with only the
+  admitted commands advertised;
+- requests every non-excluded code action kind at a fixed position and
+  resolves each `apply_fix` fix to an edit;
+- runs every admitted command, including the interactive
+  `implement_interface` and `modify_tags` flows;
+- sends every implemented client method and notification, and observes every
+  required server message;
+- checks every inlay hint kind by its label.
+
+Without `GOPLSD_TEST_PRIVATE_GOPLS` the test skips. `make private-service`
+runs it with the other native gates. Other tests need no backend:
+
+| Test | Package | Checks |
+| --- | --- | --- |
+| `TestContractMethodsMatchTheBaselineInventory` | `internal/parity` | Every implemented method and advertised capability has an entry |
+| `TestContractCommandsCodeActionsLensesAndHintsMatchTheBaseline` | `internal/parity` | Commands, code action kinds, lenses and hints match the fixtures |
+| `TestContractSettingsAndAnalyzersMatchTheBaseline` | `internal/parity` | Settings and analyzer counts match `api.json` |
+| `TestContractConformanceCasesExist` | `internal/parity` | Every conformance case names an existing test |
+| `TestSharedEngineContractMatchesTheMCPCatalog` | `internal/service` | Catalog, Hybrid defaults, indexed tool names and index-accepted settings |
+| `TestSharedEngineBaselineHarnessCoversTheContract` | `internal/service` | The harness has a fixture position for every code action kind and fix |
+| `TestCommandPolicyMatchesTheSharedEngineContract` | `internal/editor` | The effect policy admits exactly the admitted commands and fixes |
+
+`TestNativeBaselineAPIMatchesTheBackend` in `internal/parity` compares
+`api.json` with a fresh `gopls api-json` from the selected backend.
+
+## Baseline behavior worth knowing
+
+Recording the baseline exposed behavior that a replacement must reproduce
+and that the earlier inventories did not list:
+
+- The baseline implements pull diagnostics (`textDocument/diagnostic`)
+  without advertising them.
+- `source.fixAll` comes from the `simplifycompositelit`, `simplifyrange` and
+  `simplifyslice` analyzers.
+- `gopls.add_test` opens the new test through `window/showDocument` after
+  the editor applies the edit.
+- `implement_interface` and `modify_tags` are interactive. They use
+  `command/resolve` forms and `interactive/listEnum`, and the code action is
+  offered only to clients that declare `experimental.interactiveResolve`.
+- The `unusedparams` quick fix carries an empty edit and an `apply_fix`
+  command, which proposes the edit through `workspace/applyEdit`.
+- The backend publishes analyzer diagnostics only for open files.
+- The backend unregisters a watch registration only after the client
+  accepted it. A new view, such as a nested module whose file is opened,
+  replaces the registration. Creating a `go.mod` while a session runs
+  starts a new native session instead.
+
+## Limits
+
+The harness checks that each operation answers with the expected kind of
+result on a small fixture. It does not compare a shared engine's results
+with native results; that differential work belongs to the later stages of
+#341. The settings case only checks that the backend accepted the frozen
+initialization options. The behavior of each passthrough setting remains
+for the profile and settings classification in stage 5. The resource and
+latency gates of #251 are not addressed here.
+
+## Refreshing the baseline
+
+A backend upgrade needs a source audit, a new matrix row and new fixtures
+(see [compatibility](compatibility.md)). For this contract it also needs:
+
+1. Capture `initialize` with the client capabilities in
+   `lsp-initialize.json`, and capture `gopls api-json`.
+2. Derive `methods.json` from the new revision's `internal/protocol` and
+   `internal/server/unimplemented.go`.
+3. Update `contract.json` until the `internal/parity` tests pass, then run
+   `make private-service`.

@@ -47,7 +47,7 @@ private-service: private-backend
 	GOPLSD_TEST_PRIVATE_GOPLS="$$($(PYTHON) -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve())' ".tools/private-gopls/gopls$$('$(GO)' env GOEXE)")" \
 	GOPLSD_REQUIRE_PRIVATE_IPC=1 GOPROXY=off GOSUMDB=off \
 	GO="$$($(PYTHON) -c 'import pathlib, shutil, sys; path = shutil.which(sys.argv[1]); assert path, "Go executable not found"; print(pathlib.Path(path).resolve())' '$(GO)')" \
-	"$(GO)" test -v -count=2 -timeout=10m ./internal/backend ./internal/localipc ./internal/project ./internal/keeper ./internal/supervisor ./internal/service ./internal/cli
+	"$(GO)" test -v -count=2 -timeout=10m ./internal/backend ./internal/localipc ./internal/project ./internal/keeper ./internal/supervisor ./internal/service ./internal/cli ./internal/parity
 
 feasibility:
 	@backend="$${FEASIBILITY_BACKEND}"; \
