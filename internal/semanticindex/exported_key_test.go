@@ -172,7 +172,21 @@ func Coordinate(point image.Point) int {
 	if len(xUses) != 1 || len(yUses) != 1 || slices.Equal(xUses, yUses) {
 		t.Fatalf("compiler-export fields image.Point.X and image.Point.Y collided: X=%+v Y=%+v", xUses, yUses)
 	}
-	addUses := query(strings.Index(changed, "point.Add") + len("point."))
+	// This engine did not verify the sources of package image, so it refuses a
+	// reference query on its method. The facts must still hold the use.
+	current, err := engine.find(Query{Checkout: updated.Checkout, Generation: updated.Generation})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var addUses []Span
+	current.eachPackage(func(_ string, pkg binding) bool {
+		if pkg.workspace {
+			if selected, ok := pkg.artifact.facts.lookup("a/a.go", strings.Index(changed, "point.Add")+len("point.")); ok {
+				addUses = append(addUses, pkg.artifact.facts.references(selected.symbol)...)
+			}
+		}
+		return true
+	})
 	if len(addUses) != 1 || addUses[0].File != "a/a.go" {
 		t.Fatalf("compiler-export method image.Point.Add lost its use: %+v", addUses)
 	}

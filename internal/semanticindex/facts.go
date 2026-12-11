@@ -929,6 +929,18 @@ func (b *methodBuilder) interfaceReceiver(iface types.Type) *receiverMethodSet {
 	return receiver
 }
 
+func newMethodBuilder(packagePaths map[string]string) methodBuilder {
+	return methodBuilder{
+		descriptors:  make(map[*types.Func]*methodDescriptor),
+		receivers:    make(map[types.Object]*receiverMethodSet),
+		members:      make(map[*receiverMethodSet][]*types.Func),
+		interfaces:   make(map[types.Type]*receiverMethodSet),
+		concrete:     make(map[*types.Func]string),
+		used:         make(map[*types.Func]struct{}),
+		packagePaths: packagePaths,
+	}
+}
+
 // concreteReceiver returns the method set of a pointer to declaring, a
 // concrete type of another package, with only the methods that required
 // names. Native gopls compares the selected instance of a generic type and
@@ -980,12 +992,14 @@ func (m *methodIndex) record(fn *types.Func, symbol string, builder *methodBuild
 	if symbol == "" {
 		return
 	}
+	m.facts = append(m.facts, builder.declared(fn, symbol))
+}
+
+// declared returns the fact of fn, a method that the checked package
+// declares.
+func (b *methodBuilder) declared(fn *types.Func, symbol string) methodFact {
 	fn = fn.Origin()
-	descriptor := builder.describe(fn)
-	receiver := builder.receiver(fn)
-	m.facts = append(m.facts, methodFact{
-		symbol: symbol, descriptor: descriptor, receiver: receiver,
-	})
+	return methodFact{symbol: symbol, descriptor: b.describe(fn), receiver: b.receiver(fn)}
 }
 
 func (m *methodIndex) recordMembership(fn *types.Func, symbol string, receiver *receiverMethodSet, builder *methodBuilder) {
@@ -1525,15 +1539,7 @@ func (a *plainFacts) index(fset *token.FileSet, sources []source, info *types.In
 	// Release the type objects once this package has been indexed.
 	keys := make(map[types.Object]string)
 	var encoder objectpath.Encoder
-	methods := methodBuilder{
-		descriptors:  make(map[*types.Func]*methodDescriptor),
-		receivers:    make(map[types.Object]*receiverMethodSet),
-		members:      make(map[*receiverMethodSet][]*types.Func),
-		interfaces:   make(map[types.Type]*receiverMethodSet),
-		concrete:     make(map[*types.Func]string),
-		used:         make(map[*types.Func]struct{}),
-		packagePaths: packagePaths,
-	}
+	methods := newMethodBuilder(packagePaths)
 	keyFor := func(obj types.Object) string {
 		obj = originObject(obj)
 		if !supported(obj) {

@@ -17,8 +17,8 @@ func TestMethodReferencesKeepTheNativeScope(t *testing.T) {
 	checkReceiverCases(t, methodScopeCases)
 }
 
-// The graph keeps the packages that lead to a workspace package, also
-// through a package outside the workspace, and follows variants by name.
+// The graph follows imports through packages outside the workspace, starts
+// from such a package too, and follows variants by name.
 func TestImportGraphDependents(t *testing.T) {
 	graph := newImportGraph([]packageInput{
 		{ImportPath: "fmt", DepOnly: true},
@@ -34,9 +34,6 @@ func TestImportGraphDependents(t *testing.T) {
 		{ImportPath: "example.test/m/a_test [example.test/m/a.test]", Imports: []string{"example.test/m/b"},
 			ImportMap: map[string]string{"example.test/m/b": "example.test/m/b [example.test/m/a.test]"}},
 	})
-	if graph.node("fmt") >= 0 || graph.node("example.test/unrelated") >= 0 {
-		t.Errorf("graph keeps a package that leads to no workspace package: %q", graph.names)
-	}
 	for _, test := range []struct {
 		name        string
 		roots, want []string
@@ -48,7 +45,9 @@ func TestImportGraphDependents(t *testing.T) {
 		{"test variant", []string{"example.test/m/a [example.test/m/a.test]"},
 			[]string{"example.test/m/a_test [example.test/m/a.test]", "example.test/m/b [example.test/m/a.test]"}},
 		{"no importer", []string{"example.test/m/d"}, nil},
-		{"unknown package", []string{"fmt"}, nil},
+		{"package outside the workspace", []string{"example.test/unrelated"},
+			[]string{"example.test/m/b", "example.test/m/c"}},
+		{"unknown package", []string{"example.test/unlisted"}, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			roots := make(map[string]struct{})
