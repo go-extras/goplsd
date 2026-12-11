@@ -47,6 +47,7 @@ import acceptance_guard as guard
 import acceptance_navigation as navigation
 import acceptance_overlays as overlays
 import acceptance_profiles as profiles
+from acceptance_ptah import write_result
 import acceptance_restart as restart
 import acceptance_runtime as runtime
 import acceptance_verdict
@@ -324,6 +325,8 @@ def retired_verdict(outcomes):
         if kind == "ok":
             if outcome.get("matches") is not True:
                 return "FAIL", "the existing connection answered from a previous configuration"
+            if outcome.get("late"):
+                return "FAIL", "the existing connection followed the change only after the deadline"
         elif kind == "invalid":
             return "FAIL", ("the existing connection returned an answer outside the current configuration: "
                             f"{outcome.get('message')}")
@@ -347,7 +350,8 @@ def retired_verdict(outcomes):
 def existing_connection(probe, deadline, watch=RETIRED_WATCH_SECONDS):
     """Probe an existing connection after a change and return every outcome.
 
-    It waits while the connection is not ready and stops at the first answer.
+    It waits while the connection is not ready and stops at the first answer,
+    which is late when the connection was still waiting at the deadline.
     After the first retired-binding error it keeps asking until the deadline,
     cut to watch seconds, and at least once more.
     """
@@ -356,6 +360,8 @@ def existing_connection(probe, deadline, watch=RETIRED_WATCH_SECONDS):
         outcome = probe()
         outcomes.append(outcome)
         if outcome["kind"] != "error":
+            if not retired and time.monotonic() >= deadline:
+                outcome["late"] = True
             return outcomes
         code = outcome["code"]
         if code in freshness.RETIRED:
@@ -366,6 +372,12 @@ def existing_connection(probe, deadline, watch=RETIRED_WATCH_SECONDS):
         elif retired or code not in ("not_ready", "timeout") or time.monotonic() >= deadline:
             return outcomes
         time.sleep(.2)
+
+
+def in_time(deadline, label):
+    """Fail a success that arrived only after its deadline."""
+    if time.monotonic() >= deadline:
+        raise navigation.CandidateFailure(f"{label} succeeded only after its deadline")
 
 
 def rename_verdict(outcome, unchanged):
@@ -447,10 +459,12 @@ def metric(value):
     return type(value) in (int, float) and value >= 0 and value == value and value != float("inf")
 
 
-def performance_verdict(budget, observed, candidate, started):
+def performance_verdict(budget, observed, candidate, started, partial=None):
     """Compare recorded metrics with a budget frozen for this candidate before the run started.
 
     A missing, malformed or late budget, or an unrecorded limited metric, blocks the verdict.
+    A measured breach fails even when other metrics are missing. partial holds the worst
+    value measured so far of an incomplete metric: it can prove a breach, never a PASS.
     """
     if budget is None:
         return {"status": "BLOCKED", "reason": "no frozen etcd performance budget was supplied", "observed": observed}
@@ -468,9 +482,10 @@ def performance_verdict(budget, observed, candidate, started):
     if frozen >= begun:
         return {"status": "BLOCKED", "reason": "the budget was not frozen before this run started", "observed": observed}
     missing = [key for key in limits if not metric(observed.get(key))]
-    if missing:
+    worst = {key: (partial or {}).get(key) if key in missing else observed[key] for key in limits}
+    exceeded = [key for key, value in limits.items() if metric(worst[key]) and worst[key] > value]
+    if missing and not exceeded:
         return {"status": "BLOCKED", "reason": "unrecorded budget metrics: " + ", ".join(missing), "observed": observed}
-    exceeded = [key for key, value in limits.items() if observed[key] > value]
     return {"status": "FAIL" if exceeded else "PASS", "observed": observed, "limits": limits,
             "reason": "exceeded: " + ", ".join(exceeded) if exceeded else None}
 
@@ -517,6 +532,13 @@ def observed_metrics(scenarios, lifetimes, recovery):
     return observed
 
 
+def partial_metrics(lifetimes, recovery):
+    """The worst measured value of each metric that needs several measurements, even when some are missing."""
+    measured = {"peakSampledMemoryBytes": [life.get("peakSampledMemoryBytes") for life in lifetimes.values()],
+                "recoveryMs": list(recovery.values())}
+    return {key: max(filter(metric, values), default=None) for key, values in measured.items()}
+
+
 # Disposable checkouts and SDK checks.
 
 def replace_once(path, before, after):
@@ -533,13 +555,22 @@ def git_environment():
     return dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
 
 
+def registered_worktrees(repository, parent, env):
+    """List the worktrees of repository that are registered under parent."""
+    parent = parent.resolve()
+    listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+    roots = [line.removeprefix("worktree ") for line in listed.splitlines() if line.startswith("worktree ")]
+    # Git prints forward slashes on Windows too, so compare paths rather than text.
+    return [root for root in roots if Path(root) != parent and Path(root).is_relative_to(parent)]
+
+
 @contextmanager
 def worktrees(repository, revision, parent, names, env, problems):
     """Add detached linked worktrees outside the prepared checkout and always remove them again.
 
     Cleanup problems are appended to problems instead of replacing the run's
     own outcome. Worktree entries left in the prepared repository would
-    outlive the run, so a leftover directory is deleted and pruned.
+    outlive the run, so a leftover directory and its entry are removed.
     """
     parent.mkdir(parents=True)
     added = {}
@@ -555,24 +586,23 @@ def worktrees(repository, revision, parent, names, env, problems):
                 scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
             except (OSError, subprocess.SubprocessError) as error:
                 problems.append(f"git worktree remove {name} failed: {error}")
-        # prune drops only entries whose directory is gone, so delete what remove left behind first.
         for name in names:
             if (parent / name).exists():
                 try:
                     shutil.rmtree(parent / name)
                 except OSError as error:
                     problems.append(f"could not delete worktree {name}: {error.strerror or error}")
+        # A failed or partial command can leave an entry without a directory, locked when add was interrupted.
+        # git worktree prune would also drop entries of worktrees this run does not own.
         try:
-            scale.git(repository, "worktree", "prune", env=env)
-            listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+            for root in registered_worktrees(repository, parent, env):
+                scale.git(repository, "worktree", "remove", "--force", "--force", root, env=env)
+            stale = registered_worktrees(repository, parent, env)
         except (OSError, subprocess.SubprocessError) as error:
-            problems.append(f"git worktree prune failed: {error}")
+            problems.append(f"could not remove the remaining worktree entries: {error}")
         else:
-            prefix = str(parent.resolve()) + os.sep
-            stale = [line.removeprefix("worktree ") for line in listed.splitlines()
-                     if line.startswith("worktree ") and line.removeprefix("worktree ").startswith(prefix)]
             if stale:
-                problems.append(f"{len(stale)} worktree entries remain after prune")
+                problems.append(f"{len(stale)} worktree entries remain after the cleanup")
 
 
 def external_copy(repository, fixture, destination):
@@ -770,22 +800,30 @@ def remove_union(union):
 
 
 def cache_files(cache):
-    """Map each file below a module cache to its size, mode, identity and modification time, without following links.
+    """Map each file below a module cache to its size, mode, identity and times, without following links.
 
-    The link count is left out: the union adds links to prepared files.
+    The change time is last and moves with every write, also when the
+    modification time is set back. The link count is left out: the union
+    adds links to prepared files.
     """
     files = {}
     for directory, _, entries in os.walk(cache):
         for name in entries:
             path = Path(directory) / name
             info = path.lstat()
-            files[path.relative_to(cache).as_posix()] = (info.st_size, info.st_mode, info.st_ino, info.st_mtime_ns)
+            files[path.relative_to(cache).as_posix()] = (info.st_size, info.st_mode, info.st_ino, info.st_mtime_ns,
+                                                           info.st_ctime_ns)
     return files
 
 
-def changed_files(before, after):
-    """The paths added, removed or changed between two cache_files maps."""
-    return sorted(relative for relative in before.keys() | after.keys() if before.get(relative) != after.get(relative))
+def changed_files(before, after, relinked=False):
+    """The paths added, removed or changed between two cache_files maps.
+
+    Adding or removing a hard link moves the change time too, so relinked leaves it out.
+    """
+    end = -1 if relinked else None
+    return sorted(relative for relative in before.keys() | after.keys()
+                  if before.get(relative, ())[:end] != after.get(relative, ())[:end])
 
 
 def cache_inventory(cache, files=None):
@@ -804,14 +842,19 @@ def module_cache(prepared, union, record):
     """Yield a union over the prepared module cache; on exit delete it and require the prepared cache unchanged.
 
     Every prepared file must keep its path, size, mode, identity and
-    modification time, and its download metadata its bytes. A change is a
-    guard error: BLOCKED before the product phase, FAIL after it.
+    modification time, its change time while the union is in use, and its
+    download metadata its bytes. A change is a guard error: BLOCKED before
+    the product phase, FAIL after it.
     """
-    before = cache_files(prepared)
+    before, changed = cache_files(prepared), []
     record["prepared"] = {"before": cache_inventory(prepared, before)}
     try:
         record["union"] = union_module_cache(prepared, union)
-        yield union
+        linked = cache_files(prepared)
+        try:
+            yield union
+        finally:
+            changed = changed_files(linked, cache_files(prepared))
     finally:
         try:
             remove_union(union)
@@ -820,7 +863,7 @@ def module_cache(prepared, union, record):
                                                     f"{error.strerror or error}")
         after = cache_files(prepared)
         record["prepared"]["after"] = cache_inventory(prepared, after)
-        changed = changed_files(before, after)
+        changed = changed or changed_files(before, after, relinked=True)
         if changed or record["prepared"]["after"] != record["prepared"]["before"]:
             raise guard.EvidenceError(f"the prepared module cache changed: {changed[:5]}")
 
@@ -1002,7 +1045,9 @@ class Product:
         retries = []
         while True:
             try:
-                return stack.enter_context(self.client(root, profile, trace)), retries
+                peer = stack.enter_context(self.client(root, profile, trace))
+                in_time(deadline, f"the {profile} attach at {Path(root).name}")
+                return peer, retries
             except (scale.RPCError, ValueError, RuntimeError, EOFError) as error:
                 code = failure_code(error)
                 if isinstance(error, navigation.CandidateFailure) or code not in TRANSIENT:
@@ -1039,7 +1084,9 @@ class Product:
         while True:
             mark = len(trace.operations) if trace is not None else 0
             try:
-                return attempt(), retries
+                value = attempt()
+                in_time(deadline, label)
+                return value, retries
             except (scale.RPCError, ValueError, RuntimeError, EOFError) as error:
                 if isinstance(error, navigation.CandidateFailure) or failure_code(error) not in TRANSIENT:
                     raise
@@ -1126,14 +1173,16 @@ class Product:
     def outcome(self, peer, tree, trace, queries, expected):
         """Ask an existing connection once and classify the reply for retired_verdict."""
         try:
-            answers, _ = self.read(peer, tree, trace, queries)
+            answers, context = self.read(peer, tree, trace, queries)
         except (scale.RPCError, ValueError, RuntimeError, EOFError, OSError) as error:
             code = failure_code(error)
             if code is None and isinstance(error, ValueError) and not isinstance(error, scale.RPCError):
                 # Locations outside the current state, such as the previous API module's files.
                 return {"kind": "invalid", "message": str(error)[:300]}
             return {"kind": "error", "code": code, "message": f"{type(error).__name__}: {str(error)[:300]}"}
-        return {"kind": "ok", "matches": answers == expected}
+        # The answers can be the same before and after the change, so the module count must be current too.
+        return {"kind": "ok", "matches": answers == expected
+                and context["scope"].get("mainModules") == len(tree.mainModules)}
 
     def existing(self, peer, tree, expected, queries=None):
         """Watch an existing connection once a change is on disk and judge every reply."""
@@ -1153,6 +1202,8 @@ class Product:
                                    ["--root", root, "--hybrid", "--profile", profile])
             try:
                 refused = agent.open()
+                if refused is None:
+                    in_time(deadline, f"the hybrid {profile} attach")
             except BaseException:
                 agent.close()
                 raise
@@ -1175,6 +1226,7 @@ class Product:
         while True:
             (kind, code, result), closed = agent.tool("go_diagnostics", {"files": [str(path) for path in files]})
             if kind == "ok" and not closed:
+                in_time(deadline, "native diagnostics")
                 return diagnostics_text(result), retries
             if closed or code not in TRANSIENT or time.monotonic() >= deadline:
                 raise navigation.CandidateFailure(f"native diagnostics failed: {kind} {code} after {retries[-5:]}")
@@ -1844,7 +1896,8 @@ class Campaign:
         observed = observed_metrics(self.result["scenarios"], self.result["lifetimes"], self.recovery)
         self.result["metrics"] = {"lifetimes": self.result["lifetimes"], "recoveryMs": self.recovery}
         self.result[PERFORMANCE] = performance_verdict(self.budget, observed, scale.digest(self.args.broker),
-                                                       self.result.get("startedAt"))
+                                                       self.result.get("startedAt"),
+                                                       partial_metrics(self.result["lifetimes"], self.recovery))
         verdicts = dict(self.result["scenarios"], **{UNAFFECTED: self.result["unaffected"],
                                                      PERFORMANCE: self.result[PERFORMANCE]})
         self.result["criteria"] = criteria(verdicts)
@@ -1949,6 +2002,12 @@ def parse_args(argv):
           or args.budget_output.resolve() == args.output.resolve()):
         parser.error("--budget-output must name a new file in an existing directory; a frozen budget is never "
                      "replaced")
+    # The checkout guard ends before the result is written, so it could not report these files.
+    repository = (args.prepared / "repository").resolve()
+    for name in ("output", "budget_output", "log_dir"):
+        destination = getattr(args, name)
+        if destination is not None and destination.resolve().is_relative_to(repository):
+            parser.error(f"--{name.replace('_', '-')} must be outside the prepared checkout")
     return args
 
 
@@ -1971,7 +2030,12 @@ def main(argv):
         result.update(status="BLOCKED", reason=f"{result['stage']}: {error}")
     except Exception as error:  # A malformed input or reply must still leave a result file.
         result.update(status=unexpected_status(result), reason=f"{result['stage']}: {type(error).__name__}: {error}")
-    scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
+    try:
+        write_result(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
+    except OSError as error:
+        # An earlier result at this path is still whole; say that it is not this run's, and freeze no budget from it.
+        print(f"no result was written for this {result['status']} run: {error}", file=sys.stderr)
+        return 1
     if args.calibrate:
         return write_budget(args, result)
     return 0 if result["status"] == "PASS" else 1

@@ -1246,9 +1246,12 @@ oracles, the calibration, the daemon and both registration profiles. Until
 the union is deleted at the end of the run, every prepared file must keep
 its path, size, mode, inode and modification time, and the download
 metadata its bytes; a change is BLOCKED before the daemon starts and FAIL
-after. The result's `moduleCache` records the prepared cache's inventory
-before and after (file count, bytes, and a digest over paths, sizes and the
-`.mod`, `.info` and `.ziphash` bytes) and the union's linked, copied and
+after. The change time must hold too while the union is in use, so a file
+overwritten with its old modification time is noticed. Another run that
+links the same prepared cache moves it, so run one at a time. The result's
+`moduleCache` records the prepared cache's inventory before and after (file
+count, bytes, and a digest over paths, sizes and the `.mod`, `.info` and
+`.ziphash` bytes) and the union's linked, copied and
 metadata counts. Under `fill` it records the effective Go settings, each
 command with its exit code and stderr excerpt, the module versions added
 with their `.mod` and zip sizes, the union's inventory after the fill and
@@ -1274,10 +1277,10 @@ copy.
   opens no separate nested server root, because the frozen filters belong to
   the repository root.
 - External replacement: after the retarget, the existing connection follows
-  the new state or fails with a retired-binding error. After the first such
-  error it is asked again for up to 10 seconds, and at least once; any later
-  answer from the previous configuration fails. A new connection answers
-  from the external root. A one-line source edit in the external copy
+  the new state before `--timeout` or fails with a retired-binding error.
+  After the first such error it is asked again for up to 10 seconds, and at
+  least once; any later answer from the previous configuration fails. A new
+  connection answers from the external root. A one-line source edit in the external copy
   must publish a successor generation on the same connection. Hybrid
   `go_diagnostics` must show no sentinel error, and `go_rename_symbol` on the
   external file must be refused by goplsd with `permission_denied` and write
@@ -1298,23 +1301,31 @@ copy.
 The root and client-lane sessions on the prepared checkout are queried after
 every mutation and must keep their contexts and answers. An attach refused
 with the initialization `timeout` or `not_ready` is retried through a new
-`goplsd mcp` process until `--timeout`, and the retries are recorded. Each
-acceptance criterion of #243 is reduced from named scenario verdicts; a
-criterion without passing evidence is BLOCKED.
+`goplsd mcp` process until `--timeout`, and the retries are recorded. An
+attach, a read or native diagnostics that succeeds only after that deadline
+fails. Each acceptance criterion of #243 is reduced from named scenario
+verdicts; a criterion without passing evidence is BLOCKED.
 
 Input checks, oracles and worktree setup run before the daemon starts; an
 error there is BLOCKED. After that, only an explicit fixture or harness
 precondition blocks; an unexplained error, a malformed reply or a change to
-the prepared checkout is FAIL. Every outcome writes the result file. Input
-digests and the host and toolchain are recorded first, and `worktreeCleanup`
-lists linked worktrees that could not be removed. Performance needs
+the prepared checkout is FAIL. Every outcome writes the result file. It
+replaces an earlier file only once it is complete; if the file system refuses
+it, the driver says so on standard error, exits with 1 and freezes no budget.
+`--output`, `--budget-output` and `--log-dir` must be outside the prepared
+checkout. Input digests and the host and toolchain are recorded first, and
+`worktreeCleanup` lists linked worktrees and Git entries that could not be
+removed. Entries of other worktrees stay, also when their directory is
+missing. Performance needs
 `--budget`, a JSON document with `format` 1, a time-zone-qualified
 `frozenAt` earlier than the run's `startedAt`, the broker's
 `candidateSHA256` and limits on `firstCorrectAnswerMs`,
 `warmDefinitionP95Ms`, `warmReferencesP95Ms`, `peakSampledMemoryBytes`,
 `steadySampledMemoryBytes` or `recoveryMs`. Without a valid budget, the
 performance verdict, and with it the run, is BLOCKED; `semanticStatus` still
-records the scenario verdicts. The driver starts no etcd cluster. On a host
+records the scenario verdicts. With one, a measured value over its limit
+fails even when other metrics are missing, and one recovery or one daemon
+lifetime's peak is enough. The driver starts no etcd cluster. On a host
 with umask 002, set `umask 077` before the run.
 
 The budget comes from an oracle-only calibration on the same host, run

@@ -173,6 +173,18 @@ class HelperTest(unittest.TestCase):
                 etcd.Product.retrying(lambda: (_ for _ in ()).throw(ValueError("indexed query failed: not_ready")),
                                       etcd.time.monotonic() - 1, "lane")
 
+    def test_retrying_refuses_a_success_after_the_deadline(self):
+        now = [10.0]
+
+        def attempt():
+            now[0] += 4
+            return "answer"
+
+        with mock.patch.object(etcd.time, "monotonic", lambda: now[0]):
+            self.assertEqual(etcd.Product.retrying(attempt, 15.0, "lane"), ("answer", []))
+            with self.assertRaisesRegex(navigation.CandidateFailure, "lane succeeded only after its deadline"):
+                etcd.Product.retrying(attempt, 18.0, "lane")
+
     def test_retrying_with_a_trace_drops_the_timings_of_refused_attempts(self):
         trace = SimpleNamespace(operations=[{"operation": "initialize", "probe": None}])
         attempts = iter([ValueError("indexed query failed: not_ready"), None])
@@ -261,6 +273,32 @@ class VerdictTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(verdict(supplied, begun=begun)["status"], "BLOCKED")
 
+    def test_a_measured_breach_fails_although_other_metrics_are_missing(self):
+        budget = {"format": 1, "frozenAt": "2026-12-01T10:00:00+00:00", "candidateSHA256": "abc",
+                  "limits": {"firstCorrectAnswerMs": 1000, "peakSampledMemoryBytes": 50, "recoveryMs": 100}}
+
+        def verdict(first, lifetimes, recovery, supplied=budget):
+            scenarios = {"root-workspace": {"status": "PASS", "metrics": {"firstCorrectAnswerMs": first}}}
+            return etcd.performance_verdict(supplied, etcd.observed_metrics(scenarios, lifetimes, recovery), "abc",
+                                            "2026-12-01T11:00:00+00:00", etcd.partial_metrics(lifetimes, recovery))
+
+        measured, unsampled = {"first": {"peakSampledMemoryBytes": 40}}, {"second": {}}
+        cases = {
+            "first answer": ((1001, measured, {}), "FAIL", "exceeded: firstCorrectAnswerMs"),
+            "one recovery": ((900, measured, {"externalRestore": 101}), "FAIL", "exceeded: recoveryMs"),
+            "one lifetime": ((900, {"first": {"peakSampledMemoryBytes": 51}, **unsampled}, {}), "FAIL",
+                             "exceeded: peakSampledMemoryBytes"),
+            "partial values within the limits": ((900, {**measured, **unsampled}, {"externalRestore": 99}), "BLOCKED",
+                                                 "unrecorded budget metrics: peakSampledMemoryBytes, recoveryMs"),
+        }
+        for name, (observed, status, reason) in cases.items():
+            with self.subTest(name):
+                row = verdict(*observed)
+                self.assertEqual((row["status"], row["reason"]), (status, reason))
+        # Without a valid budget there is no limit to exceed.
+        late = dict(budget, frozenAt="2026-12-01T12:00:00+00:00")
+        self.assertEqual(verdict(1001, measured, {}, late)["status"], "BLOCKED")
+
     def test_steady_memory_uses_warm_samples_only(self):
         record = {"memoryKind": "pssBytes", "resourceSampleLimitReached": False,
                   "operations": [{"round": 0, "status": "returned", "startMs": 0, "elapsedMs": 10},
@@ -306,6 +344,11 @@ class VerdictTest(unittest.TestCase):
                     self.assertEqual((result["coverage"]["accepted"], result["coverage"]["refused"]), (3, 1))
                     lifecycle = result["criteria"]["lifecycleMeasurements"]["status"]
                     self.assertEqual(lifecycle, status)
+            # One recovery broke its limit before a blocked scenario lost the others.
+            result["scenarios"]["workspace-membership"] = {"status": "BLOCKED", "reason": "oracle preflight"}
+            campaign.recovery = {"externalRestore": 11}
+            campaign.finish()
+            self.assertEqual((result["status"], result["performance"]["reason"]), ("FAIL", "exceeded: recoveryMs"))
 
 
 ANSWERS = {f"q{index}": {"definition": [span("checkout", "a.go", index + 1)],
@@ -598,12 +641,31 @@ class RetiredConnectionTest(unittest.TestCase):
         observed, _ = self.observe(refused("not_ready"), refused("workspace_load_failed"))
         self.assertEqual(observed[-1]["code"], "workspace_load_failed")
 
+    def test_a_waiting_connection_must_follow_the_change_before_the_deadline(self):
+        for outcomes, deadline, status in (([refused("not_ready"), ok()], 15.0, "PASS"),
+                                           ([refused("not_ready"), ok()], 13.5, "FAIL"),
+                                           ([refused("stale_generation"), ok()], 13.5, "PASS")):
+            now, replies = [10.0], iter(outcomes)
+
+            def ask():
+                now[0] += 2
+                return next(replies)
+
+            with self.subTest(first=outcomes[0]["code"], deadline=deadline), \
+                    mock.patch.object(etcd.time, "monotonic", lambda: now[0]), mock.patch.object(etcd.time, "sleep"):
+                observed, reason = etcd.retired_verdict(etcd.existing_connection(ask, deadline))
+                self.assertEqual(observed, status)
+                self.assertEqual("only after the deadline" in (reason or ""), status == "FAIL")
+
     def test_replies_are_classified(self):
         product = etcd.Product(SimpleNamespace(timeout=5), None, {}, None, {})
         expected = {"q": {"definition": [span("checkout", "a.go")]}}
+        tree = SimpleNamespace(mainModules=["root", "api"])
         cases = [
-            ((expected, {}), ok()),
-            (({"q": {}}, {}), ok(False)),
+            ((expected, {"scope": {"mainModules": 2}}), ok()),
+            (({"q": {}}, {"scope": {"mainModules": 2}}), ok(False)),
+            # The same answers from the previous workspace, which has another module.
+            ((expected, {"scope": {"mainModules": 3}}), ok(False)),
             (scale.RPCError("tools/call", -32803, {"code": "stale_generation"}), "stale_generation"),
             (ValueError("indexed query failed: unknown_context"), "unknown_context"),
             (ValueError("unchanged workload changed index generation"), "not_ready"),
@@ -615,10 +677,10 @@ class RetiredConnectionTest(unittest.TestCase):
             with self.subTest(effect=effect):
                 product.read = mock.Mock(side_effect=[effect] if isinstance(effect, BaseException) else None,
                                          return_value=effect)
-                observed = product.outcome(None, None, None, None, expected)
+                observed = product.outcome(None, tree, None, None, expected)
                 self.assertEqual(observed if isinstance(want, dict) else observed["code"], want)
         product.read = mock.Mock(side_effect=ValueError("native location outside selected source files"))
-        self.assertEqual(product.outcome(None, None, None, None, expected)["kind"], "invalid")
+        self.assertEqual(product.outcome(None, tree, None, None, expected)["kind"], "invalid")
 
 
 class RenameVerdictTest(unittest.TestCase):
@@ -673,6 +735,22 @@ class AttachTest(unittest.TestCase):
             self.attach([scale.RPCError("initialize", -32803, {"code": "invalid_configuration"})])
         with self.assertRaises(navigation.CandidateFailure):
             self.attach([scale.RPCError("initialize", -32803, {"code": "timeout"})], deadline=time.monotonic() - 1)
+
+    def test_a_success_after_the_deadline_is_a_failure(self):
+        late = "succeeded only after its deadline"
+        with self.assertRaisesRegex(navigation.CandidateFailure, late):
+            self.attach([], deadline=time.monotonic() - 1)
+        product, closed = self.product(), []
+        product.args.timeout = 0
+        agent = SimpleNamespace(open=lambda: None, close=lambda: closed.append(True),
+                                tool=lambda name, arguments: (("ok", None, {"content": []}), False))
+        with mock.patch.object(etcd.overlays, "Agent", return_value=agent), \
+                self.assertRaisesRegex(navigation.CandidateFailure, late):
+            with product.agent(Path("/w/client/v3"), "client-off"):
+                self.fail("the late frontend was used")
+        self.assertEqual(closed, [True])
+        with self.assertRaisesRegex(navigation.CandidateFailure, late):
+            product.diagnostics(agent, [Path("/w/a.go")])
 
     def test_a_refused_hybrid_attach_opens_a_new_frontend(self):
         opened, closed = [], []
@@ -851,6 +929,44 @@ class StatusMappingTest(unittest.TestCase):
         self.assertEqual((code, result["status"], result["stage"]), (1, "BLOCKED", "preflight"))
         code, result = self.main("PASS")
         self.assertEqual((code, result["status"]), (0, "PASS"))
+
+    def test_a_failed_write_keeps_the_earlier_result_and_says_so(self):
+        def full(descriptor, *_args, **_kwargs):
+            os.close(descriptor)
+            raise OSError("no space left on device")
+
+        with tempfile.TemporaryDirectory(prefix="etcd-write-") as directory:
+            output, budget = Path(directory) / "result.json", Path(directory) / "budget.json"
+            argv = ["--prepared", directory, "--scope", "s", "--oracle", "o", "--output", str(output),
+                    "--broker", sys.executable, "--backend", sys.executable, "--backend-manifest", str(output)]
+            for extra in ([], ["--calibrate", "--budget-output", str(budget)]):
+                output.write_text("earlier", encoding="utf-8")
+                with self.subTest(extra=extra), \
+                        mock.patch.object(etcd, "run", lambda args, work, result: result.update(status="PASS")), \
+                        mock.patch.object(etcd.scale, "resolve_go", lambda go: go), \
+                        mock.patch("acceptance_ptah.os.fdopen", full), redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(etcd.main(argv + extra), 1)
+                    self.assertIn("no result was written for this PASS run: no space left", stderr.getvalue())
+                    self.assertEqual([entry.name for entry in Path(directory).iterdir()], ["result.json"])
+                    self.assertEqual(output.read_text(encoding="utf-8"), "earlier")
+
+    def test_results_budgets_and_logs_stay_outside_the_prepared_checkout(self):
+        with tempfile.TemporaryDirectory(prefix="etcd-destinations-") as directory:
+            root = Path(directory)
+            checkout = root / "prepared" / "repository"
+            (checkout / "logs").mkdir(parents=True)
+            argv = ["--prepared", str(root / "prepared"), "--scope", "s", "--oracle", "o", "--broker", sys.executable,
+                    "--backend", sys.executable, "--backend-manifest", "m"]
+            outside = ["--output", str(root / "prepared" / "result.json")]
+            self.assertEqual(etcd.parse_args(argv + outside + ["--log-dir", str(root)]).log_dir, root)
+            for extra in (["--output", str(checkout / "result.json")],
+                          ["--output", str(checkout / "logs" / ".." / "result.json")],
+                          [*outside, "--log-dir", str(checkout / "logs")],
+                          [*outside, "--calibrate", "--budget-output", str(checkout / "budget.json")]):
+                with self.subTest(extra=extra[-2:]), redirect_stderr(io.StringIO()) as stderr, \
+                        self.assertRaises(SystemExit):
+                    etcd.parse_args(argv + extra)
+                self.assertIn("must be outside the prepared checkout", stderr.getvalue())
 
     def test_inputs_are_digested_before_preflight(self):
         with tempfile.TemporaryDirectory(prefix="etcd-inputs-") as directory:
@@ -1106,6 +1222,25 @@ class UnionModuleCacheTest(unittest.TestCase):
                 self.fill(union, append)
         self.assertFalse(self.union.exists())
 
+    @unittest.skipIf(os.name == "nt", "Windows reports the creation time, not the change time")
+    def test_an_overwrite_that_sets_the_modification_time_back_is_noticed(self):
+        name = "go.uber.org/zap@v1.27.0/logger.go"
+        path = self.prepared / name
+        with self.assertRaisesRegex(guard.EvidenceError, rf"the prepared module cache changed: \['{name}'\]"):
+            with etcd.module_cache(self.prepared, self.union, {}):
+                info = path.stat()
+                path.chmod(0o644)
+                path.write_bytes(b"package bad\n")
+                path.chmod(0o444)
+                # A file system with coarse timestamps may need more than one try to move the change time.
+                while path.stat().st_ctime_ns == info.st_ctime_ns:
+                    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+                after = path.stat()
+                self.assertEqual((after.st_size, after.st_mode, after.st_ino, after.st_mtime_ns),
+                                 (info.st_size, info.st_mode, info.st_ino, info.st_mtime_ns))
+        self.assertFalse(self.union.exists())
+
     def test_module_paths_are_unescaped(self):
         added = {"cache/download/github.com/!burnt!sushi/toml/@v/v1.4.0.zip": 7,
                  "cache/download/github.com/!burnt!sushi/toml/@v/v1.4.0.info": 3,
@@ -1274,7 +1409,7 @@ class WorktreeCleanupTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="etcd-trees-")
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name).resolve() / "trees"
-        self.calls, self.listed, self.fail_add, self.fail_remove = [], "", set(), set()
+        self.calls, self.listed, self.keep, self.fail_add, self.fail_remove = [], "", False, set(), set()
 
     def git(self, repository, *args, env):
         self.calls.append(args[:2])
@@ -1285,11 +1420,14 @@ class WorktreeCleanupTest(unittest.TestCase):
             if root.name in self.fail_add:
                 raise subprocess.CalledProcessError(128, "git worktree add")
         elif args[:2] == ("worktree", "remove"):
-            if Path(args[3]).name in self.fail_remove:
+            root = Path(args[-1])
+            if args.count("--force") == 2:
+                self.assertFalse(root.exists())
+                self.listed = self.listed if self.keep else ""
+            elif root.name in self.fail_remove:
                 raise subprocess.CalledProcessError(128, "git worktree remove")
-            shutil.rmtree(args[3])
-        elif args[:2] == ("worktree", "prune"):
-            self.assertFalse(any(self.work.iterdir()))
+            else:
+                shutil.rmtree(root)
         return self.listed if args[:2] == ("worktree", "list") else ""
 
     def enter(self, body=None):
@@ -1301,18 +1439,20 @@ class WorktreeCleanupTest(unittest.TestCase):
                     body()
         return problems
 
-    def test_a_failed_remove_is_recorded_and_pruned_after_deletion(self):
+    def test_a_failed_remove_is_recorded_and_its_entry_removed_after_deletion(self):
         self.fail_remove = {"w"}
+        self.listed = f"worktree /repository\n\nworktree {self.work / 'w'}\n\nworktree /elsewhere/w\nprunable\n"
         problems = self.enter()
         self.assertEqual(len(problems), 1)
         self.assertIn("git worktree remove w failed", problems[0])
-        self.assertEqual(self.calls[-2:], [("worktree", "prune"), ("worktree", "list")])
+        self.assertEqual(self.calls[-3:], [("worktree", "list"), ("worktree", "remove"), ("worktree", "list")])
+        self.assertEqual(list(self.work.iterdir()), [])
 
     def test_cleanup_runs_after_a_partial_add_and_a_failing_body(self):
         self.fail_add = {"w"}
         with self.assertRaises(subprocess.CalledProcessError):
             self.enter()
-        self.assertIn(("worktree", "prune"), self.calls)
+        self.assertNotIn(("worktree", "prune"), self.calls)
         self.assertEqual(list(self.work.iterdir()), [])
         self.fail_add = set()
         self.calls.clear()
@@ -1324,9 +1464,16 @@ class WorktreeCleanupTest(unittest.TestCase):
             self.enter(fail)
         self.assertEqual(self.calls.count(("worktree", "remove")), 3)
 
-    def test_entries_left_after_prune_are_recorded(self):
+    def test_only_entries_under_the_work_directory_are_owned(self):
+        roots = [self.work, self.work / "c", self.work.with_name("trees-other") / "c"]
+        self.listed = "".join(f"worktree {root.as_posix()}\nHEAD {'0' * 40}\n\n" for root in roots)
+        with mock.patch.object(etcd.scale, "git", self.git):
+            self.assertEqual(etcd.registered_worktrees(Path("/repository"), self.work, {}), [roots[1].as_posix()])
+
+    def test_entries_left_after_the_cleanup_are_recorded(self):
+        self.keep = True
         self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'c'}\nprunable\n"
-        self.assertEqual(self.enter(), ["1 worktree entries remain after prune"])
+        self.assertEqual(self.enter(), ["1 worktree entries remain after the cleanup"])
 
 
 class FilesystemTest(unittest.TestCase):
@@ -1498,17 +1645,22 @@ class GoWorkspaceTest(unittest.TestCase):
 
 @unittest.skipIf(GIT is None, "git is not installed")
 class WorktreeTest(unittest.TestCase):
-    def test_worktrees_are_removed_and_pruned(self):
+    @staticmethod
+    def repository(root):
+        """Commit one file in an owned repository; return it, its revision and the Git environment."""
+        repository = root / "repository"
+        write(repository, {"a.go": "package a\n"})
+        env = dict(etcd.git_environment(), GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.test",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.test")
+        scale.git(repository, "init", "--quiet", env=env)
+        scale.git(repository, "add", "a.go", env=env)
+        scale.git(repository, "commit", "--quiet", "-m", "base", env=env)
+        return repository, scale.git(repository, "rev-parse", "HEAD", env=env), env
+
+    def test_worktrees_are_removed_with_their_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            repository = root / "repository"
-            write(repository, {"a.go": "package a\n"})
-            env = dict(etcd.git_environment(), GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.test",
-                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.test")
-            scale.git(repository, "init", "--quiet", env=env)
-            scale.git(repository, "add", "a.go", env=env)
-            scale.git(repository, "commit", "--quiet", "-m", "base", env=env)
-            revision = scale.git(repository, "rev-parse", "HEAD", env=env)
+            repository, revision, env = self.repository(root)
             before = etcd.guard.snapshot_checkout(repository)["sha256"]
             problems = []
             with etcd.worktrees(repository, revision, root / "trees", ("c", "w"), env, problems) as trees:
@@ -1519,6 +1671,23 @@ class WorktreeTest(unittest.TestCase):
             self.assertEqual(problems, [])
             listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
             self.assertEqual(listed.count("worktree "), 1)
+
+    def test_cleanup_removes_its_own_broken_entries_and_keeps_foreign_ones(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            repository, revision, env = self.repository(root)
+            foreign, problems = root / "foreign", []
+            scale.git(repository, "worktree", "add", "--quiet", "--detach", str(foreign), revision, env=env)
+            # Its directory is missing now, as on an unmounted volume.
+            foreign.rename(root / "unmounted")
+            with etcd.worktrees(repository, revision, root / "trees", ("c", "w"), env, problems) as trees:
+                scale.git(repository, "worktree", "lock", str(trees["c"]), env=env)
+                shutil.rmtree(trees["w"])
+            listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
+            self.assertIn(f"worktree {foreign.as_posix()}\n", listed)
+            self.assertEqual(listed.count("worktree "), 2)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("git worktree remove c failed", problems[0])
 
 
 class MainTest(unittest.TestCase):
