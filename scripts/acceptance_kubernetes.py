@@ -703,6 +703,13 @@ def lane_tree(args, lane, section, work):
                                        lane.spec["tags"], args.timeout, tests=lane.spec["indexTests"])
     files = scope.selected_sources(packages, lane.spec["indexTests"])
     inventory = {"packages": len(packages), "selectedGoFiles": len(files)}
+    proof = lane.record.get("testExcludedProof")
+    if proof is not None:
+        # The oracle measured a mirror without tests, which holds no test-only package.
+        test_only = oracle_test_scope.test_only_packages(packages)
+        if sorted(test_only) != proof["removedTestOnlyPackages"]:
+            raise Blocked(f"the {lane.key} selection over {root.name} has other test-only packages than its oracle's mirror")
+        inventory["packages"] -= len(test_only)
     if inventory != {"packages": lane.record.get("packages"), "selectedGoFiles": lane.record.get("selectedGoFiles")}:
         raise Blocked(f"the {lane.key} selection over {root.name} differs from its oracle's inventory: {inventory}")
     prefix = root.relative_to(roots.get("repository", root))

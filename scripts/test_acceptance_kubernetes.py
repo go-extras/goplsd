@@ -1229,6 +1229,26 @@ class WorkspaceFixtureTests(unittest.TestCase):
         self.assertEqual(tree.files, {("checkout", "core/types.go")})
         self.assertEqual(tree.repository, self.repository)
 
+    def test_lane_tree_compares_a_test_excluded_lane_with_the_mirror_of_its_oracle(self):
+        with tempfile.TemporaryDirectory(prefix="k8s-tree-") as directory:
+            root = Path(directory).resolve() / "repository"
+            shutil.copytree(self.repository, root, symlinks=True)
+            (root / "pkg/onlytests").mkdir()
+            (root / "pkg/onlytests/only_test.go").write_text("package onlytests\n", encoding="utf-8")
+            lane = self.lane(root, tests=False)
+            args, work = SimpleNamespace(go=self.go, timeout=120), Path(directory) / "work"
+            work.mkdir()
+            whole = self.selected(lane, self.section(root), work / "plain").inventory
+            name = "example.com/root/pkg/onlytests"
+            lane.record = {"packages": whole["packages"] - 1, "selectedGoFiles": whole["selectedGoFiles"],
+                           "testExcludedProof": {"removedTestOnlyPackages": [name]}}
+            tree = kubernetes.lane_tree(args, lane, self.section(root), work / "mirror")
+            self.assertEqual(tree.inventory, {"packages": whole["packages"] - 1,
+                                              "selectedGoFiles": whole["selectedGoFiles"]})
+            lane.record["testExcludedProof"] = {"removedTestOnlyPackages": []}
+            with self.assertRaisesRegex(restart.Blocked, "other test-only packages"):
+                kubernetes.lane_tree(args, lane, self.section(root), work / "other")
+
     @unittest.skipIf(GIT is None, "git is not installed")
     def test_worktrees_are_exact_copies_and_are_removed_even_after_a_failure(self):
         before = guard.snapshot_checkout(self.repository)
