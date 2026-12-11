@@ -1652,8 +1652,18 @@ provenance; `scripts/macos_release.py` owns the native signing/verification stag
 
 [go.mod](../go.mod) is the source of truth for the minimum supported Go version
 and preferred toolchain. This foundation uses Go 1.26.11 as the compatibility
-floor and Go 1.27.4 for development and analysis. CI disables automatic toolchain
+floor and Go 1.27.5 for development and analysis. CI disables automatic toolchain
 switching so the minimum-version job actually exercises that compiler.
+
+A toolchain update needs one change in the code. `qualifiedLoader` in
+[internal/service/indexed.go](../internal/service/indexed.go) names the Go
+releases whose package loader is known to select files by their headers alone.
+For any other release the index hashes complete files and saves no package
+graph, and the artifact restart tests fail. Before adding a release, compare
+its `go/build`, `go/parser`, and `cmd/go` loader sources with the last listed
+release. When they differ, run `scripts/probe_go_metadata_coverage.py` with the
+new SDK. See
+[the header check](indexed-mcp-reconciliation.md#checking-only-the-go-header-where-it-determines-selection).
 
 The external feasibility backend is stock gopls v0.24.0, whose own build
 requires Go 1.27 or newer. Use the preferred compiler for `make backend-tools`
@@ -1835,10 +1845,14 @@ The installed check itself performs no network access.
 Renovate is the single configured dependency updater. Its configuration covers
 Go modules, action digests, Python requirements, and the tool-version file, with
 bounded PR volume and no automerge. Changing the minimum Go version is a deliberate compatibility
-decision, so automated updates to the `go` directive are disabled. Bot execution
-requires the GitHub App to have access to this repository; a configuration file
-alone does not establish that access. Weekly vulnerability scanning is a
-separate read-only GitHub Actions workflow.
+decision, so automated updates to the `go` directive are disabled. A `toolchain`
+update may be proposed on any day, because a Go patch release is the only fix
+for a vulnerability in the standard library; other updates wait for Monday.
+Files under `research/` record the inputs of finished studies and are not
+updated. Bot execution requires the GitHub App to have access to this repository
+and to be in interactive mode; see the
+[repository settings](repository-settings.md#security-and-dependency-automation).
+Weekly vulnerability scanning is a separate read-only GitHub Actions workflow.
 
 ## Linter adaptation from Ptah
 
