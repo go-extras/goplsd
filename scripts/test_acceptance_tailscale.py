@@ -155,6 +155,24 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(tailscale.diagnostics_verdict({"edited": {"marker": True}}, oracle)[0], "BLOCKED")
         self.assertEqual(tailscale.diagnostics_verdict(observed, {"edited": {"marker": False}})[0], "BLOCKED")
 
+    def test_quiet_wait_needs_a_whole_idle_window(self):
+        def wait(cores, limit=20):
+            """Run quiet_wait on a clock that only its sleeps move; cores maps the time to the load."""
+            clock = SimpleNamespace(now=0.0, used=0.0)
+
+            def sleep(seconds):
+                clock.used += seconds * cores(clock.now)
+                clock.now += seconds
+
+            with mock.patch.object(tailscale, "time", SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep)):
+                return tailscale.quiet_wait(lambda: clock.used, limit)
+
+        self.assertEqual(wait(lambda now: 0), {"quiet": True, "waitedMs": 2000})
+        self.assertEqual(wait(lambda now: 3 if now < 5 else .05), {"quiet": True, "waitedMs": 7000})
+        # One burst inside the window starts the window again.
+        self.assertEqual(wait(lambda now: 1 if now == 1 else 0), {"quiet": True, "waitedMs": 3500})
+        self.assertEqual(wait(lambda now: 1), {"quiet": False, "waitedMs": 20000})
+
     def test_a_failed_native_check_says_nothing_about_the_file(self):
         args = SimpleNamespace(backend=Path("gopls"), timeout=1)
         for status, output in ((0, ""), (0, f"a.go:1:1: undefined: {tailscale.UNDEFINED}"), (2, "gopls: no packages")):

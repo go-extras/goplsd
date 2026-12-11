@@ -107,6 +107,8 @@ STDERR_CODES = re.compile(r"\b(workspace_load_failed|unsupported_index_profile|i
 # The pause before a resident context that has not followed an edit or a restore is asked again. The calibration
 # asks private gopls with the same pause.
 POLL_SECONDS = .2
+# Processes are idle when they use less than this share of one core for the whole window.
+QUIET_CORES, QUIET_WINDOW_SECONDS, QUIET_LIMIT_SECONDS = .2, 2, 120
 FILE_CHANGED = 2  # LSP FileChangeType.Changed
 ALTERNATING_ROUNDS = 3
 BUDGET_METRICS = ("firstCorrectAnswerMs", "warmDefinitionP95Ms", "warmReferencesP95Ms", "peakSampledMemoryBytes",
@@ -507,6 +509,25 @@ def stderr_code(text):
 def attach_code(error):
     """The typed code of a failed attach, or None."""
     return failure_code(error) if isinstance(error, (scale.RPCError, LauncherExit)) else None
+
+
+def quiet_wait(cpu_seconds, limit=QUIET_LIMIT_SECONDS):
+    """Wait until sampled processes use almost no processor time, and record how that went.
+
+    cpu_seconds reads their total processor time. A wait that reaches the limit is recorded as not quiet, and the
+    caller goes on: processes that stay busy must not keep a measurement from being taken.
+    """
+    started = since = time.monotonic()
+    used = cpu_seconds()
+    while True:
+        time.sleep(QUIET_WINDOW_SECONDS / 4)
+        now, total = time.monotonic(), cpu_seconds()
+        if (total - used) / (now - since) > QUIET_CORES:
+            since, used = now, total
+        elif now - since >= QUIET_WINDOW_SECONDS:
+            return {"quiet": True, "waitedMs": (now - started) * 1000}
+        if now - started >= limit:
+            return {"quiet": False, "waitedMs": (now - started) * 1000}
 
 
 def in_time(deadline, what):
@@ -1280,6 +1301,11 @@ class Story:
                 return dict(row, attempts=attempts, late=late)
             time.sleep(.2)
 
+    def quiet(self):
+        """Wait for the daemon and its children to stop working; return None where they cannot be sampled."""
+        with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
+            return quiet_wait(trace.tree.cpu_seconds) if trace.tree else None
+
     def diagnose(self, checkout, registered, relative):
         """Ask a hybrid client for native diagnostics of one file; record whether the type error appears."""
         root = self.root(checkout)
@@ -1569,6 +1595,9 @@ class Story:
             diagnostics = {"edited": self.diagnose(EDITED_WORKTREE, EDITED_PROFILE, EDITED_FILE),
                            "bystander": self.diagnose(EDITED_WORKTREE, BYSTANDER, SHARED_FILE),
                            "otherCheckout": self.diagnose(REPOSITORY, EDITED_PROFILE, EDITED_FILE)}
+            # The diagnostics started three private gopls under the daemon, which go on working after they answered.
+            # The oracle's recovery starts with idle processes, so this one does too.
+            before_repair = self.quiet()
         finally:
             (root / EDITED_FILE).write_bytes(original)
             repaired_at = time.monotonic()
@@ -1588,7 +1617,7 @@ class Story:
         status, reason = diagnostics_verdict(diagnostics, states)
         return {"status": status, "reason": reason,
                 "evidence": {"refusals": refusals, "bystanders": unaffected, "diagnostics": diagnostics,
-                             "oracle": states, "resident": resident, "repair": repair,
+                             "oracle": states, "resident": resident, "beforeRepair": before_repair, "repair": repair,
                              "recoveryMs": repair["elapsedMs"]}}
 
     def update_project(self, name, changed):

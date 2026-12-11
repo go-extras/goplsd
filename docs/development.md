@@ -1863,8 +1863,13 @@ refusal or a followed change that arrives only after its `--timeout` fails.
   gopls reports it first. The resident and a new Windows client must be
   refused with `workspace_load_failed`, native `go_diagnostics` must report
   the error only for the edited Windows build, and the other contexts keep
-  answering. After the repair a new client must recover first; then the old
-  client is watched as below.
+  answering. Those diagnostics start three private gopls under the daemon,
+  which go on working after they answered. The driver waits up to 120 seconds
+  until the daemon and its children use less than 0.2 cores for 2 seconds, and
+  records the wait in `beforeRepair`; the calibration also starts its recovery
+  with idle processes. If they never become idle, the repair is timed anyway.
+  After the repair a new client must recover first; then the old client is
+  watched as below.
 - `profileChange` gives `linux-amd64` the `no-ssh` settings through `goplsd
   project update`. Every open connection is watched: it may wait while not
   ready, follow the current state, or report a retired-binding error. After
