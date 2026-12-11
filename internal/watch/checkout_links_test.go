@@ -131,9 +131,6 @@ func TestCheckoutLinkKeepsItsBoundary(t *testing.T) {
 		},
 		"directory":                     func(*testing.T, linkedCheckout, *Options) string { return "../tests/ex" },
 		"directory with trailing slash": func(*testing.T, linkedCheckout, *Options) string { return "../tests/ex/" },
-		"file used as a directory": func(*testing.T, linkedCheckout, *Options) string {
-			return "../tests/ex/example_test.go/."
-		},
 		"checkout root": func(*testing.T, linkedCheckout, *Options) string { return ".." },
 		"git directory": func(*testing.T, linkedCheckout, *Options) string { return "../.git/config" },
 		"git file": func(t *testing.T, f linkedCheckout, _ *Options) string {

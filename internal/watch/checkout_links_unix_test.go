@@ -20,3 +20,12 @@ func TestCheckoutLinkRefusesSpecialFiles(t *testing.T) {
 	_, err := Scan(t.Context(), fixture.options)
 	assertCode(t, err, contract.CodePermissionDenied)
 }
+
+// Windows drops the trailing component before it follows the link, so the same
+// text names the regular file there.
+func TestCheckoutLinkRefusesAFileUsedAsADirectory(t *testing.T) {
+	fixture := newLinkedCheckout(t)
+	symlink(t, "../tests/ex/example_test.go/.", fixture.link)
+	_, err := Scan(t.Context(), fixture.options)
+	assertCode(t, err, contract.CodePermissionDenied)
+}
