@@ -226,6 +226,10 @@ func (d *denseFacts) localCorrespondingMethods(selected methodFact, accepts func
 	return d.methods.localCorresponding(selected, accepts)
 }
 
+func (d *denseFacts) concreteUseTargets(selected methodFact, targets map[string]struct{}) ([]string, methodRefusal) {
+	return d.methods.concreteUseTargets(selected, targets)
+}
+
 func (d *denseFacts) interfaceUseRefusal(selected methodFact, targets map[string]struct{}) methodRefusal {
 	return d.methods.interfaceUseRefusal(selected, targets)
 }

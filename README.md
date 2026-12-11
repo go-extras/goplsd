@@ -181,7 +181,8 @@ profile, navigation fallback, and snapshot rules.
   again. Filesystem events only start the rebuild early.
 - **Outside its scope it refuses.** An unsupported query returns
   `unsupported_index_query` instead of a partial result, and the agent uses
-  the native tools. One known case is not refused yet; see the
+  the native tools. One known case, a reference query that starts on a method
+  from outside the workspace, is not refused yet; see the
   [method-reference limitations](docs/indexed-method-reference-results.md#limitations).
 
 ## Measured, not estimated

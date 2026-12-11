@@ -21,7 +21,7 @@ import (
 // test fails until it gets one.
 const (
 	artifactMagic         = "GPLSDART"
-	artifactFormatVersion = 5
+	artifactFormatVersion = 6
 	artifactHeaderSize    = len(artifactMagic) + 2
 )
 
@@ -721,9 +721,10 @@ func (r *artifactReader) readMethods() methodIndex {
 	memberships := readFacts()
 	anonymousUses := readFacts()
 	externalUses := readFacts()
+	concreteUses := readFacts()
 	// A query finds the uses of a method ID by binary search. A use it
 	// missed would turn a refusal into an incomplete answer.
-	for _, uses := range [][]methodFact{anonymousUses, externalUses} {
+	for _, uses := range [][]methodFact{anonymousUses, externalUses, concreteUses} {
 		if !slices.IsSortedFunc(uses, func(left, right methodFact) int {
 			return cmp.Compare(left.descriptor.id, right.descriptor.id)
 		}) {
@@ -731,5 +732,6 @@ func (r *artifactReader) readMethods() methodIndex {
 			return methodIndex{}
 		}
 	}
-	return methodIndex{facts: facts, memberships: memberships, anonymousUses: anonymousUses, externalUses: externalUses}
+	return methodIndex{facts: facts, memberships: memberships, anonymousUses: anonymousUses, externalUses: externalUses,
+		concreteUses: concreteUses}
 }

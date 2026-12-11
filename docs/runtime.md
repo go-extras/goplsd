@@ -278,7 +278,9 @@ semantic identity. A method reference query is also refused when the
 declaring package calls a corresponding method of an anonymous interface, or
 of a named interface that no indexed workspace package declares, such as
 `error` or `io.Reader`, because native gopls reports that call and the index
-has no candidate for it.
+has no candidate for it. A call there on a concrete type from outside the
+workspace, such as `*bytes.Buffer`, is returned when its method set
+corresponds to the queried interface.
 Supported definitions can point into the selected SDK, module-cache version,
 or local replacement. A reference query can include
 that declaration while searching references in the loaded workspace packages.

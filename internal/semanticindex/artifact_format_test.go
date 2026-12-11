@@ -22,7 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-const goldenArtifactPath = "testdata/artifact-format-v5.hex"
+const goldenArtifactPath = "testdata/artifact-format-v6.hex"
 
 // goldenArtifact uses every field of the format. Its payload is fixed by
 // goldenArtifactPath.
@@ -44,6 +44,7 @@ func goldenArtifact(t *testing.T) *artifact {
 	concrete := &receiverMethodSet{methods: []*methodDescriptor{shared}, refusal: methodLocalNamedType}
 	anonymous := &receiverMethodSet{methods: []*methodDescriptor{tricky, shared}, isInterface: true}
 	external := &receiverMethodSet{methods: []*methodDescriptor{shared}, isInterface: true, searchCandidate: true}
+	buffer := &receiverMethodSet{methods: []*methodDescriptor{tricky, shared}, searchCandidate: true, refusal: methodConstraintInterface}
 	typeParameter := &receiverMethodSet{methods: []*methodDescriptor{shared}, isInterface: true, searchCandidate: true, localOnly: true}
 	plain := &plainFacts{
 		byFile: map[string][]occurrence{
@@ -76,6 +77,10 @@ func goldenArtifact(t *testing.T) *artifact {
 			externalUses: []methodFact{
 				{symbol: "", descriptor: tricky, receiver: iface},
 				{symbol: "example.test/dependency\x00object\x00Reader.M0", descriptor: shared, receiver: external},
+			},
+			concreteUses: []methodFact{
+				{symbol: "", descriptor: tricky, receiver: buffer},
+				{symbol: "example.test/dependency\x00object\x00Buffer.M0", descriptor: shared, receiver: buffer},
 			},
 		},
 	}
@@ -182,7 +187,7 @@ func TestArtifactFormatRefusesDamagedPayloads(t *testing.T) {
 	}
 
 	body := golden[:len(golden)-sha256.Size]
-	for _, version := range []uint16{0, 1, 2, 3, 4, 0xffff} {
+	for _, version := range []uint16{0, 1, 2, 3, 4, 5, 0xffff} {
 		future := slices.Clone(body)
 		binary.LittleEndian.PutUint16(future[versionAt:], version)
 		refused("another version", resign(future), errArtifactVersion)
@@ -215,11 +220,12 @@ func TestArtifactFormatRefusesInvalidReceiverMethodOrder(t *testing.T) {
 	}
 }
 
-// A query finds interface uses by binary search on the method ID.
-func TestArtifactFormatRefusesUnsortedInterfaceUses(t *testing.T) {
+// A query finds uses by binary search on the method ID.
+func TestArtifactFormatRefusesUnsortedUses(t *testing.T) {
 	for name, uses := range map[string]func(*methodIndex) []methodFact{
 		"anonymous": func(methods *methodIndex) []methodFact { return methods.anonymousUses },
 		"external":  func(methods *methodIndex) []methodFact { return methods.externalUses },
+		"concrete":  func(methods *methodIndex) []methodFact { return methods.concreteUses },
 	} {
 		t.Run(name, func(t *testing.T) {
 			value := goldenArtifact(t)
@@ -360,8 +366,10 @@ func TestArtifactFormatRoundTripsAttachedModule(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"go.mod":     "module example.test/fixture\n\ngo 1.26.11\n",
-		"fixture.go": strings.Replace(artifactFormatFixture, "package fixture\n", "package fixture\n\nimport \"strings\"\n\nvar _ = strings.ToUpper\n", 1),
+		"go.mod": "module example.test/fixture\n\ngo 1.26.11\n",
+		"fixture.go": strings.Replace(artifactFormatFixture, "package fixture\n", "package fixture\n\nimport \"strings\"\n\nvar _ = strings.ToUpper\n\n"+
+			"type Measured interface{ Len() int }\n\n"+
+			"func Lengths(m Measured, b *strings.Builder) int { return m.Len() + b.Len() }\n", 1),
 		"inner/inner.go": "package inner\n\nimport \"example.test/fixture\"\n\n" +
 			"func Use(item fixture.Item) int { return fixture.Use(item, fixture.Box[int]{}, item) }\n",
 	}
@@ -383,11 +391,12 @@ func TestArtifactFormatRoundTripsAttachedModule(t *testing.T) {
 	index.mu.RLock()
 	artifacts := maps.Clone(index.artifacts)
 	index.mu.RUnlock()
-	var facts, compiled, imported int
+	var facts, compiled, imported, concrete int
 	for _, key := range slices.Sorted(maps.Keys(artifacts)) {
 		value := artifacts[key]
 		if value.facts != nil {
 			facts++
+			concrete += len(denseOf(t, value).methods.concreteUses)
 		}
 		if value.compilerExport != "" {
 			compiled++
@@ -399,9 +408,9 @@ func TestArtifactFormatRoundTripsAttachedModule(t *testing.T) {
 	}
 	// Dependency sources need an observed external inventory; the golden
 	// vector covers them.
-	if facts < 2 || compiled == 0 || imported == 0 {
-		t.Fatalf("attached module produced %d artifacts: %d with facts, %d from compiler export, %d with importer keys",
-			len(artifacts), facts, compiled, imported)
+	if facts < 2 || compiled == 0 || imported == 0 || concrete != 1 {
+		t.Fatalf("attached module produced %d artifacts: %d with facts, %d from compiler export, %d with importer keys, %d concrete uses",
+			len(artifacts), facts, compiled, imported, concrete)
 	}
 }
 
