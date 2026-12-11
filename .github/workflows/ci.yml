@@ -116,6 +116,18 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           cache-dependency-path: go.sum
+      # setup-go may keep the SDK on another drive behind a directory link,
+      # and goplsd does not accept an SDK behind such a link on Windows.
+      - name: Put the real SDK directory on the Windows path
+        if: runner.os == 'Windows'
+        run: |
+          python - <<'PY'
+          import os, subprocess
+          root = os.path.realpath(subprocess.check_output(["go", "env", "GOROOT"], text=True).strip())
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as output:
+              output.write(os.path.join(root, "bin") + "\n")
+          print(root)
+          PY
       - name: Download pinned Go modules
         run: go mod download
       - name: Test repository tooling on the native platform

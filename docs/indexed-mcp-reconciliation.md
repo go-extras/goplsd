@@ -642,7 +642,7 @@ matches. The `external.coverage.*` events record file and byte totals.
 
 ### Checking only the Go header where it determines selection
 
-With a verified direct Go 1.26.11 or 1.27.4 SDK, indexed verification can hash
+With a verified direct Go 1.26.11, 1.27.4, or 1.27.5 SDK, indexed verification can hash
 only the package and import header of a Go file that the loader left outside
 the selected inputs of every package. It establishes a boundary by parsing
 the header and seeing the first declaration and its following delimiter.
@@ -657,6 +657,12 @@ mtime. The MCP fixture verifies that an unchanged semantic answer survives a
 test-body edit and that changed selected dependency bytes still force a new
 generation. These are Linux target fixtures. Other Go SDKs keep the full
 hash policy.
+
+Go 1.27.5 was added without a new probe run. Its sources are identical to
+those of Go 1.27.4 in `go/build`, `go/parser`, `go/scanner`, and the `load`,
+`modload`, `modindex`, `imports`, `search`, `fsys`, and `list` packages of
+`cmd/go`, apart from a test of `go/build`. The regressions above run under it
+in CI.
 
 An additional MCP regression changes the tag of a file in an extracted Go
 module while preserving size and mtime. This brings a second declaration
