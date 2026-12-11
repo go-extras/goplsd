@@ -562,6 +562,39 @@ class FullFileSystemTests(unittest.TestCase):
             self.assertEqual(restart.fill(Path("filler")), volume.data)
         self.assertLess(volume.free, 512)
 
+    def test_the_file_system_is_full_before_a_client_attaches(self):
+        events = []
+
+        @contextmanager
+        def serve(*_args, **_options):
+            events.append("daemon")
+            yield SimpleNamespace(pid=1)
+
+        @contextmanager
+        def process(*_args):
+            events.append("attach")
+            yield SimpleNamespace(stdout=SimpleNamespace(fileno=lambda: 0), stdin=SimpleNamespace(fileno=lambda: 0))
+
+        def control(_options, _directory, _env, *words):
+            events.append(words[0])
+            return {"id": "p", "index": {"artifactStore": {"failed": 1}}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            runner = SimpleNamespace(args=SimpleNamespace(broker="goplsd", timeout=1), spec={"indexTests": True, "tags": []},
+                                     env={"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOWORK": "off",
+                                          "GOFLAGS": "-mod=readonly"},
+                                     tree=(Path(directory),), answers=lambda *_: {"counters": {}})
+            with mock.patch.object(restart.scale_request_path, "serve", serve), \
+                    mock.patch.object(restart.scale_request_path, "control", control), \
+                    mock.patch.object(restart.scale, "process", process), \
+                    mock.patch.object(restart.scale, "Peer"), \
+                    mock.patch.object(restart.indexed_scale, "wait_for_saves", lambda *_: {"failed": 1}), \
+                    mock.patch.object(restart, "fill", lambda _: events.append("fill") or 7), \
+                    mock.patch.object(restart.runtime, "Trace", mock.MagicMock()):
+                life = restart.Scenarios.filling_life(runner, Path(directory), Path("store"), Path("filler"))
+        self.assertEqual(events, ["daemon", "project", "fill", "attach", "status"])
+        self.assertEqual(life["fillerBytes"], 7)
+
     def test_fill_raises_other_errors(self):
         class Broken:
             def write(self, block):

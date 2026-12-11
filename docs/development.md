@@ -679,7 +679,8 @@ store's database and WAL bytes, and owned process samples:
 - An explicit store on a full, dedicated small file system must leave
   memory-only analysis with an `artifactStoreUnavailable` reason. When the
   file system fills after the store opened, saves must fail and roll back
-  while answers stay correct. After space is freed, a restart must open the
+  while answers stay correct. The driver fills it before a client attaches,
+  because the first load saves chunks while it runs. After space is freed, a restart must open the
   store, read no damaged payload, and save at least one artifact of its
   first load. A small file system cannot hold the first-load batch of a
   real corpus, but the persister commits a batch in chunks, so the chunks
