@@ -7,7 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/frankban/quicktest v1.14.6
 	github.com/fswatcher/fswatcher v0.1.0
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/segmentio/encoding v0.5.4
 	golang.org/x/mod v0.41.0
 	golang.org/x/sys v0.48.0
