@@ -1434,7 +1434,12 @@ define the file list. Ordinary macOS and Windows notifications only start the
 same validated rebuild before a request arrives. On supported Linux filesystems,
 the fail-closed `SnapshotJournal` may retain the proof from a complete scan and
 establish that no selected change has occurred since it; unsupported or
-invalidated journals fall back to another complete traversal.
+invalidated journals fall back to another complete traversal. The resolver
+adds each directory that a symbolic link passes to the journal before it looks
+up the next name there. `Snapshot.GoAliases` reports a link that can decide
+which packages the Go command finds. Only such a link, and not one like
+`README.md`, keeps the index from reusing a package graph without a new
+listing.
 
 On APFS, a filter that starts by excluding everything and then includes
 literal paths lets the scanner verify a fully included subtree with directory
@@ -1529,14 +1534,41 @@ attach fails with changed inputs. A workspace package that type-checks but that
 the compiler would refuse, such as a function without a body and no assembly,
 is indexed as gopls indexes it.
 
+The checkout inventory covers the root and every other source directory that
+the resolver selects with it: the vendor directory, `go.work` modules, and the
+targets of local `replace` directives. The index treats all of them alike, even
+outside the root. Their packages are checked from source and saved as
+artifacts, the external inventory leaves them out, and an edit in one of them
+rebuilds its importers only if it changes the API. An edit that keeps the
+package clause and the imports of a file reuses the retained graph and runs no
+Go command. This needs `CGO_ENABLED=0` and a direct Go command of a version
+that `internal/service` accepts for Go header proofs. It does not depend on
+the target, directory filters, or the `go.work` file.
+
+A binding to a single module keeps its resolution evidence when every local
+replacement lies in the same checkout and is declared without a link. Its
+`go.mod` is among the observed declarations, so later requests do not repeat
+`go env` and `go list -m`.
+
+A build checks packages in dependency order, one at a time, because the key of
+a package covers the API of its imports. Up to four jobs run beside the checks.
+After four misses in a row they read and parse the packages that follow, within
+2 MiB of source, and they index the facts of packages already checked. Export
+data is decoded only while no such job runs, since decoding can add
+declarations to a package that a job reads. The stage times in `status` are sums
+over the jobs.
+
 The export listing asks only for packages whose exports the build cache
 already holds. A `go list -json=ImportPath,Stale,EmbedFiles` query over the same packages
 reports that without compiling anything. Other outside packages, for example
 all of them after a new module cache or build cache, are checked from source
-as gopls checks them. When discovery deferred their exports, the first checker
-that imports one checks it into an artifact with its own export data, which
-the snapshot keeps and the store saves, so later builds do not read the
-dependency's source again.
+as gopls checks them: only the declarations, because the index keeps no facts
+of these packages. When discovery deferred their exports, the first checker
+that imports one checks it, and every other such dependency the build has
+reached, in the order of the graph, so their sources can be parsed ahead too.
+Each becomes an artifact with its own export data, which the snapshot keeps
+and the store saves, so later builds do not read the dependency's source
+again.
 
 With an artifact store, the engine also keeps the package graph of each
 checkout and profile. The first discovery after a restart can use that graph
@@ -1559,6 +1591,16 @@ first proof. When discovery fixes the boundaries of unselected Go headers,
 the inventory keeps its reuse plan for those exact boundaries and the same
 pinned scope. An edit during listing rejects the build before it can publish
 or save artifacts for the changed inputs.
+
+On the first observed attach, the checks do not wait for the authoritative
+listing. While the external inventory is taken, a query asks Go which
+dependencies have exports in the build cache. The others are checked from
+observed source as soon as the inventory is ready, and only a check that
+imports a cached dependency waits for the listing to name its export. An
+answer that becomes outdated costs time but not correctness, because both ways
+to load a dependency give the same types. Publication still requires that the
+listing finishes, names the same packages and files, and finds the external
+scope unchanged. This applies to filtered profiles too.
 
 On the first observed attach of an unfiltered single-module checkout with
 SQLite and test indexing disabled, the authoritative graph listing can run

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -25,13 +26,13 @@ const maxRetainedGraph = 2 << 20
 // deliberately do not participate: the manager has already observed the bytes
 // and validates the same inventory again before publishing the session.
 // Checkouts with selected inputs outside root use ordinary Go discovery.
-func checkoutContentDigest(root string, inputs map[string]watch.Fingerprint) ([sha256.Size]byte, bool) {
-	if root == "" || len(inputs) == 0 {
+func checkoutContentDigest(root string, inputs watch.Snapshot) ([sha256.Size]byte, bool) {
+	if root == "" || len(inputs.Entries) == 0 {
 		return [sha256.Size]byte{}, false
 	}
 	hash := sha256.New()
 	encoder := json.NewEncoder(hash)
-	for _, path := range slices.Sorted(maps.Keys(inputs)) {
+	for _, path := range slices.Sorted(maps.Keys(inputs.Entries)) {
 		name, err := filepath.Rel(root, path)
 		if err != nil || !filepath.IsLocal(name) {
 			return [sha256.Size]byte{}, false
@@ -43,14 +44,22 @@ func checkoutContentDigest(root string, inputs map[string]watch.Fingerprint) ([s
 		if name == ".git" || strings.HasPrefix(name, ".git/") {
 			continue
 		}
-		entry := inputs[path]
+		entry := inputs.Entries[path]
+		// Go embeds a regular file but not a link to one.
+		link := inputs.FileLink(path)
+		if link != "" {
+			if link, err = filepath.Rel(root, link); err != nil || !filepath.IsLocal(link) {
+				return [sha256.Size]byte{}, false
+			}
+		}
 		value := struct {
 			Path        string
 			Digest      [sha256.Size]byte
 			Size        int64
 			Mode        uint32
 			HeaderBytes int
-		}{name, entry.Digest, entry.Size, uint32(entry.Mode), entry.HeaderBytes}
+			Link        string
+		}{name, entry.Digest, entry.Size, uint32(entry.Mode), entry.HeaderBytes, filepath.ToSlash(link)}
 		if err := encoder.Encode(value); err != nil {
 			return [sha256.Size]byte{}, false
 		}
@@ -91,7 +100,8 @@ func decodeRetainedMetadata(data []byte) ([]packageInput, error) {
 // graph and its immutable artifacts are reused.
 func reuseSiblingMetadata(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, bool, error) {
 	if p.validate != nil || prior == nil || prior.root == p.Root || !p.goHeaders || !prior.goHeaders ||
-		len(prior.metadata) == 0 || !slices.Equal(p.Tags, prior.tags) {
+		len(prior.metadata) == 0 || !slices.Equal(p.Tags, prior.tags) ||
+		!reflect.DeepEqual(prior.selection.rebase(prior.root, p.Root), p.selection.rebase(p.Root, p.Root)) {
 		return discoveredInputs{}, false, nil
 	}
 	started := time.Now()
@@ -136,6 +146,28 @@ func reuseSiblingMetadata(ctx context.Context, p publishRequest, prior *snapshot
 	builder.stats.elapsed("sibling-graph-rebase", rebaseStarted)
 	return discoveredInputs{order: order, inputs: inputs, external: prior.external, graph: graph,
 		workspace: workspace, metadata: metadata}, true, nil
+}
+
+// rebase returns the selection that w makes in fromRoot for the checkout at
+// toRoot. Profiles that select other directories or another go.work file can
+// share an index, and equal content does not make their graphs equal.
+func (w Workspace) rebase(fromRoot, toRoot string) Workspace {
+	move := func(path string) string {
+		if path == "" {
+			return ""
+		}
+		return rebasePath(fromRoot, toRoot, path)
+	}
+	moveAll := func(paths []string) []string {
+		moved := make([]string, len(paths))
+		for i, path := range paths {
+			moved[i] = move(path)
+		}
+		return moved
+	}
+	return Workspace{File: move(w.File), Declaration: move(w.Declaration), ModuleRoots: moveAll(w.ModuleRoots),
+		ModulePaths: moveAll(w.ModulePaths), VendorRoot: move(w.VendorRoot), SourceRoots: moveAll(w.SourceRoots),
+		ExcludedRoots: moveAll(w.ExcludedRoots), FilterDirectories: w.FilterDirectories}
 }
 
 func rebasePackageOrder(order []packageInput, fromRoot, toRoot string) ([]packageInput, bool) {
@@ -192,12 +224,12 @@ func rebasePath(fromRoot, toRoot, path string) string {
 }
 
 // reuseMetadata applies only between two exact input observations of the same
-// qualified checkout. It permits edits to selected Go bodies whose bounded
-// loader prefix remains identical. Full digests still key package artifacts,
+// qualified checkout. It permits edits to selected Go files whose loader
+// header keeps its meaning. Full digests still key package artifacts,
 // and both checkout and external scopes are verified again before publication.
 func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, bool) {
 	if !p.goHeaders || p.inputAliases || p.validate == nil || prior == nil || len(prior.metadata) == 0 ||
-		p.previous.HasAliases || p.previous.Revision == "" || p.previous.Revision != prior.inputRevision ||
+		p.previous.GoAliases || !p.previous.SameFileLinks(p.checkoutInput) || p.previous.Revision == "" || p.previous.Revision != prior.inputRevision ||
 		!slices.Equal(p.Tags, prior.tags) {
 		return discoveredInputs{}, false
 	}
@@ -272,7 +304,7 @@ func changedGoSources(previous, observed map[string]watch.Fingerprint) (map[stri
 func verifyChangedGoHeaders(order []packageInput, prior *snapshot, changed map[string]struct{}, builder *keyBuilder) bool {
 	verified := make(map[string][]byte, len(changed))
 	for _, pkg := range order {
-		if !watch.Within(builder.root, pkg.Dir) {
+		if !builder.observes(pkg.Dir) {
 			continue
 		}
 		for _, name := range pkg.GoFiles {
@@ -287,12 +319,15 @@ func verifyChangedGoHeaders(order []packageInput, prior *snapshot, changed map[s
 			if old.artifact == nil {
 				return false
 			}
-			header, ok := old.artifact.headers[logical(builder.root, path)]
+			previous, ok := old.artifact.headers[logical(builder.root, path)]
 			if !ok {
 				return false
 			}
 			data, err := builder.readInput(path, builder.workspace[path].Size)
-			if err != nil || len(data) < header.Bytes || sha256.Sum256(data[:header.Bytes]) != header.Digest {
+			if err != nil {
+				return false
+			}
+			if header, ok := watch.ProveGoHeader(data); !ok || header != previous {
 				return false
 			}
 			verified[path] = data

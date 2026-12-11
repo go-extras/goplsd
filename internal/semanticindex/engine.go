@@ -122,6 +122,8 @@ type snapshot struct {
 	goHeaders     bool
 	metadata      []byte
 	inputRevision string
+	// checkoutLinks holds the link rules of the checkout inventory.
+	checkoutLinks watch.Options
 	// imports says which packages the cross-package search for a method
 	// visits.
 	imports *importGraph
@@ -175,7 +177,7 @@ type publishRequest struct {
 	Generation    uint64
 	inputs        map[string]watch.Fingerprint
 	inputRevision string
-	inputAliases  bool
+	inputAliases  bool // A link can decide which packages the Go command finds.
 	checkoutInput watch.Snapshot
 	previous      watch.Snapshot
 	validate      func(context.Context) error
@@ -259,6 +261,15 @@ type Workspace struct {
 	CheckoutRoot string `json:"-"`
 }
 
+// observes reports whether the checkout inventory of root covers path. Besides
+// the root it covers the source directories that the resolver selected with it:
+// the vendor directory, go.work modules, and modules that a local replace
+// directive selects, which may all lie outside the root.
+func (w Workspace) observes(root, path string) bool {
+	return watch.Within(root, path) || w.VendorRoot != "" && watch.Within(w.VendorRoot, path) ||
+		slices.ContainsFunc(w.SourceRoots, func(source string) bool { return watch.Within(source, path) })
+}
+
 // ContainsExternalSource checks a canonical path against the selected main
 // modules and vendored sources that may lie outside the checkout.
 func (w Workspace) ContainsExternalSource(path string) bool {
@@ -299,7 +310,7 @@ func (e *Engine) AttachObserved(ctx context.Context, checkout, root string, tags
 	workspace.SourceRoots = slices.Clone(workspace.SourceRoots)
 	workspace.ExcludedRoots = slices.Clone(workspace.ExcludedRoots)
 	return e.publish(ctx, publishRequest{Checkout: checkout, Root: root, Tags: tags, selection: workspace, inputs: inputs.Entries,
-		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, checkoutInput: inputs, goHeaders: goHeaders}, false)
+		inputRevision: inputs.Revision, inputAliases: inputs.GoAliases, checkoutInput: inputs, goHeaders: goHeaders}, false)
 }
 
 // HoldForReplacement retains the current package facts and input witness for a
@@ -344,7 +355,7 @@ func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint
 		return Publication{}, errors.New("replacement requires checkout validation")
 	}
 	return e.publish(ctx, publishRequest{Checkout: checkout, Generation: generation, inputs: inputs.Entries,
-		inputRevision: inputs.Revision, inputAliases: inputs.HasAliases, checkoutInput: inputs, previous: previous,
+		inputRevision: inputs.Revision, inputAliases: inputs.GoAliases, checkoutInput: inputs, previous: previous,
 		observed: observed, validate: validate, inspect: inspect}, true)
 }
 
@@ -396,7 +407,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	var content [sha256.Size]byte
 	var contentKnown bool
 	if !update && p.inputs != nil && !p.inputAliases {
-		content, contentKnown = checkoutContentDigest(p.Root, p.inputs)
+		content, contentKnown = checkoutContentDigest(p.Root, p.checkoutInput)
 	}
 	e.mu.Lock()
 	live := e.checkouts[p.Checkout]
@@ -414,7 +425,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 			p.Tags = prior.tags
 		}
 		if p.inputs != nil && !p.inputAliases {
-			content, contentKnown = checkoutContentDigest(p.Root, p.inputs)
+			content, contentKnown = checkoutContentDigest(p.Root, p.checkoutInput)
 		}
 	} else if live != nil {
 		e.mu.Unlock()
@@ -466,7 +477,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
 	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, workspaceDeclaration: p.selection.Declaration,
-		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot,
+		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot, sourceRoots: p.selection.SourceRoots,
 		maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, checkoutInput: p.checkoutInput}
 	if !e.reuse {
@@ -518,7 +529,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		root: p.Root, selection: p.selection, tags: p.Tags, number: generation, content: content, contentKnown: contentKnown,
 		external: discovery.external, graph: discovery.graph,
 		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,
-		imports: newImportGraph(discovery.order), exports: exports, dependencyNavigation: e.dependencyNavigation}
+		checkoutLinks: p.checkoutInput.LinkOptions(),
+		imports:       newImportGraph(discovery.order), exports: exports, dependencyNavigation: e.dependencyNavigation}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}
@@ -573,7 +585,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 // persister may save.
 func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool,
 	exports *compilerExportList,
-) (packageSet, []*artifact, error) {
+) (result packageSet, checked []*artifact, resultErr error) {
 	declaration, sum := filepath.Join(builder.root, "go.mod"), filepath.Join(builder.root, "go.sum")
 	if builder.workspaceFile != "" {
 		declaration, sum = builder.workspaceDeclaration, builder.workspaceFile+".sum"
@@ -595,7 +607,14 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
 		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
 		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders,
-		vendorRoot: builder.vendorRoot, checkedPending: make(map[string]*artifact)}
+		vendorRoot: builder.vendorRoot, checkedPending: make(map[string]*artifact), facts: newFactJobs()}
+	defer func() {
+		// The caller publishes and saves the artifacts, so their facts must be
+		// complete. A failed build waits as well: the jobs read its types.
+		if err := batch.facts.wait(stats); err != nil && resultErr == nil {
+			result, checked, resultErr = nil, nil, err
+		}
+	}()
 	// The checker reports an import failure as text, so a failed export list
 	// is kept to return ErrInputsChanged or a cancellation as itself.
 	var exportErr error
@@ -617,8 +636,18 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	}
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
-	var checked []*artifact
-	for _, input := range order {
+	pending := &pendingDependencies{engine: e, builder: builder, batch: &batch, exports: exports, order: order, set: set,
+		restored: make(map[string]*artifact)}
+	batch.completePending = func() error {
+		err := pending.complete(ctx)
+		if err != nil && exportErr == nil {
+			exportErr = err
+		}
+		return err
+	}
+	ahead := newParseAhead(builder, order, batch.fset)
+	defer ahead.stop()
+	for i, input := range order {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -634,7 +663,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		persist := e.persister != nil && e.reuse
 		// A dependency outside the checkout is loaded from its compiler
 		// export, which the store never holds, so looking it up could only miss.
-		compilerExport := input.DepOnly && (input.Export != "" || input.ExportPending) && !watch.Within(builder.root, input.Dir)
+		compilerExport := input.DepOnly && (input.Export != "" || input.ExportPending) && !builder.observes(input.Dir)
 		if payload == nil && persist && !compilerExport {
 			payload = e.persister.restore(ctx, key, stats)
 			if err := pinRestored(builder, payload, version); err != nil {
@@ -658,7 +687,10 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 					exportPending: input.ExportPending}
 				batch.sourceImports[input.ImportPath] = version
 			} else {
-				if err := builder.readSources(version.sources); err != nil {
+				ahead.miss(i)
+				if parsed := ahead.take(i, stats); parsed != nil {
+					version.sources, version.files = parsed.sources, parsed.files
+				} else if err := builder.readSources(version.sources); err != nil {
 					return nil, nil, err
 				}
 				payload, err = batch.check(version)
@@ -681,6 +713,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 				checked = append(checked, payload)
 			}
 		} else {
+			ahead.hit(i)
 			stats.Hits++
 			if payload.sourceExports || payload.compilerExport != "" || payload.exportPending {
 				// Facts still match. Only a checker importing this package needs its source.
@@ -692,12 +725,11 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		set[input.ImportPath] = binding{artifact: payload, workspace: !input.DepOnly,
 			packagePath: batch.packagePaths[input.ImportPath]}
 	}
-	restored, err := e.completePending(ctx, order, builder, &batch, set, exports)
-	if err != nil {
+	if err := pending.complete(ctx); err != nil {
 		return nil, nil, err
 	}
-	// A checker imported these pending dependencies from source because the
-	// build cache held no export for them.
+	// These pending dependencies were checked from source because the build
+	// cache held no export for them.
 	for _, path := range slices.Sorted(maps.Keys(batch.checkedPending)) {
 		pkg := set[path]
 		pkg.artifact = batch.checkedPending[path]
@@ -706,7 +738,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			checked = append(checked, pkg.artifact)
 		}
 	}
-	for path, payload := range restored {
+	for path, payload := range pending.restored {
 		pkg := set[path]
 		pkg.artifact = payload
 		set[path] = pkg
@@ -714,52 +746,98 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	return set, checked, nil
 }
 
-// completePending replaces each pending dependency that has no compiler
-// export and that no checker imported, so the build publishes no stub that
-// a later build would check from source the dependency may no longer hold.
-// It restores the dependency's checked artifact from the store, which it
-// returns by import path, or checks it from source as a checker would.
-func (e *Engine) completePending(ctx context.Context, order []packageInput, builder *keyBuilder, batch *packageBatch, set packageSet,
-	exports *compilerExportList,
-) (map[string]*artifact, error) {
-	restored := make(map[string]*artifact)
-	for _, input := range order {
-		stub := set[input.ImportPath].artifact
-		if stub == nil || !stub.exportPending || batch.checkedPending[input.ImportPath] != nil {
+// pendingDependencies completes the pending dependencies of a build that have
+// no compiler export, so the build publishes no stub that a later build would
+// check from source the dependency may no longer hold.
+type pendingDependencies struct {
+	engine  *Engine
+	builder *keyBuilder
+	batch   *packageBatch
+	exports *compilerExportList
+	order   []packageInput
+	set     packageSet
+	// next is the first position in order that was not considered yet.
+	next int
+	// restored holds, by import path, the artifacts taken from the store.
+	restored map[string]*artifact
+}
+
+// complete handles the packages of order that the build has keyed so far. It
+// takes the artifact of each pending dependency without an export from the
+// store or checks the dependency from source. Every one of them is needed
+// before publication, so the first checker that imports one completes them
+// all, in the order of the graph.
+func (d *pendingDependencies) complete(ctx context.Context) error {
+	var uncached []packageInput
+	for ; d.next < len(d.order); d.next++ {
+		input := d.order[d.next]
+		pkg, keyed := d.set[input.ImportPath]
+		if !keyed {
+			break
+		}
+		if pkg.artifact == nil || !pkg.artifact.exportPending {
 			continue
 		}
-		if exports != nil {
-			export, err := exports.path(ctx, batch.stats, input.ImportPath)
+		if d.exports != nil {
+			export, err := d.exports.path(ctx, d.batch.stats, input.ImportPath)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if export != "" {
 				continue
 			}
 		}
-		if e.persister != nil && e.reuse {
-			if payload := e.persister.restore(ctx, stub.key, batch.stats); payload != nil {
-				// The build keyed every pending stub; its version is not charged again.
-				version, ok := batch.sourceImports[input.ImportPath]
-				if !ok {
-					return nil, fmt.Errorf("pending dependency %s has no source", input.ImportPath)
-				}
-				if err := pinRestored(builder, payload, version); err != nil {
-					return nil, err
-				}
-				if payload.dependency == nil {
-					payload.dependency = stub.dependency
-				}
-				batch.artifacts[input.ImportPath] = payload
-				restored[input.ImportPath] = payload
-				continue
-			}
+		// It has to be checked from source, which parseAhead may now prepare.
+		input.ExportPending = false
+		uncached = append(uncached, input)
+	}
+	ahead := newParseAhead(d.builder, uncached, d.batch.fset)
+	defer ahead.stop()
+	for i, input := range uncached {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if _, err := batch.load(input.ImportPath); err != nil {
-			return nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
+		stub := d.set[input.ImportPath].artifact
+		restored, err := d.restore(ctx, input, stub)
+		if err != nil {
+			return err
+		}
+		if restored {
+			ahead.hit(i)
+			continue
+		}
+		ahead.miss(i)
+		if err := d.batch.checkPending(stub, input.ImportPath, ahead.take(i, d.batch.stats)); err != nil {
+			return fmt.Errorf("check %s: %w", input.ImportPath, err)
 		}
 	}
-	return restored, nil
+	return nil
+}
+
+// restore replaces stub with the checked artifact that the store holds for
+// it, if any.
+func (d *pendingDependencies) restore(ctx context.Context, input packageInput, stub *artifact) (bool, error) {
+	if d.engine.persister == nil || !d.engine.reuse {
+		return false, nil
+	}
+	payload := d.engine.persister.restore(ctx, stub.key, d.batch.stats)
+	if payload == nil {
+		return false, nil
+	}
+	// The build keyed every pending stub; its version is not charged again.
+	version, ok := d.batch.sourceImports[input.ImportPath]
+	if !ok {
+		return false, fmt.Errorf("pending dependency %s has no source", input.ImportPath)
+	}
+	if err := pinRestored(d.builder, payload, version); err != nil {
+		return false, err
+	}
+	if payload.dependency == nil {
+		payload.dependency = stub.dependency
+	}
+	d.batch.artifacts[input.ImportPath] = payload
+	d.restored[input.ImportPath] = payload
+	return true, nil
 }
 
 // pinRestored reads and pins the source of a restored package outside the
