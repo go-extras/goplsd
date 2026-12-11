@@ -1805,9 +1805,21 @@ profile that is missing or fails this check is BLOCKED with the remedy
 linked into one shared cache, and each profile must pass the preflight again
 and select the same files from it. Otherwise the profile keys would differ by
 `GOMODCACHE` alone, and a key that ignored the target or the tags would go
-unnoticed. The prepared checkout stays read-only under the guard. Edits go to
+unnoticed. The prepared checkout stays read-only under the guard, and
+`--output`, `--budget-output` and `--log-dir` must lie outside it. Edits go to
 disposable worktrees made from a commit of its exact bytes, and every worktree
-must end with those bytes. Cleanup problems are recorded in `worktreeCleanup`.
+must end with those bytes. The worktrees are removed with their Git entries on
+exit. Entries of other worktrees stay, also when their directory is missing.
+Cleanup problems are recorded in `worktreeCleanup`.
+
+The `checkouts` cell also compares the type, size, inode, modification time
+and change time of every shared module-cache file before the service starts and
+after it ends. A file that was changed, replaced or removed fails the cell and
+is named in `moduleCacheChanges`; a new file, such as Go's lock file, is not
+judged. The shared cache hard-links the prepared caches, and a new or removed
+link moves the change time, so no other run may use the same prepared caches at
+the same time. A record without `moduleCacheChanges` comes from a driver that
+did not compare the cache.
 
 Each cell has its own verdict, and each acceptance criterion of the issue is
 reduced from named cells. A criterion without evidence is BLOCKED, never PASS.
@@ -1815,9 +1827,12 @@ Anything that goes wrong before the product phase, including an oracle that
 disagrees with the frozen fixture, is BLOCKED. After it starts, a wrong answer
 or an unexplained error fails its cell and stops the run, and every cell not
 reached is BLOCKED. Every exit writes the result file, with input digests and
-host identity recorded first. A refused attach with `timeout` or `not_ready`
+host identity recorded first. It replaces an earlier file only once it is
+complete. If the file system refuses it, the driver says so on standard error
+and exits with 1. A refused attach with `timeout` or `not_ready`
 is retried through a new `goplsd mcp` process, and the rows of refused reads
-are left out of the timing trace.
+are left out of the timing trace. An attach, a first read, a reconnect, a
+refusal or a followed change that arrives only after its `--timeout` fails.
 - `concurrent` attaches every profile to the prepared checkout, compares the
   first answers and the warm rounds with the profile's oracle, and then sends
   strict batches in rotating profile order. Two profiles may never share a
@@ -1863,12 +1878,14 @@ are left out of the timing trace.
 - `sdk` requires that `goplsd doctor` reports the verified SDK's path and
   version for every profile, that the service ran with `GOTOOLCHAIN=local`
   and `GOPROXY=off`, and that no toolchain module appeared in a prepared or
-  shared module cache. The repository's `tool/go` wrapper is recorded but
-  not run.
+  shared module cache. A wrong path or version fails, also when `doctor` did
+  not report another profile. The repository's `tool/go` wrapper is recorded
+  but not run.
 - `performance` compares the slowest first answer, warm p95, peak memory and
   recovery with a budget passed through `--budget`. The budget must name the
   candidate's digest and be frozen before the run starts. Without one the
-  cell is BLOCKED.
+  cell is BLOCKED. A value over its limit fails, also when another metric was
+  not measured.
 
 The analysis target is labeled host or cross target; no target binary is
 run. LSP clients and the native catalog are left to `campaign-replay`. The

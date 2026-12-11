@@ -1,7 +1,8 @@
 """Regressions for the Tailscale platform and feature-profile driver."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr
 from datetime import datetime, timedelta, timezone
+import io
 import json
 import math
 import os
@@ -139,6 +140,7 @@ class OutcomeTests(unittest.TestCase):
         for row in ({"outcome": "REFUSED", "errorCode": "not_ready", "fallback": False},
                     {"outcome": "REFUSED", "errorCode": code, "fallback": True},
                     {"outcome": "ACCEPTED", "errorCode": None, "fallback": False},
+                    {"outcome": "REFUSED", "errorCode": code, "fallback": False, "late": True},
                     {"outcome": "REFUSED", "errorCode": None, "fallback": False}, None):
             self.assertEqual(tailscale.refusal_verdict(row, code)[0], "FAIL", row)
 
@@ -152,6 +154,26 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(tailscale.diagnostics_verdict(dict(observed, edited={"marker": False}), oracle)[0], "FAIL")
         self.assertEqual(tailscale.diagnostics_verdict({"edited": {"marker": True}}, oracle)[0], "BLOCKED")
         self.assertEqual(tailscale.diagnostics_verdict(observed, {"edited": {"marker": False}})[0], "BLOCKED")
+
+    def test_a_failed_native_check_says_nothing_about_the_file(self):
+        args = SimpleNamespace(backend=Path("gopls"), timeout=1)
+        for status, output in ((0, ""), (0, f"a.go:1:1: undefined: {tailscale.UNDEFINED}"), (2, "gopls: no packages")):
+            done = subprocess.CompletedProcess([], status, stdout=output, stderr="")
+            with self.subTest(status=status, output=output), mock.patch.object(tailscale.subprocess, "run",
+                                                                               return_value=done):
+                if status:
+                    with self.assertRaisesRegex(tailscale.Blocked, "ended with status 2 for a.go"):
+                        tailscale.native_check(args, Path("."), {}, "a.go")
+                else:
+                    self.assertIs(tailscale.native_check(args, Path("."), {}, "a.go")["marker"], bool(output))
+
+    def test_a_narrowed_scope_is_not_the_catalog_profile(self):
+        spec = {"moduleMode": "readonly", "indexTests": True, "original": {"patterns": ["./..."]}}
+        self.assertTrue(tailscale.whole_module(spec))
+        for changes in ({"indexTests": False}, {"moduleMode": "mod"}, {"original": {"patterns": ["./atomicfile"]}},
+                        {"original": {}}):
+            with self.subTest(changes=changes):
+                self.assertFalse(tailscale.whole_module(dict(spec, **changes)))
 
 
 class PerformanceTests(unittest.TestCase):
@@ -180,6 +202,9 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual((status, reason), ("FAIL", "performance limit exceeded: recoveryMs"))
         self.assertEqual(tailscale.performance_verdict({"firstCorrectAnswerMs": 1}, self.budget(), "abc",
                                                        self.started)[0], "BLOCKED")
+        self.assertEqual(tailscale.performance_verdict({"firstCorrectAnswerMs": 1001}, self.budget(), "abc",
+                                                       self.started),
+                         ("FAIL", "performance limit exceeded: firstCorrectAnswerMs"))
 
     def test_worst_metrics_ignore_missing_values(self):
         rows = [{"firstCorrectAnswerMs": 10, "recoveryMs": None}, {"firstCorrectAnswerMs": 30},
@@ -697,6 +722,12 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(tailscale.sdk_verdict(downloaded)[0], "FAIL")
         other = self.evidence(doctor={"linux-amd64": {"goVersions": ["go1.28.0"], "goPaths": ["/sdk/bin/go"]}})
         self.assertEqual(tailscale.sdk_verdict(other)[0], "FAIL")
+        # A profile that doctor did not report cannot hide the wrong one.
+        profiles = {name: "go1.27.4" for name in ("darwin-amd64", "linux-amd64")}
+        for unreported in ({}, {"darwin-amd64": {"error": "timed out", "expected": None}}):
+            partial = dict(other, profileVersions=profiles, pinnedVersions=profiles,
+                           doctor={**other["doctor"], **unreported})
+            self.assertEqual(tailscale.sdk_verdict(partial)[0], "FAIL", unreported)
 
     def test_missing_sdk_evidence_blocks(self):
         for evidence in (self.evidence(doctor={}),
@@ -796,6 +827,29 @@ class ParsingTests(unittest.TestCase):
             with self.subTest(argv=argv), self.assertRaises(SystemExit), open(os.devnull, "w") as sink, \
                     mock.patch("sys.stderr", sink):
                 tailscale.parse_args(argv)
+
+    def test_results_budgets_and_logs_stay_outside_the_prepared_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "prepared" / "repository").mkdir(parents=True)
+            link = "prepared/repository"
+            if os.name == "posix":  # Windows needs a privilege for symbolic links.
+                link = "link"
+                (base / link).symlink_to(base / "prepared" / "repository", target_is_directory=True)
+            run = [*self.base(), "--prepared", str(base / "prepared")]
+            calibrate = [*run[:-4], *run[-2:], "--calibrate", "--budget-output", "budget.json"]
+            # Next to the checkout is fine.
+            tailscale.parse_args([*run, "--output", str(base / "prepared" / "result.json")])
+            tailscale.parse_args(calibrate)
+            for argv, name, path in ((run, "--output", "prepared/repository/result.json"),
+                                     (run, "--output", f"{link}/result.json"),
+                                     (run, "--log-dir", "prepared/repository/logs"),
+                                     (calibrate, "--output", f"{link}/raw.json"),
+                                     (calibrate, "--budget-output", "prepared/repository/budget.json")):
+                with self.subTest(name=name, path=path), redirect_stderr(io.StringIO()) as stderr, \
+                        self.assertRaises(SystemExit):
+                    tailscale.parse_args([*argv, name, str(base / path)])
+                self.assertIn(f"{name} must be outside the prepared checkout", stderr.getvalue())
 
     def test_failure_codes_are_typed(self):
         self.assertEqual(tailscale.failure_code(scale.RPCError("tools/call", -32000, {"code": "not_ready"})),
@@ -983,6 +1037,20 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(list((self.work / "trees").iterdir()), [])
         self.assertEqual(len(self.git("worktree", "list", "--porcelain").split("\n\n")), 1)
 
+    def test_cleanup_removes_its_own_broken_entries_and_keeps_foreign_ones(self):
+        foreign, problems = self.work / "foreign", []
+        self.git("worktree", "add", "--quiet", "--detach", str(foreign), self.head)
+        # Its directory is missing now, as on an unmounted volume.
+        foreign.rename(self.work / "unmounted")
+        with tailscale.worktrees(self.repository, self.head, ["linux", "windows"], self.work / "trees", self.env, 60,
+                                 problems) as trees:
+            self.git("worktree", "lock", str(trees["linux"]))
+            shutil.rmtree(trees["windows"])
+        listed = self.git("worktree", "list", "--porcelain")
+        self.assertIn(f"worktree {foreign.as_posix()}\n", listed)
+        self.assertEqual(len(listed.split("\n\n")), 2)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("git worktree remove linux failed", problems[0])
 
 
 class Clock:
@@ -1056,8 +1124,18 @@ class RetirementTests(unittest.TestCase):
         outcomes, _ = self.watch(lambda number: {"kind": "error", "code": "not_ready"} if number < 3 else self.current)
         self.assertEqual([row["kind"] for row in outcomes], ["error", "error", "ok"])
         outcomes, asked = self.watch(lambda number: {"kind": "error", "code": "not_ready"}, deadline=5)
-        self.assertEqual(tailscale.retired_verdict(outcomes)[0], "FAIL")
+        self.assertEqual(tailscale.retired_verdict(outcomes),
+                         ("FAIL", "the existing connection was still not ready at the deadline"))
         self.assertLessEqual(asked[-1] - asked[0], 6)
+
+    def test_a_connection_that_settles_after_the_deadline_fails(self):
+        waiting = {"kind": "error", "code": "not_ready"}
+        for settled in (self.current, self.retired):
+            for deadline, status in ((1, "PASS"), (.1, "FAIL")):
+                with self.subTest(settled=settled["kind"], deadline=deadline):
+                    outcomes, _ = self.watch(lambda number: waiting if number < 2 else settled, deadline=deadline)
+                    self.assertEqual(tailscale.retired_verdict(outcomes)[0], status)
+        self.assertIn("only after the deadline", tailscale.retired_verdict(outcomes)[1])
 
 
 class AlternateOracleTests(unittest.TestCase):
@@ -1105,6 +1183,82 @@ def bare_story(timeout=30):
 def view(label="repository/linux-amd64"):
     checkout, registered = label.split("/", 1)
     return SimpleNamespace(label=label, checkout=checkout, registered=registered, root=Path("/repository"))
+
+
+class DeadlineTests(unittest.TestCase):
+    """Each step answers correctly after SECONDS on a fake clock; --timeout decides whether that is a success."""
+
+    SECONDS = 20
+    ANSWERS = {"q": {"definition": []}}
+    CONTEXT = {"profileKey": "k", "identity": {"contextId": "c", "generation": 1}}
+
+    def check(self, step):
+        for timeout in (self.SECONDS + 10, self.SECONDS):
+            self.clock, self.story, self.closed = Clock(), bare_story(timeout), []
+            self.story.daemon = SimpleNamespace(pid=1)
+            with self.subTest(timeout=timeout), \
+                    mock.patch.multiple(self.story, read=self.read, launched=self.launched), \
+                    mock.patch.object(tailscale.runtime, "Trace", lambda: FakeTrace([])), \
+                    mock.patch.multiple(tailscale.time, monotonic=self.clock.monotonic, sleep=self.clock.sleep):
+                if timeout > self.SECONDS:
+                    step()
+                else:
+                    with self.assertRaisesRegex(tailscale.navigation.CandidateFailure, "only after the deadline"):
+                        step()
+        return self.closed
+
+    def read(self, _view, trace, queries=None, peer=None):
+        self.clock.sleep(self.SECONDS)
+        return self.ANSWERS, self.CONTEXT
+
+    @contextmanager
+    def launched(self, _view, frontend="indexed"):
+        yield "peer"
+        self.closed.append("launcher")
+
+    def view(self):
+        return SimpleNamespace(**vars(view()), expected=self.ANSWERS)
+
+    def test_a_late_attach_fails_and_closes_its_launcher(self):
+        @contextmanager
+        def launched(_view, frontend="indexed"):
+            self.clock.sleep(self.SECONDS)
+            yield "peer"
+            self.closed.append("launcher")
+
+        with mock.patch.object(self, "launched", launched):
+            self.assertEqual(self.check(lambda: self.story.open_client(view())), ["launcher"])
+
+    def test_a_late_first_read_fails(self):
+        trace = SimpleNamespace(operations=[])
+        self.check(lambda: self.story.ready_read(view(), trace, self.clock.now + self.story.args.timeout))
+
+    def test_a_late_convergence_fails(self):
+        self.check(lambda: self.story.await_answers(self.view(), self.ANSWERS))
+
+    def test_a_late_reconnect_fails_and_closes_its_launcher(self):
+        self.assertEqual(self.check(lambda: self.story.reconnect(self.view())), ["launcher"])
+
+    def test_late_native_diagnostics_fail(self):
+        def tool(_name, _arguments):
+            self.clock.sleep(self.SECONDS)
+            return ("ok", None, {"content": []}), False
+
+        agent = SimpleNamespace(open=lambda: None, tool=tool, close=lambda: None)
+        with mock.patch.object(tailscale.overlays, "Agent", lambda *_args: agent):
+            self.check(lambda: self.story.diagnose("repository", "windows-amd64", tailscale.EDITED_FILE))
+
+    def test_a_late_refusal_is_recorded_as_late(self):
+        def probe():
+            self.clock.sleep(self.SECONDS)
+            return {"outcome": "REFUSED", "errorCode": tailscale.LOAD_FAILURE, "fallback": False}
+
+        def step():
+            status, reason = tailscale.refusal_verdict(self.story.settled(probe), tailscale.LOAD_FAILURE)
+            if status != "PASS":
+                raise tailscale.navigation.CandidateFailure(reason)
+
+        self.check(step)
 
 
 class AttachTests(unittest.TestCase):
@@ -1319,6 +1473,35 @@ class MainStatusTests(unittest.TestCase):
         self.assertEqual((code, result["status"]), (0, "PASS"))
         self.assertEqual(result["inputs"]["broker"], scale.digest(Path("/bin/sh")))
 
+    def test_a_failed_write_keeps_the_earlier_result_and_says_so(self):
+        def full(descriptor, *_args, **_kwargs):
+            os.close(descriptor)
+            raise OSError("no space left on device")
+
+        def passing(args, work, result):
+            result["cells"].update({cell: {"status": "PASS", "evidence": {"x": 1}} for cell in tailscale.CELLS})
+
+        def calibrate(args, work, result):
+            result["samples"].update(calibration_samples())
+
+        for mode in ("run", "calibrate"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                (work / "manifest.json").write_text("{}\n")
+                (work / "result.json").write_text("earlier")
+                argv = ["--prepared", str(work / "prepared"), "--scope", "s", "--oracle", "o", "--broker", "/bin/sh",
+                        "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json"),
+                        "--output", str(work / "result.json")]
+                argv += ["--log-dir", str(work / "logs")] if mode == "run" else \
+                    ["--calibrate", "--budget-output", str(work / "budget.json")]
+                with mock.patch.multiple(tailscale, run=passing, calibrate=calibrate), \
+                        mock.patch.object(tailscale.scale, "resolve_go", return_value=Path("/bin/sh")), \
+                        mock.patch("acceptance_ptah.os.fdopen", full), redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(tailscale.main(argv), 1)
+                self.assertIn("no result was written for this PASS run: no space left", stderr.getvalue())
+                self.assertEqual((work / "result.json").read_text(), "earlier")
+                self.assertEqual({entry.name for entry in work.iterdir()} - {"logs"}, {"manifest.json", "result.json"})
+
 
 class CheckoutTests(unittest.TestCase):
     def test_every_worktree_must_end_with_the_oracle_bytes(self):
@@ -1331,6 +1514,41 @@ class CheckoutTests(unittest.TestCase):
         self.assertEqual(tailscale.checkouts_verdict(dict(observed, repository={"beforeSHA256": "a",
                                                                                 "afterSHA256": "b"}))["status"], "FAIL")
         self.assertEqual(tailscale.checkouts_verdict(dict(observed, worktrees={}))["status"], "BLOCKED")
+
+    def test_a_module_cache_file_changed_by_the_product_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            repository, cache = work / "prepared" / "repository", work / "cache"
+            for root in (repository, cache):
+                root.mkdir(parents=True)
+                (root / "a.go").write_text("package a\n")
+            (work / "prepared" / "source.json").write_text(json.dumps({"corpus": tailscale.CORPUS,
+                                                                       "revision": tailscale.REVISION}))
+            before = guard.snapshot_checkout(repository)["sha256"]
+            record = {"checkouts": {"source": {"afterSHA256": before}}}
+            bound = {"linux-arm64": SimpleNamespace(record=record, version="go1", ownCache=cache, cache=cache)}
+
+            @contextmanager
+            def worktrees(*_args):
+                yield {}
+
+            def observed(product):
+                story, result = SimpleNamespace(run=product, doctor={}), {"cells": {}}
+                args = SimpleNamespace(prepared=work / "prepared", go=Path(__file__), timeout=60)
+                with mock.patch.multiple(tailscale, bind_profiles=lambda *_args: (bound, {}), worktrees=worktrees,
+                                         share_module_cache=lambda *_args: (cache, {}), Story=lambda *_args: story,
+                                         pre_agent=lambda *_args: {"featureLevels": {}},
+                                         base_commit=lambda *_args: tailscale.REVISION, reduce_story=mock.Mock()), \
+                        mock.patch.object(tailscale.runtime, "observed_system", lambda *_args: {}), \
+                        mock.patch.object(tailscale.oracle, "verify_prepared_checkout"), \
+                        mock.patch.object(tailscale.scale, "run", lambda *_args: "go version"):
+                    tailscale.run(args, work, result)
+                return dict(result["checkouts"], worktrees={"linux": before})
+
+            self.assertEqual(tailscale.checkouts_verdict(observed(lambda: None))["status"], "PASS")
+            verdict = tailscale.checkouts_verdict(observed(lambda: (cache / "a.go").write_text("package changed\n")))
+        self.assertEqual((verdict["status"], verdict["reason"]),
+                         ("FAIL", "module-cache files changed during the product phase: a.go"))
 
     def test_sdk_evidence_needs_doctor_for_every_profile(self):
         evidence = SDKTests().evidence()
@@ -1358,6 +1576,24 @@ class ModuleCacheTests(unittest.TestCase):
                              ["cache/download/shared.mod", "example.com/a@v1.0.0/a.go", "example.com/b@v1.0.0/a.go"])
             self.assertEqual((union / "example.com" / "a@v1.0.0" / "a.go").read_text(), "package a\n")
 
+    def test_an_overwritten_replaced_or_removed_file_is_named_and_a_new_one_is_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            for name in ("kept", "overwritten", "removed", "replaced"):
+                (cache / name).write_text("package a\n")
+            before = tailscale.cache_state(cache)
+            kept = (cache / "overwritten").stat()
+            time.sleep(.05)  # Past one tick of a coarse file-system clock.
+            (cache / "overwritten").write_text("package b\n")
+            if os.name != "nt":  # Windows reports the creation time instead of the change time.
+                os.utime(cache / "overwritten", ns=(kept.st_atime_ns, kept.st_mtime_ns))
+            (cache / "new").write_text("package a\n")
+            (cache / "new").replace(cache / "replaced")
+            (cache / "removed").unlink()
+            (cache / "lock").write_text("")
+            self.assertEqual(tailscale.changed_files(before, tailscale.cache_state(cache)),
+                             ["overwritten", "removed", "replaced"])
+
     def test_an_interrupted_extraction_blocks(self):
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory) / "cache"
@@ -1378,7 +1614,7 @@ class WorktreeCleanupTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name).resolve() / "trees"
-        self.calls, self.listed, self.fail_remove = [], "", set()
+        self.calls, self.listed, self.keep, self.fail_remove = [], "", False, set()
 
     def git(self, repository, *words, env, timeout, index=None):
         self.calls.append(words[:2])
@@ -1387,9 +1623,14 @@ class WorktreeCleanupTests(unittest.TestCase):
             root.mkdir()
             (root / "file.go").write_text("package a\n")
         elif words[:2] == ("worktree", "remove"):
-            if Path(words[3]).name in self.fail_remove:
+            root = Path(words[-1])
+            if words.count("--force") == 2:
+                self.assertEqual((root.parent, root.exists()), (self.work, False))
+                self.listed = self.listed if self.keep else ""
+            elif root.name in self.fail_remove:
                 raise subprocess.CalledProcessError(128, "git worktree remove")
-            shutil.rmtree(words[3])
+            else:
+                shutil.rmtree(root)
         return self.listed if words[:2] == ("worktree", "list") else ""
 
     def enter(self):
@@ -1400,17 +1641,21 @@ class WorktreeCleanupTests(unittest.TestCase):
                 self.assertEqual(set(roots), {"linux", "windows"})
         return problems
 
-    def test_a_failed_remove_is_recorded_and_its_directory_deleted_before_prune(self):
+    def test_a_failed_remove_is_recorded_and_only_its_own_entry_removed_after_deletion(self):
         self.fail_remove = {"linux"}
+        # Git prints forward slashes on every platform.
+        self.listed = "".join(f"worktree {root.as_posix()}\nprunable\n\n"
+                              for root in (self.work.with_name("trees-other") / "linux", self.work / "linux"))
         problems = self.enter()
         self.assertEqual(len(problems), 1)
         self.assertIn("git worktree remove linux failed", problems[0])
-        self.assertEqual(self.calls[-2:], [("worktree", "prune"), ("worktree", "list")])
+        self.assertEqual(self.calls[-3:], [("worktree", "list"), ("worktree", "remove"), ("worktree", "list")])
         self.assertEqual(list(self.work.iterdir()), [])
 
-    def test_entries_left_after_prune_are_recorded(self):
+    def test_entries_left_after_the_cleanup_are_recorded(self):
+        self.keep = True
         self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'linux'}\nprunable\n"
-        self.assertEqual(self.enter(), ["1 worktree entries remain after prune"])
+        self.assertEqual(self.enter(), ["1 worktree entries remain after the cleanup"])
 
 
 if __name__ == "__main__":
