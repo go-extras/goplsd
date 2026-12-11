@@ -908,7 +908,7 @@ def write_module(root, extra=None):
     for relative, content in dict(FILES, **(extra or {})).items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        path.write_text(content, encoding="utf-8", newline="\n")
 
 
 @unittest.skipIf(shutil.which("go") is None, "requires go")
