@@ -11,7 +11,7 @@ require (
 	github.com/segmentio/encoding v0.5.4
 	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.51.0
-	golang.org/x/tools v0.53.0
+	golang.org/x/tools v0.54.0
 	modernc.org/sqlite v1.64.0
 )
 
