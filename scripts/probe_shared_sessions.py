@@ -12,6 +12,7 @@ checkout. See docs/shared-engine-architecture.md.
 import argparse
 import json
 import os
+import pathlib
 import socket
 import subprocess
 import sys
@@ -59,7 +60,7 @@ class Session:
                 self.send({"jsonrpc": "2.0", "id": message["id"], "result": result})
 
     def initialize(self, query):
-        uri = "file://" + self.root
+        uri = pathlib.Path(self.root).as_uri()
         self.call("initialize", {"processId": None, "rootUri": uri, "workspaceFolders": [{"uri": uri, "name": "probe"}],
                                  "capabilities": {"workspace": {"configuration": True}}})
         self.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
@@ -71,8 +72,8 @@ class Session:
         with open(path, encoding="utf-8") as source:
             text = source.read()
         self.send({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {
-            "uri": "file://" + path, "languageId": "go", "version": 1, "text": text}}})
-        self.call("textDocument/hover", {"textDocument": {"uri": "file://" + path}, "position": {"line": 0, "character": 8}})
+            "uri": pathlib.Path(path).as_uri(), "languageId": "go", "version": 1, "text": text}}})
+        self.call("textDocument/hover", {"textDocument": {"uri": pathlib.Path(path).as_uri()}, "position": {"line": 0, "character": 8}})
 
 
 def rss_mib(pid):

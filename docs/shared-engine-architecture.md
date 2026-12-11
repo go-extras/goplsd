@@ -94,7 +94,9 @@ of `internal/semanticindex`. Then implement the contract on that state.
 Fork the qualified gopls core (`cache`, `golang`, `server`, `analysis`,
 `protocol` and their internal `x/tools` dependencies) into goplsd and run it
 in the broker process. Replace its per-session and per-view storage with
-process-wide storage keyed by the inputs it already hashes.
+process-wide storage keyed by a location-independent package identity.
+The existing package key cannot serve as that identity because it includes
+absolute file URIs; see the next section.
 
 - Parity follows from the source: `TestNativeSharedEngineBaseline` can run
   against the embedded core unchanged. Error-tolerant analysis, partial
