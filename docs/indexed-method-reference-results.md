@@ -2,8 +2,10 @@
 
 Status: candidate qualification for issue #112. This report separates semantic
 coverage, correctness, and representation cost. A query is counted as complete
-only when the index returns the whole result set for its declared scope. Every
-other case returns `unsupported_index_query`; there is no partial-success state.
+only when the index returns the whole result set for its declared scope. A
+query that the index can tell would be incomplete returns
+`unsupported_index_query`. One known case still returns a partial result
+without a refusal; see [Limitations](#limitations).
 
 ## Result
 
@@ -41,6 +43,14 @@ study measured the earlier corpus,
 `c9afdbefc8449f033746e0aae1490a91692f8a3267b79c80024b94b50eb26271`, which
 expected two locations for the `pinger.Ping()` query instead of a refusal.
 
+Issue #301 found the same gap for named interfaces that no indexed workspace
+package declares. For `func (MyErr) Error() string`, the pinned gopls also
+returns a call `err.Error()` on an `error` value in the same package, and in
+the same way `s.String()` through `fmt.Stringer` and `r.Read` through
+`io.Reader`. The index returned one location fewer and no refusal. It now
+refuses these queries as well. No corpus query is affected, so the corpus
+counts did not change.
+
 ## Semantic scope
 
 | Category | Candidate outcome | Exactness evidence |
@@ -55,22 +65,30 @@ expected two locations for the `pinger.Ping()` query instead of a refusal.
 | Constraint interfaces | Refused | Identity proof intentionally not serialized |
 | Function-local named types | Refused | Package artifacts cannot provide a stable local declaration identity |
 | Anonymous interface uses in the declaring package | Refused | No package offers an anonymous interface as a candidate; the same-package native differential checks the refusal and the fallback |
+| Uses in the declaring package through a named interface outside the workspace | Refused | Only indexed workspace packages offer their named interfaces as candidates; the same-package native differential checks the refusal and the fallback for `error` |
 
 Native gopls searches for a method in two ways. Across packages it uses an
-index of package-level named types, which leaves out aliases and anonymous
-interfaces. In the declaring package of the queried method, and in its test
-variant, it checks every method use whose receiver implements, or is
-implemented by, the queried receiver. There a call through an anonymous
-interface counts too: a literal such as `interface{ Ping() }`, an alias of
-one, or one declared in another package. The index records each method of an
-anonymous interface that a package calls. When such a call in the declaring
-package corresponds to the queried method, and no candidate already made its
-method a target, the query returns `unsupported_index_query`, and
-the hybrid tool answers it from native gopls. A call on a value of a type
-parameter declared in that package needs no refusal: the type parameter is a
-candidate of its own. When the concrete type and the call are in different
-packages, native gopls does not find the call either, and the index stays
-complete.
+index of the package-level named types of workspace packages, which leaves out
+aliases, anonymous interfaces, and types declared outside the workspace. In
+the declaring package of the queried method, and in its test variant, it
+checks every method use whose receiver implements, or is implemented by, the
+queried receiver. There two more kinds of call count. One is a call through
+an anonymous interface: a literal such as `interface{ Ping() }`, an alias of
+one, or one declared in another package. The other is a call through a named
+interface that no workspace package declares, such as `error`,
+`fmt.Stringer`, or `io.Reader`, on a value of that type, of a struct that
+embeds it, or of a type parameter that it constrains. The index records each
+method of these interfaces that a package calls. When such a call in the
+declaring package corresponds to the queried method, and no candidate already
+made its method a target, the query returns `unsupported_index_query`, and
+the hybrid tool answers it from native gopls. A named interface of an indexed
+workspace package is a candidate, and so are a type parameter and an
+interface declared in the declaring package; when one of them corresponds to
+the queried method and holds the called method, the call needs no refusal.
+The method of `error` has no symbol that the index can name, so a
+corresponding call through `error` always refuses the query. When the
+concrete type and the call are in different packages, native gopls does not
+find the call either, and the index stays complete.
 
 Method signatures are serialized as structural fingerprints. Package-scope
 named types use package path plus object name, aliases are resolved
@@ -211,7 +229,13 @@ from the qualification evidence map.
 - Constraint interfaces and function-local named argument types remain
   unsupported for complete cross-receiver reference search.
 - A reference query is refused when the declaring package of the method calls
-  a corresponding method of an anonymous interface that no candidate covers.
+  a corresponding method of an anonymous interface, or of a named interface
+  that no indexed workspace package declares, and no candidate covers it.
+- A partial result remains possible for an interface method whose declaring
+  package calls a corresponding method of a concrete type declared outside
+  the workspace. For `type Reader interface{ Read() int }` and a call
+  `buffer.Read()` on such a type in the same package, the pinned gopls
+  returns three locations and the index returns two, without a refusal.
 - External occurrences of instantiated generic methods preserve the pinned
   native gopls declaring-package boundary.
 - Definitions can have a wider supported slice than complete method-reference

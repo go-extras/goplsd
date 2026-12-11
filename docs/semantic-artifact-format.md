@@ -1,6 +1,6 @@
 # Semantic artifact format
 
-This document describes version 3. The engine restores and saves payloads through an
+This document describes version 4. The engine restores and saves payloads through an
 optional persister, which the service configures only with the
 [persistent artifact store](semantic-artifact-store.md#default-location-and-overrides).
 It is the first step of the #122 prototype, the canonical artifact format in the
@@ -62,11 +62,14 @@ The body holds, in order:
    method index.
 
 The method index writes each method descriptor and each receiver method set
-once, in the order of first use, and the facts, memberships, and anonymous
-interface uses refer to them by position. Each receiver stores its method
-descriptors in strictly increasing method ID order. The anonymous interface
-uses are the methods of anonymous interfaces that the package calls, in method
-ID order; a reference query refuses when one in the declaring package
+once, in the order of first use, and the facts, memberships, anonymous
+interface uses, and external interface uses refer to them by position. Each
+receiver stores its method descriptors in strictly increasing method ID
+order. The anonymous interface uses are the methods of anonymous interfaces
+that the package calls. The external interface uses, added in version 4, are
+the methods it calls of named interfaces that another package declares or
+that are predeclared, such as `error`. Each list is in method ID order. A
+reference query refuses when a use in either list, in the declaring package,
 corresponds to the queried method and is not already a target. A restored
 index shares these records as a built one does.
 
@@ -112,7 +115,7 @@ whose digest matches from making a lookup index out of range or panic:
   the decoded total equals the stored reference count;
 - map entries are in ascending order without repeats;
 - method refusals are known values;
-- anonymous interface uses are in method ID order;
+- anonymous and external interface uses are each in method ID order;
 - no bytes follow the body.
 
 The reader copies what it keeps and does not retain the payload. Any error
