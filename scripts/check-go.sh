@@ -16,7 +16,8 @@ case "${1:-}" in
     build
     ;;
   test)
-    "$go_command" test -timeout=2m ./...
+    # The service package alone takes up to two minutes on a Windows runner.
+    "$go_command" test -timeout=4m ./...
     ;;
   race)
     # The process-independent internal packages run under the detector on Linux.

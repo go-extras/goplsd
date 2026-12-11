@@ -117,11 +117,17 @@ func TestGitEvidenceDetectsConfigurationAndTopologyChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An older file is compared by time and size only. A time in the future
+	// keeps the file young however long the steps before the check take.
+	config := filepath.Join(root, ".git", "config")
+	young := time.Now().Add(time.Hour)
+	if err := os.Chtimes(config, young, young); err != nil {
+		t.Fatal(err)
+	}
 	evidence := r.captureGitEvidence(t.Context(), p, linked, expected)
 	if evidence == nil {
 		t.Fatal("ordinary owned worktree layout did not produce Git evidence")
 	}
-	config := filepath.Join(root, ".git", "config")
 	// #nosec G304 -- config is inside the owned temporary repository.
 	original, err := os.ReadFile(config)
 	if err != nil {

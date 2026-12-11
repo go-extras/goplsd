@@ -18,29 +18,37 @@ func (s *session) upstreamFrame(raw []byte) ([]byte, error) {
 	if runtime.GOOS != "windows" {
 		return raw, nil
 	}
-	return mapLSPURIs(raw, func(uri string) string {
-		path, err := watch.URIPath(uri)
-		if err != nil {
-			return uri
-		}
-		canonical, err := project.CanonicalPath(path)
-		if err != nil {
-			return uri
-		}
-		longURI := watch.PathURI(canonical)
-		if longURI == uri {
-			return uri
-		}
-		s.mu.Lock()
-		if s.clientURIs == nil {
-			s.clientURIs = make(map[string]string)
-		}
-		if len(s.clientURIs) < min(s.registry.limits.MaxFiles, 4096) {
-			s.clientURIs[longURI] = uri
-		}
-		s.mu.Unlock()
-		return longURI
-	})
+	return mapLSPURIs(raw, s.nativeURI)
+}
+
+// nativeURI returns the long spelling of a client's URI and remembers the
+// client's own. A linked file keeps its link name, the only one that the
+// native session loads.
+func (s *session) nativeURI(uri string) string {
+	path, err := watch.URIPath(uri)
+	if err != nil {
+		return uri
+	}
+	s.mu.Lock()
+	inventory := s.inventory
+	s.mu.Unlock()
+	canonical, err := inventory.SourceName(path, project.CanonicalPath)
+	if err != nil {
+		return uri
+	}
+	longURI := watch.PathURI(canonical)
+	if longURI == uri {
+		return uri
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.clientURIs == nil {
+		s.clientURIs = make(map[string]string)
+	}
+	if len(s.clientURIs) < min(s.registry.limits.MaxFiles, 4096) {
+		s.clientURIs[longURI] = uri
+	}
+	return longURI
 }
 
 func (s *session) downstreamFrame(raw []byte) ([]byte, error) {

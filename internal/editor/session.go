@@ -176,7 +176,7 @@ func (s *session) start(ctx context.Context) error {
 	if len(roots) == 0 {
 		roots = []string{s.spec.Root}
 	}
-	options, err := watch.Pin(watch.Options{Roots: roots, IdentityRoots: []string{s.spec.Root}, Files: s.spec.ConfigurationFiles, ExcludedRoots: s.spec.ExcludedRoots, Filters: s.spec.Filters, FilterRoot: s.spec.Root, MaxFiles: s.registry.limits.MaxFiles, MaxBytes: s.registry.limits.MaxInventoryBytes, MaxRegistrations: s.registry.limits.MaxRegistrations})
+	options, err := watch.Pin(watch.Options{Roots: roots, IdentityRoots: []string{s.spec.Root}, Files: s.spec.ConfigurationFiles, ExcludedRoots: s.spec.ExcludedRoots, Filters: s.spec.Filters, FilterRoot: s.spec.Root, LinkRoot: s.spec.CheckoutRoot, MaxFiles: s.registry.limits.MaxFiles, MaxBytes: s.registry.limits.MaxInventoryBytes, MaxRegistrations: s.registry.limits.MaxRegistrations})
 	if err != nil {
 		return err
 	}

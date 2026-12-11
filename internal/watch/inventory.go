@@ -30,16 +30,24 @@ type Options struct {
 	Files         []string
 	// GoCandidates report source-file presence in possible package directories.
 	// These directories may be missing, and their source bytes are never read.
-	GoCandidates       []string
-	ExcludedRoots      []string
-	Filters            []string
-	FilterRoot         string
+	GoCandidates  []string
+	ExcludedRoots []string
+	Filters       []string
+	FilterRoot    string
+	// LinkRoot is the selected checkout. A symbolic link in the inventory may
+	// name a regular file anywhere in it, which then becomes readable under the
+	// link name. The checkout itself does not become a read root.
+	LinkRoot string
+	// LinkExcludedRoots limit linked files in addition to ExcludedRoots.
+	LinkExcludedRoots  []string
 	MaxFiles           int
 	MaxBytes           int64
 	MaxRegistrations   int
 	bindings           map[string]rootBinding
 	configurationBases map[string]string
 	excludedPhysical   []string
+	linkBinding        rootBinding
+	excludedLinks      []string // Original and physical spellings.
 	goHeaders          *goHeaderPlan
 	shallowProofs      *SharedShallowProofs
 	checkoutCursors    *checkoutDirectoryCursors
@@ -72,7 +80,7 @@ func (o Options) SamePinnedScope(other Options) bool {
 		!slices.Equal(o.ShallowRoots, other.ShallowRoots) || !slices.Equal(o.IdentityRoots, other.IdentityRoots) ||
 		!slices.Equal(o.Files, other.Files) || !slices.Equal(o.GoCandidates, other.GoCandidates) || !slices.Equal(o.ExcludedRoots, other.ExcludedRoots) ||
 		!slices.Equal(o.Filters, other.Filters) || !slices.Equal(o.excludedPhysical, other.excludedPhysical) ||
-		!maps.Equal(o.configurationBases, other.configurationBases) {
+		!maps.Equal(o.configurationBases, other.configurationBases) || !o.sameLinks(other) {
 		return false
 	}
 	for path, binding := range o.bindings {
@@ -163,6 +171,9 @@ func Pin(options Options) (Options, error) {
 			return Options{}, failure(contract.CodeUnavailableRoot, err)
 		}
 		options.excludedPhysical = append(options.excludedPhysical, physical)
+	}
+	if err := bindLinks(&options); err != nil {
+		return Options{}, err
 	}
 	return options, nil
 }
@@ -319,6 +330,8 @@ func cloneOptions(o Options) Options {
 	o.GoCandidates = slices.Clone(o.GoCandidates)
 	o.ExcludedRoots = slices.Clone(o.ExcludedRoots)
 	o.excludedPhysical = slices.Clone(o.excludedPhysical)
+	o.LinkExcludedRoots = slices.Clone(o.LinkExcludedRoots)
+	o.excludedLinks = slices.Clone(o.excludedLinks)
 	o.Filters = slices.Clone(o.Filters)
 	o.bindings = maps.Clone(o.bindings)
 	o.configurationBases = maps.Clone(o.configurationBases)
@@ -336,8 +349,11 @@ func validateOptions(o Options) error {
 	paths = append(paths, o.ShallowRoots...)
 	paths = append(paths, o.IdentityRoots...)
 	paths = append(paths, o.GoCandidates...)
-	if o.FilterRoot != "" {
-		paths = append(paths, o.FilterRoot)
+	paths = append(paths, o.LinkExcludedRoots...)
+	for _, root := range []string{o.FilterRoot, o.LinkRoot} {
+		if root != "" {
+			paths = append(paths, root)
+		}
 	}
 	for _, p := range paths {
 		if !filepath.IsAbs(p) || strings.ContainsRune(p, 0) {
