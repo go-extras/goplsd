@@ -1866,8 +1866,10 @@ refusal or a followed change that arrives only after its `--timeout` fails.
   answering. Those diagnostics start three private gopls under the daemon,
   which go on working after they answered. The driver waits up to 120 seconds
   until the daemon and its children use less than 0.2 cores for 2 seconds, and
-  records the wait in `beforeRepair`; the calibration also starts its recovery
-  with idle processes. If they never become idle, the repair is timed anyway.
+  records the wait in `beforeRepair` with the processes that used the most
+  processor time during it, by command name; the calibration also starts its
+  recovery with idle processes. If they never become idle, the repair is timed
+  anyway.
   After the repair a new client must recover first; then the old client is
   watched as below.
 - `profileChange` gives `linux-amd64` the `no-ssh` settings through `goplsd
@@ -1895,8 +1897,7 @@ refusal or a followed change that arrives only after its `--timeout` fails.
 The analysis target is labeled host or cross target; no target binary is
 run. LSP clients and the native catalog are left to `campaign-replay`. The
 type error uses only one platform file, and host-specific native tools on
-release hosts are not covered. The driver has not yet run on a prepared
-corpus.
+release hosts are not covered.
 
 Freeze the budget first with `--calibrate`, an oracle-only run on the host
 that will run the candidate, with the same prepared profiles and

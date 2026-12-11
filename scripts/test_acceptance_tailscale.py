@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import time
@@ -172,6 +173,25 @@ class OutcomeTests(unittest.TestCase):
         # One burst inside the window starts the window again.
         self.assertEqual(wait(lambda now: 1 if now == 1 else 0), {"quiet": True, "waitedMs": 3500})
         self.assertEqual(wait(lambda now: 1), {"quiet": False, "waitedMs": 20000})
+
+    def test_busiest_names_the_processes_that_used_the_wait(self):
+        before = {1: ("goplsd", 100), 2: ("gopls", 500), 3: ("gopls", 50)}
+        after = {1: ("goplsd", 150), 2: ("gopls", 2500), 4: ("go", 100)}
+        rows = tailscale.busiest(before, after, 10, 100)
+        self.assertEqual(rows, [{"pid": 2, "name": "gopls", "cores": 2.0}, {"pid": 4, "name": "go", "cores": 0.1},
+                                {"pid": 1, "name": "goplsd", "cores": 0.05}])
+        self.assertEqual(len(tailscale.busiest({}, {pid: ("p", pid) for pid in range(20)}, 1, 100)), 8)
+        self.assertEqual(tailscale.busiest(before, after, 0, 100), [])
+
+    @unittest.skipUnless(Path("/proc/self/stat").exists(), "needs /proc")
+    def test_process_ticks_follows_children(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        seen = tailscale.process_ticks(os.getpid())
+        self.assertIn(os.getpid(), seen)
+        self.assertIn(child.pid, seen)
+        self.assertEqual(tailscale.process_ticks(2 ** 22 + 1), {})
 
     def test_a_failed_native_check_says_nothing_about_the_file(self):
         args = SimpleNamespace(backend=Path("gopls"), timeout=1)

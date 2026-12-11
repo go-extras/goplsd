@@ -530,6 +530,38 @@ def quiet_wait(cpu_seconds, limit=QUIET_LIMIT_SECONDS):
             return {"quiet": False, "waitedMs": (now - started) * 1000}
 
 
+def process_ticks(root):
+    """Processor ticks and command name of root and each descendant by pid; empty where /proc is absent."""
+    seen, pending = {}, [root]
+    while pending:
+        pid = pending.pop()
+        if pid in seen:
+            continue
+        base = Path(f"/proc/{pid}")
+        try:
+            name, _, rest = (base / "stat").read_text().rpartition(")")
+            fields = rest.split()
+            seen[pid] = (name.split("(", 1)[1], int(fields[11]) + int(fields[12]))
+            for task in (base / "task").iterdir():
+                pending.extend(int(child) for child in (task / "children").read_text().split())
+        except (OSError, ValueError, IndexError):
+            continue
+    return seen
+
+
+def busiest(before, after, seconds, ticks_per_second, count=8):
+    """The processes that used the most processor time between two process_ticks results, as cores.
+
+    A process that started in between counts from zero; one that ended is missing. Only the command name is kept,
+    because the arguments can hold private paths.
+    """
+    if seconds <= 0:
+        return []
+    rows = [{"pid": pid, "name": name, "cores": round((ticks - before.get(pid, (name, 0))[1]) / ticks_per_second / seconds, 3)}
+            for pid, (name, ticks) in after.items()]
+    return sorted(rows, key=lambda row: (-row["cores"], row["pid"]))[:count]
+
+
 def in_time(deadline, what):
     """Refuse a success that came only after its deadline."""
     if time.monotonic() >= deadline:
@@ -1304,7 +1336,14 @@ class Story:
     def quiet(self):
         """Wait for the daemon and its children to stop working; return None where they cannot be sampled."""
         with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
-            return quiet_wait(trace.tree.cpu_seconds) if trace.tree else None
+            if not trace.tree:
+                return None
+            before = process_ticks(self.daemon.pid)
+            waited = quiet_wait(trace.tree.cpu_seconds)
+            # Name the processes that kept the tree busy, so a wait that ends without quiet can be explained.
+            waited["processes"] = busiest(before, process_ticks(self.daemon.pid), waited["waitedMs"] / 1000,
+                                          os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100)
+            return waited
 
     def diagnose(self, checkout, registered, relative):
         """Ask a hybrid client for native diagnostics of one file; record whether the type error appears."""
