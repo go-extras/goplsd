@@ -46,6 +46,7 @@ type wireReceiver struct {
 	Methods         []wireDescriptor
 	IsInterface     bool
 	SearchCandidate bool
+	LocalOnly       bool
 	Refusal         string
 }
 
@@ -84,7 +85,8 @@ func wireMethods(methods methodIndex) methodWire {
 			receiverIDs[fact.receiver] = id
 			result.Receivers = append(result.Receivers, wireReceiver{
 				Methods: encodeDescriptors(fact.receiver.methods), IsInterface: fact.receiver.isInterface,
-				SearchCandidate: fact.receiver.searchCandidate, Refusal: fact.receiver.refusal.String(),
+				SearchCandidate: fact.receiver.searchCandidate, LocalOnly: fact.receiver.localOnly,
+				Refusal: fact.receiver.refusal.String(),
 			})
 		}
 		return wireMethod{

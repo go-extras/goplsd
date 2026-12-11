@@ -21,7 +21,7 @@ import (
 // test fails until it gets one.
 const (
 	artifactMagic         = "GPLSDART"
-	artifactFormatVersion = 4
+	artifactFormatVersion = 5
 	artifactHeaderSize    = len(artifactMagic) + 2
 )
 
@@ -45,7 +45,8 @@ const (
 const (
 	receiverInterface = 1 << iota
 	receiverSearchCandidate
-	receiverFlags = receiverInterface | receiverSearchCandidate
+	receiverLocalOnly
+	receiverFlags = receiverInterface | receiverSearchCandidate | receiverLocalOnly
 )
 
 // Minimum encoded sizes bound every count by the bytes that remain, so a
@@ -331,6 +332,9 @@ func (w *artifactWriter) putMethods(methods methodIndex) {
 		}
 		if receiver.searchCandidate {
 			flags |= receiverSearchCandidate
+		}
+		if receiver.localOnly {
+			flags |= receiverLocalOnly
 		}
 		w.putUint(flags)
 		w.putUint(uint64(receiver.refusal))
@@ -693,6 +697,7 @@ func (r *artifactReader) readMethods() methodIndex {
 		}
 		receiver.isInterface = flags&receiverInterface != 0
 		receiver.searchCandidate = flags&receiverSearchCandidate != 0
+		receiver.localOnly = flags&receiverLocalOnly != 0
 		receiver.refusal = r.readRefusal()
 		receivers[i] = receiver
 	}

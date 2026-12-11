@@ -26,6 +26,14 @@ the current corpus expects 11 complete queries and 3 classified refusals. The
 table and the measurements below describe the study of `fd89534`, which used
 the earlier corpus.
 
+Issue #302 showed the opposite error. With `func (Pinger) Ping()` in package
+`a` and `func Call[T interface{ Ping() }](v T) { v.Ping() }` in package `b`,
+the pinned gopls returns two locations for `Pinger.Ping`: the declaration and
+a direct call. The index also returned `v.Ping()` in `b`. It now returns the
+same locations as gopls for calls through type parameters and function-local
+types, as described below. The corpus has no such call, so its expectations
+did not change.
+
 | Outcome | Master | Candidate | Change |
 | --- | ---: | ---: | ---: |
 | Complete queries | 7 / 14 | 12 / 14 | +5 queries, +35.7 percentage points |
@@ -64,15 +72,22 @@ counts did not change.
 | Package-private methods | Complete | Package-qualified identity distinguishes equal spellings in different packages |
 | Constraint interfaces | Refused | Identity proof intentionally not serialized |
 | Function-local named types | Refused | Package artifacts cannot provide a stable local declaration identity |
+| Calls through type parameters and function-local types | Complete; references only in the declaring package | Cross-package native differential; engine cases with gopls locations in every layout |
 | Anonymous interface uses in the declaring package | Refused | No package offers an anonymous interface as a candidate; the same-package native differential checks the refusal and the fallback |
 | Uses in the declaring package through a named interface outside the workspace | Refused | Only indexed workspace packages offer their named interfaces as candidates; the same-package native differential checks the refusal and the fallback for `error` |
 
 Native gopls searches for a method in two ways. Across packages it uses an
 index of the package-level named types of workspace packages, which leaves out
-aliases, anonymous interfaces, and types declared outside the workspace. In
-the declaring package of the queried method, and in its test variant, it
+aliases, anonymous interfaces, type parameters, function-local types, and
+types declared outside the workspace. A method without an object path, such as
+a method of a function-local interface, gets no cross-package search at all.
+In the declaring package of the queried method, and in its test variant, gopls
 checks every method use whose receiver implements, or is implemented by, the
-queried receiver. There two more kinds of call count. One is a call through
+queried receiver. The receiver it compares is the type that declares the
+selected method: for a call through a type parameter that is the constraint,
+or an interface that the constraint embeds.
+
+In the declaring package two more kinds of call count. One is a call through
 an anonymous interface: a literal such as `interface{ Ping() }`, an alias of
 one, or one declared in another package. The other is a call through a named
 interface that no workspace package declares, such as `error`,
@@ -89,6 +104,20 @@ The method of `error` has no symbol that the index can name, so a
 corresponding call through `error` always refuses the query. When the
 concrete type and the call are in different packages, native gopls does not
 find the call either, and the index stays complete.
+
+The index marks a type parameter or a function-local type as a candidate of
+the declaring package only. It considers the candidate only when it is
+declared in the declaring package of the queried method or in its test
+variant, and it counts the references of the methods it adds only there. A
+call through a type parameter or a function-local interface in another
+package is therefore not a reference, as in gopls. The index keeps such a
+candidate for a method only when the type that declares the method has the
+same method set, so that it compares what gopls compares. A method that the
+constraint or a local struct gets from an embedded type with fewer methods
+is decided by that type: by its own candidate when it is a package-level
+workspace type, and by the refusals above when it is anonymous or declared
+outside the workspace. When the queried method has no object path, the index
+counts every target only in the declaring package.
 
 Method signatures are serialized as structural fingerprints. Package-scope
 named types use package path plus object name, aliases are resolved
@@ -236,6 +265,9 @@ from the qualification evidence map.
   the workspace. For `type Reader interface{ Read() int }` and a call
   `buffer.Read()` on such a type in the same package, the pinned gopls
   returns three locations and the index returns two, without a refusal.
+- Calls through type parameters and function-local types are references only
+  in the declaring package of the queried method and its test variant, as in
+  native gopls.
 - External occurrences of instantiated generic methods preserve the pinned
   native gopls declaring-package boundary.
 - Definitions can have a wider supported slice than complete method-reference
