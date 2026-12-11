@@ -55,6 +55,12 @@ def graph(go, root, env, patterns, tags, timeout, tests=False):
     return packages
 
 
+def test_only_packages(packages):
+    """Name the packages that a tree without its tests no longer holds."""
+    return {name for name, row in packages.items() if not any(row.get(field) for field in SOURCE_FIELDS)
+            and any(row.get(field) for field in TEST_FIELDS)}
+
+
 def embedded_inputs(scope, packages, expected):
     """Record exact literal production patterns and their selected bytes."""
     result = {}
@@ -249,8 +255,7 @@ def verify(go, original, mirror, fixed_roots, tags=(), timeout=120):
         raise TestScopeBlocked("the original and mirror must use separate owned roots")
     before = graph(go, left.owned["checkout"], original_env, original_patterns, tags, timeout)
     after = graph(go, right.owned["checkout"], mirror_env, mirror_patterns, tags, timeout)
-    test_only = {name for name, row in before.items() if not any(row.get(field) for field in SOURCE_FIELDS)
-                 and any(row.get(field) for field in TEST_FIELDS)}
+    test_only = test_only_packages(before)
     production = before.keys() - test_only
     if production != after.keys():
         missing, added = production - after.keys(), after.keys() - production

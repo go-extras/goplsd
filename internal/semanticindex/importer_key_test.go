@@ -229,7 +229,7 @@ var V api.Alias[int] = api.Make(1)
 
 func TestImporterKeyCountsItsHashInputs(t *testing.T) {
 	namespace := strings.Repeat("checkout", 128)
-	version := packageVersion{identity: packageKeyInputs{Namespace: namespace, Directory: "api"}, dependencies: []byte("{}")}
+	version := packageVersion{identity: packageKeyInputs{Namespace: namespace, Directory: "api"}, dependencies: []byte("{}"), observed: true}
 	work := Work{StageNanos: make(map[string]int64)}
 	if _, err := version.importerKey([sha256.Size]byte{1}, true, &work); err != nil {
 		t.Fatal(err)
@@ -239,15 +239,16 @@ func TestImporterKeyCountsItsHashInputs(t *testing.T) {
 	}
 }
 
-func TestCheckDigestsTheAPIOfLocalPackagesOnly(t *testing.T) {
+func TestCheckDigestsTheAPIOfObservedPackagesOnly(t *testing.T) {
 	const text = "package api\n\n// Doc moves T down a line.\ntype T struct{ N int }\n\nfunc (T) M() {}\n"
-	check := func(directory, text string) (*packageBatch, *artifact) {
+	check := func(directory, text string, observed bool) (*packageBatch, *artifact) {
 		t.Helper()
 		batch := &packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package),
 			artifacts: make(map[string]*artifact), stats: &Work{StageNanos: make(map[string]int64)}}
 		payload, err := batch.check(packageVersion{
 			input:    packageInput{Name: "api", ImportPath: "example.test/api"},
 			identity: packageKeyInputs{Directory: directory},
+			observed: observed,
 			sources:  []source{{name: "api.go", data: []byte(text)}},
 		})
 		if err != nil {
@@ -255,22 +256,26 @@ func TestCheckDigestsTheAPIOfLocalPackagesOnly(t *testing.T) {
 		}
 		return batch, payload
 	}
-	local, payload := check("api", text)
+	local, payload := check("api", text, true)
 	api, known := local.apiDigests["example.test/api"]
 	_, staged := local.stats.StageNanos["api-digest"]
 	if !known || !staged || local.stats.BytesHashed == 0 || len(payload.exports) == 0 {
 		t.Fatalf("local package: digest %v, stage %v, %d bytes hashed, %d bytes of export data",
 			known, staged, local.stats.BytesHashed, len(payload.exports))
 	}
-	moved, _ := check("api", strings.Replace(text, "// Doc moves T down a line.\n", "", 1))
+	moved, _ := check("api", strings.Replace(text, "// Doc moves T down a line.\n", "", 1), true)
 	if moved.apiDigests["example.test/api"] != api {
 		t.Fatal("moving a declaration changed the API digest")
 	}
-	changed, _ := check("api", strings.Replace(text, "N int", "N int64", 1))
+	changed, _ := check("api", strings.Replace(text, "N int", "N int64", 1), true)
 	if changed.apiDigests["example.test/api"] == api {
 		t.Fatal("changing a field type kept the API digest")
 	}
-	external, _ := check("external:example.test/api", text)
+	replaced, _ := check("external:/replaced/api", text, true)
+	if replaced.apiDigests["example.test/api"] != api {
+		t.Fatal("an observed package outside the root has another API digest")
+	}
+	external, _ := check("external:example.test/api", text, false)
 	if _, known := external.apiDigests["example.test/api"]; known || external.stats.BytesHashed != 0 {
 		t.Fatalf("external package: digest %v, %d bytes hashed", known, external.stats.BytesHashed)
 	}

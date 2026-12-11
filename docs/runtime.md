@@ -401,7 +401,9 @@ Linux has one fail-closed exception. On ext4, XFS, Btrfs, and tmpfs, a
 `SnapshotJournal` can retain the proof established by a complete scan. A later
 request checks that journal and may reuse the prior snapshot only while its
 directory and file coverage remains complete and it has observed no selected
-change, queue overflow, watch loss, mount change, alias, or binding change. The
+change, queue overflow, watch loss, mount change, or binding change. For a
+symbolic link, the journal also watches every directory that the link passes. A
+link that leaves the checkout's read roots ends the journal. The
 journal proves only the absence of a selected change since the baseline scan;
 it never reconstructs changed content. Unsupported filesystems and every
 coverage or validation failure fall back to a complete worktree traversal.
