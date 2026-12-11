@@ -148,8 +148,8 @@ class HelperTests(unittest.TestCase):
         section = {"roots": {"checkout": "/p/repository/staging/api", "repository": "/p/repository"},
                    "workspace": "/p/repository/go.work", "patterns": ["./..."]}
         moved = kubernetes.rebase(section, Path("/p/repository"), Path("/w/product"))
-        self.assertEqual(moved["roots"], {"checkout": "/w/product/staging/api", "repository": "/w/product"})
-        self.assertEqual(moved["workspace"], "/w/product/go.work")
+        self.assertEqual(moved["roots"], {"checkout": str(Path("/w/product/staging/api")), "repository": str(Path("/w/product"))})
+        self.assertEqual(moved["workspace"], str(Path("/w/product/go.work")))
         self.assertEqual(moved["patterns"], ["./..."])
         self.assertEqual(kubernetes.rebase(dict(section, workspace="off"), Path("/p/repository"), Path("/w"))["workspace"], "off")
 
@@ -850,6 +850,7 @@ class WorktreeCleanupTests(unittest.TestCase):
         self.assertEqual(self.enter(), ["1 worktree entries remain after prune"])
 
 
+@unittest.skipIf(kubernetes.os.name == "nt", "the driver does not list daemon processes on Windows")
 class DaemonTests(unittest.TestCase):
     def run_daemon(self, survivors, body=None, listing=None, kill=None):
         @contextmanager
