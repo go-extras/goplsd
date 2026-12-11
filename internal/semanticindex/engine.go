@@ -254,6 +254,9 @@ type Workspace struct {
 	SourceRoots       []string
 	ExcludedRoots     []string
 	FilterDirectories bool
+	// CheckoutRoot limits symbolic links in local dependencies: a link may
+	// name a regular file below it. It does not select any package.
+	CheckoutRoot string `json:"-"`
 }
 
 // ContainsExternalSource checks a canonical path against the selected main
@@ -485,6 +488,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	defer discovery.exportListing.stop()
 	stats.ExternalBytes, stats.ExternalHashedBytes = discovery.inputs.Bytes, discovery.inputs.HashedBytes
 	builder.external = discovery.inputs.Entries
+	if discovery.external != nil {
+		builder.externalScope = discovery.external.options
+	}
 	exports := newCompilerExportList(discovery.order, discovery.exportListing)
 	built, checked, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases, exports)
 	if err != nil {
