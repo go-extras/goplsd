@@ -350,11 +350,9 @@ func TestEditorPollReportsLinkedFilesUnderTheirLinkName(t *testing.T) {
 	c.Assert(open(target), qt.IsNotNil)
 	c.Assert(open(link), qt.IsNil)
 
-	ctx, cancel := context.WithCancel(t.Context())
 	polled := make(chan error, 1)
 	c.Assert(os.WriteFile(target, []byte("package edited\n"), 0o600), qt.IsNil)
-	go func() { polled <- s.poll(ctx) }()
-	t.Cleanup(func() { cancel(); c.Check(<-polled, qt.ErrorIs, context.Canceled) })
+	go func() { polled <- s.pollOnce(t.Context()) }()
 	changed := receive(t, f.backend, f.backendReader)
 	c.Assert(changed.Method, qt.Equals, "workspace/didChangeWatchedFiles")
 	var params struct {
@@ -363,4 +361,5 @@ func TestEditorPollReportsLinkedFilesUnderTheirLinkName(t *testing.T) {
 	c.Assert(json.Unmarshal(changed.Params, &params), qt.IsNil)
 	c.Assert(params.Changes, qt.DeepEquals, []watch.Event{{URI: watch.PathURI(link), Type: watch.Changed}})
 	answerFence(t, f, receive(t, f.backend, f.backendReader))
+	c.Assert(<-polled, qt.IsNil)
 }
