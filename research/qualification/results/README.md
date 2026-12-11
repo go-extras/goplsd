@@ -7,6 +7,8 @@ were produced by the production CLI, copied through
 copy. The publication step records a source digest, removes redundant local
 build paths and kernel-release fields, and rejects local paths, endpoints, and
 machine identifiers.
+An output name ending in `.gz` is written compressed; `gzip -dc` restores the
+JSON text.
 
 The JSON records pin the broker, backend, Go executable, harness, oracle,
 manifest, corpus revision, cache policy, workload, and platform identities.
@@ -142,6 +144,7 @@ the raw file.
 | Host load average during the schema 2 restored-store run | Linux amd64 | [JSON](store-restored-schema2-host-load-linux-amd64.json) | [report](../../../docs/persistent-index-restart.md#the-restored-store-run-with-schema-2) |
 | Ptah, ten contexts, one restored cell per arm with the store's file sizes sampled during the previous life | Linux amd64 | [JSON](store-peak-ptah-linux-amd64.json) | [JSON](store-peak-ptah-linux-amd64-summary.json), [report](../../../docs/persistent-index-restart.md#the-restored-store-run-with-schema-2) |
 | Ptah A01 (#241), released dependencies versus a generated provider-sdk and sqlsyntax workspace through one daemon, with a sibling worktree, nested modules, frozen edits, workspace removal and an artifact-store restart | Linux amd64 | [JSON](ptah-workspace-linux-amd64.json) | self-validating raw: PASS record from `scripts/acceptance_ptah.py` with the driver, fixture, oracle, scope and manifest digests, for a candidate built from master 474fdd6 |
+| golang/tools A05 (#245), the root module with and without tests, the nested gopls module with its parent replaced, a generated workspace of both, UTF-8/CRLF and `//line` patches, parent edits and an artifact-store restart | Linux amd64 | [JSON, gzip](x-tools-nested-linux-amd64.json.gz) | self-validating raw: PASS record from `scripts/acceptance_x_tools.py`; the [budget](x-tools-nested-linux-amd64-budget.json) was frozen from this [calibration](x-tools-nested-linux-amd64-calibration.json.gz) before the run. This run did not compare the module cache of the profile without tests |
 
 ## Reproduction
 
