@@ -26,7 +26,7 @@ concurrency:
 jobs:
   publish:
     name: Publish the qualified archives
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       actions: read
@@ -82,7 +82,7 @@ jobs:
               output.write(f"revision={revision}\n")
           PY
       - name: Download the qualified archives and their native evidence
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: portable-candidate-*
           path: ${{ runner.temp }}/candidate
@@ -90,21 +90,21 @@ jobs:
           run-id: ${{ inputs.qualification-run }}
           github-token: ${{ github.token }}
       - name: Download the acceptance inventory
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: qualified-release-inventory
           path: ${{ runner.temp }}/inventory
           run-id: ${{ inputs.qualification-run }}
           github-token: ${{ github.token }}
       - name: Download the semantic matrix verdict
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: acceptance-campaign-report
           path: ${{ runner.temp }}/candidate
           run-id: ${{ inputs.qualification-run }}
           github-token: ${{ github.token }}
       - name: Download the provenance bundle from the same qualification run
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: qualified-release-provenance
           path: ${{ runner.temp }}/provenance
