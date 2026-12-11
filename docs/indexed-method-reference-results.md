@@ -4,8 +4,8 @@ Status: candidate qualification for issue #112. This report separates semantic
 coverage, correctness, and representation cost. A query is counted as complete
 only when the index returns the whole result set for its declared scope. A
 query that the index can tell would be incomplete returns
-`unsupported_index_query`. One known case still returns a partial result
-without a refusal; see [Limitations](#limitations).
+`unsupported_index_query`. See [Limitations](#limitations) for the differences
+that remain.
 
 ## Result
 
@@ -82,6 +82,7 @@ the native search described below. No corpus query is affected.
 | Aliases | Complete, except in the declaring package as below | Native differential across packages, including the native concrete-query asymmetry |
 | Promoted methods | Complete | Multiple embedded receiver paths in the native differential |
 | Packages searched for a corresponding method | As in gopls | Native differential with a package that depends on the candidate and one that does not; engine cases with gopls locations, including test variants, in every layout |
+| Queries that start on a method outside the workspace | Complete for the workspace packages; refused when the source of the dependency cannot be verified | Native differential for `*bytes.Buffer` and `io.Reader` from four packages; engine cases for a local replacement |
 | Pointer and value receiver sets | Complete | Concrete/interface and pointer-only receiver cases |
 | Package-private methods | Complete | Package-qualified identity distinguishes equal spellings in different packages |
 | Constraint interfaces | Refused | Identity proof intentionally not serialized |
@@ -113,10 +114,20 @@ places:
 
 A package that uses the target but depends on no such package is not searched,
 although its call is the same method. Test variants count as packages of their
-own here. The index keeps the import graph of the workspace packages with each
+own here. The index keeps the import graph of the listed packages with each
 snapshot and applies the same rule. Checkouts with equal graphs share one. For
 an unexported method, and for a method selected on an instance of a generic
 type, gopls searches only the declaring package, and so does the index.
+
+A query can also start on a method that a dependency declares, such as `Read`
+in `buffer.Read(nil)` on a `*bytes.Buffer`. The index keeps no facts for a
+dependency that it loads from a compiler export. It checks the declarations of
+that package from its verified source, as it does for a
+[dependency definition](indexed-dependency-definitions.md), and takes the
+method set from there. The same memo keeps both. The cross-package search then
+runs as for any other method. The search of the declaring package would return
+uses inside the dependency, which are outside the scope of an indexed
+reference query.
 
 In the declaring package the rule is different: a use counts there when the
 type that declares the used method corresponds, whether or not a candidate
@@ -316,11 +327,9 @@ from the qualification evidence map.
 - A reference query is refused when the declaring package calls the same
   method on several instances of a generic type, only some of them
   correspond, and the cross-package search does not cover the calls.
-- A partial result remains possible when the query itself starts on a method
-  declared outside the workspace. For `buffer.Read(nil)` on a
-  `*bytes.Buffer`, the index returns the declaration and the direct calls in
-  the workspace. The pinned gopls also returns calls through corresponding
-  workspace interfaces and the uses inside the dependency.
+- A reference query searches the workspace packages. When it starts on a
+  function, method, type, variable or field of a dependency, the pinned gopls
+  also returns the uses inside that dependency.
 - gopls always loads test files. When only the tests of a package import the
   package of a candidate, gopls also searches the ordinary files of the
   importing package. A profile without test variants does not see that import

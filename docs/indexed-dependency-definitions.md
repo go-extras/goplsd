@@ -33,8 +33,12 @@ declaration check at a time under the caller's context and byte budget.
 Cached lookups require neither source reads nor acquisition of that slot.
 Each compatible engine retains at most 128 declaration memos under a 2 MiB
 accounting budget and evicts the oldest first. Entries hold declaration spans
-or a stable refusal. The status reports memo count, span count, and charged
-bytes. Source changes and cancellation stay eligible for a fresh attempt.
+and the method sets of the package, or a stable refusal. A reference query that
+starts on a method of the dependency uses the method sets; see the
+[method-reference report](indexed-method-reference-results.md#semantic-scope).
+When they do not fit into the budget, the entry keeps only the spans, and such
+a query checks the package again. The status reports memo count, span count,
+and charged bytes. Source changes and cancellation stay eligible for a fresh attempt.
 An outdated pinned source requires reattachment to the current dependency
 inputs. Dependency inventories follow the established validation boundaries.
 
@@ -59,8 +63,9 @@ attachment to the newly selected version.
 
 `TestDependencyDefinitionRefusesUnavailablePinnedSource` covers deleted
 source and different bytes with the same size and timestamp when recovering a
-cold declaration. Workspace-only references remain available without
-loading the declaration. The test also checks cancellation while the cold
+cold declaration. Workspace-only references to anything but a method remain
+available without loading the declaration. `TestMethodReferencesRefuseAnUnavailableDependency`
+covers the refusal for a method. The first test also checks cancellation while the cold
 slot is occupied, memoization of stable budget refusals, and the absence of
 new external inventory observations. `TestDependencyDefinitionMemoBounds`
 checks count eviction and the byte limit.
@@ -83,7 +88,8 @@ The graph contained 188 dependency packages and 1,111 selected dependency
 files. Their measured proof payload was 68,547 bytes, counting directory and
 file names, digests and sizes. The one queried package retained 626
 declarations with a cache charge of 124,228 bytes. That charge includes
-estimated map storage and ownership of strings. The timings cover the
+estimated map storage and ownership of strings. With the method sets, which
+were added later, the charge of the same package is 392,297 bytes. The timings cover the
 engine lookup. Transport, workspace validation, and response encoding
 belong to the separate end-to-end gates.
 

@@ -32,16 +32,21 @@ type dependencySource struct {
 	files     []dependencyFile
 }
 
-// Bound both declaration records and negative memos. Entries contain only
-// strings and coordinates, so eviction cannot keep an artifact live.
+// Bound declaration records, method facts and negative memos. Entries contain
+// only strings, coordinates and method sets made of strings, so they cannot
+// keep an artifact live.
 const (
 	maxDependencyMemoBytes   = 2 << 20
 	maxDependencyMemoEntries = 128
 )
 
 type dependencyMemo struct {
+	// declarations is nil when the package could not be checked.
 	declarations map[string]Span
-	bytes        int
+	// methods holds the facts of the exported methods that the package
+	// declares. It is nil when they did not fit into the cache.
+	methods map[string]methodFact
+	bytes   int
 }
 
 type dependencyNavigator struct {
@@ -65,13 +70,19 @@ func (n *dependencyNavigator) cached(key string) (dependencyMemo, bool) {
 }
 
 // cache accounts conservatively for table storage and owned strings. A single
-// larger declaration set can still answer its caller without being retained.
-func (n *dependencyNavigator) cache(key string, declarations map[string]Span) {
-	bytes := 64 + len(key)
-	for symbol, span := range declarations {
-		bytes += 96 + len(symbol) + len(span.File)
+// larger set can still answer its caller without being retained. When only
+// the method facts are too large, the declarations are retained without them.
+func (n *dependencyNavigator) cache(key string, memo dependencyMemo) {
+	memo.bytes = 64 + len(key)
+	for symbol, span := range memo.declarations {
+		memo.bytes += 96 + len(symbol) + len(span.File)
 	}
-	if bytes > maxDependencyMemoBytes {
+	if methods := dependencyMethodBytes(memo.methods); memo.bytes+methods <= maxDependencyMemoBytes {
+		memo.bytes += methods
+	} else {
+		memo.methods = nil
+	}
+	if memo.bytes > maxDependencyMemoBytes {
 		return
 	}
 	n.mu.Lock()
@@ -79,16 +90,43 @@ func (n *dependencyNavigator) cache(key string, declarations map[string]Span) {
 	if _, cached := n.entries[key]; cached {
 		return
 	}
-	for len(n.order) >= maxDependencyMemoEntries || n.bytes+bytes > maxDependencyMemoBytes {
+	for len(n.order) >= maxDependencyMemoEntries || n.bytes+memo.bytes > maxDependencyMemoBytes {
 		n.evictOldest()
 	}
 	if n.entries == nil {
 		n.entries = make(map[string]dependencyMemo)
 	}
-	n.entries[key] = dependencyMemo{declarations: declarations, bytes: bytes}
+	n.entries[key] = memo
 	n.order = append(n.order, key)
-	n.bytes += bytes
-	n.spans += len(declarations)
+	n.bytes += memo.bytes
+	n.spans += len(memo.declarations)
+}
+
+// dependencyMethodBytes counts each descriptor and receiver once. A parsed
+// fingerprint takes several times the length of its text.
+func dependencyMethodBytes(methods map[string]methodFact) int {
+	bytes := 0
+	descriptors := make(map[*methodDescriptor]struct{})
+	describe := func(descriptor *methodDescriptor) {
+		if _, counted := descriptors[descriptor]; !counted {
+			descriptors[descriptor] = struct{}{}
+			bytes += 96 + len(descriptor.id) + 8*len(descriptor.fingerprint)
+		}
+	}
+	receivers := make(map[*receiverMethodSet]struct{})
+	for symbol, fact := range methods {
+		bytes += 64 + len(symbol)
+		describe(fact.descriptor)
+		if _, counted := receivers[fact.receiver]; counted {
+			continue
+		}
+		receivers[fact.receiver] = struct{}{}
+		bytes += 64 + 8*len(fact.receiver.methods)
+		for _, method := range fact.receiver.methods {
+			describe(method)
+		}
+	}
+	return bytes
 }
 
 // evictOldest requires the cache lock.
@@ -174,9 +212,49 @@ func dependencySymbol(symbol string) bool {
 	return ok && (strings.HasPrefix(tail, "package\x00") || strings.HasPrefix(tail, "object\x00"))
 }
 
+// methodSymbol reports whether symbol names a method by its object path, in
+// which the last step to a method is the letter M and an index.
+func methodSymbol(symbol string) bool {
+	_, path, ok := strings.Cut(symbol, "\x00object\x00")
+	step := strings.TrimRight(path, "0123456789")
+	return ok && step != path && strings.HasSuffix(step, "M") && strings.Contains(step, ".")
+}
+
 func (s *snapshot) dependencyDefinition(ctx context.Context, symbol string) (Span, bool, error) {
+	memo, found, err := s.dependencyDeclarations(ctx, symbol, false)
+	if err != nil || !found {
+		return Span{}, false, err
+	}
+	return memo.find(symbol, ctx.Err())
+}
+
+// dependencyMethod returns the fact of a method that a dependency without
+// facts declares. The verified source of the dependency supplies it, as it
+// does for the definition. The call fails with ErrUnsupported when that source
+// is not available, because the index then cannot say which methods of the
+// workspace correspond.
+func (s *snapshot) dependencyMethod(ctx context.Context, symbol string) (methodFact, error) {
+	memo, found, err := s.dependencyDeclarations(ctx, symbol, true)
+	if err != nil {
+		return methodFact{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return methodFact{}, err
+	}
+	fact, declared := memo.methods[symbol]
+	if !found || !declared {
+		return methodFact{}, fmt.Errorf("%w: the dependency that declares the method could not be verified", ErrUnsupported)
+	}
+	return fact, nil
+}
+
+// dependencyDeclarations returns what the package that symbol names declares.
+// With methods set, it checks the package again when the cache holds only its
+// declarations. It finds nothing for a package that is not a dependency
+// outside the workspace.
+func (s *snapshot) dependencyDeclarations(ctx context.Context, symbol string, methods bool) (dependencyMemo, bool, error) {
 	if s.dependencyNavigation == nil || !dependencySymbol(symbol) {
-		return Span{}, false, nil
+		return dependencyMemo{}, false, nil
 	}
 	path, _, _ := strings.Cut(symbol, "\x00")
 	pkg, changed := s.delta[path]
@@ -184,27 +262,31 @@ func (s *snapshot) dependencyDefinition(ctx context.Context, symbol string) (Spa
 		pkg = s.base[path]
 	}
 	if pkg.artifact == nil || pkg.workspace || pkg.canonicalPath(path) != path || pkg.artifact.dependency == nil {
-		return Span{}, false, nil
+		return dependencyMemo{}, false, nil
 	}
 	navigation := s.dependencyNavigation
 	key := pkg.artifact.key
-	if memo, ok := navigation.cached(key); ok {
-		return memo.find(symbol, ctx.Err())
+	cached := func() (dependencyMemo, bool) {
+		memo, ok := navigation.cached(key)
+		return memo, ok && (!methods || memo.methods != nil || memo.declarations == nil)
+	}
+	if memo, ok := cached(); ok {
+		return memo, true, nil
 	}
 	select {
 	case navigation.coldSlot <- struct{}{}:
 		defer func() { <-navigation.coldSlot }()
 	case <-ctx.Done():
-		return Span{}, false, ctx.Err()
+		return dependencyMemo{}, false, ctx.Err()
 	}
-	if memo, ok := navigation.cached(key); ok {
-		return memo.find(symbol, ctx.Err())
+	if memo, ok := cached(); ok {
+		return memo, true, nil
 	}
-	locations, stableFailure, err := s.loadDependencyDeclarations(ctx, path, pkg.artifact.dependency)
+	memo, stableFailure, err := s.loadDependencyDeclarations(ctx, path, pkg.artifact.dependency)
 	if err == nil || stableFailure && ctx.Err() == nil {
-		navigation.cache(key, locations)
+		navigation.cache(key, memo)
 	}
-	return (dependencyMemo{declarations: locations}).find(symbol, ctx.Err())
+	return memo, true, nil
 }
 
 func (m dependencyMemo) find(symbol string, err error) (Span, bool, error) {
@@ -230,11 +312,11 @@ func (s *snapshot) linkOptions(dir string) watch.Options {
 	return s.external.options
 }
 
-func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, dependency *dependencySource) (map[string]Span, bool, error) {
+func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, dependency *dependencySource) (dependencyMemo, bool, error) {
 	remaining := s.dependencyNavigation.maxBytes
 	version, err := dependency.read(ctx, path, s.linkOptions(dependency.dir), &remaining)
 	if err != nil {
-		return nil, errors.Is(err, ErrInputBudget), err
+		return dependencyMemo{}, errors.Is(err, ErrInputBudget), err
 	}
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package),
 		artifacts: make(map[string]*artifact), packagePaths: make(map[string]string),
@@ -256,28 +338,32 @@ func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, 
 		return ctx.Err() == nil
 	})
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return dependencyMemo{}, false, err
 	}
 	_, info, err := batch.checkTypes(version, nil)
 	if err != nil {
 		// Parser and checker failures on verified source are stable, provided
 		// every import completed. An unavailable import can be transient.
-		return nil, !batch.importFailed, err
+		return dependencyMemo{}, !batch.importFailed, err
 	}
 	data := make(map[string][]byte, len(version.sources))
 	for _, src := range version.sources {
 		data[src.name] = src.data
 	}
-	locations := make(map[string]Span)
+	memo := dependencyMemo{declarations: make(map[string]Span), methods: make(map[string]methodFact)}
+	methods := newMethodBuilder(batch.packagePaths)
 	var encoder objectpath.Encoder
 	for ident, obj := range info.Defs {
 		if obj != nil && obj.Exported() && supported(obj) {
 			key := symbolWithPackagePaths(batch.fset, &encoder, obj, batch.packagePaths)
 			if dependencySymbol(key) {
 				start, end := batch.fset.PositionFor(ident.Pos(), false), batch.fset.PositionFor(ident.End(), false)
-				locations[key] = physicalSpan(start, end, data[start.Filename])
+				memo.declarations[key] = physicalSpan(start, end, data[start.Filename])
+				if fn, ok := obj.(*types.Func); ok && fn.Signature().Recv() != nil {
+					memo.methods[key] = methods.declared(fn, key)
+				}
 			}
 		}
 	}
-	return locations, false, nil
+	return memo, false, nil
 }

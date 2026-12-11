@@ -4,11 +4,11 @@ import (
 	"slices"
 )
 
-// importGraph records which packages of a snapshot import which. It keeps
-// only the workspace packages and the packages that depend on one, because a
-// search never asks who imports anything else. Packages are named by their
-// import path in the Go command's listing, so a package and its test variants
-// are separate. It is immutable, and snapshots with equal graphs share one.
+// importGraph records which packages of a snapshot import which. It includes
+// the dependencies, because a search can start on a method that one of them
+// declares. Packages are named by their import path in the Go command's
+// listing, so a package and its test variants are separate. It is immutable,
+// and snapshots with equal graphs share one.
 type importGraph struct {
 	names []string // sorted
 	// The importers of names[i] are importers[offsets[i]:offsets[i+1]].
@@ -29,12 +29,9 @@ func newImportGraph(order []packageInput) *importGraph {
 			imported = append(imported, name)
 		}
 		imported = slices.DeleteFunc(imported, func(name string) bool {
-			_, kept := importers[name]
-			return !kept
+			_, listed := importers[name]
+			return !listed
 		})
-		if pkg.DepOnly && len(imported) == 0 {
-			continue
-		}
 		importers[pkg.ImportPath] = nil
 		slices.Sort(imported)
 		for _, name := range slices.Compact(imported) {
@@ -57,7 +54,7 @@ func newImportGraph(order []packageInput) *importGraph {
 	return graph
 }
 
-// node returns the position of a package, or -1 when the graph leaves it out.
+// node returns the position of a package, or -1 when the listing lacks it.
 func (g *importGraph) node(name string) int32 {
 	at, found := slices.BinarySearch(g.names, name)
 	if !found {
