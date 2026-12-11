@@ -2,15 +2,18 @@ package semanticindex
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -885,6 +888,283 @@ func use(wrapped Wrapped, pinger Pinger) {
 				index := queryFixture(t, layout, item.text)
 				query := fixtureQuery(item.text, item.anchor, strings.Index(item.anchor, ".")+1)
 				result, err := index.Lookup(t.Context(), query, true)
+				if err != nil || len(result.Locations) != item.want {
+					t.Fatalf("%s: references = %+v, %v; want %d locations", item.name, result, err, item.want)
+				}
+			}
+		})
+	}
+}
+
+// fixturePackage is a package of queryPackagesFixture. A test variant is
+// named "path [path.test]" and holds all the files of its package.
+type fixturePackage struct {
+	name      string
+	files     map[string]string
+	workspace bool
+}
+
+// queryPackagesFixture checks the packages in order, each importing only
+// packages before it, and indexes them in one snapshot. The engine searches
+// only workspace packages for candidates and references.
+func queryPackagesFixture(t *testing.T, layout string, packages ...fixturePackage) *Engine {
+	t.Helper()
+	imports := make(map[string]*artifact)
+	base := make(packageSet, len(packages))
+	var order []packageInput
+	for _, pkg := range packages {
+		path := binding{}.canonicalPath(pkg.name)
+		batch := &packageBatch{
+			fset: token.NewFileSet(), packages: make(map[string]*types.Package),
+			artifacts: maps.Clone(imports), stats: &Work{StageNanos: make(map[string]int64)},
+			layout: layout,
+		}
+		var sources []source
+		for _, name := range slices.Sorted(maps.Keys(pkg.files)) {
+			sources = append(sources, source{name: name, data: []byte(pkg.files[name])})
+		}
+		payload, err := batch.check(packageVersion{
+			input: packageInput{Name: filepath.Base(path), ImportPath: path}, sources: sources,
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", pkg.name, err)
+		}
+		if path == pkg.name {
+			imports[path] = payload
+		}
+		base[pkg.name] = binding{artifact: payload, workspace: pkg.workspace}
+		order = append(order, packageInput{ImportPath: pkg.name, DepOnly: !pkg.workspace, Imports: fixtureImports(t, sources)})
+	}
+	current := &snapshot{packageSnapshot: packageSnapshot{base: base}, checkout: "fixture", number: 1, imports: newImportGraph(order)}
+	return &Engine{checkouts: map[string]*checkout{
+		"fixture": {current: 1, versions: map[uint64]*snapshot{1: current}},
+	}}
+}
+
+func fixtureImports(t *testing.T, sources []source) []string {
+	t.Helper()
+	var imports []string
+	for _, src := range sources {
+		file, err := parser.ParseFile(token.NewFileSet(), src.name, src.data, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range file.Imports {
+			path, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			imports = append(imports, path)
+		}
+	}
+	slices.Sort(imports)
+	return slices.Compact(imports)
+}
+
+// Native gopls searches the declaring package of a queried method, and its
+// test variant, for uses of every method whose receiver implements, or is
+// implemented by, the queried receiver. A named interface that only another
+// package offers is such a receiver: error, or one declared outside the
+// indexed workspace packages. A query is refused when such a use corresponds
+// and no candidate already made its method a target; otherwise it stays
+// complete. Native gopls does not find these uses in other packages, and
+// neither does the index. The expected counts are those of the pinned gopls.
+func TestMethodReferencesRefuseCorrespondingExternalInterfaceUses(t *testing.T) {
+	const dependency = `package dep
+
+type Stringer interface{ String() string }
+`
+	// name declares the queried method and calls it.
+	const name = `package fixture
+
+type Name struct{}
+
+func (Name) String() string { return "" }
+
+func use(name Name) string { return name.String() }
+`
+	external := fixturePackage{name: "example.test/dep", files: map[string]string{"dep/dep.go": dependency}}
+	workspaceDependency := external
+	workspaceDependency.workspace = true
+	fixture := func(text string) fixturePackage {
+		return fixturePackage{name: "fixture", files: map[string]string{"fixture.go": text}, workspace: true}
+	}
+	const importsName = `package fixture
+
+import "example.test/dep"
+
+type Name struct{}
+
+func (Name) String() string { return "" }
+
+func use(stringer dep.Stringer, name Name) {
+	_ = stringer.String()
+	_ = name.String()
+}
+`
+	type fixtureCase struct {
+		name         string
+		packages     []fixturePackage
+		file, anchor string
+		// want is the number of locations; 0 expects a refusal.
+		want int
+	}
+	cases := []fixtureCase{
+		{"predeclared interface", []fixturePackage{fixture(`package fixture
+
+type MyErr struct{}
+
+func (MyErr) Error() string { return "" }
+
+func use(err error, mine MyErr) {
+	_ = err.Error()
+	_ = mine.Error()
+}
+`)}, "fixture.go", "mine.Error()", 0},
+		{"interface query", []fixturePackage{fixture(`package fixture
+
+type Messenger interface{ Error() string }
+
+func use(err error, messenger Messenger) {
+	_ = err.Error()
+	_ = messenger.Error()
+}
+`)}, "fixture.go", "messenger.Error()", 0},
+		// The type parameter offers error.Error, which the index cannot name.
+		{"predeclared type parameter constraint", []fixturePackage{fixture(`package fixture
+
+type MyErr struct{}
+
+func (MyErr) Error() string { return "" }
+
+func call[T error](value T) string { return value.Error() }
+
+func use(mine MyErr) string { return mine.Error() }
+`)}, "fixture.go", "mine.Error()", 0},
+		{"imported interface", []fixturePackage{external, fixture(importsName)}, "fixture.go", "name.String()", 0},
+		{"embedded in a struct", []fixturePackage{external, fixture(`package fixture
+
+import "example.test/dep"
+
+type Holder struct{ dep.Stringer }
+
+type Name struct{}
+
+func (Name) String() string { return "" }
+
+func use(holder Holder, name Name) {
+	_ = holder.String()
+	_ = name.String()
+}
+`)}, "fixture.go", "name.String()", 0},
+		{"test variant", []fixturePackage{external, fixture(name), {
+			name: "fixture [fixture.test]", workspace: true, files: map[string]string{
+				"fixture.go": name,
+				"fixture_test.go": `package fixture
+
+import "example.test/dep"
+
+func useInTest(stringer dep.Stringer) string { return stringer.String() }
+`,
+			},
+		}}, "fixture.go", "name.String()", 0},
+		{"query in another package", []fixturePackage{external, fixture(importsName), {
+			name: "other", workspace: true, files: map[string]string{"other/other.go": `package other
+
+import "fixture"
+
+func call(name fixture.Name) string { return name.String() }
+`},
+		}}, "other/other.go", "name.String()", 0},
+		{"no correspondence", []fixturePackage{fixture(`package fixture
+
+type Code struct{}
+
+func (Code) Error() int { return 0 }
+
+func use(err error, code Code) {
+	_ = err.Error()
+	_ = code.Error()
+}
+`)}, "fixture.go", "code.Error()", 2},
+		// Uses in another package or in the external test package are
+		// found only through the concrete type.
+		{"other packages", []fixturePackage{external, fixture(name), {
+			name: "other", workspace: true, files: map[string]string{"other/other.go": `package other
+
+import (
+	"example.test/dep"
+	"fixture"
+)
+
+func call(stringer dep.Stringer, name fixture.Name) {
+	_ = stringer.String()
+	_ = name.String()
+}
+`},
+		}, {
+			name: "fixture_test [fixture.test]", workspace: true, files: map[string]string{"fixture_external_test.go": `package fixture_test
+
+import (
+	"example.test/dep"
+	"fixture"
+)
+
+func call(stringer dep.Stringer, name fixture.Name) {
+	_ = stringer.String()
+	_ = name.String()
+}
+`},
+		}}, "fixture.go", "name.String()", 4},
+		// A workspace package offers its interface as a candidate.
+		{"workspace interface", []fixturePackage{workspaceDependency, fixture(importsName)}, "fixture.go", "name.String()", 3},
+		// The declared interface and the type parameter offer the method of
+		// the interface they embed or are constrained by.
+		{"embedded in a declared interface", []fixturePackage{external, fixture(`package fixture
+
+import "example.test/dep"
+
+type Wide interface{ dep.Stringer }
+
+type Name struct{}
+
+func (Name) String() string { return "" }
+
+func use(wide Wide, name Name) {
+	_ = wide.String()
+	_ = name.String()
+}
+`)}, "fixture.go", "name.String()", 3},
+		{"imported type parameter constraint", []fixturePackage{external, fixture(`package fixture
+
+import "example.test/dep"
+
+type Name struct{}
+
+func (Name) String() string { return "" }
+
+func call[T dep.Stringer](value T) string { return value.String() }
+
+func use(name Name) string { return name.String() }
+`)}, "fixture.go", "name.String()", 3},
+	}
+	for _, layout := range []string{"plain", "dense", "postings"} {
+		t.Run(layout, func(t *testing.T) {
+			for _, item := range cases {
+				index := queryPackagesFixture(t, layout, item.packages...)
+				var text string
+				for _, pkg := range item.packages {
+					text = cmp.Or(text, pkg.files[item.file])
+				}
+				query := Query{Checkout: "fixture", Generation: 1, File: item.file,
+					Offset: strings.Index(text, item.anchor) + strings.Index(item.anchor, ".") + 1, IncludeDeclaration: true}
+				result, err := index.Lookup(t.Context(), query, true)
+				if item.want == 0 {
+					if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), methodExternalInterfaceUse.String()) {
+						t.Fatalf("%s: references = %+v, %v; want an external interface refusal", item.name, result, err)
+					}
+					continue
+				}
 				if err != nil || len(result.Locations) != item.want {
 					t.Fatalf("%s: references = %+v, %v; want %d locations", item.name, result, err, item.want)
 				}

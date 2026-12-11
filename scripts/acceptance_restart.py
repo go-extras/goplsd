@@ -512,8 +512,11 @@ def await_rebind(path, stale, daemon, timeout):
 
 
 @contextmanager
-def service(args, spec, env, root, trace, directory, store=None):
+def service(args, spec, env, root, trace, directory, store=None, before_attach=None):
     """Run one daemon lifetime and one indexed MCP client in an owned runtime.
+
+    before_attach runs after the daemon has opened its store and registered
+    the project, and before a client makes it analyze and save packages.
 
     This follows navigation.product_session, but the caller keeps the runtime
     directory across lifetimes and may prepare it, as a restarted daemon would.
@@ -533,6 +536,8 @@ def service(args, spec, env, root, trace, directory, store=None):
         if stale is not None:
             await_rebind(directory / "broker.sock", stale, daemon, args.timeout)
         project = scale_request_path.control(options, directory, env, "project", "add", "--config", config)["id"]
+        if before_attach is not None:
+            before_attach()
         command = [args.broker, "mcp", "--root", root, "--runtime-dir", directory, "--indexed"]
         with scale.process(command, env, root, "restart-indexed", trace.tree) as proc:
             peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=False)
@@ -886,7 +891,7 @@ class Scenarios:
             lives["edited"] = life_evidence(recovered["edit"])
         return {"status": status, "reason": reason, "fillerBytes": filled,
                 "fullStart": full["index"].get("artifactStoreUnavailable"),
-                "fillingStore": filling["index"].get("artifactStore"),
+                "fillingStore": filling["index"].get("artifactStore"), "fillingFillerBytes": filling["fillerBytes"],
                 "recovery": recovery_evidence(recovered), "lives": lives}
 
     def recovered_life(self, directory, store, tree):
@@ -926,15 +931,22 @@ class Scenarios:
                 "runtime": trace.record()}
 
     def filling_life(self, directory, store, filler):
-        """Open the store with space, fill the file system, then analyze and save."""
+        """Open the store with space, fill the file system, then analyze and save.
+
+        Attaching the client starts the first load, and the persister commits
+        its artifacts in chunks while that load runs. A file system filled
+        after the attach would already hold most of the store, and removing
+        the filler would free nothing for the next lifetime.
+        """
+        filled = []
         with runtime.Trace() as trace, \
-                service(self.args, self.spec, self.env, self.tree[0], trace, directory, store) as (peer, _, project):
-            fill(filler)
+                service(self.args, self.spec, self.env, self.tree[0], trace, directory, store,
+                        before_attach=lambda: filled.append(fill(filler))) as (peer, _, project):
             observed = self.answers(peer, trace, directory)
             saved = indexed_scale.wait_for_saves(self.args, directory, self.env)
             state = scale_request_path.control(self.args, directory, self.env, "status")
         return {"answers": observed, "saved": saved, "index": state.get("index") or {}, "project": project,
-                "runtime": trace.record()}
+                "fillerBytes": filled[0], "runtime": trace.record()}
 
     def key_change_embedded(self):
         """Changing only an embedded file re-keys its packages; reverting it restores them."""

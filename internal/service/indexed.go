@@ -127,8 +127,20 @@ func indexedSpec(resolved workspace.Context, spec manager.Spec) (manager.Spec, e
 		spec.ShardKey = fmt.Sprintf("%sworkspace-%x", indexedPrefix, sha256.Sum256(profileInputs))
 	}
 	spec.Indexed, spec.IndexTags, spec.IndexTests = true, tags, profile.IndexTests
-	spec.IndexGoHeaders = resolved.HasDirectGoSDK() && (profile.GoVersion == "go1.26.11" || profile.GoVersion == "go1.27.4")
+	spec.IndexGoHeaders = resolved.HasDirectGoSDK() && qualifiedLoader(profile.GoVersion)
 	return spec, nil
+}
+
+// qualifiedLoader reports whether the package loader of this Go release is
+// known to select files by their headers alone. Another release gets full
+// hashes and no saved package graph. docs/development.md describes how to add
+// a release.
+func qualifiedLoader(goVersion string) bool {
+	switch goVersion {
+	case "go1.26.11", "go1.27.4", "go1.27.5":
+		return true
+	}
+	return false
 }
 
 // Only directoryFilters changes which sources the index selects. The other
@@ -353,6 +365,7 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 			ModuleRoots: spec.ModuleRoots, ModulePaths: spec.IndexModulePaths, VendorRoot: spec.IndexVendorRoot,
 			SourceRoots: spec.ReadRoots, ExcludedRoots: spec.ExcludedRoots, FilterDirectories: len(spec.Filters) != 0}
 	}
+	selection.CheckoutRoot = spec.CheckoutRoot
 	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders, selection)
 	if err != nil {
 		p.release(spec.ShardKey, group)

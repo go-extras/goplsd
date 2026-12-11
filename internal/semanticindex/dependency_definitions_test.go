@@ -117,7 +117,7 @@ func TestDependencyDefinitionRefusesUnavailablePinnedSource(t *testing.T) {
 func TestDependencyDefinitionMemoBounds(t *testing.T) {
 	navigator := &dependencyNavigator{}
 	for index := range maxDependencyMemoEntries + 1 {
-		navigator.cache(fmt.Sprint(index), map[string]Span{"Value": {File: "value.go"}})
+		navigator.cache(fmt.Sprint(index), dependencyMemo{declarations: map[string]Span{"Value": {File: "value.go"}}})
 	}
 	if _, ok := navigator.cached("0"); ok {
 		t.Fatal("oldest declaration memo was retained")
@@ -126,7 +126,7 @@ func TestDependencyDefinitionMemoBounds(t *testing.T) {
 		t.Fatalf("unexpected declaration cache ownership: %d entries, %d spans, %d bytes", entries, spans, bytes)
 	}
 	large := map[string]Span{strings.Repeat("x", maxDependencyMemoBytes): {File: "value.go"}}
-	navigator.cache("large", large)
+	navigator.cache("large", dependencyMemo{declarations: large})
 	if _, ok := navigator.cached("large"); ok {
 		t.Fatal("oversized declaration memo was retained")
 	}

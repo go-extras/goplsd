@@ -21,7 +21,7 @@ import (
 // test fails until it gets one.
 const (
 	artifactMagic         = "GPLSDART"
-	artifactFormatVersion = 3
+	artifactFormatVersion = 6
 	artifactHeaderSize    = len(artifactMagic) + 2
 )
 
@@ -45,7 +45,8 @@ const (
 const (
 	receiverInterface = 1 << iota
 	receiverSearchCandidate
-	receiverFlags = receiverInterface | receiverSearchCandidate
+	receiverLocalOnly
+	receiverFlags = receiverInterface | receiverSearchCandidate | receiverLocalOnly
 )
 
 // Minimum encoded sizes bound every count by the bytes that remain, so a
@@ -297,7 +298,7 @@ func (w *artifactWriter) putMethods(methods methodIndex) {
 	}
 	receivers := make(map[*receiverMethodSet]int)
 	var receiverOrder []*receiverMethodSet
-	all := slices.Concat(methods.facts, methods.memberships, methods.anonymousUses)
+	all := slices.Concat(methods.lists()...)
 	for _, fact := range all {
 		if fact.descriptor == nil || fact.receiver == nil {
 			w.err = cmp.Or(w.err, fmt.Errorf("%w: incomplete method fact", errArtifactLayout))
@@ -332,10 +333,13 @@ func (w *artifactWriter) putMethods(methods methodIndex) {
 		if receiver.searchCandidate {
 			flags |= receiverSearchCandidate
 		}
+		if receiver.localOnly {
+			flags |= receiverLocalOnly
+		}
 		w.putUint(flags)
 		w.putUint(uint64(receiver.refusal))
 	}
-	for _, facts := range [][]methodFact{methods.facts, methods.memberships, methods.anonymousUses} {
+	for _, facts := range methods.lists() {
 		w.putLength(len(facts))
 		for _, fact := range facts {
 			w.putString(fact.symbol)
@@ -693,6 +697,7 @@ func (r *artifactReader) readMethods() methodIndex {
 		}
 		receiver.isInterface = flags&receiverInterface != 0
 		receiver.searchCandidate = flags&receiverSearchCandidate != 0
+		receiver.localOnly = flags&receiverLocalOnly != 0
 		receiver.refusal = r.readRefusal()
 		receivers[i] = receiver
 	}
@@ -715,13 +720,18 @@ func (r *artifactReader) readMethods() methodIndex {
 	facts := readFacts()
 	memberships := readFacts()
 	anonymousUses := readFacts()
+	externalUses := readFacts()
+	concreteUses := readFacts()
 	// A query finds the uses of a method ID by binary search. A use it
 	// missed would turn a refusal into an incomplete answer.
-	if !slices.IsSortedFunc(anonymousUses, func(left, right methodFact) int {
-		return cmp.Compare(left.descriptor.id, right.descriptor.id)
-	}) {
-		r.fail()
-		return methodIndex{}
+	for _, uses := range [][]methodFact{anonymousUses, externalUses, concreteUses} {
+		if !slices.IsSortedFunc(uses, func(left, right methodFact) int {
+			return cmp.Compare(left.descriptor.id, right.descriptor.id)
+		}) {
+			r.fail()
+			return methodIndex{}
+		}
 	}
-	return methodIndex{facts: facts, memberships: memberships, anonymousUses: anonymousUses}
+	return methodIndex{facts: facts, memberships: memberships, anonymousUses: anonymousUses, externalUses: externalUses,
+		concreteUses: concreteUses}
 }

@@ -18,8 +18,9 @@ import (
 var ErrUnobservedSource = errors.New("selected file was not observed")
 
 // SavedSource contains bytes proven against a checkout inventory and their
-// physical path. ChargedBytes is the read's reserved byte budget, including
-// when a file fails its proof after the read starts.
+// physical path. A linked file outside the read roots has only its link name,
+// so Physical then repeats that name. ChargedBytes is the read's reserved byte
+// budget, including when a file fails its proof after the read starts.
 type SavedSource struct {
 	Physical     string
 	Data         []byte
@@ -39,6 +40,9 @@ func ReadSelectedSource(ctx context.Context, options Options, snapshot Snapshot,
 	if !permitted {
 		return SavedSource{}, failure(contract.CodePermissionDenied, nil)
 	}
+	if _, linked := snapshot.LinkedFile(path); linked {
+		return readLinkedSource(ctx, snapshot, path, maxBytes)
+	}
 	reader, err := openSelectedSources(ctx, options, snapshot)
 	if err != nil {
 		return SavedSource{}, err
@@ -50,6 +54,23 @@ func ReadSelectedSource(ctx context.Context, options Options, snapshot Snapshot,
 		}
 	}()
 	return reader.read(path, maxBytes)
+}
+
+func readLinkedSource(ctx context.Context, snapshot Snapshot, path string, maxBytes int64) (SavedSource, error) {
+	data, _, err := snapshot.ReadAliasedFile(ctx, path, maxBytes)
+	if errors.Is(err, safefs.ErrTooLarge) {
+		return SavedSource{}, err
+	}
+	source := SavedSource{ChargedBytes: snapshot.Entries[path].Size}
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// The inventory observed this link and its target.
+			err = safefs.ErrChanged
+		}
+		return source, err
+	}
+	source.Physical, source.Data = path, data
+	return source, nil
 }
 
 type selectedSourceReader struct {

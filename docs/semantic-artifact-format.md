@@ -1,6 +1,6 @@
 # Semantic artifact format
 
-This document describes version 3. The engine restores and saves payloads through an
+This document describes version 6. The engine restores and saves payloads through an
 optional persister, which the service configures only with the
 [persistent artifact store](semantic-artifact-store.md#default-location-and-overrides).
 It is the first step of the #122 prototype, the canonical artifact format in the
@@ -62,13 +62,26 @@ The body holds, in order:
    method index.
 
 The method index writes each method descriptor and each receiver method set
-once, in the order of first use, and the facts, memberships, and anonymous
-interface uses refer to them by position. Each receiver stores its method
-descriptors in strictly increasing method ID order. The anonymous interface
-uses are the methods of anonymous interfaces that the package calls, in method
-ID order; a reference query refuses when one in the declaring package
-corresponds to the queried method and is not already a target. A restored
-index shares these records as a built one does.
+once, in the order of first use, and the facts, memberships, anonymous
+interface uses, external interface uses, and external concrete uses refer to
+them by position. Each receiver stores its method descriptors in strictly
+increasing method ID order, its flags, and its refusal. Flag bit 0 marks an
+interface and bit 1 a correspondence candidate, which an alias is not. Bit
+2, added in version 5, marks a type parameter or a function-local type,
+which is a candidate only in the declaring package of the queried method.
+The anonymous interface uses are the methods of anonymous interfaces that
+the package calls. The external interface uses, added in version 4, are the
+methods it calls of named interfaces that another package declares or that
+are predeclared, such as `error`. A reference query refuses when a use in
+either list, in the declaring package, corresponds to the queried method and
+is not already a target. The external concrete uses, added in version 6, are
+the methods that the package calls on concrete types of other packages, if
+they correspond to an interface method that the package declares. When one
+instance of a generic type corresponds, the list holds every called
+instance. Their receivers hold only the methods that an interface of the
+package names. A reference query counts their references in the declaring
+package. Each of the three lists is in method ID order. A restored index
+shares these records as a built one does.
 
 Only the postings layout, which the product uses, is represented. Encoding
 the plain or the uncompressed dense layout of the tests fails.
@@ -111,8 +124,9 @@ whose digest matches from making a lookup index out of range or panic:
 - every reference row decodes completely as a lookup would decode it, and
   the decoded total equals the stored reference count;
 - map entries are in ascending order without repeats;
-- method refusals are known values;
-- anonymous interface uses are in method ID order;
+- receiver flags and method refusals are known values;
+- anonymous interface, external interface, and external concrete uses are
+  each in method ID order;
 - no bytes follow the body.
 
 The reader copies what it keeps and does not retain the payload. Any error
@@ -160,10 +174,13 @@ start tries again.
 
 Any change to the body or to the meaning of a field needs a new version. The
 golden vector test freezes the bytes for the current version. A new version
-records its own vector. Payloads of versions 1 and 2 are refused and their
-packages are recomputed. Version 3 added the anonymous interface uses. The fuzz test signs arbitrary bodies, so it exercises the
-structural checks instead of the digest. Every body it accepts must encode
-again and decode to an equal artifact.
+records its own vector. Payloads of versions 1 to 5 are refused and their
+packages are recomputed. Version 3 added the anonymous interface uses,
+version 4 the external interface uses, version 5 the receiver flag for type
+parameters and function-local types, and version 6 the external concrete
+uses. The fuzz test signs arbitrary bodies, so it exercises the structural
+checks instead of the digest. Every body it accepts must encode again and
+decode to an equal artifact.
 
 ```sh
 go test ./internal/semanticindex -run 'TestArtifactFormat|FuzzParseArtifact'
