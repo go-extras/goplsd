@@ -82,3 +82,110 @@ func TestIndexedMCPReusesRetainedGraphForBodyEdit(t *testing.T) {
 	c.Assert(after.ExternalInputBorrows, qt.Equals, reused.ExternalInputBorrows)
 	c.Assert(after.SpeculativeReuses, qt.Equals, reused.SpeculativeReuses)
 }
+
+// Edits reuse the graph whatever the profile selects besides its root module.
+func TestIndexedMCPReusesRetainedGraphForSelectedSources(t *testing.T) {
+	const library = "package shared\n\nimport \"strings\"\n\nfunc before() { _ = strings.Builder{} }\n\nfunc Shared() int { before(); return 1 }\n"
+	const caller = "package use\n\nimport \"example.test/shared\"\n\nfunc Use() int { return shared.Shared() }\n"
+	nested := map[string]string{
+		"go.mod":        "module example.test/shared\n\ngo 1.26.11\n",
+		"shared.go":     library,
+		"nested/go.mod": "module example.test/shared/nested\n\ngo 1.26.11\n\nrequire example.test/shared v0.0.0\n\nreplace example.test/shared => ../\n",
+		"nested/use.go": caller,
+	}
+	for _, test := range []struct {
+		name    string
+		files   map[string]string
+		root    string
+		filters []string
+		profile project.Profile
+		edited  string
+	}{
+		{
+			name: "directory filters", edited: "shared/shared.go", filters: []string{"-skipped"},
+			files: map[string]string{
+				"go.mod": "module example.test\n\ngo 1.26.11\n", "shared/shared.go": library, "nested/use.go": caller,
+				"skipped/skipped.go": "package skipped\n\nfunc broken( {\n",
+			},
+			profile: project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
+		},
+		{
+			name: "other target", edited: "shared/shared.go",
+			files: map[string]string{
+				"go.mod": "module example.test\n\ngo 1.26.11\n", "shared/shared.go": library, "nested/use.go": caller,
+			},
+			profile: project.Profile{GOOS: "darwin", GOARCH: "arm64", CGO: "0", GOWORK: "off"},
+		},
+		{
+			name: "replaced parent module", edited: "shared.go", files: nested, root: "nested",
+			profile: project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
+		},
+		{
+			name: "workspace module outside the root", edited: "shared.go", root: "nested",
+			files: map[string]string{
+				"go.work": "go 1.26.11\n\nuse (\n\t.\n\t./nested\n)\n", "go.mod": nested["go.mod"], "shared.go": library,
+				"nested/go.mod": "module example.test/shared/nested\n\ngo 1.26.11\n", "nested/use.go": caller,
+			},
+			profile: project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+			t.Cleanup(stop)
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			c.Assert(err, qt.IsNil)
+			write := func(name, text string) {
+				t.Helper()
+				path := filepath.Join(base, filepath.FromSlash(name))
+				c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+				c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil)
+			}
+			for name, text := range test.files {
+				write(name, text)
+			}
+			root := filepath.Join(base, test.root)
+			s, _, runtimeDir := serveIndexedFixture(t, ctx)
+			registered := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+				Root: root, Discovery: "none", DirectoryFilters: test.filters, Profiles: map[string]project.Profile{"default": test.profile},
+			}})
+			c.Assert(registered.Error, qt.IsNil)
+			resolved, err := s.resolve(ctx, bridge.Selection{Root: root, Indexed: true})
+			c.Assert(err, qt.IsNil)
+			if !resolved.HasDirectGoSDK() {
+				t.Skipf("requires a direct Go SDK, resolved %s at %s", resolved.Profile.GoVersion, resolved.Profile.GoPath)
+			}
+			client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+			use := filepath.Join(base, "nested", "use.go")
+			definition := func(text string) indexPoint {
+				t.Helper()
+				result := readIndexedToolResult(t, ctx, client, indexDefinition,
+					map[string]any{"uri": watch.PathURI(use), "byteOffset": strings.LastIndex(text, "Shared")})
+				c.Assert(result.Locations, qt.HasLen, 1)
+				c.Assert(result.Locations[0].URI, qt.Equals, watch.PathURI(filepath.Join(base, filepath.FromSlash(test.edited))))
+				return result.Locations[0].Range.Start
+			}
+			c.Assert(definition(caller), qt.Equals, indexPoint{Line: 6, Character: 5})
+			initial := s.index.status()
+			c.Assert(initial.RetainedGraphBytes > 0, qt.IsTrue, qt.Commentf("index status: %+v", initial))
+
+			// A body edit moves the declaration and changes no API.
+			changed := strings.Replace(library, "func before() { _", "func before() {\n\t_", 1)
+			write(test.edited, changed)
+			c.Assert(definition(caller), qt.Equals, indexPoint{Line: 7, Character: 5})
+			body := s.index.status()
+			c.Assert(body.MetadataJobs, qt.Equals, initial.MetadataJobs)
+			c.Assert(body.MetadataReuses, qt.Equals, initial.MetadataReuses+1)
+			c.Assert(body.TypeChecks, qt.Equals, initial.TypeChecks+1)
+
+			// An API edit checks the importer too, still from the same graph.
+			changed = strings.Replace(changed, "func Shared() int", "func Shared(...int) int", 1)
+			write(test.edited, changed)
+			c.Assert(definition(caller), qt.Equals, indexPoint{Line: 7, Character: 5})
+			api := s.index.status()
+			c.Assert(api.MetadataJobs, qt.Equals, body.MetadataJobs)
+			c.Assert(api.MetadataReuses, qt.Equals, body.MetadataReuses+1)
+			c.Assert(api.TypeChecks, qt.Equals, body.TypeChecks+2)
+		})
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
 	"io"
 	"maps"
 	"os"
@@ -72,6 +73,11 @@ type packageVersion struct {
 	key          string
 	local        string
 	sources      []source
+	// files is the syntax of sources when it was parsed ahead of the check.
+	files []*ast.File
+	// observed reports whether the checkout inventory covers the package; see
+	// Workspace.observes.
+	observed bool
 }
 
 // Work records the verified inputs and analysis performed for one publication.
@@ -292,7 +298,7 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	}
 	stats.elapsed("metadata-decode", decodeStart)
 	decoded = true
-	targets := compilerExportTargets(root, workspace.VendorRoot, order)
+	targets := compilerExportTargets(func(path string) bool { return workspace.observes(root, path) }, order)
 	if !exports {
 		for _, indexes := range targets {
 			for _, i := range indexes {
@@ -321,19 +327,19 @@ const exportFields = "Name,ImportPath,Export,Dir,GoFiles,CgoFiles,EmbedFiles,Emb
 
 // compilerExportTargets returns, by import path, the positions in order of
 // the packages to load from compiler exports: dependency-only packages
-// outside the workspace and its vendor directory whose imports, even
+// outside the observed source directories whose imports, even
 // indirectly, are such packages too. An export for any other package would
 // make Go compile the workspace packages it reaches whenever their source or
 // checkout path is new to the build cache. So an outside package that imports
 // a workspace package, a test variant built for a workspace package's tests,
 // and their importers are checked from source instead. Go has no export for
 // unsafe; the checker provides it.
-func compilerExportTargets(root, vendorRoot string, order []packageInput) map[string][]int {
+func compilerExportTargets(observed func(string) bool, order []packageInput) map[string][]int {
 	// Go emits dependencies before their importers.
 	fromSource := make(map[string]bool)
 	targets := make(map[string][]int)
 	for i, pkg := range order {
-		source := !pkg.DepOnly || watch.Within(root, pkg.Dir) || vendorRoot != "" && watch.Within(vendorRoot, pkg.Dir) ||
+		source := !pkg.DepOnly || observed(pkg.Dir) ||
 			pkg.ForTest != "" || strings.Contains(pkg.ImportPath, " ")
 		for _, path := range pkg.Imports {
 			source = source || fromSource[path]
@@ -737,6 +743,7 @@ type keyBuilder struct {
 	workspaceDeclaration string
 	moduleRoots          []string
 	vendorRoot           string
+	sourceRoots          []string
 	stats                *Work
 	checked              map[string]struct{}
 	verifiedSources      map[string][]byte
@@ -798,8 +805,14 @@ func trimModuleTrailer(data []byte) []byte {
 	return data
 }
 
+// observes reports whether the checkout inventory covers path; see
+// Workspace.observes.
+func (b *keyBuilder) observes(path string) bool {
+	return Workspace{VendorRoot: b.vendorRoot, SourceRoots: b.sourceRoots}.observes(b.root, path)
+}
+
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
-	if watch.Within(b.root, path) || b.vendorRoot != "" && watch.Within(b.vendorRoot, path) ||
+	if b.observes(path) ||
 		b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceDeclaration || path == b.workspaceFile+".sum" ||
 			slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
 		return b.workspace
@@ -1034,16 +1047,16 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 		return packageVersion{}, err
 	}
 	return packageVersion{input: pkg, key: b.stats.digest(append([]byte(local), deps...)),
-		local: local, sources: sources, identity: value, dependencies: deps}, nil
+		local: local, sources: sources, identity: value, dependencies: deps, observed: b.observes(pkg.Dir)}, nil
 }
 
 // importerKey identifies what a downstream checker and its facts can use:
 // the package's API, digested from export data without positions when known.
-// The owning artifact still uses all source bytes. Limit the cutoff to local
+// The owning artifact still uses all source bytes. Limit the cutoff to observed
 // packages and preserve configuration, logical file names, non-Go input
 // digests, import aliases, and all transitive dependency identities.
 func (v packageVersion) importerKey(api [sha256.Size]byte, known bool, stats *Work) (string, error) {
-	if strings.HasPrefix(v.identity.Directory, "external:") || !known {
+	if !v.observed || !known {
 		return v.key, nil
 	}
 	// The package key has already been encoded. This file list belongs only

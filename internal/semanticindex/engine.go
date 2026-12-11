@@ -253,6 +253,15 @@ type Workspace struct {
 	FilterDirectories bool
 }
 
+// observes reports whether the checkout inventory of root covers path. Besides
+// the root it covers the source directories that the resolver selected with it:
+// the vendor directory, go.work modules, and modules that a local replace
+// directive selects, which may all lie outside the root.
+func (w Workspace) observes(root, path string) bool {
+	return watch.Within(root, path) || w.VendorRoot != "" && watch.Within(w.VendorRoot, path) ||
+		slices.ContainsFunc(w.SourceRoots, func(source string) bool { return watch.Within(source, path) })
+}
+
 // ContainsExternalSource checks a canonical path against the selected main
 // modules and vendored sources that may lie outside the checkout.
 func (w Workspace) ContainsExternalSource(path string) bool {
@@ -460,7 +469,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
 	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, workspaceDeclaration: p.selection.Declaration,
-		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot,
+		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot, sourceRoots: p.selection.SourceRoots,
 		maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, checkoutInput: p.checkoutInput}
 	if !e.reuse {
@@ -563,7 +572,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 // persister may save.
 func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*snapshot, builder *keyBuilder, goHeaders bool,
 	exports *compilerExportList,
-) (packageSet, []*artifact, error) {
+) (result packageSet, checked []*artifact, resultErr error) {
 	declaration, sum := filepath.Join(builder.root, "go.mod"), filepath.Join(builder.root, "go.sum")
 	if builder.workspaceFile != "" {
 		declaration, sum = builder.workspaceDeclaration, builder.workspaceFile+".sum"
@@ -585,7 +594,14 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
 		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
 		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders,
-		vendorRoot: builder.vendorRoot, checkedPending: make(map[string]*artifact)}
+		vendorRoot: builder.vendorRoot, checkedPending: make(map[string]*artifact), facts: newFactJobs()}
+	defer func() {
+		// The caller publishes and saves the artifacts, so their facts must be
+		// complete. A failed build waits as well: the jobs read its types.
+		if err := batch.facts.wait(stats); err != nil && resultErr == nil {
+			result, checked, resultErr = nil, nil, err
+		}
+	}()
 	// The checker reports an import failure as text, so a failed export list
 	// is kept to return ErrInputsChanged or a cancellation as itself.
 	var exportErr error
@@ -607,8 +623,9 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	}
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
-	var checked []*artifact
-	for _, input := range order {
+	ahead := newParseAhead(builder, order, batch.fset)
+	defer ahead.stop()
+	for i, input := range order {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -624,7 +641,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		persist := e.persister != nil && e.reuse
 		// A dependency outside the checkout is loaded from its compiler
 		// export, which the store never holds, so looking it up could only miss.
-		compilerExport := input.DepOnly && (input.Export != "" || input.ExportPending) && !watch.Within(builder.root, input.Dir)
+		compilerExport := input.DepOnly && (input.Export != "" || input.ExportPending) && !builder.observes(input.Dir)
 		if payload == nil && persist && !compilerExport {
 			payload = e.persister.restore(ctx, key, stats)
 			if err := pinRestored(builder, payload, version); err != nil {
@@ -648,7 +665,10 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 					exportPending: input.ExportPending}
 				batch.sourceImports[input.ImportPath] = version
 			} else {
-				if err := builder.readSources(version.sources); err != nil {
+				ahead.miss(i)
+				if parsed := ahead.take(i, stats); parsed != nil {
+					version.sources, version.files = parsed.sources, parsed.files
+				} else if err := builder.readSources(version.sources); err != nil {
 					return nil, nil, err
 				}
 				payload, err = batch.check(version)
@@ -671,6 +691,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 				checked = append(checked, payload)
 			}
 		} else {
+			ahead.hit(i)
 			stats.Hits++
 			if payload.sourceExports || payload.compilerExport != "" || payload.exportPending {
 				// Facts still match. Only a checker importing this package needs its source.

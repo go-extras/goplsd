@@ -78,7 +78,7 @@ func (e *Engine) confirmDryExports(ctx context.Context, p publishRequest, bootst
 		listing := exportFileListing{goPath: e.goPath, root: p.Root, environment: e.environment,
 			flags: []string{"-pgo=off", "-tags=" + strings.Join(p.Tags, ",")}, maxBytes: e.maxBytes,
 			stats: &dry.work, canonical: func(path string) string { return path }}
-		dry.err = listing.dryRun(ctx, dry.order, compilerExportTargets(p.Root, "", dry.order))
+		dry.err = listing.dryRun(ctx, dry.order, compilerExportTargets(func(path string) bool { return p.selection.observes(p.Root, path) }, dry.order))
 		if dry.err != nil {
 			// A failed dry run makes this confirmation unusable. Stop the
 			// competing graph command so the fallback can use the time left.

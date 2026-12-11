@@ -1388,6 +1388,30 @@ attach fails with changed inputs. A workspace package that type-checks but that
 the compiler would refuse, such as a function without a body and no assembly,
 is indexed as gopls indexes it.
 
+The checkout inventory covers the root and every other source directory that
+the resolver selects with it: the vendor directory, `go.work` modules, and the
+targets of local `replace` directives. The index treats all of them alike, even
+outside the root. Their packages are checked from source and saved as
+artifacts, the external inventory leaves them out, and an edit in one of them
+rebuilds its importers only if it changes the API. An edit that keeps the
+package clause and the imports of a file reuses the retained graph and runs no
+Go command. This needs `CGO_ENABLED=0` and a direct Go command of a version
+that `internal/service` accepts for Go header proofs. It does not depend on
+the target, directory filters, or the `go.work` file.
+
+A binding to a single module keeps its resolution evidence when every local
+replacement lies in the same checkout and is declared without a link. Its
+`go.mod` is among the observed declarations, so later requests do not repeat
+`go env` and `go list -m`.
+
+A build checks packages in dependency order, one at a time, because the key of
+a package covers the API of its imports. Up to four jobs run beside the checks.
+After four misses in a row they read and parse the packages that follow, within
+2 MiB of source, and they index the facts of packages already checked. Export
+data is decoded only while no such job runs, since decoding can add
+declarations to a package that a job reads. The stage times in `status` are sums
+over the jobs.
+
 The export listing asks only for packages whose exports the build cache
 already holds. A `go list -json=ImportPath,Stale,EmbedFiles` query over the same packages
 reports that without compiling anything. Other outside packages, for example

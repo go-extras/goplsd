@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -91,7 +92,8 @@ func decodeRetainedMetadata(data []byte) ([]packageInput, error) {
 // graph and its immutable artifacts are reused.
 func reuseSiblingMetadata(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, bool, error) {
 	if p.validate != nil || prior == nil || prior.root == p.Root || !p.goHeaders || !prior.goHeaders ||
-		len(prior.metadata) == 0 || !slices.Equal(p.Tags, prior.tags) {
+		len(prior.metadata) == 0 || !slices.Equal(p.Tags, prior.tags) ||
+		!reflect.DeepEqual(prior.selection.rebase(prior.root, p.Root), p.selection.rebase(p.Root, p.Root)) {
 		return discoveredInputs{}, false, nil
 	}
 	started := time.Now()
@@ -136,6 +138,28 @@ func reuseSiblingMetadata(ctx context.Context, p publishRequest, prior *snapshot
 	builder.stats.elapsed("sibling-graph-rebase", rebaseStarted)
 	return discoveredInputs{order: order, inputs: inputs, external: prior.external, graph: graph,
 		workspace: workspace, metadata: metadata}, true, nil
+}
+
+// rebase returns the selection that w makes in fromRoot for the checkout at
+// toRoot. Profiles that select other directories or another go.work file can
+// share an index, and equal content does not make their graphs equal.
+func (w Workspace) rebase(fromRoot, toRoot string) Workspace {
+	move := func(path string) string {
+		if path == "" {
+			return ""
+		}
+		return rebasePath(fromRoot, toRoot, path)
+	}
+	moveAll := func(paths []string) []string {
+		moved := make([]string, len(paths))
+		for i, path := range paths {
+			moved[i] = move(path)
+		}
+		return moved
+	}
+	return Workspace{File: move(w.File), Declaration: move(w.Declaration), ModuleRoots: moveAll(w.ModuleRoots),
+		ModulePaths: moveAll(w.ModulePaths), VendorRoot: move(w.VendorRoot), SourceRoots: moveAll(w.SourceRoots),
+		ExcludedRoots: moveAll(w.ExcludedRoots), FilterDirectories: w.FilterDirectories}
 }
 
 func rebasePackageOrder(order []packageInput, fromRoot, toRoot string) ([]packageInput, bool) {
@@ -272,7 +296,7 @@ func changedGoSources(previous, observed map[string]watch.Fingerprint) (map[stri
 func verifyChangedGoHeaders(order []packageInput, prior *snapshot, changed map[string]struct{}, builder *keyBuilder) bool {
 	verified := make(map[string][]byte, len(changed))
 	for _, pkg := range order {
-		if !watch.Within(builder.root, pkg.Dir) {
+		if !builder.observes(pkg.Dir) {
 			continue
 		}
 		for _, name := range pkg.GoFiles {

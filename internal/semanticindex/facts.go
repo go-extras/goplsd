@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
@@ -271,7 +270,7 @@ type packageBatch struct {
 	importFailed     bool
 	readDependency   func(*artifact, string) (packageVersion, error)
 	// apiDigests holds, by import path, the digest of export data without
-	// positions for each local package this batch checked; see digestAPI.
+	// positions for each observed package this batch checked; see digestAPI.
 	apiDigests map[string][sha256.Size]byte
 	// compilerExport returns the export file of the pending dependency at
 	// path, or "" when there is none and its source must be checked.
@@ -280,6 +279,9 @@ type packageBatch struct {
 	// checked from source for pending dependencies without an export. A
 	// batch without it checks their types only.
 	checkedPending map[string]*artifact
+	// facts indexes the facts of checked packages beside later checks. A
+	// batch without it indexes them during the check.
+	facts *factJobs
 }
 
 type importer struct {
@@ -351,7 +353,9 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 			return b.loadSourceFallback(path, start, errors.Join(readerErr, file.Close()))
 		}
 		decoded := maps.Clone(b.packages)
-		pkg, readErr := gcexportdata.Read(reader, b.fset, decoded, path)
+		var pkg *types.Package
+		var readErr error
+		b.facts.decode(func() { pkg, readErr = gcexportdata.Read(reader, b.fset, decoded, path) })
 		loadErr := errors.Join(readErr, file.Close())
 		b.stats.CompilerExportLoads++
 		b.stats.CompilerExportBytes += counted.bytes
@@ -363,7 +367,9 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		delete(b.sourceImports, path)
 		return pkg, nil
 	}
-	pkg, err := readLocalExport(dependency.exports, b.fset, b.packages, path)
+	var pkg *types.Package
+	var err error
+	b.facts.decode(func() { pkg, err = readLocalExport(dependency.exports, b.fset, b.packages, path) })
 	b.stats.elapsed("rehydration", start)
 	return pkg, err
 }
@@ -495,45 +501,66 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 	if result.sourceExports && strings.HasPrefix(version.identity.Directory, "external:") {
 		result.pinned = pinSources(version.sources)
 	}
-	// Only a local package's importer key uses the digest.
-	if !result.sourceExports && !strings.HasPrefix(version.identity.Directory, "external:") {
+	// Only an observed package's importer key uses the digest.
+	if !result.sourceExports && version.observed {
 		if err := b.digestAPI(version.input.ImportPath, pkg); err != nil {
 			return nil, err
 		}
 	}
 	if info != nil {
-		start = time.Now()
-		plain := &plainFacts{}
-		plain.index(b.fset, version.sources, info, pkg, b.packagePaths)
-		b.stats.elapsed("fact-index", start)
-		result.facts = plain
-		if b.layout != "plain" {
+		err := b.facts.run(b.stats, func(stats *Work) error {
+			start := time.Now()
+			plain := &plainFacts{}
+			plain.index(b.fset, version.sources, info, pkg, b.packagePaths)
+			stats.elapsed("fact-index", start)
+			result.facts = plain
+			if b.layout == "plain" {
+				return nil
+			}
 			start = time.Now()
 			dense, err := pack(plain, b.layout == "postings")
 			if err != nil {
-				return nil, err
+				return err
 			}
-			b.stats.FactBytes += int64(dense.postingBytes())
-			b.stats.elapsed("layout-encoding", start)
+			stats.FactBytes += int64(dense.postingBytes())
+			stats.elapsed("layout-encoding", start)
 			result.facts = dense
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 	return result, nil
 }
 
+// parseSources parses the files of one package.
+func parseSources(fset *token.FileSet, sources []source, stats *Work) ([]*ast.File, error) {
+	defer stats.elapsed("parse", time.Now())
+	files := make([]*ast.File, 0, len(sources))
+	for _, src := range sources {
+		stats.Parses++
+		file, err := parseSource(fset, src)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
+	}
+	return files, nil
+}
+
 // A cache-hit dependency only needs Go types during import. Its published
 // facts and headers were already checked against the current artifact key.
 func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*types.Package, *types.Info, error) {
-	start := time.Now()
-	files := make([]*ast.File, 0, len(version.sources))
-	for _, src := range version.sources {
-		b.stats.Parses++
-		file, err := parser.ParseFile(b.fset, src.name, src.data, parser.SkipObjectResolution|parser.ParseComments)
-		if err != nil {
+	files := version.files
+	if files == nil {
+		var err error
+		if files, err = parseSources(b.fset, version.sources, b.stats); err != nil {
 			return nil, nil, err
 		}
-		files = append(files, file)
-		if result != nil && b.goHeaders && !strings.HasPrefix(src.name, "external:") {
+	}
+	for _, src := range version.sources {
+		if result != nil && b.goHeaders && version.observed {
 			if header := watch.ProveGoHeader(src.data); header.Bytes != 0 {
 				if result.headers == nil {
 					result.headers = make(map[string]watch.GoHeader, len(version.sources))
@@ -542,7 +569,6 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 			}
 		}
 	}
-	b.stats.elapsed("parse", start)
 	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: b.sizes, IgnoreFuncBodies: b.declarationsOnly}
 	if m := version.input.Module; m != nil && m.GoVersion != "" {
 		config.GoVersion = "go" + m.GoVersion
@@ -557,7 +583,7 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 			Implicits: make(map[ast.Node]types.Object),
 		}
 	}
-	start = time.Now()
+	start := time.Now()
 	b.stats.TypeChecks++
 	pkg, err := config.Check(version.input.ImportPath, b.fset, files, info)
 	b.stats.elapsed("type-check", start)

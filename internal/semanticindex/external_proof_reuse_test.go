@@ -38,7 +38,7 @@ func TestFirstExternalProofReusesTheInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	order := []packageInput{{ImportPath: "example.test/dependency", Dir: dependency, GoFiles: []string{"selected.go"}}}
-	witness, inputs, err := externalInputs(t.Context(), root, order, 1000, 1<<20, true, moduleInputScope{}, true, nil)
+	witness, inputs, err := externalInputs(t.Context(), func(path string) bool { return watch.Within(root, path) }, order, 1000, 1<<20, true, moduleInputScope{}, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

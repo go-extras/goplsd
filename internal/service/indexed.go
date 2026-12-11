@@ -348,7 +348,8 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 	identity := contract.Identity{ContextID: spec.ContextID, BackendEpoch: group.epoch, Generation: generation}
 	checkout := fmt.Sprintf("%s/%d", spec.Key, generation)
 	var selection semanticindex.Workspace
-	if spec.IndexWorkspaceFile != "" || spec.IndexVendorRoot != "" || len(spec.Filters) != 0 || len(spec.ExcludedRoots) != 0 {
+	if spec.IndexWorkspaceFile != "" || spec.IndexVendorRoot != "" || len(spec.Filters) != 0 || len(spec.ExcludedRoots) != 0 ||
+		!slices.Equal(spec.ReadRoots, []string{spec.Root}) {
 		selection = semanticindex.Workspace{File: spec.IndexWorkspaceFile, Declaration: spec.IndexWorkspaceDecl,
 			ModuleRoots: spec.ModuleRoots, ModulePaths: spec.IndexModulePaths, VendorRoot: spec.IndexVendorRoot,
 			SourceRoots: spec.ReadRoots, ExcludedRoots: spec.ExcludedRoots, FilterDirectories: len(spec.Filters) != 0}

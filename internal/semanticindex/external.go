@@ -150,7 +150,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			priorScan.Wait()
 			previousInputs = watch.Snapshot{}
 		}
-		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes,
+		discovery.external, discovery.inputs, err = externalInputs(ctx, builder.observes, order, e.maxFiles, e.maxBytes,
 			p.goHeaders, modules, len(discovery.metadata) != 0, &e.externalProofs)
 	}
 	stats.elapsed("external-inventory", start)
@@ -247,7 +247,8 @@ func (w *externalWitness) close() {
 	}
 }
 
-func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
+// externalInputs observes what order selects beyond the checkout inventory.
+func externalInputs(ctx context.Context, observed func(string) bool, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
 	modules moduleInputScope, retain bool, proofs *watch.SharedShallowProofs,
 ) (*externalWitness, watch.Snapshot, error) {
 	deep, shallow, files := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -256,7 +257,7 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	}
 	var selected []string
 	for _, p := range order {
-		if !watch.Within(root, p.Dir) {
+		if !observed(p.Dir) {
 			if len(p.EmbedPatterns) > 0 {
 				deep[p.Dir] = true
 			} else {
@@ -271,7 +272,7 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 			}
 		}
 		for m := p.Module; m != nil; m = m.Replace {
-			if m.GoMod != "" && !watch.Within(root, m.GoMod) {
+			if m.GoMod != "" && !observed(m.GoMod) {
 				files[m.GoMod] = true
 			}
 		}

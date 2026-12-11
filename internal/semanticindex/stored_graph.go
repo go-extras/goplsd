@@ -318,7 +318,7 @@ func (e *Engine) inventory(ctx context.Context, p publishRequest, builder *keyBu
 		return discoveredInputs{}, err
 	}
 	start = time.Now()
-	discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes,
+	discovery.external, discovery.inputs, err = externalInputs(ctx, builder.observes, order, e.maxFiles, e.maxBytes,
 		p.goHeaders, modules, len(discovery.metadata) != 0, &e.externalProofs)
 	stats.elapsed("external-inventory", start)
 	if err != nil {
