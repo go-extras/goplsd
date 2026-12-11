@@ -27,6 +27,16 @@ targets with `lineDirectives`; the default stays physical like native gopls.
 `go test ./internal/service -run 'LineDirective'` covers the mapping, its
 `go/token` oracle and the MCP path without a native backend.
 
+The [shared engine contract](shared-engine-contract.md) freezes what a shared
+semantic engine must provide before it replaces native gopls (#341). It lists
+every MCP tool, LSP method, command, fix, code action kind, code lens, inlay
+hint and setting of the qualified backend in `internal/parity/contract.json`,
+with its owner, status and conformance tests. `go test ./internal/parity`
+checks the contract against the captured baseline without a backend;
+`TestNativeSharedEngineBaseline` exercises every entry through goplsd when
+`GOPLSD_TEST_PRIVATE_GOPLS` selects the private backend. Native gopls still
+serves every entry that the contract marks missing.
+
 The opt-in `mcp --hybrid` route shares the indexed navigation implementation
 and borrows a native keeper only for an eligible fallback or native tool call.
 Run the [unified MCP](unified-mcp-contract.md) integration tests with

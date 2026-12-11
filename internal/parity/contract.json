@@ -1,0 +1,2467 @@
+{
+  "issue": 341,
+  "baseline": {
+    "backend": "gopls/v0.24.0",
+    "variant": "v0.24.0-goplsd.4",
+    "sourceRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+    "moduleSum": "h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=",
+    "patchSHA256": "8c96a272be5739d29cf0b841008bc779777c71b04d525f30e5e62f4dede6b8d9",
+    "mcpProtocol": "2025-11-25",
+    "mcpServerVersion": "v1.0.0",
+    "lspInitialize": "baseline/v0.24.0-goplsd.4/lsp-initialize.json",
+    "api": "baseline/v0.24.0-goplsd.4/api.json",
+    "methods": "baseline/v0.24.0-goplsd.4/methods.json"
+  },
+  "defaults": {
+    "tools": {
+      "owner": "native-gopls",
+      "status": "missing",
+      "inputs": "The qualified catalog input schema in internal/service/hybrid_catalog.json.",
+      "outputs": "The native tool's text content, returned unchanged by Hybrid and editor-session MCP.",
+      "scope": "The resolved context's checkout and profile on saved files. Editor-session MCP uses that editor's unsaved buffers.",
+      "profiles": "Every profile the native keeper accepts, including cgo and index-ineligible profiles.",
+      "configuration": "Advertised by the default Hybrid catalog or enabled by the profile's mcpTools setting. The profile's gopls settings apply.",
+      "errors": "Selector paths outside the read roots fail before dispatch with goplsd contract codes. Native failures are returned as tool errors.",
+      "gap": "No shared implementation: the tool runs in a native keeper or editor session."
+    },
+    "methods": {
+      "owner": "native-gopls",
+      "status": "missing",
+      "inputs": "LSP 3.17 parameters as the editor sends them, after the editor session's ownership, path and version checks.",
+      "outputs": "The native result, forwarded unchanged except for command filtering and edit-proposal checks.",
+      "scope": "One editor session: its resolved context and profile and the client's own unsaved buffers. Other clients never observe them.",
+      "profiles": "Named profiles that the native editor path accepts.",
+      "configuration": "Editor initializationOptions and workspace/configuration values merged with goplsd-managed settings.",
+      "errors": "Native LSP errors. goplsd refuses foreign IDs, gopls/ methods and denied commands with JSON-RPC errors that carry contract codes.",
+      "gap": "Served by the native editor session; the shared engine must serve it with client-isolated overlays."
+    },
+    "commands": {
+      "owner": "native-gopls",
+      "status": "missing",
+      "inputs": "workspace/executeCommand arguments as gopls v0.24.0 defines them.",
+      "outputs": "The command result or a workspace/applyEdit proposal validated against document versions and edit roots.",
+      "scope": "The editor session's context, profile and unsaved buffers.",
+      "profiles": "Named profiles that the native editor path accepts.",
+      "configuration": "The editor session's gopls settings.",
+      "errors": "Native command errors. Commands outside the effect policy are refused before dispatch.",
+      "gap": "Executed by the native editor session."
+    },
+    "fixes": {
+      "owner": "native-gopls",
+      "status": "missing",
+      "inputs": "gopls.apply_fix with one argument whose Fix field names the fix, a document URI and a range.",
+      "outputs": "Versioned text edits returned through codeAction/resolve or a workspace/applyEdit proposal.",
+      "scope": "The document's package in the editor session.",
+      "profiles": "Named profiles that the native editor path accepts.",
+      "configuration": "The editor session's gopls settings; analyzer fixes follow the analyzer configuration.",
+      "errors": "Native fixer errors. Edits outside the edit roots or for stale versions are refused.",
+      "gap": "Computed by the native editor session."
+    },
+    "codeActions": {
+      "owner": "native-gopls",
+      "status": "missing",
+      "inputs": "textDocument/codeAction with a range and an optional only filter for the kind.",
+      "outputs": "Code actions of the kind, either with an edit (possibly resolved lazily) or with a command.",
+      "scope": "The document and its package in the editor session.",
+      "profiles": "Named profiles that the native editor path accepts.",
+      "configuration": "The editor's codeAction client capabilities and the session's gopls settings.",
+      "errors": "Native errors. Actions whose commands the effect policy denies are returned but cannot run.",
+      "gap": "Produced by the native editor session."
+    },
+    "lenses": {
+      "owner": "native-gopls",
+      "status": "excluded",
+      "inputs": "textDocument/codeLens for a Go or go.mod document.",
+      "outputs": "Code lenses whose commands the baseline would run.",
+      "scope": "The document in the editor session.",
+      "profiles": "Named profiles that the native editor path accepts.",
+      "configuration": "The codelenses setting.",
+      "errors": "The lens command is refused before dispatch.",
+      "reason": "Every baseline lens runs a command that the editor effect policy denies, so a lens cannot do anything through goplsd."
+    },
+    "hints": {
+      "owner": "native-gopls",
+      "status": "missing",
+      "inputs": "textDocument/inlayHint with a range.",
+      "outputs": "Inlay hints of the kind.",
+      "scope": "The document in the editor session.",
+      "profiles": "Named profiles that the native editor path accepts.",
+      "configuration": "Enabled by the hints setting; every kind is off by default.",
+      "errors": "Native errors.",
+      "gap": "Computed by the native editor session."
+    },
+    "settings": {
+      "owner": "native-gopls",
+      "status": "missing",
+      "inputs": "The value from the profile's settings, the editor's initializationOptions or workspace/configuration.",
+      "outputs": "The behavior the gopls option documents.",
+      "scope": "The keeper or editor session that receives the value.",
+      "profiles": "Every profile; index eligibility is recorded per setting.",
+      "configuration": "Forwarded unchanged unless the entry says goplsd manages it.",
+      "errors": "gopls reports invalid values as configuration diagnostics or messages.",
+      "gap": "Interpreted only by native gopls; the shared engine must implement, migrate or explicitly refuse it."
+    },
+    "analysis": {
+      "owner": "native-gopls",
+      "status": "missing",
+      "inputs": "Saved files or editor buffers of the session's packages.",
+      "outputs": "Compiler, parser, type-checker and analyzer diagnostics with suggested fixes, published per document version.",
+      "scope": "Workspace packages of the context, plus the active files named by go_diagnostics.",
+      "profiles": "Every profile the native keeper or editor path accepts.",
+      "configuration": "The analyses, staticcheck, annotations and diagnosticsDelay settings.",
+      "errors": "Diagnostics are data; analysis failures are reported as diagnostics or not at all.",
+      "gap": "No production shared diagnostics path; see docs/indexed-diagnostics-feasibility.md."
+    }
+  },
+  "tools": [
+    {
+      "name": "go_diagnostics",
+      "catalog": "default",
+      "effect": "proposal_only",
+      "inputs": "Optional files: absolute paths of active files that receive additional analysis.",
+      "outputs": "Parse and build errors across the workspace, analyzer findings for the listed files and their suggested fixes as proposals.",
+      "gap": "Needs shared compiler, parser, type and analyzer diagnostics on broken code, including the first attachment to an invalid workspace.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_diagnostics",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_file_context",
+      "catalog": "default",
+      "effect": "read_only",
+      "inputs": "file: absolute path of a Go file.",
+      "outputs": "A summary of the file's dependencies on other files and packages.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_file_context",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_package_api",
+      "catalog": "default",
+      "effect": "read_only",
+      "inputs": "packagePaths: import paths of packages.",
+      "outputs": "A summary of each package's exported API.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_package_api",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_rename_symbol",
+      "catalog": "default",
+      "effect": "proposal_only",
+      "inputs": "file, symbol (optionally qualified) and new_name.",
+      "outputs": "A unified diff proposal with preconditions; goplsd checks every target against the edit roots and writes nothing.",
+      "gap": "Needs shared rename over a consistent snapshot with the existing proposal and disk-precondition guards.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_rename_symbol",
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestNativeHybridIsolatesDivergentWorktreesAndGuardsRename"
+      ]
+    },
+    {
+      "name": "go_search",
+      "catalog": "default",
+      "effect": "read_only",
+      "inputs": "query: a fuzzy symbol query.",
+      "outputs": "Matching workspace symbols with their locations.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_search",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_symbol_references",
+      "catalog": "default",
+      "effect": "read_only",
+      "inputs": "file and symbol (optionally qualified).",
+      "outputs": "References to the symbol with their locations.",
+      "gap": "Needs symbol-name resolution; the index answers position-based references only.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_symbol_references",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_workspace",
+      "catalog": "default",
+      "effect": "read_only",
+      "inputs": "Optional dir: a directory path or file URI inside the context.",
+      "outputs": "A summary of the workspace: views, modules and build configuration.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_workspace",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_context",
+      "catalog": "optional",
+      "effect": "read_only",
+      "inputs": "file: absolute path of a Go file.",
+      "outputs": "Declarations and imports in scope for the file.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_context",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_file_metadata",
+      "catalog": "optional",
+      "effect": "read_only",
+      "inputs": "file: absolute path of a Go file.",
+      "outputs": "Metadata of the file's package: path, name, files and imports.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_file_metadata",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_file_diagnostics",
+      "catalog": "optional",
+      "effect": "proposal_only",
+      "inputs": "file: absolute path of a Go file.",
+      "outputs": "Diagnostics for the file with suggested fixes as proposals.",
+      "gap": "Needs shared file diagnostics on broken code.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_file_diagnostics",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_references",
+      "catalog": "optional",
+      "effect": "read_only",
+      "inputs": "location: a document URI and range.",
+      "outputs": "Reference locations of the object at the location.",
+      "gap": "The index has the position-based query but Hybrid does not route this tool to it.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_references",
+        "TestNativeHybridCatalogMatchesBackend"
+      ]
+    },
+    {
+      "name": "go_vulncheck",
+      "catalog": "denied",
+      "effect": "denied_subprocess",
+      "owner": "goplsd",
+      "status": "excluded",
+      "inputs": "The native vulnerability check arguments.",
+      "outputs": "None; the call is refused.",
+      "errors": "permission_denied before dispatch.",
+      "reason": "It runs govulncheck and queries the vulnerability database; the effect policy denies subprocess and network workflows.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/mcp/go_vulncheck",
+        "TestNativeAuditCoversPinnedDefaultAndOptionalTools"
+      ]
+    },
+    {
+      "name": "goplsd_index_definition",
+      "catalog": "goplsd",
+      "owner": "goplsd-index",
+      "status": "shared",
+      "inputs": "A document URI and byte offset per query, optional includeDeclaration, lineDirectives and a minimum sequence.",
+      "outputs": "Locations of the definition with the engine, coverage and scope that produced them.",
+      "scope": "Saved files of the context at one published index generation; tests are included only when the profile indexes them.",
+      "profiles": "Index-eligible profiles: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 or windows/amd64, CGO_ENABLED=0, -mod=readonly or -mod=vendor, and only the settings that the index accepts.",
+      "configuration": "Selected with mcp --indexed or advertised by Hybrid when the profile is index-eligible.",
+      "errors": "Unsupported queries fail with unsupported_index_query; ineligible profiles with index_profile.",
+      "conformance": [
+        "TestIndexedMCPWorkspaceNavigation",
+        "TestIndexedMCPDifferentialEdits"
+      ]
+    },
+    {
+      "name": "goplsd_index_references",
+      "catalog": "goplsd",
+      "owner": "goplsd-index",
+      "status": "shared",
+      "inputs": "A document URI and byte offset per query, optional includeDeclaration, lineDirectives and a minimum sequence.",
+      "outputs": "Locations of references with the engine, coverage and scope that produced them.",
+      "scope": "Saved files of the context at one published index generation; tests are included only when the profile indexes them.",
+      "profiles": "Index-eligible profiles: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 or windows/amd64, CGO_ENABLED=0, -mod=readonly or -mod=vendor, and only the settings that the index accepts.",
+      "configuration": "Selected with mcp --indexed or advertised by Hybrid when the profile is index-eligible.",
+      "errors": "Unsupported queries fail with unsupported_index_query; ineligible profiles with index_profile.",
+      "conformance": [
+        "TestIndexedMCPWorkspaceNavigation",
+        "TestIndexedMCPMethodsAndFields",
+        "TestIndexedMCPDifferentialEdits"
+      ]
+    },
+    {
+      "name": "goplsd_index_batch",
+      "catalog": "goplsd",
+      "owner": "goplsd-index",
+      "status": "shared",
+      "inputs": "A document URI and byte offset per query, optional includeDeclaration, lineDirectives and a minimum sequence.",
+      "outputs": "Locations of up to 16 definition and reference queries against one generation with the engine, coverage and scope that produced them.",
+      "scope": "Saved files of the context at one published index generation; tests are included only when the profile indexes them.",
+      "profiles": "Index-eligible profiles: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 or windows/amd64, CGO_ENABLED=0, -mod=readonly or -mod=vendor, and only the settings that the index accepts.",
+      "configuration": "Selected with mcp --indexed or advertised by Hybrid when the profile is index-eligible.",
+      "errors": "Unsupported queries fail with unsupported_index_query; ineligible profiles with index_profile.",
+      "conformance": [
+        "TestIndexedBatchBoundsWorkAndRetainedResults"
+      ]
+    },
+    {
+      "name": "goplsd_definition",
+      "catalog": "goplsd",
+      "owner": "goplsd-hybrid",
+      "status": "partial",
+      "inputs": "A document URI, byte offset and, for references, includeDeclaration.",
+      "outputs": "Locations with the engine (index or native-gopls), coverage and declared scope.",
+      "scope": "Saved files of the context. The index scope or the native workspace scope is reported with the result.",
+      "profiles": "Every profile; index-ineligible profiles use the native fallback.",
+      "configuration": "Selected with mcp --hybrid.",
+      "errors": "An index refusal falls back to native only when the requested scope can be preserved; otherwise the refusal is returned.",
+      "gap": "Index-ineligible profiles and unsupported queries use native gopls. Constraint interfaces, function-local named argument types, some anonymous or external-interface method correspondences and part of generic method correspondence remain unsupported by the index.",
+      "conformance": [
+        "TestNativeHybridKeepsIndexAndBorrowsNativeOnDemand",
+        "TestNativeSavedNavigationMatchesPinnedLSP"
+      ]
+    },
+    {
+      "name": "goplsd_references",
+      "catalog": "goplsd",
+      "owner": "goplsd-hybrid",
+      "status": "partial",
+      "inputs": "A document URI, byte offset and, for references, includeDeclaration.",
+      "outputs": "Locations with the engine (index or native-gopls), coverage and declared scope.",
+      "scope": "Saved files of the context. The index scope or the native workspace scope is reported with the result.",
+      "profiles": "Every profile; index-ineligible profiles use the native fallback.",
+      "configuration": "Selected with mcp --hybrid.",
+      "errors": "An index refusal falls back to native only when the requested scope can be preserved; otherwise the refusal is returned.",
+      "gap": "Index-ineligible profiles and unsupported queries use native gopls. Constraint interfaces, function-local named argument types, some anonymous or external-interface method correspondences and part of generic method correspondence remain unsupported by the index.",
+      "conformance": [
+        "TestNativeHybridKeepsIndexAndBorrowsNativeOnDemand",
+        "TestNativeHybridRefusesExcludedTestOriginBeforeBorrow"
+      ]
+    },
+    {
+      "name": "search",
+      "catalog": "control",
+      "owner": "native-gopls",
+      "status": "missing",
+      "inputs": "goplsd search: a query and explicit project or context selection.",
+      "outputs": "Per-context results with provenance, plus skipped and pending contexts.",
+      "scope": "Each selected context separately; results never merge snapshots.",
+      "profiles": "Each context's selected profile.",
+      "configuration": "Control operation of the broker; no MCP catalog entry.",
+      "errors": "Unscoped or effectful requests are refused; per-context failures are reported as partial results.",
+      "gap": "Each context attaches a native client for go_search.",
+      "conformance": [
+        "TestNativeCrossProjectSearch",
+        "TestSearchRejectsUnscopedAndEffectfulRequests",
+        "TestSearchReportsSkippedAndPendingContexts"
+      ]
+    }
+  ],
+  "methods": [
+    {
+      "method": "$/cancelRequest",
+      "capability": "lifecycle",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/$/cancelRequest",
+        "TestQueuedCancellationNeverForwardsCancelledRequest",
+        "TestCancelledLSPRequestPreservesOriginalID"
+      ]
+    },
+    {
+      "method": "callHierarchy/incomingCalls",
+      "capability": "callHierarchyProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/callHierarchy/incomingCalls"
+      ]
+    },
+    {
+      "method": "callHierarchy/outgoingCalls",
+      "capability": "callHierarchyProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/callHierarchy/outgoingCalls"
+      ]
+    },
+    {
+      "method": "codeAction/resolve",
+      "capability": "codeActionProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/codeAction/resolve"
+      ]
+    },
+    {
+      "method": "command/resolve",
+      "capability": "experimental",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/command/resolve"
+      ]
+    },
+    {
+      "method": "exit",
+      "capability": "lifecycle",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/exit",
+        "TestParameterlessShutdownAndExitKeepNativeLifecycle"
+      ]
+    },
+    {
+      "method": "initialize",
+      "capability": "lifecycle",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/initialize",
+        "TestInitializationPreservesCapabilitiesAndRejectsForeignRoots"
+      ]
+    },
+    {
+      "method": "initialized",
+      "capability": "lifecycle",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/initialized"
+      ]
+    },
+    {
+      "method": "interactive/listEnum",
+      "capability": "experimental",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/interactive/listEnum"
+      ]
+    },
+    {
+      "method": "shutdown",
+      "capability": "lifecycle",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/shutdown",
+        "TestParameterlessShutdownAndExitKeepNativeLifecycle"
+      ]
+    },
+    {
+      "method": "textDocument/codeAction",
+      "capability": "codeActionProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeAction"
+      ]
+    },
+    {
+      "method": "textDocument/codeLens",
+      "capability": "codeLensProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+      ]
+    },
+    {
+      "method": "textDocument/completion",
+      "capability": "completionProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/completion"
+      ]
+    },
+    {
+      "method": "textDocument/definition",
+      "capability": "definitionProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/definition"
+      ]
+    },
+    {
+      "method": "textDocument/diagnostic",
+      "capability": "unadvertised",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/diagnostic"
+      ],
+      "gap": "Pull diagnostics are implemented by the baseline but not advertised; the shared engine must answer them as the baseline does."
+    },
+    {
+      "method": "textDocument/didChange",
+      "capability": "textDocumentSync",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/didChange",
+        "TestOverlayVersionsUnicodeAndIsolation",
+        "TestNativeEditorIsolation"
+      ]
+    },
+    {
+      "method": "textDocument/didClose",
+      "capability": "textDocumentSync",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/didClose"
+      ]
+    },
+    {
+      "method": "textDocument/didOpen",
+      "capability": "textDocumentSync",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/didOpen",
+        "TestOverlayVersionsUnicodeAndIsolation",
+        "TestNativeEditorIsolation"
+      ]
+    },
+    {
+      "method": "textDocument/didSave",
+      "capability": "textDocumentSync",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/didSave"
+      ]
+    },
+    {
+      "method": "textDocument/documentHighlight",
+      "capability": "documentHighlightProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/documentHighlight"
+      ]
+    },
+    {
+      "method": "textDocument/documentLink",
+      "capability": "documentLinkProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/documentLink"
+      ]
+    },
+    {
+      "method": "textDocument/documentSymbol",
+      "capability": "documentSymbolProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/documentSymbol"
+      ]
+    },
+    {
+      "method": "textDocument/foldingRange",
+      "capability": "foldingRangeProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/foldingRange"
+      ]
+    },
+    {
+      "method": "textDocument/formatting",
+      "capability": "documentFormattingProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/formatting"
+      ]
+    },
+    {
+      "method": "textDocument/hover",
+      "capability": "hoverProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/hover"
+      ]
+    },
+    {
+      "method": "textDocument/implementation",
+      "capability": "implementationProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/implementation"
+      ]
+    },
+    {
+      "method": "textDocument/inlayHint",
+      "capability": "inlayHintProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/inlayHint"
+      ]
+    },
+    {
+      "method": "textDocument/prepareCallHierarchy",
+      "capability": "callHierarchyProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/prepareCallHierarchy"
+      ]
+    },
+    {
+      "method": "textDocument/prepareRename",
+      "capability": "renameProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/prepareRename"
+      ]
+    },
+    {
+      "method": "textDocument/prepareTypeHierarchy",
+      "capability": "typeHierarchyProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/prepareTypeHierarchy"
+      ]
+    },
+    {
+      "method": "textDocument/references",
+      "capability": "referencesProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/references"
+      ]
+    },
+    {
+      "method": "textDocument/rename",
+      "capability": "renameProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/rename"
+      ]
+    },
+    {
+      "method": "textDocument/selectionRange",
+      "capability": "selectionRangeProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/selectionRange"
+      ]
+    },
+    {
+      "method": "textDocument/semanticTokens/full",
+      "capability": "semanticTokensProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/semanticTokens/full"
+      ]
+    },
+    {
+      "method": "textDocument/semanticTokens/range",
+      "capability": "semanticTokensProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/semanticTokens/range"
+      ]
+    },
+    {
+      "method": "textDocument/signatureHelp",
+      "capability": "signatureHelpProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/signatureHelp"
+      ]
+    },
+    {
+      "method": "textDocument/typeDefinition",
+      "capability": "typeDefinitionProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/textDocument/typeDefinition"
+      ]
+    },
+    {
+      "method": "typeHierarchy/subtypes",
+      "capability": "typeHierarchyProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/typeHierarchy/subtypes"
+      ]
+    },
+    {
+      "method": "typeHierarchy/supertypes",
+      "capability": "typeHierarchyProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/typeHierarchy/supertypes"
+      ]
+    },
+    {
+      "method": "window/workDoneProgress/cancel",
+      "capability": "lifecycle",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/window/workDoneProgress/cancel"
+      ]
+    },
+    {
+      "method": "workspace/didChangeConfiguration",
+      "capability": "lifecycle",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/workspace/didChangeConfiguration",
+        "TestCommandCapabilitiesAndUnsafeSettingsAreExplicit"
+      ]
+    },
+    {
+      "method": "workspace/didChangeWatchedFiles",
+      "capability": "lifecycle",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/workspace/didChangeWatchedFiles"
+      ]
+    },
+    {
+      "method": "workspace/didChangeWorkspaceFolders",
+      "capability": "workspace",
+      "direction": "client",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the editor session ends with a conflict.",
+      "errors": "The session fails with conflict.",
+      "reason": "An editor session is bound to the folders resolved at initialize; another context needs another session.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/workspace/didChangeWorkspaceFolders"
+      ]
+    },
+    {
+      "method": "workspace/didCreateFiles",
+      "capability": "workspace",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/workspace/didCreateFiles"
+      ]
+    },
+    {
+      "method": "workspace/executeCommand",
+      "capability": "executeCommandProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/workspace/executeCommand",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "method": "workspace/symbol",
+      "capability": "workspaceSymbolProvider",
+      "direction": "client",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/lsp/workspace/symbol"
+      ]
+    },
+    {
+      "method": "$/progress",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/$/progress"
+      ]
+    },
+    {
+      "method": "client/registerCapability",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/client/registerCapability"
+      ]
+    },
+    {
+      "method": "client/unregisterCapability",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/client/unregisterCapability"
+      ]
+    },
+    {
+      "method": "textDocument/publishDiagnostics",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/textDocument/publishDiagnostics"
+      ]
+    },
+    {
+      "method": "window/logMessage",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/window/logMessage"
+      ]
+    },
+    {
+      "method": "window/showDocument",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/window/showDocument"
+      ]
+    },
+    {
+      "method": "window/showMessage",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/window/showMessage"
+      ]
+    },
+    {
+      "method": "window/showMessageRequest",
+      "capability": "server",
+      "direction": "server",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None.",
+      "reason": "The baseline sends it only for the telemetry prompt, which goplsd disables with telemetryPrompt=false.",
+      "conformance": [
+        "TestCommandCapabilitiesAndUnsafeSettingsAreExplicit"
+      ]
+    },
+    {
+      "method": "window/workDoneProgress/create",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/window/workDoneProgress/create"
+      ]
+    },
+    {
+      "method": "workspace/applyEdit",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/workspace/applyEdit",
+        "TestNativeEditorExtractToNewFile",
+        "TestNativeEditorSignatureRefactorings"
+      ]
+    },
+    {
+      "method": "workspace/configuration",
+      "capability": "server",
+      "direction": "server",
+      "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
+      "outputs": "Forwarded to the owning editor; client responses return to the server.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/server/workspace/configuration"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "command": "gopls.add_dependency",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.add_import",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.add_import",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "command": "gopls.add_telemetry_counters",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.add_test",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.add_test",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "command": "gopls.apply_fix",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.apply_fix",
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestSafeApplyFixRetainsVersionedEditsAndRefusesWrongVersion"
+      ]
+    },
+    {
+      "command": "gopls.assembly",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.change_signature",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.change_signature",
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestNativeEditorSignatureRefactorings"
+      ]
+    },
+    {
+      "command": "gopls.check_upgrades",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.client_open_url",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.diagnose_files",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.doc",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.dragon_slayer",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.edit_go_directive",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.extract_to_new_file",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.extract_to_new_file",
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestNativeEditorExtractToNewFile"
+      ]
+    },
+    {
+      "command": "gopls.fetch_vulncheck_result",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.free_symbols",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.gc_details",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.generate",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.go_get_package",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.implement_interface",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.implement_interface",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "command": "gopls.list_imports",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.list_imports",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "command": "gopls.list_known_packages",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.lsp",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.maybe_prompt_for_telemetry",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.mem_stats",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.mem_stats",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "command": "gopls.modify_tags",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.modify_tags",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "command": "gopls.modules",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.move_declaration",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.move_type",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.package_symbols",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.packages",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.regenerate_cgo",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.remove_dependency",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.reset_go_mod_diagnostics",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.resolve_target",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.run_go_work_command",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.run_govulncheck",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.run_tests",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.scan_imports",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.split_package",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.start_debugging",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.start_profile",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.stop_profile",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.tidy",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.update_go_sum",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.upgrade_dependency",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.vendor",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.views",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.views",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "command": "gopls.vulncheck",
+      "admitted": false,
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "None; the request is refused.",
+      "errors": "JSON-RPC invalid params with data.code permission_denied.",
+      "reason": "Outside the editor command effect policy in internal/editor/commands.go: it runs programs or the go command, uses the network, writes files directly, opens listeners or has no effect audit.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+      ]
+    },
+    {
+      "command": "gopls.workspace_stats",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/gopls.workspace_stats",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    }
+  ],
+  "fixes": [
+    {
+      "fix": "create_undeclared",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/create_undeclared",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "extract_function",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/extract_function",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "extract_method",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/extract_method",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "extract_variable",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/extract_variable",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "extract_variable_all",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/extract_variable_all",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "fillstruct",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/fillstruct",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "inline_call",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/inline_call",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "inline_variable",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/inline_variable",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "invert_if_condition",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/invert_if_condition",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "join_lines",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/join_lines",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "split_lines",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/split_lines",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "stub_missing_called_function",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/stub_missing_called_function",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "stub_missing_interface_method",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/stub_missing_interface_method",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    },
+    {
+      "fix": "unusedparams",
+      "admitted": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/fix/unusedparams",
+        "TestAuditedProposalCommandsAndFixSubtypes"
+      ]
+    }
+  ],
+  "codeActions": [
+    {
+      "kind": "gopls.doc.features",
+      "produces": "gopls.client_open_url",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.client_open_url is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    },
+    {
+      "kind": "gopls.dragonSlayer",
+      "produces": "gopls.dragon_slayer",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.dragon_slayer is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    },
+    {
+      "kind": "quickfix",
+      "produces": "edit",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/quickfix"
+      ]
+    },
+    {
+      "kind": "refactor.extract.constant",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.constant"
+      ]
+    },
+    {
+      "kind": "refactor.extract.constant-all",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.constant-all"
+      ]
+    },
+    {
+      "kind": "refactor.extract.function",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.function"
+      ]
+    },
+    {
+      "kind": "refactor.extract.method",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.method"
+      ]
+    },
+    {
+      "kind": "refactor.extract.toNewFile",
+      "produces": "gopls.extract_to_new_file",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.toNewFile"
+      ]
+    },
+    {
+      "kind": "refactor.extract.variable",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.variable"
+      ]
+    },
+    {
+      "kind": "refactor.extract.variable-all",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.variable-all"
+      ]
+    },
+    {
+      "kind": "refactor.inline.call",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.inline.call"
+      ]
+    },
+    {
+      "kind": "refactor.inline.variable",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.inline.variable"
+      ]
+    },
+    {
+      "kind": "refactor.move.moveDeclaration",
+      "produces": "gopls.move_declaration",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.move_declaration is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    },
+    {
+      "kind": "refactor.move.moveType",
+      "produces": "gopls.move_type",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.move_type is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.addTags",
+      "produces": "gopls.modify_tags",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.addTags"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.changeQuote",
+      "produces": "edit",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.changeQuote"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.eliminateDotImport",
+      "produces": "edit",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.eliminateDotImport"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.fillStruct",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.fillStruct"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.fillSwitch",
+      "produces": "edit",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.fillSwitch"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.implementInterface",
+      "produces": "gopls.implement_interface",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.implementInterface"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.invertIf",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.invertIf"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.joinLines",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.joinLines"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.moveParamLeft",
+      "produces": "gopls.change_signature",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.moveParamLeft"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.moveParamRight",
+      "produces": "gopls.change_signature",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.moveParamRight"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.removeTags",
+      "produces": "gopls.modify_tags",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.removeTags"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.removeUnusedParam",
+      "produces": "gopls.change_signature",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.removeUnusedParam"
+      ]
+    },
+    {
+      "kind": "refactor.rewrite.splitLines",
+      "produces": "gopls.apply_fix",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.splitLines"
+      ]
+    },
+    {
+      "kind": "source.addTest",
+      "produces": "gopls.add_test",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/source.addTest"
+      ]
+    },
+    {
+      "kind": "source.assembly",
+      "produces": "gopls.assembly",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.assembly is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    },
+    {
+      "kind": "source.doc",
+      "produces": "gopls.doc",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.doc is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    },
+    {
+      "kind": "source.fixAll",
+      "produces": "edit",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/source.fixAll"
+      ]
+    },
+    {
+      "kind": "source.freesymbols",
+      "produces": "gopls.free_symbols",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.free_symbols is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    },
+    {
+      "kind": "source.organizeImports",
+      "produces": "edit",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/codeAction/source.organizeImports"
+      ]
+    },
+    {
+      "kind": "source.splitPackage",
+      "produces": "gopls.split_package",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.split_package is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    },
+    {
+      "kind": "source.test",
+      "produces": "gopls.run_tests",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.run_tests is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    },
+    {
+      "kind": "source.toggleCompilerOptDetails",
+      "produces": "gopls.gc_details",
+      "owner": "goplsd",
+      "status": "excluded",
+      "outputs": "The action is offered, but its command is refused.",
+      "reason": "Its command gopls.gc_details is outside the editor command effect policy.",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied"
+      ]
+    }
+  ],
+  "lenses": [
+    {
+      "lens": "generate",
+      "command": "gopls.generate",
+      "owner": "goplsd",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+      ]
+    },
+    {
+      "lens": "regenerate_cgo",
+      "command": "gopls.regenerate_cgo",
+      "owner": "goplsd",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+      ]
+    },
+    {
+      "lens": "test",
+      "command": "gopls.run_tests",
+      "owner": "goplsd",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+      ]
+    },
+    {
+      "lens": "run_govulncheck",
+      "command": "gopls.run_govulncheck",
+      "owner": "goplsd",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+      ]
+    },
+    {
+      "lens": "tidy",
+      "command": "gopls.tidy",
+      "owner": "goplsd",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+      ]
+    },
+    {
+      "lens": "upgrade_dependency",
+      "command": "gopls.upgrade_dependency",
+      "owner": "goplsd",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+      ]
+    },
+    {
+      "lens": "vendor",
+      "command": "gopls.vendor",
+      "owner": "goplsd",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+      ]
+    },
+    {
+      "lens": "vulncheck",
+      "command": "gopls.vulncheck",
+      "owner": "goplsd",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+      ]
+    }
+  ],
+  "hints": [
+    {
+      "hint": "assignVariableTypes",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/hint/assignVariableTypes"
+      ]
+    },
+    {
+      "hint": "compositeLiteralFields",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/hint/compositeLiteralFields"
+      ]
+    },
+    {
+      "hint": "compositeLiteralTypes",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/hint/compositeLiteralTypes"
+      ]
+    },
+    {
+      "hint": "constantValues",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/hint/constantValues"
+      ]
+    },
+    {
+      "hint": "functionTypeParameters",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/hint/functionTypeParameters"
+      ]
+    },
+    {
+      "hint": "ignoredError",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/hint/ignoredError"
+      ]
+    },
+    {
+      "hint": "parameterNames",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/hint/parameterNames"
+      ]
+    },
+    {
+      "hint": "rangeVariableTypes",
+      "conformance": [
+        "TestNativeSharedEngineBaseline/hint/rangeVariableTypes"
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "setting": "buildFlags",
+      "source": "gopls",
+      "handling": "profile",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ],
+      "configuration": "Derived from the profile's build flags; the index accepts only the tags it models."
+    },
+    {
+      "setting": "env",
+      "source": "gopls",
+      "handling": "managed",
+      "index": false,
+      "status": "partial",
+      "owner": "goplsd",
+      "configuration": "The profile environment. An editor may repeat only matching values.",
+      "gap": "The index refuses CGO_ENABLED=1 and some module modes; editor sessions use the native interpretation.",
+      "conformance": [
+        "TestCommandCapabilitiesAndUnsafeSettingsAreExplicit"
+      ]
+    },
+    {
+      "setting": "directoryFilters",
+      "source": "gopls",
+      "handling": "managed",
+      "index": true,
+      "status": "partial",
+      "owner": "goplsd",
+      "configuration": "Profile exclusions are appended after editor filters, so nested worktrees stay excluded.",
+      "gap": "The index applies the filters to source selection only; diagnostics and symbol search remain native.",
+      "conformance": [
+        "TestCommandCapabilitiesAndUnsafeSettingsAreExplicit",
+        "TestEditorDirectoryFiltersOmitDefaultAndPreserveExplicitEmpty",
+        "TestIndexedMCPWorkspaceDirectoryExclusions"
+      ]
+    },
+    {
+      "setting": "templateExtensions",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "memoryMode",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "expandWorkspaceToModule",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "standaloneTags",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "workspaceFiles",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "hoverKind",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "linkTarget",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "linksInHover",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "usePlaceholders",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "completionBudget",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "matcher",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "experimentalPostfixCompletions",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "completeFunctionCalls",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "importShortcut",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "symbolMatcher",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "symbolStyle",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "symbolScope",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "analyses",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "staticcheck",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "staticcheckProvided",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "annotations",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "vulncheck",
+      "source": "gopls",
+      "handling": "managed",
+      "index": false,
+      "status": "excluded",
+      "owner": "goplsd",
+      "configuration": "Forced to Off in editor sessions.",
+      "reason": "A vulnerability query uses the network, which the managed session does not authorize.",
+      "conformance": [
+        "TestCommandCapabilitiesAndUnsafeSettingsAreExplicit"
+      ]
+    },
+    {
+      "setting": "diagnosticsDelay",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": true,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "diagnosticsTrigger",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "analysisProgressReporting",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "hints",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "codelenses",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "semanticTokens",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "noSemanticString",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "noSemanticNumber",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "semanticTokenTypes",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "semanticTokenModifiers",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "newGoFileHeader",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "renameMovesSubpackages",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "moveType",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "moveDeclaration",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "local",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "gofumpt",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "fileWatcher",
+      "source": "gopls",
+      "handling": "managed",
+      "index": true,
+      "status": "shared",
+      "owner": "goplsd",
+      "configuration": "Forced to off; goplsd owns client-side file watching.",
+      "conformance": [
+        "TestCommandCapabilitiesAndUnsafeSettingsAreExplicit"
+      ]
+    },
+    {
+      "setting": "maxFileCacheBytes",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "memoryLimit",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "verboseOutput",
+      "source": "gopls",
+      "handling": "passthrough",
+      "index": false,
+      "conformance": [
+        "TestNativeSharedEngineBaseline/settings"
+      ]
+    },
+    {
+      "setting": "verboseWorkDoneProgress",
+      "source": "gopls-internal",
+      "handling": "managed",
+      "index": true,
+      "status": "missing",
+      "owner": "goplsd",
+      "configuration": "Set to true for keepers so goplsd can observe the initial load.",
+      "conformance": [
+        "TestNativeSharedWorktrees"
+      ],
+      "gap": "A shared engine needs its own load and progress reporting."
+    },
+    {
+      "setting": "telemetryPrompt",
+      "source": "gopls-internal",
+      "handling": "managed",
+      "index": false,
+      "status": "excluded",
+      "owner": "goplsd",
+      "configuration": "Forced to false.",
+      "conformance": [
+        "TestCommandCapabilitiesAndUnsafeSettingsAreExplicit"
+      ],
+      "reason": "goplsd never prompts for telemetry."
+    },
+    {
+      "setting": "mcpTools",
+      "source": "goplsd",
+      "handling": "profile",
+      "index": false,
+      "status": "missing",
+      "owner": "goplsd-hybrid",
+      "configuration": "Enables or disables native tools in the Hybrid catalog.",
+      "conformance": [
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestIndexedMCPRejectsUnknownOrInvalidSettings"
+      ],
+      "gap": "A profile with mcpTools is index-ineligible; the shared engine must accept it and serve the selected tools."
+    }
+  ],
+  "analysis": {
+    "analyzers": 248,
+    "defaultEnabled": 161,
+    "conformance": [
+      "TestNativeSharedEngineBaseline/server/textDocument/publishDiagnostics",
+      "TestNativeSharedEngineBaseline/mcp/go_diagnostics",
+      "TestNativeSharedEngineBaseline/mcp/go_file_diagnostics"
+    ]
+  }
+}
