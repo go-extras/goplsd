@@ -1,10 +1,12 @@
 # Shared engine architecture
 
-Status: **proposed** for [#341](https://github.com/go-extras/goplsd/issues/341)
-step 2. This page compares the two candidate foundations named by the issue
-and recommends one. A maintainer must accept the recommendation before the
-fork work in "Delivery" starts. The integrated slice that would prove the
-choice does not exist yet.
+Status: **accepted** for [#341](https://github.com/go-extras/goplsd/issues/341)
+step 2, with a condition. The maintainer accepted option B on 2026-12-12 and
+asked for an end-to-end prototype before further implementation. The
+prototype must prove sharing across worktree paths, correct worktree
+binding, editor isolation and recovery on broken code. It does not exist
+yet. Moving gopls into the broker process does not by itself count as
+sharing or as functional parity.
 
 ## Requirement
 
@@ -22,9 +24,19 @@ holds only a memoized file system and goimports state. The parse cache
 belongs to each session, the metadata graph to each view, and type-checked
 packages and their indexes to each snapshot. Export data, analysis
 summaries, diagnostics, cross-references, method sets, test indexes and
-symbols are written to the on-disk `filecache`. That cache is keyed by a
-package key that hashes every input of the package, and it is shared across
-sessions and processes.
+symbols are written to the on-disk `filecache`, which sessions and
+processes share. The `filecache` is keyed by the package key.
+
+The package key does not identify a package independently of its location.
+`localPackageKey` hashes the package ID that `go list` reported, the IDs of
+its dependencies, and the `file.Identity` of every file. That identity is
+the file's URI and the hash of its content. Packages in the module cache or
+GOROOT have the same absolute path in every worktree, so their keys and
+cached results are shared. Workspace packages are not shared: the same
+package at `/w1/pkg` and `/w2/pkg` gets two keys, two parses, two type
+checks and two `filecache` records.
+[localPackageKey](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/cache/check.go#L1544),
+[file.Identity](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/file/file.go#L22)
 [Cache](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/cache/cache.go),
 [Session](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/cache/session.go),
 [Snapshot](https://github.com/golang/tools/blob/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls/internal/cache/snapshot.go)
@@ -88,14 +100,10 @@ process-wide storage keyed by the inputs it already hashes.
   against the embedded core unchanged. Error-tolerant analysis, partial
   packages, diagnostics on broken code, cold attachment to invalid code and
   per-session overlays already exist upstream.
-- The package key already covers all transitive inputs, so equal keys
-  identify equal type-checking results. Sharing is a storage change that
-  is local to `cache`. Feature code does not change.
-- The parse cache can move from the session to the process. Type-checked
-  packages and their indexes can live in a reference-counted, process-wide
-  map keyed by package key, and metadata in one keyed by verified load
-  inputs. The index's input proofs are a candidate source for that last
-  key.
+- Sharing needs a location-independent package identity and a binding
+  layer that presents shared results under each worktree's paths. The
+  design follows. Storage moves out of the session and view, but the
+  feature code keeps working with ordinary `cache.Package` values.
 - The cost is the fork. The core is about 92,000 lines without tests
   (`golang` 36k, `cache` 19k, `protocol` 18k, `server` 8k, `analysis` 8k)
   plus 188 `x/tools` packages in its dependency closure. Go does not allow
@@ -104,6 +112,76 @@ process-wide storage keyed by the inputs it already hashes.
   entry point in its tree. Each upstream upgrade becomes a rebase of a
   patch series, as the private backend patch is today, and those patches
   will be larger. The upstream BSD license and notices carry over.
+
+## Shared package identity and worktree binding
+
+### Identity
+
+A shared key replaces each absolute file path by a location that does not
+depend on the checkout:
+
+- For a file under a workspace root, the root's role and the path relative
+  to that root. The role is the main module, a `go.work` module or a local
+  `replace` target, named by the module path.
+- For a file outside every workspace root, such as the module cache or
+  GOROOT, the absolute path. These files are already shared.
+
+The shared key hashes:
+
+- the package path, the package name and the module's Go version;
+- the build configuration (GOOS, GOARCH, tags, cgo setting, flags);
+- for every compiled Go, Go and assembly file, its location and content
+  hash;
+- the import map, with each dependency's shared key instead of its
+  `go list` ID;
+- the type sizes and the view type.
+
+The location-dependent `linkTarget` and related-information settings belong
+to the presentation layer, not to the type-check key.
+
+Two packages share work only if their shared keys are equal. The key
+covers every input of type checking, and dependencies enter it through
+their shared keys. Equal keys therefore mean the same files and contents
+at the same relative locations, checked against equal dependencies. An
+unsaved buffer changes its content hash, so a package with a modified
+overlay gets its own key. Two editors with the same unsaved content may
+share; neither can observe content it does not already have.
+
+Some packages cannot be relocated and stay private to their worktree with
+the current per-path key:
+
+- cgo packages, whose generated files carry absolute paths;
+- files with `//line` directives naming absolute paths;
+- packages whose load inputs could not be verified.
+
+The metadata graph from `go list` is keyed separately. The key is the
+verified load inputs: `go.mod`, `go.sum` and `go.work` contents, the package
+directory listing and the build configuration. The semantic index already
+proves these inputs per checkout, and its proofs are the candidate source.
+
+### Binding
+
+Shared values keep positions as `token.Pos`. The process-wide parse cache
+gives every parsed file a unique base. A worktree binds a shared package
+through its own view of each file:
+
+- a `ParsedGoFile` with the worktree's URI and the shared AST, source and
+  token data;
+- a twin `token.File` with the same base, size and line table, named with
+  the worktree's path.
+
+Every `token.Pos` from the shared syntax and `types` objects then resolves
+to the requesting worktree's file. Feature code produces that worktree's
+locations, diagnostics and edits without changes. Results that leave the
+engine pass two checks:
+
+- Each URI must belong to the requesting worktree, to the module cache or
+  GOROOT, or to a file outside the workspace that the request may read.
+- Edits keep the existing document-version and disk-precondition checks of
+  `internal/editguard`.
+
+Cached indexes that store URIs, such as cross-references, are recorded per
+binding or stored with relative locations; the prototype determines which.
 
 ## Recommendation
 
@@ -115,30 +193,40 @@ itself, then retire it or keep only the parts that B reuses.
 
 ## Delivery
 
-1. **Fork mechanics.** Generate `third_party/gopls` from the pinned module
-   and an ordered patch series, starting with the existing private patch.
-   Use it through a `replace` directive, and check that the tree matches
-   its patches in CI. The goplsd entry package lives inside the fork.
-2. **In-process engine.** Serve keeper and editor sessions from the
-   embedded core behind the existing manager and editor interfaces.
+1. **Fork mechanics.** Commit `third_party/gopls`, generated from the
+   pinned upstream module and an ordered patch series that starts with the
+   existing private patch. Build it through a `replace` directive, with the
+   goplsd entry package inside the fork's tree. CI regenerates the tree and
+   fails if it differs.
+2. **Prototype.** Run the embedded core in the broker with the shared key,
+   process-wide shared packages and the binding layer. The prototype must
+   show:
+   - identical packages at different absolute paths share analysis, as
+     type-check counters show;
+   - definitions, diagnostics and proposed edits name the correct
+     worktree;
+   - unsaved changes of two editors stay isolated;
+   - attachment to broken code and `valid → invalid → valid` work without
+     a navigation stall;
+   - no native backend or fallback is used, and memory is measured.
+
+   Moving gopls into the process does not count as progress toward sharing
+   or parity on its own.
+3. **Engine.** Serve keeper and editor sessions from the embedded core
+   behind the existing manager and editor interfaces.
    `TestNativeSharedEngineBaseline` must pass with no backend executable.
-   This step removes the backend bundle but does not yet share more.
-3. **Shared storage.** Share the parse cache, type-checked packages and
-   their indexes across sessions by package key, then metadata by load
-   inputs. Add counters for parses, type checks, cache hits and retained
-   bytes per kind, and bound retention by reference counts and a budget.
-4. **Integrated slice.** Use three worktrees with shared dependencies.
-   Cover diagnostics on broken code, exact navigation after recovery and a
-   cold attach to an invalid worktree, through MCP and two editors.
-   Proceed only if:
+4. **Shared storage.** Extend sharing to package indexes and metadata.
+   Bound retention by reference counts and a budget, and publish counters
+   for parses, type checks, cache hits and retained bytes per kind.
+5. **Integrated slice.** Use three worktrees with shared dependencies,
+   through MCP and two editors. It passes only if:
    - identical packages are type-checked once;
    - the probe's live heap per added identical worktree is at most 10% of
      the first session;
    - every response meets the request deadline in both execution orders;
-   - the baseline harness still passes.
+   - the baseline harness passes.
 
-Steps 1 and 2 remove the native process. Step 3 is what makes the engine
-shared. The resource and latency gates of #251 apply after step 4.
+   The resource and latency gates of #251 apply afterwards.
 
 ## Reproduce the probe
 
