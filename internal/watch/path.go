@@ -43,6 +43,9 @@ type pathResolver struct {
 	opened       []*os.Root
 	observations []pathObservation
 	links        int
+	visited      []*directoryCursor // Directories that this resolution used.
+	linked       bool               // The resolution uses the checkout's link authority.
+	checkout     map[string]bool    // Physical directories proven to belong to the checkout.
 }
 
 type resolvedPath struct {
@@ -50,6 +53,7 @@ type resolvedPath struct {
 	name     string
 	physical string
 	missing  bool
+	linked   fs.FileInfo // The checked file when only the link authority covers it.
 }
 
 // walkResolved preserves the raw symlink components until the filesystem entry
@@ -70,6 +74,9 @@ func (s *scanner) walkResolved(parent *os.Root, name, logical, physical string, 
 		return nil
 	}
 	s.result.HasAliases = s.result.HasAliases || resolver.links != links
+	if location.linked != nil {
+		return s.walkLinkedFile(location, logical, forced)
+	}
 	return s.walkPath(location.parent, location.name, logical, location.physical, ancestors, forced, resolver.links, false, false)
 }
 
@@ -84,8 +91,14 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 		if excludedRoot(r.scanner.options, cursor.physical) {
 			return resolvedPath{}, failure(contract.CodePermissionDenied, nil)
 		}
+		if cursor.root != nil {
+			if err := r.visit(cursor); err != nil {
+				return resolvedPath{}, err
+			}
+		}
 		if len(pending) == 0 {
-			if !r.scanner.canRead(cursor.physical) {
+			// The link authority covers regular files only.
+			if r.linked || !r.scanner.canRead(cursor.physical) {
 				return resolvedPath{}, failure(contract.CodePermissionDenied, nil)
 			}
 			if cursor.root == nil {
@@ -122,8 +135,13 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 		// Both operands are resolved coordinates or a single normal component.
 		// This Join cannot erase a not-yet-observed filesystem entry.
 		candidate := filepath.Join(cursor.physical, component)
-		if excludedRoot(r.scanner.options, candidate) || !r.scanner.canTraverse(candidate) {
+		if excludedRoot(r.scanner.options, candidate) {
 			return resolvedPath{}, failure(contract.CodePermissionDenied, nil)
+		}
+		if !r.scanner.canTraverse(candidate) {
+			if err := r.useLinks(); err != nil {
+				return resolvedPath{}, err
+			}
 		}
 		info, err := cursor.root.Lstat(component)
 		if err != nil {
@@ -131,6 +149,11 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 				return resolvedPath{missing: true}, nil
 			}
 			return resolvedPath{}, failure(contract.CodeUnavailableRoot, err)
+		}
+		if r.linked {
+			if err := r.checkoutEntry(cursor.root, candidate, info); err != nil {
+				return resolvedPath{}, err
+			}
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			if r.links >= 40 {
@@ -167,11 +190,14 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 			continue
 		}
 		if len(pending) == 0 {
-			if !r.scanner.canRead(candidate) {
+			resolved := resolvedPath{parent: cursor.root, name: component, physical: candidate}
+			if r.linked && info.Mode().IsRegular() {
+				resolved.linked = info
+			} else if r.linked || !r.scanner.canRead(candidate) {
 				return resolvedPath{}, failure(contract.CodePermissionDenied, nil)
 			}
 			r.observations = append(r.observations, pathObservation{parent: cursor.root, name: component, info: info})
-			return resolvedPath{parent: cursor.root, name: component, physical: candidate}, nil
+			return resolved, nil
 		}
 		if !info.IsDir() {
 			return resolvedPath{}, failure(contract.CodePermissionDenied, nil)
@@ -201,17 +227,31 @@ func (r *pathResolver) anchor(path string, suffix []string) (*directoryCursor, [
 	var selected *scanRoot
 	var remaining []string
 	matched := -1
-	for _, scope := range r.scanner.scopes {
-		for _, prefix := range []string{scope.base.physical, scope.base.logical} {
+	match := func(base scanRoot) bool {
+		longer := false
+		for _, prefix := range []string{base.physical, base.logical} {
 			if !samePathComponent(volume, filepath.VolumeName(prefix)) {
 				continue
 			}
 			consumed, ok := componentPrefix(pathComponents(prefix), components)
 			if ok && consumed > matched {
-				base := scope.base
-				selected, remaining, matched = &base, components[consumed:], consumed
+				selected, remaining, matched, longer = &base, components[consumed:], consumed, true
 			}
 		}
+		return longer
+	}
+	for _, scope := range r.scanner.scopes {
+		match(scope.base)
+	}
+	// The checkout handle is only a position for further steps. canTraverse
+	// and the link authority still decide about every entry below it.
+	if binding := r.scanner.options.linkBinding; binding.info != nil &&
+		match(scanRoot{physical: binding.physical, logical: filepath.Clean(r.scanner.options.LinkRoot)}) {
+		checkout, err := r.scanner.openLinkRoot()
+		if err != nil {
+			return nil, nil, err
+		}
+		selected = &checkout
 	}
 	if selected == nil || excludedRoot(r.scanner.options, selected.physical) || excludedRoot(r.scanner.options, selected.logical) {
 		return nil, nil, failure(contract.CodePermissionDenied, nil)

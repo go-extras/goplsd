@@ -3,6 +3,7 @@ package editor
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -324,4 +325,42 @@ func TestEditorPollAttributesNativeFenceTimeoutWithoutLosingOverlay(t *testing.T
 	c.Check(s.ctx.Err(), qt.IsNil)
 	c.Check(s.metadata("agent").Documents[uri], qt.Equals, int32(7))
 	c.Check(string(s.documents[uri].Content), qt.Equals, "package unsaved\n")
+}
+
+func TestEditorPollReportsLinkedFilesUnderTheirLinkName(t *testing.T) {
+	c := qt.New(t)
+	f := refreshingProxy(t)
+	s := f.session
+	checkout := s.spec.Root
+	module, target := filepath.Join(checkout, "module"), filepath.Join(checkout, "source.go")
+	link := filepath.Join(module, "linked.go")
+	c.Assert(os.Mkdir(module, 0o700), qt.IsNil)
+	if err := os.Symlink(filepath.FromSlash("../source.go"), link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	s.spec.Root, s.spec.CheckoutRoot, s.spec.ReadRoots, s.editorRoot = module, checkout, []string{module}, module
+	options, err := watch.Pin(watch.Options{Roots: s.spec.ReadRoots, LinkRoot: checkout, MaxFiles: 100, MaxBytes: 1 << 20, MaxRegistrations: 8})
+	c.Assert(err, qt.IsNil)
+	s.watchOptions = options
+	s.inventory, err = watch.Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	open := func(path string) error {
+		return change(t, s, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": watch.PathURI(path), "version": 1, "text": "package unsaved\n"}})
+	}
+	c.Assert(open(target), qt.IsNotNil)
+	c.Assert(open(link), qt.IsNil)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	polled := make(chan error, 1)
+	c.Assert(os.WriteFile(target, []byte("package edited\n"), 0o600), qt.IsNil)
+	go func() { polled <- s.poll(ctx) }()
+	t.Cleanup(func() { cancel(); c.Check(<-polled, qt.ErrorIs, context.Canceled) })
+	changed := receive(t, f.backend, f.backendReader)
+	c.Assert(changed.Method, qt.Equals, "workspace/didChangeWatchedFiles")
+	var params struct {
+		Changes []watch.Event `json:"changes"`
+	}
+	c.Assert(json.Unmarshal(changed.Params, &params), qt.IsNil)
+	c.Assert(params.Changes, qt.DeepEquals, []watch.Event{{URI: watch.PathURI(link), Type: watch.Changed}})
+	answerFence(t, f, receive(t, f.backend, f.backendReader))
 }

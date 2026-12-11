@@ -353,6 +353,7 @@ func (p *indexPool) open(ctx context.Context, spec manager.Spec, generation uint
 			ModuleRoots: spec.ModuleRoots, ModulePaths: spec.IndexModulePaths, VendorRoot: spec.IndexVendorRoot,
 			SourceRoots: spec.ReadRoots, ExcludedRoots: spec.ExcludedRoots, FilterDirectories: len(spec.Filters) != 0}
 	}
+	selection.CheckoutRoot = spec.CheckoutRoot
 	publication, err := group.engine.AttachObserved(ctx, checkout, spec.Root, spec.IndexTags, inputs, spec.IndexGoHeaders, selection)
 	if err != nil {
 		p.release(spec.ShardKey, group)

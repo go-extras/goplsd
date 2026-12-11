@@ -150,7 +150,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			priorScan.Wait()
 			previousInputs = watch.Snapshot{}
 		}
-		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, order, e.maxFiles, e.maxBytes,
+		discovery.external, discovery.inputs, err = externalInputs(ctx, p.Root, p.selection, order, e.maxFiles, e.maxBytes,
 			p.goHeaders, modules, len(discovery.metadata) != 0, &e.externalProofs)
 	}
 	stats.elapsed("external-inventory", start)
@@ -247,7 +247,7 @@ func (w *externalWitness) close() {
 	}
 }
 
-func externalInputs(ctx context.Context, root string, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
+func externalInputs(ctx context.Context, root string, selection Workspace, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
 	modules moduleInputScope, retain bool, proofs *watch.SharedShallowProofs,
 ) (*externalWitness, watch.Snapshot, error) {
 	deep, shallow, files := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -282,10 +282,19 @@ func externalInputs(ctx context.Context, root string, order []packageInput, maxF
 	for dir := range deep {
 		delete(shallow, dir)
 	}
-	options, err := watch.Pin((watch.Options{
+	scope := watch.Options{
 		Roots: slices.Sorted(maps.Keys(deep)), ShallowRoots: slices.Sorted(maps.Keys(shallow)),
 		Files: slices.Sorted(maps.Keys(files)), GoCandidates: modules.directories, MaxFiles: maxFiles, MaxBytes: maxBytes, MaxRegistrations: 1,
-	}).WithSharedShallowProofs(proofs))
+	}
+	// Only a local dependency in the checkout can hold a link that the
+	// checkout covers. Other scopes stay free of the checkout root, so that
+	// sibling worktrees can share their observations.
+	if selection.CheckoutRoot != "" && slices.ContainsFunc(slices.Concat(scope.Roots, scope.ShallowRoots), func(dir string) bool {
+		return watch.Within(selection.CheckoutRoot, dir)
+	}) {
+		scope.LinkRoot, scope.LinkExcludedRoots = selection.CheckoutRoot, selection.ExcludedRoots
+	}
+	options, err := watch.Pin(scope.WithSharedShallowProofs(proofs))
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}

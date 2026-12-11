@@ -658,11 +658,26 @@ func nativeProbeLocations(t *testing.T, ctx context.Context, client *keeper.Clie
 	for i, location := range locations {
 		path, err := watch.URIPath(location.URI)
 		c.Assert(err, qt.IsNil)
-		path, err = project.CanonicalPath(path)
-		c.Assert(err, qt.IsNil)
-		locations[i].URI = watch.PathURI(path)
+		locations[i].URI = watch.PathURI(canonicalResultPath(t, root, path))
 	}
 	return locations
+}
+
+// canonicalResultPath removes directory aliases from a native result. A link
+// that leaves root keeps its name, which is the only name root has for it.
+func canonicalResultPath(t *testing.T, root, path string) string {
+	t.Helper()
+	c := qt.New(t)
+	canonical, err := project.CanonicalPath(path)
+	c.Assert(err, qt.IsNil)
+	root, err = project.CanonicalPath(root)
+	c.Assert(err, qt.IsNil)
+	parent, err := project.CanonicalPath(filepath.Dir(path))
+	c.Assert(err, qt.IsNil)
+	if watch.Within(root, parent) && !watch.Within(root, canonical) {
+		return filepath.Join(parent, filepath.Base(path))
+	}
+	return canonical
 }
 
 func differentialOffset(t *testing.T, text string, probe differentialProbe) int {
