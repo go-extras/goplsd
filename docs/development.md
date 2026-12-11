@@ -1326,6 +1326,26 @@ resolver. Large inventories can verify independent subtrees concurrently
 within a fixed worker limit. An unfiltered directory already covered by a
 deep read does not need a second traversal when named as an explicit input.
 
+`watch.Options.LinkRoot` names the selected checkout for symbolic links that
+leave the read roots. `internal/watch/checkout_links.go` holds the rule: every
+directory that the link passes must belong to that checkout, and only the final
+regular file is read, with the usual file, byte, step, and handle limits. The
+checkout is pinned apart from the read roots. It is opened only for such a
+link and is never listed, watched, or passed to gopls. The target has no
+inventory entry of its own. `Snapshot.LinkedFile` and `Snapshot.LinkedTarget`
+tell the index and the edit guard about it. The external inventory sets
+`LinkRoot` only when it covers a directory of the checkout, so that sibling
+worktrees still share the observation of their other dependencies.
+
+```sh
+go test ./internal/watch -run 'CheckoutLink|CheckoutReplacement'
+go test ./internal/editguard -run LinkedFile
+go test ./internal/service -run SourceLinks
+```
+
+`TestIndexedMCPSourceLinksMatchNative` in the last command compares definitions
+and references with gopls and skips without `GOPLSD_TEST_PRIVATE_GOPLS`.
+
 The registration digest binds project directory filters to retained routing
 evidence. An explicitly configured vendored workspace can also reuse routing
 evidence when its declarations, module roots, and vendor directory belong to
@@ -1701,7 +1721,7 @@ an operating-system network sandbox.
 | Command | Purpose |
 | --- | --- |
 | `make build` | Build the local executable with trimmed filesystem paths |
-| `make test` | Unit tests with a two-minute per-package test timeout |
+| `make test` | Unit tests with a four-minute per-package test timeout |
 | `make test-race` | Internal package tests under the race detector, with a three-minute timeout |
 | `make smoke` | Build and run help/version; require explicit backend selection before starting `serve` |
 | `make fmt` | Apply gofmt and gci import formatting |

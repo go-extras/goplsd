@@ -48,6 +48,7 @@ type scanner struct {
 	filters          []directoryFilter
 	result           Snapshot
 	scopes           []scanScope
+	linkRoot         scanRoot // Opened when a link leaves the read roots.
 	traversed        map[string]bool
 	journal          *platformSnapshotJournal
 	subtrees         *reuseManifest
@@ -189,6 +190,7 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		for _, root := range roots {
 			resultErr = errors.Join(resultErr, root.root.Close())
 		}
+		resultErr = errors.Join(resultErr, s.closeLinkRoot(false))
 	}()
 	shallowOnly := make(map[string]bool, len(options.ShallowRoots))
 	for _, path := range options.ShallowRoots {
@@ -284,6 +286,9 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 				return Snapshot{}, failure(contract.CodeUnavailableRoot, err)
 			}
 		}
+	}
+	if err := s.closeLinkRoot(true); err != nil {
+		return Snapshot{}, err
 	}
 	// With no provider contribution, a proof of the same entries and alias
 	// bindings can retain the already computed revision and manifest.
@@ -578,11 +583,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	if excludedRoot(s.options, logical) || excludedRoot(s.options, physical) {
 		return nil
 	}
-	filterRoots := s.options.Roots
-	if s.options.FilterRoot != "" {
-		filterRoots = []string{s.options.FilterRoot}
-	}
-	include, descend := filterPath(filterRoots, s.filters, logical)
+	include, descend := s.selects(logical)
 	if forced {
 		include, descend = true, true
 	}
@@ -670,6 +671,20 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		s.traversed[logical] = forced
 		return nil
 	}
+	return s.walkFile(parent, name, logical, physical, info, shallow)
+}
+
+// selects applies the directory filters to a logical path.
+func (s *scanner) selects(logical string) (include, descend bool) {
+	roots := s.options.Roots
+	if s.options.FilterRoot != "" {
+		roots = []string{s.options.FilterRoot}
+	}
+	return filterPath(roots, s.filters, logical)
+}
+
+// walkFile records the regular file that the caller has just observed.
+func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info fs.FileInfo, shallow bool) error {
 	if _, exists := s.result.Entries[logical]; exists || s.inDeferredSubtree(logical) {
 		return nil
 	}
@@ -713,6 +728,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	var digest [sha256.Size]byte
 	var after fs.FileInfo
 	var headerBytes int
+	var err error
 	headerLimit := 0
 	if shallow {
 		headerLimit = s.options.goHeaderLimit(logical)
