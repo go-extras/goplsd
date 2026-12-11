@@ -32,6 +32,17 @@
       "enabled": false
     },
     {
+      "description": "A Go patch release is the only fix for a standard library vulnerability, so do not wait for Monday.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["toolchain"],
+      "schedule": ["at any time"]
+    },
+    {
+      "description": "Files under research record the inputs of finished studies.",
+      "matchFileNames": ["research/**"],
+      "enabled": false
+    },
+    {
       "description": "An indirect major module-path change requires source review.",
       "matchManagers": ["gomod"],
       "matchDepTypes": ["indirect"],
