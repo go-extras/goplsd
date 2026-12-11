@@ -23,6 +23,7 @@ type Spec struct {
 	RepositoryID       string         `json:"repositoryId,omitempty"`
 	GitDirectory       string         `json:"-"`
 	Root               string         `json:"root"`
+	CheckoutRoot       string         `json:"-"` // Selected checkout, which limits source links.
 	ReadRoots          []string       `json:"readRoots"`
 	ModuleRoots        []string       `json:"moduleRoots"`
 	EditRoots          []string       `json:"editRoots"`
