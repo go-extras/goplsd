@@ -16,8 +16,13 @@ case "${1:-}" in
     build
     ;;
   test)
-    # The service package alone takes up to two minutes on a Windows runner.
-    "$go_command" test -timeout=4m ./...
+    test_timeout=4m
+    if [[ "$("$go_command" env GOHOSTOS)" == windows ]]; then
+      # On Windows the service suite can exceed four minutes while its
+      # integration tests are still progressing through separate Go builds.
+      test_timeout=6m
+    fi
+    "$go_command" test -timeout="$test_timeout" ./...
     ;;
   race)
     # The process-independent internal packages run under the detector on Linux.
