@@ -113,6 +113,8 @@ drains the shard and starts a new epoch with a fresh engine.
 [cache boundary](shared-engine-architecture.md#cache-compatibility-across-updates)
 for the embedded engine. The MCP store tests use the same factory identity
 as the production service.
+To build and extract a standalone candidate, follow the
+[engine package checks](releases.md#standalone-engine-candidates).
 `daemon install --engine` and `daemon update --engine` stage just the broker.
 `TestNativeInstalledEngineWithoutBackend` covers the installed engine's MCP
 path and checks that update and rollback restore the selected sharing mode. Release

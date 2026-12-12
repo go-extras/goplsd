@@ -25,6 +25,7 @@ import tempfile
 import uuid
 import zipfile
 
+import check_gopls_fork as fork
 from pe_signature import verify_signing_delta
 
 
@@ -103,16 +104,37 @@ def portable_name(name):
     return path
 
 
-def validate_manifest(manifest):
+def validate_engine(manifest):
+    """The standalone candidate has no private transport or signing evidence."""
+    engine = manifest.get("engine")
+    if (not isinstance(engine, dict) or set(engine) != {"kind", "modules"}
+            or engine["kind"] != "embedded" or "backend" in manifest):
+        raise ValueError("Invalid embedded engine identity")
+    modules = engine["modules"]
+    if (not isinstance(modules, dict) or set(modules) != {fork.FORK, fork.FORK_ROOT}
+            or not fork.FORK_TAG.fullmatch(str(modules[fork.FORK]))
+            or not fork.TOOLS_TAG.fullmatch(str(modules[fork.FORK_ROOT]))
+            or modules[fork.FORK].rsplit(".", 1)[1] != modules[fork.FORK_ROOT].rsplit(".", 1)[1]):
+        raise ValueError("Expected paired embedded engine fork versions")
+    if (manifest.get("signing") != UNSIGNED_SIGNING or manifest.get("reproducible") != {"goplsd": True}
+            or manifest.get("protocols") != {"lsp": "3.17", "mcp": ["2025-11-25"]}):
+        raise ValueError("Invalid embedded engine build or protocol contract")
+
+
+def validate_manifest(manifest, *, engine=False):
     if not isinstance(manifest, dict):
         raise ValueError("Bundle manifest must be an object")
-    if manifest.get("format") != 1 or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", manifest.get("version", "")):
+    if manifest.get("format") != (2 if engine else 1) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", manifest.get("version", "")):
         raise ValueError("Unsupported bundle format or invalid release version")
     if not re.fullmatch(r"[0-9a-f]{40}", manifest.get("revision", "")):
         raise ValueError("Bundle has no immutable source revision")
     target = manifest.get("goos", "") + "/" + manifest.get("goarch", "")
     if target not in TARGETS:
         raise ValueError(f"Target has no required native release qualification: {target}")
+    if engine:
+        validate_engine(manifest)
+    elif "engine" in manifest:
+        raise ValueError("Native releases cannot use an engine manifest")
     signing = manifest.get("signing")
     if signing != UNSIGNED_SIGNING:
         validate_signing(manifest["goos"], signing)
@@ -124,9 +146,9 @@ def validate_manifest(manifest):
             raise ValueError("Signed bundle lacks immutable unsigned provenance")
         if manifest.get("reproducible") != {"goplsd": True, "backend": True, "scope": "unsigned-input"}:
             raise ValueError("Signing bytes must not be claimed as reproducible")
-    if manifest.get("protocols") != {"lsp": "3.17", "mcp": ["2025-11-25"], "privateBackend": "bearer-file-v1"}:
+    if not engine and manifest.get("protocols") != {"lsp": "3.17", "mcp": ["2025-11-25"], "privateBackend": "bearer-file-v1"}:
         raise ValueError("Unsupported release protocol contract")
-    if not isinstance(manifest.get("backend"), dict) or not isinstance(manifest["backend"].get("binarySHA256"), str):
+    if not engine and (not isinstance(manifest.get("backend"), dict) or not isinstance(manifest["backend"].get("binarySHA256"), str)):
         raise ValueError("Bundle has no backend provenance")
     files = manifest.get("files")
     if not isinstance(files, dict) or not 1 <= len(files) < MAX_FILES:
@@ -148,10 +170,15 @@ def validate_manifest(manifest):
     if total > MAX_TOTAL_BYTES:
         raise ValueError("Bundle exceeds its expanded size bound")
     suffix = ".exe" if manifest["goos"] == "windows" else ""
-    required = {f"bin/goplsd{suffix}", f"bin/gopls{suffix}", f"bin/gopls{suffix}.manifest.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/LICENSE.upstream", "licenses/DEPENDENCIES.txt", "README-install.md"}
+    binaries = {f"bin/goplsd{suffix}"}
+    required = {"LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/DEPENDENCIES.txt", "README-install.md"}
+    if not engine:
+        binaries.add(f"bin/gopls{suffix}")
+        required.update({f"bin/gopls{suffix}.manifest.json", "licenses/LICENSE.upstream"})
+    required.update(binaries)
     if set(files) != required:
         raise ValueError("Bundle does not contain exactly the supported installation inventory")
-    for binary in (f"bin/goplsd{suffix}", f"bin/gopls{suffix}"):
+    for binary in binaries:
         if files[binary]["mode"] != 0o755:
             raise ValueError("Bundle executable lacks executable mode")
     return manifest
@@ -213,12 +240,12 @@ def archive_snapshot(path, expected):
         yield snapshot
 
 
-def verify_archive(path, expected):
+def verify_archive(path, expected, *, engine=False):
     with archive_snapshot(path, expected) as snapshot:
-        return verify_snapshot(snapshot)
+        return verify_snapshot(snapshot, engine=engine)
 
 
-def verify_snapshot(path):
+def verify_snapshot(path, *, engine=False):
     with zipfile.ZipFile(path) as archive:
         entries = archive.infolist()
         if len(entries) > MAX_FILES or len({entry.filename.casefold() for entry in entries}) != len(entries):
@@ -232,7 +259,7 @@ def verify_snapshot(path):
             total += entry.file_size
         if total > MAX_TOTAL_BYTES or "manifest.json" not in archive.namelist() or archive.getinfo("manifest.json").file_size > 256 * 1024:
             raise ValueError("Archive inventory/manifest exceeds its bound")
-        manifest = validate_manifest(strict_json(archive.read("manifest.json")))
+        manifest = validate_manifest(strict_json(archive.read("manifest.json")), engine=engine)
         if set(archive.namelist()) != {*manifest["files"], "manifest.json"}:
             raise ValueError("Archive differs from manifest inventory")
         for name, item in manifest["files"].items():
@@ -242,6 +269,8 @@ def verify_snapshot(path):
             with archive.open(info) as stream:
                 if stream_digest(stream) != item["sha256"]:
                     raise ValueError(f"Archive file digest mismatch: {name}")
+        if engine:
+            return manifest
         suffix = ".exe" if manifest["goos"] == "windows" else ""
         backend = strict_json(archive.read(f"bin/gopls{suffix}.manifest.json"))
         if backend != manifest["backend"] or backend["binarySHA256"] != manifest["files"][f"bin/gopls{suffix}"]["sha256"]:
@@ -267,7 +296,7 @@ def write_download_quarantine(path, value):
                    check=True, capture_output=True, timeout=10)
 
 
-def extract_archive(path, expected, destination):
+def extract_archive(path, expected, destination, *, engine=False):
     # Validate every member before making any destination visible. Never use
     # extractall: links, absolute paths, aliases, and traversal are rejected.
     quarantine = read_download_quarantine(path) if sys.platform == "darwin" else None
@@ -276,7 +305,7 @@ def extract_archive(path, expected, destination):
         raise ValueError("Extraction destination already exists; select a new immutable directory")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with archive_snapshot(path, expected) as snapshot:
-        manifest = verify_snapshot(snapshot)
+        manifest = verify_snapshot(snapshot, engine=engine)
         staging = Path(tempfile.mkdtemp(prefix=".goplsd-extract-", dir=destination.parent))
         try:
             with zipfile.ZipFile(snapshot) as archive:
@@ -488,17 +517,7 @@ def dependency_notices(go, binaries, environment):
     return ("\n\n" + ("\n\n" + "=" * 72 + "\n\n").join(chunks) + "\n").encode()
 
 
-def build_bundle(args):
-    go = shutil.which(os.environ.get("GO", "go"))
-    if not go:
-        raise ValueError("Selected Go executable is unavailable")
-    environment = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local", GOWORK="off", GOFLAGS="-mod=readonly")
-    identity = json.loads(run(go, "env", "-json", "GOOS", "GOARCH", "GOVERSION", env=environment))
-    revision = run("git", "rev-parse", "HEAD")
-    timestamp = int(run("git", "show", "-s", "--format=%ct", "HEAD"))
-    dirty = bool(run("git", "status", "--porcelain", "--untracked-files=normal"))
-    if dirty and not args.allow_dirty:
-        raise ValueError("Release builds require a clean source tree (development smoke may use --allow-dirty)")
+def verified_backend(args):
     backend_path = Path(args.backend).resolve(strict=True)
     backend = read_json(str(backend_path) + ".manifest.json")
     if backend.get("binarySHA256") != digest(backend_path):
@@ -516,6 +535,35 @@ def build_bundle(args):
         if rebuilt == backend_path or digest(rebuilt) != digest(backend_path) or read_json(str(rebuilt) + ".manifest.json") != backend:
             raise ValueError("Independent backend rebuild differs from selected binary/provenance")
         backend_reproduced = True
+    return backend_path, backend, backend_reproduced
+
+
+def embedded_modules(go, binary, environment):
+    allowed = declared_replacements(go, environment)
+    modules = linked_modules(run(go, "version", "-m", str(binary), env=environment), allowed)
+    selected = {name: version for name, version in modules if name in (fork.FORK, fork.FORK_ROOT)}
+    for upstream, module in ((fork.UPSTREAM, fork.FORK), (fork.TOOLS, fork.FORK_ROOT)):
+        if module not in selected or allowed.get(upstream) != (module, selected[module]):
+            raise ValueError(f"Broker lacks the declared engine module for {upstream}")
+    return selected
+
+
+def build_bundle(args):
+    go = shutil.which(os.environ.get("GO", "go"))
+    if not go:
+        raise ValueError("Selected Go executable is unavailable")
+    environment = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local", GOWORK="off", GOFLAGS="-mod=readonly")
+    identity = json.loads(run(go, "env", "-json", "GOOS", "GOARCH", "GOVERSION", env=environment))
+    revision = run("git", "rev-parse", "HEAD")
+    timestamp = int(run("git", "show", "-s", "--format=%ct", "HEAD"))
+    dirty = bool(run("git", "status", "--porcelain", "--untracked-files=normal"))
+    if dirty and not args.allow_dirty:
+        raise ValueError("Release builds require a clean source tree (development smoke may use --allow-dirty)")
+    if args.engine:
+        if args.backend_rebuild:
+            raise ValueError("--backend-rebuild requires --backend")
+    else:
+        backend_path, backend, backend_reproduced = verified_backend(args)
     suffix = ".exe" if identity["GOOS"] == "windows" else ""
     source_date = datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat().replace("+00:00", "Z")
     linker = " ".join(f"-X github.com/go-extras/goplsd/internal/version.{key}={value}" for key, value in (("version", args.version), ("commit", revision), ("date", source_date)))
@@ -527,25 +575,39 @@ def build_bundle(args):
         if digest(binary) != digest(second):
             raise ValueError("Identical-input goplsd rebuild has a different digest")
         contents = {
-            f"bin/goplsd{suffix}": binary.read_bytes(), f"bin/gopls{suffix}": backend_path.read_bytes(),
-            f"bin/gopls{suffix}.manifest.json": encoded(backend), "LICENSE": (ROOT / "LICENSE").read_bytes(),
+            f"bin/goplsd{suffix}": binary.read_bytes(),
+            "LICENSE": (ROOT / "LICENSE").read_bytes(),
             "THIRD_PARTY_NOTICES.md": (ROOT / "THIRD_PARTY_NOTICES.md").read_bytes(),
-            "licenses/LICENSE.upstream": (backend_path.parent / "LICENSE.upstream").read_bytes(),
-            "licenses/DEPENDENCIES.txt": dependency_notices(go, (binary, backend_path), environment),
-            "README-install.md": (ROOT / "docs/install.md").read_bytes(),
         }
         manifest = {
-            "format": 1, "version": args.version, "revision": revision, "sourceDate": source_date, "dirty": dirty,
-            "goVersion": identity["GOVERSION"], "goos": identity["GOOS"], "goarch": identity["GOARCH"],
-            "backend": backend, "protocols": {"lsp": "3.17", "mcp": ["2025-11-25"], "privateBackend": "bearer-file-v1"},
-            "signing": {"status": "unsigned", "attestation": "none"},
-            "reproducible": {"goplsd": True, "backend": backend_reproduced},
-            "files": {name: {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "mode": 0o755 if name in (f"bin/goplsd{suffix}", f"bin/gopls{suffix}") else 0o644} for name, data in contents.items()},
+            "format": 2 if args.engine else 1, "version": args.version, "revision": revision,
+            "sourceDate": source_date, "dirty": dirty, "goVersion": identity["GOVERSION"],
+            "goos": identity["GOOS"], "goarch": identity["GOARCH"],
+            "protocols": {"lsp": "3.17", "mcp": ["2025-11-25"]},
+            "signing": dict(UNSIGNED_SIGNING), "reproducible": {"goplsd": True},
         }
-        validate_manifest(manifest)
+        binaries = [binary]
+        if args.engine:
+            manifest["engine"] = {"kind": "embedded", "modules": embedded_modules(go, binary, environment)}
+            contents["README-install.md"] = (ROOT / "docs/engine-install.md").read_bytes()
+        else:
+            binaries.append(backend_path)
+            manifest["backend"] = backend
+            manifest["protocols"]["privateBackend"] = "bearer-file-v1"
+            manifest["reproducible"]["backend"] = backend_reproduced
+            contents[f"bin/gopls{suffix}"] = backend_path.read_bytes()
+            contents[f"bin/gopls{suffix}.manifest.json"] = encoded(backend)
+            contents["licenses/LICENSE.upstream"] = (backend_path.parent / "LICENSE.upstream").read_bytes()
+            contents["README-install.md"] = (ROOT / "docs/install.md").read_bytes()
+        contents["licenses/DEPENDENCIES.txt"] = dependency_notices(go, binaries, environment)
+        manifest["files"] = {name: {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data),
+                                    "mode": 0o755 if name.startswith("bin/") and not name.endswith(".json") else 0o644}
+                             for name, data in contents.items()}
+        validate_manifest(manifest, engine=args.engine)
         output = Path(args.output).absolute()
         output.mkdir(parents=True, exist_ok=True)
-        name = f"goplsd_{args.version}_{identity['GOOS']}_{identity['GOARCH']}.zip"
+        package = "goplsd-engine" if args.engine else "goplsd"
+        name = f"{package}_{args.version}_{identity['GOOS']}_{identity['GOARCH']}.zip"
         archive = output / name
         if archive.exists():
             raise ValueError("Refusing to overwrite an immutable package")
@@ -556,7 +618,7 @@ def build_bundle(args):
         checksum = digest(staged)
         if checksum != digest(repeated):
             raise ValueError("Archive reproduction failed")
-        verify_archive(staged, checksum)
+        verify_archive(staged, checksum, engine=args.engine)
         with archive.open("xb") as destination, staged.open("rb") as source:
             shutil.copyfileobj(source, destination)
         archive.with_suffix(".manifest.json").write_bytes(encoded(manifest))
@@ -1011,7 +1073,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     build = commands.add_parser("build")
     build.add_argument("--version", required=True)
-    build.add_argument("--backend", required=True)
+    selected = build.add_mutually_exclusive_group(required=True)
+    selected.add_argument("--backend")
+    selected.add_argument("--engine", action="store_true", help="build an unsigned standalone engine candidate")
     build.add_argument("--backend-rebuild")
     build.add_argument("--output", default="dist")
     build.add_argument("--allow-dirty", action="store_true")
@@ -1019,6 +1083,8 @@ def main():
         command = commands.add_parser(name)
         command.add_argument("--archive", required=True)
         command.add_argument("--sha256", required=True)
+        if name != "record":
+            command.add_argument("--engine", action="store_true", help="expect a standalone engine candidate")
         if name == "extract":
             command.add_argument("--destination", required=True)
         if name == "record":
@@ -1050,9 +1116,9 @@ def main():
     if args.command == "build":
         build_bundle(args)
     elif args.command == "verify":
-        print(json.dumps(verify_archive(args.archive, args.sha256)))
+        print(json.dumps(verify_archive(args.archive, args.sha256, engine=args.engine)))
     elif args.command == "extract":
-        extract_archive(args.archive, args.sha256, args.destination)
+        extract_archive(args.archive, args.sha256, args.destination, engine=args.engine)
         print(args.destination)
     elif args.command == "record":
         record_evidence(args)

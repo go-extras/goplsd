@@ -139,6 +139,64 @@ class ReleaseTests(unittest.TestCase):
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
 
+    def engine_bundle(self, target="linux/amd64"):
+        archive, contents, manifest = self.bundle(target)
+        suffix = ".exe" if target.startswith("windows/") else ""
+        for name in (f"bin/gopls{suffix}", f"bin/gopls{suffix}.manifest.json", "licenses/LICENSE.upstream"):
+            del contents[name], manifest["files"][name]
+        del manifest["backend"], manifest["protocols"]["privateBackend"], manifest["reproducible"]["backend"]
+        manifest["format"] = 2
+        manifest["engine"] = {"kind": "embedded", "modules": {
+            "github.com/go-extras/golang-tools": "v0.51.1-goplsd.14",
+            "github.com/go-extras/golang-tools/gopls": "v0.24.0-goplsd.14",
+        }}
+        release.write_archive(archive, contents, manifest, 1795910400)
+        return archive, contents, manifest
+
+    def test_engine_bundle_requires_explicit_selection(self):
+        for target in sorted(release.TARGETS):
+            with self.subTest(target=target):
+                native, _, _ = self.bundle(target, "native.zip")
+                with self.assertRaises(ValueError):
+                    release.verify_archive(native, release.digest(native), engine=True)
+                archive, _, manifest = self.engine_bundle(target)
+                checksum = release.digest(archive)
+                with self.assertRaises(ValueError):
+                    release.verify_archive(archive, checksum)
+                with self.assertRaises(ValueError):
+                    release.extract_archive(archive, checksum, self.root / "wrong")
+                self.assertFalse((self.root / "wrong").exists())
+                self.assertEqual(release.verify_archive(archive, checksum, engine=True), manifest)
+                output = self.root / target
+                release.extract_archive(archive, checksum, output, engine=True)
+                self.assertEqual([p.name for p in (output / "bin").iterdir()],
+                                 ["goplsd.exe" if target.startswith("windows/") else "goplsd"])
+
+    def test_engine_rejects_mixed_provenance_and_extra_files(self):
+        archive, contents, original = self.engine_bundle()
+        for change in ({"backend": {}}, {"signing": {"status": "signed"}}, {"engine": {}},
+                       {"protocols": dict(original["protocols"], privateBackend="bearer-file-v1")},
+                       {"reproducible": {"goplsd": True, "backend": True}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                release.validate_manifest(dict(original, **change), engine=True)
+        for name in ("bin/gopls", "bin/gopls.manifest.json", "bin/extra"):
+            modified = copy.deepcopy(original)
+            modified["files"][name] = original["files"]["bin/goplsd"]
+            release.write_archive(archive, {**contents, name: contents["bin/goplsd"]}, modified, 1795910400)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "inventory"):
+                release.verify_archive(archive, release.digest(archive), engine=True)
+
+    def test_engine_rechecks_members_and_fork_versions(self):
+        archive, contents, manifest = self.engine_bundle()
+        release.write_archive(archive, {**contents, "bin/goplsd": b"x" * len(contents["bin/goplsd"])},
+                              manifest, 1795910400)
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            release.verify_archive(archive, release.digest(archive), engine=True)
+        for invalid in ("../local", "v0.24.0", "v0.24.0-goplsd.15"):
+            manifest["engine"]["modules"]["github.com/go-extras/golang-tools/gopls"] = invalid
+            with self.subTest(version=invalid), self.assertRaisesRegex(ValueError, "engine"):
+                release.validate_manifest(manifest, engine=True)
+
     def signed_bundle(self, target, name=None):
         """Synthetic byte bindings, not an actual Apple signature or ticket."""
         name = name or "goplsd-" + target.replace("/", "-") + ".zip"
@@ -301,8 +359,8 @@ class ReleaseTests(unittest.TestCase):
         archive, contents, _ = self.bundle()
         original = release.verify_snapshot
 
-        def replace_untrusted_path(snapshot):
-            manifest = original(snapshot)
+        def replace_untrusted_path(snapshot, *, engine=False):
+            manifest = original(snapshot, engine=engine)
             archive.write_bytes(b"replaced after validation")
             return manifest
 
