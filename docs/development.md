@@ -51,7 +51,13 @@ a keeper on an in-process `net.Pipe`, initialized without a backend
 adapter, and its native MCP tools come from the core's MCP server over an
 in-memory transport. The core runs the `go` command on the broker's `PATH`,
 so the factory refuses a profile whose Go executable is a different one
-(`invalid_configuration`). No production route uses the engine yet. Release
+(`invalid_configuration`). The factory is also an `editor.Backend`: an
+editor session forwards its frames to an engine session over `net.Pipe`
+after the broker reads the session ID with `gopls/handshake`.
+`TestEngineSharedEngineBaseline` and
+`TestEngineSharedEngineBaselineWithSharing` run the whole contract harness
+on the engine in ordinary `go test`, without a backend executable. No
+production route uses the engine yet. Release
 bundles accept exactly the module-version replacements in `go.mod`, never a
 local directory.
 

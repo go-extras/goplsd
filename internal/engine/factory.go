@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os/exec"
 	"path/filepath"
@@ -58,10 +57,8 @@ func resolveExecutable(name string) (string, error) {
 // Open initializes a keeper on a new engine session for spec.
 func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64, subscriptions *watch.Set) (manager.Session, error) {
 	identity := contract.Identity{ContextID: spec.ContextID, Generation: generation, BackendEpoch: f.epoch}
-	selected, err := resolveExecutable(spec.GoExecutable)
-	if err != nil || selected != f.goExecutable {
-		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity,
-			fmt.Errorf("the embedded engine runs %s, but the profile selects %s", f.goExecutable, spec.GoExecutable))
+	if err := f.checkGo(identity, spec.GoExecutable); err != nil {
+		return nil, err
 	}
 	environment := make(map[string]string, len(spec.Environment))
 	for _, item := range spec.Environment {
@@ -172,11 +169,17 @@ func (s *engineSession) Barrier(ctx context.Context) error {
 // Connect serves the session's native MCP tools to a new client over an
 // in-memory transport.
 func (s *engineSession) Connect(ctx context.Context) (manager.Client, error) {
-	server := s.engine.MCPServer(s.sessionID)
+	return connectMCP(ctx, s.engine, s.sessionID, s.Identity())
+}
+
+// connectMCP leases a client on the native MCP tools of an engine session
+// over an in-memory transport.
+func connectMCP(ctx context.Context, engine *Engine, sessionID string, identity contract.Identity) (manager.Client, error) {
+	server := engine.MCPServer(sessionID)
 	if server == nil {
-		return nil, contract.NewError(contract.CodeBackendFailure, s.Identity(), errors.New("the engine session ended"))
+		return nil, contract.NewError(contract.CodeBackendFailure, identity, errors.New("the engine session ended"))
 	}
-	return newMCPClient(ctx, server, s.Identity())
+	return newMCPClient(ctx, server, identity)
 }
 
 // ReconcileSnapshot moves a live session to a successor generation once

@@ -222,6 +222,15 @@ itself, then retire it or keep only the parts that B reuses.
 3. **Engine.** Serve keeper and editor sessions from the embedded core
    behind the existing manager and editor interfaces.
    `TestNativeSharedEngineBaseline` must pass with no backend executable.
+   Done for tests: `engine.Factory` implements `manager.Factory` and
+   `editor.Backend`, and the harness passes on it with and without sharing
+   (#349 and the PR after it). Still open:
+   - selecting the engine in production and in the CLI without a backend
+     bundle;
+   - a restart that drops the engine's sessions and caches and starts a new
+     backend epoch, which the editor restart tests expect;
+   - running a different Go SDK per profile, since the core uses the go
+     command on the broker's `PATH`.
 4. **Shared storage.** Extend sharing to package indexes and metadata.
    Bound retention by reference counts and a budget, and publish counters
    for parses, type checks, cache hits and retained bytes per kind.

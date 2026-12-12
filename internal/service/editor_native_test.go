@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editor"
+	"github.com/go-extras/goplsd/internal/engine"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/manager"
@@ -58,6 +60,10 @@ type editorFixtureSetup struct {
 	// restart.
 	dirs    *editorFixtureDirs
 	restart bool
+	// embedded serves the fixture from the in-process engine instead of a
+	// private backend process; sharing enables its package sharing.
+	embedded bool
+	sharing  bool
 }
 
 type editorFixtureDirs struct{ runtime, config, root string }
@@ -76,7 +82,8 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 	t.Helper()
 	c := qt.New(t)
 	backendPath := os.Getenv("GOPLSD_TEST_PRIVATE_GOPLS")
-	if backendPath == "" {
+	embedded := setup.embedded
+	if backendPath == "" && !embedded {
 		t.Skip("native private backend not selected")
 	}
 	dirs := setup.dirs
@@ -85,14 +92,30 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 	}
 	runtimeDir := dirs.runtime
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
-	pool, err := supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2, IdleTTL: limits.IdleTTL, MaxSessionsPerShard: limits.MaxSessionsPerShard})
-	c.Assert(err, qt.IsNil)
-	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, &poolFactory{pool: pool})
-	c.Assert(err, qt.IsNil)
-	s.editors, err = editor.New(pool, limits, s.config.Logger)
-	c.Assert(err, qt.IsNil)
-	s.backendStatus = func() any { return pool.Status() }
-	s.backendIdentity = pool.Identity
+	var s *Service
+	var pool *supervisor.Pool
+	var err error
+	if embedded {
+		// The embedded engine runs the go command on PATH; put the test's
+		// SDK first so that it is the one the profile selects.
+		t.Setenv("PATH", filepath.Dir(testGo(t))+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Cleanup(func() { engine.New(engine.Options{Log: io.Discard}) }) // restore the process default
+		factory, err := engine.NewFactory(engine.New(engine.Options{Log: io.Discard, Sharing: setup.sharing}), runtimeDir, 1)
+		c.Assert(err, qt.IsNil)
+		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: "embedded-engine", Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, factory)
+		c.Assert(err, qt.IsNil)
+		s.editors, err = editor.New(factory, limits, s.config.Logger)
+		c.Assert(err, qt.IsNil)
+	} else {
+		pool, err = supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2, IdleTTL: limits.IdleTTL, MaxSessionsPerShard: limits.MaxSessionsPerShard})
+		c.Assert(err, qt.IsNil)
+		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, &poolFactory{pool: pool})
+		c.Assert(err, qt.IsNil)
+		s.editors, err = editor.New(editor.PoolBackend(pool), limits, s.config.Logger)
+		c.Assert(err, qt.IsNil)
+		s.backendStatus = func() any { return pool.Status() }
+		s.backendIdentity = pool.Identity
+	}
 	root := dirs.root
 	if !setup.restart {
 		c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/editorfixture\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
@@ -138,14 +161,18 @@ func (f *editorFixture) close(t *testing.T) {
 	defer cancel()
 	c := qt.New(t)
 	c.Check(f.s.Close(ctx), qt.IsNil)
-	c.Check(f.pool.Close(ctx), qt.IsNil)
+	if f.pool != nil {
+		c.Check(f.pool.Close(ctx), qt.IsNil)
+	}
 	select {
 	case err := <-f.served:
 		c.Check(err, qt.IsNil)
 	case <-ctx.Done():
 		t.Error("editor service workers did not terminate")
 	}
-	c.Check(f.pool.Status(), qt.HasLen, 0)
+	if f.pool != nil {
+		c.Check(f.pool.Status(), qt.HasLen, 0)
+	}
 	c.Check(f.s.editors.List(), qt.HasLen, 0)
 }
 

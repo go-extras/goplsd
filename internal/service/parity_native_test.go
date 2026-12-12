@@ -681,6 +681,20 @@ func baselineHarnessCases(frozen *parity.Contract) []string {
 }
 
 func TestNativeSharedEngineBaseline(t *testing.T) {
+	runSharedEngineBaseline(t, editorFixtureSetup{})
+}
+
+// The embedded engine meets the same contract in this process, without a
+// backend executable, with and without package sharing.
+func TestEngineSharedEngineBaseline(t *testing.T) {
+	runSharedEngineBaseline(t, editorFixtureSetup{embedded: true})
+}
+
+func TestEngineSharedEngineBaselineWithSharing(t *testing.T) {
+	runSharedEngineBaseline(t, editorFixtureSetup{embedded: true, sharing: true})
+}
+
+func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
@@ -697,10 +711,11 @@ func TestNativeSharedEngineBaseline(t *testing.T) {
 	}
 	mcpTools, err := json.Marshal(tools)
 	c.Assert(err, qt.IsNil)
-	f := newEditorFixtureWithProfiles(t, ctx, manager.DefaultOptions(), map[string]project.Profile{
+	setup.profiles = map[string]project.Profile{
 		"default": {GOWORK: "off"},
 		"all":     {GOWORK: "off", Settings: map[string]json.RawMessage{"mcpTools": mcpTools}},
-	})
+	}
+	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), setup)
 	for _, dir := range []string{"broken", "nested"} {
 		c.Assert(os.MkdirAll(filepath.Join(f.root, dir), 0o700), qt.IsNil)
 	}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/go-extras/goplsd/internal/backend"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editguard"
 	"github.com/go-extras/goplsd/internal/manager"
@@ -24,7 +23,7 @@ type Binding struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	mu         sync.Mutex
-	native     *backend.MCPConnection
+	native     manager.Client
 	released   bool
 	pending    int
 	deliveries int
@@ -122,7 +121,7 @@ func (s *session) closeBindings() error {
 	}
 	return err
 }
-func (b *Binding) connection(ctx context.Context) (*backend.MCPConnection, error) {
+func (b *Binding) connection(ctx context.Context) (manager.Client, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.released || b.ctx.Err() != nil {
@@ -137,7 +136,7 @@ func (b *Binding) connection(ctx context.Context) (*backend.MCPConnection, error
 	}
 	return b.native, nil
 }
-func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64) (context.Context, *backend.MCPConnection, manager.Metadata, watch.Snapshot, *bindingCall, error) {
+func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64) (context.Context, manager.Client, manager.Metadata, watch.Snapshot, *bindingCall, error) {
 	s := b.session
 	ctx, cancel := context.WithTimeout(parent, s.registry.limits.RequestTimeout)
 	stop := context.AfterFunc(b.ctx, cancel)

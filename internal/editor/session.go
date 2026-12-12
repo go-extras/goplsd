@@ -56,7 +56,7 @@ type session struct {
 	cancel         context.CancelFunc
 	down           net.Conn
 	reader         *bufio.Reader
-	upstream       *supervisor.EditorSession
+	upstream       Upstream
 	done           chan struct{}
 	ready          chan struct{}
 	readyOnce      sync.Once
@@ -231,14 +231,14 @@ func (s *session) forwardInitialize(ctx context.Context, message envelope) error
 	}
 	s.initID = message.key
 	identity := s.identity()
-	upstream, err := s.registry.pool.OpenEditor(ctx, supervisor.SessionSpec{Identity: identity, ShardKey: s.spec.ShardKey, Root: s.spec.Root, Roots: []string{s.spec.Root}, ReadRoots: s.spec.ReadRoots, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment, LaunchEnvironment: s.spec.LaunchEnvironment, GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
+	upstream, err := s.registry.backend.OpenEditor(ctx, supervisor.SessionSpec{Identity: identity, ShardKey: s.spec.ShardKey, Root: s.spec.Root, Roots: []string{s.spec.Root}, ReadRoots: s.spec.ReadRoots, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment, LaunchEnvironment: s.spec.LaunchEnvironment, GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	s.upstream = upstream
 	s.info.Identity = upstream.Identity()
-	s.info.NativeSession = upstream.Handle().SessionID
+	s.info.NativeSession = upstream.SessionID()
 	s.pending[s.initID] = requestState{id: append(json.RawMessage(nil), message.ID...), method: "initialize"}
 	s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -547,7 +547,7 @@ func (s *session) write(ctx context.Context, conn net.Conn, gate chan struct{}, 
 	return lspwire.Write(ctx, conn, raw)
 }
 func (s *session) writeUp(ctx context.Context, raw []byte) error {
-	return s.write(ctx, s.upstream.Conn, s.upWrite, raw)
+	return s.write(ctx, s.upstream.Connection(), s.upWrite, raw)
 }
 func (s *session) writeDown(ctx context.Context, raw []byte) error {
 	return s.write(ctx, s.down, s.downWrite, raw)
@@ -594,7 +594,7 @@ func (s *session) fence(ctx context.Context) error {
 	var state struct {
 		Current string `json:"currentClientID"`
 	}
-	if json.Unmarshal(result.Result, &state) != nil || state.Current != s.upstream.Handle().SessionID {
+	if json.Unmarshal(result.Result, &state) != nil || state.Current != s.upstream.SessionID() {
 		return s.failure(contract.CodeStaleGeneration, nil)
 	}
 	return nil
@@ -867,17 +867,17 @@ func (s *session) forwardRequest(ctx context.Context, raw []byte, id json.RawMes
 		}
 		return s.writeDown(ctx, response)
 	}
-	return lspwire.Write(ctx, s.upstream.Conn, raw)
+	return lspwire.Write(ctx, s.upstream.Connection(), raw)
 }
 
 func (s *session) readUp() error {
-	for _, raw := range s.upstream.Initial {
+	for _, raw := range s.upstream.Initial() {
 		if err := s.writeDown(s.ctx, raw); err != nil {
 			return err
 		}
 	}
 	for {
-		raw, err := lspwire.Read(s.upstream.Reader)
+		raw, err := lspwire.Read(s.upstream.Reader())
 		if err != nil {
 			return err
 		}

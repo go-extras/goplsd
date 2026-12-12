@@ -15,7 +15,6 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
-	"github.com/go-extras/goplsd/internal/supervisor"
 )
 
 type Info struct {
@@ -42,7 +41,7 @@ type Info struct {
 // and draining, so churn cannot bypass the configured live-session bound.
 type Registry struct {
 	mu           sync.Mutex
-	pool         *supervisor.Pool
+	backend      Backend
 	logger       *slog.Logger
 	limits       manager.Options
 	sessions     map[string]*session
@@ -51,14 +50,14 @@ type Registry struct {
 	initializing chan struct{}
 }
 
-func New(pool *supervisor.Pool, limits manager.Options, logger *slog.Logger) (*Registry, error) {
-	if pool == nil || limits.MaxContexts < 1 || limits.MaxInitializations < 1 || limits.MaxPending < 1 || limits.MaxPendingPerClient < 1 || limits.MaxQueuedBytes < 1 || limits.MaxResultBytes < 1 || limits.RequestTimeout <= 0 || limits.InitializationTimeout <= 0 || limits.CloseTimeout <= 0 || limits.PollInterval <= 0 {
+func New(backend Backend, limits manager.Options, logger *slog.Logger) (*Registry, error) {
+	if backend == nil || limits.MaxContexts < 1 || limits.MaxInitializations < 1 || limits.MaxPending < 1 || limits.MaxPendingPerClient < 1 || limits.MaxQueuedBytes < 1 || limits.MaxResultBytes < 1 || limits.RequestTimeout <= 0 || limits.InitializationTimeout <= 0 || limits.CloseTimeout <= 0 || limits.PollInterval <= 0 {
 		return nil, fail(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Registry{pool: pool, logger: logger, limits: limits, sessions: make(map[string]*session), initializing: make(chan struct{}, limits.MaxInitializations)}, nil
+	return &Registry{backend: backend, logger: logger, limits: limits, sessions: make(map[string]*session), initializing: make(chan struct{}, limits.MaxInitializations)}, nil
 }
 
 func fail(code contract.Code, identity contract.Identity, err error) *contract.Error {

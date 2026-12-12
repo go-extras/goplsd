@@ -36,7 +36,7 @@ func proxy(t *testing.T) *proxyFixture {
 	c.Assert(s.down.Close(), qt.IsNil)
 	s.down = down
 	s.reader = bufio.NewReaderSize(down, lspwire.MaxHeader)
-	s.upstream = &supervisor.EditorSession{Conn: up, Reader: bufio.NewReaderSize(up, lspwire.MaxHeader)}
+	s.upstream = poolUpstream{&supervisor.EditorSession{Conn: up, Reader: bufio.NewReaderSize(up, lspwire.MaxHeader)}}
 	f := &proxyFixture{session: s, editor: client, backend: native, editorReader: bufio.NewReaderSize(client, lspwire.MaxHeader), backendReader: bufio.NewReaderSize(native, lspwire.MaxHeader), failures: make(chan error, 3)}
 	var workers sync.WaitGroup
 	for _, run := range []func() error{s.readDown, s.readUp, s.dispatch} {
