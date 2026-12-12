@@ -42,7 +42,11 @@ To change the core, commit to the fork branch, run the fork's tests with an
 isolated module cache, push a new tag and update both replacements.
 [internal/engine](../internal/engine) runs the core in the broker process
 through `goplsdengine`; `go test ./internal/engine` serves an LSP session
-without a backend executable. No production route uses it yet. Release
+without a backend executable. With `Options.Sharing`, a session binds a
+package that another session already type-checked when both worktrees
+hold it identically; the prototype results are in the
+[architecture page](shared-engine-architecture.md#prototype-results). No
+production route uses the engine yet. Release
 bundles accept exactly the module-version replacements in `go.mod`, never a
 local directory.
 
