@@ -27,7 +27,7 @@ func (f *Factory) OpenEditor(ctx context.Context, spec supervisor.SessionSpec) (
 	engine, epoch := f.current()
 	identity := spec.Identity
 	identity.BackendEpoch = epoch
-	if err := f.checkGo(identity, spec.GoExecutable); err != nil {
+	if err := checkGo(identity, spec.GoExecutable, spec.Environment); err != nil {
 		return nil, err
 	}
 	serveCtx, stop := context.WithCancel(context.Background())
@@ -42,15 +42,6 @@ func (f *Factory) OpenEditor(ctx context.Context, spec supervisor.SessionSpec) (
 		return nil, errors.Join(contract.NewError(contract.CodeBackendFailure, identity, err), u.Close())
 	}
 	return u, nil
-}
-
-func (f *Factory) checkGo(identity contract.Identity, goExecutable string) error {
-	selected, err := resolveExecutable(goExecutable)
-	if err != nil || selected != f.goExecutable {
-		return contract.NewError(contract.CodeInvalidConfiguration, identity,
-			fmt.Errorf("the embedded engine runs %s, but the profile selects %s", f.goExecutable, goExecutable))
-	}
-	return nil
 }
 
 // editorUpstream is an engine session that an editor drives directly.

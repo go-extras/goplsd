@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -92,9 +94,106 @@ func TestFactorySessionServesNativeMCPInProcess(t *testing.T) {
 	c.Assert(searchText(t, ctx, client, "AddedLater"), qt.Contains, "added.go")
 }
 
-// The engine runs the process's go command, so it refuses a profile that
-// selects another one instead of silently using a different SDK.
-func TestFactoryRefusesAnotherGoExecutable(t *testing.T) {
+// buildGoWrapper builds a go command that records its arguments in log and
+// runs the go command that the tests use.
+func buildGoWrapper(t *testing.T, log string) string {
+	t.Helper()
+	c := qt.New(t)
+	goCommand, err := resolveExecutable("go")
+	c.Assert(err, qt.IsNil)
+	source := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(source, "go.mod"), []byte("module wrapper\n\ngo 1.26\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(source, "main.go"), []byte(`package main
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+func main() {
+	f, err := os.OpenFile(`+"`"+log+"`"+`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		os.Exit(3)
+	}
+	_, _ = f.WriteString(strings.Join(os.Args[1:], " ") + "\n")
+	_ = f.Close()
+	cmd := exec.Command(`+"`"+goCommand+"`"+`, os.Args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(exit.ExitCode())
+		}
+		os.Exit(1)
+	}
+}
+`), 0o600), qt.IsNil)
+	name := "go"
+	if runtime.GOOS == "windows" {
+		name = "go.exe"
+	}
+	wrapper := filepath.Join(t.TempDir(), name)
+	build := exec.CommandContext(t.Context(), goCommand, "build", "-o", wrapper, ".") // #nosec G204 -- the test builds its own wrapper with the go command it runs.
+	build.Dir = source
+	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
+	output, err := build.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
+	return wrapper
+}
+
+// withPath returns environment with directory first on its PATH.
+func withPath(environment []string, directory string) []string {
+	result := make([]string, 0, len(environment)+1)
+	path := ""
+	for _, item := range environment {
+		if key, value, ok := strings.Cut(item, "="); ok && strings.EqualFold(key, "PATH") {
+			path = value
+			continue
+		}
+		result = append(result, item)
+	}
+	return append(result, "PATH="+directory+string(os.PathListSeparator)+path)
+}
+
+// A session runs the go command of its profile, not the one on the
+// broker's PATH: the core's package loads go through the profile's
+// executable.
+func TestFactoryRunsTheProfileGoCommand(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("GOPLSCACHE", fileCache(t))
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("GOWORK", "off")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	log := filepath.Join(t.TempDir(), "go.log")
+	wrapper := buildGoWrapper(t, log)
+	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 1)
+	c.Assert(err, qt.IsNil)
+	root := writeWorktree(t, uniqueModule(sharedModule))
+	spec := factorySpec(t, root)
+	spec.GoExecutable = wrapper
+	spec.Environment = withPath(spec.Environment, filepath.Dir(wrapper))
+
+	opened, err := factory.Open(ctx, spec, 1, nil)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
+	c.Assert(opened.Barrier(ctx), qt.IsNil)
+	client, err := opened.Connect(ctx)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(client.Close(), qt.IsNil) }()
+	c.Assert(searchText(t, ctx, client, "Answer"), qt.Contains, "api.go")
+
+	// go/packages passes -compiled to go list; the barrier's check does not.
+	data, err := os.ReadFile(log) // #nosec G304 -- the test reads the log its wrapper wrote.
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Contains, "-compiled=")
+}
+
+// A profile whose Go executable is not the go command that the session's
+// PATH finds first is refused, since the session would use another SDK.
+func TestFactoryRefusesAGoCommandTheSessionWouldNotRun(t *testing.T) {
 	c := qt.New(t)
 	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 1)
 	c.Assert(err, qt.IsNil)

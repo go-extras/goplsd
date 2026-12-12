@@ -20,13 +20,11 @@ import (
 // Factory opens manager sessions that the embedded engine serves in this
 // process. It implements [manager.Factory] without a backend executable.
 //
-// The core runs the go command found on this process's PATH; it cannot use
-// a different SDK per session the way a separately launched backend can.
-// Open therefore refuses a spec whose Go executable is another one.
+// Each session runs the go command found on the PATH of its environment,
+// which the profile starts with its Go executable's directory.
 type Factory struct {
-	options      Options
-	runtimeDir   string
-	goExecutable string
+	options    Options
+	runtimeDir string
 
 	mu     sync.Mutex
 	engine *Engine
@@ -40,11 +38,7 @@ func NewFactory(options Options, runtimeDir string, epoch uint64) (*Factory, err
 	if !filepath.IsAbs(runtimeDir) || epoch == 0 {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
-	goExecutable, err := resolveExecutable("go")
-	if err != nil {
-		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
-	}
-	return &Factory{options: options, runtimeDir: runtimeDir, goExecutable: goExecutable, engine: New(options), epoch: epoch}, nil
+	return &Factory{options: options, runtimeDir: runtimeDir, engine: New(options), epoch: epoch}, nil
 }
 
 // current returns the engine and epoch that new sessions use.
@@ -88,7 +82,7 @@ func resolveExecutable(name string) (string, error) {
 func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64, subscriptions *watch.Set) (manager.Session, error) {
 	engine, epoch := f.current()
 	identity := contract.Identity{ContextID: spec.ContextID, Generation: generation, BackendEpoch: epoch}
-	if err := f.checkGo(identity, spec.GoExecutable); err != nil {
+	if err := checkGo(identity, spec.GoExecutable, spec.Environment); err != nil {
 		return nil, err
 	}
 	environment := make(map[string]string, len(spec.Environment))

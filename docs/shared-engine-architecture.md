@@ -203,7 +203,8 @@ itself, then retire it or keep only the parts that B reuses.
    module paths and tests, and carries goplsd changes as separate commits,
    beginning with the private backend patch and the `goplsdengine` entry
    package. goplsd replaces gopls with a `gopls/v0.24.0-goplsd.N` tag of the
-   fork and pins `golang.org/x/tools` to that tag's requirement.
+   fork and x/tools with the `v0.51.1-goplsd.N` tag of the same commit,
+   whose `go.mod` equals that of the x/tools version gopls requires.
    `make fork-check` verifies both in CI.
 2. **Prototype.** Run the embedded core in the broker with the shared key,
    process-wide shared packages and the binding layer. The prototype must
@@ -226,10 +227,10 @@ itself, then retire it or keep only the parts that B reuses.
    `editor.Backend`, and the harness passes on it with and without sharing
    (#349 and #350). `serve --engine` selects it in production without a
    backend bundle, and a restart drains the shard and starts a new epoch
-   with a fresh engine. Still open:
-   - running a different Go SDK per profile, since the core uses the go
-     command on the broker's `PATH`;
-   - making the engine the default and qualifying it for release.
+   with a fresh engine. Each session runs its profile's Go: the fork's
+   `internal/gocommand` resolves `go` on the `PATH` of the session's
+   environment. Still open: making the engine the default and qualifying
+   it for release.
 4. **Shared storage.** Analyzer results are shared (see
    [Shared analysis](#shared-analysis)), and the counters and retention
    budget below are in place. Extend sharing to package indexes and

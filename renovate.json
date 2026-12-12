@@ -38,7 +38,7 @@
       "schedule": ["at any time"]
     },
     {
-      "description": "gopls is replaced by a tag of the go-extras/golang-tools fork, and golang.org/x/tools is pinned to the version that tag requires. scripts/check_gopls_fork.py checks both; upgrade them together.",
+      "description": "gopls and golang.org/x/tools are replaced by two tags of one commit of the go-extras/golang-tools fork. scripts/check_gopls_fork.py checks both; upgrade them together.",
       "matchManagers": ["gomod"],
       "matchPackageNames": ["golang.org/x/tools", "golang.org/x/tools/gopls"],
       "enabled": false

@@ -28,7 +28,7 @@ help:
 	  'make smoke         Build and exercise the native CLI contract' \
 	  'make fmt           Apply gofmt and gci formatting' \
 	  'make fmt-check     Report formatting differences without writing files' \
-	  'make fork-check    Check that go.mod uses a tagged gopls fork with matching x/tools' \
+	  'make fork-check    Check that go.mod uses tagged gopls and x/tools from the fork' \
 	  'make lint          Run golangci-lint, qtlint, and nolintguard' \
 	  'make mod-check     Require go.mod/go.sum to be tidy without writing them' \
 	  'make security      Check reachable known Go vulnerabilities' \

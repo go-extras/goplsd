@@ -43,10 +43,11 @@ Contexts, MCP tools, editor sessions and attached agents behave as with the
 private backend; the [shared engine contract](shared-engine-contract.md)
 harness passes on it. Add `--share-packages` to let worktrees that hold the
 same package reuse one type-checked result and its analyzer results; see
-the [measurements](shared-engine-architecture.md#shared-analysis). The
-core runs the Go command at `--go`. The service puts that directory first on
-its `PATH`, and refuses a profile that selects another Go command with
-`invalid_configuration`. `backend restart` starts a new backend epoch with
+the [measurements](shared-engine-architecture.md#shared-analysis). Each
+session runs the Go command of its profile, as a backend process would. A
+profile's Go executable must be named `go` (`go.exe` on Windows), since the
+core looks that name up on the profile's `PATH`; another name is refused
+with `invalid_configuration`. `backend restart` starts a new backend epoch with
 a fresh engine. `backend upgrade` is not available, because upgrading the
 engine means installing a new goplsd binary. In `status`, `backendProcesses`
 reports the engine's epoch and, under `work`, the process-wide counts of

@@ -32,14 +32,20 @@ The shared engine of #341 uses the gopls core from the fork
 `goplsd/v0.24.0`. The branch starts at upstream `gopls/v0.24.0` and keeps
 the upstream history, module paths and tests. Each goplsd change is a
 separate commit: the private backend patch, the `goplsdengine` entry point,
-then the engine changes. Releases of the branch are tags named
-`gopls/v0.24.0-goplsd.N`. `go.mod` replaces `golang.org/x/tools/gopls` with
-one such tag of `github.com/go-extras/golang-tools/gopls`, and pins
-`golang.org/x/tools` to the version that the tag's `go.mod` requires. Newer
-x/tools releases removed internal packages that this core imports.
-`make fork-check`, which CI runs, verifies both pins and the tag's origin.
-To change the core, commit to the fork branch, run the fork's tests with an
-isolated module cache, push a new tag and update both replacements.
+then the engine changes, including one to x/tools itself:
+`internal/gocommand` runs the go command found on the invocation's `PATH`,
+so each session runs its profile's Go. Releases of the branch are two tags
+of one commit, `gopls/v0.24.0-goplsd.N` for the gopls module and
+`v0.51.1-goplsd.N` for the root x/tools module. `go.mod` replaces
+`golang.org/x/tools/gopls` with the first, from
+`github.com/go-extras/golang-tools/gopls`, and `golang.org/x/tools` with
+the second, from `github.com/go-extras/golang-tools`. The root module's
+`go.mod` must equal that of the x/tools version the gopls tag requires;
+newer x/tools releases removed internal packages that this core imports.
+`make fork-check`, which CI runs, verifies both tags, their origin and
+commit, and that `go.mod`. To change the core, commit to the fork branch,
+run the fork's tests with an isolated module cache, push both tags and
+update both replacements.
 [internal/engine](../internal/engine) runs the core in the broker process
 through `goplsdengine`; `go test ./internal/engine` serves an LSP session
 without a backend executable. With `Options.Sharing`, a session binds a
@@ -50,9 +56,12 @@ running the analyzers again; the measurements are in the
 `engine.Factory` implements `manager.Factory` on the engine: each session is
 a keeper on an in-process `net.Pipe`, initialized without a backend
 adapter, and its native MCP tools come from the core's MCP server over an
-in-memory transport. The core runs the `go` command on the broker's `PATH`,
-so the factory refuses a profile whose Go executable is a different one
-(`invalid_configuration`). The factory is also an `editor.Backend`: an
+in-memory transport. The core runs the `go` command on the `PATH` of the
+session's environment, which the profile starts with its Go executable's
+directory; the factory refuses a profile whose Go executable is not the
+`go` command that this `PATH` finds first (`invalid_configuration`).
+`TestFactoryRunsTheProfileGoCommand` checks that package loads go through
+the profile's executable. The factory is also an `editor.Backend`: an
 editor session forwards its frames to an engine session over `net.Pipe`
 after the broker reads the session ID with `gopls/handshake`.
 `TestEngineSharedEngineBaseline` and

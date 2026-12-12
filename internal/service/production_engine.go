@@ -16,10 +16,10 @@ import (
 )
 
 // RunEmbedded serves with the in-process gopls core instead of backend
-// processes. It needs no backend executable or manifest. The core runs the
-// go command found on PATH, so the configured Go launcher's directory is
-// put first on the process PATH; profiles that select another Go command
-// are refused.
+// processes. It needs no backend executable or manifest. Each session runs
+// the go command on the PATH of its profile's environment. The configured
+// Go launcher's directory also goes first on the process PATH, for go
+// commands that the core runs without a session environment.
 func RunEmbedded(ctx context.Context, config Config, sharing bool) (err error) {
 	if !filepath.IsAbs(config.Go) {
 		return failure(contract.CodeInvalidConfiguration, nil)

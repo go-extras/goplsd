@@ -96,15 +96,16 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## gopls core (golang.org/x/tools/gopls)
+## gopls core (golang.org/x/tools/gopls and golang.org/x/tools)
 
-goplsd builds `golang.org/x/tools/gopls` from the fork
+goplsd builds `golang.org/x/tools/gopls` and `golang.org/x/tools` from the
+fork
 [go-extras/golang-tools](https://github.com/go-extras/golang-tools): upstream
 v0.24.0, revision
 [`1f9922d1dcc5836d5c5bcb552c8fed230f885372`](https://github.com/golang/tools/tree/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls),
-with the goplsd commits on branch `goplsd/v0.24.0`. The tag in use is the
-replacement in [go.mod](go.mod). Upstream files remain under the license
-below, which the fork's `gopls/LICENSE` reproduces. The goplsd commits are
+with the goplsd commits on branch `goplsd/v0.24.0`. The tags in use are the
+replacements in [go.mod](go.mod). Upstream files remain under the license
+below, which the fork's `LICENSE` and `gopls/LICENSE` reproduce. The goplsd commits are
 original goplsd material covered by [LICENSE](LICENSE).
 
 ```text

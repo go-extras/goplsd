@@ -50,6 +50,6 @@ require (
 	mvdan.cc/xurls/v2 v2.6.0 // indirect
 )
 
-replace golang.org/x/tools => golang.org/x/tools v0.51.1-0.20261014163302-24a65270771e
+replace golang.org/x/tools => github.com/go-extras/golang-tools v0.51.1-goplsd.12
 
-replace golang.org/x/tools/gopls => github.com/go-extras/golang-tools/gopls v0.24.0-goplsd.11
+replace golang.org/x/tools/gopls => github.com/go-extras/golang-tools/gopls v0.24.0-goplsd.12
