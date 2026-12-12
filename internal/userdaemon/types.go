@@ -28,28 +28,50 @@ const (
 // Options selects user-owned paths. Empty paths use the current user's standard
 // configuration/cache directories; a service manager is never required by serve.
 type Options struct {
-	InstallDir  string
-	ServiceDir  string
-	RuntimeDir  string
-	ConfigDir   string
-	Executable  string
-	Backend     string
-	Manifest    string
-	Go          string
-	Login       bool
-	Environment []string
+	InstallDir    string
+	ServiceDir    string
+	RuntimeDir    string
+	ConfigDir     string
+	Executable    string
+	Backend       string
+	Manifest      string
+	Engine        bool
+	SharePackages bool
+	Go            string
+	Login         bool
+	Environment   []string
 	// DisableArtifactStore overrides the stored setting when present.
 	DisableArtifactStore *bool
 }
 
-// Snapshot identifies files in versions/<ID>; paths are derived, not trusted
-// from a persisted absolute executable path. IDs cover both executable digests.
+// Snapshot identifies the runtime in versions/<ID>. Paths are derived from the
+// ID, which covers the daemon and the selected semantic runtime.
 type Snapshot struct {
 	ID             string `json:"id"`
 	DaemonSHA256   string `json:"daemonSHA256"`
 	BackendSHA256  string `json:"backendSHA256"`
 	ManifestSHA256 string `json:"manifestSHA256"`
 	Version        string `json:"version"`
+}
+
+// Embedded versions reserve a digest pair in the existing snapshot schema.
+// Earlier daemons validate all retained snapshots, including the inactive
+// version after rollback. They must still be able to read a native installation
+// that retains an engine version in its history.
+var (
+	engineBackendDigest        = hash([]byte("goplsd embedded engine"))
+	engineManifestDigest       = hash([]byte("goplsd embedded engine without package sharing"))
+	sharedEngineManifestDigest = hash([]byte("goplsd embedded engine with package sharing"))
+)
+
+func (s Snapshot) embedded() bool { return s.BackendSHA256 == engineBackendDigest }
+
+func (s Snapshot) sharePackages() bool {
+	return s.embedded() && s.ManifestSHA256 == sharedEngineManifestDigest
+}
+
+func (s Snapshot) identity() string {
+	return hash([]byte(s.DaemonSHA256 + "\n" + s.BackendSHA256 + "\n" + s.ManifestSHA256))
 }
 
 type installation struct {
@@ -84,6 +106,8 @@ type Status struct {
 	Login         bool   `json:"login"`
 	Version       string `json:"version,omitempty"`
 	Executable    string `json:"executable,omitempty"`
+	Engine        bool   `json:"engine,omitempty"`
+	SharePackages bool   `json:"sharePackages,omitempty"`
 	Go            string `json:"go,omitempty"`
 	RuntimeDir    string `json:"runtimeDir,omitempty"`
 	ConfigDir     string `json:"configDir,omitempty"`

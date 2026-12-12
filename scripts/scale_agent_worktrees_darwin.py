@@ -5,6 +5,7 @@ import argparse
 import concurrent.futures
 import contextlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -25,7 +26,7 @@ import shared_index_oracle as oracle
 
 
 ARMS = (benchmark.INDEXED, benchmark.INDEXED_BATCH, benchmark.SHARED, "independent-gopls")
-OPERATION_ARMS = (*benchmark.SINGLE_QUERY_ARMS, benchmark.SHARED, "independent-gopls")
+OPERATION_ARMS = (*benchmark.SINGLE_QUERY_ARMS, benchmark.SHARED, benchmark.ENGINE, "independent-gopls")
 
 
 def executable_record(go, path):
@@ -221,13 +222,16 @@ def run_cell(args, arm, probes, prepared, seed_probes):
     operation = getattr(args, "operation", None)
     with tempfile.TemporaryDirectory(prefix="goplsd-agent-scale-", dir=args.runtime_parent) as scratch:
         runtime = Path(scratch).resolve()
-        env = oracle.environment(runtime, args.go, prepared)
+        isolated = getattr(args, "isolated_go_caches", False)
+        env = oracle.environment(runtime, args.go, runtime if isolated else prepared)
+        if isolated:
+            benchmark.shared.seed_caches(prepared, runtime, build=not args.cold_build_cache)
+        else:
+            env["GOCACHE"] = str(prepared / "gocache")
         if getattr(args, "workspace", False):
             env.pop("GOWORK", None)
         env.update(
             GOMAXPROCS="4",
-            GOCACHE=str(prepared / "gocache"),
-            GOMODCACHE=str(prepared / "modcache"),
             GOPLSCACHE=str(runtime / "goplscache"),
             GOPLSD_RESEARCH_DISPOSABLE_ROOT=str(prepared / "repository"),
             GOPLSD_RESEARCH_PRISTINE_CONFIG=(prepared / "repository" / ".git" / "config").read_text(),
@@ -276,7 +280,9 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                         phase = "client-initialize"
                         handshake, ready = client.initialize()
                         phase = "client-query"
-                        answers = [benchmark.observe_query(client, probe) for probe in target]
+                        answers = [benchmark.observe_query(client, target[0])]
+                        first_correct = scale_worktrees.ms(started)
+                        answers.extend(benchmark.observe_query(client, probe) for probe in target[1:])
                     except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
                         return failed_cell(
                             args, arm, probes, tree, runtime, env, guard, seed, clients,
@@ -284,7 +290,8 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                         )
                     clients.append(client)
                     attaches.append((time.monotonic_ns() - started) / 1e6)
-                    attached = {"initializeMs": handshake, "workspaceReadyMs": ready, "queries": answers}
+                    attached = {"initializeMs": handshake, "workspaceReadyMs": ready,
+                                "firstCorrectMs": first_correct, "queries": answers}
                     if operation:
                         attached["operationDigests"] = [
                             {operation: scale.semantic_digest(probe.expected[operation])} for probe in target
@@ -335,6 +342,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                     or service["editorSessions"]
                 ):
                     raise ValueError("unexpected indexed product topology")
+                engine = benchmark.engine_state(args, runtime, env, len(clients)) if arm == benchmark.ENGINE else None
                 values = [query["ms"] for client in warm for query in client]
                 row = {
                     "mode": arm,
@@ -361,6 +369,8 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                 }
                 if operation:
                     row["verifiedOperations"] = len(values)
+                if engine is not None:
+                    row["engine"] = engine
                 if arm in benchmark.STORE_ARMS:
                     row["artifactStoreAroundWarm"] = {"before": store_before, "after": store_after}
                     # Writer activity can extend past the footprint samples.
@@ -387,24 +397,41 @@ def worktree_targets(args, prepared, fixture, expected):
         ], None)
         return
 
-    revision = oracle.verify_prepared(prepared, args.corpus)["revision"]
+    revision = oracle.verify_prepared(prepared, args.corpus, go=args.go)["revision"]
     with oracle.diverged_worktrees(prepared, args.go, revision, args.contexts) as roots:
         targets = [benchmark.shared.probes(root, fixture, expected) for root in roots]
         seed = benchmark.shared.probes(prepared / "w01", fixture, expected) if args.seed_clean_base else None
         yield targets, seed
 
 
+def paired_engine_footprint(rows, repeats):
+    observed = {(row["repeat"], row["mode"]): row.get("steadyPhysicalFootprintBytes")
+                for row in rows if "failure" not in row}
+    pairs = []
+    for repeat in range(repeats):
+        engine = observed.get((repeat, benchmark.ENGINE))
+        shared = observed.get((repeat, benchmark.SHARED))
+        valid = all(type(value) in (float, int) and math.isfinite(value) and value > 0 for value in (engine, shared))
+        pairs.append({"repeat": repeat, "engineBytes": engine, "sharedGoplsBytes": shared,
+                      "ratio": engine / shared if valid else None})
+    ratios = [pair["ratio"] for pair in pairs if pair["ratio"] is not None]
+    return {"pairs": pairs, "medianRatio": statistics.median(ratios) if ratios and len(ratios) == repeats else None}
+
+
 def evaluate(args):
     if platform.system() != "Darwin":
         raise ValueError("this process-tree measurement requires Darwin")
-    prepared = oracle.verify_prepared(args.prepared, args.corpus)
+    prepared = oracle.verify_prepared(args.prepared, args.corpus, go=args.go)
     expected = json.loads(args.oracle.read_text())
     fixture = oracle.query_fixture(args.corpus)
     if (expected["corpus"] != args.corpus or expected["manifestSHA256"] != prepared["manifestSHA256"]
-            or expected.get("analysisTarget") is not None):
+            or expected.get("analysisTarget") is not None or expected.get("indexTests", False)):
         raise ValueError("prepared corpus and oracle differ")
     oracle.validate_tools(args, exact=True, expected=expected["tools"])
     args.workspace = fixture.get("workspace", False)
+    engine_run = benchmark.ENGINE in args.arms
+    args.cold_build_cache = getattr(args, "cold_build_cache", False)
+    args.isolated_go_caches = engine_run or args.cold_build_cache
     header = {
         "format": 1,
         "platform": {"os": "darwin", "architecture": os.uname().machine},
@@ -442,6 +469,14 @@ def evaluate(args):
         },
         "observations": [],
     }
+    if args.isolated_go_caches:
+        header["cache"].update(
+            goBuild="empty per observation" if args.cold_build_cache else "per-observation copy of prepared cache",
+            goModule="per-observation copy of prepared offline cache",
+        )
+    if engine_run:
+        header.update(host=scale.host_info(), analysisProfile=dict(oracle.manifest()["profile"]["environment"],
+                                                                  GOMAXPROCS="4"), oracleSmoke=expected.get("smoke", False))
     if args.worktree_state == "diverged":
         header["divergedChanges"]["fixtureBuilderSHA256"] = scale.digest(Path(oracle.__file__))
     if args.resume:
@@ -467,6 +502,8 @@ def evaluate(args):
                 row["hostLoadBefore"] = load_before
                 row["hostLoadAfter"] = os.getloadavg()
                 result["observations"].append(row)
+                if engine_run and benchmark.SHARED in args.arms:
+                    result["pairedEngineFootprint"] = paired_engine_footprint(result["observations"], args.repetitions)
                 pending = args.output.with_suffix(".pending")
                 pending.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
                 pending.replace(args.output)
@@ -477,6 +514,8 @@ def evaluate(args):
                           f"reason={row['failure']}", flush=True)
                 else:
                     print(f"{arm} PASS attach={sum(row['attachMs']):.1f} warm={row['warmP50Ms']:.1f}", flush=True)
+    if engine_run and any("failure" in row for row in result["observations"]):
+        raise ValueError("one or more shared-engine comparison observations failed")
 
 
 def main():
@@ -489,11 +528,12 @@ def main():
     parser.add_argument("--broker", type=scale.absolute_program, required=True)
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--arms", nargs="+", choices=(*ARMS, *benchmark.STORE_ARMS), default=list(ARMS))
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, *benchmark.STORE_ARMS, benchmark.ENGINE), default=list(ARMS))
     parser.add_argument("--contexts", type=int, default=10)
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--rounds", type=int, default=8)
     parser.add_argument("--operation", choices=oracle.OPERATIONS, help="send only this operation in the warm phase")
+    parser.add_argument("--cold-build-cache", action="store_true", help="seed downloaded modules and start with an empty Go build cache")
     parser.add_argument("--fd-limit", type=int, default=224)
     parser.add_argument("--start-fd-floor", type=int, default=50000)
     parser.add_argument("--stop-fd-floor", type=int, default=40000)
@@ -517,6 +557,8 @@ def main():
         parser.error("--operation requires single-query or direct gopls arms")
     if args.seed_clean_base and args.worktree_state != "diverged":
         parser.error("--seed-clean-base requires --worktree-state=diverged")
+    if args.cold_build_cache and args.seed_clean_base:
+        parser.error("--cold-build-cache cannot run a warm-up checkout before the timed attachments")
     args.prepared = args.prepared.resolve()
     args.oracle = args.oracle.resolve()
     args.output = args.output.resolve()

@@ -366,8 +366,8 @@ def boundary(stack, args, env, runtime, arm, initial, clients, added, tree, work
     return observation
 
 
-def seed_caches(prepared, runtime):
-    for name in ("gocache", "modcache"):
+def seed_caches(prepared, runtime, *, build=True):
+    for name in ("gocache", "modcache") if build else ("modcache",):
         source = prepared / name
         if source.exists():
             # Copy the seed directory even when preparation put it on a
@@ -464,7 +464,7 @@ def candidate_stats(runtime, timeout, method="stats"):
 
 
 def validate(args, protocol):
-    fixture = oracle.verify_prepared(args.prepared, args.corpus)
+    fixture = oracle.verify_prepared(args.prepared, args.corpus, go=args.go)
     expected = json.loads(args.oracle.read_text())
     tools = oracle.validate_tools(args, exact=not args.smoke)
     layout_probe = scale.digest(oracle.LAYOUT_PROBE) if args.layout_study else None

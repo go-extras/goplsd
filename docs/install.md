@@ -149,6 +149,25 @@ this installation's identity establishes readiness. The output includes its
 native service label/domain, selected immutable executable, Go launcher, runtime
 directory and configuration directory.
 
+### Install the embedded engine (experimental)
+
+Use the goplsd executable and a verified Go SDK to install the embedded engine.
+The installer checks that the selected executable supports this mode before
+staging it. The installed version contains only the goplsd executable.
+
+```sh
+/absolute/path/goplsd daemon install --engine --share-packages --go /absolute/path/go/bin/go
+/absolute/path/goplsd daemon start
+```
+
+`--share-packages` enables shared type-check and analyzer results across
+worktrees. Pass `--engine` and the desired sharing setting again on
+`daemon update`. The update and rollback journal records the engine mode and
+sharing setting with each immutable version. A rollback to a native installation
+uses that version's retained backend and manifest. The same commands work with
+`goplsd.exe` on Windows. See the [embedded engine runtime](runtime.md#embedded-engine-experimental)
+for the engine's behavior.
+
 `--login` is optional. Without it, explicit `daemon start` still works. On Linux,
 the controller links a user unit and enables it only with `--login`; it never
 enables lingering or changes system policy. On macOS, login installations write
