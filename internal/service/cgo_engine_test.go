@@ -36,20 +36,7 @@ func TestEngineCgoInputsInvalidateGeneratedFiles(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	wrapper := filepath.Join(t.TempDir(), "cc wrapper")
-	writeWrapper := func(value int) {
-		t.Helper()
-		script := "#!/bin/sh\nexec " + compiler + " -DWRAP_N=" + strconv.Itoa(value) + " \"$@\"\n"
-		next := wrapper + ".new"
-		c.Assert(os.WriteFile(next, []byte(script), 0o700), qt.IsNil) // #nosec G306 -- the wrapper must be executable.
-		if previous, err := os.Stat(wrapper); err == nil {
-			// Replacement keeps the old size, mode, and mtime.
-			c.Assert(os.Chtimes(next, previous.ModTime(), previous.ModTime()), qt.IsNil)
-		} else {
-			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
-		}
-		c.Assert(os.Rename(next, wrapper), qt.IsNil)
-	}
+	wrapper, writeWrapper := cgoCompilerWrapper(t, compiler)
 	writeWrapper(0)
 	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{"CC": strconv.Quote(wrapper)}}}})
@@ -98,6 +85,96 @@ func TestEngineCgoInputsInvalidateGeneratedFiles(t *testing.T) {
 	c.Assert(contentText(result), qt.Contains, "ext.h")
 	write("include/ext.h", "#define EXT_N 7\n")
 	length("")
+}
+
+func cgoCompilerWrapper(t *testing.T, compiler string) (string, func(int)) {
+	t.Helper()
+	c := qt.New(t)
+	wrapper := filepath.Join(t.TempDir(), "cc wrapper")
+	writeWrapper := func(value int) {
+		t.Helper()
+		script := "#!/bin/sh\nexec " + compiler + " -DWRAP_N=" + strconv.Itoa(value) + " \"$@\"\n"
+		next := wrapper + ".new"
+		c.Assert(os.WriteFile(next, []byte(script), 0o700), qt.IsNil) // #nosec G306 -- the wrapper must be executable.
+		if previous, err := os.Stat(wrapper); err == nil {
+			// Replacement keeps the old size, mode, and mtime.
+			c.Assert(os.Chtimes(next, previous.ModTime(), previous.ModTime()), qt.IsNil)
+		} else {
+			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+		}
+		c.Assert(os.Rename(next, wrapper), qt.IsNil)
+	}
+	return wrapper, writeWrapper
+}
+
+// A package can begin using cgo without adding any C-family files.
+// A later compiler replacement must invalidate its generated Go types.
+func TestEngineInlineCgoRevalidatesTheCompiler(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the compiler wrapper is a shell script")
+	}
+	compiler, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("no C compiler")
+	}
+
+	for _, test := range []struct {
+		name string
+		live bool
+	}{{"first attach", false}, {"introduced in a live session", true}} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			defer cancel()
+			wrapper, writeWrapper := cgoCompilerWrapper(t, compiler)
+			writeWrapper(12)
+			f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+				profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{"CC": strconv.Quote(wrapper)}}}})
+			shape := filepath.Join(f.root, "shape", "shape.go")
+			use := filepath.Join(f.root, "use", "use.go")
+			for _, name := range []string{shape, use} {
+				c.Assert(os.MkdirAll(filepath.Dir(name), 0o700), qt.IsNil)
+			}
+			c.Assert(os.WriteFile(use, []byte(`package use
+import "example.com/editorfixture/shape"
+var Check [7]byte = shape.Shape
+`), 0o600), qt.IsNil)
+			const inline = `package shape
+
+/*
+#if !defined(WRAP_N)
+#error Missing wrapper flag
+#endif
+*/
+import "C"
+
+var Shape [C.WRAP_N]byte
+`
+			start := inline
+			if test.live {
+				start = "package shape\nvar Shape [7]byte\n"
+			}
+			c.Assert(os.WriteFile(shape, []byte(start), 0o600), qt.IsNil)
+			session, closeSession := nativeClient(t, ctx, f.runtimeDir, f.root)
+			defer closeSession()
+			diagnostics := func() string {
+				t.Helper()
+				result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "go_diagnostics", Arguments: map[string]any{"files": []string{use}}})
+				c.Assert(err, qt.IsNil)
+				c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", contentText(result)))
+				return contentText(result)
+			}
+			if test.live {
+				c.Assert(diagnostics(), qt.Not(qt.Contains), "cannot use")
+				_, err := os.Stat(filepath.Join(f.runtimeDir, "engine-gocache"))
+				c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+				c.Assert(os.WriteFile(shape, []byte(inline), 0o600), qt.IsNil)
+			}
+			c.Assert(diagnostics(), qt.Contains, "[12]byte")
+			writeWrapper(15)
+			c.Assert(diagnostics(), qt.Contains, "[15]byte")
+		})
+	}
 }
 
 // Two worktrees of one cgo module with different header contents keep their

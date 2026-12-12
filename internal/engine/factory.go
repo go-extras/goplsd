@@ -96,7 +96,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	if err != nil {
 		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, err)
 	}
-	if cgo != nil {
+	if cgo != nil && cgo.cache != "" {
 		spec.Environment = append(slices.Clone(spec.Environment), "GOCACHE="+cgo.cache)
 	}
 	environment := make(map[string]string, len(spec.Environment))
@@ -145,7 +145,7 @@ type engineSession struct {
 	runtimeDir string
 	stop       context.CancelFunc
 	served     chan error
-	// cgo is nil unless the session's results depend on C-family inputs.
+	// cgo is nil when disabled in the session profile.
 	cgo *cgoInputs
 
 	mu       sync.Mutex
@@ -244,7 +244,8 @@ func connectMCP(ctx context.Context, engine *Engine, sessionID string, identity 
 // ReconcileSnapshot moves a live session to a successor generation once
 // every preceding change notification has been processed.
 func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64, previousInputs, inputs watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
-	if s.cgo != nil && (cgoInputsChanged(previousInputs, inputs) || s.cgo.compilerChanged()) {
+	if s.cgo != nil && (cgoInputsChanged(previousInputs, inputs) || s.cgo.compilerChanged() ||
+		s.cgo.cache == "" && introducedCgoSource(ctx, s.spec, previousInputs, inputs)) {
 		// Generated cgo files in this session's build cache may be stale.
 		return manager.ErrReplaceSession
 	}

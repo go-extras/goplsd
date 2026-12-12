@@ -5,15 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -22,9 +27,9 @@ import (
 // the package directory or on a compiler replaced at the same path
 // (docs/indexed-cgo-feasibility.md). A warm build cache then hands the core
 // stale generated files. A session whose profile enables cgo and whose read
-// roots hold C-family inputs therefore runs its go commands with a private
-// build cache, and asks for a new session, with a new cache, when one of
-// those inputs or the compiler changes. Headers outside the read roots count
+// roots hold C-family inputs or Go files importing C uses a private build
+// cache. It asks for a new session and cache when a C-family input or the
+// compiler changes. Headers outside the read roots count
 // as part of the SDK and are revalidated only with the compiler.
 
 // cgoInputs records what an engine session's cgo results depend on beyond
@@ -32,7 +37,7 @@ import (
 type cgoInputs struct {
 	search    []string
 	compilers []cgoCompiler
-	cache     string // the session's private build cache
+	cache     string // empty until a cgo input requires a private build cache
 }
 
 type cgoCompiler struct {
@@ -45,11 +50,10 @@ type cgoCompiler struct {
 // It follows the C-family names that the checkout inventory treats as Go
 // inputs.
 func cgoInput(path string) bool {
-	name := filepath.Base(path)
-	if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+	if !visibleGoInput(path) {
 		return false
 	}
-	switch filepath.Ext(name) {
+	switch filepath.Ext(path) {
 	case ".c", ".cc", ".cpp", ".cxx", ".m", ".h", ".hh", ".hpp", ".hxx", ".f", ".F", ".for", ".f90",
 		".s", ".S", ".sx", ".swig", ".swigcxx", ".syso":
 		return true
@@ -57,10 +61,13 @@ func cgoInput(path string) bool {
 	return false
 }
 
-// observeCgo returns the cgo inputs of a session for spec, or nil if its
-// results cannot depend on C-family inputs: cgo is disabled, or the read
-// roots hold no such file. The private build cache is created under
-// runtimeDir.
+func visibleGoInput(path string) bool {
+	name := filepath.Base(path)
+	return !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_")
+}
+
+// observeCgo returns nil when cgo is disabled. A cgo-enabled session that
+// finds no cgo inputs keeps the usual cache until the first such input appears.
 func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgoInputs, error) {
 	command := exec.CommandContext(ctx, spec.GoExecutable, "env", "-json", "CGO_ENABLED", "CC", "CXX", "FC") // #nosec G204 -- the profile selects an absolute Go executable.
 	command.Dir = spec.Root
@@ -81,15 +88,16 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 	if environment.CGOEnabled != "1" {
 		return nil, nil
 	}
-	roots := spec.ReadRoots
-	if len(roots) == 0 {
-		roots = []string{spec.Root}
+	inputs := &cgoInputs{}
+	// A directory filter can hide files from the engine's read scope. Avoid
+	// scanning their contents for cgo and give the session a private cache.
+	if len(spec.Filters) == 0 {
+		found, err := hasCgoInputs(ctx, cgoReadRoots(spec), spec.ExcludedRoots)
+		if err != nil || !found {
+			return inputs, err
+		}
 	}
-	found, err := hasCgoInputs(ctx, roots, spec.ExcludedRoots)
-	if err != nil || !found {
-		return nil, err
-	}
-	inputs := &cgoInputs{search: compilerSearchPath(spec.Environment)}
+	inputs.search = compilerSearchPath(spec.Environment)
 	if environment.FC == "" {
 		environment.FC = "gfortran" // the Go command supplies this default when compiling Fortran.
 	}
@@ -109,12 +117,23 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 	return inputs, nil
 }
 
-// hasCgoInputs reports whether a C-family file exists under roots, outside
-// the excluded roots.
+func cgoReadRoots(spec manager.Spec) []string {
+	if len(spec.ReadRoots) != 0 {
+		return spec.ReadRoots
+	}
+	return []string{spec.Root}
+}
+
+// hasCgoInputs searches the read roots for a possible cgo input. Source
+// reads use a bounded prefix and stay anchored beneath each read root.
 func hasCgoInputs(ctx context.Context, roots, excluded []string) (bool, error) {
 	errFound := errors.New("found")
 	for _, root := range roots {
-		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		base, err := safefs.OpenRoot(root)
+		if err != nil {
+			return false, err
+		}
+		err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				if path == root {
 					return err
@@ -132,11 +151,26 @@ func hasCgoInputs(ctx context.Context, roots, excluded []string) (bool, error) {
 				}
 				return nil
 			}
-			if entry.Type().IsRegular() && cgoInput(path) {
+			kind := entry.Type()
+			// A link may name a cgo file. Its contents are unnecessary to
+			// decide that the ordinary build cache isn't sufficient.
+			if !kind.IsRegular() && kind&fs.ModeSymlink == 0 {
+				return nil
+			}
+			if cgoInput(path) {
 				return errFound
+			}
+			if filepath.Ext(path) == ".go" && visibleGoInput(path) {
+				name, err := filepath.Rel(root, path)
+				if err != nil || cgoSource(base, name) {
+					return errFound
+				}
 			}
 			return nil
 		})
+		if closeErr := base.Close(); closeErr != nil {
+			return false, errors.Join(err, closeErr)
+		}
 		if errors.Is(err, errFound) {
 			return true, nil
 		}
@@ -145,6 +179,91 @@ func hasCgoInputs(ctx context.Context, roots, excluded []string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// cgoHeaderBytes is also the prefix used by the checkout's Go-header proof.
+const cgoHeaderBytes = 4096
+
+// cgoSource reports whether a source may import C. An unreadable or ambiguous
+// header needs the private cache as well, so inspection cannot suppress cgo
+// when a file changes concurrently or the imports exceed the prefix.
+func cgoSource(root *os.Root, name string) bool {
+	if dir, rest, nested := strings.Cut(name, string(os.PathSeparator)); nested {
+		before, err := root.Lstat(dir)
+		if err != nil || !before.IsDir() {
+			return true
+		}
+		child, opened, err := safefs.OpenDirectory(root, dir)
+		if err != nil {
+			return true
+		}
+		// If a directory became a symlink, the opened target differs from
+		// the directory observed before the open. Do not read through it.
+		possible := !os.SameFile(before, opened) || cgoSource(child, rest)
+		return child.Close() != nil || possible
+	}
+	file, _, err := safefs.OpenRegular(root, name)
+	if err != nil {
+		return true
+	}
+	var prefix [cgoHeaderBytes]byte
+	n, readErr := io.ReadFull(file, prefix[:])
+	if err := file.Close(); err != nil || readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		return true
+	}
+	if n == len(prefix) {
+		// A complete ordinary header proves both that imports have ended
+		// and that none is C, including unusual spellings of that import.
+		_, proved := watch.ProveGoHeader(prefix[:])
+		return !proved
+	}
+	source, err := parser.ParseFile(token.NewFileSet(), "", prefix[:n], parser.ImportsOnly|parser.SkipObjectResolution)
+	if err != nil {
+		return true
+	}
+	for _, imported := range source.Imports {
+		if name, err := strconv.Unquote(imported.Path.Value); err != nil || name == "C" {
+			return true
+		}
+	}
+	return false
+}
+
+// introducedCgoSource checks new and changed Go sources of a session that
+// still uses the normal build cache. Other Go sources were already checked.
+func introducedCgoSource(ctx context.Context, spec manager.Spec, previous, current watch.Snapshot) bool {
+	roots := cgoReadRoots(spec)
+	for path, entry := range current.Entries {
+		if ctx.Err() != nil {
+			// The caller passes cancellation through its generation proof.
+			return false
+		}
+		before, existed := previous.Entries[path]
+		if entry.Mode.IsDir() || existed && entry.Digest == before.Digest || filepath.Ext(path) != ".go" || !visibleGoInput(path) {
+			continue
+		}
+		for _, pathRoot := range roots {
+			if !watch.Within(pathRoot, path) {
+				continue
+			}
+			binding := current.Roots[pathRoot]
+			relative, err := filepath.Rel(pathRoot, path)
+			if err != nil || !filepath.IsAbs(binding.Physical) {
+				return true
+			}
+			base, err := safefs.OpenRoot(binding.Physical)
+			if err != nil {
+				return true
+			}
+			info, err := base.Stat(".")
+			candidate := err != nil || binding.Info == nil || !os.SameFile(info, binding.Info) || cgoSource(base, relative)
+			if closeErr := base.Close(); candidate || closeErr != nil {
+				return true
+			}
+			break
+		}
+	}
+	return false
 }
 
 // compilerProgram reads the first argument with the Go command's quoting
