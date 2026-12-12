@@ -68,7 +68,14 @@ after the broker reads the session ID with `gopls/handshake`.
 `TestEngineSharedEngineBaselineWithSharing` run the whole contract harness
 on the engine in ordinary `go test`, without a backend executable, and
 `TestEngineEditorIsolation`, `TestEngineEditorAndIndexedMCPIsolation` and
-`TestEngineCLIStdio` cover editor isolation, restart and the CLI. `serve
+`TestEngineCLIStdio` cover editor isolation, restart and the CLI.
+`TestEngineEditorsOnSharedState` runs two editors with different buffers
+of one file, an agent attached to one of them, saved-file agents and an
+editor of an identical sibling worktree on one engine with sharing. It
+checks that each sees only its own state, that an invalid buffer blocks no
+other client, that completion follows the document version, and that
+closing a document or saving from outside reaches only the affected
+clients. `serve
 --engine` selects the engine in production (see the
 [runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
 drains the shard and starts a new epoch with a fresh engine. Release

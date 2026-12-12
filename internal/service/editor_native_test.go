@@ -187,11 +187,16 @@ func writeEditorSource(t *testing.T, root, marker string) {
 
 func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marker string) (*keeper.Client, editor.Info, func()) {
 	t.Helper()
+	return openEditorAt(t, ctx, f, f.root, name, marker)
+}
+
+func openEditorAt(t *testing.T, ctx context.Context, f *editorFixture, root, name, marker string) (*keeper.Client, editor.Info, func()) {
+	t.Helper()
 	c := qt.New(t)
 	conn, err := Dial(ctx, f.runtimeDir)
 	c.Assert(err, qt.IsNil)
 	c.Assert(conn.SetDeadline(time.Now().Add(60*time.Second)), qt.IsNil)
-	c.Assert(json.NewEncoder(conn).Encode(Request{Version: 1, Operation: "lsp", Selection: bridge.Selection{Root: f.root}, ClientName: name}), qt.IsNil)
+	c.Assert(json.NewEncoder(conn).Encode(Request{Version: 1, Operation: "lsp", Selection: bridge.Selection{Root: root}, ClientName: name}), qt.IsNil)
 	reader := bufio.NewReaderSize(conn, bridge.MaxFrame+1)
 	line, err := reader.ReadBytes('\n')
 	c.Assert(err, qt.IsNil)
@@ -199,13 +204,13 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	c.Assert(json.Unmarshal(line, &ack), qt.IsNil)
 	c.Assert(ack.Error, qt.IsNil)
 	c.Assert(conn.SetDeadline(time.Time{}), qt.IsNil)
-	client, err := keeper.New(&bufferedConnection{Conn: conn, reader: reader}, keeper.Options{Identity: contract.Identity{ContextID: "scripted-editor", BackendEpoch: 1}, Root: f.root})
+	client, err := keeper.New(&bufferedConnection{Conn: conn, reader: reader}, keeper.Options{Identity: contract.Identity{ContextID: "scripted-editor", BackendEpoch: 1}, Root: root})
 	c.Assert(err, qt.IsNil)
 	abortClient := ownFixtureCleanup(t, client.Abort)
 	var initialized json.RawMessage
 	c.Assert(client.Call(ctx, "initialize", map[string]any{
 		"processId": os.Getpid(), "clientInfo": map[string]any{"name": name},
-		"rootUri": keeper.FileURI(f.root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(f.root), "name": name}},
+		"rootUri": keeper.FileURI(root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(root), "name": name}},
 		"capabilities":          map[string]any{"window": map[string]any{"workDoneProgress": true}, "workspace": map[string]any{"configuration": true, "workspaceFolders": true}},
 		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
 	}, &initialized), qt.IsNil)
@@ -213,7 +218,7 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	c.Assert(string(initialized), qt.Not(qt.Contains), "gopls.start_debugging")
 	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
 	c.Assert(client.Notify(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
-		"uri": keeper.FileURI(filepath.Join(f.root, "api.go")), "languageId": "go", "version": 1, "text": editorSource(marker),
+		"uri": keeper.FileURI(filepath.Join(root, "api.go")), "languageId": "go", "version": 1, "text": editorSource(marker),
 	}}), qt.IsNil)
 	// Observe native initial-workspace completion before checking the overlay.
 	// A semantic request still fences didOpen after that completion.
@@ -221,9 +226,9 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	var symbols json.RawMessage
 	symbolErr := client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols)
 	if loadErr != nil || symbolErr != nil || !strings.Contains(string(symbols), marker+"Marker") {
-		canonical, canonicalErr := project.CanonicalPath(f.root)
-		t.Logf("editor fixture root=%q canonical=%q (%v), initial load: %v", f.root, canonical, canonicalErr, loadErr)
-		logEditorNativeState(t, ctx, client, keeper.FileURI(filepath.Join(f.root, "api.go")))
+		canonical, canonicalErr := project.CanonicalPath(root)
+		t.Logf("editor fixture root=%q canonical=%q (%v), initial load: %v", root, canonical, canonicalErr, loadErr)
+		logEditorNativeState(t, ctx, client, keeper.FileURI(filepath.Join(root, "api.go")))
 	}
 	c.Assert(loadErr, qt.IsNil)
 	c.Assert(symbolErr, qt.IsNil)
