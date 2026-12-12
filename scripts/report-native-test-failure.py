@@ -21,12 +21,25 @@ def events(path):
 def report(path, output):
     failed = set()
     builds = set()
+    running = set()
+    interrupted = set()
     recent = deque(maxlen=100)
     for line, event in events(path):
         recent.append(line if event else json.dumps(line))
-        if event.get("Action") == "fail":
-            failed.add((event.get("Package"), event.get("Test")))
-        elif event.get("Action") == "build-fail":
+        action = event.get("Action")
+        package, name = event.get("Package"), event.get("Test")
+        test = (package, name)
+        if action == "run":
+            running.add(test)
+        elif action in {"pass", "fail", "skip"}:
+            running.discard(test)
+        if action == "fail":
+            failed.add(test)
+            if name is None:
+                # A process-wide panic can stop every active test without
+                # producing a test-level failure event for any of them.
+                interrupted.update(test for test in running if test[0] == package)
+        elif action == "build-fail":
             builds.add(event.get("ImportPath"))
 
     if not failed and not builds:
@@ -35,12 +48,20 @@ def report(path, output):
             print(line, file=output)
         return
 
+    remaining = {}
     for line, event in events(path):
         test = (event.get("Package"), event.get("Test"))
         action = event.get("Action")
         if (test in failed and action in {"output", "fail"}
                 or event.get("ImportPath") in builds and action in {"build-output", "build-fail"}):
             print(line, file=output)
+        elif test in interrupted and action == "output":
+            message = event.get("Output", "")
+            if message.startswith(("panic:", "fatal error:", "signal:", "WARNING: DATA RACE")):
+                remaining.setdefault(test, 60)
+            if remaining.get(test, 0) > 0:
+                print(line, file=output)
+                remaining[test] -= 1
 
 
 def main():
