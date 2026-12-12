@@ -27,6 +27,25 @@ targets with `lineDirectives`; the default stays physical like native gopls.
 `go test ./internal/service -run 'LineDirective'` covers the mapping, its
 `go/token` oracle and the MCP path without a native backend.
 
+The shared engine of #341 uses the gopls core from the fork
+[go-extras/golang-tools](https://github.com/go-extras/golang-tools), branch
+`goplsd/v0.24.0`. The branch starts at upstream `gopls/v0.24.0` and keeps
+the upstream history, module paths and tests. Each goplsd change is a
+separate commit: the private backend patch, the `goplsdengine` entry point,
+then the engine changes. Releases of the branch are tags named
+`gopls/v0.24.0-goplsd.N`. `go.mod` replaces `golang.org/x/tools/gopls` with
+one such tag of `github.com/go-extras/golang-tools/gopls`, and pins
+`golang.org/x/tools` to the version that the tag's `go.mod` requires. Newer
+x/tools releases removed internal packages that this core imports.
+`make fork-check`, which CI runs, verifies both pins and the tag's origin.
+To change the core, commit to the fork branch, run the fork's tests with an
+isolated module cache, push a new tag and update both replacements.
+[internal/engine](../internal/engine) runs the core in the broker process
+through `goplsdengine`; `go test ./internal/engine` serves an LSP session
+without a backend executable. No production route uses it yet. Release
+bundles accept exactly the module-version replacements in `go.mod`, never a
+local directory.
+
 The [shared engine contract](shared-engine-contract.md) freezes what a shared
 semantic engine must provide before it replaces native gopls (#341). It lists
 every MCP tool, LSP method, command, fix, code action kind, code lens, inlay
@@ -2002,8 +2021,11 @@ provenance; `scripts/macos_release.py` owns the native signing/verification stag
 ## Toolchain and first run
 
 [go.mod](../go.mod) is the source of truth for the minimum supported Go version
-and preferred toolchain. This foundation uses Go 1.26.11 as the compatibility
-floor and Go 1.27.5 for development and analysis. CI disables automatic toolchain
+and preferred toolchain. Go 1.27.4 is the compatibility floor and Go 1.27.5
+is used for development and analysis. The gopls fork needs at least Go
+1.27.0; the floor is 1.27.4 because it is the oldest 1.27 release that
+`qualifiedLoader` accepts, and the minimum-version job runs the indexed
+tests with it. CI disables automatic toolchain
 switching so the minimum-version job actually exercises that compiler.
 
 A toolchain update needs one change in the code. `qualifiedLoader` in

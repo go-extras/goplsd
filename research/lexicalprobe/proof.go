@@ -77,7 +77,7 @@ func groups(file *ast.File) []group {
 					if _, seen := names[id.Name]; seen {
 						names[id.Name] = nil
 					} else {
-						names[id.Name] = &binding{group: group{def: id}, start: assign.End(), end: block.End()}
+						names[id.Name] = &binding{def: id, start: assign.End(), end: block.End()}
 					}
 				}
 			}

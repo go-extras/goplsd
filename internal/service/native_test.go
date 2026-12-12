@@ -96,7 +96,7 @@ func nativeWorktreeCase(t *testing.T, backendPath string, nested, ignored bool) 
 	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
 	pool, err := supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2})
 	c.Assert(err, qt.IsNil)
-	factory := &capturingFactory{poolFactory: poolFactory{pool: pool}, sessions: make(map[string]*poolSession)}
+	factory := &capturingFactory{pool: pool, sessions: make(map[string]*poolSession)}
 	limits := manager.DefaultOptions()
 	limits.RequestTimeout = 60 * time.Second
 	limits.InitializationTimeout = 60 * time.Second

@@ -82,11 +82,9 @@ type slowSearchCloseFactory struct {
 
 func (f *slowSearchCloseFactory) Open(_ context.Context, spec manager.Spec, generation uint64, _ *watch.Set) (manager.Session, error) {
 	return &slowSearchCloseSession{
-		closeErrorSession: closeErrorSession{
-			identity: contract.Identity{ContextID: spec.ContextID, Generation: generation, BackendEpoch: 1},
-			done:     make(chan struct{}),
-		},
-		client: &slowSearchCloseClient{closing: f.closing, unblock: f.unblock},
+		identity: contract.Identity{ContextID: spec.ContextID, Generation: generation, BackendEpoch: 1},
+		done:     make(chan struct{}),
+		client:   &slowSearchCloseClient{closing: f.closing, unblock: f.unblock},
 	}, nil
 }
 

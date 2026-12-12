@@ -81,6 +81,8 @@ jobs:
         run: make fmt-check lint
       - name: Check module tidiness
         run: make mod-check
+      - name: Check the gopls fork and x/tools pins
+        run: make fork-check
       - name: Check reachable known vulnerabilities
         run: make security
 
