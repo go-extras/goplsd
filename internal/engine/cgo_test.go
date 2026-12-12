@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -56,7 +57,7 @@ func TestHasCgoInputsSkipsDirectoriesTheGoCommandIgnores(t *testing.T) {
 	for _, name := range []string{"testdata/a.c", "_skip/b.h", ".hidden/c.h", "excluded/d.c", "pkg/e.go"} {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
-		c.Assert(os.WriteFile(path, nil, 0o600), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte("package sample\n"), 0o600), qt.IsNil)
 	}
 	found, err := hasCgoInputs(t.Context(), []string{root}, []string{excluded})
 	c.Assert(err, qt.IsNil)
@@ -65,6 +66,29 @@ func TestHasCgoInputsSkipsDirectoriesTheGoCommandIgnores(t *testing.T) {
 	found, err = hasCgoInputs(t.Context(), []string{root}, []string{excluded})
 	c.Assert(err, qt.IsNil)
 	c.Assert(found, qt.IsTrue)
+}
+
+func TestCgoSourceDetectionHandlesBoundedHeaders(t *testing.T) {
+	longComment := "/*" + strings.Repeat("x", cgoHeaderBytes) + "*/\n"
+	tests := []struct {
+		name, source string
+		want         bool
+	}{
+		{name: "pure Go body", source: "package sample\nvar body = 7 // import \"C\"\n" + longComment, want: false},
+		{name: "grouped import", source: "package sample\nimport (\n\"fmt\"\n\"C\"\n)\n", want: true},
+		{name: "escaped import", source: "package sample\nimport \"\\x43\"\n", want: true},
+		{name: "long preamble", source: "package sample\n" + longComment + "import \"C\"\n", want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			root := t.TempDir()
+			c.Assert(os.WriteFile(filepath.Join(root, "sample.go"), []byte(test.source), 0o600), qt.IsNil)
+			found, err := hasCgoInputs(t.Context(), []string{root}, nil)
+			c.Assert(err, qt.IsNil)
+			c.Assert(found, qt.Equals, test.want)
+		})
+	}
 }
 
 func TestObserveCgoCreatesAndReleasesAPrivateCache(t *testing.T) {

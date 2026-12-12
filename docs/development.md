@@ -102,7 +102,9 @@ workspace of two modules: references cross modules and include test
 variants, two profiles see the files of their build tags, and an import
 error and a dependency change are reported and recover.
 `TestEngineCgoInputsInvalidateGeneratedFiles` checks that C-family input
-changes reach the engine's generated cgo files; see the
+changes reach the engine's generated cgo files.
+`TestEngineInlineCgoRevalidatesTheCompiler` verifies compiler replacement for
+Go files that use cgo without separate C-family files; see the
 [architecture page](shared-engine-architecture.md#cgo-inputs). `serve
 --engine` selects the engine in production (see the
 [runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
