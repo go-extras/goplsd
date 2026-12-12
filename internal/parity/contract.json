@@ -14,59 +14,54 @@
   },
   "defaults": {
     "tools": {
-      "owner": "native-gopls",
-      "status": "missing",
+      "owner": "goplsd-engine",
+      "status": "shared",
       "inputs": "The qualified catalog input schema in internal/service/hybrid_catalog.json.",
       "outputs": "The native tool's text content, returned unchanged by Hybrid and editor-session MCP.",
       "scope": "The resolved context's checkout and profile on saved files. Editor-session MCP uses that editor's unsaved buffers.",
       "profiles": "Every profile the native keeper accepts, including cgo and index-ineligible profiles.",
       "configuration": "Advertised by the default Hybrid catalog or enabled by the profile's mcpTools setting. The profile's gopls settings apply.",
-      "errors": "Selector paths outside the read roots fail before dispatch with goplsd contract codes. Native failures are returned as tool errors.",
-      "gap": "No shared implementation: the tool runs in a native keeper or editor session."
+      "errors": "Selector paths outside the read roots fail before dispatch with goplsd contract codes. Native failures are returned as tool errors."
     },
     "methods": {
-      "owner": "native-gopls",
-      "status": "missing",
+      "owner": "goplsd-engine",
+      "status": "shared",
       "inputs": "LSP 3.17 parameters as the editor sends them, after the editor session's ownership, path and version checks.",
       "outputs": "The native result, forwarded unchanged except for command filtering and edit-proposal checks.",
       "scope": "One editor session: its resolved context and profile and the client's own unsaved buffers. Other clients never observe them.",
       "profiles": "Named profiles that the native editor path accepts.",
       "configuration": "Editor initializationOptions and workspace/configuration values merged with goplsd-managed settings.",
-      "errors": "Native LSP errors. goplsd refuses foreign IDs, gopls/ methods and denied commands with JSON-RPC errors that carry contract codes.",
-      "gap": "Served by the native editor session; the shared engine must serve it with client-isolated overlays."
+      "errors": "Native LSP errors. goplsd refuses foreign IDs, gopls/ methods and denied commands with JSON-RPC errors that carry contract codes."
     },
     "commands": {
-      "owner": "native-gopls",
-      "status": "missing",
+      "owner": "goplsd-engine",
+      "status": "shared",
       "inputs": "workspace/executeCommand arguments as gopls v0.24.0 defines them.",
       "outputs": "The command result or a workspace/applyEdit proposal validated against document versions and edit roots.",
       "scope": "The editor session's context, profile and unsaved buffers.",
       "profiles": "Named profiles that the native editor path accepts.",
       "configuration": "The editor session's gopls settings.",
-      "errors": "Native command errors. Commands outside the effect policy are refused before dispatch.",
-      "gap": "Executed by the native editor session."
+      "errors": "Native command errors. Commands outside the effect policy are refused before dispatch."
     },
     "fixes": {
-      "owner": "native-gopls",
-      "status": "missing",
+      "owner": "goplsd-engine",
+      "status": "shared",
       "inputs": "gopls.apply_fix with one argument whose Fix field names the fix, a document URI and a range.",
       "outputs": "Versioned text edits returned through codeAction/resolve or a workspace/applyEdit proposal.",
       "scope": "The document's package in the editor session.",
       "profiles": "Named profiles that the native editor path accepts.",
       "configuration": "The editor session's gopls settings; analyzer fixes follow the analyzer configuration.",
-      "errors": "Native fixer errors. Edits outside the edit roots or for stale versions are refused.",
-      "gap": "Computed by the native editor session."
+      "errors": "Native fixer errors. Edits outside the edit roots or for stale versions are refused."
     },
     "codeActions": {
-      "owner": "native-gopls",
-      "status": "missing",
+      "owner": "goplsd-engine",
+      "status": "shared",
       "inputs": "textDocument/codeAction with a range and an optional only filter for the kind.",
       "outputs": "Code actions of the kind, either with an edit (possibly resolved lazily) or with a command.",
       "scope": "The document and its package in the editor session.",
       "profiles": "Named profiles that the native editor path accepts.",
       "configuration": "The editor's codeAction client capabilities and the session's gopls settings.",
-      "errors": "Native errors. Actions whose commands the effect policy denies are returned but cannot run.",
-      "gap": "Produced by the native editor session."
+      "errors": "Native errors. Actions whose commands the effect policy denies are returned but cannot run."
     },
     "lenses": {
       "owner": "native-gopls",
@@ -80,37 +75,34 @@
       "reason": "Every baseline lens runs a command that the editor effect policy denies, so a lens cannot do anything through goplsd."
     },
     "hints": {
-      "owner": "native-gopls",
-      "status": "missing",
+      "owner": "goplsd-engine",
+      "status": "shared",
       "inputs": "textDocument/inlayHint with a range.",
       "outputs": "Inlay hints of the kind.",
       "scope": "The document in the editor session.",
       "profiles": "Named profiles that the native editor path accepts.",
       "configuration": "Enabled by the hints setting; every kind is off by default.",
-      "errors": "Native errors.",
-      "gap": "Computed by the native editor session."
+      "errors": "Native errors."
     },
     "settings": {
-      "owner": "native-gopls",
-      "status": "missing",
+      "owner": "goplsd-engine",
+      "status": "shared",
       "inputs": "The value from the profile's settings, the editor's initializationOptions or workspace/configuration.",
       "outputs": "The behavior the gopls option documents.",
       "scope": "The keeper or editor session that receives the value.",
       "profiles": "Every profile; index eligibility is recorded per setting.",
       "configuration": "Forwarded unchanged unless the entry says goplsd manages it.",
-      "errors": "gopls reports invalid values as configuration diagnostics or messages.",
-      "gap": "Interpreted only by native gopls; the shared engine must implement, migrate or explicitly refuse it."
+      "errors": "gopls reports invalid values as configuration diagnostics or messages."
     },
     "analysis": {
-      "owner": "native-gopls",
-      "status": "missing",
+      "owner": "goplsd-engine",
+      "status": "shared",
       "inputs": "Saved files or editor buffers of the session's packages.",
       "outputs": "Compiler, parser, type-checker and analyzer diagnostics with suggested fixes, published per document version.",
       "scope": "Workspace packages of the context, plus the active files named by go_diagnostics.",
       "profiles": "Every profile the native keeper or editor path accepts.",
       "configuration": "The analyses, staticcheck, annotations and diagnosticsDelay settings.",
-      "errors": "Diagnostics are data; analysis failures are reported as diagnostics or not at all.",
-      "gap": "No production shared diagnostics path; see docs/indexed-diagnostics-feasibility.md."
+      "errors": "Diagnostics are data; analysis failures are reported as diagnostics or not at all."
     }
   },
   "tools": [
@@ -120,10 +112,10 @@
       "effect": "proposal_only",
       "inputs": "Optional files: absolute paths of active files that receive additional analysis.",
       "outputs": "Parse and build errors across the workspace, analyzer findings for the listed files and their suggested fixes as proposals.",
-      "gap": "Needs shared compiler, parser, type and analyzer diagnostics on broken code, including the first attachment to an invalid workspace.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_diagnostics",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_diagnostics"
       ]
     },
     {
@@ -134,7 +126,8 @@
       "outputs": "A summary of the file's dependencies on other files and packages.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_file_context",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_file_context"
       ]
     },
     {
@@ -145,7 +138,8 @@
       "outputs": "A summary of each package's exported API.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_package_api",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_package_api"
       ]
     },
     {
@@ -154,11 +148,11 @@
       "effect": "proposal_only",
       "inputs": "file, symbol (optionally qualified) and new_name.",
       "outputs": "A unified diff proposal with preconditions; goplsd checks every target against the edit roots and writes nothing.",
-      "gap": "Needs shared rename over a consistent snapshot with the existing proposal and disk-precondition guards.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_rename_symbol",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestNativeHybridIsolatesDivergentWorktreesAndGuardsRename"
+        "TestNativeHybridIsolatesDivergentWorktreesAndGuardsRename",
+        "TestEngineSharedEngineBaseline/mcp/go_rename_symbol"
       ]
     },
     {
@@ -169,7 +163,8 @@
       "outputs": "Matching workspace symbols with their locations.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_search",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_search"
       ]
     },
     {
@@ -178,10 +173,10 @@
       "effect": "read_only",
       "inputs": "file and symbol (optionally qualified).",
       "outputs": "References to the symbol with their locations.",
-      "gap": "Needs symbol-name resolution; the index answers position-based references only.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_symbol_references",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_symbol_references"
       ]
     },
     {
@@ -192,7 +187,8 @@
       "outputs": "A summary of the workspace: views, modules and build configuration.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_workspace",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_workspace"
       ]
     },
     {
@@ -203,7 +199,8 @@
       "outputs": "Declarations and imports in scope for the file.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_context",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_context"
       ]
     },
     {
@@ -214,7 +211,8 @@
       "outputs": "Metadata of the file's package: path, name, files and imports.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_file_metadata",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_file_metadata"
       ]
     },
     {
@@ -223,10 +221,10 @@
       "effect": "proposal_only",
       "inputs": "file: absolute path of a Go file.",
       "outputs": "Diagnostics for the file with suggested fixes as proposals.",
-      "gap": "Needs shared file diagnostics on broken code.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_file_diagnostics",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_file_diagnostics"
       ]
     },
     {
@@ -235,10 +233,10 @@
       "effect": "read_only",
       "inputs": "location: a document URI and range.",
       "outputs": "Reference locations of the object at the location.",
-      "gap": "The index has the position-based query but Hybrid does not route this tool to it.",
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_references",
-        "TestNativeHybridCatalogMatchesBackend"
+        "TestNativeHybridCatalogMatchesBackend",
+        "TestEngineSharedEngineBaseline/mcp/go_references"
       ]
     },
     {
@@ -341,19 +339,17 @@
     {
       "name": "search",
       "catalog": "control",
-      "owner": "native-gopls",
-      "status": "missing",
       "inputs": "goplsd search: a query and explicit project or context selection.",
       "outputs": "Per-context results with provenance, plus skipped and pending contexts.",
       "scope": "Each selected context separately; results never merge snapshots.",
       "profiles": "Each context's selected profile.",
       "configuration": "Control operation of the broker; no MCP catalog entry.",
       "errors": "Unscoped or effectful requests are refused; per-context failures are reported as partial results.",
-      "gap": "Each context attaches a native client for go_search.",
       "conformance": [
         "TestNativeCrossProjectSearch",
         "TestSearchRejectsUnscopedAndEffectfulRequests",
-        "TestSearchReportsSkippedAndPendingContexts"
+        "TestSearchReportsSkippedAndPendingContexts",
+        "TestEngineCrossProjectSearch"
       ]
     }
   ],
@@ -365,7 +361,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/lsp/$/cancelRequest",
         "TestQueuedCancellationNeverForwardsCancelledRequest",
-        "TestCancelledLSPRequestPreservesOriginalID"
+        "TestCancelledLSPRequestPreservesOriginalID",
+        "TestEngineSharedEngineBaseline/lsp/$/cancelRequest"
       ]
     },
     {
@@ -373,7 +370,8 @@
       "capability": "callHierarchyProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/callHierarchy/incomingCalls"
+        "TestNativeSharedEngineBaseline/lsp/callHierarchy/incomingCalls",
+        "TestEngineSharedEngineBaseline/lsp/callHierarchy/incomingCalls"
       ]
     },
     {
@@ -381,7 +379,8 @@
       "capability": "callHierarchyProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/callHierarchy/outgoingCalls"
+        "TestNativeSharedEngineBaseline/lsp/callHierarchy/outgoingCalls",
+        "TestEngineSharedEngineBaseline/lsp/callHierarchy/outgoingCalls"
       ]
     },
     {
@@ -389,7 +388,8 @@
       "capability": "codeActionProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/codeAction/resolve"
+        "TestNativeSharedEngineBaseline/lsp/codeAction/resolve",
+        "TestEngineSharedEngineBaseline/lsp/codeAction/resolve"
       ]
     },
     {
@@ -397,7 +397,8 @@
       "capability": "experimental",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/command/resolve"
+        "TestNativeSharedEngineBaseline/lsp/command/resolve",
+        "TestEngineSharedEngineBaseline/lsp/command/resolve"
       ]
     },
     {
@@ -406,7 +407,8 @@
       "direction": "client",
       "conformance": [
         "TestNativeSharedEngineBaseline/lsp/exit",
-        "TestParameterlessShutdownAndExitKeepNativeLifecycle"
+        "TestParameterlessShutdownAndExitKeepNativeLifecycle",
+        "TestEngineSharedEngineBaseline/lsp/exit"
       ]
     },
     {
@@ -415,7 +417,8 @@
       "direction": "client",
       "conformance": [
         "TestNativeSharedEngineBaseline/lsp/initialize",
-        "TestInitializationPreservesCapabilitiesAndRejectsForeignRoots"
+        "TestInitializationPreservesCapabilitiesAndRejectsForeignRoots",
+        "TestEngineSharedEngineBaseline/lsp/initialize"
       ]
     },
     {
@@ -423,7 +426,8 @@
       "capability": "lifecycle",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/initialized"
+        "TestNativeSharedEngineBaseline/lsp/initialized",
+        "TestEngineSharedEngineBaseline/lsp/initialized"
       ]
     },
     {
@@ -431,7 +435,8 @@
       "capability": "experimental",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/interactive/listEnum"
+        "TestNativeSharedEngineBaseline/lsp/interactive/listEnum",
+        "TestEngineSharedEngineBaseline/lsp/interactive/listEnum"
       ]
     },
     {
@@ -440,7 +445,8 @@
       "direction": "client",
       "conformance": [
         "TestNativeSharedEngineBaseline/lsp/shutdown",
-        "TestParameterlessShutdownAndExitKeepNativeLifecycle"
+        "TestParameterlessShutdownAndExitKeepNativeLifecycle",
+        "TestEngineSharedEngineBaseline/lsp/shutdown"
       ]
     },
     {
@@ -448,7 +454,8 @@
       "capability": "codeActionProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/codeAction"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeAction",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/codeAction"
       ]
     },
     {
@@ -456,7 +463,8 @@
       "capability": "codeLensProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/codeLens",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/codeLens"
       ]
     },
     {
@@ -464,7 +472,8 @@
       "capability": "completionProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/completion"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/completion",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/completion"
       ]
     },
     {
@@ -472,7 +481,8 @@
       "capability": "definitionProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/definition"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/definition",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/definition"
       ]
     },
     {
@@ -480,9 +490,9 @@
       "capability": "unadvertised",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/diagnostic"
-      ],
-      "gap": "Pull diagnostics are implemented by the baseline but not advertised; the shared engine must answer them as the baseline does."
+        "TestNativeSharedEngineBaseline/lsp/textDocument/diagnostic",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/diagnostic"
+      ]
     },
     {
       "method": "textDocument/didChange",
@@ -491,7 +501,9 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/lsp/textDocument/didChange",
         "TestOverlayVersionsUnicodeAndIsolation",
-        "TestNativeEditorIsolation"
+        "TestNativeEditorIsolation",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/didChange",
+        "TestEngineEditorIsolation"
       ]
     },
     {
@@ -499,7 +511,8 @@
       "capability": "textDocumentSync",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/didClose"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/didClose",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/didClose"
       ]
     },
     {
@@ -509,7 +522,9 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/lsp/textDocument/didOpen",
         "TestOverlayVersionsUnicodeAndIsolation",
-        "TestNativeEditorIsolation"
+        "TestNativeEditorIsolation",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/didOpen",
+        "TestEngineEditorIsolation"
       ]
     },
     {
@@ -517,7 +532,8 @@
       "capability": "textDocumentSync",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/didSave"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/didSave",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/didSave"
       ]
     },
     {
@@ -525,7 +541,8 @@
       "capability": "documentHighlightProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/documentHighlight"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/documentHighlight",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/documentHighlight"
       ]
     },
     {
@@ -533,7 +550,8 @@
       "capability": "documentLinkProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/documentLink"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/documentLink",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/documentLink"
       ]
     },
     {
@@ -541,7 +559,8 @@
       "capability": "documentSymbolProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/documentSymbol"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/documentSymbol",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/documentSymbol"
       ]
     },
     {
@@ -549,7 +568,8 @@
       "capability": "foldingRangeProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/foldingRange"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/foldingRange",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/foldingRange"
       ]
     },
     {
@@ -557,7 +577,8 @@
       "capability": "documentFormattingProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/formatting"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/formatting",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/formatting"
       ]
     },
     {
@@ -565,7 +586,8 @@
       "capability": "hoverProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/hover"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/hover",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/hover"
       ]
     },
     {
@@ -573,7 +595,8 @@
       "capability": "implementationProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/implementation"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/implementation",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/implementation"
       ]
     },
     {
@@ -581,7 +604,8 @@
       "capability": "inlayHintProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/inlayHint"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/inlayHint",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/inlayHint"
       ]
     },
     {
@@ -589,7 +613,8 @@
       "capability": "callHierarchyProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/prepareCallHierarchy"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/prepareCallHierarchy",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/prepareCallHierarchy"
       ]
     },
     {
@@ -597,7 +622,8 @@
       "capability": "renameProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/prepareRename"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/prepareRename",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/prepareRename"
       ]
     },
     {
@@ -605,7 +631,8 @@
       "capability": "typeHierarchyProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/prepareTypeHierarchy"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/prepareTypeHierarchy",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/prepareTypeHierarchy"
       ]
     },
     {
@@ -613,7 +640,8 @@
       "capability": "referencesProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/references"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/references",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/references"
       ]
     },
     {
@@ -621,7 +649,8 @@
       "capability": "renameProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/rename"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/rename",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/rename"
       ]
     },
     {
@@ -629,7 +658,8 @@
       "capability": "selectionRangeProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/selectionRange"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/selectionRange",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/selectionRange"
       ]
     },
     {
@@ -637,7 +667,8 @@
       "capability": "semanticTokensProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/semanticTokens/full"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/semanticTokens/full",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/semanticTokens/full"
       ]
     },
     {
@@ -645,7 +676,8 @@
       "capability": "semanticTokensProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/semanticTokens/range"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/semanticTokens/range",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/semanticTokens/range"
       ]
     },
     {
@@ -653,7 +685,8 @@
       "capability": "signatureHelpProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/signatureHelp"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/signatureHelp",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/signatureHelp"
       ]
     },
     {
@@ -661,7 +694,8 @@
       "capability": "typeDefinitionProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/textDocument/typeDefinition"
+        "TestNativeSharedEngineBaseline/lsp/textDocument/typeDefinition",
+        "TestEngineSharedEngineBaseline/lsp/textDocument/typeDefinition"
       ]
     },
     {
@@ -669,7 +703,8 @@
       "capability": "typeHierarchyProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/typeHierarchy/subtypes"
+        "TestNativeSharedEngineBaseline/lsp/typeHierarchy/subtypes",
+        "TestEngineSharedEngineBaseline/lsp/typeHierarchy/subtypes"
       ]
     },
     {
@@ -677,7 +712,8 @@
       "capability": "typeHierarchyProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/typeHierarchy/supertypes"
+        "TestNativeSharedEngineBaseline/lsp/typeHierarchy/supertypes",
+        "TestEngineSharedEngineBaseline/lsp/typeHierarchy/supertypes"
       ]
     },
     {
@@ -685,7 +721,8 @@
       "capability": "lifecycle",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/window/workDoneProgress/cancel"
+        "TestNativeSharedEngineBaseline/lsp/window/workDoneProgress/cancel",
+        "TestEngineSharedEngineBaseline/lsp/window/workDoneProgress/cancel"
       ]
     },
     {
@@ -694,7 +731,8 @@
       "direction": "client",
       "conformance": [
         "TestNativeSharedEngineBaseline/lsp/workspace/didChangeConfiguration",
-        "TestCommandCapabilitiesAndUnsafeSettingsAreExplicit"
+        "TestCommandCapabilitiesAndUnsafeSettingsAreExplicit",
+        "TestEngineSharedEngineBaseline/lsp/workspace/didChangeConfiguration"
       ]
     },
     {
@@ -702,7 +740,8 @@
       "capability": "lifecycle",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/workspace/didChangeWatchedFiles"
+        "TestNativeSharedEngineBaseline/lsp/workspace/didChangeWatchedFiles",
+        "TestEngineSharedEngineBaseline/lsp/workspace/didChangeWatchedFiles"
       ]
     },
     {
@@ -723,7 +762,8 @@
       "capability": "workspace",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/workspace/didCreateFiles"
+        "TestNativeSharedEngineBaseline/lsp/workspace/didCreateFiles",
+        "TestEngineSharedEngineBaseline/lsp/workspace/didCreateFiles"
       ]
     },
     {
@@ -732,7 +772,8 @@
       "direction": "client",
       "conformance": [
         "TestNativeSharedEngineBaseline/lsp/workspace/executeCommand",
-        "TestEffectfulCommandsRefusedBeforeNativeDispatch"
+        "TestEffectfulCommandsRefusedBeforeNativeDispatch",
+        "TestEngineSharedEngineBaseline/lsp/workspace/executeCommand"
       ]
     },
     {
@@ -740,7 +781,8 @@
       "capability": "workspaceSymbolProvider",
       "direction": "client",
       "conformance": [
-        "TestNativeSharedEngineBaseline/lsp/workspace/symbol"
+        "TestNativeSharedEngineBaseline/lsp/workspace/symbol",
+        "TestEngineSharedEngineBaseline/lsp/workspace/symbol"
       ]
     },
     {
@@ -750,7 +792,8 @@
       "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
       "outputs": "Forwarded to the owning editor; client responses return to the server.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/server/$/progress"
+        "TestNativeSharedEngineBaseline/server/$/progress",
+        "TestEngineSharedEngineBaseline/server/$/progress"
       ]
     },
     {
@@ -760,7 +803,8 @@
       "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
       "outputs": "Forwarded to the owning editor; client responses return to the server.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/server/client/registerCapability"
+        "TestNativeSharedEngineBaseline/server/client/registerCapability",
+        "TestEngineSharedEngineBaseline/server/client/registerCapability"
       ]
     },
     {
@@ -770,7 +814,8 @@
       "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
       "outputs": "Forwarded to the owning editor; client responses return to the server.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/server/client/unregisterCapability"
+        "TestNativeSharedEngineBaseline/server/client/unregisterCapability",
+        "TestEngineSharedEngineBaseline/server/client/unregisterCapability"
       ]
     },
     {
@@ -780,7 +825,8 @@
       "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
       "outputs": "Forwarded to the owning editor; client responses return to the server.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/server/textDocument/publishDiagnostics"
+        "TestNativeSharedEngineBaseline/server/textDocument/publishDiagnostics",
+        "TestEngineSharedEngineBaseline/server/textDocument/publishDiagnostics"
       ]
     },
     {
@@ -790,7 +836,8 @@
       "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
       "outputs": "Forwarded to the owning editor; client responses return to the server.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/server/window/logMessage"
+        "TestNativeSharedEngineBaseline/server/window/logMessage",
+        "TestEngineSharedEngineBaseline/server/window/logMessage"
       ]
     },
     {
@@ -800,7 +847,8 @@
       "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
       "outputs": "Forwarded to the owning editor; client responses return to the server.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/server/window/showDocument"
+        "TestNativeSharedEngineBaseline/server/window/showDocument",
+        "TestEngineSharedEngineBaseline/server/window/showDocument"
       ]
     },
     {
@@ -810,7 +858,8 @@
       "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
       "outputs": "Forwarded to the owning editor; client responses return to the server.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/server/window/showMessage"
+        "TestNativeSharedEngineBaseline/server/window/showMessage",
+        "TestEngineSharedEngineBaseline/server/window/showMessage"
       ]
     },
     {
@@ -832,7 +881,8 @@
       "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
       "outputs": "Forwarded to the owning editor; client responses return to the server.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/server/window/workDoneProgress/create"
+        "TestNativeSharedEngineBaseline/server/window/workDoneProgress/create",
+        "TestEngineSharedEngineBaseline/server/window/workDoneProgress/create"
       ]
     },
     {
@@ -844,7 +894,10 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/server/workspace/applyEdit",
         "TestNativeEditorExtractToNewFile",
-        "TestNativeEditorSignatureRefactorings"
+        "TestNativeEditorSignatureRefactorings",
+        "TestEngineSharedEngineBaseline/server/workspace/applyEdit",
+        "TestEngineEditorExtractToNewFile",
+        "TestEngineEditorSignatureRefactorings"
       ]
     },
     {
@@ -854,7 +907,8 @@
       "inputs": "Sent by the server; the editor session routes the callback to the owning client.",
       "outputs": "Forwarded to the owning editor; client responses return to the server.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/server/workspace/configuration"
+        "TestNativeSharedEngineBaseline/server/workspace/configuration",
+        "TestEngineSharedEngineBaseline/server/workspace/configuration"
       ]
     }
   ],
@@ -877,7 +931,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.add_import",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/command/gopls.add_import"
       ]
     },
     {
@@ -898,7 +953,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.add_test",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/command/gopls.add_test"
       ]
     },
     {
@@ -907,7 +963,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.apply_fix",
         "TestAuditedProposalCommandsAndFixSubtypes",
-        "TestSafeApplyFixRetainsVersionedEditsAndRefusesWrongVersion"
+        "TestSafeApplyFixRetainsVersionedEditsAndRefusesWrongVersion",
+        "TestEngineSharedEngineBaseline/command/gopls.apply_fix"
       ]
     },
     {
@@ -929,7 +986,9 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.change_signature",
         "TestAuditedProposalCommandsAndFixSubtypes",
-        "TestNativeEditorSignatureRefactorings"
+        "TestNativeEditorSignatureRefactorings",
+        "TestEngineSharedEngineBaseline/command/gopls.change_signature",
+        "TestEngineEditorSignatureRefactorings"
       ]
     },
     {
@@ -1016,7 +1075,9 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.extract_to_new_file",
         "TestAuditedProposalCommandsAndFixSubtypes",
-        "TestNativeEditorExtractToNewFile"
+        "TestNativeEditorExtractToNewFile",
+        "TestEngineSharedEngineBaseline/command/gopls.extract_to_new_file",
+        "TestEngineEditorExtractToNewFile"
       ]
     },
     {
@@ -1089,7 +1150,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.implement_interface",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/command/gopls.implement_interface"
       ]
     },
     {
@@ -1097,7 +1159,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.list_imports",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/command/gopls.list_imports"
       ]
     },
     {
@@ -1144,7 +1207,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.mem_stats",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/command/gopls.mem_stats"
       ]
     },
     {
@@ -1152,7 +1216,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.modify_tags",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/command/gopls.modify_tags"
       ]
     },
     {
@@ -1433,7 +1498,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.views",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/command/gopls.views"
       ]
     },
     {
@@ -1454,7 +1520,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/command/gopls.workspace_stats",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/command/gopls.workspace_stats"
       ]
     }
   ],
@@ -1464,7 +1531,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/create_undeclared",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/create_undeclared"
       ]
     },
     {
@@ -1472,7 +1540,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/extract_function",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/extract_function"
       ]
     },
     {
@@ -1480,7 +1549,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/extract_method",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/extract_method"
       ]
     },
     {
@@ -1488,7 +1558,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/extract_variable",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/extract_variable"
       ]
     },
     {
@@ -1496,7 +1567,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/extract_variable_all",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/extract_variable_all"
       ]
     },
     {
@@ -1504,7 +1576,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/fillstruct",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/fillstruct"
       ]
     },
     {
@@ -1512,7 +1585,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/inline_call",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/inline_call"
       ]
     },
     {
@@ -1520,7 +1594,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/inline_variable",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/inline_variable"
       ]
     },
     {
@@ -1528,7 +1603,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/invert_if_condition",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/invert_if_condition"
       ]
     },
     {
@@ -1536,7 +1612,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/join_lines",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/join_lines"
       ]
     },
     {
@@ -1544,7 +1621,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/split_lines",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/split_lines"
       ]
     },
     {
@@ -1552,7 +1630,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/stub_missing_called_function",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/stub_missing_called_function"
       ]
     },
     {
@@ -1560,7 +1639,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/stub_missing_interface_method",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/stub_missing_interface_method"
       ]
     },
     {
@@ -1568,7 +1648,8 @@
       "admitted": true,
       "conformance": [
         "TestNativeSharedEngineBaseline/fix/unusedparams",
-        "TestAuditedProposalCommandsAndFixSubtypes"
+        "TestAuditedProposalCommandsAndFixSubtypes",
+        "TestEngineSharedEngineBaseline/fix/unusedparams"
       ]
     }
   ],
@@ -1599,70 +1680,80 @@
       "kind": "quickfix",
       "produces": "edit",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/quickfix"
+        "TestNativeSharedEngineBaseline/codeAction/quickfix",
+        "TestEngineSharedEngineBaseline/codeAction/quickfix"
       ]
     },
     {
       "kind": "refactor.extract.constant",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.constant"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.constant",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.extract.constant"
       ]
     },
     {
       "kind": "refactor.extract.constant-all",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.constant-all"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.constant-all",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.extract.constant-all"
       ]
     },
     {
       "kind": "refactor.extract.function",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.function"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.function",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.extract.function"
       ]
     },
     {
       "kind": "refactor.extract.method",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.method"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.method",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.extract.method"
       ]
     },
     {
       "kind": "refactor.extract.toNewFile",
       "produces": "gopls.extract_to_new_file",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.toNewFile"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.toNewFile",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.extract.toNewFile"
       ]
     },
     {
       "kind": "refactor.extract.variable",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.variable"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.variable",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.extract.variable"
       ]
     },
     {
       "kind": "refactor.extract.variable-all",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.variable-all"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.extract.variable-all",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.extract.variable-all"
       ]
     },
     {
       "kind": "refactor.inline.call",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.inline.call"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.inline.call",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.inline.call"
       ]
     },
     {
       "kind": "refactor.inline.variable",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.inline.variable"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.inline.variable",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.inline.variable"
       ]
     },
     {
@@ -1691,98 +1782,112 @@
       "kind": "refactor.rewrite.addTags",
       "produces": "gopls.modify_tags",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.addTags"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.addTags",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.addTags"
       ]
     },
     {
       "kind": "refactor.rewrite.changeQuote",
       "produces": "edit",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.changeQuote"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.changeQuote",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.changeQuote"
       ]
     },
     {
       "kind": "refactor.rewrite.eliminateDotImport",
       "produces": "edit",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.eliminateDotImport"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.eliminateDotImport",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.eliminateDotImport"
       ]
     },
     {
       "kind": "refactor.rewrite.fillStruct",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.fillStruct"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.fillStruct",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.fillStruct"
       ]
     },
     {
       "kind": "refactor.rewrite.fillSwitch",
       "produces": "edit",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.fillSwitch"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.fillSwitch",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.fillSwitch"
       ]
     },
     {
       "kind": "refactor.rewrite.implementInterface",
       "produces": "gopls.implement_interface",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.implementInterface"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.implementInterface",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.implementInterface"
       ]
     },
     {
       "kind": "refactor.rewrite.invertIf",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.invertIf"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.invertIf",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.invertIf"
       ]
     },
     {
       "kind": "refactor.rewrite.joinLines",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.joinLines"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.joinLines",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.joinLines"
       ]
     },
     {
       "kind": "refactor.rewrite.moveParamLeft",
       "produces": "gopls.change_signature",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.moveParamLeft"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.moveParamLeft",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.moveParamLeft"
       ]
     },
     {
       "kind": "refactor.rewrite.moveParamRight",
       "produces": "gopls.change_signature",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.moveParamRight"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.moveParamRight",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.moveParamRight"
       ]
     },
     {
       "kind": "refactor.rewrite.removeTags",
       "produces": "gopls.modify_tags",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.removeTags"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.removeTags",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.removeTags"
       ]
     },
     {
       "kind": "refactor.rewrite.removeUnusedParam",
       "produces": "gopls.change_signature",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.removeUnusedParam"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.removeUnusedParam",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.removeUnusedParam"
       ]
     },
     {
       "kind": "refactor.rewrite.splitLines",
       "produces": "gopls.apply_fix",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.splitLines"
+        "TestNativeSharedEngineBaseline/codeAction/refactor.rewrite.splitLines",
+        "TestEngineSharedEngineBaseline/codeAction/refactor.rewrite.splitLines"
       ]
     },
     {
       "kind": "source.addTest",
       "produces": "gopls.add_test",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/source.addTest"
+        "TestNativeSharedEngineBaseline/codeAction/source.addTest",
+        "TestEngineSharedEngineBaseline/codeAction/source.addTest"
       ]
     },
     {
@@ -1811,7 +1916,8 @@
       "kind": "source.fixAll",
       "produces": "edit",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/source.fixAll"
+        "TestNativeSharedEngineBaseline/codeAction/source.fixAll",
+        "TestEngineSharedEngineBaseline/codeAction/source.fixAll"
       ]
     },
     {
@@ -1829,7 +1935,8 @@
       "kind": "source.organizeImports",
       "produces": "edit",
       "conformance": [
-        "TestNativeSharedEngineBaseline/codeAction/source.organizeImports"
+        "TestNativeSharedEngineBaseline/codeAction/source.organizeImports",
+        "TestEngineSharedEngineBaseline/codeAction/source.organizeImports"
       ]
     },
     {
@@ -1944,49 +2051,57 @@
     {
       "hint": "assignVariableTypes",
       "conformance": [
-        "TestNativeSharedEngineBaseline/hint/assignVariableTypes"
+        "TestNativeSharedEngineBaseline/hint/assignVariableTypes",
+        "TestEngineSharedEngineBaseline/hint/assignVariableTypes"
       ]
     },
     {
       "hint": "compositeLiteralFields",
       "conformance": [
-        "TestNativeSharedEngineBaseline/hint/compositeLiteralFields"
+        "TestNativeSharedEngineBaseline/hint/compositeLiteralFields",
+        "TestEngineSharedEngineBaseline/hint/compositeLiteralFields"
       ]
     },
     {
       "hint": "compositeLiteralTypes",
       "conformance": [
-        "TestNativeSharedEngineBaseline/hint/compositeLiteralTypes"
+        "TestNativeSharedEngineBaseline/hint/compositeLiteralTypes",
+        "TestEngineSharedEngineBaseline/hint/compositeLiteralTypes"
       ]
     },
     {
       "hint": "constantValues",
       "conformance": [
-        "TestNativeSharedEngineBaseline/hint/constantValues"
+        "TestNativeSharedEngineBaseline/hint/constantValues",
+        "TestEngineSharedEngineBaseline/hint/constantValues"
       ]
     },
     {
       "hint": "functionTypeParameters",
       "conformance": [
-        "TestNativeSharedEngineBaseline/hint/functionTypeParameters"
+        "TestNativeSharedEngineBaseline/hint/functionTypeParameters",
+        "TestEngineSharedEngineBaseline/hint/functionTypeParameters"
       ]
     },
     {
       "hint": "ignoredError",
       "conformance": [
-        "TestNativeSharedEngineBaseline/hint/ignoredError"
+        "TestNativeSharedEngineBaseline/hint/ignoredError",
+        "TestEngineSharedEngineBaseline/hint/ignoredError"
       ]
     },
     {
       "hint": "parameterNames",
       "conformance": [
-        "TestNativeSharedEngineBaseline/hint/parameterNames"
+        "TestNativeSharedEngineBaseline/hint/parameterNames",
+        "TestEngineSharedEngineBaseline/hint/parameterNames"
       ]
     },
     {
       "hint": "rangeVariableTypes",
       "conformance": [
-        "TestNativeSharedEngineBaseline/hint/rangeVariableTypes"
+        "TestNativeSharedEngineBaseline/hint/rangeVariableTypes",
+        "TestEngineSharedEngineBaseline/hint/rangeVariableTypes"
       ]
     }
   ],
@@ -1997,7 +2112,8 @@
       "handling": "profile",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ],
       "configuration": "Derived from the profile's build flags; the index accepts only the tags it models."
     },
@@ -2035,7 +2151,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2044,7 +2161,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2053,7 +2171,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2062,7 +2181,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2071,7 +2191,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2080,7 +2201,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2089,7 +2211,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2098,7 +2221,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2107,7 +2231,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2116,7 +2241,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2125,7 +2251,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2134,7 +2261,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2143,7 +2271,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2152,7 +2281,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2161,7 +2291,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2170,7 +2301,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2179,7 +2311,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2188,7 +2321,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2197,7 +2331,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2206,7 +2341,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2215,7 +2351,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2237,7 +2374,8 @@
       "handling": "passthrough",
       "index": true,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2246,7 +2384,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2255,7 +2394,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2264,7 +2404,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2273,7 +2414,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2282,7 +2424,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2291,7 +2434,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2300,7 +2444,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2309,7 +2454,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2318,7 +2464,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2327,7 +2474,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2336,7 +2484,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2345,7 +2494,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2354,7 +2504,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2363,7 +2514,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2372,7 +2524,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2393,7 +2546,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2402,7 +2556,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2411,7 +2566,8 @@
       "handling": "passthrough",
       "index": false,
       "conformance": [
-        "TestNativeSharedEngineBaseline/settings"
+        "TestNativeSharedEngineBaseline/settings",
+        "TestEngineSharedEngineBaseline/settings"
       ]
     },
     {
@@ -2419,13 +2575,13 @@
       "source": "gopls-internal",
       "handling": "managed",
       "index": true,
-      "status": "missing",
+      "status": "shared",
       "owner": "goplsd",
-      "configuration": "Set to true for keepers so goplsd can observe the initial load.",
+      "configuration": "Set to true for keepers so goplsd can observe the initial load. The engine reports the same progress, and its sessions wait for the initial load the same way.",
       "conformance": [
-        "TestNativeSharedWorktrees"
-      ],
-      "gap": "A shared engine needs its own load and progress reporting."
+        "TestNativeSharedWorktrees",
+        "TestFactorySessionServesNativeMCPInProcess"
+      ]
     },
     {
       "setting": "telemetryPrompt",
@@ -2445,14 +2601,14 @@
       "source": "goplsd",
       "handling": "profile",
       "index": false,
-      "status": "missing",
-      "owner": "goplsd-hybrid",
-      "configuration": "Enables or disables native tools in the Hybrid catalog.",
+      "status": "shared",
+      "owner": "goplsd-engine",
+      "configuration": "Enables or disables native tools in the Hybrid catalog. The engine accepts it and serves the selected tools; with Hybrid such a profile is index-ineligible.",
       "conformance": [
         "TestNativeHybridCatalogMatchesBackend",
-        "TestIndexedMCPRejectsUnknownOrInvalidSettings"
-      ],
-      "gap": "A profile with mcpTools is index-ineligible; the shared engine must accept it and serve the selected tools."
+        "TestIndexedMCPRejectsUnknownOrInvalidSettings",
+        "TestEngineSharedEngineBaseline"
+      ]
     }
   ],
   "analysis": {
@@ -2461,7 +2617,10 @@
     "conformance": [
       "TestNativeSharedEngineBaseline/server/textDocument/publishDiagnostics",
       "TestNativeSharedEngineBaseline/mcp/go_diagnostics",
-      "TestNativeSharedEngineBaseline/mcp/go_file_diagnostics"
+      "TestNativeSharedEngineBaseline/mcp/go_file_diagnostics",
+      "TestEngineSharedEngineBaseline/server/textDocument/publishDiagnostics",
+      "TestEngineSharedEngineBaseline/mcp/go_diagnostics",
+      "TestEngineSharedEngineBaseline/mcp/go_file_diagnostics"
     ]
   }
 }

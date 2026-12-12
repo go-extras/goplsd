@@ -45,11 +45,16 @@ const (
 	OwnerIndex  = "goplsd-index"
 	OwnerHybrid = "goplsd-hybrid"
 	OwnerGoplsd = "goplsd"
+	// OwnerEngine is the gopls core embedded in goplsd (serve --engine).
+	// Hybrid and native backends stay the default until it qualifies.
+	OwnerEngine = "goplsd-engine"
 )
 
 // Requirement is the part of an entry that every surface records.
 type Requirement struct {
-	// Owner is the implementation that serves the entry today.
+	// Owner is the implementation that serves the entry: for a shared
+	// entry, the one that serves it without native delegation, which for
+	// goplsd-engine means when serve --engine selects the engine.
 	Owner  string `json:"owner,omitempty"`
 	Status Status `json:"status,omitempty"`
 	// Inputs, Outputs, Scope, Profiles, Configuration and Errors describe
@@ -317,7 +322,7 @@ func (c *Contract) validate() error {
 			fail("duplicate entry")
 		}
 		seen[key] = true
-		if !slices.Contains([]string{OwnerNative, OwnerIndex, OwnerHybrid, OwnerGoplsd}, r.Owner) {
+		if !slices.Contains([]string{OwnerNative, OwnerIndex, OwnerHybrid, OwnerGoplsd, OwnerEngine}, r.Owner) {
 			fail("unknown owner %q", r.Owner)
 		}
 		switch r.Status {

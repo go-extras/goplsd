@@ -343,6 +343,52 @@ limit, and the contract harness passes with and without sharing. The
 slice therefore meets its four conditions; the #251 gates are still to be
 measured on their own corpora and hosts.
 
+## Profiles and settings on the engine
+
+Stage 5 of #341 asks which existing profile and settings restrictions the
+engine keeps, which no longer apply and which it cannot support. The
+classification below covers every restriction in profile validation
+(`internal/project/config.go`), editor settings (`internal/editor/state.go`)
+and index eligibility.
+
+Kept, because they protect workspace isolation for every backend:
+
+- Profile environment keys are Go environment variables only, with
+  `GOTOOLCHAIN=local`, `GOENV=off`, `CGO_ENABLED` of `0` or `1`, `GOWORK` of
+  `off` or an absolute path, and `GOPROXY` entries without credentials,
+  queries or fragments. The Go executable and `GOWORK` paths are absolute.
+- An editor may repeat a profile setting or environment value only when it
+  matches; `directoryFilters` keep the profile exclusions after the editor's.
+- `vulncheck` is forced off, `telemetryPrompt` to false and `fileWatcher` to
+  off; `linksInHover: "gopls"` and `allowImplicitNetworkAccess` are refused.
+  The engine runs these settings through the same policy before the core
+  sees them.
+
+No longer needed with the engine: index eligibility. The index accepts only
+the linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64
+targets, `CGO_ENABLED=0`, `-mod=readonly` or `-mod=vendor`, and the settings
+it understands; Hybrid borrows a backend session for any other profile. The
+engine has no eligibility rule of its own: a profile passes the same
+validation as for a backend keeper and is served by an engine session, so
+it needs no fallback. The contract harness runs on the engine with
+`mcpTools` enabling every optional tool. The rules stay for
+`mcp --indexed` itself.
+
+Engine-specific:
+
+- A profile's Go executable must be named `go` (`go.exe` on Windows) and be
+  the first `go` on the profile's `PATH`, since the core looks that name up
+  there (#355). Another name is refused with `invalid_configuration`; a
+  backend process could run it.
+- Sharing, the retention budget and the core's log are process-wide options
+  of `serve --engine`, not profile settings.
+
+No setting needs migration: the engine is the gopls core, so it interprets
+every forwarded setting as the backend does, and the contract records each
+one as shared ([shared engine contract](shared-engine-contract.md)). cgo
+profiles load, but their compiler, header and generated-file inputs are not
+yet verified on the engine; the stage 5 cgo items cover them.
+
 ## Counters and retention
 
 `engine.ReadStats`, and the `work` field of the engine's status, count for

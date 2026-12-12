@@ -49,19 +49,29 @@ reason.
 
 | Surface | Entries | Missing | Partial | Shared | Excluded |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| MCP tools and cross-project search | 18 | 12 | 2 | 3 | 1 |
-| LSP methods (client and server) | 57 | 55 | 0 | 0 | 2 |
-| `workspace/executeCommand` commands | 50 | 11 | 0 | 0 | 39 |
-| `gopls.apply_fix` fixes | 14 | 14 | 0 | 0 | 0 |
-| Code action kinds | 36 | 26 | 0 | 0 | 10 |
+| MCP tools and cross-project search | 18 | 0 | 2 | 15 | 1 |
+| LSP methods (client and server) | 57 | 0 | 0 | 55 | 2 |
+| `workspace/executeCommand` commands | 50 | 0 | 0 | 11 | 39 |
+| `gopls.apply_fix` fixes | 14 | 0 | 0 | 14 | 0 |
+| Code action kinds | 36 | 0 | 0 | 26 | 10 |
 | Code lenses | 8 | 0 | 0 | 0 | 8 |
-| Inlay hints | 8 | 8 | 0 | 0 | 0 |
-| Settings | 48 | 43 | 2 | 1 | 2 |
-| Analyzer diagnostics | 1 | 1 | 0 | 0 | 0 |
+| Inlay hints | 8 | 0 | 0 | 8 | 0 |
+| Settings | 48 | 0 | 2 | 44 | 2 |
+| Analyzer diagnostics | 1 | 0 | 0 | 1 | 0 |
 
-The shared entries are the three `goplsd_index_*` tools and the
-`fileWatcher` setting, which goplsd owns. The partial entries are the Hybrid
-navigation tools and the `env` and `directoryFilters` settings.
+Most shared entries belong to `goplsd-engine`, the gopls core embedded in
+goplsd and selected with `serve --engine`. `TestEngineSharedEngineBaseline`
+and `TestEngineSharedEngineBaselineWithSharing` run every case of the native
+harness on it, and the editor, refactoring and cross-project search tests
+have engine twins; each entry lists the engine case next to the native one.
+The private backend and Hybrid remain the default until the engine passes
+the qualification gates of #251. The other shared entries are the three
+`goplsd_index_*` tools and the `fileWatcher` setting, which goplsd owns.
+
+The partial entries are the Hybrid navigation tools, whose unsupported
+queries borrow a backend session and which have not run on the engine, and
+the `env` and `directoryFilters` settings, which the index interprets only in
+part.
 
 ## Exclusions
 

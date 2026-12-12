@@ -290,7 +290,7 @@ func TestDecodeRejectsIncompleteEntries(t *testing.T) {
 		want   string
 	}{{
 		name:   "missing gap",
-		change: func(c *editableContract) { delete(c.Defaults["tools"], "gap") },
+		change: func(c *editableContract) { c.tool("go_search")["status"] = "missing" },
 		want:   "only missing and partial entries record a gap",
 	}, {
 		name:   "gap on a shared entry",
@@ -309,12 +309,9 @@ func TestDecodeRejectsIncompleteEntries(t *testing.T) {
 		change: func(c *editableContract) { c.tool("go_search")["status"] = "done" },
 		want:   `unknown status "done"`,
 	}, {
-		name: "shared entry owned by native",
-		change: func(c *editableContract) {
-			c.tool("go_search")["status"] = "shared"
-			delete(c.Defaults["tools"], "gap")
-		},
-		want: "cannot be owned by the native backend",
+		name:   "shared entry owned by native",
+		change: func(c *editableContract) { c.tool("go_search")["owner"] = "native-gopls" },
+		want:   "cannot be owned by the native backend",
 	}, {
 		name:   "missing description",
 		change: func(c *editableContract) { delete(c.Defaults["hints"], "errors") },
