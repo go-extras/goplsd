@@ -54,7 +54,13 @@ python3 scripts/shared_index_oracle.py oracle ptah --go "$sdk_go" --prepared "$f
 python3 scripts/scale_indexed_boundary.py ptah --go "$sdk_go" --prepared "$fixture" \
   --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
   --oracle "$oracle" --arms shared-gopls shared-engine --repeats 5 --output "$result"
+python3 scripts/scale_indexed_boundary_report.py "$result" --candidate "$commit" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$report"
 ```
+
+The report verifies the frozen schedule, build revision, oracle, and backend
+manifest. It gives each incremental CPU case a verdict and keeps all five
+pairs, including invalid or missing denominators.
 
 For saved-file navigation and process-tree footprint on macOS, use the same
 fixture and oracle with `scripts/scale_agent_worktrees_darwin.py ptah`.
