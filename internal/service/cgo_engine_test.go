@@ -2,17 +2,21 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 )
@@ -86,4 +90,98 @@ func TestEngineCgoInputsInvalidateGeneratedFiles(t *testing.T) {
 	c.Assert(contentText(result), qt.Contains, "ext.h")
 	write("include/ext.h", "#define EXT_N 7\n")
 	length("")
+}
+
+// Two worktrees of one cgo module with different header contents keep their
+// own types on one engine with sharing. References to Go declarations in a
+// cgo file map to the original source; a definition of a C name points into
+// a generated file in a Go build cache, outside every root.
+func TestEngineCgoLocationsAndDivergentWorktrees(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler")
+	}
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true, sharing: true,
+		profiles: map[string]project.Profile{"default": {CGO: "1"}}})
+	shape := "package shape\n\n/*\n#cgo CFLAGS: -I${SRCDIR}/../include\n#include \"ext.h\"\n*/\nimport \"C\"\n\n// Shape has a length decided by a header.\nvar Shape [C.EXT_N]byte\n\n// Size returns the length.\nfunc Size() int { return len(Shape) }\n"
+	files := map[string]string{
+		"shape/shape.go": shape,
+		"use/use.go":     "package use\n\nimport \"example.com/editorfixture/shape\"\n\n// Check requires seven elements.\nvar Check [7]byte = shape.Shape\n",
+	}
+	sibling := t.TempDir()
+	for root, header := range map[string]string{f.root: "#define EXT_N 7\n", sibling: "#define EXT_N 9\n"} {
+		all := map[string]string{"include/ext.h": header}
+		maps.Copy(all, files)
+		if root == sibling {
+			for _, name := range []string{"go.mod", "api.go", "external.go"} {
+				data, err := os.ReadFile(filepath.Join(f.root, name)) // #nosec G304 -- the test copies its own fixture.
+				c.Assert(err, qt.IsNil)
+				all[name] = string(data)
+			}
+		}
+		for name, text := range all {
+			path := filepath.Join(root, filepath.FromSlash(name))
+			c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+			c.Assert(os.WriteFile(path, []byte(text), 0o600), qt.IsNil) // #nosec G703 -- fixed fixture names.
+		}
+	}
+	c.Assert(f.s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: sibling, Discovery: "none",
+		Profiles: map[string]project.Profile{"default": {CGO: "1"}}}}).Error, qt.IsNil)
+
+	diagnostics := func(root string) string {
+		t.Helper()
+		session, closeSession := nativeClient(t, ctx, f.runtimeDir, root)
+		defer closeSession()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "go_diagnostics", Arguments: map[string]any{"files": []string{filepath.Join(root, "use", "use.go")}}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", contentText(result)))
+		return contentText(result)
+	}
+	c.Assert(diagnostics(f.root), qt.Not(qt.Contains), "cannot use")
+	c.Assert(diagnostics(sibling), qt.Contains, "[9]byte")
+	c.Assert(os.WriteFile(filepath.Join(f.root, "include", "ext.h"), []byte("#define EXT_N 11\n"), 0o600), qt.IsNil)
+	c.Assert(diagnostics(f.root), qt.Contains, "[11]byte")
+	c.Assert(diagnostics(sibling), qt.Contains, "[9]byte")
+
+	client, _, _ := openEditorAt(t, ctx, f, sibling, "cgo editor", "Disk")
+	uri := keeper.FileURI(filepath.Join(sibling, "shape", "shape.go"))
+	position := func(fragment string, offset int) map[string]int {
+		index := strings.Index(shape, fragment) + offset
+		return map[string]int{"line": strings.Count(shape[:index], "\n"), "character": index - strings.LastIndex(shape[:index], "\n") - 1}
+	}
+	var references []struct {
+		URI   string `json:"uri"`
+		Range struct {
+			Start struct {
+				Line int `json:"line"`
+			} `json:"start"`
+		} `json:"range"`
+	}
+	var raw json.RawMessage
+	c.Assert(client.Call(ctx, "textDocument/references", map[string]any{"textDocument": map[string]any{"uri": uri},
+		"position": position("var Shape", 4), "context": map[string]bool{"includeDeclaration": true}}, &raw), qt.IsNil)
+	c.Assert(json.Unmarshal(raw, &references), qt.IsNil)
+	lines := map[string][]int{}
+	for _, reference := range references {
+		lines[filepath.Base(reference.URI)] = append(lines[filepath.Base(reference.URI)], reference.Range.Start.Line)
+		c.Assert(strings.HasPrefix(reference.URI, keeper.FileURI(sibling)+"/"), qt.IsTrue, qt.Commentf("%s", reference.URI))
+	}
+	c.Assert(lines["shape.go"], qt.DeepEquals, []int{9, 12})
+	c.Assert(lines["use.go"], qt.DeepEquals, []int{5})
+
+	var definition []struct {
+		URI string `json:"uri"`
+	}
+	c.Assert(client.Call(ctx, "textDocument/definition", map[string]any{"textDocument": map[string]any{"uri": uri},
+		"position": position("C.EXT_N", 2)}, &raw), qt.IsNil)
+	c.Assert(json.Unmarshal(raw, &definition), qt.IsNil)
+	c.Assert(definition, qt.HasLen, 1)
+	for _, root := range []string{f.root, sibling} {
+		c.Assert(strings.HasPrefix(definition[0].URI, keeper.FileURI(root)+"/"), qt.IsFalse, qt.Commentf("%s", definition[0].URI))
+	}
+	// Editor sessions keep the shared build cache, so the generated file is
+	// there; a manager session's would be in its private cache.
+	c.Assert(filepath.Base(definition[0].URI), qt.Not(qt.Equals), "shape.go")
 }

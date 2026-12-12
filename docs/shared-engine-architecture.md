@@ -425,6 +425,17 @@ already returns the stale length. Scope and limits:
 - cgo packages are not shared between worktrees, because their compiled
   files lie outside the checkout.
 
+`TestEngineCgoLocationsAndDivergentWorktrees` covers locations and worktrees
+with sharing on. Two worktrees of one cgo module whose header defines a
+different array length each report their own length, and an edit in one
+leaves the other unchanged. References to a Go declaration in a cgo file
+return the original file and lines, as the generated files' line
+directives map them. A definition of a C name, such as `C.EXT_N`, returns a
+location in a generated file in a Go build cache, outside every root; gopls
+has no C source location to give, and goplsd passes the location through
+as a backend does. A client must not treat it as a source location, and it
+dangles once the cache that holds it is removed.
+
 ## Counters and retention
 
 `engine.ReadStats`, and the `work` field of the engine's status, count for
