@@ -32,11 +32,18 @@ class BoundaryReportTests(unittest.TestCase):
             oracle = path / "oracle.json"
             fixture = {"corpus": "ptah", "manifestSHA256": boundary.scale.digest(manifest_path),
                        "revision": protocol["corpora"]["ptah"]["revision"], "goExecutableSHA256": "sdk"}
-            oracle.write_text(json.dumps(dict(fixture, smoke=False, indexTests=False, tools=tools)))
+            answer = {"definition": [["main.go", 1, 0, 1, 2]], "references": []}
+            variants = {case: {"answers": [answer]} for case in report.ENGINE_CPU_LIMITS}
+            oracle.write_text(json.dumps(dict(fixture, smoke=False, indexTests=False, tools=tools, variants=variants)))
             comparison = protocol["comparison"]
+            result = {"answerSHA256": boundary.scale.semantic_digest(answer)}
             rows = [
                 {"repeat": repeat, "arm": arm, "scenario": scenario, "complete": True,
-                 "boundary": {"cpuSeconds": value}}
+                 "initial": [{"pairs": [result]}] * comparison["initialWorktrees"],
+                 "warm": [[result] * comparison["warmRoundsPerWorktree"]] * comparison["initialWorktrees"],
+                 "boundary": {"cpuSeconds": value, "background": [result] * comparison["initialWorktrees"],
+                              "added": {"firstCorrectMs": 1100 if arm == engine else 1000, "pairs": [result]}
+                              if scenario != "ten-only" else None}}
                 for repeat in range(5)
                 for arm, values in ((engine, (1, 2, 4, 5)), (shared, (1, 5, 5, 5)))
                 for scenario, value in zip(boundary.SCENARIOS, values, strict=True)
@@ -57,8 +64,17 @@ class BoundaryReportTests(unittest.TestCase):
             self.assertEqual(verdict["cellsCompleted"], 40)
             self.assertEqual({name: row["status"] for name, row in verdict["incrementalCPUGates"].items()},
                              {"identical": "PASS", "body": "FAIL", "api": "PASS"})
+            self.assertEqual(verdict["oracleAnswerGate"]["status"], "PASS")
+            self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["medianRatio"], 1.1)
+            self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["status"], "PASS")
+            rows[1]["boundary"]["background"][0] = {"answerSHA256": "wrong"}
+            with self.assertRaisesRegex(ValueError, "match the oracle query schedule"):
+                report.qualify_ptah(raw, oracle, backend, candidate)
+            rows[1]["boundary"]["background"][0] = result
             rows.pop()
             partial = report.qualify_ptah(raw, oracle, backend, candidate)
+            self.assertEqual(partial["oracleAnswerGate"]["status"], "BLOCKED")
+            self.assertEqual(partial["firstCorrectAnswerGates"]["api"]["status"], "BLOCKED")
             self.assertEqual(partial["incrementalCPUGates"]["api"]["status"], "BLOCKED")
             self.assertEqual(len(partial["incrementalCPUGates"]["api"]["pairs"]), 5)
             with self.assertRaisesRegex(ValueError, "specified clean revision"):

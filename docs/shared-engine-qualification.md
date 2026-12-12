@@ -59,8 +59,10 @@ python3 scripts/scale_indexed_boundary_report.py "$result" --candidate "$commit"
 ```
 
 The report verifies the frozen schedule, build revision, oracle, and backend
-manifest. It gives each incremental CPU case a verdict and keeps all five
-pairs, including invalid or missing denominators.
+manifest. It checks every completed observation's returned answer hashes
+against the oracle in query order. Each scenario reports a paired verdict for
+incremental CPU and for time to the eleventh worktree's first correct answer,
+retaining all five pairs, including invalid or missing denominators.
 
 For saved-file navigation and process-tree footprint on macOS, use the same
 fixture and oracle with `scripts/scale_agent_worktrees_darwin.py ptah`.

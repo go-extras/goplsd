@@ -5,12 +5,64 @@ import argparse
 import json
 from pathlib import Path
 import re
+import statistics
 
 import scale
 import scale_indexed_boundary as boundary
 
 
 ENGINE_CPU_LIMITS = {"identical": 0.50, "body": 0.50, "api": 1.00}
+FIRST_ANSWER_LIMIT = 1.10
+
+
+def gate(timings, limit):
+    ratio = timings["medianRatio"]
+    return dict(timings, status="BLOCKED" if ratio is None else "PASS" if ratio <= limit else "FAIL",
+                maxRatio=limit)
+
+
+def paired_first_answer(rows, scenario, repeats):
+    times = {
+        (row["repeat"], row["arm"]): row["boundary"]["added"].get("firstCorrectMs")
+        for row in rows if row.get("complete") and row["scenario"] == scenario
+    }
+    pairs = []
+    for repeat in repeats:
+        candidate = times.get((repeat, boundary.benchmark.ENGINE))
+        baseline = times.get((repeat, boundary.benchmark.SHARED))
+        ratio = (candidate / baseline if boundary.valid_cpu_seconds(candidate) and candidate > 0
+                 and boundary.valid_cpu_seconds(baseline) and baseline > 0 else None)
+        pairs.append({"repeat": repeat, "engineMs": candidate, "sharedGoplsMs": baseline, "ratio": ratio})
+    ratios = [pair["ratio"] for pair in pairs if boundary.valid_cpu_seconds(pair["ratio"])]
+    return {"pairs": pairs, "medianRatio": statistics.median(ratios) if len(ratios) == len(pairs) else None}
+
+
+def verify_answers(rows, answers, protocol):
+    digests = {case: [scale.semantic_digest(answer) for answer in answers["variants"][case]["answers"]]
+               for case in ENGINE_CPU_LIMITS}
+    initial = digests["identical"]
+    if not all(digests.values()):
+        raise ValueError("the oracle must provide answers for each Ptah scenario")
+
+    def verify(samples, expected):
+        if [sample.get("answerSHA256") for sample in samples] != expected:
+            raise ValueError("a completed observation does not match the oracle query schedule")
+
+    for row in rows:
+        if not row.get("complete"):
+            continue
+        if len(row["initial"]) != protocol["initialWorktrees"] or len(row["warm"]) != protocol["initialWorktrees"]:
+            raise ValueError("a completed observation must preserve every initial and warmed worktree")
+        for observed in row["initial"]:
+            verify(observed["pairs"], initial)
+        warm = [initial[index % len(initial)] for index in range(protocol["warmRoundsPerWorktree"])]
+        for observed in row["warm"]:
+            verify(observed, warm)
+        verify(row["boundary"]["background"], [initial[0]] * protocol["initialWorktrees"])
+        if row["scenario"] != "ten-only":
+            verify(row["boundary"]["added"]["pairs"], digests[row["scenario"]])
+        elif row["boundary"]["added"] is not None:
+            raise ValueError("the ten-only control must not admit another worktree")
 
 
 def summarize(raw):
@@ -113,12 +165,8 @@ def qualify_ptah(raw, oracle_path, backend_manifest, candidate_revision):
     if len(keys) != len(rows) or not keys <= expected_cells:
         raise ValueError("the run contains duplicate or unexpected cells")
 
-    gates = {}
-    for scenario, limit in ENGINE_CPU_LIMITS.items():
-        paired = boundary.paired_engine_cpu(rows, scenario, repeats)
-        ratio = paired["medianRatio"]
-        status = "BLOCKED" if ratio is None else "PASS" if ratio <= limit else "FAIL"
-        gates[scenario] = dict(paired, status=status, maxRatio=limit)
+    verify_answers(rows, answers, protocol)
+    completed = sum(row.get("complete", False) for row in rows)
     return {
         "format": 1,
         "candidateRevision": candidate_revision,
@@ -130,8 +178,16 @@ def qualify_ptah(raw, oracle_path, backend_manifest, candidate_revision):
         "oracleSHA256": raw["oracleSHA256"],
         "harnessSHA256": raw["harnessSHA256"],
         "cellsExpected": len(expected_cells),
-        "cellsCompleted": sum(row.get("complete", False) for row in rows),
-        "incrementalCPUGates": gates,
+        "cellsCompleted": completed,
+        "oracleAnswerGate": {"status": "PASS" if completed == len(expected_cells) else "BLOCKED"},
+        "incrementalCPUGates": {
+            scenario: gate(boundary.paired_engine_cpu(rows, scenario, repeats), limit)
+            for scenario, limit in ENGINE_CPU_LIMITS.items()
+        },
+        "firstCorrectAnswerGates": {
+            scenario: gate(paired_first_answer(rows, scenario, repeats), FIRST_ANSWER_LIMIT)
+            for scenario in ENGINE_CPU_LIMITS
+        },
     }
 
 
