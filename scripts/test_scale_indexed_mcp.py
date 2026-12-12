@@ -116,20 +116,25 @@ class EngineArmTests(unittest.TestCase):
                 mock.patch.object(benchmark.scale_request_path, "serve", serve), \
                 mock.patch.object(benchmark.scale_request_path, "control"), \
                 mock.patch.object(benchmark.scale, "dump", lambda path, value: registered.update(config=value)):
-            with benchmark.product(self.args(), {}, Path(directory), benchmark.ENGINE, mock.Mock(), Path("/repo")):
+            env = {"GOOS": "linux", "GOARCH": "arm64"}
+            with benchmark.product(self.args(), env, Path(directory), benchmark.ENGINE, mock.Mock(), Path("/repo")):
                 pass
         self.assertTrue(registered["engine"])
-        self.assertEqual(registered["config"]["profiles"]["default"], {"cgo": "0", "gowork": "off"})
+        self.assertEqual(registered["config"]["profiles"]["default"],
+                         {"goos": "linux", "goarch": "arm64", "cgo": "0", "gowork": "off"})
 
     def test_agent_queries_the_engine_over_the_broker_lsp(self):
         modes = []
+        peer = mock.Mock()
+        root = Path("/repo")
 
         @contextmanager
         def lsp(args, env, root, mode, runtime, tree, **_):
             modes.append(mode)
-            yield mock.Mock()
+            yield peer
 
-        with mock.patch.object(benchmark.scale, "lsp", lsp), mock.patch.object(benchmark.oracle, "Native"):
-            with benchmark.agent(self.args(), {}, Path("/run"), benchmark.ENGINE, Path("/repo"), mock.Mock()):
-                pass
+        with mock.patch.object(benchmark.scale, "lsp", lsp):
+            with benchmark.agent(self.args(), {}, Path("/run"), benchmark.ENGINE, root, mock.Mock()) as client:
+                client.initialize()
         self.assertEqual(modes, ["broker"])
+        peer.initialize.assert_called_once_with(root)

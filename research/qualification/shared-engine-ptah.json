@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "baseManifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+  "frozenCorpus": "ptah",
+  "qualification": {
+    "goVersion": "go1.27.5",
+    "recordExecutableDigests": true,
+    "backendManifest": {
+      "variant": "v0.24.0-goplsd.4",
+      "upstreamRevision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+      "patchSHA256": "8c96a272be5739d29cf0b841008bc779777c71b04d525f30e5e62f4dede6b8d9"
+    }
+  }
+}

@@ -168,9 +168,8 @@ def product(args, env, runtime, arm, tree, registration_root):
         try:
             config = runtime / "project.json"
             if arm == ENGINE:
-                # The profile of the shared-gopls arm (scale.profile): the
-                # host target with cgo off.
-                profile = {"cgo": "0", "gowork": "off"}
+                # The retained gopls daemon inherits the prepared target.
+                profile = {"goos": env["GOOS"], "goarch": env["GOARCH"], "cgo": "0", "gowork": "off"}
             else:
                 goos, goarch = (getattr(args, "analysis_target", None) or "linux/amd64").split("/")
                 profile = {"goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off"}
@@ -198,7 +197,7 @@ def agent(args, env, runtime, arm, root, tree):
         mode = {SHARED: "retained", ENGINE: "broker"}.get(arm, "independent")
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
             yield oracle.Native(peer, root, (), getattr(args, "index_tests", False),
-                                workspace=getattr(args, "workspace", False))
+                                workspace=getattr(args, "workspace", False), managed_profile=arm == ENGINE)
 
 
 class StoreFiles:
@@ -645,7 +644,7 @@ def target_probes(args, expected, fixture, count):
 
 
 def evaluate(args):
-    prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target)
+    prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target, go=args.go)
     if args.worktree_state == "diverged":
         with oracle.diverged_worktrees(args.prepared, args.go, prepared["revision"], max(args.contexts)) as roots:
             return evaluate_prepared(args, prepared, roots)

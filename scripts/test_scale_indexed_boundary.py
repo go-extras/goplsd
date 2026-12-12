@@ -16,6 +16,37 @@ import scale_indexed_boundary_report as report
 
 
 class BoundaryReportTests(unittest.TestCase):
+    def test_frozen_cell_seeds_private_caches_and_verifies_each_warm_round(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = SimpleNamespace(
+                go="go", backend="gopls", prepared=root, runtime_parent=root, settle_seconds=0,
+                experimental_artifact_store=False, frozen_comparison={
+                    "queryWorkers": 1, "warmRoundsPerWorktree": 3, "scheduledInitialAdmissionSpacingSeconds": 11,
+                },
+            )
+            env = {"GOCACHE": "private-go", "GOMODCACHE": "private-mod"}
+            with (
+                patch.object(boundary.oracle, "environment", return_value=env),
+                patch.object(boundary.shared, "seed_caches") as seed,
+                patch.object(boundary, "Tree", return_value=nullcontext(Mock(darwin=False))),
+                patch.object(boundary.benchmark, "product", return_value=nullcontext()),
+                patch.object(boundary, "initialize_client", side_effect=[("first", {}), ("second", {})]),
+                patch.object(boundary.benchmark, "observe_query", side_effect=lambda client, probe: [client, probe]),
+                patch.object(boundary, "boundary", return_value={"cpuSeconds": 2}),
+                patch.object(boundary.time, "sleep"),
+            ):
+                row = boundary.execute_cell(args, boundary.benchmark.SHARED, "ten-only", [[1, 2], [3, 4]], None)
+            seed.assert_called_once()
+            self.assertEqual(seed.call_args.args[0], root)
+            self.assertNotEqual(seed.call_args.args[1], root)
+            self.assertEqual(env, {"GOCACHE": "private-go", "GOMODCACHE": "private-mod"})
+            self.assertEqual([entry["scheduledOffsetMs"] for entry in row["initial"]], [0, 11000])
+            self.assertEqual(row["warm"], [
+                [["first", 1], ["first", 2], ["first", 1]],
+                [["second", 3], ["second", 4], ["second", 3]],
+            ])
+
     def test_darwin_pressure_records_the_cell_and_stops_later_observations(self):
         guard = {"stopReason": "system descriptor pressure", "minSampledFree": 3}
 
@@ -217,6 +248,48 @@ class BoundaryReportTests(unittest.TestCase):
             -0.5,
         )
         self.assertIsNone(summary["incrementalRatios"]["identical"])
+
+    def test_engine_boundary_checks_session_counts_around_the_measurement(self):
+        engine = boundary.benchmark.ENGINE
+        before = {"engine": "embedded", "sessions": {"editors": 10, "opened": 0}, "work": {"checks": 2}}
+        after = {"engine": "embedded", "sessions": {"editors": 11, "opened": 0}, "work": {"checks": 3}}
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            args = SimpleNamespace(go="go", backend="gopls", prepared=base, runtime_parent=base, settle_seconds=0)
+            with (
+                patch.object(boundary.oracle, "environment", return_value={}),
+                patch.object(boundary, "Tree", return_value=nullcontext(Mock())),
+                patch.object(boundary, "resource_guard", return_value=nullcontext((None, None))),
+                patch.object(boundary.benchmark, "product", return_value=nullcontext()),
+                patch.object(boundary, "initialize_client", return_value=(Mock(), {})),
+                patch.object(boundary, "boundary", return_value={"cpuSeconds": 2}),
+                patch.object(boundary.scale_request_path, "control",
+                             side_effect=[{"backendProcesses": before}, {"backendProcesses": after},
+                                          {"backendProcesses": before}, {"backendProcesses": before}]),
+            ):
+                row = boundary.execute_cell(args, engine, "identical", [None] * 10, object())
+                self.assertEqual((row["complete"], row["serviceBefore"], row["serviceAfter"]), (True, before, after))
+                with self.assertRaisesRegex(ValueError, "unexpected session count"):
+                    boundary.execute_cell(args, engine, "identical", [None] * 10, object())
+        with patch.object(boundary.scale_request_path, "control", return_value={"backendProcesses": [{"pid": 42}]}):
+            with self.assertRaisesRegex(ValueError, "did not use the embedded engine"):
+                boundary.service_state(None, None, None, engine, 10)
+
+    def test_median_engine_ratio_pairs_against_both_ten_only_controls(self):
+        rows = []
+        engine, shared = boundary.benchmark.ENGINE, boundary.benchmark.SHARED
+        for repeat, cpu in enumerate([(10, 11, 6, 8), (2, 3, 10, 14), (3, 8, 1, 21)]):
+            for value, arm, case in zip(cpu, [engine, engine, shared, shared], ["ten-only", "body"] * 2, strict=True):
+                rows.append({"repeat": repeat, "arm": arm, "scenario": case, "complete": True,
+                             "boundary": {"cpuSeconds": value}})
+        result = boundary.summarize(rows)["engineIncrementalCPU"]["body"]
+        self.assertEqual(result["medianRatio"], .25)
+        self.assertEqual([pair["ratio"] for pair in result["pairs"]], [.5, .25, .25])
+        self.assertIsNone(boundary.summarize(rows, 4)["engineIncrementalCPU"]["body"]["medianRatio"])
+        rows[-1]["boundary"]["cpuSeconds"] = 0
+        result = boundary.summarize(rows)["engineIncrementalCPU"]["body"]
+        self.assertEqual(result["pairs"][-1]["sharedGoplsCPUSeconds"], -1)
+        self.assertIsNone(result["medianRatio"])
 
     def test_schema2_store_reports_total_and_incremental_cpu_separately(self):
         reducer = Path(__file__).resolve().parents[1] / "research/qualification/store_44_gates.py"
