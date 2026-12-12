@@ -47,7 +47,7 @@ func TestEngineServesLSPInProcess(t *testing.T) {
 	server, conn := net.Pipe()
 	served := make(chan error, 1)
 	var log syncBuffer
-	go func() { served <- New(&log).ServeLSP(ctx, server) }()
+	go func() { served <- New(Options{Log: &log}).ServeLSP(ctx, server) }()
 	client, err := keeper.New(conn, keeper.Options{Identity: contract.Identity{ContextID: "embedded", BackendEpoch: 1}, Root: root})
 	c.Assert(err, qt.IsNil)
 	defer client.Abort()

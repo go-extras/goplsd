@@ -235,6 +235,54 @@ itself, then retire it or keep only the parts that B reuses.
 
    The resource and latency gates of #251 apply afterwards.
 
+## Prototype results
+
+The prototype is the commit
+`gopls/internal/cache: share type-checked packages between worktrees` on the
+fork branch, tag `gopls/v0.24.0-goplsd.6`. It implements the shared key,
+the process-wide store and the binding layer described above. Sharing is
+off unless `engine.Options.Sharing` enables it, and no production route
+uses the engine yet. `go test ./internal/engine` checks the five agreed
+conditions without a backend executable:
+
+| Condition | Test | Result |
+| --- | --- | --- |
+| Identical packages at different paths share analysis | `TestSharingChecksIdenticalWorktreePackagesOnce` | The first worktree checks 3 packages and the second checks none, binding 10–12 packages. Without sharing, each worktree checks 12. |
+| Definitions, diagnostics and edits name the correct worktree | `TestSharingChecksIdenticalWorktreePackagesOnce`, `TestSharedDiagnosticsNameTheirWorktree` | Definition, references and rename edits in the second worktree name only its files. Diagnostics published for a shared broken package name each worktree's own file. |
+| Unsaved changes of two editors are isolated | `TestSharingKeepsUnsavedBuffersIsolated` | Two editors of one worktree with different buffers for the same file, a saved-file client and a sibling worktree's editor each see only their own symbols and diagnostics. |
+| Broken code and `valid → invalid → valid` | `TestSharingRecoversFromBrokenCode` | A cold attach to a broken worktree, and the same transitions in a buffer and on disk, answer every request within the 15 s request deadline. |
+| No backend or fallback; memory measured | `TestSharingLiveHeapReport` | The engine serves in-process. Memory is in the table below. |
+
+The tests pass three times in a row with the race detector. The upstream
+marker suite, `gopls/internal/test/marker`, passes on the fork with sharing
+off. It also passes with sharing forced on, which bound 1,097 packages
+while checking 1,513 from syntax.
+
+`TestSharingLiveHeapReport` measured the live heap after garbage
+collection. It attached four copies of this repository, opened two files
+in each and waited for the counters to settle. The host was macOS arm64
+with Go 1.27.5 and a one-minute load average of 18–34 on 11 CPUs.
+
+| Sharing | 1 session | 2 | 3 | 4 | Mean added per worktree | Syntax checks added per worktree |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 985 MiB | 1,139 | 1,284 | 1,430 | 148 MiB (15%) | 29–119 |
+| On | 1,091 MiB | 1,151 | 1,208 | 1,267 | 59 MiB (5.4%) | 3–6 |
+
+With sharing on, the first session holds 106 MiB more: the retention limit
+keeps 67 type-checked packages alive for later worktrees. The remaining
+per-worktree cost is not shared yet:
+
+- Analyzers run again for every worktree, about 30 package runs per added
+  worktree in both modes. Their cached results are keyed by the package
+  key, which contains URIs.
+- The metadata graph and package handles belong to each view.
+- Retention is a fixed count of 1,024 results, not a byte budget.
+
+Packages with cgo or assembly files, files outside the folder, or IDs that
+name absolute paths are never shared. Files with absolute `//line`
+directives are not detected yet. A one-off measurement on a busy host is
+not a qualification; the #251 gates still apply to the integrated slice.
+
 ## Reproduce the probe
 
 ```sh
@@ -247,3 +295,15 @@ python3 scripts/probe_shared_sessions.py --backend "$backend" \
 
 `$backend` is the private backend built by `scripts/build-backend.py`. Run
 the probe with the Go SDK of the build profile first on `PATH`.
+
+The in-process measurement uses the engine directly:
+
+```sh
+for i in 1 2 3 4; do rsync -a --exclude .git ./ "$work/wt$i/"; done
+for sharing in 0 1; do
+  GOPLSD_ENGINE_HEAP_WORKTREES="$work/wt1:$work/wt2:$work/wt3:$work/wt4" \
+  GOPLSD_ENGINE_HEAP_SHARING=$sharing \
+  GOPLSD_ENGINE_HEAP_OPEN=internal/service/hybrid.go,internal/semanticindex/engine.go \
+  go test -count=1 -v -run TestSharingLiveHeapReport ./internal/engine
+done
+```

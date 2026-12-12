@@ -1,8 +1,9 @@
 // Package engine runs the forked gopls core inside the broker process.
 //
-// This is the first step of #341 (see docs/shared-engine-architecture.md).
-// The engine serves ordinary gopls sessions from one cache. It does not yet
-// share packages across worktrees, and no production route uses it.
+// This is part of #341 (see docs/shared-engine-architecture.md). With
+// sharing enabled, a session reuses a package that another session already
+// type-checked when both worktrees hold it identically. No production route
+// uses the engine yet.
 package engine
 
 import (
@@ -18,11 +19,26 @@ type Engine struct {
 	core *goplsdengine.Engine
 }
 
-// New returns an engine with a new process-wide cache. The core writes its
-// own log to log; that setting is process-wide and replaces the standard
-// error that the core would otherwise use.
-func New(log io.Writer) *Engine {
-	goplsdengine.SetLog(log)
+// Options configure the process-wide behavior of the core.
+type Options struct {
+	// Log receives the core's own log instead of the standard error.
+	Log io.Writer
+	// Sharing reuses type-checked packages between sessions whose
+	// worktrees hold the same package at different paths.
+	Sharing bool
+}
+
+// Stats counts the core's type-checking work in the process.
+type Stats = goplsdengine.Stats
+
+// ReadStats returns the process-wide type-checking counters.
+func ReadStats() Stats { return goplsdengine.ReadStats() }
+
+// New returns an engine with a new cache. Options apply to the whole
+// process, so all engines of a process must agree on them.
+func New(options Options) *Engine {
+	goplsdengine.SetLog(options.Log)
+	goplsdengine.SetSharing(options.Sharing)
 	return &Engine{core: goplsdengine.New()}
 }
 
