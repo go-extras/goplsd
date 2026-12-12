@@ -75,7 +75,14 @@ editor of an identical sibling worktree on one engine with sharing. It
 checks that each sees only its own state, that an invalid buffer blocks no
 other client, that completion follows the document version, and that
 closing a document or saving from outside reaches only the affected
-clients. `serve
+clients. `TestEngineCrossProjectSearch` runs the cross-project `search`
+operation on engine sessions, and `TestEngineEditorSignatureRefactorings`
+and `TestEngineEditorExtractToNewFile` run the guarded refactorings of #126
+and #127. `TestMixedOperationsReuseOneAnalysis` runs MCP
+tools and LSP requests on one session after a diagnostics pass: with
+sharing they check nothing from syntax and run no analyzers, binding the
+shared results instead; without sharing the same mix checks 16 packages
+again. `serve
 --engine` selects the engine in production (see the
 [runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
 drains the shard and starts a new epoch with a fresh engine. Release

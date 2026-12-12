@@ -183,11 +183,19 @@ func TestSearchPublishesPartialReportDuringSlowBindingCleanup(t *testing.T) {
 	c.Assert(s.searchSlots, qt.HasLen, 0)
 }
 
-func TestNativeCrossProjectSearch(t *testing.T) {
+func TestNativeCrossProjectSearch(t *testing.T) { runCrossProjectSearch(t, editorFixtureSetup{}) }
+
+// The embedded engine with package sharing serves cross-project search the
+// same way, one engine session per context.
+func TestEngineCrossProjectSearch(t *testing.T) {
+	runCrossProjectSearch(t, editorFixtureSetup{embedded: true, sharing: true})
+}
+
+func runCrossProjectSearch(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	f := newEditorFixture(t, ctx, manager.DefaultOptions())
+	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), setup)
 	gitRun(t, ctx, f.root, "init", "-q")
 	gitRun(t, ctx, f.root, "add", ".")
 	gitRun(t, ctx, f.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "search fixture")
@@ -223,7 +231,9 @@ func TestNativeCrossProjectSearch(t *testing.T) {
 		}
 		c.Assert(ids[i], qt.Not(qt.Equals), "")
 	}
-	c.Assert(f.pool.Status(), qt.HasLen, 0)
+	if f.pool != nil {
+		c.Assert(f.pool.Status(), qt.HasLen, 0)
+	}
 	client, closeClient := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Multi: true})
 	defer closeClient()
 	tools, err := client.ListTools(ctx, nil)

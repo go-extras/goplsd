@@ -107,10 +107,20 @@ func (e extractEdit) check(t *testing.T, sourceName, source string) (string, str
 }
 
 func TestNativeEditorExtractToNewFile(t *testing.T) {
+	runEditorExtractToNewFile(t, editorFixtureSetup{})
+}
+
+// The embedded engine with package sharing applies the same edits under the
+// same guards.
+func TestEngineEditorExtractToNewFile(t *testing.T) {
+	runEditorExtractToNewFile(t, editorFixtureSetup{embedded: true, sharing: true})
+}
+
+func runEditorExtractToNewFile(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newEditorFixture(t, ctx, manager.DefaultOptions())
+	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), setup)
 	// The replaced dependency is outside the edit roots. See the signature test
 	// for why its path must be canonical.
 	dependency, err := project.CanonicalPath(t.TempDir())

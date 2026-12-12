@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -205,4 +206,78 @@ func TestFactoryRefusesAGoCommandTheSessionWouldNotRun(t *testing.T) {
 	failure, ok := errors.AsType[*contract.Error](err)
 	c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
 	c.Assert(failure.Data().Code, qt.Equals, contract.CodeInvalidConfiguration)
+}
+
+// MCP tools and LSP requests of one session reuse the type-checked packages
+// and analysis of the first diagnostics pass: once it has settled, a mix of
+// operations on unchanged code type-checks nothing from syntax and runs no
+// analyzers.
+func TestMixedOperationsReuseOneAnalysis(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("GOPLSCACHE", fileCache(t))
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("GOWORK", "off")
+	t.Cleanup(func() { New(Options{Log: io.Discard}) }) // restore the process default
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	root := writeWorktree(t, uniqueModule(with(sharedModule, "lint/lint.go", lintSource)))
+	factory, err := NewFactory(Options{Log: io.Discard, Sharing: true}, t.TempDir(), 1)
+	c.Assert(err, qt.IsNil)
+	opened, err := factory.Open(ctx, factorySpec(t, root), 1, nil)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
+	c.Assert(opened.Barrier(ctx), qt.IsNil)
+	client, err := opened.Connect(ctx)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(client.Close(), qt.IsNil) }()
+	session, ok := opened.(*engineSession)
+	c.Assert(ok, qt.IsTrue)
+
+	file := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+	tool := func(name string, arguments map[string]any) string {
+		t.Helper()
+		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
+		c.Assert(err, qt.IsNil)
+		var text strings.Builder
+		for _, content := range result.Content {
+			if content, ok := content.(*mcp.TextContent); ok {
+				text.WriteString(content.Text)
+			}
+		}
+		c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s: %s", name, text.String()))
+		return text.String()
+	}
+	lsp := func(method string, params map[string]any) string {
+		t.Helper()
+		var result json.RawMessage
+		c.Assert(session.keeper.Call(ctx, method, params, &result), qt.IsNil, qt.Commentf("%s", method))
+		return string(result)
+	}
+	files := []string{file("api/api.go"), file("model/model.go"), file("use/use.go"), file("lint/lint.go")}
+	c.Assert(tool("go_diagnostics", map[string]any{"files": files}), qt.Contains, "len(s)")
+	settled := settle(t)
+
+	use := sharedModule["use/use.go"]
+	position := at(use, "api.Answer()", len("api."))
+	useDocument := map[string]any{"uri": keeper.FileURI(file("use/use.go"))}
+	c.Assert(tool("go_search", map[string]any{"query": "Answer"}), qt.Contains, "api.go")
+	c.Assert(tool("go_file_context", map[string]any{"file": file("use/use.go")}), qt.Contains, "Answer")
+	c.Assert(tool("go_package_api", map[string]any{"packagePaths": []string{"example.com/shared/api"}}), qt.Contains, "Answer")
+	c.Assert(tool("go_symbol_references", map[string]any{"file": file("api/api.go"), "symbol": "Answer"}), qt.Contains, "use.go")
+	c.Assert(tool("go_rename_symbol", map[string]any{"file": file("api/api.go"), "symbol": "Answer", "new_name": "Result"}), qt.Contains, "Result")
+	c.Assert(tool("go_workspace", map[string]any{}), qt.Contains, "example.com/shared")
+	c.Assert(tool("go_diagnostics", map[string]any{"files": files}), qt.Contains, "len(s)")
+	c.Assert(lsp("textDocument/definition", map[string]any{"textDocument": useDocument, "position": position}), qt.Contains, "api.go")
+	c.Assert(lsp("textDocument/references", map[string]any{"textDocument": useDocument, "position": position,
+		"context": map[string]bool{"includeDeclaration": true}}), qt.Contains, "use.go")
+	c.Assert(lsp("textDocument/hover", map[string]any{"textDocument": useDocument, "position": position}), qt.Contains, "Answer")
+	c.Assert(lsp("textDocument/documentSymbol", map[string]any{"textDocument": useDocument}), qt.Contains, "Twice")
+	after := settle(t)
+
+	t.Logf("after the first diagnostics: %+v; mixed operations: %d syntax checks, %d import checks, %d binds, %d analysis runs, %d analysis hits",
+		settled, after.SyntaxChecks-settled.SyntaxChecks, after.ImportChecks-settled.ImportChecks, after.SharedBinds-settled.SharedBinds,
+		after.AnalysisRuns-settled.AnalysisRuns, after.AnalysisHits-settled.AnalysisHits)
+	c.Assert(after.SyntaxChecks, qt.Equals, settled.SyntaxChecks)
+	c.Assert(after.ImportChecks, qt.Equals, settled.ImportChecks)
+	c.Assert(after.AnalysisRuns, qt.Equals, settled.AnalysisRuns)
 }
