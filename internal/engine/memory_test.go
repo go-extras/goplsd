@@ -30,7 +30,12 @@ func TestSharingLiveHeapReport(t *testing.T) {
 	if names := os.Getenv("GOPLSD_ENGINE_HEAP_OPEN"); names != "" {
 		open = strings.Split(names, ",")
 	}
-	e := prototypeEngine(t, sharing)
+	var retention int64
+	if value := os.Getenv("GOPLSD_ENGINE_HEAP_RETENTION_BYTES"); value != "" {
+		retention, err = strconv.ParseInt(value, 10, 64)
+		c.Assert(err, qt.IsNil, qt.Commentf("GOPLSD_ENGINE_HEAP_RETENTION_BYTES must be a byte count"))
+	}
+	e := prototypeEngineWith(t, Options{Sharing: sharing, RetentionBytes: retention})
 	t.Logf("mode sharing=%t, baseline live heap %d MiB", sharing, liveHeapMiB())
 	for i, root := range filepath.SplitList(list) {
 		s := openSession(t, t.Context(), e, root)
@@ -41,8 +46,9 @@ func TestSharingLiveHeapReport(t *testing.T) {
 			s.pullDiagnostics(name)
 		}
 		stats := settle(t)
-		t.Logf("sessions=%d liveHeapMiB=%d syntaxChecks=%d sharedBinds=%d importChecks=%d analysisRuns=%d analysisHits=%d retained=%d",
-			i+1, liveHeapMiB(), stats.SyntaxChecks, stats.SharedBinds, stats.ImportChecks, stats.AnalysisRuns, stats.AnalysisHits, stats.Retained)
+		t.Logf("sessions=%d liveHeapMiB=%d loads=%d parses=%d syntaxChecks=%d sharedBinds=%d importChecks=%d exportHits=%d analysisRuns=%d analysisHits=%d retained=%d retainedBytes=%d",
+			i+1, liveHeapMiB(), stats.Loads, stats.Parses, stats.SyntaxChecks, stats.SharedBinds, stats.ImportChecks, stats.ExportHits,
+			stats.AnalysisRuns, stats.AnalysisHits, stats.Retained, stats.RetainedBytes)
 	}
 }
 

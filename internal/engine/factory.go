@@ -67,10 +67,10 @@ func (f *Factory) DrainShard(context.Context, string) error {
 	return nil
 }
 
-// Status reports the current epoch and the core's type-checking counters.
+// Status reports the current epoch and the core's work counters.
 func (f *Factory) Status() any {
 	_, epoch := f.current()
-	return map[string]any{"engine": "embedded", "epoch": epoch, "typeChecking": ReadStats()}
+	return map[string]any{"engine": "embedded", "epoch": epoch, "work": ReadStats()}
 }
 
 func resolveExecutable(name string) (string, error) {

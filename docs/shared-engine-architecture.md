@@ -231,8 +231,9 @@ itself, then retire it or keep only the parts that B reuses.
      command on the broker's `PATH`;
    - making the engine the default and qualifying it for release.
 4. **Shared storage.** Analyzer results are shared (see
-   [Shared analysis](#shared-analysis)). Extend sharing to package indexes
-   and metadata.
+   [Shared analysis](#shared-analysis)), and the counters and retention
+   budget below are in place. Extend sharing to package indexes and
+   metadata.
    Bound retention by reference counts and a budget, and publish counters
    for parses, type checks, cache hits and retained bytes per kind.
 5. **Integrated slice.** Use three worktrees with shared dependencies,
@@ -322,7 +323,32 @@ comparable with the prototype table. The remaining per-worktree cost is
 not shared yet:
 
 - The metadata graph and package handles belong to each view.
-- Retention is a fixed count of 1,024 results, not a byte budget.
+
+## Counters and retention
+
+`engine.ReadStats`, and the `work` field of the engine's status, count for
+the whole process:
+
+| Counter | Meaning |
+| --- | --- |
+| `Loads`, `LoadedPackages` | `go/packages` loads and the packages they returned |
+| `Parses`, `ParseHits` | Go files parsed, and files found in a parse cache |
+| `SyntaxChecks`, `ImportChecks` | packages type-checked from syntax, and for import only |
+| `SharedBinds`, `SharedCores` | packages bound from another session's result, and live shared results |
+| `ExportHits` | imports read from cached export data |
+| `OverlayChecks` | syntax checks of packages that include an unsaved buffer |
+| `AnalysisRuns`, `AnalysisHits` | packages whose analyzers ran, and results read from the cache |
+| `Retained`, `RetainedBytes` | shared results kept for later sessions, and their Go source size |
+
+A shared result lives while a session uses it. The process also keeps the
+most recently used results for later sessions, up to 1,024 results and
+8 MiB of their compiled Go source; `engine.Options.RetentionBytes` changes
+the budget. On this repository the 67 retained results held 4.9 MB of
+source and 91 MiB of heap (1,188 MiB for the first session against 1,097
+MiB without retention), about 19 bytes per byte of source. Without
+retention the second worktree added 120 MiB instead of 57 MiB: it read 72
+more packages from export data, each into a copy of its own, instead of
+binding retained results.
 
 Packages with cgo or assembly files, files outside the folder, or IDs that
 name absolute paths are never relocated: other worktrees reuse their

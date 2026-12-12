@@ -74,6 +74,13 @@ func TestFactorySessionServesNativeMCPInProcess(t *testing.T) {
 	c.Assert(names, qt.Contains, "go_search")
 	c.Assert(searchText(t, ctx, client, "Answer"), qt.Contains, "api.go")
 
+	// Status reports the work counters of the process.
+	status, ok := factory.Status().(map[string]any)
+	c.Assert(ok, qt.IsTrue)
+	work, ok := status["work"].(Stats)
+	c.Assert(ok, qt.IsTrue, qt.Commentf("%#v", status))
+	c.Assert(work.Loads > 0 && work.Parses > 0 && work.SyntaxChecks > 0, qt.IsTrue, qt.Commentf("%+v", work))
+
 	// A saved change reaches the session through NotifyChanges.
 	path := filepath.Join(root, "api", "added.go")
 	c.Assert(os.WriteFile(path, []byte("package api\n\nfunc AddedLater() {}\n"), 0o600), qt.IsNil)

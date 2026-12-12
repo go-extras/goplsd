@@ -27,12 +27,17 @@ type Options struct {
 	// Sharing reuses type-checked packages between sessions whose
 	// worktrees hold the same package at different paths.
 	Sharing bool
+	// RetentionBytes bounds the Go source size of shared packages that the
+	// process keeps for later sessions after no session uses them. Zero
+	// selects the default, and a negative value keeps none.
+	RetentionBytes int64
 }
 
-// Stats counts the core's type-checking work in the process.
+// Stats counts the core's loading, parsing, type-checking and analysis work
+// in the process, and the shared packages it retains.
 type Stats = goplsdengine.Stats
 
-// ReadStats returns the process-wide type-checking counters.
+// ReadStats returns the process-wide counters.
 func ReadStats() Stats { return goplsdengine.ReadStats() }
 
 // New returns an engine with a new cache. Options apply to the whole
@@ -40,6 +45,11 @@ func ReadStats() Stats { return goplsdengine.ReadStats() }
 func New(options Options) *Engine {
 	goplsdengine.SetLog(options.Log)
 	goplsdengine.SetSharing(options.Sharing)
+	retention := options.RetentionBytes
+	if retention == 0 {
+		retention = goplsdengine.DefaultSharingRetentionBytes
+	}
+	goplsdengine.SetSharingRetentionBytes(max(retention, 0))
 	return &Engine{core: goplsdengine.New()}
 }
 

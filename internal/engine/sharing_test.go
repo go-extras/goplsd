@@ -282,12 +282,18 @@ func settle(t *testing.T) Stats {
 
 func prototypeEngine(t *testing.T, sharing bool) *Engine {
 	t.Helper()
+	return prototypeEngineWith(t, Options{Sharing: sharing})
+}
+
+func prototypeEngineWith(t *testing.T, options Options) *Engine {
+	t.Helper()
 	t.Setenv("GOPLSCACHE", fileCache(t))
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOFLAGS", "-mod=mod")
 	t.Setenv("GOWORK", "off")
 	t.Cleanup(func() { New(Options{Log: io.Discard}) }) // restore the process default
-	return New(Options{Log: io.Discard, Sharing: sharing})
+	options.Log = io.Discard
+	return New(options)
 }
 
 // Identical packages at different absolute paths are type-checked once, and
@@ -460,8 +466,11 @@ func TestSharingKeepsUnsavedBuffersIsolated(t *testing.T) {
 	root, sibling := writeWorktree(t, sharedModule), writeWorktree(t, sharedModule)
 	editorA, editorB := openSession(t, t.Context(), e, root), openSession(t, t.Context(), e, root)
 	saved, siblingEditor := openSession(t, t.Context(), e, root), openSession(t, t.Context(), e, sibling)
-	bufferA := strings.Replace(sharedModule["api/api.go"], "func Answer()", "func AnswerFromA()", 1)
-	bufferB := strings.Replace(sharedModule["api/api.go"], "func Answer()", "func AnswerFromB()", 1)
+	before := ReadStats()
+	// The nonce keeps the buffers from matching results of earlier runs.
+	nonce := "\n// run " + rand.Text() + "\n"
+	bufferA := strings.Replace(sharedModule["api/api.go"], "func Answer()", "func AnswerFromA()", 1) + nonce
+	bufferB := strings.Replace(sharedModule["api/api.go"], "func Answer()", "func AnswerFromB()", 1) + nonce
 	editorA.open("api/api.go", bufferA)
 	editorB.open("api/api.go", bufferB)
 	siblingEditor.open("api/api.go", sharedModule["api/api.go"])
@@ -501,6 +510,10 @@ func TestSharingKeepsUnsavedBuffersIsolated(t *testing.T) {
 	locations := siblingEditor.definition("use/use.go", use, "api.Answer()", len("api."))
 	c.Assert(locations, qt.HasLen, 1)
 	c.Assert(locations[0].URI, qt.Equals, siblingEditor.uri("api/api.go"))
+
+	// Each editor's buffer of api.go is a package of its own.
+	overlayChecks := ReadStats().OverlayChecks - before.OverlayChecks
+	c.Assert(overlayChecks >= 2, qt.IsTrue, qt.Commentf("%d checks of packages with unsaved buffers", overlayChecks))
 }
 
 // A session attaches to a worktree that is already broken, and a valid

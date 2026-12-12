@@ -48,8 +48,11 @@ core runs the Go command at `--go`. The service puts that directory first on
 its `PATH`, and refuses a profile that selects another Go command with
 `invalid_configuration`. `backend restart` starts a new backend epoch with
 a fresh engine. `backend upgrade` is not available, because upgrading the
-engine means installing a new goplsd binary. The core's own log goes to the
-service log at debug level. This mode is not yet the default and is not
+engine means installing a new goplsd binary. In `status`, `backendProcesses`
+reports the engine's epoch and, under `work`, the process-wide counts of
+package loads, parses, type checks, analyzer runs, cache hits and retained
+shared packages. Retained packages are bounded by 1,024 results and 8 MiB
+of Go source. The core's own log goes to the service log at debug level. This mode is not yet the default and is not
 part of a qualified release.
 
 The default configuration directory is `os.UserConfigDir()/goplsd`; transient
