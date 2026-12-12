@@ -142,7 +142,7 @@ func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64)
 	stop := context.AfterFunc(b.ctx, cancel)
 	cleanup := func() { stop(); cancel() }
 	b.mu.Lock()
-	if b.released {
+	if b.released || b.ctx.Err() != nil {
 		// The editor disconnected or its session ended: the handle expired,
 		// and retrying it cannot succeed.
 		b.mu.Unlock()
@@ -321,7 +321,7 @@ func (b *Binding) PinDelivery(parent context.Context, metadata manager.Metadata)
 		return nil, nil, b.session.failure(contract.CodeStaleGeneration, nil)
 	}
 	b.mu.Lock()
-	if b.released {
+	if b.released || b.ctx.Err() != nil {
 		b.mu.Unlock()
 		return nil, nil, b.session.failure(contract.CodeStaleGeneration, nil)
 	}
@@ -349,7 +349,7 @@ func (b *Binding) PinDelivery(parent context.Context, metadata manager.Metadata)
 			b.mu.Unlock()
 		})
 	}
-	if ctx.Err() != nil || !metadataEqual(metadata, s.metadata(b.clientID)) {
+	if ctx.Err() != nil || b.ctx.Err() != nil || !metadataEqual(metadata, s.metadata(b.clientID)) {
 		release()
 		return nil, nil, s.failure(contract.CodeStaleGeneration, nil)
 	}

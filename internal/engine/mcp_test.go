@@ -151,14 +151,15 @@ func TestMCPClientCloseBoundsUncooperativeHandler(t *testing.T) {
 	}
 	c.Assert(client.Close(), qt.ErrorMatches, `.*`+string(contract.CodeTimeout)+`.*`)
 	releaseHandler()
-	joined := make(chan struct{})
+	joined := make(chan error, 1)
 	go func() {
-		_ = client.client.Wait()
-		_ = client.server.Wait()
-		close(joined)
+		joined <- errors.Join(client.client.Wait(), client.server.Wait())
 	}()
 	select {
-	case <-joined:
+	case err := <-joined:
+		if err != nil {
+			t.Logf("SDK sessions ended after transport interruption: %v", err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the SDK sessions did not finish after releasing the handler")
 	}

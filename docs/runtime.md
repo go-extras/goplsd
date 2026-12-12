@@ -123,7 +123,10 @@ or native session IDs. Each downstream connection gets its own upstream MCP
 connection while compatible clients share the retained keeper.
 
 Explicit `--editor-session` selects one live editor and is exclusive to
-single-session attachment. Saved-file selection precedence is an explicit `--context`, an explicit `--root` and
+single-session attachment. A successful LSP `shutdown` retires the editor
+handle before the reply. Existing MCP attachments expire at that point,
+and new attachments to the handle return `stale_generation`.
+Saved-file selection precedence is an explicit `--context`, an explicit `--root` and
 optional `--profile`, negotiated MCP client roots, then the launch process's
 captured cwd. A subsequent shell `cd` cannot change it. Equivalent symlink roots
 canonicalize to one choice; multiple distinct roots return `ambiguous_context`
