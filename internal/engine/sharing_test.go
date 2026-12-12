@@ -144,7 +144,10 @@ func openSession(t *testing.T, ctx context.Context, e *Engine, root string) *ses
 	s.call("initialize", map[string]any{
 		"processId": os.Getpid(), "rootUri": keeper.FileURI(root),
 		"workspaceFolders": []map[string]string{{"uri": keeper.FileURI(root), "name": filepath.Base(root)}},
-		"capabilities":     map[string]any{"textDocument": map[string]any{"publishDiagnostics": map[string]any{}}},
+		"capabilities": map[string]any{"textDocument": map[string]any{
+			"publishDiagnostics": map[string]any{},
+			"codeAction":         map[string]any{"codeActionLiteralSupport": map[string]any{"codeActionKind": map[string]any{"valueSet": []string{"quickfix"}}}},
+		}, "workspace": map[string]any{"workspaceEdit": map[string]any{"documentChanges": true}}},
 	})
 	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
 	// workspace/symbol waits for the initial load.
@@ -263,7 +266,8 @@ func settle(t *testing.T) Stats {
 		time.Sleep(100 * time.Millisecond)
 		current := ReadStats()
 		if current.SyntaxChecks == previous.SyntaxChecks && current.ImportChecks == previous.ImportChecks &&
-			current.SharedBinds == previous.SharedBinds && current.AnalysisRuns == previous.AnalysisRuns {
+			current.SharedBinds == previous.SharedBinds && current.AnalysisRuns == previous.AnalysisRuns &&
+			current.AnalysisHits == previous.AnalysisHits {
 			stable++
 		} else {
 			stable = 0
@@ -319,6 +323,98 @@ func TestSharingChecksIdenticalWorktreePackagesOnce(t *testing.T) {
 			} else {
 				c.Assert(secondChecks >= 3, qt.IsTrue, qt.Commentf("%d checks", secondChecks))
 				c.Assert(binds, qt.Equals, int64(0))
+			}
+		})
+	}
+}
+
+// lintSource has an analyzer finding with a suggested fix.
+const lintSource = "package lint\n\n// Tail drops the first element.\nfunc Tail(s []int) []int { return s[1:len(s)] }\n"
+
+// analyze reports the analyzer diagnostics of lint/lint.go and the files
+// that their quick fixes edit.
+func (s *session) analyze() (messages string, edited []string) {
+	s.t.Helper()
+	c := qt.New(s.t)
+	data, err := os.ReadFile(filepath.Join(s.root, "lint", "lint.go"))
+	c.Assert(err, qt.IsNil)
+	s.open("lint/lint.go", string(data))
+	var report struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	c.Assert(json.Unmarshal(s.call("textDocument/diagnostic", map[string]any{"textDocument": map[string]string{"uri": s.uri("lint/lint.go")}}), &report), qt.IsNil)
+	for _, item := range report.Items {
+		messages += string(item) + "\n"
+	}
+	// Code actions match the diagnostics that the server published.
+	deadline := time.Now().Add(requestDeadline)
+	for !strings.Contains(strings.Join(s.wire.published()[s.uri("lint/lint.go")], "\n"), "unneeded: len(s)") {
+		if time.Now().After(deadline) {
+			s.t.Fatalf("no analyzer diagnostics published for %s", s.root)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var actions []struct {
+		Edit struct {
+			DocumentChanges []struct {
+				TextDocument location `json:"textDocument"`
+			} `json:"documentChanges"`
+		} `json:"edit"`
+	}
+	c.Assert(json.Unmarshal(s.call("textDocument/codeAction", map[string]any{
+		"textDocument": map[string]string{"uri": s.uri("lint/lint.go")},
+		"range":        map[string]any{"start": map[string]int{"line": 0, "character": 0}, "end": map[string]int{"line": 4, "character": 0}},
+		"context":      map[string]any{"diagnostics": report.Items, "only": []string{"quickfix"}},
+	}), &actions), qt.IsNil)
+	for _, action := range actions {
+		for _, change := range action.Edit.DocumentChanges {
+			edited = append(edited, change.TextDocument.URI)
+		}
+	}
+	return messages, edited
+}
+
+// The analyzers of identical packages run once: the second worktree reads
+// the first worktree's results, and its analyzer diagnostics and fixes name
+// its own files. Without sharing, the analyzers run again.
+func TestSharingAnalyzesIdenticalWorktreePackagesOnce(t *testing.T) {
+	for _, sharing := range []bool{true, false} {
+		name := map[bool]string{true: "sharing", false: "no sharing"}[sharing]
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			e := prototypeEngine(t, sharing)
+			module := uniqueModule(with(sharedModule, "lint/lint.go", lintSource))
+			first, second := writeWorktree(t, module), writeWorktree(t, module)
+
+			before := settle(t)
+			a := openSession(t, t.Context(), e, first)
+			a.workload()
+			a.analyze()
+			afterFirst := settle(t)
+			b := openSession(t, t.Context(), e, second)
+			b.workload()
+			messages, edited := b.analyze()
+			afterSecond := settle(t)
+
+			runs := afterSecond.AnalysisRuns - afterFirst.AnalysisRuns
+			t.Logf("%s: first worktree %d analysis runs, %d hits; second worktree %d runs, %d hits", name,
+				afterFirst.AnalysisRuns-before.AnalysisRuns, afterFirst.AnalysisHits-before.AnalysisHits,
+				runs, afterSecond.AnalysisHits-afterFirst.AnalysisHits)
+			c.Assert(afterFirst.AnalysisRuns-before.AnalysisRuns >= 3, qt.IsTrue)
+			if sharing {
+				c.Assert(runs, qt.Equals, int64(0))
+			} else {
+				c.Assert(runs >= 3, qt.IsTrue, qt.Commentf("%d runs", runs))
+			}
+			c.Assert(messages, qt.Contains, "unneeded: len(s)")
+			c.Assert(messages, qt.Not(qt.Contains), keeper.FileURI(first))
+			c.Assert(edited, qt.Not(qt.HasLen), 0)
+			for _, uri := range edited {
+				c.Assert(uri, qt.Equals, b.uri("lint/lint.go"))
+			}
+			published := b.wire.published()
+			for uri := range published {
+				c.Assert(strings.HasPrefix(uri, keeper.FileURI(second)+"/"), qt.IsTrue, qt.Commentf("published for %s", uri))
 			}
 		})
 	}

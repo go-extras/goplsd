@@ -42,8 +42,8 @@ processes, so it needs no `--backend` or `--backend-manifest` (#341):
 Contexts, MCP tools, editor sessions and attached agents behave as with the
 private backend; the [shared engine contract](shared-engine-contract.md)
 harness passes on it. Add `--share-packages` to let worktrees that hold the
-same package reuse one type-checked result; see the
-[prototype results](shared-engine-architecture.md#prototype-results). The
+same package reuse one type-checked result and its analyzer results; see
+the [measurements](shared-engine-architecture.md#shared-analysis). The
 core runs the Go command at `--go`. The service puts that directory first on
 its `PATH`, and refuses a profile that selects another Go command with
 `invalid_configuration`. `backend restart` starts a new backend epoch with

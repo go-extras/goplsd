@@ -41,8 +41,8 @@ func TestSharingLiveHeapReport(t *testing.T) {
 			s.pullDiagnostics(name)
 		}
 		stats := settle(t)
-		t.Logf("sessions=%d liveHeapMiB=%d syntaxChecks=%d sharedBinds=%d importChecks=%d analysisRuns=%d retained=%d",
-			i+1, liveHeapMiB(), stats.SyntaxChecks, stats.SharedBinds, stats.ImportChecks, stats.AnalysisRuns, stats.Retained)
+		t.Logf("sessions=%d liveHeapMiB=%d syntaxChecks=%d sharedBinds=%d importChecks=%d analysisRuns=%d analysisHits=%d retained=%d",
+			i+1, liveHeapMiB(), stats.SyntaxChecks, stats.SharedBinds, stats.ImportChecks, stats.AnalysisRuns, stats.AnalysisHits, stats.Retained)
 	}
 }
 

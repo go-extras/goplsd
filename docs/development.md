@@ -44,8 +44,9 @@ isolated module cache, push a new tag and update both replacements.
 through `goplsdengine`; `go test ./internal/engine` serves an LSP session
 without a backend executable. With `Options.Sharing`, a session binds a
 package that another session already type-checked when both worktrees
-hold it identically; the prototype results are in the
-[architecture page](shared-engine-architecture.md#prototype-results).
+hold it identically, and reads that package's analyzer results instead of
+running the analyzers again; the measurements are in the
+[architecture page](shared-engine-architecture.md#shared-analysis).
 `engine.Factory` implements `manager.Factory` on the engine: each session is
 a keeper on an in-process `net.Pipe`, initialized without a backend
 adapter, and its native MCP tools come from the core's MCP server over an

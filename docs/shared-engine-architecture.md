@@ -230,7 +230,9 @@ itself, then retire it or keep only the parts that B reuses.
    - running a different Go SDK per profile, since the core uses the go
      command on the broker's `PATH`;
    - making the engine the default and qualifying it for release.
-4. **Shared storage.** Extend sharing to package indexes and metadata.
+4. **Shared storage.** Analyzer results are shared (see
+   [Shared analysis](#shared-analysis)). Extend sharing to package indexes
+   and metadata.
    Bound retention by reference counts and a budget, and publish counters
    for parses, type checks, cache hits and retained bytes per kind.
 5. **Integrated slice.** Use three worktrees with shared dependencies,
@@ -277,17 +279,54 @@ with Go 1.27.5 and a one-minute load average of 18–34 on 11 CPUs.
 | On | 1,091 MiB | 1,151 | 1,208 | 1,267 | 59 MiB (5.4%) | 3–6 |
 
 With sharing on, the first session holds 106 MiB more: the retention limit
-keeps 67 type-checked packages alive for later worktrees. The remaining
-per-worktree cost is not shared yet:
+keeps 67 type-checked packages alive for later worktrees.
 
-- Analyzers run again for every worktree, about 30 package runs per added
-  worktree in both modes. Their cached results are keyed by the package
-  key, which contains URIs.
+## Shared analysis
+
+Tag `gopls/v0.24.0-goplsd.10` extends sharing to analyzer results. For a
+package that type checking may share, the analysis cache key uses the
+shared package key and the relative names of the package's other and
+ignored files. The stored summary names the view's folder by a
+placeholder in diagnostic locations, messages, fix edits and command
+arguments, and each worktree reads it back under its own folder.
+`Stats.AnalysisHits` counts results read from the cache.
+
+The other packages, mostly in the module cache, are keyed by their shared
+key too, which for them is a hash of their absolute inputs and all their
+dependencies. Their ordinary package key hashes only the packages that
+type references reach, and that set depends on which package handles are
+evaluated together: `go/callgraph/internal/chautil` reached `unsafe` in one
+worktree and not in the next, so its key and the keys of its dependents
+differed, and their analyzers ran again in each worktree even without
+sharing. With sharing off, the ordinary key is used unchanged.
+
+`TestSharingAnalyzesIdenticalWorktreePackagesOnce` opens a package with an
+analyzer finding in two identical worktrees. With sharing, the second
+worktree runs no analyzers; its diagnostics and quick-fix edits name only
+its own files. Without sharing it runs them for all three packages again.
+The upstream marker suite passes with sharing forced on. The diagnostics,
+workspace, misc and codelens integration suites give the same results
+with sharing forced on as with it off; seven tests fail in their
+forwarded mode on this host either way.
+
+The same probe on four copies of this repository at the branch's revision,
+on a host with a load average of 15–37 on 11 CPUs:
+
+| Sharing | 1 session | 2 | 3 | 4 | Mean added per worktree | Analyzer runs added per worktree | Syntax checks added per worktree |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 1,096 MiB | 1,297 | 1,549 | 1,727 | 210 MiB (19%) | 43–114 | 85–156 |
+| On | 1,188 MiB | 1,245 | 1,302 | 1,358 | 57 MiB (4.8%) | 0 | 0 |
+
+The corpus now depends on the gopls fork, so these numbers are not
+comparable with the prototype table. The remaining per-worktree cost is
+not shared yet:
+
 - The metadata graph and package handles belong to each view.
 - Retention is a fixed count of 1,024 results, not a byte budget.
 
 Packages with cgo or assembly files, files outside the folder, or IDs that
-name absolute paths are never shared. Files with absolute `//line`
+name absolute paths are never relocated: other worktrees reuse their
+results only where the absolute paths match, as in the module cache. Files with absolute `//line`
 directives are not detected yet. A one-off measurement on a busy host is
 not a qualification; the #251 gates still apply to the integrated slice.
 
