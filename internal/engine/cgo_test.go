@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -91,4 +92,36 @@ func TestObserveCgoCreatesAndReleasesAPrivateCache(t *testing.T) {
 	c.Assert(inputs.release(), qt.IsNil)
 	_, err = os.Stat(inputs.cache)
 	c.Assert(os.IsNotExist(err), qt.IsTrue)
+}
+
+func TestObserveCgoRechecksTheCompilerSearch(t *testing.T) {
+	c := qt.New(t)
+	goExecutable, err := resolveExecutable("go")
+	c.Assert(err, qt.IsNil)
+	root := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/cgo\n\ngo 1.26\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "a.c"), []byte("int a;\n"), 0o600), qt.IsNil)
+	preferred, fallback := t.TempDir(), t.TempDir()
+	program := "fixture-cc"
+	if runtime.GOOS == "windows" {
+		program += ".exe"
+	}
+	writeLauncher := func(dir string) {
+		t.Helper()
+		// #nosec G306 -- Go's path lookup requires an executable.
+		c.Assert(os.WriteFile(filepath.Join(dir, program), []byte("fixture launcher"), 0o700), qt.IsNil)
+	}
+	writeLauncher(fallback)
+	spec := manager.Spec{Root: root, GoExecutable: goExecutable, Environment: append(os.Environ(),
+		"CGO_ENABLED=1", "GOFLAGS=", "GOWORK=off", "CC="+program,
+		"PATH="+preferred+string(os.PathListSeparator)+fallback)}
+	inputs, err := observeCgo(t.Context(), spec, t.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(inputs, qt.IsNotNil)
+	t.Cleanup(func() { c.Check(inputs.release(), qt.IsNil) })
+	c.Assert(inputs.compilerChanged(), qt.IsFalse)
+	writeLauncher(preferred)
+	c.Assert(inputs.compilerChanged(), qt.IsTrue)
+	c.Assert(os.Remove(filepath.Join(preferred, program)), qt.IsNil)
+	c.Assert(inputs.compilerChanged(), qt.IsFalse)
 }

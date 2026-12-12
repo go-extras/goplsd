@@ -404,11 +404,16 @@ An engine session whose profile enables cgo (`go env CGO_ENABLED`) and whose
 read roots hold a C-family file runs its go commands with a private build
 cache, created under the runtime directory and removed when the session
 closes. When reconciliation finds a C-family file added, removed or
-changed, or the compiler launcher (`go env CC` resolved on the profile's
-`PATH`) changed size, mode or time, the session returns
+changed, or a compiler launcher changes, the session returns
 `manager.ErrReplaceSession`. The manager then closes it and opens a new
 session, with a new cache, within the same request. Other engine sessions,
 and sessions without C-family files, keep the shared build cache.
+
+The disk session resolves the first argument of Go's CC, CXX, and FC
+commands on the profile's PATH. It repeats lookup to detect a newly
+available earlier executable and checks the selected file's identity,
+size, mode, and modification time. A replacement with a different file
+identity invalidates the private cache even with the same metadata.
 
 `TestEngineCgoInputsInvalidateGeneratedFiles` checks a header outside the
 package directory, a header inside it, a compiler wrapper replaced at the
@@ -418,6 +423,8 @@ already returns the stale length. Scope and limits:
 - Headers outside the read roots, such as SDK and system headers, count as
   part of the compiler installation and are revalidated only with the
   compiler launcher.
+- The launcher check observes the executable selected by PATH. Compilers
+  and tools invoked indirectly by the launcher are outside this check.
 - A new session regenerates every cgo package of the context with a cold
   cache, which took a few seconds per change in the study.
 - Editor sessions keep the shared cache and see C-family changes only on
