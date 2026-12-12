@@ -17,7 +17,12 @@ import (
 
 func qualifySnapshot(ctx context.Context, options Options) (Snapshot, error) {
 	var snapshot Snapshot
-	for name, path := range map[string]string{"goplsd": options.Executable, "backend": options.Backend, "backend manifest": options.Manifest, "Go launcher": options.Go} {
+	paths := map[string]string{"goplsd": options.Executable, "Go launcher": options.Go}
+	if !options.Engine {
+		paths["backend"] = options.Backend
+		paths["backend manifest"] = options.Manifest
+	}
+	for name, path := range paths {
 		if !filepath.IsAbs(path) {
 			return snapshot, fmt.Errorf("%s requires an absolute path", name)
 		}
@@ -39,8 +44,10 @@ func qualifySnapshot(ctx context.Context, options Options) (Snapshot, error) {
 	if settings["GOOS"] != runtime.GOOS || settings["GOARCH"] != runtime.GOARCH {
 		return snapshot, errors.New("replacement target does not match this operating system and architecture")
 	}
-	if _, err := backend.InspectManagedExecutable(ctx, options.Backend, options.Manifest, options.Environment); err != nil {
-		return snapshot, err
+	if !options.Engine {
+		if _, err := backend.InspectManagedExecutable(ctx, options.Backend, options.Manifest, options.Environment); err != nil {
+			return snapshot, err
+		}
 	}
 	version, err := probeExecutable(ctx, options.Executable, options.Environment, "version")
 	if err != nil {
@@ -48,6 +55,11 @@ func qualifySnapshot(ctx context.Context, options Options) (Snapshot, error) {
 	}
 	if !strings.HasPrefix(version, "goplsd ") {
 		return snapshot, errors.New("replacement has invalid version output")
+	}
+	if options.Engine {
+		if _, err := probeExecutable(ctx, options.Executable, options.Environment, "daemon", "run", "--check-engine-install"); err != nil {
+			return snapshot, fmt.Errorf("selected goplsd does not support installed engine mode: %w", err)
+		}
 	}
 	goVersion, err := probeExecutable(ctx, options.Go, append(options.Environment, "GOTOOLCHAIN=local", "GOENV=off"), "version")
 	if err != nil {
@@ -63,15 +75,23 @@ func qualifySnapshot(ctx context.Context, options Options) (Snapshot, error) {
 	if snapshot.DaemonSHA256 != before {
 		return snapshot, errors.New("replacement daemon changed during qualification")
 	}
-	snapshot.BackendSHA256, err = digestFile(ctx, options.Backend)
-	if err != nil {
-		return snapshot, err
+	if options.Engine {
+		snapshot.BackendSHA256 = engineBackendDigest
+		snapshot.ManifestSHA256 = engineManifestDigest
+		if options.SharePackages {
+			snapshot.ManifestSHA256 = sharedEngineManifestDigest
+		}
+	} else {
+		snapshot.BackendSHA256, err = digestFile(ctx, options.Backend)
+		if err != nil {
+			return snapshot, err
+		}
+		snapshot.ManifestSHA256, err = digestFile(ctx, options.Manifest)
+		if err != nil {
+			return snapshot, err
+		}
 	}
-	snapshot.ManifestSHA256, err = digestFile(ctx, options.Manifest)
-	if err != nil {
-		return snapshot, err
-	}
-	snapshot.ID = hash([]byte(snapshot.DaemonSHA256 + "\n" + snapshot.BackendSHA256 + "\n" + snapshot.ManifestSHA256))
+	snapshot.ID = snapshot.identity()
 	snapshot.Version = strings.TrimSpace(version)
 	return snapshot, nil
 }
@@ -94,6 +114,14 @@ func probeExecutable(parent context.Context, path string, environment []string, 
 }
 
 func selectedOptions(options Options) (Options, error) {
+	switch {
+	case options.Engine && (options.Backend != "" || options.Manifest != ""):
+		return options, errors.New("daemon install/update --engine does not use --backend or --backend-manifest")
+	case !options.Engine && options.SharePackages:
+		return options, errors.New("--share-packages requires --engine")
+	case !options.Engine && (options.Backend == "" || options.Manifest == ""):
+		return options, errors.New("install/update requires --backend and --backend-manifest, or --engine")
+	}
 	if options.Executable == "" {
 		path, err := os.Executable()
 		if err != nil {
@@ -114,7 +142,7 @@ func selectedOptions(options Options) (Options, error) {
 	}
 	for _, path := range []*string{&options.Executable, &options.Backend, &options.Manifest} {
 		if *path == "" {
-			return options, errors.New("install/update requires --backend and --backend-manifest")
+			continue
 		}
 		absolute, err := filepath.Abs(*path)
 		if err != nil {

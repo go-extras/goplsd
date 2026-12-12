@@ -120,6 +120,9 @@ func TestEngineEditorsOnSharedState(t *testing.T) {
 	// Closing the document discards Alpha's buffer: its agent sees the saved
 	// file again.
 	c.Assert(alpha.Notify(ctx, "textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": uri}}), qt.IsNil)
+	// The LSP stream orders the notification before this query. The MCP
+	// connection can otherwise race the pending document transition.
+	definition("alpha after close", alpha, uri)
 	expectMarker("alpha agent after close", a, "Disk")
 
 	// An external save reaches the saved-file agent and the closed editor
