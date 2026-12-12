@@ -56,6 +56,11 @@ func qualifySnapshot(ctx context.Context, options Options) (Snapshot, error) {
 	if !strings.HasPrefix(version, "goplsd ") {
 		return snapshot, errors.New("replacement has invalid version output")
 	}
+	if options.Engine {
+		if _, err := probeExecutable(ctx, options.Executable, options.Environment, "daemon", "run", "--check-engine-install"); err != nil {
+			return snapshot, fmt.Errorf("selected goplsd does not support installed engine mode: %w", err)
+		}
+	}
 	goVersion, err := probeExecutable(ctx, options.Go, append(options.Environment, "GOTOOLCHAIN=local", "GOENV=off"), "version")
 	if err != nil {
 		return snapshot, fmt.Errorf("configured Go launcher is unavailable: %w", err)

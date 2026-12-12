@@ -152,7 +152,8 @@ directory and configuration directory.
 ### Install the embedded engine (experimental)
 
 Use the goplsd executable and a verified Go SDK to install the embedded engine.
-The installed version contains only the goplsd executable.
+The installer checks that the selected executable supports this mode before
+staging it. The installed version contains only the goplsd executable.
 
 ```sh
 /absolute/path/goplsd daemon install --engine --share-packages --go /absolute/path/go/bin/go

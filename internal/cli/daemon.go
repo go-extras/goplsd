@@ -50,6 +50,11 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return write(stdout, stderr, daemonUsage)
 	}
 	operation := args[0]
+	// Installers probe the selected binary, which can differ from this CLI.
+	// Handle the probe without resolving paths or starting a user service.
+	if operation == "run" && len(args) == 2 && args[1] == "--check-engine-install" {
+		return exitOK
+	}
 	switch operation {
 	case "install", "start", "stop", "status", "doctor", "update", "rollback", "uninstall", "run":
 	default:
