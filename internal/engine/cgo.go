@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -31,15 +30,15 @@ import (
 // cgoInputs records what an engine session's cgo results depend on beyond
 // the files that the core watches.
 type cgoInputs struct {
-	compiler string // the resolved compiler launcher, empty if not found
-	launcher launcherFingerprint
-	cache    string // the session's private build cache
+	search    []string
+	compilers []cgoCompiler
+	cache     string // the session's private build cache
 }
 
-type launcherFingerprint struct {
-	size     int64
-	mode     fs.FileMode
-	modified time.Time
+type cgoCompiler struct {
+	program  string
+	launcher string // empty if the command has no executable on the profile PATH
+	info     fs.FileInfo
 }
 
 // cgoInput reports whether path names a file that cgo compiles or includes.
@@ -63,7 +62,7 @@ func cgoInput(path string) bool {
 // roots hold no such file. The private build cache is created under
 // runtimeDir.
 func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgoInputs, error) {
-	command := exec.CommandContext(ctx, spec.GoExecutable, "env", "-json", "CGO_ENABLED", "CC") // #nosec G204 -- the profile selects an absolute Go executable.
+	command := exec.CommandContext(ctx, spec.GoExecutable, "env", "-json", "CGO_ENABLED", "CC", "CXX", "FC") // #nosec G204 -- the profile selects an absolute Go executable.
 	command.Dir = spec.Root
 	command.Env = spec.Environment
 	output, err := command.Output()
@@ -73,6 +72,8 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 	var environment struct {
 		CGOEnabled string `json:"CGO_ENABLED"`
 		CC         string `json:"CC"`
+		CXX        string `json:"CXX"`
+		FC         string `json:"FC"`
 	}
 	if err := json.Unmarshal(output, &environment); err != nil {
 		return nil, fmt.Errorf("reading the cgo environment: %w", err)
@@ -88,10 +89,15 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 	if err != nil || !found {
 		return nil, err
 	}
-	inputs := &cgoInputs{}
-	if fields := strings.Fields(environment.CC); len(fields) > 0 {
-		inputs.compiler = lookPath(fields[0], spec.Environment)
-		inputs.launcher = fingerprintLauncher(inputs.compiler)
+	inputs := &cgoInputs{search: compilerSearchPath(spec.Environment)}
+	if environment.FC == "" {
+		environment.FC = "gfortran" // the Go command supplies this default when compiling Fortran.
+	}
+	for _, command := range []string{environment.CC, environment.CXX, environment.FC} {
+		if program := compilerProgram(command); program != "" {
+			launcher, info := compilerLauncher(program, inputs.search)
+			inputs.compilers = append(inputs.compilers, cgoCompiler{program: program, launcher: launcher, info: info})
+		}
 	}
 	parent := filepath.Join(runtimeDir, "engine-gocache")
 	if err := os.MkdirAll(parent, 0o700); err != nil {
@@ -141,51 +147,79 @@ func hasCgoInputs(ctx context.Context, roots, excluded []string) (bool, error) {
 	return false, nil
 }
 
-// lookPath resolves name on the PATH of environment, as the go command
-// resolves CC. It returns "" if name is not found.
-func lookPath(name string, environment []string) string {
-	if filepath.IsAbs(name) {
-		return name
+// compilerProgram reads the first argument with the Go command's quoting
+// rules: single and double quotes wrap a whole argument, with no escaping.
+func compilerProgram(command string) string {
+	const spaces = " \t\r\n"
+	command = strings.TrimLeft(command, spaces)
+	if command == "" {
+		return ""
 	}
+	if quote := command[0]; quote == '\'' || quote == '"' {
+		if end := strings.IndexByte(command[1:], quote); end >= 0 {
+			return command[1 : end+1]
+		}
+		return ""
+	}
+	if end := strings.IndexAny(command, spaces); end >= 0 {
+		return command[:end]
+	}
+	return command
+}
+
+func compilerSearchPath(environment []string) []string {
 	var path string
 	for _, item := range environment {
 		if key, value, ok := strings.Cut(item, "="); ok && (key == "PATH" || runtime.GOOS == "windows" && strings.EqualFold(key, "PATH")) {
 			path = value
 		}
 	}
-	names := []string{name}
-	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
-		names = []string{name + ".exe", name + ".bat", name + ".cmd"}
+	return filepath.SplitList(path)
+}
+
+// compilerLauncher resolves an explicit program using only the profile's
+// absolute PATH directories, checking executability in the host's Go runtime.
+func compilerLauncher(name string, search []string) (string, fs.FileInfo) {
+	check := func(candidate string) (string, fs.FileInfo) {
+		launcher, err := exec.LookPath(candidate)
+		if err != nil {
+			return "", nil
+		}
+		info, err := os.Stat(launcher)
+		if err != nil || !info.Mode().IsRegular() {
+			return "", nil
+		}
+		return launcher, info
 	}
-	for _, dir := range filepath.SplitList(path) {
-		if dir == "" || !filepath.IsAbs(dir) {
+	if filepath.IsAbs(name) {
+		return check(name)
+	}
+	if filepath.Base(name) != name {
+		return "", nil
+	}
+	for _, dir := range search {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
-		for _, candidate := range names {
-			candidate = filepath.Join(dir, candidate)
-			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-				return candidate
-			}
+		if launcher, info := check(filepath.Join(dir, name)); launcher != "" {
+			return launcher, info
 		}
 	}
-	return ""
+	return "", nil
 }
 
-func fingerprintLauncher(path string) launcherFingerprint {
-	if path == "" {
-		return launcherFingerprint{}
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return launcherFingerprint{}
-	}
-	return launcherFingerprint{size: info.Size(), mode: info.Mode(), modified: info.ModTime()}
-}
-
-// compilerChanged reports whether the compiler launcher differs from the one
-// the session started with.
+// compilerChanged repeats lookup so an earlier executable appearing on PATH
+// invalidates the session even when the previous launcher remains unchanged.
 func (c *cgoInputs) compilerChanged() bool {
-	return fingerprintLauncher(c.compiler) != c.launcher
+	for _, compiler := range c.compilers {
+		launcher, info := compilerLauncher(compiler.program, c.search)
+		if launcher != compiler.launcher || launcher != "" && (!os.SameFile(compiler.info, info) ||
+			compiler.info.Size() != info.Size() || compiler.info.Mode() != info.Mode() ||
+			!compiler.info.ModTime().Equal(info.ModTime())) {
+			return true
+		}
+	}
+	return false
 }
 
 // cgoInputsChanged reports whether a C-family file was added, removed or

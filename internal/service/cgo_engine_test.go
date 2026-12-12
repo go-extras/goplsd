@@ -36,15 +36,23 @@ func TestEngineCgoInputsInvalidateGeneratedFiles(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	wrapper := filepath.Join(t.TempDir(), "cc-wrapper")
+	wrapper := filepath.Join(t.TempDir(), "cc wrapper")
 	writeWrapper := func(value int) {
 		t.Helper()
 		script := "#!/bin/sh\nexec " + compiler + " -DWRAP_N=" + strconv.Itoa(value) + " \"$@\"\n"
-		c.Assert(os.WriteFile(wrapper, []byte(script), 0o700), qt.IsNil) // #nosec G306 -- the wrapper must be executable.
+		next := wrapper + ".new"
+		c.Assert(os.WriteFile(next, []byte(script), 0o700), qt.IsNil) // #nosec G306 -- the wrapper must be executable.
+		if previous, err := os.Stat(wrapper); err == nil {
+			// Replacement keeps the old size, mode, and mtime.
+			c.Assert(os.Chtimes(next, previous.ModTime(), previous.ModTime()), qt.IsNil)
+		} else {
+			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+		}
+		c.Assert(os.Rename(next, wrapper), qt.IsNil)
 	}
 	writeWrapper(0)
 	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
-		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{"CC": wrapper}}}})
+		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{"CC": strconv.Quote(wrapper)}}}})
 	write := func(name, text string) {
 		t.Helper()
 		path := filepath.Join(f.root, filepath.FromSlash(name))
