@@ -82,7 +82,11 @@ and #127. `TestMixedOperationsReuseOneAnalysis` runs MCP
 tools and LSP requests on one session after a diagnostics pass: with
 sharing they check nothing from syntax and run no analyzers, binding the
 shared results instead; without sharing the same mix checks 16 packages
-again. `serve
+again. `TestEngineErrorStatesAndFreshness` and its native twin check that a
+package with a type error still answers for its valid declarations and
+reports the error, that results after a save come only from the new
+snapshot with a new revision, and that a workspace whose `go.mod` cannot
+be parsed fails with `workspace_load_failed`. `serve
 --engine` selects the engine in production (see the
 [runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
 drains the shard and starts a new epoch with a fresh engine. Release
