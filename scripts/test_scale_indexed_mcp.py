@@ -93,15 +93,16 @@ class EngineArmTests(unittest.TestCase):
             started.append([str(part) for part in command])
             return Service()
 
+        args = self.args(engine=True)
         with mock.patch.object(benchmark.scale_request_path.subprocess, "Popen", popen), \
                 mock.patch.object(benchmark.scale, "wait_for_socket"):
-            with benchmark.scale_request_path.serve(self.args(engine=True), Path("/run"), {}, None):
+            with benchmark.scale_request_path.serve(args, Path("/run"), {}, None):
                 pass
         command, = started
         self.assertIn("--engine", command)
         self.assertIn("--share-packages", command)
         self.assertNotIn("--backend", command)
-        self.assertEqual(command[command.index("--go") + 1], "/sdk/bin/go")
+        self.assertEqual(command[command.index("--go") + 1], str(args.go))
 
     def test_product_registers_the_shared_gopls_profile(self):
         registered = {}

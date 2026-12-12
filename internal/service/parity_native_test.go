@@ -365,9 +365,9 @@ func (r *baselineRecording) setRoot(t *testing.T, root string) {
 		return
 	}
 	r.prefix = t.Name()
-	spellings := []string{keeper.FileURI(root), root}
+	spellings := []string{keeper.FileURI(root), root, filepath.ToSlash(root)}
 	if canonical, err := project.CanonicalPath(root); err == nil {
-		spellings = append(spellings, keeper.FileURI(canonical), canonical)
+		spellings = append(spellings, keeper.FileURI(canonical), canonical, filepath.ToSlash(canonical))
 	}
 	// Replace longer spellings first, so a URI is not half replaced.
 	slices.SortFunc(spellings, func(a, b string) int { return len(b) - len(a) })
