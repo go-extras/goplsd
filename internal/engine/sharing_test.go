@@ -210,7 +210,10 @@ func (s *session) pullDiagnostics(name string) string {
 func (s *session) workload() {
 	s.t.Helper()
 	c := qt.New(s.t)
-	use := sharedModule["use/use.go"]
+	// The buffer matches the saved file, as when an editor opens it.
+	data, err := os.ReadFile(filepath.Join(s.root, "use", "use.go"))
+	c.Assert(err, qt.IsNil)
+	use := string(data)
 	s.open("use/use.go", use)
 	locations := s.definition("use/use.go", use, "api.Answer()", len("api."))
 	c.Assert(locations, qt.HasLen, 1)
@@ -218,7 +221,9 @@ func (s *session) workload() {
 	c.Assert(s.pullDiagnostics("use/use.go"), qt.Not(qt.Contains), "error")
 
 	var references []location
-	api := sharedModule["api/api.go"]
+	data, err = os.ReadFile(filepath.Join(s.root, "api", "api.go"))
+	c.Assert(err, qt.IsNil)
+	api := string(data)
 	c.Assert(json.Unmarshal(s.call("textDocument/references", map[string]any{"textDocument": map[string]string{"uri": s.uri("api/api.go")},
 		"position": at(api, "func Answer", len("func ")), "context": map[string]bool{"includeDeclaration": true}}), &references), qt.IsNil)
 	c.Assert(references, qt.HasLen, 3)
