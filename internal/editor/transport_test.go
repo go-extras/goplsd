@@ -292,12 +292,36 @@ func TestEffectfulCommandsRefusedBeforeNativeDispatch(t *testing.T) {
 func TestParameterlessShutdownAndExitKeepNativeLifecycle(t *testing.T) {
 	c := qt.New(t)
 	f := proxy(t)
+	registry := f.session.registry
+	registry.mu.Lock()
+	registry.sessions[f.session.info.Handle] = f.session
+	registry.mu.Unlock()
+	binding, err := registry.Attach(t.Context(), f.session.info.Handle, "agent")
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(binding.Release(), qt.IsNil) })
+	metadata := f.session.metadata("agent")
 	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "shutdown"})
 	request := receive(t, f.backend, f.backendReader)
 	c.Assert(request.Method, qt.Equals, "shutdown")
 	send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": 1, "result": nil})
 	response := receive(t, f.editor, f.editorReader)
 	c.Assert(string(response.Result), qt.Equals, "null")
+	// The editor may delay exit after a successful shutdown response.
+	// Its existing and new MCP clients must already see a retired handle.
+	var stale *contract.Error
+	_, err = registry.Lookup(f.session.info.Handle)
+	c.Assert(err, qt.ErrorAs, &stale)
+	c.Assert(stale.Data().Code, qt.Equals, contract.CodeStaleGeneration)
+	_, err = registry.Attach(t.Context(), f.session.info.Handle, "late agent")
+	c.Assert(err, qt.ErrorAs, &stale)
+	c.Assert(stale.Data().Code, qt.Equals, contract.CodeStaleGeneration)
+	_, _, _, _, call, err := binding.begin(t.Context(), 0, 0)
+	c.Assert(call, qt.IsNil)
+	c.Assert(err, qt.ErrorAs, &stale)
+	c.Assert(stale.Data().Code, qt.Equals, contract.CodeStaleGeneration)
+	_, _, err = binding.PinDelivery(t.Context(), metadata)
+	c.Assert(err, qt.ErrorAs, &stale)
+	c.Assert(stale.Data().Code, qt.Equals, contract.CodeStaleGeneration)
 	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "exit"})
 	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "exit")
 }

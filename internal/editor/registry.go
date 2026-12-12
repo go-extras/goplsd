@@ -178,7 +178,7 @@ func (r *Registry) Lookup(handle string) (Info, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ctx.Err() != nil {
+	if s.ctx.Err() != nil || s.shutdown {
 		return Info{}, fail(contract.CodeStaleGeneration, s.info.Identity, nil)
 	}
 	return s.info, nil

@@ -947,6 +947,12 @@ func (s *session) readUp() error {
 			if request.method == "shutdown" && len(message.Error) == 0 {
 				s.mu.Lock()
 				s.shutdown = true
+				// Retire MCP clients before acknowledging shutdown. The LSP
+				// transport remains open to forward the editor's exit.
+				s.info.State = "closing"
+				for binding := range s.bindings {
+					binding.cancel()
+				}
 				s.mu.Unlock()
 			}
 			if request.editKind != "" && len(message.Error) == 0 && !bytes.Equal(message.Result, []byte("null")) {
