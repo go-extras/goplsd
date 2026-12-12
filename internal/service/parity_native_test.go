@@ -1144,7 +1144,7 @@ func runBaselineLSP(t *testing.T, ctx context.Context, f *editorFixture, e *base
 	})
 
 	// Notifications: their effect is observed through later requests.
-	symbol := func(t *testing.T, query string) string {
+	symbol := func(t *testing.T, ctx context.Context, query string) string {
 		t.Helper()
 		return string(e.call(t, ctx, "workspace/symbol", map[string]any{"query": query}))
 	}
@@ -1156,7 +1156,7 @@ func runBaselineLSP(t *testing.T, ctx context.Context, f *editorFixture, e *base
 		defer cancel()
 		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
-		for strings.Contains(symbol(t, query), query) != present {
+		for strings.Contains(symbol(t, wait, query), query) != present {
 			select {
 			case <-wait.Done():
 				t.Fatalf("workspace/symbol %s present=%t was not observed", query, !present)
@@ -1199,6 +1199,14 @@ func runBaselineLSP(t *testing.T, ctx context.Context, f *editorFixture, e *base
 		// The baseline answers a new, empty Go file by proposing its package
 		// clause; it does not reload the workspace for it.
 		c := qt.New(t)
+		diskSequence := func() uint64 {
+			var sum uint64
+			for _, info := range f.s.editors.List() {
+				sum += info.DiskSequence
+			}
+			return sum
+		}
+		observed := diskSequence()
 		created := filepath.Join(f.root, "created.go")
 		c.Assert(os.WriteFile(created, nil, 0o600), qt.IsNil)
 		t.Cleanup(func() {
@@ -1210,8 +1218,19 @@ func runBaselineLSP(t *testing.T, ctx context.Context, f *editorFixture, e *base
 		// its own disk observation, which a request refreshes; until then it
 		// declines an edit of a file it has not seen.
 		e.notify(t, ctx, "workspace/didChangeWatchedFiles", map[string]any{"changes": []any{map[string]any{"uri": e.uri("created.go"), "type": 1}}})
-		time.Sleep(manager.DefaultOptions().PollInterval)
-		symbol(t, "Describe")
+		// Wait until the editor session commits a disk observation made after
+		// the file was written; the file is the only change, so that
+		// observation includes it. Requests drive the observation.
+		wait, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		for diskSequence() == observed {
+			symbol(t, wait, "Describe")
+			select {
+			case <-wait.Done():
+				t.Fatal("the editor session did not observe the created file")
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
 		before := e.applyEdits(t)
 		e.notify(t, ctx, "workspace/didCreateFiles", map[string]any{"files": []any{map[string]any{"uri": e.uri("created.go")}}})
 		e.awaitApplyEdit(t, ctx, before)
