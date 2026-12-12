@@ -245,7 +245,8 @@ itself, then retire it or keep only the parts that B reuses.
    - every response meets the request deadline in both execution orders;
    - the baseline harness passes.
 
-   The resource and latency gates of #251 apply afterwards.
+   The resource and latency gates of #251 apply afterwards. Results are in
+   [Integrated slice](#integrated-slice).
 
 ## Prototype results
 
@@ -324,6 +325,23 @@ comparable with the prototype table. The remaining per-worktree cost is
 not shared yet:
 
 - The metadata graph and package handles belong to each view.
+
+## Integrated slice
+
+`TestEngineIntegratedSlice` runs delivery step 5 on one engine with sharing
+and no backend process. Three identical worktrees share a dependency
+module outside them. Each worktree is served through MCP (`go_search`,
+`go_diagnostics`, `go_symbol_references`, `go_file_context`), and the
+first two also through an editor (definition, hover, references). The
+worktrees are attached in the order 0, 1, 2 and, on a fresh engine, 2, 1,
+0. In both orders the first worktree checked 3 packages from syntax and
+ran 3 analyses, the next two checked and analyzed nothing, and the
+slowest response took about 50 ms against a 10 s deadline. With the probe
+on this repository, an added identical worktree costs 4.8% of the first
+session's live heap ([Shared analysis](#shared-analysis)), within the 10%
+limit, and the contract harness passes with and without sharing. The
+slice therefore meets its four conditions; the #251 gates are still to be
+measured on their own corpora and hosts.
 
 ## Counters and retention
 
