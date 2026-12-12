@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -327,6 +328,52 @@ type baselineEditor struct {
 	connection *baselineConnection
 	root       string
 	initialize json.RawMessage
+	recording  *baselineRecording
+}
+
+// baselineRecording keeps every harness result, keyed by subtest and
+// request, with the fixture's root replaced, so that two backends' runs can
+// be compared.
+type baselineRecording struct {
+	mu      sync.Mutex
+	prefix  string
+	root    []string
+	entries map[string][]string
+}
+
+func (r *baselineRecording) add(t *testing.T, request string, result []byte) {
+	if r == nil {
+		return
+	}
+	text := string(result)
+	for _, root := range r.root {
+		text = strings.ReplaceAll(text, root, "$ROOT")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.entries == nil {
+		r.entries = make(map[string][]string)
+	}
+	key := strings.TrimPrefix(t.Name(), r.prefix) + " " + request
+	r.entries[key] = append(r.entries[key], text)
+}
+
+// setRoot records the spellings of root that results may contain, and the
+// test that runs the harness, whose name the keys omit.
+func (r *baselineRecording) setRoot(t *testing.T, root string) {
+	if r == nil {
+		return
+	}
+	r.prefix = t.Name()
+	spellings := []string{keeper.FileURI(root), root}
+	if canonical, err := project.CanonicalPath(root); err == nil {
+		spellings = append(spellings, keeper.FileURI(canonical), canonical)
+	}
+	// Replace longer spellings first, so a URI is not half replaced.
+	slices.SortFunc(spellings, func(a, b string) int { return len(b) - len(a) })
+	r.mu.Lock()
+	r.root = spellings
+	r.mu.Unlock()
 }
 
 func (e *baselineEditor) uri(file string) string {
@@ -338,6 +385,17 @@ func (e *baselineEditor) document(file string) map[string]any {
 }
 
 func (e *baselineEditor) call(t *testing.T, ctx context.Context, method string, params any) json.RawMessage {
+	t.Helper()
+	var result json.RawMessage
+	err := e.client.Call(ctx, method, params, &result)
+	qt.New(t).Assert(err, qt.IsNil, qt.Commentf("%s: %v", method, errors.Unwrap(err)))
+	e.recording.add(t, method, result)
+	return result
+}
+
+// poll is call without recording, for requests repeated until a state is
+// observed.
+func (e *baselineEditor) poll(t *testing.T, ctx context.Context, method string, params any) json.RawMessage {
 	t.Helper()
 	var result json.RawMessage
 	err := e.client.Call(ctx, method, params, &result)
@@ -716,6 +774,7 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 		"all":     {GOWORK: "off", Settings: map[string]json.RawMessage{"mcpTools": mcpTools}},
 	}
 	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), setup)
+	setup.recording.setRoot(t, f.root)
 	for _, dir := range []string{"broken", "nested"} {
 		c.Assert(os.MkdirAll(filepath.Join(f.root, dir), 0o700), qt.IsNil)
 	}
@@ -732,10 +791,11 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 		t.Run(name, test)
 	}
 
-	runBaselineMCP(t, ctx, f, run)
+	runBaselineMCP(t, ctx, f, setup.recording, run)
 	options, ok := initialize["initializationOptions"].(map[string]any)
 	c.Assert(ok, qt.IsTrue)
 	e := openBaselineEditor(t, ctx, f, initialize, options)
+	e.recording = setup.recording
 	runBaselineInitialize(t, frozen, initialize, e)
 	runBaselineCodeActions(t, ctx, frozen, e, run)
 	runBaselineCommands(t, ctx, frozen, e, run)
@@ -745,6 +805,76 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 	runBaselineShutdown(t, ctx, f, e, initialize, run)
 
 	c.Assert(slices.Sorted(maps.Keys(seen)), qt.DeepEquals, baselineHarnessCases(frozen))
+}
+
+// The engine answers every case of the contract harness as the private
+// backend does, once the fixture root is replaced: both run the same gopls
+// source, so a difference is a defect of the engine or of its integration.
+func TestDifferentialSharedEngineBaseline(t *testing.T) {
+	if os.Getenv("GOPLSD_TEST_PRIVATE_GOPLS") == "" {
+		t.Skip("native private backend not selected")
+	}
+	c := qt.New(t)
+	native, engine := &baselineRecording{}, &baselineRecording{}
+	if !t.Run("native", func(t *testing.T) { runSharedEngineBaseline(t, editorFixtureSetup{recording: native}) }) {
+		return
+	}
+	if !t.Run("engine", func(t *testing.T) {
+		runSharedEngineBaseline(t, editorFixtureSetup{embedded: true, sharing: true, recording: engine})
+	}) {
+		return
+	}
+	c.Assert(slices.Sorted(maps.Keys(engine.entries)), qt.DeepEquals, slices.Sorted(maps.Keys(native.entries)))
+	for key, want := range native.entries {
+		got := engine.entries[key]
+		c.Assert(got, qt.HasLen, len(want), qt.Commentf("%s", key))
+		for i := range want {
+			c.Check(normalizeBaselineResult(t, key, got[i]), qt.Equals, normalizeBaselineResult(t, key, want[i]), qt.Commentf("%s", key))
+		}
+	}
+	t.Logf("compared %d recorded results", len(native.entries))
+}
+
+// baselineViewIDs match gopls view IDs, which count views per process: in
+// gopls.views results and as the first argument of view commands such as
+// gopls.assembly.
+var baselineViewIDs = regexp.MustCompile(`("ID":|"arguments":\[)"[0-9]+"`)
+
+// normalizeBaselineResult removes what may differ between two correct runs:
+// the order of elements that gopls returns in no defined order (inlay
+// hints, highlights, the sections of a file context), view IDs, and the
+// statistics of a process. Everything else must be equal.
+func normalizeBaselineResult(t *testing.T, key, result string) string {
+	t.Helper()
+	result = baselineViewIDs.ReplaceAllString(result, `$1"view"`)
+	switch {
+	case strings.Contains(key, "gopls.mem_stats"):
+		var stats map[string]json.RawMessage
+		qt.New(t).Assert(json.Unmarshal([]byte(result), &stats), qt.IsNil)
+		return strings.Join(slices.Sorted(maps.Keys(stats)), ",")
+	case strings.Contains(key, "gopls.workspace_stats"):
+		var stats map[string]json.RawMessage
+		qt.New(t).Assert(json.Unmarshal([]byte(result), &stats), qt.IsNil)
+		delete(stats, "Files") // counts every file of the process's cache
+		data, err := json.Marshal(stats)
+		qt.New(t).Assert(err, qt.IsNil)
+		return string(data)
+	}
+	var elements []json.RawMessage
+	if json.Unmarshal([]byte(result), &elements) == nil {
+		sorted := make([]string, len(elements))
+		for i, element := range elements {
+			sorted[i] = string(element)
+		}
+		slices.Sort(sorted)
+		return "[" + strings.Join(sorted, ",") + "]"
+	}
+	if json.Valid([]byte(result)) {
+		return result
+	}
+	lines := strings.Split(result, "\n")
+	slices.Sort(lines)
+	return strings.Join(lines, "\n")
 }
 
 // The capabilities that the editor receives through goplsd are the frozen
@@ -776,7 +906,7 @@ func runBaselineInitialize(t *testing.T, frozen *parity.Contract, initialize map
 	c.Assert(slices.Sorted(maps.Keys(got.Capabilities)), qt.DeepEquals, slices.Sorted(maps.Keys(want.Capabilities)))
 }
 
-func runBaselineMCP(t *testing.T, ctx context.Context, f *editorFixture, run func(string, func(*testing.T))) {
+func runBaselineMCP(t *testing.T, ctx context.Context, f *editorFixture, recording *baselineRecording, run func(string, func(*testing.T))) {
 	t.Helper()
 	session, closeSession := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Profile: "all"})
 	defer closeSession()
@@ -809,6 +939,7 @@ func runBaselineMCP(t *testing.T, ctx context.Context, f *editorFixture, run fun
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", toolText(result)))
 			c.Assert(toolText(result), qt.Contains, test.contains)
+			recording.add(t, test.tool, []byte(toolText(result)))
 		})
 	}
 	run("mcp/go_vulncheck", func(t *testing.T) {
@@ -1159,9 +1290,11 @@ func runBaselineLSP(t *testing.T, ctx context.Context, f *editorFixture, e *base
 	})
 
 	// Notifications: their effect is observed through later requests.
+	// symbol polls; the number of polls depends on timing, so they are not
+	// recorded. The cases assert the state that the polls wait for.
 	symbol := func(t *testing.T, ctx context.Context, query string) string {
 		t.Helper()
-		return string(e.call(t, ctx, "workspace/symbol", map[string]any{"query": query}))
+		return string(e.poll(t, ctx, "workspace/symbol", map[string]any{"query": query}))
 	}
 	// await waits up to a minute, so that one missing effect fails its own
 	// case instead of the remaining ones.

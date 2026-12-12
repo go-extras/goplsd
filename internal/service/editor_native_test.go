@@ -68,6 +68,8 @@ type editorFixtureSetup struct {
 	// private backend process; sharing enables its package sharing.
 	embedded bool
 	sharing  bool
+	// recording, when set, keeps the contract harness's results.
+	recording *baselineRecording
 }
 
 // editorFixtureDirs outlive a fixture when a test restarts the service over

@@ -64,6 +64,11 @@ directory; the factory refuses a profile whose Go executable is not the
 the profile's executable. The factory is also an `editor.Backend`: an
 editor session forwards its frames to an engine session over `net.Pipe`
 after the broker reads the session ID with `gopls/handshake`.
+`TestDifferentialSharedEngineBaseline`, which `make private-service` runs,
+records every result of the contract harness on the private backend and on
+the engine with sharing and compares them case by case. It normalizes only
+the fixture root, view IDs, the order of results that gopls leaves
+unspecified, and process statistics.
 `TestEngineSharedEngineBaseline` and
 `TestEngineSharedEngineBaselineWithSharing` run the whole contract harness
 on the engine in ordinary `go test`, without a backend executable, and
