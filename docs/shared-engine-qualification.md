@@ -7,7 +7,8 @@ the same change that explains why, before the affected cell is measured.
 This page fixes what the shared engine must be measured on and the numbers
 it must meet before it becomes the default. It does not report results. The
 procedure, hosts and evidence rules are those of #251 and #240; the corpora
-and scenarios come from #251 and the ten-repository matrix of #239.
+and scenarios come from #251 and the ten-repository matrix of #239. The
+[boundary results](shared-engine-boundary-results.md) record measured cohorts.
 
 ## Arms
 
@@ -54,7 +55,15 @@ python3 scripts/shared_index_oracle.py oracle ptah --go "$sdk_go" --prepared "$f
 python3 scripts/scale_indexed_boundary.py ptah --go "$sdk_go" --prepared "$fixture" \
   --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
   --oracle "$oracle" --arms shared-gopls shared-engine --repeats 5 --output "$result"
+python3 scripts/scale_indexed_boundary_report.py "$result" --candidate "$commit" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$report"
 ```
+
+The report verifies the frozen schedule, build revision, oracle, and backend
+manifest. It checks every completed observation's returned answer hashes
+against the oracle in query order. Each scenario reports a paired verdict for
+incremental CPU and for time to the eleventh worktree's first correct answer,
+retaining all five pairs, including invalid or missing denominators.
 
 For saved-file navigation and process-tree footprint on macOS, use the same
 fixture and oracle with `scripts/scale_agent_worktrees_darwin.py ptah`.

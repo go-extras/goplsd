@@ -16,6 +16,73 @@ import scale_indexed_boundary_report as report
 
 
 class BoundaryReportTests(unittest.TestCase):
+    def test_ptah_qualification_binds_artifacts_and_preserves_partial_verdicts(self):
+        manifest_path = boundary.oracle.BASE_MANIFEST.parents[1] / "qualification/shared-engine-ptah.json"
+        pin = json.loads(manifest_path.read_text(encoding="utf-8"))
+        protocol = json.loads(boundary.oracle.BASE_MANIFEST.read_text(encoding="utf-8"))
+        candidate = "a" * 40
+        engine, shared = boundary.benchmark.ENGINE, boundary.benchmark.SHARED
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            backend = path / "backend.json"
+            backend.write_text(json.dumps(dict(pin["qualification"]["backendManifest"], format=1,
+                                              binarySHA256="backend", goVersion="go version go1.27.5 darwin/arm64")))
+            tools = {"goVersion": "go1.27.5", "goExecutableSHA256": "sdk", "backendExecutableSHA256": "backend",
+                     "backendManifestSHA256": boundary.scale.digest(backend)}
+            oracle = path / "oracle.json"
+            fixture = {"corpus": "ptah", "manifestSHA256": boundary.scale.digest(manifest_path),
+                       "revision": protocol["corpora"]["ptah"]["revision"], "goExecutableSHA256": "sdk"}
+            answer = {"definition": [["main.go", 1, 0, 1, 2]], "references": []}
+            variants = {case: {"answers": [answer]} for case in report.ENGINE_CPU_LIMITS}
+            oracle.write_text(json.dumps(dict(fixture, smoke=False, indexTests=False, tools=tools, variants=variants)))
+            comparison = protocol["comparison"]
+            result = {"answerSHA256": boundary.scale.semantic_digest(answer)}
+            rows = [
+                {"repeat": repeat, "arm": arm, "scenario": scenario, "complete": True,
+                 "initial": [{"pairs": [result]}] * comparison["initialWorktrees"],
+                 "warm": [[result] * comparison["warmRoundsPerWorktree"]] * comparison["initialWorktrees"],
+                 "boundary": {"cpuSeconds": value, "background": [result] * comparison["initialWorktrees"],
+                              "added": {"firstCorrectMs": 1100 if arm == engine else 1000, "pairs": [result]}
+                              if scenario != "ten-only" else None}}
+                for repeat in range(5)
+                for arm, values in ((engine, (1, 2, 4, 5)), (shared, (1, 5, 5, 5)))
+                for scenario, value in zip(boundary.SCENARIOS, values, strict=True)
+            ]
+            raw = {
+                "fixture": fixture, "oracleSHA256": boundary.scale.digest(oracle), "oracleSmoke": False,
+                "indexTests": False, "profile": protocol["profile"]["environment"], "tools": tools,
+                "backendManifestSHA256": tools["backendManifestSHA256"], "host": {"system": "Darwin"},
+                "broker": {"build": f"\tbuild\tvcs.revision={candidate}\n\tbuild\tvcs.modified=false", "sha256": "broker"},
+                "harnessSHA256": "harness", "arms": [engine, shared], "scenarios": list(boundary.SCENARIOS),
+                "repeats": 5, "initialContexts": 10, "backgroundPairs": 10, "observations": rows,
+                "cacheState": "per-cell copy of prepared Go caches; fresh gopls analysis cache",
+                **{field: comparison[field] for field in (
+                    "queryWorkers", "warmRoundsPerWorktree", "scheduledInitialAdmissionSpacingSeconds",
+                )},
+            }
+            verdict = report.qualify_ptah(raw, oracle, backend, candidate)
+            self.assertEqual(verdict["cellsCompleted"], 40)
+            self.assertEqual({name: row["status"] for name, row in verdict["incrementalCPUGates"].items()},
+                             {"identical": "PASS", "body": "FAIL", "api": "PASS"})
+            self.assertEqual(verdict["oracleAnswerGate"]["status"], "PASS")
+            self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["medianRatio"], 1.1)
+            self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["status"], "PASS")
+            rows[1]["boundary"]["background"][0] = {"answerSHA256": "wrong"}
+            with self.assertRaisesRegex(ValueError, "match the oracle query schedule"):
+                report.qualify_ptah(raw, oracle, backend, candidate)
+            rows[1]["boundary"]["background"][0] = result
+            rows.pop()
+            partial = report.qualify_ptah(raw, oracle, backend, candidate)
+            self.assertEqual(partial["oracleAnswerGate"]["status"], "BLOCKED")
+            self.assertEqual(partial["firstCorrectAnswerGates"]["api"]["status"], "BLOCKED")
+            self.assertEqual(partial["incrementalCPUGates"]["api"]["status"], "BLOCKED")
+            self.assertEqual(len(partial["incrementalCPUGates"]["api"]["pairs"]), 5)
+            with self.assertRaisesRegex(ValueError, "specified clean revision"):
+                report.qualify_ptah(raw, oracle, backend, "b" * 40)
+            backend.write_text(backend.read_text() + "\n")
+            with self.assertRaisesRegex(ValueError, "must match the frozen Ptah plan"):
+                report.qualify_ptah(raw, oracle, backend, candidate)
+
     def test_frozen_cell_seeds_private_caches_and_verifies_each_warm_round(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
