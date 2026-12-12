@@ -39,6 +39,8 @@ processes, so it needs no `--backend` or `--backend-manifest` (#341):
 ./bin/goplsd serve --engine --go /absolute/path/to/go
 ```
 
+For an OS-managed service, see [installing the embedded engine](install.md#install-the-embedded-engine-experimental).
+
 Contexts, MCP tools, editor sessions and attached agents behave as with the
 private backend; the [shared engine contract](shared-engine-contract.md)
 harness passes on it. Add `--share-packages` to let worktrees that hold the

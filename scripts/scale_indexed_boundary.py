@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure production indexed MCP and shared gopls at the 10-to-11 boundary."""
+"""Measure the 10-to-11 worktree boundary against a shared gopls daemon."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -22,6 +22,7 @@ import shared_index_oracle as oracle
 
 
 ARMS = (benchmark.INDEXED, benchmark.SHARED)
+AVAILABLE_ARMS = (*ARMS, benchmark.ENGINE)
 SCENARIOS = ("ten-only", "identical", "body", "api")
 
 
@@ -136,13 +137,14 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added):
             "pairs": answers,
         }
 
-    workers = len(clients) + int(added is not None)
+    protocol = getattr(args, "frozen_comparison", None)
+    workers = (protocol["queryWorkers"] if protocol else len(clients)) + int(added is not None)
     with added_stack, ThreadPoolExecutor(max_workers=workers) as pool:
+        added_job = pool.submit(addition) if added is not None else None
         background_jobs = [
             pool.submit(background, client, probes)
             for client, probes in zip(clients, initial, strict=True)
         ]
-        added_job = pool.submit(addition) if added is not None else None
         started = time.monotonic_ns()
         before = begin_boundary(begin, tree)
         background_answers = [job.result() for job in background_jobs]
@@ -161,11 +163,14 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added):
 def execute_cell(args, arm, scenario, initial, added):
     with tempfile.TemporaryDirectory(prefix="goplsd-boundary-", dir=args.runtime_parent) as scratch:
         runtime = Path(scratch).resolve()
-        env = oracle.environment(runtime, args.go, runtime)
-        env.update(
-            GOCACHE=str(args.prepared / "gocache"),
-            GOMODCACHE=str(args.prepared / "modcache"),
-        )
+        env = oracle.environment(runtime, args.go, runtime, analysis_target=getattr(args, "analysis_target", None))
+        if getattr(args, "workspace", False):
+            env.pop("GOWORK", None)
+        protocol = getattr(args, "frozen_comparison", None)
+        if protocol:
+            shared.seed_caches(args.prepared, runtime)
+        else:
+            env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
         with Tree(args.backend) as tree, resource_guard(tree, args.backend) as (guard, start_guard):
             if start_guard is not None:
                 start_guard()
@@ -174,22 +179,31 @@ def execute_cell(args, arm, scenario, initial, added):
             ), ExitStack() as stack:
                 clients = []
                 readiness = []
-                for probes in initial:
+                start = time.monotonic()
+                for number, probes in enumerate(initial):
+                    if protocol:
+                        scheduled = number * protocol["scheduledInitialAdmissionSpacingSeconds"]
+                        time.sleep(max(0, start + scheduled - time.monotonic()))
+                        offset = time.monotonic() - start
                     client, row = initialize_client(stack, args, env, runtime, arm, probes, tree)
+                    if protocol:
+                        row.update(scheduledOffsetMs=scheduled * 1000, actualStartOffsetMs=offset * 1000)
                     clients.append(client)
                     readiness.append(row)
+                if protocol:
+                    def warm(client, probes):
+                        return [benchmark.observe_query(client, probes[index % len(probes)])
+                                for index in range(protocol["warmRoundsPerWorktree"])]
+
+                    with ThreadPoolExecutor(max_workers=protocol["queryWorkers"]) as pool:
+                        jobs = [pool.submit(warm, client, probes) for client, probes in zip(clients, initial, strict=True)]
+                        warm_answers = [job.result() for job in jobs]
                 time.sleep(args.settle_seconds)
-                service_before = (
-                    benchmark.service_state(args, runtime, env)
-                    if arm in benchmark.INDEXED_ARMS else None
-                )
+                service_before = service_state(args, runtime, env, arm, len(initial))
                 measured = boundary(args, env, runtime, arm, tree, clients, initial, added)
-                service_after = (
-                    benchmark.service_state(args, runtime, env)
-                    if arm in benchmark.INDEXED_ARMS else None
-                )
                 expected_contexts = len(initial) + int(added is not None)
-                if service_after is not None and (
+                service_after = service_state(args, runtime, env, arm, expected_contexts)
+                if arm in benchmark.INDEXED_ARMS and (
                     service_after["indexedContexts"] != expected_contexts
                     or service_after["nativeBackends"]
                     or service_after["nativeSessions"]
@@ -206,6 +220,8 @@ def execute_cell(args, arm, scenario, initial, added):
                     "serviceAfter": service_after,
                     "complete": complete,
                 }
+                if protocol:
+                    result["warm"] = warm_answers
                 if not complete:
                     result["failure"] = "invalid process-tree CPU measurement"
                 if guard is not None:
@@ -219,9 +235,38 @@ def execute_cell(args, arm, scenario, initial, added):
                 return result
 
 
-def summarize(rows):
+def service_state(args, runtime, env, arm, expected_sessions):
+    if arm in benchmark.INDEXED_ARMS:
+        return benchmark.service_state(args, runtime, env)
+    if arm == benchmark.ENGINE:
+        return benchmark.engine_state(args, runtime, env, expected_sessions)
+    return None
+
+
+def paired_engine_cpu(rows, scenario, repeats):
+    """Reduce only same-round increments, retaining invalid denominators."""
+    completed = {
+        (row["repeat"], row["arm"], row["scenario"]): row["boundary"].get("cpuSeconds")
+        for row in rows if row.get("complete")
+    }
+    pairs = []
+    for repeat in repeats:
+        def increment(arm):
+            before, after = (completed.get((repeat, arm, case)) for case in ("ten-only", scenario))
+            return after - before if valid_cpu_seconds(before) and valid_cpu_seconds(after) else None
+
+        candidate, baseline = increment(benchmark.ENGINE), increment(benchmark.SHARED)
+        ratio = candidate / baseline if candidate is not None and candidate >= 0 and baseline is not None and baseline > 0 else None
+        pairs.append({"repeat": repeat, "engineCPUSeconds": candidate, "sharedGoplsCPUSeconds": baseline,
+                      "ratio": ratio if valid_cpu_seconds(ratio) else None})
+    ratios = [pair["ratio"] for pair in pairs if pair["ratio"] is not None]
+    return {"pairs": pairs, "medianRatio": statistics.median(ratios) if ratios and len(ratios) == len(pairs) else None}
+
+
+def summarize(rows, repeats=None):
     result = {}
-    for arm in ARMS:
+    has_engine = any(row["arm"] == benchmark.ENGINE for row in rows)
+    for arm in AVAILABLE_ARMS if has_engine else ARMS:
         by_scenario = {}
         baselines = {
             row["repeat"]: row["boundary"]["cpuSeconds"]
@@ -264,20 +309,36 @@ def summarize(rows):
             if indexed_delta is not None and indexed_delta >= 0 and control_delta is not None and control_delta > 0
             else None
         )
+    if has_engine:
+        rounds = range(repeats) if repeats is not None else sorted({row["repeat"] for row in rows})
+        result["engineIncrementalCPU"] = {
+            scenario: paired_engine_cpu(rows, scenario, rounds) for scenario in SCENARIOS if scenario != "ten-only"
+        }
     return result
 
 
 def evaluate(args):
-    prepared = oracle.verify_prepared(args.prepared, args.corpus)
+    analysis_target = getattr(args, "analysis_target", None)
+    prepared = oracle.verify_prepared(args.prepared, args.corpus, analysis_target, go=args.go)
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
     tools = oracle.validate_tools(args, exact=True, expected=expected["tools"])
+    protocol = oracle.manifest()
     if (
         expected["tools"] != tools
         or expected["corpus"] != args.corpus
         or expected["manifestSHA256"] != prepared["manifestSHA256"]
+        or expected.get("analysisTarget") != analysis_target
     ):
         raise ValueError("fixture, oracle, and measured tools must match")
     fixture = oracle.query_fixture(args.corpus)
+    args.index_tests = expected.get("indexTests", False)
+    args.workspace = fixture.get("workspace", False)
+    if protocol.get("qualification", {}).get("backendManifest"):
+        if expected.get("smoke") or expected.get("layoutProbeSHA256") or args.index_tests != protocol["profile"]["tests"]:
+            raise ValueError("oracle must use the frozen test scope, probes, and backend")
+        args.frozen_comparison = protocol["comparison"]
+    else:
+        args.frozen_comparison = None
     initial = [
         shared.probes(args.prepared / f"w{number:02}", fixture, expected["variants"]["identical"])
         for number in range(1, 11)
@@ -308,6 +369,24 @@ def evaluate(args):
         "experimentalArtifactStore": args.experimental_artifact_store,
         "observations": [],
     }
+    engine_run = benchmark.ENGINE in args.arms
+    if engine_run:
+        profile = dict(protocol["profile"]["environment"])
+        if analysis_target:
+            profile["GOOS"], profile["GOARCH"] = analysis_target.split("/")
+        if args.workspace:
+            profile.pop("GOWORK", None)
+        header.update(host=scale.host_info(), profile=profile, indexTests=args.index_tests,
+                      workspace=args.workspace, oracleSmoke=expected.get("smoke", False),
+                      cacheState="shared prepared Go build cache; fresh gopls analysis cache per cell",
+                      routingHarnessSHA256=scale.digest(Path(benchmark.__file__)))
+        if args.frozen_comparison:
+            header.update(
+                cacheState="per-cell copy of prepared Go caches; fresh gopls analysis cache",
+                queryWorkers=args.frozen_comparison["queryWorkers"],
+                warmRoundsPerWorktree=args.frozen_comparison["warmRoundsPerWorktree"],
+                scheduledInitialAdmissionSpacingSeconds=args.frozen_comparison["scheduledInitialAdmissionSpacingSeconds"],
+            )
     result = header
     if args.resume:
         result = json.loads(args.output.read_text(encoding="utf-8"))
@@ -329,6 +408,7 @@ def evaluate(args):
                 if key in completed:
                     continue
                 print(f"run {repeat + 1}/{args.repeats} {arm} {scenario}", flush=True)
+                load_before = os.getloadavg() if engine_run else None
                 try:
                     row = execute_cell(args, arm, scenario, initial, additions[scenario])
                 except scale.ResourceGuardStop as exc:
@@ -338,8 +418,10 @@ def evaluate(args):
                     row = {"arm": arm, "scenario": scenario, "complete": False,
                            **scale_worktrees.failure(exc)}
                 row["repeat"] = repeat
+                if load_before is not None:
+                    row.update(loadBefore=list(load_before), loadAfter=list(os.getloadavg()))
                 result["observations"].append(row)
-                result["summary"] = summarize(result["observations"])
+                result["summary"] = summarize(result["observations"], args.repeats)
                 pending = args.output.with_suffix(".pending")
                 scale.dump(pending, result)
                 pending.replace(args.output)
@@ -360,7 +442,9 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", type=scale.absolute_program, required=True)
-    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    parser.add_argument("--arms", nargs="+", choices=AVAILABLE_ARMS, default=list(ARMS))
+    parser.add_argument("--analysis-target", choices=oracle.ANALYSIS_TARGETS,
+                        help="use a fixture and oracle qualified for this analysis target")
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--settle-seconds", type=float, default=1.0)

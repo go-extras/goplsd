@@ -43,6 +43,15 @@ def manifest():
     overlay = json.loads(MANIFEST.read_text(encoding="utf-8"))
     if overlay.get("format") != 1 or overlay.get("baseManifestSHA256") != scale.digest(BASE_MANIFEST):
         raise ValueError("qualification manifest does not match the frozen base manifest")
+    protocol["qualification"] = overlay.get("qualification", {})
+    if "frozenCorpus" in overlay:
+        name = overlay["frozenCorpus"]
+        if "corpus" in overlay or not isinstance(name, str) or name not in protocol["corpora"]:
+            raise ValueError("qualification must select exactly one existing frozen corpus")
+        if "moduleMode" in protocol["qualification"]:
+            raise ValueError("qualification must retain the frozen corpus module mode")
+        protocol["corpora"] = {name: protocol["corpora"][name]}
+        return protocol
     corpus = overlay.get("corpus")
     if not isinstance(corpus, dict) or not isinstance(corpus.get("name"), str):
         raise ValueError("qualification manifest has no named corpus")
@@ -50,7 +59,6 @@ def manifest():
     if name in protocol["corpora"]:
         raise ValueError("qualification corpus must not replace a frozen corpus")
     protocol["corpora"] = {name: {key: value for key, value in corpus.items() if key != "name"}}
-    protocol["qualification"] = overlay.get("qualification", {})
     module_mode = protocol["qualification"].get("moduleMode", "readonly")
     if module_mode not in ("readonly", "vendor"):
         raise ValueError("unsupported qualification module mode")
@@ -238,12 +246,14 @@ def prepare(args):
             replace(root, mutation)
         prepare_exports(root)
     result = {"corpus": args.corpus, "revision": revision, "manifestSHA256": scale.digest(MANIFEST)}
+    if protocol.get("qualification", {}).get("backendManifest"):
+        result["goExecutableSHA256"] = scale.digest(args.go)
     if analysis_target:
         result["analysisTarget"] = analysis_target
     scale.dump(prepared / "fixture.json", result)
 
 
-def verify_prepared(prepared, corpus, analysis_target=None):
+def verify_prepared(prepared, corpus, analysis_target=None, *, go=None):
     protocol = manifest()
     info = json.loads((prepared / "fixture.json").read_text(encoding="utf-8"))
     fixture = protocol["corpora"][corpus]
@@ -251,6 +261,10 @@ def verify_prepared(prepared, corpus, analysis_target=None):
             or info.get("analysisTarget") != analysis_target
             or ("revision" in fixture and fixture["revision"] != info["revision"])):
         raise ValueError("prepared fixture differs from the protocol")
+    if protocol.get("qualification", {}).get("backendManifest") and (
+        go is None or info.get("goExecutableSHA256") != scale.digest(go)
+    ):
+        raise ValueError("prepared fixture used a different Go executable")
     initial = protocol["comparison"]["initialWorktrees"]
     cases = {f"w{number:02}": [] for number in range(1, initial + 1)}
     cases.update(fixture["variants"])
@@ -366,14 +380,18 @@ def normalize(root, selected, items):
 
 
 class Native:
-    def __init__(self, peer, root, tags, include_tests=False, workspace=False):
+    def __init__(self, peer, root, tags, include_tests=False, workspace=False, *, managed_profile=False):
         self.peer = peer
         self.root = root
         self.tags = tags
         self.include_tests = include_tests
         self.env = scale.profile(root) if workspace else None
+        self.managed_profile = managed_profile
 
     def initialize(self):
+        if self.managed_profile:
+            # The broker owns the registered environment and build flags.
+            return self.peer.initialize(self.root)
         return self.peer.initialize(self.root, env=self.env, options={"buildFlags": ["-tags=" + ",".join(self.tags)]})
 
     def query(self, query, point):
@@ -459,17 +477,34 @@ def negative_verifier_controls(root, selected, answer, foreign):
 
 def validate_tools(args, exact, expected=None):
     protocol = manifest()
+    qualification = protocol.get("qualification", {})
+    backend_pin = qualification.get("backendManifest")
+    pinned_version = qualification.get("goVersion")
+    if expected is not None and pinned_version and expected.get("goVersion") != pinned_version:
+        raise ValueError("oracle Go version differs from the qualification")
     expected = expected or {
-        "goVersion": protocol["toolchain"]["version"],
+        "goVersion": pinned_version or protocol["toolchain"]["version"],
         "goExecutableSHA256": protocol["toolchain"]["executableSHA256"],
         "backendExecutableSHA256": protocol["gopls"]["executableSHA256"],
     }
-    go_version = scale.run(args.go, "version").split()[2]
+    env = dict(os.environ, GOTOOLCHAIN="local", GOENV="off") if pinned_version else None
+    go_version = scale.run(args.go, "version", env=env).split()[2]
     if go_version != expected["goVersion"]:
         raise ValueError("Go version differs from the frozen protocol")
     tools = {"goVersion": go_version, "goExecutableSHA256": scale.digest(args.go)}
     if args.backend:
         tools["backendExecutableSHA256"] = scale.digest(args.backend)
+        if backend_pin:
+            path = getattr(args, "manifest", None) or args.backend.with_name(args.backend.name + ".manifest.json")
+            data = path.read_bytes()
+            sidecar = json.loads(data)
+            if (sidecar.get("format") != 1
+                    or sidecar.get("binarySHA256") != tools["backendExecutableSHA256"]
+                    or any(sidecar.get(key) != value for key, value in backend_pin.items())):
+                raise ValueError("gopls executable or build manifest differs from the qualification")
+            if pinned_version and sidecar.get("goVersion", "").split()[2:3] != [pinned_version]:
+                raise ValueError("gopls build used a different Go version from the qualification")
+            tools["backendManifestSHA256"] = hashlib.sha256(data).hexdigest()
     if exact and tools != expected:
         raise ValueError("Go or gopls executable differs from the frozen protocol")
     return tools
@@ -1039,11 +1074,13 @@ def main(argv=None):
     if argv[:1] == ["campaign-host-report"]:
         import acceptance_suite
         return acceptance_suite.host_report(argv[1:])
+    protocol = manifest()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "oracle"))
-    parser.add_argument("corpus", choices=manifest()["corpora"])
+    parser.add_argument("corpus", choices=protocol["corpora"])
     parser.add_argument("--go", default="go")
     parser.add_argument("--backend", type=scale.absolute_program)
+    parser.add_argument("--backend-manifest", dest="manifest", type=Path)
     parser.add_argument("--prepared", type=Path, required=True)
     parser.add_argument("--analysis-target", choices=ANALYSIS_TARGETS,
                         help="select a target for a separate, target-qualified fixture and oracle")
@@ -1055,6 +1092,11 @@ def main(argv=None):
     parser.add_argument("--index-tests", action="store_true",
                         help="retain selected test files and native references in the independent oracle")
     args = parser.parse_args(argv)
+    qualification = protocol.get("qualification", {})
+    if qualification.get("backendManifest") and (
+        args.smoke or args.layout_study or args.index_tests != protocol["profile"]["tests"]
+    ):
+        parser.error("this qualification requires the frozen test scope, probes, and backend")
     args.prepared = args.prepared.resolve()
     args.go = scale.resolve_go(scale.absolute_program(args.go))
     if args.action == "prepare":
@@ -1063,9 +1105,9 @@ def main(argv=None):
         return
     if not args.backend or not args.output:
         parser.error("oracle requires --backend and --output")
-    record_tools = manifest().get("qualification", {}).get("recordExecutableDigests", False)
+    record_tools = qualification.get("recordExecutableDigests", False)
     tools = validate_tools(args, exact=not args.smoke and not record_tools)
-    verify_prepared(args.prepared, args.corpus, args.analysis_target)
+    verify_prepared(args.prepared, args.corpus, args.analysis_target, go=args.go)
     with tempfile.TemporaryDirectory(prefix="si-oracle-") as scratch:
         result = precompute(args, Path(scratch))
     output = {"tools": tools, "corpus": args.corpus, "manifestSHA256": scale.digest(MANIFEST),

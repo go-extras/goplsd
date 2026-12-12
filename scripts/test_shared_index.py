@@ -17,6 +17,61 @@ import shared_index_report as report
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_shared_engine_qualification_preserves_frozen_ptah_workload(self):
+        overlay = oracle.ACCEPTANCE_SOURCES.with_name("shared-engine-ptah.json")
+        base = json.loads(oracle.BASE_MANIFEST.read_text(encoding="utf-8"))
+        with patch.object(oracle, "MANIFEST", overlay):
+            qualified = oracle.manifest()
+        qualification = qualified.pop("qualification")
+        self.assertEqual(list(qualified["corpora"]), ["ptah"])
+        base["corpora"] = {"ptah": base["corpora"]["ptah"]}
+        self.assertEqual(qualified, base)
+        self.assertEqual(qualification["backendManifest"]["variant"], "v0.24.0-goplsd.4")
+        self.assertEqual(qualification["backendManifest"]["patchSHA256"], scale.digest(
+            oracle.BASE_MANIFEST.parents[2] / "patches/gopls-v0.24.0-private-mcp.patch"
+        ))
+
+    def test_shared_engine_qualification_binds_sdk_and_backend_across_replays(self):
+        overlay = oracle.ACCEPTANCE_SOURCES.with_name("shared-engine-ptah.json")
+        with tempfile.TemporaryDirectory() as scratch, patch.object(oracle, "MANIFEST", overlay):
+            go, backend = Path(scratch) / "go", Path(scratch) / "gopls"
+            go.write_bytes(b"synthetic SDK")
+            backend.write_bytes(b"synthetic gopls")
+            sidecar = backend.with_name("gopls.manifest.json")
+            version = "go version go1.27.5 darwin/arm64"
+            pin = oracle.manifest()["qualification"]["backendManifest"]
+            sidecar.write_text(json.dumps(dict(pin, format=1, binarySHA256=scale.digest(backend),
+                                              goVersion=version)), encoding="utf-8")
+            args = SimpleNamespace(go=go, backend=backend)
+            with patch.object(scale, "run", return_value=version) as run:
+                tools = oracle.validate_tools(args, exact=False)
+                self.assertEqual(run.call_args.kwargs["env"]["GOTOOLCHAIN"], "local")
+                self.assertEqual(tools["backendManifestSHA256"], scale.digest(sidecar))
+                self.assertEqual(oracle.validate_tools(args, exact=True, expected=tools), tools)
+                with self.assertRaisesRegex(ValueError, "oracle Go version differs"):
+                    oracle.validate_tools(args, exact=True, expected=dict(tools, goVersion="go1.27.4"))
+                sidecar.write_text(sidecar.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "differs from the frozen protocol"):
+                    oracle.validate_tools(args, exact=True, expected=tools)
+                backend.write_bytes(b"replacement gopls")
+                with self.assertRaisesRegex(ValueError, "gopls executable or build manifest differs"):
+                    oracle.validate_tools(args, exact=False)
+
+    def test_shared_engine_qualification_rejects_a_mismatched_preparation_sdk(self):
+        overlay = oracle.ACCEPTANCE_SOURCES.with_name("shared-engine-ptah.json")
+        with tempfile.TemporaryDirectory() as scratch, patch.object(oracle, "MANIFEST", overlay):
+            prepared = Path(scratch)
+            scale.dump(prepared / "fixture.json", {
+                "corpus": "ptah",
+                "revision": oracle.manifest()["corpora"]["ptah"]["revision"],
+                "manifestSHA256": scale.digest(overlay),
+                "goExecutableSHA256": "0" * 64,
+            })
+            go = prepared / "go"
+            go.write_bytes(b"wrong SDK")
+            with self.assertRaisesRegex(ValueError, "different Go executable"):
+                oracle.verify_prepared(prepared, "ptah", go=go)
+
     def test_qualification_manifest_adds_one_corpus_without_mutating_the_frozen_manifest(self):
         base_digest = scale.digest(oracle.BASE_MANIFEST)
         overlay = {

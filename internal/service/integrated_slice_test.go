@@ -51,7 +51,7 @@ func runIntegratedSlice(t *testing.T, order []int) {
 	c.Assert(os.WriteFile(filepath.Join(dependency, "dep.go"), []byte("package slicedep\n\n// Value is shared by every worktree.\nfunc Value() int { return 7 }\n\n// run "+nonce+"\n"), 0o600), qt.IsNil)
 	files := map[string]string{
 		"go.mod":      "module example.com/editorfixture\n\ngo 1.26.11\n\nrequire example.com/slicedep v0.0.0\n\nreplace example.com/slicedep => " + filepath.ToSlash(dependency) + "\n",
-		"api.go":      editorSource("Disk") + "\n// run " + nonce + "\n",
+		"api.go":      editorSource("Disk"), // openEditorAt opens exactly these saved bytes.
 		"external.go": "package fixture\n\nimport \"example.com/slicedep\"\n\n// Uses calls the dependency.\nfunc Uses() int { return slicedep.Value() + len(\"" + nonce + "\") }\n",
 		"lint.go":     "package fixture\n\n// Tail drops the first element.\nfunc Tail(s []int) []int { return s[1:len(s)] }\n",
 	}

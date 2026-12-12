@@ -289,5 +289,16 @@ func runEditorSignatureRefactorings(t *testing.T, setup editorFixtureSetup) {
 		c.Assert(err, qt.IsNil)
 		c.Assert(string(data), qt.Equals, text, qt.Commentf("%s", file))
 	}
-	c.Assert(client.Close(ctx), qt.IsNil)
+	closeRefactoringEditor(t, ctx, client)
+}
+
+// Refactoring can leave compiler or analyzer work to join during shutdown.
+// Use the editor protocol with its own deadline after exercising the edits.
+func closeRefactoringEditor(t *testing.T, parent context.Context, client *keeper.Client) {
+	t.Helper()
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	c.Assert(client.Call(ctx, "shutdown", nil, nil), qt.IsNil)
+	c.Assert(client.Notify(ctx, "exit", nil), qt.IsNil)
 }

@@ -108,7 +108,10 @@ Go files that use cgo without separate C-family files; see the
 [architecture page](shared-engine-architecture.md#cgo-inputs). `serve
 --engine` selects the engine in production (see the
 [runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
-drains the shard and starts a new epoch with a fresh engine. Release
+drains the shard and starts a new epoch with a fresh engine.
+`daemon install --engine` and `daemon update --engine` stage just the broker.
+`TestNativeInstalledEngineWithoutBackend` covers the installed engine's MCP
+path and checks that update and rollback restore the selected sharing mode. Release
 bundles accept exactly the module-version replacements in `go.mod`, never a
 local directory.
 

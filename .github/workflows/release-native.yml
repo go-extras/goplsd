@@ -380,18 +380,28 @@ jobs:
           # gets its own test binary and timeout. A timeout panic skips test
           # cleanup and would leave a registered user service behind.
           packages=()
+          service_package=
           while IFS= read -r package; do
-            if [[ "$package" != */internal/userdaemon ]]; then
-              packages+=("$package")
-            fi
+            case "$package" in
+              */internal/userdaemon) ;;
+              */internal/service) service_package="$package" ;;
+              *) packages+=("$package") ;;
+            esac
           done < <(go list ./internal/...)
-          if (( ${#packages[@]} == 0 )); then
-            echo "::error::No native test packages were listed."
+          if (( ${#packages[@]} == 0 )) || [[ -z "$service_package" ]]; then
+            echo "::error::The native package list is incomplete."
             exit 1
           fi
-          # Sustained use has a separate, required run for qualification.
-          # Leave no intentional skip for that test in the native smoke log.
-          go test "${race[@]}" -json -count=1 -timeout=12m -skip '^TestNativeSoak$' "${packages[@]}" >"dist/native-$TARGET.jsonl" || status=$?
+          go test "${race[@]}" -json -count=1 -timeout=12m "${packages[@]}" >"dist/native-$TARGET.jsonl" || status=$?
+          # The service suite includes the cgo, editor and MCP contracts. On
+          # slower runners it can spend more than twelve minutes progressing
+          # through those cases. Give it its own process and outer deadline;
+          # the tests retain their per-request and per-scenario deadlines.
+          service_status=0
+          go test "${race[@]}" -json -count=1 -timeout=18m -skip '^TestNativeSoak$' "$service_package" >>"dist/native-$TARGET.jsonl" || service_status=$?
+          if [[ "$status" == 0 ]]; then
+            status="$service_status"
+          fi
           if [[ "$status" != 0 ]]; then
             python scripts/report-native-test-failure.py "dist/native-$TARGET.jsonl" || tail -100 "dist/native-$TARGET.jsonl" || true
           fi

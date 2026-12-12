@@ -217,5 +217,5 @@ func runEditorExtractToNewFile(t *testing.T, setup editorFixtureSetup) {
 		_, err := os.Lstat(name)
 		c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	}
-	c.Assert(client.Close(ctx), qt.IsNil)
+	closeRefactoringEditor(t, ctx, client)
 }

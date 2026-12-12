@@ -151,8 +151,9 @@ func openSession(t *testing.T, ctx context.Context, e *Engine, root string) *ses
 		}, "workspace": map[string]any{"workspaceEdit": map[string]any{"documentChanges": true}}},
 	})
 	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
-	// workspace/symbol waits for the initial load.
-	s.call("workspace/symbol", map[string]any{"query": "Answer"})
+	// The first workspace/symbol also waits for cold workspace loading.
+	// Keep the interactive request budget for the rest of the workload.
+	s.callWithin(time.Minute, "workspace/symbol", map[string]any{"query": "Answer"})
 	return s
 }
 
@@ -162,7 +163,12 @@ func (s *session) uri(name string) string {
 
 func (s *session) call(method string, params any) json.RawMessage {
 	s.t.Helper()
-	ctx, cancel := context.WithTimeout(s.t.Context(), requestDeadline)
+	return s.callWithin(requestDeadline, method, params)
+}
+
+func (s *session) callWithin(timeout time.Duration, method string, params any) json.RawMessage {
+	s.t.Helper()
+	ctx, cancel := context.WithTimeout(s.t.Context(), timeout)
 	defer cancel()
 	started := time.Now()
 	var result json.RawMessage

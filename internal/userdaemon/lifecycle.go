@@ -127,6 +127,7 @@ func (m *Manager) status(parent context.Context, state installation) Status {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	result := Status{SchemaVersion: schemaVersion, Installed: true, Platform: state.Platform, Label: state.Label, Domain: domain(state), Definition: definitionPath(state), Login: state.Login, Version: state.Active.Version, Executable: m.binary(state.Active, "goplsd"), Go: state.Go, RuntimeDir: state.RuntimeDir, ConfigDir: state.ConfigDir}
+	result.Engine, result.SharePackages = state.Active.embedded(), state.Active.sharePackages()
 	if state.Previous != nil {
 		result.Previous = state.Previous.Version
 	}
@@ -418,5 +419,9 @@ func (m *Manager) Run(ctx context.Context, diagnostics io.Writer) (err error) {
 	if _, err := probeExecutable(ctx, state.Go, append(slices.Clone(state.Environment), "GOTOOLCHAIN=local", "GOENV=off"), "version"); err != nil {
 		return fmt.Errorf("configured Go launcher is unavailable: %w", err)
 	}
-	return service.Run(ctx, service.Config{RuntimeDir: state.RuntimeDir, ConfigDir: state.ConfigDir, Go: state.Go, InstanceID: state.Label, Environment: slices.Clone(state.Environment), Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(diagnostics, nil))}, supervisor.Options{RuntimeDir: state.RuntimeDir, Executable: m.binary(state.Active, "gopls"), Manifest: m.binary(state.Active, "backend.json"), MaxBackends: 4})
+	config := service.Config{RuntimeDir: state.RuntimeDir, ConfigDir: state.ConfigDir, Go: state.Go, InstanceID: state.Label, Environment: slices.Clone(state.Environment), Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(diagnostics, nil))}
+	if state.Active.embedded() {
+		return service.RunEmbedded(ctx, config, state.Active.sharePackages())
+	}
+	return service.Run(ctx, config, supervisor.Options{RuntimeDir: state.RuntimeDir, Executable: m.binary(state.Active, "gopls"), Manifest: m.binary(state.Active, "backend.json"), MaxBackends: 4})
 }
