@@ -56,6 +56,18 @@ python3 scripts/scale_indexed_boundary.py ptah --go "$sdk_go" --prepared "$fixtu
   --oracle "$oracle" --arms shared-gopls shared-engine --repeats 5 --output "$result"
 ```
 
+For saved-file navigation and process-tree footprint on macOS, use the same
+fixture and oracle with `scripts/scale_agent_worktrees_darwin.py ptah`.
+Keep the tool arguments and select `--arms shared-gopls shared-engine
+--repetitions 5`. Run each required context count with both
+`--worktree-state identical` and `--worktree-state diverged`, and repeat with
+`--cold-build-cache`. Each arm starts from a separate copy of the prepared
+module cache. The warm run copies the prepared build cache and the cold
+run starts with an empty build cache. Each observation records time to the
+first verified query pair and physical footprint and descriptors for the
+owned process tree. The paired footprint median requires all repetitions
+from both arms.
+
 ## Corpora
 
 - Ptah at `e4bfb85d0da1aa1ca4ab3090301e0517c48b6980` with the profiles of

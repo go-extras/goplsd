@@ -16,7 +16,6 @@ import time
 
 import scale
 import scale_indexed_mcp as benchmark
-import scale_request_path
 import scale_shared_index as shared
 import scale_worktrees
 import shared_index_oracle as oracle
@@ -239,16 +238,9 @@ def execute_cell(args, arm, scenario, initial, added):
 def service_state(args, runtime, env, arm, expected_sessions):
     if arm in benchmark.INDEXED_ARMS:
         return benchmark.service_state(args, runtime, env)
-    if arm != benchmark.ENGINE:
-        return None
-    status = scale_request_path.control(args, runtime, env, "status")
-    engine = status.get("backendProcesses")
-    if not isinstance(engine, dict) or engine.get("engine") != "embedded":
-        raise ValueError("the boundary candidate did not use the embedded engine")
-    sessions = engine.get("sessions") or {}
-    if sessions.get("editors") != expected_sessions or sessions.get("opened") != 0:
-        raise ValueError("the embedded boundary has an unexpected session count")
-    return engine
+    if arm == benchmark.ENGINE:
+        return benchmark.engine_state(args, runtime, env, expected_sessions)
+    return None
 
 
 def paired_engine_cpu(rows, scenario, repeats):

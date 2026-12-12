@@ -149,7 +149,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "oracle.json"
             path.write_text(json.dumps({"corpus": "small", "manifestSHA256": "fixture", "analysisTarget": "linux/arm64"}))
-            args = SimpleNamespace(oracle=path, prepared=path.parent, corpus="small")
+            args = SimpleNamespace(oracle=path, prepared=path.parent, corpus="small", go="go")
             with mock.patch.object(agent_scale.oracle, "verify_prepared", return_value={"manifestSHA256": "fixture"}):
                 with self.assertRaisesRegex(ValueError, "prepared corpus and oracle differ"):
                     agent_scale.evaluate(args)
@@ -254,6 +254,56 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "resume output does not match"):
                     agent_scale.evaluate(args)
                 run.assert_called_once()
+
+    def test_paired_footprint_requires_a_valid_observation_for_every_arm_and_round(self):
+        shared, engine = agent_scale.benchmark.SHARED, agent_scale.benchmark.ENGINE
+        rows = [
+            {"repeat": 0, "mode": shared, "steadyPhysicalFootprintBytes": 100},
+            {"repeat": 0, "mode": engine, "steadyPhysicalFootprintBytes": 50},
+            {"repeat": 1, "mode": shared, "steadyPhysicalFootprintBytes": 1000},
+            {"repeat": 1, "mode": engine, "steadyPhysicalFootprintBytes": 750},
+        ]
+        result = agent_scale.paired_engine_footprint(rows, 2)
+        self.assertEqual(result["medianRatio"], 0.625)
+        self.assertEqual([pair["ratio"] for pair in result["pairs"]], [0.5, 0.75])
+        rows[-1]["failure"] = "deadline"
+        self.assertIsNone(agent_scale.paired_engine_footprint(rows, 2)["medianRatio"])
+
+    def test_engine_cell_preserves_cold_cache_and_records_session_topology(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prepared = Path(directory)
+            config = prepared / "repository" / ".git" / "config"
+            config.parent.mkdir(parents=True)
+            config.write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
+            targets = [[SimpleNamespace(root=prepared / "w01")]]
+            args = SimpleNamespace(
+                backend=prepared / "backend", go=prepared / "go", runtime_parent=prepared,
+                footprint_limit_gib=1, maximum_fd_drop=100, start_fd_floor=100, stop_fd_floor=50,
+                rounds=1, isolated_go_caches=True, cold_build_cache=True,
+            )
+            arm = agent_scale.benchmark.ENGINE
+            engine = {"engine": "embedded", "sessions": {"editors": 1, "opened": 0}, "work": {"checks": 2}}
+            with (
+                mock.patch.object(agent_scale, "descriptor_headroom", return_value=1000),
+                mock.patch.object(agent_scale, "ProductTree", self.Tree),
+                mock.patch.object(agent_scale, "guard_product", side_effect=lambda *a: a[2].update(validProductSamples=1)),
+                mock.patch.object(agent_scale.benchmark, "product", return_value=contextlib.nullcontext()) as product,
+                mock.patch.object(agent_scale.benchmark, "agent", return_value=contextlib.nullcontext(
+                    SimpleNamespace(initialize=lambda: (1, 2)))),
+                mock.patch.object(agent_scale.benchmark, "observe_query", return_value={"ms": 10}),
+                mock.patch.object(agent_scale.benchmark.shared, "seed_caches") as seed,
+                mock.patch.object(agent_scale.benchmark, "engine_state", return_value=engine) as state,
+                mock.patch.object(agent_scale.time, "sleep"),
+            ):
+                row = agent_scale.run_cell(args, arm, targets, prepared, None)
+            runtime = product.call_args.args[2]
+            env = product.call_args.args[1]
+            seed.assert_called_once_with(prepared, runtime, build=False)
+            self.assertEqual(env["GOCACHE"], str(runtime / "gocache"))
+            self.assertEqual(env["GOMODCACHE"], str(runtime / "modcache"))
+            state.assert_called_once_with(args, runtime, env, 1)
+            self.assertEqual(row["engine"], engine)
+            self.assertIn("firstCorrectMs", row["initial"][0])
 
 
 if __name__ == "__main__":
