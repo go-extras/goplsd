@@ -971,5 +971,42 @@ class ReleaseTests(unittest.TestCase):
                 self.assertRegex(passed[0], r"^\$\{\{ fromJSON\(.+\) \}\}$")
 
 
+
+class LinkedModuleTests(unittest.TestCase):
+    FORK = ("github.com/go-extras/golang-tools/gopls", "v0.24.0-goplsd.5")
+    TOOLS = ("golang.org/x/tools", "v0.51.1-0.20261014163302-24a65270771e")
+    ALLOWED = {"golang.org/x/tools/gopls": FORK, "golang.org/x/tools": TOOLS}
+
+    def test_resolves_declared_replacements(self):
+        output = ("path\tgithub.com/go-extras/goplsd/cmd/goplsd\n"
+                  "dep\tgolang.org/x/mod\tv0.44.0\th1:a\n"
+                  "dep\tgolang.org/x/tools\tv0.54.0\n"
+                  "=>\tgolang.org/x/tools\tv0.51.1-0.20261014163302-24a65270771e\th1:b\n"
+                  "dep\tgolang.org/x/tools/gopls\tv0.24.0\n"
+                  "=>\tgithub.com/go-extras/golang-tools/gopls\tv0.24.0-goplsd.5\th1:c\n")
+        self.assertEqual(release.linked_modules(output, self.ALLOWED), [("golang.org/x/mod", "v0.44.0"), self.TOOLS, self.FORK])
+
+    def test_refuses_undeclared_or_different_replacements(self):
+        cases = {
+            "undeclared": "dep\texample.com/m\tv1.0.0\n=>\texample.com/n\tv1.0.0\n",
+            "other tools version": "dep\tgolang.org/x/tools\tv0.54.0\n=>\tgolang.org/x/tools\tv0.50.0\th1:c\n",
+            "local fork": "dep\tgolang.org/x/tools/gopls\tv0.24.0\n=>\t../gopls\t(devel)\n",
+            "replacement first": "=>\tgolang.org/x/tools\tv0.51.1-0.20261014163302-24a65270771e\n",
+        }
+        for name, output in cases.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                release.linked_modules(output, self.ALLOWED)
+
+    def test_replacements_must_be_module_versions(self):
+        module = {"Replace": [
+            {"Old": {"Path": "golang.org/x/tools/gopls"}, "New": {"Path": self.FORK[0], "Version": self.FORK[1]}},
+            {"Old": {"Path": "golang.org/x/tools"}, "New": {"Path": self.TOOLS[0], "Version": self.TOOLS[1]}},
+        ]}
+        self.assertEqual(release.replacements_from_module(module), self.ALLOWED)
+        module["Replace"].append({"Old": {"Path": "example.com/m"}, "New": {"Path": "../m"}})
+        with self.assertRaises(ValueError):
+            release.replacements_from_module(module)
+
+
 if __name__ == "__main__":
     unittest.main()

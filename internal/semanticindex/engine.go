@@ -525,7 +525,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	if base == nil && e.reuse {
 		base = built
 	}
-	next := &snapshot{packageSnapshot: packageSnapshot{base: base, delta: deltaFrom(base, built)}, checkout: p.Checkout,
+	next := &snapshot{base: base, delta: deltaFrom(base, built), checkout: p.Checkout,
 		root: p.Root, selection: p.selection, tags: p.Tags, number: generation, content: content, contentKnown: contentKnown,
 		external: discovery.external, graph: discovery.graph,
 		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,

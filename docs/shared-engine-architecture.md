@@ -92,8 +92,8 @@ of `internal/semanticindex`. Then implement the contract on that state.
 ### B. Adopt the gopls core and share its storage
 
 Fork the qualified gopls core (`cache`, `golang`, `server`, `analysis`,
-`protocol` and their internal `x/tools` dependencies) into goplsd and run it
-in the broker process. Replace its per-session and per-view storage with
+`protocol` and their internal `x/tools` dependencies) and run it in the
+broker process. Replace its per-session and per-view storage with
 process-wide storage keyed by a location-independent package identity.
 The existing package key cannot serve as that identity because it includes
 absolute file URIs; see the next section.
@@ -109,11 +109,13 @@ absolute file URIs; see the next section.
 - The cost is the fork. The core is about 92,000 lines without tests
   (`golang` 36k, `cache` 19k, `protocol` 18k, `server` 8k, `analysis` 8k)
   plus 188 `x/tools` packages in its dependency closure. Go does not allow
-  importing `gopls/internal` from another module, even with `replace`. The
-  fork must therefore be a module inside this repository, with the goplsd
-  entry point in its tree. Each upstream upgrade becomes a rebase of a
-  patch series, as the private backend patch is today, and those patches
-  will be larger. The upstream BSD license and notices carry over.
+  importing `gopls/internal` from another module, so the goplsd entry
+  point must live inside the fork's gopls module, which keeps its upstream
+  module path. The fork is a separate repository,
+  [go-extras/golang-tools](https://github.com/go-extras/golang-tools); see
+  "Delivery". Each upstream upgrade becomes a rebase of the goplsd
+  commits, like the private backend patch today, and there will be more of
+  them. The upstream BSD license and notices carry over.
 
 ## Shared package identity and worktree binding
 
@@ -195,11 +197,14 @@ itself, then retire it or keep only the parts that B reuses.
 
 ## Delivery
 
-1. **Fork mechanics.** Commit `third_party/gopls`, generated from the
-   pinned upstream module and an ordered patch series that starts with the
-   existing private patch. Build it through a `replace` directive, with the
-   goplsd entry package inside the fork's tree. CI regenerates the tree and
-   fails if it differs.
+1. **Fork mechanics.** Branch `goplsd/v0.24.0` of
+   [go-extras/golang-tools](https://github.com/go-extras/golang-tools)
+   starts at upstream `gopls/v0.24.0`. It keeps the upstream history,
+   module paths and tests, and carries goplsd changes as separate commits,
+   beginning with the private backend patch and the `goplsdengine` entry
+   package. goplsd replaces gopls with a `gopls/v0.24.0-goplsd.N` tag of the
+   fork and pins `golang.org/x/tools` to that tag's requirement.
+   `make fork-check` verifies both in CI.
 2. **Prototype.** Run the embedded core in the broker with the shared key,
    process-wide shared packages and the binding layer. The prototype must
    show:
