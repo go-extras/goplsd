@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/tools/gopls/goplsdengine"
 )
 
@@ -40,6 +41,12 @@ func New(options Options) *Engine {
 	goplsdengine.SetLog(options.Log)
 	goplsdengine.SetSharing(options.Sharing)
 	return &Engine{core: goplsdengine.New()}
+}
+
+// MCPServer returns a server for the native MCP tools of the session with
+// the given ID, or nil if the engine is not serving it.
+func (e *Engine) MCPServer(sessionID string) *mcp.Server {
+	return e.core.MCPServer(sessionID)
 }
 
 // ServeLSP serves one LSP session over conn. It returns when the connection

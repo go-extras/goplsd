@@ -185,21 +185,7 @@ func (k *Client) Initialize(ctx context.Context, adapter *backend.Adapter) error
 	k.mu.Lock()
 	k.adapter = adapter
 	k.mu.Unlock()
-	params := map[string]any{
-		"processId":             os.Getpid(),
-		"clientInfo":            map[string]any{"name": "goplsd-keeper"},
-		"rootUri":               FileURI(k.root),
-		"workspaceFolders":      k.workspaceFolders(),
-		"initializationOptions": k.options,
-		"capabilities": map[string]any{
-			"window": map[string]any{"workDoneProgress": true},
-			"workspace": map[string]any{
-				"configuration": true, "workspaceFolders": true,
-				"didChangeWatchedFiles": map[string]any{"dynamicRegistration": k.watcher != nil, "relativePatternSupport": k.watcher != nil},
-			},
-		},
-	}
-	handle, err := adapter.Initialize(ctx, k.identity, k, params)
+	handle, err := adapter.Initialize(ctx, k.identity, k, k.initializeParams())
 	if err != nil {
 		return err
 	}
@@ -218,6 +204,44 @@ func (k *Client) Initialize(ctx context.Context, adapter *backend.Adapter) error
 		return errors.New("adapter discovery changed during keeper initialization")
 	}
 	return nil
+}
+
+// InitializeInProcess initializes a keeper whose connection is served by
+// the embedded engine in this process. There is no backend process to
+// identify, so no adapter is involved. It returns the session ID that
+// gopls/handshake reports, which names the session's native MCP server.
+func (k *Client) InitializeInProcess(ctx context.Context) (string, error) {
+	var response json.RawMessage
+	if err := k.Call(ctx, "initialize", k.initializeParams(), &response); err != nil {
+		return "", contract.NewError(contract.CodeBackendFailure, k.identity, err)
+	}
+	if err := k.Notify(ctx, "initialized", map[string]any{}); err != nil {
+		return "", contract.NewError(contract.CodeBackendFailure, k.identity, err)
+	}
+	var handshake struct {
+		SessionID string `json:"sessionID"`
+	}
+	if err := k.Call(ctx, "gopls/handshake", map[string]any{}, &handshake); err != nil || handshake.SessionID == "" {
+		return "", contract.NewError(contract.CodeBackendFailure, k.identity, err)
+	}
+	return handshake.SessionID, nil
+}
+
+func (k *Client) initializeParams() map[string]any {
+	return map[string]any{
+		"processId":             os.Getpid(),
+		"clientInfo":            map[string]any{"name": "goplsd-keeper"},
+		"rootUri":               FileURI(k.root),
+		"workspaceFolders":      k.workspaceFolders(),
+		"initializationOptions": k.options,
+		"capabilities": map[string]any{
+			"window": map[string]any{"workDoneProgress": true},
+			"workspace": map[string]any{
+				"configuration": true, "workspaceFolders": true,
+				"didChangeWatchedFiles": map[string]any{"dynamicRegistration": k.watcher != nil, "relativePatternSupport": k.watcher != nil},
+			},
+		},
+	}
 }
 
 func FileURI(path string) string {

@@ -1,0 +1,246 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/keeper"
+	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+// Factory opens manager sessions that the embedded engine serves in this
+// process. It implements [manager.Factory] without a backend executable.
+//
+// The core runs the go command found on this process's PATH; it cannot use
+// a different SDK per session the way a separately launched backend can.
+// Open therefore refuses a spec whose Go executable is another one.
+type Factory struct {
+	engine       *Engine
+	runtimeDir   string
+	epoch        uint64
+	goExecutable string
+}
+
+// NewFactory returns a factory for engine. runtimeDir is a private directory
+// for workspace checks, and epoch the backend epoch its sessions report.
+func NewFactory(engine *Engine, runtimeDir string, epoch uint64) (*Factory, error) {
+	if engine == nil || !filepath.IsAbs(runtimeDir) || epoch == 0 {
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
+	goExecutable, err := resolveExecutable("go")
+	if err != nil {
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
+	}
+	return &Factory{engine: engine, runtimeDir: runtimeDir, epoch: epoch, goExecutable: goExecutable}, nil
+}
+
+func resolveExecutable(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", err
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(path)
+}
+
+// Open initializes a keeper on a new engine session for spec.
+func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64, subscriptions *watch.Set) (manager.Session, error) {
+	identity := contract.Identity{ContextID: spec.ContextID, Generation: generation, BackendEpoch: f.epoch}
+	selected, err := resolveExecutable(spec.GoExecutable)
+	if err != nil || selected != f.goExecutable {
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity,
+			fmt.Errorf("the embedded engine runs %s, but the profile selects %s", f.goExecutable, spec.GoExecutable))
+	}
+	environment := make(map[string]string, len(spec.Environment))
+	for _, item := range spec.Environment {
+		if key, value, ok := strings.Cut(item, "="); ok {
+			environment[key] = value
+		}
+	}
+	var watcher keeper.Watcher
+	if subscriptions != nil {
+		watcher = subscriptions
+	}
+
+	serveCtx, stop := context.WithCancel(context.Background())
+	server, conn := net.Pipe()
+	served := make(chan error, 1)
+	go func() { served <- f.engine.ServeLSP(serveCtx, server) }()
+	client, err := keeper.New(conn, keeper.Options{Identity: identity, Root: spec.Root, Roots: []string{spec.Root},
+		Environment: environment, Settings: spec.Configuration, Watcher: watcher})
+	if err != nil {
+		stop()
+		return nil, errors.Join(err, server.Close())
+	}
+	sessionID, err := client.InitializeInProcess(ctx)
+	if err != nil {
+		client.Abort()
+		stop()
+		return nil, err
+	}
+	s := &engineSession{engine: f.engine, keeper: client, sessionID: sessionID, spec: spec, runtimeDir: f.runtimeDir,
+		identity: identity, stop: stop, served: served, closed: make(chan struct{})}
+	return s, nil
+}
+
+// engineSession is a keeper on an engine session.
+type engineSession struct {
+	engine     *Engine
+	keeper     *keeper.Client
+	sessionID  string
+	spec       manager.Spec
+	runtimeDir string
+	stop       context.CancelFunc
+	served     chan error
+
+	mu       sync.Mutex
+	identity contract.Identity
+
+	closeOnce sync.Once
+	closed    chan struct{}
+	closeErr  error
+}
+
+// closeTimeout bounds the cleanup of a closed session.
+const closeTimeout = 5 * time.Second
+
+func (s *engineSession) Identity() contract.Identity {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.identity
+}
+
+func (s *engineSession) Done() <-chan struct{} { return s.keeper.Done() }
+func (s *engineSession) Err() error            { return s.keeper.Err() }
+
+func (s *engineSession) NotifyChanges(ctx context.Context, events []watch.Event) error {
+	converted := make([]keeper.FileEvent, len(events))
+	for i, event := range events {
+		converted[i] = keeper.FileEvent{URI: event.URI, Type: event.Type}
+	}
+	err := s.keeper.NotifyChanges(ctx, converted)
+	if failure, ok := errors.AsType[*contract.Error](err); ok {
+		// The keeper stamps its failures with the identity it was opened
+		// with; a reconcile has since moved the session to a later
+		// generation.
+		return contract.NewError(failure.Data().Code, s.Identity(), failure)
+	}
+	return err
+}
+
+// Barrier waits for the initial load and then checks the workspace with the
+// go command, as the supervisor does for a backend session.
+func (s *engineSession) Barrier(ctx context.Context) error {
+	identity := s.Identity()
+	if err := s.keeper.AwaitInitialLoad(ctx); err != nil {
+		code := contract.CodeWorkspaceLoadFailed
+		if errors.Is(err, keeper.ErrInitialLoadInterrupted) {
+			code = contract.CodeBackendFailure
+		}
+		return contract.NewError(code, identity, err)
+	}
+	err := supervisor.DiagnoseWorkspace(ctx, s.runtimeDir, supervisor.SessionSpec{Identity: identity, Root: s.spec.Root,
+		Roots: []string{s.spec.Root}, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment,
+		GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
+	if err != nil {
+		code := contract.CodeWorkspaceLoadFailed
+		if typed, ok := errors.AsType[*contract.Error](err); ok {
+			code = typed.Data().Code
+		}
+		return contract.NewError(code, identity, err)
+	}
+	select {
+	case <-s.Done():
+		return contract.NewError(contract.CodeBackendFailure, identity, s.Err())
+	default:
+	}
+	return nil
+}
+
+// Connect serves the session's native MCP tools to a new client over an
+// in-memory transport.
+func (s *engineSession) Connect(ctx context.Context) (manager.Client, error) {
+	server := s.engine.MCPServer(s.sessionID)
+	if server == nil {
+		return nil, contract.NewError(contract.CodeBackendFailure, s.Identity(), errors.New("the engine session ended"))
+	}
+	return newMCPClient(ctx, server, s.Identity())
+}
+
+// ReconcileSnapshot moves a live session to a successor generation once
+// every preceding change notification has been processed.
+func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+	previous := s.Identity()
+	if inspect != nil || generation <= previous.Generation {
+		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
+	}
+	var state struct {
+		Current string `json:"currentClientID"`
+	}
+	if err := s.keeper.Call(ctx, "gopls/sessions", nil, &state); err != nil {
+		return contract.NewError(contract.CodeBackendFailure, previous, err)
+	}
+	if state.Current != s.sessionID {
+		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
+	}
+	if err := validate(ctx); err != nil {
+		return err
+	}
+	select {
+	case <-s.Done():
+		return contract.NewError(contract.CodeBackendFailure, previous, s.Err())
+	default:
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.identity != previous {
+		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
+	}
+	s.identity.Generation = generation
+	return nil
+}
+
+// Close shuts the keeper down and waits for the engine to end the session.
+// Close ends the session. The first call starts a cleanup with its own
+// deadline; every caller waits for it only as long as its own context
+// allows.
+func (s *engineSession) Close(ctx context.Context) error {
+	s.closeOnce.Do(func() {
+		go func() {
+			defer close(s.closed)
+			cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
+			defer cancel()
+			err := s.keeper.Close(cleanup)
+			s.stop()
+			select {
+			case served := <-s.served:
+				// The engine reports how the connection ended, which a close
+				// always does.
+				_ = served
+			case <-cleanup.Done():
+				err = errors.Join(err, cleanup.Err())
+			}
+			s.closeErr = err
+		}()
+	})
+	select {
+	case <-s.closed:
+		return s.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// mcpClient is one downstream lease on a session's native MCP tools.

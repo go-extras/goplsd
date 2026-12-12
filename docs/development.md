@@ -45,8 +45,13 @@ through `goplsdengine`; `go test ./internal/engine` serves an LSP session
 without a backend executable. With `Options.Sharing`, a session binds a
 package that another session already type-checked when both worktrees
 hold it identically; the prototype results are in the
-[architecture page](shared-engine-architecture.md#prototype-results). No
-production route uses the engine yet. Release
+[architecture page](shared-engine-architecture.md#prototype-results).
+`engine.Factory` implements `manager.Factory` on the engine: each session is
+a keeper on an in-process `net.Pipe`, initialized without a backend
+adapter, and its native MCP tools come from the core's MCP server over an
+in-memory transport. The core runs the `go` command on the broker's `PATH`,
+so the factory refuses a profile whose Go executable is a different one
+(`invalid_configuration`). No production route uses the engine yet. Release
 bundles accept exactly the module-version replacements in `go.mod`, never a
 local directory.
 
