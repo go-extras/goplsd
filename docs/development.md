@@ -109,6 +109,10 @@ Go files that use cgo without separate C-family files; see the
 --engine` selects the engine in production (see the
 [runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
 drains the shard and starts a new epoch with a fresh engine.
+`TestEmbeddedBuildIdentity` and `TestEmbeddedCacheMigration` check the
+[cache boundary](shared-engine-architecture.md#cache-compatibility-across-updates)
+for the embedded engine. The MCP store tests use the same factory identity
+as the production service.
 `daemon install --engine` and `daemon update --engine` stage just the broker.
 `TestNativeInstalledEngineWithoutBackend` covers the installed engine's MCP
 path and checks that update and rollback restore the selected sharing mode. Release

@@ -35,14 +35,19 @@ func runIndexedMCPStoreRestores(t *testing.T, backend editorFixtureSetup) {
 	dependencyProbe := differentialProbe{name: "replacement declaration", file: "fixture.go", anchor: "replacement.Lookup()", identifier: "Lookup"}
 
 	for i, step := range []struct {
-		name, dependency, declaration string
-		restored, rewriteModule       bool
+		name, dependency, declaration                     string
+		restored, rewriteModule, previousEngine, rollback bool
 	}{
 		{name: "fill", dependency: first, declaration: base, rewriteModule: true},
 		{name: "restore", dependency: first, declaration: base, restored: true},
+		{name: "different broker build", dependency: first, declaration: base, previousEngine: true},
+		{name: "return to original build", dependency: first, declaration: base, restored: true, rollback: true},
 		{name: "change local replacement", dependency: second, declaration: base, rewriteModule: true},
 		{name: "change build tags", dependency: second, declaration: tagged},
 	} {
+		if !backend.embedded && (step.previousEngine || step.rollback) {
+			continue
+		}
 		if !t.Run(step.name, func(t *testing.T) {
 			c := qt.New(t)
 			write := func(name, contents string) {
@@ -55,7 +60,7 @@ func runIndexedMCPStoreRestores(t *testing.T, backend editorFixtureSetup) {
 			persister, closeStore := openTestPersister(t, ctx, store)
 			f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{
 				profiles: differentialProfiles, persister: persister, dirs: dirs, restart: i != 0,
-				embedded: backend.embedded, sharing: backend.sharing,
+				embedded: backend.embedded, sharing: backend.sharing, previousEngine: step.previousEngine,
 			})
 			defer func() {
 				f.close(t)

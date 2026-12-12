@@ -1,0 +1,51 @@
+package engine
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+)
+
+func TestEmbeddedBuildIdentity(t *testing.T) {
+	c := qt.New(t)
+	exe, err := os.Executable()
+	c.Assert(err, qt.IsNil)
+	// #nosec G304 -- This is the running test executable.
+	f, err := os.Open(exe)
+	c.Assert(err, qt.IsNil)
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	c.Assert(f.Close(), qt.IsNil)
+	c.Assert(err, qt.IsNil)
+
+	id := new(Factory).Identity()
+	c.Assert(id, qt.Contains, runtime.Version())
+	c.Assert(id, qt.Contains, fmt.Sprintf("%x", h.Sum(nil)))
+	c.Assert(id, qt.Equals, Identity())
+}
+
+func TestEmbeddedCacheMigration(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "goplsd")
+	copyPath := filepath.Join(dir, "installed")
+	c.Assert(os.WriteFile(path, []byte("first"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(copyPath, []byte("first"), 0o600), qt.IsNil)
+	first := binaryIdentity(path)
+	c.Assert(first, qt.Equals, binaryIdentity(copyPath))
+	info, err := os.Stat(path)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(path, []byte("other"), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(path, info.ModTime(), info.ModTime()), qt.IsNil)
+	c.Assert(binaryIdentity(path), qt.Not(qt.Equals), first)
+
+	missing := filepath.Join(dir, "missing")
+	c.Assert(binaryIdentity(missing), qt.Not(qt.Equals), binaryIdentity(missing))
+	c.Assert(binaryIdentity(""), qt.Contains, "process:")
+}

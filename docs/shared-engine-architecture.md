@@ -345,6 +345,24 @@ limit, and the contract harness passes with and without sharing. The
 slice therefore meets its four conditions; the #251 gates are still to be
 measured on their own corpora and hosts.
 
+## Cache compatibility across updates
+
+The embedded engine computes its identity once per broker process. It
+includes the versioned gopls fork when available, the Go runtime version
+and the SHA-256 digest of the broker executable. The workspace profile
+combines this identity with the selected Go command and build inputs.
+Both single-module and go.work indexes use the result in their store keys.
+If the broker cannot verify its own executable at startup, it chooses a
+process-specific identity so a later process must rebuild.
+
+Copying the same binary preserves compatibility. Switching from the old
+fork-only identity, changing builds or switching engines causes a cold
+lookup. Old entries remain available to a matching build until normal
+eviction. No migration rewrites them or deletes a user's cache. The gopls
+core separately namespaces its file cache by executable digest and checks
+the full digest in `exe.sha256`. In-memory shared packages live only in
+the current process.
+
 ## Profiles and settings on the engine
 
 Stage 5 of #341 asks which existing profile and settings restrictions the
