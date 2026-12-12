@@ -1148,13 +1148,17 @@ func runBaselineLSP(t *testing.T, ctx context.Context, f *editorFixture, e *base
 		t.Helper()
 		return string(e.call(t, ctx, "workspace/symbol", map[string]any{"query": query}))
 	}
+	// await waits up to a minute, so that one missing effect fails its own
+	// case instead of the remaining ones.
 	await := func(t *testing.T, query string, present bool) {
 		t.Helper()
+		wait, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
 		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
 		for strings.Contains(symbol(t, query), query) != present {
 			select {
-			case <-ctx.Done():
+			case <-wait.Done():
 				t.Fatalf("workspace/symbol %s present=%t was not observed", query, !present)
 			case <-ticker.C:
 			}
@@ -1192,10 +1196,33 @@ func runBaselineLSP(t *testing.T, ctx context.Context, f *editorFixture, e *base
 		await(t, "WatchedFile", true)
 	})
 	run("lsp/workspace/didCreateFiles", func(t *testing.T) {
+		// The baseline answers a new, empty Go file by proposing its package
+		// clause; it does not reload the workspace for it.
 		c := qt.New(t)
-		c.Assert(os.WriteFile(filepath.Join(f.root, "created.go"), []byte("package fixture\n\nfunc CreatedFile() {}\n"), 0o600), qt.IsNil)
+		created := filepath.Join(f.root, "created.go")
+		c.Assert(os.WriteFile(created, nil, 0o600), qt.IsNil)
+		t.Cleanup(func() {
+			c.Check(os.Remove(created), qt.IsNil)
+			e.notify(t, ctx, "workspace/didChangeWatchedFiles", map[string]any{"changes": []any{map[string]any{"uri": e.uri("created.go"), "type": 3}}})
+		})
+		// As an editor does, report the new file to the watcher first, so
+		// the backend knows its package. goplsd checks proposed edits against
+		// its own disk observation, which a request refreshes; until then it
+		// declines an edit of a file it has not seen.
+		e.notify(t, ctx, "workspace/didChangeWatchedFiles", map[string]any{"changes": []any{map[string]any{"uri": e.uri("created.go"), "type": 1}}})
+		time.Sleep(manager.DefaultOptions().PollInterval)
+		symbol(t, "Describe")
+		before := e.applyEdits(t)
 		e.notify(t, ctx, "workspace/didCreateFiles", map[string]any{"files": []any{map[string]any{"uri": e.uri("created.go")}}})
-		await(t, "CreatedFile", true)
+		e.awaitApplyEdit(t, ctx, before)
+		var proposal json.RawMessage
+		for _, message := range e.connection.messages(t) {
+			if message.Method == "workspace/applyEdit" {
+				proposal = message.Params
+			}
+		}
+		c.Assert(string(proposal), qt.Contains, "created.go")
+		c.Assert(string(proposal), qt.Contains, "package fixture")
 	})
 	run("lsp/workspace/didChangeConfiguration", func(t *testing.T) {
 		e.notify(t, ctx, "workspace/didChangeConfiguration", map[string]any{"settings": map[string]any{"gopls": map[string]any{"hints": map[string]any{"parameterNames": true}}}})
