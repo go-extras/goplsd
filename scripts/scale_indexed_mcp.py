@@ -396,6 +396,17 @@ def cpu_change(before, after):
     return after - before if before is not None and after is not None and after >= before else None
 
 
+def engine_state(args, runtime, env, expected_sessions):
+    status = scale_request_path.control(args, runtime, env, "status")
+    engine = status.get("backendProcesses")
+    if not isinstance(engine, dict) or engine.get("engine") != "embedded":
+        raise ValueError("the candidate did not use the embedded engine")
+    sessions = engine.get("sessions")
+    if not isinstance(sessions, dict) or sessions.get("editors") != expected_sessions or sessions.get("opened") != 0:
+        raise ValueError("the embedded engine has an unexpected session count")
+    return engine
+
+
 def service_state(args, runtime, env):
     status = scale_request_path.control(args, runtime, env, "status")
     contexts = (status["manager"].get("contexts") or [])
@@ -602,6 +613,8 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                                 for context_id, values in after_contexts.items()
                             }
                         row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
+                        if arm == ENGINE:
+                            row["engine"] = engine_state(args, runtime, env, len(clients) + int(view is not None))
                         if arm in INDEXED_ARMS:
                             state = service_state(args, runtime, env)
                             row["service"] = state

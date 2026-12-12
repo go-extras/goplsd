@@ -263,7 +263,7 @@ class BoundaryReportTests(unittest.TestCase):
                 patch.object(boundary.benchmark, "product", return_value=nullcontext()),
                 patch.object(boundary, "initialize_client", return_value=(Mock(), {})),
                 patch.object(boundary, "boundary", return_value={"cpuSeconds": 2}),
-                patch.object(boundary.scale_request_path, "control",
+                patch.object(boundary.benchmark.scale_request_path, "control",
                              side_effect=[{"backendProcesses": before}, {"backendProcesses": after},
                                           {"backendProcesses": before}, {"backendProcesses": before}]),
             ):
@@ -271,7 +271,7 @@ class BoundaryReportTests(unittest.TestCase):
                 self.assertEqual((row["complete"], row["serviceBefore"], row["serviceAfter"]), (True, before, after))
                 with self.assertRaisesRegex(ValueError, "unexpected session count"):
                     boundary.execute_cell(args, engine, "identical", [None] * 10, object())
-        with patch.object(boundary.scale_request_path, "control", return_value={"backendProcesses": [{"pid": 42}]}):
+        with patch.object(boundary.benchmark.scale_request_path, "control", return_value={"backendProcesses": [{"pid": 42}]}):
             with self.assertRaisesRegex(ValueError, "did not use the embedded engine"):
                 boundary.service_state(None, None, None, engine, 10)
 

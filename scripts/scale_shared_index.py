@@ -366,8 +366,8 @@ def boundary(stack, args, env, runtime, arm, initial, clients, added, tree, work
     return observation
 
 
-def seed_caches(prepared, runtime):
-    for name in ("gocache", "modcache"):
+def seed_caches(prepared, runtime, *, build=True):
+    for name in ("gocache", "modcache") if build else ("modcache",):
         source = prepared / name
         if source.exists():
             # Copy the seed directory even when preparation put it on a
