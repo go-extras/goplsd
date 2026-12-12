@@ -56,8 +56,12 @@ editor session forwards its frames to an engine session over `net.Pipe`
 after the broker reads the session ID with `gopls/handshake`.
 `TestEngineSharedEngineBaseline` and
 `TestEngineSharedEngineBaselineWithSharing` run the whole contract harness
-on the engine in ordinary `go test`, without a backend executable. No
-production route uses the engine yet. Release
+on the engine in ordinary `go test`, without a backend executable, and
+`TestEngineEditorIsolation`, `TestEngineEditorAndIndexedMCPIsolation` and
+`TestEngineCLIStdio` cover editor isolation, restart and the CLI. `serve
+--engine` selects the engine in production (see the
+[runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
+drains the shard and starts a new epoch with a fresh engine. Release
 bundles accept exactly the module-version replacements in `go.mod`, never a
 local directory.
 

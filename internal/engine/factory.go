@@ -24,23 +24,53 @@ import (
 // a different SDK per session the way a separately launched backend can.
 // Open therefore refuses a spec whose Go executable is another one.
 type Factory struct {
-	engine       *Engine
+	options      Options
 	runtimeDir   string
-	epoch        uint64
 	goExecutable string
+
+	mu     sync.Mutex
+	engine *Engine
+	epoch  uint64
 }
 
-// NewFactory returns a factory for engine. runtimeDir is a private directory
-// for workspace checks, and epoch the backend epoch its sessions report.
-func NewFactory(engine *Engine, runtimeDir string, epoch uint64) (*Factory, error) {
-	if engine == nil || !filepath.IsAbs(runtimeDir) || epoch == 0 {
+// NewFactory returns a factory whose engine uses options. runtimeDir is a
+// private directory for workspace checks, and epoch the first backend epoch
+// its sessions report.
+func NewFactory(options Options, runtimeDir string, epoch uint64) (*Factory, error) {
+	if !filepath.IsAbs(runtimeDir) || epoch == 0 {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	goExecutable, err := resolveExecutable("go")
 	if err != nil {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
 	}
-	return &Factory{engine: engine, runtimeDir: runtimeDir, epoch: epoch, goExecutable: goExecutable}, nil
+	return &Factory{options: options, runtimeDir: runtimeDir, goExecutable: goExecutable, engine: New(options), epoch: epoch}, nil
+}
+
+// current returns the engine and epoch that new sessions use.
+func (f *Factory) current() (*Engine, uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.engine, f.epoch
+}
+
+// DrainShard starts a new epoch with a new engine after the manager has
+// closed the shard's sessions, as a backend restart starts a new process.
+// Sessions of other shards keep the engine they were opened on until they
+// end. Packages shared between worktrees are keyed by content and stay
+// valid across epochs.
+func (f *Factory) DrainShard(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.epoch++
+	f.engine = New(f.options)
+	return nil
+}
+
+// Status reports the current epoch and the core's type-checking counters.
+func (f *Factory) Status() any {
+	_, epoch := f.current()
+	return map[string]any{"engine": "embedded", "epoch": epoch, "typeChecking": ReadStats()}
 }
 
 func resolveExecutable(name string) (string, error) {
@@ -56,7 +86,8 @@ func resolveExecutable(name string) (string, error) {
 
 // Open initializes a keeper on a new engine session for spec.
 func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64, subscriptions *watch.Set) (manager.Session, error) {
-	identity := contract.Identity{ContextID: spec.ContextID, Generation: generation, BackendEpoch: f.epoch}
+	engine, epoch := f.current()
+	identity := contract.Identity{ContextID: spec.ContextID, Generation: generation, BackendEpoch: epoch}
 	if err := f.checkGo(identity, spec.GoExecutable); err != nil {
 		return nil, err
 	}
@@ -74,7 +105,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	serveCtx, stop := context.WithCancel(context.Background())
 	server, conn := net.Pipe()
 	served := make(chan error, 1)
-	go func() { served <- f.engine.ServeLSP(serveCtx, server) }()
+	go func() { served <- engine.ServeLSP(serveCtx, server) }()
 	client, err := keeper.New(conn, keeper.Options{Identity: identity, Root: spec.Root, Roots: []string{spec.Root},
 		Environment: environment, Settings: spec.Configuration, Watcher: watcher})
 	if err != nil {
@@ -87,7 +118,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		stop()
 		return nil, err
 	}
-	s := &engineSession{engine: f.engine, keeper: client, sessionID: sessionID, spec: spec, runtimeDir: f.runtimeDir,
+	s := &engineSession{engine: engine, keeper: client, sessionID: sessionID, spec: spec, runtimeDir: f.runtimeDir,
 		identity: identity, stop: stop, served: served, closed: make(chan struct{})}
 	return s, nil
 }

@@ -35,6 +35,18 @@ func TestNativeCLIStdio(t *testing.T) {
 	if backend == "" {
 		t.Skip("native private backend not selected")
 	}
+	runCLIStdio(t, []string{"--backend", backend, "--backend-manifest", backend + ".manifest.json"})
+}
+
+// serve --engine runs the same workflow with the embedded core and no
+// backend executable.
+func TestEngineCLIStdio(t *testing.T) {
+	t.Setenv("PATH", os.Getenv("PATH")) // serve --engine changes the process PATH
+	runCLIStdio(t, []string{"--engine"})
+}
+
+func runCLIStdio(t *testing.T, backendArgs []string) {
+	t.Helper()
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -63,7 +75,7 @@ func TestNativeCLIStdio(t *testing.T) {
 	serveCode := 0
 	configDir := filepath.Join(t.TempDir(), "config")
 	go func() {
-		serveCode = runNativeCLI(serveCtx, []string{"serve", "--runtime-dir", runtimeDir, "--config-dir", configDir, "--backend", backend, "--backend-manifest", backend + ".manifest.json", "--go", goPath}, strings.NewReader(""), io.Discard, &serveErrors, version.Info{})
+		serveCode = runNativeCLI(serveCtx, append([]string{"serve", "--runtime-dir", runtimeDir, "--config-dir", configDir, "--go", goPath}, backendArgs...), strings.NewReader(""), io.Discard, &serveErrors, version.Info{})
 		close(serveDone)
 	}()
 	t.Cleanup(func() {

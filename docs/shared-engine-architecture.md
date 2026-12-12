@@ -224,13 +224,12 @@ itself, then retire it or keep only the parts that B reuses.
    `TestNativeSharedEngineBaseline` must pass with no backend executable.
    Done for tests: `engine.Factory` implements `manager.Factory` and
    `editor.Backend`, and the harness passes on it with and without sharing
-   (#349 and the PR after it). Still open:
-   - selecting the engine in production and in the CLI without a backend
-     bundle;
-   - a restart that drops the engine's sessions and caches and starts a new
-     backend epoch, which the editor restart tests expect;
+   (#349 and #350). `serve --engine` selects it in production without a
+   backend bundle, and a restart drains the shard and starts a new epoch
+   with a fresh engine. Still open:
    - running a different Go SDK per profile, since the core uses the go
-     command on the broker's `PATH`.
+     command on the broker's `PATH`;
+   - making the engine the default and qualifying it for release.
 4. **Shared storage.** Extend sharing to package indexes and metadata.
    Bound retention by reference counts and a budget, and publish counters
    for parses, type checks, cache hits and retained bytes per kind.

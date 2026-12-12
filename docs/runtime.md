@@ -30,6 +30,28 @@ peer credentials. Optional [platform installers](install.md) run the same foregr
 which handles interrupt/termination signals and authenticated graceful shutdown.
 See [editor integration](editors.md) for independent LSP and unsaved-state access.
 
+### Embedded engine (experimental)
+
+`serve --engine` runs the gopls core inside the service instead of backend
+processes, so it needs no `--backend` or `--backend-manifest` (#341):
+
+```sh
+./bin/goplsd serve --engine --go /absolute/path/to/go
+```
+
+Contexts, MCP tools, editor sessions and attached agents behave as with the
+private backend; the [shared engine contract](shared-engine-contract.md)
+harness passes on it. Add `--share-packages` to let worktrees that hold the
+same package reuse one type-checked result; see the
+[prototype results](shared-engine-architecture.md#prototype-results). The
+core runs the Go command at `--go`. The service puts that directory first on
+its `PATH`, and refuses a profile that selects another Go command with
+`invalid_configuration`. `backend restart` starts a new backend epoch with
+a fresh engine. `backend upgrade` is not available, because upgrading the
+engine means installing a new goplsd binary. The core's own log goes to the
+service log at debug level. This mode is not yet the default and is not
+part of a qualified release.
+
 The default configuration directory is `os.UserConfigDir()/goplsd`; transient
 state is `os.UserCacheDir()/goplsd/run`. Override them using `--config-dir` and
 `--runtime-dir`. Every client must use the same runtime directory. Keep its path

@@ -24,7 +24,7 @@ func TestNotifyChangesReportsTheCurrentGeneration(t *testing.T) {
 	t.Setenv("GOWORK", "off")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	factory, err := NewFactory(New(Options{Log: io.Discard}), t.TempDir(), 1)
+	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 1)
 	c.Assert(err, qt.IsNil)
 	opened, err := factory.Open(ctx, factorySpec(t, writeWorktree(t, uniqueModule(sharedModule))), 1, nil)
 	c.Assert(err, qt.IsNil)

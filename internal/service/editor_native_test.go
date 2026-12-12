@@ -100,7 +100,7 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		// SDK first so that it is the one the profile selects.
 		t.Setenv("PATH", filepath.Dir(testGo(t))+string(os.PathListSeparator)+os.Getenv("PATH"))
 		t.Cleanup(func() { engine.New(engine.Options{Log: io.Discard}) }) // restore the process default
-		factory, err := engine.NewFactory(engine.New(engine.Options{Log: io.Discard, Sharing: setup.sharing}), runtimeDir, 1)
+		factory, err := engine.NewFactory(engine.Options{Log: io.Discard, Sharing: setup.sharing}, runtimeDir, 1)
 		c.Assert(err, qt.IsNil)
 		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: "embedded-engine", Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, factory)
 		c.Assert(err, qt.IsNil)
@@ -348,13 +348,21 @@ func notReadyFailure(err error) bool {
 	return json.Unmarshal(rpc.Data, &failure) == nil && failure.Code == contract.CodeNotReady
 }
 
-func TestNativeEditorIsolation(t *testing.T) {
+func TestNativeEditorIsolation(t *testing.T) { runEditorIsolation(t, editorFixtureSetup{}) }
+
+// The embedded engine keeps editors isolated in the same way, and a restart
+// starts a new epoch.
+func TestEngineEditorIsolation(t *testing.T) {
+	runEditorIsolation(t, editorFixtureSetup{embedded: true})
+}
+
+func runEditorIsolation(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour // requests must recover missed watcher events
-	f := newEditorFixture(t, ctx, limits)
+	f := newEditorFixtureWith(t, ctx, limits, setup)
 	alpha, alphaInfo, abortAlpha := openEditor(t, ctx, f, "editor A", "Alpha")
 	beta, betaInfo, abortBeta := openEditor(t, ctx, f, "editor B", "Beta")
 	c.Assert(alphaInfo.Handle, qt.Not(qt.Equals), betaInfo.Handle)
@@ -454,14 +462,23 @@ func TestNativeEditorIsolation(t *testing.T) {
 // Raw sockets are admitted only by the authenticated broker. Unsupported
 // selections fail before any native process can be started.
 func TestNativeEditorAndIndexedMCPIsolation(t *testing.T) {
+	runEditorAndIndexedMCPIsolation(t, editorFixtureSetup{})
+}
+
+func TestEngineEditorAndIndexedMCPIsolation(t *testing.T) {
+	runEditorAndIndexedMCPIsolation(t, editorFixtureSetup{embedded: true})
+}
+
+func runEditorAndIndexedMCPIsolation(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour
-	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
+	setup.profiles = map[string]project.Profile{
 		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
-	})
+	}
+	f := newEditorFixtureWith(t, ctx, limits, setup)
 	native, _, _ := openEditor(t, ctx, f, "native-oracle", "Disk")
 	indexed, _ := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
 	path, err := project.CanonicalPath(filepath.Join(f.root, "api.go"))
@@ -546,9 +563,11 @@ func TestNativeEditorAndIndexedMCPIsolation(t *testing.T) {
 	c.Assert(current.BackendEpoch, qt.Equals, prior.BackendEpoch)
 	c.Assert(current.Generation > prior.Generation, qt.IsTrue)
 	c.Assert(query("textDocument/definition", 4), qt.DeepEquals, editorDefinition)
-	status := f.pool.Status()
-	c.Assert(status, qt.HasLen, 1)
-	c.Assert(status[0].Sessions, qt.Equals, 1)
+	if f.pool != nil {
+		status := f.pool.Status()
+		c.Assert(status, qt.HasLen, 1)
+		c.Assert(status[0].Sessions, qt.Equals, 1)
+	}
 
 	// A changed registration must revoke access even before the old keeper is retired.
 	registered, err := f.s.registry.List(ctx)

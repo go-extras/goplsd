@@ -24,17 +24,18 @@ const handshakeID = `"goplsd-engine-handshake"`
 // [editor.Backend]: the editor session forwards the editor's messages to the
 // returned connection.
 func (f *Factory) OpenEditor(ctx context.Context, spec supervisor.SessionSpec) (editor.Upstream, error) {
+	engine, epoch := f.current()
 	identity := spec.Identity
-	identity.BackendEpoch = f.epoch
+	identity.BackendEpoch = epoch
 	if err := f.checkGo(identity, spec.GoExecutable); err != nil {
 		return nil, err
 	}
 	serveCtx, stop := context.WithCancel(context.Background())
 	server, conn := net.Pipe()
-	u := &editorUpstream{engine: f.engine, identity: identity, conn: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader),
+	u := &editorUpstream{engine: engine, identity: identity, conn: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader),
 		stop: stop, done: make(chan struct{})}
 	go func() {
-		u.servedErr = f.engine.ServeLSP(serveCtx, server)
+		u.servedErr = engine.ServeLSP(serveCtx, server)
 		close(u.done)
 	}()
 	if err := u.handshake(ctx); err != nil {

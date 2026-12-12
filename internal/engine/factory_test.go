@@ -52,7 +52,7 @@ func TestFactorySessionServesNativeMCPInProcess(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	root := writeWorktree(t, uniqueModule(sharedModule))
-	factory, err := NewFactory(New(Options{Log: io.Discard}), t.TempDir(), 7)
+	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 7)
 	c.Assert(err, qt.IsNil)
 
 	opened, err := factory.Open(ctx, factorySpec(t, root), 1, nil)
@@ -89,7 +89,7 @@ func TestFactorySessionServesNativeMCPInProcess(t *testing.T) {
 // selects another one instead of silently using a different SDK.
 func TestFactoryRefusesAnotherGoExecutable(t *testing.T) {
 	c := qt.New(t)
-	factory, err := NewFactory(New(Options{Log: io.Discard}), t.TempDir(), 1)
+	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 1)
 	c.Assert(err, qt.IsNil)
 	other := filepath.Join(t.TempDir(), "go")
 	c.Assert(os.WriteFile(other, []byte("#!/bin/sh\n"), 0o700), qt.IsNil) // #nosec G306 -- the fake go command must be executable.
