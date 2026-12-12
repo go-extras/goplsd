@@ -106,6 +106,7 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		c.Assert(err, qt.IsNil)
 		s.editors, err = editor.New(factory, limits, s.config.Logger)
 		c.Assert(err, qt.IsNil)
+		s.embedded = true
 	} else {
 		pool, err = supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2, IdleTTL: limits.IdleTTL, MaxSessionsPerShard: limits.MaxSessionsPerShard})
 		c.Assert(err, qt.IsNil)

@@ -60,6 +60,7 @@ func RunEmbedded(ctx context.Context, config Config, sharing bool) (err error) {
 	}
 	s.backendStatus = factory.Status
 	s.backendIdentity = factory.Identity
+	s.embedded = true
 	return s.Serve(ctx)
 }
 

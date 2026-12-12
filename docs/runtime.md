@@ -47,7 +47,9 @@ the [measurements](shared-engine-architecture.md#shared-analysis). Each
 session runs the Go command of its profile, as a backend process would. A
 profile's Go executable must be named `go` (`go.exe` on Windows), since the
 core looks that name up on the profile's `PATH`; another name is refused
-with `invalid_configuration`. `backend restart` starts a new backend epoch with
+with `invalid_configuration`. Hybrid MCP answers a query that the index
+refuses from an engine session and labels the result `goplsd-engine`
+instead of `native-gopls`. `backend restart` starts a new backend epoch with
 a fresh engine. `backend upgrade` is not available, because upgrading the
 engine means installing a new goplsd binary. In `status`, `backendProcesses`
 reports the engine's epoch and, under `work`, the process-wide counts of

@@ -23,6 +23,14 @@ import (
 )
 
 func TestNativeHybridCatalogMatchesBackend(t *testing.T) {
+	runHybridCatalogMatchesBackend(t, editorFixtureSetup{})
+}
+
+func TestEngineHybridCatalogMatchesBackend(t *testing.T) {
+	runHybridCatalogMatchesBackend(t, editorFixtureSetup{embedded: true, sharing: true})
+}
+
+func runHybridCatalogMatchesBackend(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -32,10 +40,11 @@ func TestNativeHybridCatalogMatchesBackend(t *testing.T) {
 	}
 	settings, err := json.Marshal(toolSettings)
 	c.Assert(err, qt.IsNil)
-	f := newEditorFixtureWithProfiles(t, ctx, manager.DefaultOptions(), map[string]project.Profile{
+	setup.profiles = map[string]project.Profile{
 		"default": {GOWORK: "off"},
 		"all":     {GOWORK: "off", Settings: map[string]json.RawMessage{"mcpTools": settings}},
-	})
+	}
+	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), setup)
 	for _, profile := range []string{"default", "all"} {
 		selection := bridge.Selection{Root: f.root, Profile: profile}
 		native, closeNative := selectedNativeClient(t, ctx, f.runtimeDir, selection)
@@ -70,12 +79,19 @@ func TestNativeHybridCatalogMatchesBackend(t *testing.T) {
 
 // A test-origin request must not open the native keeper of a test-free view.
 func TestNativeHybridRefusesExcludedTestOriginBeforeBorrow(t *testing.T) {
+	runHybridRefusesExcludedTestOriginBeforeBorrow(t, editorFixtureSetup{})
+}
+
+func TestEngineHybridRefusesExcludedTestOriginBeforeBorrow(t *testing.T) {
+	runHybridRefusesExcludedTestOriginBeforeBorrow(t, editorFixtureSetup{embedded: true, sharing: true})
+}
+
+func runHybridRefusesExcludedTestOriginBeforeBorrow(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	f := newEditorFixtureWithProfiles(t, ctx, manager.DefaultOptions(), map[string]project.Profile{
-		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
-	})
+	setup.profiles = map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}}
+	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), setup)
 	const source = "package fixture\nfunc testOnly() { BeforeSignal() }\n"
 	path := filepath.Join(f.root, "source_test.go")
 	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
@@ -97,14 +113,21 @@ func TestNativeHybridRefusesExcludedTestOriginBeforeBorrow(t *testing.T) {
 }
 
 func TestNativeSavedNavigationMatchesPinnedLSP(t *testing.T) {
+	runSavedNavigationMatchesPinnedLSP(t, editorFixtureSetup{})
+}
+
+func TestEngineSavedNavigationMatchesPinnedLSP(t *testing.T) {
+	runSavedNavigationMatchesPinnedLSP(t, editorFixtureSetup{embedded: true, sharing: true})
+}
+
+func runSavedNavigationMatchesPinnedLSP(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour
-	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
-		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
-	})
+	setup.profiles = map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}}
+	f := newEditorFixtureWith(t, ctx, limits, setup)
 	const source = "package fixture\r\n\r\nfunc Marker() {}\r\nfunc Use() { /* 🌕 */ Marker() }\r\n"
 	path := filepath.Join(f.root, "api.go")
 	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
@@ -149,16 +172,27 @@ func TestNativeSavedNavigationMatchesPinnedLSP(t *testing.T) {
 }
 
 func TestNativeHybridKeepsIndexAndBorrowsNativeOnDemand(t *testing.T) {
+	runHybridKeepsIndexAndBorrowsOnDemand(t, editorFixtureSetup{}, "native-gopls")
+}
+
+// With the embedded engine, a query the index refuses is answered by an
+// engine session, and the result names that engine.
+func TestEngineHybridKeepsIndexAndBorrowsOnDemand(t *testing.T) {
+	runHybridKeepsIndexAndBorrowsOnDemand(t, editorFixtureSetup{embedded: true, sharing: true}, "goplsd-engine")
+}
+
+func runHybridKeepsIndexAndBorrowsOnDemand(t *testing.T, setup editorFixtureSetup, fallback string) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour
-	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
+	setup.profiles = map[string]project.Profile{
 		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
 		"arm64": {GOOS: "linux", GOARCH: "arm64", CGO: "0", GOWORK: "off", Tags: []string{"enterprise"},
 			BuildFlags: []string{"-tags=old"}, Env: map[string]string{"GOFLAGS": "-tags=ambient"}},
-	})
+	}
+	f := newEditorFixtureWith(t, ctx, limits, setup)
 	const source = `package fixture
 
 func Marker() {}
@@ -178,7 +212,9 @@ func ReadValue[T readConstraint](value T) int { return value.Read() }
 		c.Assert(slices.ContainsFunc(listed.Tools, func(t *mcp.Tool) bool { return t.Name == name }), qt.IsTrue, qt.Commentf("missing %s", name))
 	}
 	assertOnlyIndex := func() {
-		c.Assert(f.pool.Status(), qt.HasLen, 0)
+		if f.pool != nil {
+			c.Assert(f.pool.Status(), qt.HasLen, 0)
+		}
 		contexts := f.s.manager.Status().Contexts
 		c.Assert(contexts, qt.HasLen, 1)
 		c.Assert(contexts[0].Indexed, qt.IsTrue)
@@ -211,7 +247,7 @@ func ReadValue[T readConstraint](value T) int { return value.Read() }
 	offset := strings.Index(source, "value.Read()") + len("value.")
 	native := call(hybridReferences, argument(offset))
 	navigation := navigationPayload(t, native)
-	c.Assert(navigation.Engine, qt.Equals, "native-gopls")
+	c.Assert(navigation.Engine, qt.Equals, fallback)
 	proof, err := json.Marshal(native.GetMeta()[bridge.MetadataKey])
 	c.Assert(err, qt.IsNil)
 	var metadata manager.Metadata
@@ -275,14 +311,21 @@ func ReadValue[T readConstraint](value T) int { return value.Read() }
 }
 
 func TestNativeHybridIsolatesDivergentWorktreesAndGuardsRename(t *testing.T) {
+	runHybridIsolatesDivergentWorktreesAndGuardsRename(t, editorFixtureSetup{}, "native-gopls")
+}
+
+func TestEngineHybridIsolatesDivergentWorktreesAndGuardsRename(t *testing.T) {
+	runHybridIsolatesDivergentWorktreesAndGuardsRename(t, editorFixtureSetup{embedded: true, sharing: true}, "goplsd-engine")
+}
+
+func runHybridIsolatesDivergentWorktreesAndGuardsRename(t *testing.T, setup editorFixtureSetup, fallback string) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour
-	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
-		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", IndexTests: true},
-	})
+	setup.profiles = map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off", IndexTests: true}}
+	f := newEditorFixtureWith(t, ctx, limits, setup)
 	const source = `package fixture
 
 type readConstraint interface { ~int; Read() int }
@@ -322,7 +365,7 @@ func ReadValue[T readConstraint](value T) int { return value.Read() }
 		c.Assert(callErr, qt.IsNil)
 		c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%v", result.Content))
 		payload := navigationPayload(t, result)
-		c.Assert(payload.Engine, qt.Equals, "native-gopls")
+		c.Assert(payload.Engine, qt.Equals, fallback)
 		oracle, closeOracle := openDifferentialOracle(t, ctx, f, root)
 		defer closeOracle()
 		want := nativeProbeLocations(t, ctx, oracle, root, probe, true)

@@ -115,7 +115,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_diagnostics",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_diagnostics"
+        "TestEngineSharedEngineBaseline/mcp/go_diagnostics",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -127,7 +128,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_file_context",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_file_context"
+        "TestEngineSharedEngineBaseline/mcp/go_file_context",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -139,7 +141,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_package_api",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_package_api"
+        "TestEngineSharedEngineBaseline/mcp/go_package_api",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -152,7 +155,9 @@
         "TestNativeSharedEngineBaseline/mcp/go_rename_symbol",
         "TestNativeHybridCatalogMatchesBackend",
         "TestNativeHybridIsolatesDivergentWorktreesAndGuardsRename",
-        "TestEngineSharedEngineBaseline/mcp/go_rename_symbol"
+        "TestEngineSharedEngineBaseline/mcp/go_rename_symbol",
+        "TestEngineHybridCatalogMatchesBackend",
+        "TestEngineHybridIsolatesDivergentWorktreesAndGuardsRename"
       ]
     },
     {
@@ -164,7 +169,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_search",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_search"
+        "TestEngineSharedEngineBaseline/mcp/go_search",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -176,7 +182,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_symbol_references",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_symbol_references"
+        "TestEngineSharedEngineBaseline/mcp/go_symbol_references",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -188,7 +195,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_workspace",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_workspace"
+        "TestEngineSharedEngineBaseline/mcp/go_workspace",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -200,7 +208,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_context",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_context"
+        "TestEngineSharedEngineBaseline/mcp/go_context",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -212,7 +221,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_file_metadata",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_file_metadata"
+        "TestEngineSharedEngineBaseline/mcp/go_file_metadata",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -224,7 +234,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_file_diagnostics",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_file_diagnostics"
+        "TestEngineSharedEngineBaseline/mcp/go_file_diagnostics",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -236,7 +247,8 @@
       "conformance": [
         "TestNativeSharedEngineBaseline/mcp/go_references",
         "TestNativeHybridCatalogMatchesBackend",
-        "TestEngineSharedEngineBaseline/mcp/go_references"
+        "TestEngineSharedEngineBaseline/mcp/go_references",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     },
     {
@@ -306,34 +318,36 @@
       "name": "goplsd_definition",
       "catalog": "goplsd",
       "owner": "goplsd-hybrid",
-      "status": "partial",
+      "status": "shared",
       "inputs": "A document URI, byte offset and, for references, includeDeclaration.",
-      "outputs": "Locations with the engine (index or native-gopls), coverage and declared scope.",
+      "outputs": "Locations with the engine (index, goplsd-engine or native-gopls), coverage and declared scope.",
       "scope": "Saved files of the context. The index scope or the native workspace scope is reported with the result.",
       "profiles": "Every profile; index-ineligible profiles use the native fallback.",
       "configuration": "Selected with mcp --hybrid.",
-      "errors": "An index refusal falls back to native only when the requested scope can be preserved; otherwise the refusal is returned.",
-      "gap": "Index-ineligible profiles and unsupported queries use native gopls. Constraint interfaces, function-local named argument types, some anonymous or external-interface method correspondences and part of generic method correspondence remain unsupported by the index.",
+      "errors": "An index refusal falls back to the session of the engine or backend only when the requested scope can be preserved; otherwise the refusal is returned.",
       "conformance": [
         "TestNativeHybridKeepsIndexAndBorrowsNativeOnDemand",
-        "TestNativeSavedNavigationMatchesPinnedLSP"
+        "TestNativeSavedNavigationMatchesPinnedLSP",
+        "TestEngineHybridKeepsIndexAndBorrowsOnDemand",
+        "TestEngineSavedNavigationMatchesPinnedLSP"
       ]
     },
     {
       "name": "goplsd_references",
       "catalog": "goplsd",
       "owner": "goplsd-hybrid",
-      "status": "partial",
+      "status": "shared",
       "inputs": "A document URI, byte offset and, for references, includeDeclaration.",
-      "outputs": "Locations with the engine (index or native-gopls), coverage and declared scope.",
+      "outputs": "Locations with the engine (index, goplsd-engine or native-gopls), coverage and declared scope.",
       "scope": "Saved files of the context. The index scope or the native workspace scope is reported with the result.",
       "profiles": "Every profile; index-ineligible profiles use the native fallback.",
       "configuration": "Selected with mcp --hybrid.",
-      "errors": "An index refusal falls back to native only when the requested scope can be preserved; otherwise the refusal is returned.",
-      "gap": "Index-ineligible profiles and unsupported queries use native gopls. Constraint interfaces, function-local named argument types, some anonymous or external-interface method correspondences and part of generic method correspondence remain unsupported by the index.",
+      "errors": "An index refusal falls back to the session of the engine or backend only when the requested scope can be preserved; otherwise the refusal is returned.",
       "conformance": [
         "TestNativeHybridKeepsIndexAndBorrowsNativeOnDemand",
-        "TestNativeHybridRefusesExcludedTestOriginBeforeBorrow"
+        "TestNativeHybridRefusesExcludedTestOriginBeforeBorrow",
+        "TestEngineHybridKeepsIndexAndBorrowsOnDemand",
+        "TestEngineHybridRefusesExcludedTestOriginBeforeBorrow"
       ]
     },
     {
@@ -2607,7 +2621,8 @@
       "conformance": [
         "TestNativeHybridCatalogMatchesBackend",
         "TestIndexedMCPRejectsUnknownOrInvalidSettings",
-        "TestEngineSharedEngineBaseline"
+        "TestEngineSharedEngineBaseline",
+        "TestEngineHybridCatalogMatchesBackend"
       ]
     }
   ],

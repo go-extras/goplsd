@@ -235,7 +235,7 @@ func (b *hybridBinding) callNative(ctx context.Context, params *mcp.CallToolPara
 					End:   indexPoint{Line: location.Range.End.Line, Character: location.Range.End.Character},
 				}})
 			}
-			result = &mcp.CallToolResult{Content: []mcp.Content{}, StructuredContent: b.navigationResult("native-gopls", "native-workspace", converted, query.RequireNoTests)}
+			result = &mcp.CallToolResult{Content: []mcp.Content{}, StructuredContent: b.navigationResult(b.fallbackEngine(), "native-workspace", converted, query.RequireNoTests)}
 		}
 	}
 	if err == nil {
@@ -263,6 +263,15 @@ func decodeHybridNavigation(params *mcp.CallToolParams) (manager.SavedNavigation
 		IncludeDeclaration: args.IncludeDeclaration == nil || *args.IncludeDeclaration}, nil
 }
 
+// fallbackEngine names the semantic engine that answers a query the index
+// refuses: the in-process engine, or a backend process.
+func (b *hybridBinding) fallbackEngine() string {
+	if b.service.embedded {
+		return "goplsd-engine"
+	}
+	return "native-gopls"
+}
+
 func (b *hybridBinding) navigationResult(engine, coverage string, locations []indexLocation, excludesTests bool) hybridResult {
 	tests := "native-workspace"
 	if b.index != nil {
@@ -273,7 +282,7 @@ func (b *hybridBinding) navigationResult(engine, coverage string, locations []in
 	}
 	profile := b.resolved.Profile
 	tags := b.indexTags
-	if engine == "native-gopls" {
+	if engine == b.fallbackEngine() {
 		tags = b.nativeTags
 	}
 	return hybridResult{Engine: engine, Coverage: coverage, Locations: locations,

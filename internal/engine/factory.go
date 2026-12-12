@@ -176,6 +176,12 @@ func (s *engineSession) NotifyChanges(ctx context.Context, events []watch.Event)
 	return err
 }
 
+// Navigate answers a saved-file definition or references query on the
+// session's keeper, which Hybrid uses when the index refuses a query.
+func (s *engineSession) Navigate(ctx context.Context, query keeper.Navigation) ([]keeper.Location, error) {
+	return s.keeper.Navigate(ctx, query)
+}
+
 // SnapshotCurrent reports whether inputs outside the checkout inventory are
 // unchanged. For a session with cgo inputs that is the compiler launcher;
 // other sessions depend on nothing outside the inventory.
