@@ -65,6 +65,17 @@ func TestNativePreviousReleaseUpgrade(t *testing.T) {
 	registry := n.registry()
 	n.registered(previous)
 
+	// An older executable can run a native installation and still lack
+	// support for the embedded snapshot format. Refuse it before draining.
+	if _, err := nativeCLI(ctx, previous, "daemon", "run", "--check-engine-install"); err != nil {
+		data, err := nativeCLI(ctx, binary, "daemon", "update", "--install-dir", n.installDir,
+			"--engine", "--executable", previous, "--go", goPath)
+		c.Assert(err, qt.IsNotNil, qt.Commentf("%s", data))
+		c.Assert(string(data), qt.Contains, "does not support installed engine mode")
+		n.unchanged(previous, old)
+		c.Assert(n.running(previous, previousBackend), qt.Equals, previousIdentity)
+	}
+
 	// A failed activation of the candidate leaves the previous release running.
 	n.failActivation(binary, backend, backend+".manifest.json")
 	n.unchanged(previous, old)
