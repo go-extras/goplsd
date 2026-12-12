@@ -76,7 +76,7 @@ func TestParallelDryExportLeavesTheStaleDependencyForSourceChecking(t *testing.T
 	}
 	work := Work{StageNanos: make(map[string]int64)}
 	order, err := packageOrder(t.Context(), goPath, root, restartEnvironment(), nil, false, 16<<20,
-		&work, Workspace{}, nil, true)
+		&work, Workspace{}, nil, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -222,6 +222,7 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		}
 		roots[path] = base
 		s.result.HasAliases = s.result.HasAliases || path != binding.physical
+		s.result.GoAliases = s.result.GoAliases || path != binding.physical
 	}
 	for _, path := range options.Roots {
 		path = filepath.Clean(path)

@@ -9,7 +9,7 @@ FEASIBILITY_BACKEND ?=
 FEASIBILITY_VERSION ?=
 export GO FEASIBILITY_BACKEND FEASIBILITY_VERSION
 
-.PHONY: help tools backend-tools private-backend private-service tool-versions feasibility build test test-race smoke fmt fmt-check lint lint-go lint-qtlint lint-nolintguard mod-check security check-repo check clean release-package release-tests
+.PHONY: help tools backend-tools private-backend private-service tool-versions feasibility build test test-race smoke fmt fmt-check lint lint-go lint-qtlint lint-nolintguard mod-check fork-check security check-repo check clean release-package release-tests
 
 help:
 	@printf '%s\n' \
@@ -28,6 +28,7 @@ help:
 	  'make smoke         Build and exercise the native CLI contract' \
 	  'make fmt           Apply gofmt and gci formatting' \
 	  'make fmt-check     Report formatting differences without writing files' \
+	  'make fork-check    Check that go.mod uses tagged gopls and x/tools from the fork' \
 	  'make lint          Run golangci-lint, qtlint, and nolintguard' \
 	  'make mod-check     Require go.mod/go.sum to be tidy without writing them' \
 	  'make security      Check reachable known Go vulnerabilities' \
@@ -47,7 +48,7 @@ private-service: private-backend
 	GOPLSD_TEST_PRIVATE_GOPLS="$$($(PYTHON) -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve())' ".tools/private-gopls/gopls$$('$(GO)' env GOEXE)")" \
 	GOPLSD_REQUIRE_PRIVATE_IPC=1 GOPROXY=off GOSUMDB=off \
 	GO="$$($(PYTHON) -c 'import pathlib, shutil, sys; path = shutil.which(sys.argv[1]); assert path, "Go executable not found"; print(pathlib.Path(path).resolve())' '$(GO)')" \
-	"$(GO)" test -v -count=2 -timeout=10m ./internal/backend ./internal/localipc ./internal/project ./internal/keeper ./internal/supervisor ./internal/service ./internal/cli
+	"$(GO)" test -v -count=2 -timeout=10m ./internal/backend ./internal/localipc ./internal/project ./internal/keeper ./internal/supervisor ./internal/service ./internal/cli ./internal/parity
 
 feasibility:
 	@backend="$${FEASIBILITY_BACKEND}"; \
@@ -89,6 +90,9 @@ lint-nolintguard:
 	@analyzer="$$($(PYTHON) scripts/tools.py path nolintguard)"; \
 	  "$(GO)" vet -vettool="$$analyzer" -require-justification ./...
 
+fork-check:
+	$(PYTHON) scripts/check_gopls_fork.py
+
 security:
 	$(PYTHON) scripts/tools.py run govulncheck ./...
 
@@ -102,6 +106,7 @@ check:
 	$(MAKE) fmt-check
 	$(MAKE) lint
 	$(MAKE) mod-check
+	$(MAKE) fork-check
 	$(MAKE) test
 	$(MAKE) smoke
 

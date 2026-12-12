@@ -17,7 +17,7 @@ concurrency:
 jobs:
   scale:
     name: Validate and measure on Linux amd64
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
       GOFLAGS: -mod=readonly

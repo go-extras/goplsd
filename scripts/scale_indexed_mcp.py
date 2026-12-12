@@ -30,6 +30,10 @@ STORE_ARMS = (INDEXED_STORE, INDEXED_SINGLE_STORE)
 SINGLE_QUERY_ARMS = (INDEXED, INDEXED_SINGLE_STORE)
 INDEXED_ARMS = (INDEXED, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS)
 SHARED = "shared-gopls"
+# The shared engine candidate of #341: goplsd serve --engine with package
+# sharing, queried over LSP like the shared-gopls arm. It is not a default
+# arm; docs/shared-engine-qualification.md selects it.
+ENGINE = "shared-engine"
 ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
 SCENARIOS = ("saved", "mixed-editor")
 CONTEXT_META = "go-extras.github.io/goplsd/context"
@@ -138,7 +142,10 @@ class IndexedMCP:
 
 @contextmanager
 def product(args, env, runtime, arm, tree, registration_root):
-    if arm not in INDEXED_ARMS:
+    if arm == ENGINE:
+        args = copy.copy(args)
+        args.engine = True
+    if arm not in INDEXED_ARMS and arm != ENGINE:
         if arm == SHARED:
             endpoint = runtime / "stock.sock"
             command = [args.backend, "serve", f"-listen=unix;{endpoint}", "-listen.timeout=10m"]
@@ -160,8 +167,12 @@ def product(args, env, runtime, arm, tree, registration_root):
         tree.add(daemon.pid, "broker")
         try:
             config = runtime / "project.json"
-            goos, goarch = (getattr(args, "analysis_target", None) or "linux/amd64").split("/")
-            profile = {"goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off"}
+            if arm == ENGINE:
+                # The retained gopls daemon inherits the prepared target.
+                profile = {"goos": env["GOOS"], "goarch": env["GOARCH"], "cgo": "0", "gowork": "off"}
+            else:
+                goos, goarch = (getattr(args, "analysis_target", None) or "linux/amd64").split("/")
+                profile = {"goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off"}
             if getattr(args, "workspace", False):
                 del profile["gowork"]
             if getattr(args, "index_tests", False):
@@ -183,10 +194,10 @@ def agent(args, env, runtime, arm, root, tree):
             peer = scale.Peer(launch.stdout.fileno(), launch.stdin.fileno(), args.timeout, lsp=False)
             yield IndexedMCP(peer, root, arm, getattr(args, "analysis_target", None))
     else:
-        mode = "retained" if arm == SHARED else "independent"
+        mode = {SHARED: "retained", ENGINE: "broker"}.get(arm, "independent")
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
             yield oracle.Native(peer, root, (), getattr(args, "index_tests", False),
-                                workspace=getattr(args, "workspace", False))
+                                workspace=getattr(args, "workspace", False), managed_profile=arm == ENGINE)
 
 
 class StoreFiles:
@@ -370,7 +381,7 @@ class Editor:
 
 @contextmanager
 def editor(args, env, runtime, arm, tree, probe):
-    mode = "broker" if arm in INDEXED_ARMS else {SHARED: "retained", shared.INDEPENDENT: "independent"}[arm]
+    mode = "broker" if arm in INDEXED_ARMS or arm == ENGINE else {SHARED: "retained", shared.INDEPENDENT: "independent"}[arm]
     started = time.monotonic_ns()
     with scale.lsp(args, env, probe.root, mode, runtime, tree,
                    stderr_path=getattr(args, "editor_log", None)) as peer:
@@ -383,6 +394,17 @@ def editor(args, env, runtime, arm, tree, probe):
 
 def cpu_change(before, after):
     return after - before if before is not None and after is not None and after >= before else None
+
+
+def engine_state(args, runtime, env, expected_sessions):
+    status = scale_request_path.control(args, runtime, env, "status")
+    engine = status.get("backendProcesses")
+    if not isinstance(engine, dict) or engine.get("engine") != "embedded":
+        raise ValueError("the candidate did not use the embedded engine")
+    sessions = engine.get("sessions")
+    if not isinstance(sessions, dict) or sessions.get("editors") != expected_sessions or sessions.get("opened") != 0:
+        raise ValueError("the embedded engine has an unexpected session count")
+    return engine
 
 
 def service_state(args, runtime, env):
@@ -591,6 +613,8 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                                 for context_id, values in after_contexts.items()
                             }
                         row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
+                        if arm == ENGINE:
+                            row["engine"] = engine_state(args, runtime, env, len(clients) + int(view is not None))
                         if arm in INDEXED_ARMS:
                             state = service_state(args, runtime, env)
                             row["service"] = state
@@ -633,7 +657,7 @@ def target_probes(args, expected, fixture, count):
 
 
 def evaluate(args):
-    prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target)
+    prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target, go=args.go)
     if args.worktree_state == "diverged":
         with oracle.diverged_worktrees(args.prepared, args.go, prepared["revision"], max(args.contexts)) as roots:
             return evaluate_prepared(args, prepared, roots)
@@ -766,7 +790,7 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS),
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS, ENGINE),
                         default=list(ARMS))
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])

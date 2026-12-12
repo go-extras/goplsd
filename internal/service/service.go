@@ -112,6 +112,9 @@ type Service struct {
 	backendStatus   func() any
 	upgrade         func(context.Context, string, string) error
 	backendIdentity func() string
+	// embedded reports that sessions run on the in-process engine rather
+	// than on backend processes.
+	embedded        bool
 	upgrading       bool
 	operations      int
 	operationsDone  chan struct{}

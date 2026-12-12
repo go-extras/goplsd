@@ -30,6 +30,37 @@ peer credentials. Optional [platform installers](install.md) run the same foregr
 which handles interrupt/termination signals and authenticated graceful shutdown.
 See [editor integration](editors.md) for independent LSP and unsaved-state access.
 
+### Embedded engine (experimental)
+
+`serve --engine` runs the gopls core inside the service instead of backend
+processes, so it needs no `--backend` or `--backend-manifest` (#341):
+
+```sh
+./bin/goplsd serve --engine --go /absolute/path/to/go
+```
+
+For an OS-managed service, see [installing the embedded engine](install.md#install-the-embedded-engine-experimental).
+
+Contexts, MCP tools, editor sessions and attached agents behave as with the
+private backend; the [shared engine contract](shared-engine-contract.md)
+harness passes on it. Add `--share-packages` to let worktrees that hold the
+same package reuse one type-checked result and its analyzer results; see
+the [measurements](shared-engine-architecture.md#shared-analysis). Each
+session runs the Go command of its profile, as a backend process would. A
+profile's Go executable must be named `go` (`go.exe` on Windows), since the
+core looks that name up on the profile's `PATH`; another name is refused
+with `invalid_configuration`. Hybrid MCP answers a query that the index
+refuses from an engine session and labels the result `goplsd-engine`
+instead of `native-gopls`. `backend restart` starts a new backend epoch with
+a fresh engine. `backend upgrade` is not available, because upgrading the
+engine means installing a new goplsd binary. In `status`, `backendProcesses`
+reports the engine's epoch, the manager and editor sessions it has opened
+under `sessions`, and, under `work`, the process-wide counts of
+package loads, parses, type checks, analyzer runs, cache hits and retained
+shared packages. Retained packages are bounded by 1,024 results and 8 MiB
+of Go source. The core's own log goes to the service log at debug level. This mode is not yet the default and is not
+part of a qualified release.
+
 The default configuration directory is `os.UserConfigDir()/goplsd`; transient
 state is `os.UserCacheDir()/goplsd/run`. Override them using `--config-dir` and
 `--runtime-dir`. Every client must use the same runtime directory. Keep its path
@@ -94,7 +125,10 @@ or native session IDs. Each downstream connection gets its own upstream MCP
 connection while compatible clients share the retained keeper.
 
 Explicit `--editor-session` selects one live editor and is exclusive to
-single-session attachment. Saved-file selection precedence is an explicit `--context`, an explicit `--root` and
+single-session attachment. A successful LSP `shutdown` retires the editor
+handle before the reply. Existing MCP attachments expire at that point,
+and new attachments to the handle return `stale_generation`.
+Saved-file selection precedence is an explicit `--context`, an explicit `--root` and
 optional `--profile`, negotiated MCP client roots, then the launch process's
 captured cwd. A subsequent shell `cd` cannot change it. Equivalent symlink roots
 canonicalize to one choice; multiple distinct roots return `ambiguous_context`
@@ -401,7 +435,9 @@ Linux has one fail-closed exception. On ext4, XFS, Btrfs, and tmpfs, a
 `SnapshotJournal` can retain the proof established by a complete scan. A later
 request checks that journal and may reuse the prior snapshot only while its
 directory and file coverage remains complete and it has observed no selected
-change, queue overflow, watch loss, mount change, alias, or binding change. The
+change, queue overflow, watch loss, mount change, or binding change. For a
+symbolic link, the journal also watches every directory that the link passes. A
+link that leaves the checkout's read roots ends the journal. The
 journal proves only the absence of a selected change since the baseline scan;
 it never reconstructs changed content. Unsupported filesystems and every
 coverage or validation failure fall back to a complete worktree traversal.

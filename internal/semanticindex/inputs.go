@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
 	"io"
 	"maps"
 	"os"
@@ -72,6 +73,11 @@ type packageVersion struct {
 	key          string
 	local        string
 	sources      []source
+	// files is the syntax of sources when it was parsed ahead of the check.
+	files []*ast.File
+	// observed reports whether the checkout inventory covers the package; see
+	// Workspace.observes.
+	observed bool
 }
 
 // Work records the verified inputs and analysis performed for one publication.
@@ -176,35 +182,25 @@ func (w *limitedOutput) Write(data []byte) (int, error) {
 // package for it; the index checks those from source, as gopls does. With
 // exports, a second go list reports the compiler exports of the
 // dependencies outside the workspace whose imports stay outside, which takes
-// it a check of the build cache for those packages only; without, they are
-// marked ExportPending. Every other package outside the workspace is checked
+// it a check of the build cache for those packages only, unless cached already
+// says which of them the cache holds; without, they are marked ExportPending. Every other package outside the workspace is checked
 // from source after the packages it imports.
 func packageOrder(ctx context.Context, goPath, root string, environment, tags []string, tests bool, maxBytes int64, stats *Work,
-	workspace Workspace, observed map[string]watch.Fingerprint, exports bool,
+	workspace Workspace, observed map[string]watch.Fingerprint, exports bool, cached map[string]bool,
 ) (_ []packageInput, resultErr error) {
 	start := time.Now()
 	defer stats.elapsed("metadata-load", start)
 	stats.MetadataJobs++
-	filtered := workspace.FilterDirectories || len(workspace.ExcludedRoots) != 0
-	// Go lists the dependencies of each main package with a default.pgo
-	// profile once more, as "path [main]", when it builds several main
-	// packages. Those variants have the same types; gopls does not load them
-	// either (golang/go#60456). Both listings must agree on the graph.
-	flags := []string{"-pgo=off", "-tags=" + strings.Join(tags, ",")}
-	if filtered {
-		flags = append(flags, "-e")
+	filtered := workspace.filtered()
+	flags, environment, cleanup, err := listingFlags(ctx, environment, tags, workspace)
+	if err != nil {
+		return nil, err
 	}
+	defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
 	var patterns []string
 	if workspace.File == "" {
 		patterns = append(patterns, "./...")
 	} else {
-		environment = append(slices.Clone(environment), "GOWORK="+workspace.File)
-		overlay, cleanup, err := gocommandguard.WorkspaceChecksumOverlay(ctx, "", environment)
-		if err != nil {
-			return nil, err
-		}
-		defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
-		flags = append(flags, "-overlay="+overlay)
 		paths := workspace.ModuleRoots
 		if len(workspace.ModulePaths) != 0 {
 			paths = workspace.ModulePaths
@@ -292,7 +288,7 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 	}
 	stats.elapsed("metadata-decode", decodeStart)
 	decoded = true
-	targets := compilerExportTargets(root, workspace.VendorRoot, order)
+	targets := compilerExportTargets(func(path string) bool { return workspace.observes(root, path) }, order)
 	if !exports {
 		for _, indexes := range targets {
 			for _, i := range indexes {
@@ -302,7 +298,7 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		return order, nil
 	}
 	listing := exportFileListing{goPath: goPath, root: root, environment: environment, flags: flags, maxBytes: maxBytes, stats: stats,
-		canonical: func(path string) string { return path }}
+		inCache: cached, canonical: func(path string) string { return path }}
 	if len(workspace.ModulePaths) != 0 || vendorAlias != "" {
 		listing.canonical = func(path string) string { return workspace.canonicalGoPath(path, vendorAlias) }
 	}
@@ -310,6 +306,32 @@ func packageOrder(ctx context.Context, goPath, root string, environment, tags []
 		return nil, err
 	}
 	return order, nil
+}
+
+// filtered reports whether the workspace leaves out some of the packages that
+// its patterns match.
+func (w Workspace) filtered() bool { return w.FilterDirectories || len(w.ExcludedRoots) != 0 }
+
+// listingFlags returns the flags and the environment that every go list
+// command of a discovery shares. The caller calls cleanup after the last one.
+func listingFlags(ctx context.Context, environment, tags []string, workspace Workspace) (flags, env []string, cleanup func() error, _ error) {
+	// Go lists the dependencies of each main package with a default.pgo
+	// profile once more, as "path [main]", when it builds several main
+	// packages. Those variants have the same types; gopls does not load them
+	// either (golang/go#60456). Both listings must agree on the graph.
+	flags = []string{"-pgo=off", "-tags=" + strings.Join(tags, ",")}
+	if workspace.filtered() {
+		flags = append(flags, "-e")
+	}
+	if workspace.File == "" {
+		return flags, environment, func() error { return nil }, nil
+	}
+	env = append(slices.Clone(environment), "GOWORK="+workspace.File)
+	overlay, cleanup, err := gocommandguard.WorkspaceChecksumOverlay(ctx, "", env)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return append(flags, "-overlay="+overlay), env, cleanup, nil
 }
 
 // graphFields are the fields of the graph listing.
@@ -321,19 +343,19 @@ const exportFields = "Name,ImportPath,Export,Dir,GoFiles,CgoFiles,EmbedFiles,Emb
 
 // compilerExportTargets returns, by import path, the positions in order of
 // the packages to load from compiler exports: dependency-only packages
-// outside the workspace and its vendor directory whose imports, even
+// outside the observed source directories whose imports, even
 // indirectly, are such packages too. An export for any other package would
 // make Go compile the workspace packages it reaches whenever their source or
 // checkout path is new to the build cache. So an outside package that imports
 // a workspace package, a test variant built for a workspace package's tests,
 // and their importers are checked from source instead. Go has no export for
 // unsafe; the checker provides it.
-func compilerExportTargets(root, vendorRoot string, order []packageInput) map[string][]int {
+func compilerExportTargets(observed func(string) bool, order []packageInput) map[string][]int {
 	// Go emits dependencies before their importers.
 	fromSource := make(map[string]bool)
 	targets := make(map[string][]int)
 	for i, pkg := range order {
-		source := !pkg.DepOnly || watch.Within(root, pkg.Dir) || vendorRoot != "" && watch.Within(vendorRoot, pkg.Dir) ||
+		source := !pkg.DepOnly || observed(pkg.Dir) ||
 			pkg.ForTest != "" || strings.Contains(pkg.ImportPath, " ")
 		for _, path := range pkg.Imports {
 			source = source || fromSource[path]
@@ -357,7 +379,9 @@ type exportFileListing struct {
 	flags        []string
 	maxBytes     int64
 	stats        *Work
-	canonical    func(string) string
+	// inCache is the answer of an earlier fresh, or nil to ask Go now.
+	inCache   map[string]bool
+	canonical func(string) string
 }
 
 // run sets the export file of each target in order whose export the build
@@ -397,13 +421,47 @@ func (l exportFileListing) commands(leading []string, order []packageInput, targ
 }
 
 // cached returns the targets whose compiler exports the build cache holds.
-// Go reports a package stale when building it would run the compiler, and
-// decides that from the build cache without compiling anything. A package
-// whose imports are stale is stale too; a target that the command does not
-// list is treated as stale, and the export listing never sees it.
 func (l exportFileListing) cached(ctx context.Context, order []packageInput, targets map[string][]int) (map[string][]int, error) {
-	stale := make(map[string]bool)
-	listed := make(map[string]bool)
+	inCache := l.inCache
+	if inCache == nil {
+		var err error
+		if inCache, err = l.fresh(ctx, order, targets); err != nil {
+			return nil, err
+		}
+	}
+	cached := cachedTargets(order, targets, inCache)
+	l.stats.ExportsUncached += len(targets) - len(cached)
+	return cached, nil
+}
+
+// cachedTargets returns the targets that are in the build cache together with
+// every target they import. A package whose imports are stale is stale too.
+func cachedTargets(order []packageInput, targets map[string][]int, inCache map[string]bool) map[string][]int {
+	cached := make(map[string][]int, len(targets))
+	// Go emits dependencies before their importers.
+	for _, pkg := range order {
+		indexes, ok := targets[pkg.ImportPath]
+		if !ok || !inCache[pkg.ImportPath] {
+			continue
+		}
+		if !slices.ContainsFunc(pkg.Imports, func(path string) bool {
+			_, target := targets[path]
+			_, built := cached[path]
+			return target && !built
+		}) {
+			cached[pkg.ImportPath] = indexes
+		}
+	}
+	return cached
+}
+
+// fresh reports the packages that Go would not compile to build the targets.
+// Go reports a package stale when building it would run the compiler, and
+// decides that from the build cache without compiling anything. A target that
+// the command does not list is treated as stale, and the export listing never
+// sees it.
+func (l exportFileListing) fresh(ctx context.Context, order []packageInput, targets map[string][]int) (map[string]bool, error) {
+	inCache := make(map[string]bool, len(targets))
 	// A package's build ID covers its embedded files, which go list resolves
 	// only when the query asks for them; without them every package that
 	// embeds a file, and every importer of one, looks stale.
@@ -425,27 +483,12 @@ func (l exportFileListing) cached(ctx context.Context, order []packageInput, tar
 			if err != nil {
 				return nil, err
 			}
-			listed[pkg.ImportPath] = true
-			stale[pkg.ImportPath] = stale[pkg.ImportPath] || pkg.Stale
+			// Two batches can list the same package; both must find it fresh.
+			earlier, listed := inCache[pkg.ImportPath]
+			inCache[pkg.ImportPath] = !pkg.Stale && (earlier || !listed)
 		}
 	}
-	cached := make(map[string][]int, len(targets))
-	// Go emits dependencies before their importers.
-	for _, pkg := range order {
-		indexes, ok := targets[pkg.ImportPath]
-		if !ok || !listed[pkg.ImportPath] || stale[pkg.ImportPath] {
-			continue
-		}
-		if !slices.ContainsFunc(pkg.Imports, func(path string) bool {
-			_, target := targets[path]
-			_, built := cached[path]
-			return target && !built
-		}) {
-			cached[pkg.ImportPath] = indexes
-		}
-	}
-	l.stats.ExportsUncached += len(targets) - len(cached)
-	return cached, nil
+	return inCache, nil
 }
 
 // assign runs the commands and sets the export file of the targets they
@@ -737,6 +780,7 @@ type keyBuilder struct {
 	workspaceDeclaration string
 	moduleRoots          []string
 	vendorRoot           string
+	sourceRoots          []string
 	stats                *Work
 	checked              map[string]struct{}
 	verifiedSources      map[string][]byte
@@ -799,8 +843,14 @@ func trimModuleTrailer(data []byte) []byte {
 	return data
 }
 
+// observes reports whether the checkout inventory covers path; see
+// Workspace.observes.
+func (b *keyBuilder) observes(path string) bool {
+	return Workspace{VendorRoot: b.vendorRoot, SourceRoots: b.sourceRoots}.observes(b.root, path)
+}
+
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
-	if watch.Within(b.root, path) || b.vendorRoot != "" && watch.Within(b.vendorRoot, path) ||
+	if b.observes(path) ||
 		b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceDeclaration || path == b.workspaceFile+".sum" ||
 			slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
 		return b.workspace
@@ -1039,16 +1089,16 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 		return packageVersion{}, err
 	}
 	return packageVersion{input: pkg, key: b.stats.digest(append([]byte(local), deps...)),
-		local: local, sources: sources, identity: value, dependencies: deps}, nil
+		local: local, sources: sources, identity: value, dependencies: deps, observed: b.observes(pkg.Dir)}, nil
 }
 
 // importerKey identifies what a downstream checker and its facts can use:
 // the package's API, digested from export data without positions when known.
-// The owning artifact still uses all source bytes. Limit the cutoff to local
+// The owning artifact still uses all source bytes. Limit the cutoff to observed
 // packages and preserve configuration, logical file names, non-Go input
 // digests, import aliases, and all transitive dependency identities.
 func (v packageVersion) importerKey(api [sha256.Size]byte, known bool, stats *Work) (string, error) {
-	if strings.HasPrefix(v.identity.Directory, "external:") || !known {
+	if !v.observed || !known {
 		return v.key, nil
 	}
 	// The package key has already been encoded. This file list belongs only

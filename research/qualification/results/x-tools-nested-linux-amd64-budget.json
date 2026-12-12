@@ -1,0 +1,32 @@
+{
+  "baselineSHA256": "97259f2ddfe175397d4a4fb4e83b404040bff1ca0043f4d53103609960054d82",
+  "candidateSHA256": "06519e5613b6189cdb7dc3de2cd260075a42a994c9cf08a351ac5ca18c2e740d",
+  "corpus": "x-tools-current",
+  "format": 1,
+  "frozenAt": "2026-12-11T15:58:35.020444+00:00",
+  "max": {
+    "firstCorrectAnswerMs": 3028,
+    "peakSampledMemoryBytes": 917750784,
+    "recoveryMs": 1831,
+    "restartFirstCorrectAnswerMs": 3016,
+    "warmDefinitionP95Ms": 61,
+    "warmReferencesP95Ms": 166
+  },
+  "oracle": {
+    "firstCorrectAnswerMs": 1513.988989,
+    "peakSampledMemoryBytes": 611833856,
+    "recoveryMs": 915.1761839166284,
+    "restartFirstCorrectAnswerMs": 1507.669592,
+    "warmDefinitionP95Ms": 30.132007,
+    "warmReferencesP95Ms": 82.589848
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "1b847b55393a876ef71f5ca16e9d95c1727f46c90f24533fca99179fc1376056"
+  },
+  "rule": {
+    "memoryFactor": 1.5,
+    "recoveryFactor": 2.0,
+    "timeFactor": 2.0
+  }
+}

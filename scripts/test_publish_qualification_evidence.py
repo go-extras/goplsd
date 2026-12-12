@@ -1,5 +1,6 @@
 """Tests for the public qualification-evidence boundary."""
 
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -89,6 +90,16 @@ class PublicationTests(unittest.TestCase):
 
         self.assertEqual(result["project"], {"available": True})
         self.assertEqual(result["publication"]["redactedFields"], ["project.resolvedRoot", "project.root"])
+
+    def test_compresses_the_same_record_to_the_same_file(self):
+        record = {"status": "PASS", "samples": [1, 2]}
+        with tempfile.TemporaryDirectory() as directory:
+            plain, first, second = (Path(directory) / name for name in ("a.json", "a.json.gz", "new/b.json.gz"))
+            for output in (plain, first, second):
+                publication.write(record, output)
+            self.assertEqual(json.loads(plain.read_text(encoding="utf-8")), record)
+            self.assertEqual(gzip.decompress(first.read_bytes()), plain.read_bytes())
+            self.assertEqual(first.read_bytes(), second.read_bytes())
 
 
 if __name__ == "__main__":

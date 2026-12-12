@@ -782,6 +782,12 @@ The positive MCP fixture moves a definition by editing an earlier function
 body. The new location matches, with zero additional metadata commands.
 Changing an import in the same fixture causes two metadata commands to run.
 
+The current build compares the header by what the Go loader reads: the bytes
+through the line of the package clause, and the imports. A comment above the
+imports therefore keeps the graph. A refresh after a failed load, such as a
+type error, first observes the predecessor's external scope, so the repair
+reuses the graph as well.
+
 Two paired Linux amd64 trials used one active checkout, one MCP client, six
 warm definition/reference pairs, and the frozen body edit. Both builds used
 Go 1.27.4 and the same qualified gopls binary. The sequence was current

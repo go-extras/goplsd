@@ -56,8 +56,9 @@ Commands:
 Common flags: --runtime-dir PATH --json
 MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi | --indexed | --hybrid
 LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
-serve requires --backend PATH --backend-manifest PATH; accepts --go PATH
-and --config-dir PATH. --no-artifact-store disables persistent artifacts.
+serve requires --backend PATH --backend-manifest PATH, or --engine to run the
+embedded gopls core without a backend (experimental; --share-packages shares
+type-checked packages between worktrees); accepts --go PATH and --config-dir PATH. --no-artifact-store disables persistent artifacts.
 --max-inventory-bytes sets the per-context inventory budget in bytes.
 daemon --help describes optional login services.
 Documentation: https://github.com/go-extras/goplsd/tree/master/docs
@@ -72,7 +73,7 @@ type options struct {
 	editorSession, clientName                                                                                   string
 	runtimeDir, configDir, goPath, backend, manifest, root, contextID, profile, configFile, name, discovery, id string
 	artifactStore                                                                                               string
-	noArtifactStore                                                                                             bool
+	noArtifactStore, embedded, sharePackages                                                                    bool
 	json, multi, indexed, hybrid, includePaths                                                                  bool
 	revision                                                                                                    uint64
 	maxInventoryBytes                                                                                           int64
@@ -125,8 +126,13 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 	}
 	if operation == "serve" {
-		if opt.backend == "" || opt.manifest == "" {
-			return fail(stderr, errors.New("serve requires --backend and --backend-manifest"), exitUsage)
+		switch {
+		case opt.embedded && (opt.backend != "" || opt.manifest != ""):
+			return fail(stderr, errors.New("serve --engine does not use --backend or --backend-manifest"), exitUsage)
+		case !opt.embedded && opt.sharePackages:
+			return fail(stderr, errors.New("--share-packages requires --engine"), exitUsage)
+		case !opt.embedded && (opt.backend == "" || opt.manifest == ""):
+			return fail(stderr, errors.New("serve requires --backend and --backend-manifest, or --engine"), exitUsage)
 		}
 		limits := manager.DefaultOptions()
 		limits.MaxContexts = opt.maxContexts
@@ -153,11 +159,16 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		// Workspace resolution still applies its existing environment allowlist
 		// and offline policy to foreground-specific build settings.
-		err = service.Run(ctx, service.Config{
+		config := service.Config{
 			RuntimeDir: opt.runtimeDir, ConfigDir: opt.configDir, Go: goPath, Environment: append(environment, captured...),
 			Limits: limits, Logger: slog.New(slog.NewJSONHandler(stderr, nil)),
 			ArtifactStore: opt.artifactStore, DisableArtifactStore: opt.noArtifactStore,
-		}, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
+		}
+		if opt.embedded {
+			err = service.RunEmbedded(ctx, config, opt.sharePackages)
+		} else {
+			err = service.Run(ctx, config, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
+		}
 		if err != nil {
 			return fail(stderr, err, exitFailure)
 		}
@@ -241,6 +252,8 @@ func parse(operation string, args []string) (options, error) {
 	fs.StringVar(&opt.goPath, "go", "go", "Go executable")
 	fs.StringVar(&opt.backend, "backend", "", "qualified private gopls executable")
 	fs.StringVar(&opt.manifest, "backend-manifest", "", "matching private backend manifest")
+	fs.BoolVar(&opt.embedded, "engine", false, "serve with the embedded gopls core instead of a backend (experimental)")
+	fs.BoolVar(&opt.sharePackages, "share-packages", false, "with --engine, share type-checked packages between worktrees")
 	fs.StringVar(&opt.root, "root", "", "explicit workspace root")
 	fs.StringVar(&opt.contextID, "context", "", "explicit context identity")
 	fs.StringVar(&opt.editorSession, "editor-session", "", "explicit live editor attachment handle")

@@ -337,3 +337,40 @@ func TestSymlinkResolutionBoundsRawComponentWork(t *testing.T) {
 	_, err = Scan(t.Context(), options)
 	assertCode(t, err, contract.CodeResourceExhausted)
 }
+
+func TestGoAliasesNamesOnlyLinksThatGoFollows(t *testing.T) {
+	for _, test := range []struct {
+		link      string
+		directory bool
+		want      bool
+	}{
+		{link: ".stignore"},
+		{link: "Makefile"},
+		{link: "README.md"},
+		{link: "_ignored.go"},
+		{link: "example_test.go", want: true},
+		{link: "asm_amd64.s", want: true},
+		{link: "go.mod", want: true},
+		{link: "alternative.mod", want: true},
+		{link: "go.work", want: true},
+		{link: "modules.txt", want: true},
+		{link: "linked", directory: true, want: true},
+	} {
+		t.Run(test.link, func(t *testing.T) {
+			c := qt.New(t)
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			c.Assert(err, qt.IsNil)
+			target := filepath.Join(root, "target")
+			if test.directory {
+				c.Assert(os.Mkdir(target, 0o700), qt.IsNil)
+			} else {
+				write(t, target, "package target\n")
+			}
+			symlink(t, "target", filepath.Join(root, test.link))
+			snapshot, err := Scan(t.Context(), testOptions(root))
+			c.Assert(err, qt.IsNil)
+			c.Check(snapshot.HasAliases, qt.IsTrue)
+			c.Check(snapshot.GoAliases, qt.Equals, test.want)
+		})
+	}
+}

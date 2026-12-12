@@ -6,9 +6,11 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editor"
+	"github.com/go-extras/goplsd/internal/engine"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/manager"
@@ -37,6 +40,9 @@ type editorFixture struct {
 	stop       context.CancelFunc
 	served     chan error
 	closed     bool
+	// sentinel is the log of a gopls executable placed first on PATH for
+	// an engine fixture. It exists only if something launched gopls.
+	sentinel string
 }
 
 func newEditorFixture(t *testing.T, ctx context.Context, limits manager.Options) *editorFixture {
@@ -58,9 +64,19 @@ type editorFixtureSetup struct {
 	// restart.
 	dirs    *editorFixtureDirs
 	restart bool
+	// embedded serves the fixture from the in-process engine instead of a
+	// private backend process; sharing enables its package sharing.
+	embedded bool
+	sharing  bool
+	// recording, when set, keeps the contract harness's results.
+	recording *baselineRecording
 }
 
-type editorFixtureDirs struct{ runtime, config, root string }
+// editorFixtureDirs outlive a fixture when a test restarts the service over
+// them. sentinel holds the gopls that engine fixtures put first on PATH; it
+// stays the same across restarts, because the profile environment is part of
+// persisted artifact identities.
+type editorFixtureDirs struct{ runtime, config, root, sentinel string }
 
 func newEditorFixtureDirs(t *testing.T) *editorFixtureDirs {
 	t.Helper()
@@ -69,14 +85,15 @@ func newEditorFixtureDirs(t *testing.T) *editorFixtureDirs {
 	c.Assert(err, qt.IsNil)
 	runtimeDir := filepath.Join(parent, "gde-"+rand.Text()[:12])
 	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
-	return &editorFixtureDirs{runtime: runtimeDir, config: filepath.Join(t.TempDir(), "config"), root: t.TempDir()}
+	return &editorFixtureDirs{runtime: runtimeDir, config: filepath.Join(t.TempDir(), "config"), root: t.TempDir(), sentinel: t.TempDir()}
 }
 
 func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Options, setup editorFixtureSetup) *editorFixture {
 	t.Helper()
 	c := qt.New(t)
 	backendPath := os.Getenv("GOPLSD_TEST_PRIVATE_GOPLS")
-	if backendPath == "" {
+	embedded := setup.embedded
+	if backendPath == "" && !embedded {
 		t.Skip("native private backend not selected")
 	}
 	dirs := setup.dirs
@@ -85,14 +102,43 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 	}
 	runtimeDir := dirs.runtime
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
-	pool, err := supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2, IdleTTL: limits.IdleTTL, MaxSessionsPerShard: limits.MaxSessionsPerShard})
-	c.Assert(err, qt.IsNil)
-	s, err := New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, &poolFactory{pool: pool})
-	c.Assert(err, qt.IsNil)
-	s.editors, err = editor.New(pool, limits, s.config.Logger)
-	c.Assert(err, qt.IsNil)
-	s.backendStatus = func() any { return pool.Status() }
-	s.backendIdentity = pool.Identity
+	var s *Service
+	var pool *supervisor.Pool
+	var err error
+	var sentinel string
+	if embedded {
+		// The embedded engine runs the go command on PATH; put the test's
+		// SDK first so that it is the one the profile selects. No backend
+		// executable is available: a gopls first on PATH records any launch.
+		t.Setenv("GOPLSD_TEST_PRIVATE_GOPLS", "")
+		path := filepath.Dir(testGo(t)) + string(os.PathListSeparator) + os.Getenv("PATH")
+		if runtime.GOOS != "windows" {
+			dir := dirs.sentinel
+			sentinel = filepath.Join(dir, "launched")
+			script := "#!/bin/sh\necho \"$@\" >> '" + sentinel + "'\nexit 1\n"
+			c.Assert(os.WriteFile(filepath.Join(dir, "gopls"), []byte(script), 0o700), qt.IsNil) // #nosec G306 -- the sentinel must be executable.
+			path = dir + string(os.PathListSeparator) + path
+		}
+		t.Setenv("PATH", path)
+		t.Cleanup(func() { engine.New(engine.Options{Log: io.Discard}) }) // restore the process default
+		factory, err := engine.NewFactory(engine.Options{Log: io.Discard, Sharing: setup.sharing}, runtimeDir, 1)
+		c.Assert(err, qt.IsNil)
+		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: "embedded-engine", Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, factory)
+		c.Assert(err, qt.IsNil)
+		s.editors, err = editor.New(factory, limits, s.config.Logger)
+		c.Assert(err, qt.IsNil)
+		s.embedded = true
+		s.backendStatus = factory.Status
+	} else {
+		pool, err = supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2, IdleTTL: limits.IdleTTL, MaxSessionsPerShard: limits.MaxSessionsPerShard})
+		c.Assert(err, qt.IsNil)
+		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, &poolFactory{pool: pool})
+		c.Assert(err, qt.IsNil)
+		s.editors, err = editor.New(editor.PoolBackend(pool), limits, s.config.Logger)
+		c.Assert(err, qt.IsNil)
+		s.backendStatus = func() any { return pool.Status() }
+		s.backendIdentity = pool.Identity
+	}
 	root := dirs.root
 	if !setup.restart {
 		c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/editorfixture\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
@@ -100,7 +146,7 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		c.Assert(os.WriteFile(filepath.Join(root, "external.go"), []byte("package fixture\nfunc BeforeSignal() {}\n"), 0o600), qt.IsNil)
 	}
 	serveCtx, stop := context.WithCancel(ctx)
-	f := &editorFixture{s: s, pool: pool, root: root, runtimeDir: runtimeDir, stop: stop, served: make(chan error, 1)}
+	f := &editorFixture{s: s, pool: pool, root: root, runtimeDir: runtimeDir, stop: stop, served: make(chan error, 1), sentinel: sentinel}
 	go func() { f.served <- s.Serve(serveCtx) }()
 	t.Cleanup(func() { f.close(t) })
 	ticker := time.NewTicker(10 * time.Millisecond)
@@ -138,15 +184,23 @@ func (f *editorFixture) close(t *testing.T) {
 	defer cancel()
 	c := qt.New(t)
 	c.Check(f.s.Close(ctx), qt.IsNil)
-	c.Check(f.pool.Close(ctx), qt.IsNil)
+	if f.pool != nil {
+		c.Check(f.pool.Close(ctx), qt.IsNil)
+	}
 	select {
 	case err := <-f.served:
 		c.Check(err, qt.IsNil)
 	case <-ctx.Done():
 		t.Error("editor service workers did not terminate")
 	}
-	c.Check(f.pool.Status(), qt.HasLen, 0)
+	if f.pool != nil {
+		c.Check(f.pool.Status(), qt.HasLen, 0)
+	}
 	c.Check(f.s.editors.List(), qt.HasLen, 0)
+	if f.sentinel != "" {
+		launches, err := os.ReadFile(f.sentinel)
+		c.Check(os.IsNotExist(err), qt.IsTrue, qt.Commentf("an engine fixture launched gopls: %s", launches))
+	}
 }
 
 func editorSource(marker string) string {
@@ -160,11 +214,16 @@ func writeEditorSource(t *testing.T, root, marker string) {
 
 func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marker string) (*keeper.Client, editor.Info, func()) {
 	t.Helper()
+	return openEditorAt(t, ctx, f, f.root, name, marker)
+}
+
+func openEditorAt(t *testing.T, ctx context.Context, f *editorFixture, root, name, marker string) (*keeper.Client, editor.Info, func()) {
+	t.Helper()
 	c := qt.New(t)
 	conn, err := Dial(ctx, f.runtimeDir)
 	c.Assert(err, qt.IsNil)
 	c.Assert(conn.SetDeadline(time.Now().Add(60*time.Second)), qt.IsNil)
-	c.Assert(json.NewEncoder(conn).Encode(Request{Version: 1, Operation: "lsp", Selection: bridge.Selection{Root: f.root}, ClientName: name}), qt.IsNil)
+	c.Assert(json.NewEncoder(conn).Encode(Request{Version: 1, Operation: "lsp", Selection: bridge.Selection{Root: root}, ClientName: name}), qt.IsNil)
 	reader := bufio.NewReaderSize(conn, bridge.MaxFrame+1)
 	line, err := reader.ReadBytes('\n')
 	c.Assert(err, qt.IsNil)
@@ -172,13 +231,13 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	c.Assert(json.Unmarshal(line, &ack), qt.IsNil)
 	c.Assert(ack.Error, qt.IsNil)
 	c.Assert(conn.SetDeadline(time.Time{}), qt.IsNil)
-	client, err := keeper.New(&bufferedConnection{Conn: conn, reader: reader}, keeper.Options{Identity: contract.Identity{ContextID: "scripted-editor", BackendEpoch: 1}, Root: f.root})
+	client, err := keeper.New(&bufferedConnection{Conn: conn, reader: reader}, keeper.Options{Identity: contract.Identity{ContextID: "scripted-editor", BackendEpoch: 1}, Root: root})
 	c.Assert(err, qt.IsNil)
 	abortClient := ownFixtureCleanup(t, client.Abort)
 	var initialized json.RawMessage
 	c.Assert(client.Call(ctx, "initialize", map[string]any{
 		"processId": os.Getpid(), "clientInfo": map[string]any{"name": name},
-		"rootUri": keeper.FileURI(f.root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(f.root), "name": name}},
+		"rootUri": keeper.FileURI(root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(root), "name": name}},
 		"capabilities":          map[string]any{"window": map[string]any{"workDoneProgress": true}, "workspace": map[string]any{"configuration": true, "workspaceFolders": true}},
 		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
 	}, &initialized), qt.IsNil)
@@ -186,7 +245,7 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	c.Assert(string(initialized), qt.Not(qt.Contains), "gopls.start_debugging")
 	c.Assert(client.Notify(ctx, "initialized", map[string]any{}), qt.IsNil)
 	c.Assert(client.Notify(ctx, "textDocument/didOpen", map[string]any{"textDocument": map[string]any{
-		"uri": keeper.FileURI(filepath.Join(f.root, "api.go")), "languageId": "go", "version": 1, "text": editorSource(marker),
+		"uri": keeper.FileURI(filepath.Join(root, "api.go")), "languageId": "go", "version": 1, "text": editorSource(marker),
 	}}), qt.IsNil)
 	// Observe native initial-workspace completion before checking the overlay.
 	// A semantic request still fences didOpen after that completion.
@@ -194,9 +253,9 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 	var symbols json.RawMessage
 	symbolErr := client.Call(ctx, "workspace/symbol", map[string]any{"query": marker + "Marker"}, &symbols)
 	if loadErr != nil || symbolErr != nil || !strings.Contains(string(symbols), marker+"Marker") {
-		canonical, canonicalErr := project.CanonicalPath(f.root)
-		t.Logf("editor fixture root=%q canonical=%q (%v), initial load: %v", f.root, canonical, canonicalErr, loadErr)
-		logEditorNativeState(t, ctx, client, keeper.FileURI(filepath.Join(f.root, "api.go")))
+		canonical, canonicalErr := project.CanonicalPath(root)
+		t.Logf("editor fixture root=%q canonical=%q (%v), initial load: %v", root, canonical, canonicalErr, loadErr)
+		logEditorNativeState(t, ctx, client, keeper.FileURI(filepath.Join(root, "api.go")))
 	}
 	c.Assert(loadErr, qt.IsNil)
 	c.Assert(symbolErr, qt.IsNil)
@@ -321,13 +380,21 @@ func notReadyFailure(err error) bool {
 	return json.Unmarshal(rpc.Data, &failure) == nil && failure.Code == contract.CodeNotReady
 }
 
-func TestNativeEditorIsolation(t *testing.T) {
+func TestNativeEditorIsolation(t *testing.T) { runEditorIsolation(t, editorFixtureSetup{}) }
+
+// The embedded engine keeps editors isolated in the same way, and a restart
+// starts a new epoch.
+func TestEngineEditorIsolation(t *testing.T) {
+	runEditorIsolation(t, editorFixtureSetup{embedded: true})
+}
+
+func runEditorIsolation(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour // requests must recover missed watcher events
-	f := newEditorFixture(t, ctx, limits)
+	f := newEditorFixtureWith(t, ctx, limits, setup)
 	alpha, alphaInfo, abortAlpha := openEditor(t, ctx, f, "editor A", "Alpha")
 	beta, betaInfo, abortBeta := openEditor(t, ctx, f, "editor B", "Beta")
 	c.Assert(alphaInfo.Handle, qt.Not(qt.Equals), betaInfo.Handle)
@@ -427,14 +494,23 @@ func TestNativeEditorIsolation(t *testing.T) {
 // Raw sockets are admitted only by the authenticated broker. Unsupported
 // selections fail before any native process can be started.
 func TestNativeEditorAndIndexedMCPIsolation(t *testing.T) {
+	runEditorAndIndexedMCPIsolation(t, editorFixtureSetup{})
+}
+
+func TestEngineEditorAndIndexedMCPIsolation(t *testing.T) {
+	runEditorAndIndexedMCPIsolation(t, editorFixtureSetup{embedded: true})
+}
+
+func runEditorAndIndexedMCPIsolation(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	limits := manager.DefaultOptions()
 	limits.PollInterval = time.Hour
-	f := newEditorFixtureWithProfiles(t, ctx, limits, map[string]project.Profile{
+	setup.profiles = map[string]project.Profile{
 		"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"},
-	})
+	}
+	f := newEditorFixtureWith(t, ctx, limits, setup)
 	native, _, _ := openEditor(t, ctx, f, "native-oracle", "Disk")
 	indexed, _ := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Indexed: true})
 	path, err := project.CanonicalPath(filepath.Join(f.root, "api.go"))
@@ -519,9 +595,11 @@ func TestNativeEditorAndIndexedMCPIsolation(t *testing.T) {
 	c.Assert(current.BackendEpoch, qt.Equals, prior.BackendEpoch)
 	c.Assert(current.Generation > prior.Generation, qt.IsTrue)
 	c.Assert(query("textDocument/definition", 4), qt.DeepEquals, editorDefinition)
-	status := f.pool.Status()
-	c.Assert(status, qt.HasLen, 1)
-	c.Assert(status[0].Sessions, qt.Equals, 1)
+	if f.pool != nil {
+		status := f.pool.Status()
+		c.Assert(status, qt.HasLen, 1)
+		c.Assert(status[0].Sessions, qt.Equals, 1)
+	}
 
 	// A changed registration must revoke access even before the old keeper is retired.
 	registered, err := f.s.registry.List(ctx)

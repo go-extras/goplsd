@@ -46,7 +46,7 @@ func TestEditorAdmissionRevalidatesPublishedReservation(t *testing.T) {
 			// A stale reservation must return before any pool access. No native
 			// backend or OS IPC capability is needed to exercise the race.
 			var err error
-			s.editors, err = editor.New(&supervisor.Pool{}, s.config.Limits, s.config.Logger)
+			s.editors, err = editor.New(editor.PoolBackend(&supervisor.Pool{}), s.config.Limits, s.config.Logger)
 			c.Assert(err, qt.IsNil)
 			root := t.TempDir()
 			c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/admission\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
@@ -100,7 +100,7 @@ func TestEditorInitializeRefusalIsAnsweredBeforeClose(t *testing.T) {
 	c := qt.New(t)
 	s, factory := testService(t)
 	var err error
-	s.editors, err = editor.New(&supervisor.Pool{}, s.config.Limits, s.config.Logger)
+	s.editors, err = editor.New(editor.PoolBackend(&supervisor.Pool{}), s.config.Limits, s.config.Logger)
 	c.Assert(err, qt.IsNil)
 	root := t.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/refusal\n\ngo 1.26.11\n"), 0o600), qt.IsNil)

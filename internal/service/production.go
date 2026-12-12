@@ -49,7 +49,7 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 		defer cancel()
 		err = errors.Join(err, s.Close(closeCtx))
 	}()
-	s.editors, err = editor.New(pool, config.Limits, s.config.Logger)
+	s.editors, err = editor.New(editor.PoolBackend(pool), config.Limits, s.config.Logger)
 	if err != nil {
 		return err
 	}

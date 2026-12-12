@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // A package of a local replacement can hold a link to another file of the
@@ -45,7 +46,7 @@ func TestLocalDependencySourceLinks(t *testing.T) {
 		if dir != dependency {
 			selected = []packageInput{{Dir: dir, ImportPath: "example.test/foreign", DepOnly: true, GoFiles: []string{"foreign.go"}}}
 		}
-		witness, inputs, err := externalInputs(t.Context(), root, selection, selected, 100, 1<<20, true, moduleInputScope{}, true, nil)
+		witness, inputs, err := externalInputs(t.Context(), func(path string) bool { return watch.Within(root, path) }, selection, selected, 100, 1<<20, true, moduleInputScope{}, true, nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -70,10 +71,10 @@ func TestLocalDependencySourceLinks(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, ErrInputBudget)
 	declarations := builder.dependencySource(order[0])
 	remaining := int64(1 << 20)
-	version, err := declarations.read(t.Context(), "example.test/library", witness, &remaining)
+	version, err := declarations.read(t.Context(), "example.test/library", witness.options, &remaining)
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(version.sources[0].data), qt.Equals, source)
-	_, err = declarations.read(t.Context(), "example.test/library", nil, &remaining)
+	_, err = declarations.read(t.Context(), "example.test/library", watch.Options{}, &remaining)
 	c.Assert(err, qt.IsNotNil)
 
 	// The checkout limits the link, and so do its excluded roots.

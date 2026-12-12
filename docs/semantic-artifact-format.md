@@ -1,6 +1,6 @@
 # Semantic artifact format
 
-This document describes version 6. The engine restores and saves payloads through an
+This document describes version 7. The engine restores and saves payloads through an
 optional persister, which the service configures only with the
 [persistent artifact store](semantic-artifact-store.md#default-location-and-overrides).
 It is the first step of the #122 prototype, the canonical artifact format in the
@@ -50,8 +50,9 @@ The body holds, in order:
 3. the compiler export path, which is empty unless the package was imported
    from compiler export data;
 4. the Go export data, optionally preceded by the exact untyped-constant records described below;
-5. the Go header proofs, a map from logical file name to the proved length
-   and digest;
+5. the Go header proofs, a map from logical file name to the digest of what
+   the Go loader reads from the file: the bytes through the line of the
+   package clause, and the imports;
 6. the dependency source, if flagged: its directory; its module, with at most
    one replacement; its import map; and each Go file's name, digest, and
    size;
@@ -174,11 +175,12 @@ start tries again.
 
 Any change to the body or to the meaning of a field needs a new version. The
 golden vector test freezes the bytes for the current version. A new version
-records its own vector. Payloads of versions 1 to 5 are refused and their
+records its own vector. Payloads of versions 1 to 6 are refused and their
 packages are recomputed. Version 3 added the anonymous interface uses,
 version 4 the external interface uses, version 5 the receiver flag for type
 parameters and function-local types, and version 6 the external concrete
-uses. The fuzz test signs arbitrary bodies, so it exercises the structural
+uses. Version 7 changed the header proof from a byte prefix to what the loader
+reads, so a comment above the imports keeps it. The fuzz test signs arbitrary bodies, so it exercises the structural
 checks instead of the digest. Every body it accepts must encode again and
 decode to an equal artifact.
 

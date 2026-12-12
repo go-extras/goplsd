@@ -318,11 +318,18 @@ startup failures.
 [Windows baseline](https://github.com/go-extras/goplsd/actions/runs/47707244570/job/146264528830) ·
 [Windows regression run](https://github.com/go-extras/goplsd/actions/runs/47707851060/job/146266403943).
 
-A separate Windows test produced the same truncate error on a volume
-with space available by holding the WAL index mapped in memory. The
-startup path returned the error. After the test released the mapping,
-the store opened on the same volume.
+With SQLite 3.53 (`modernc.org/sqlite` v1.60.1), a separate Windows test
+produced the same truncate error on a volume with space available by
+holding the WAL index mapped in memory. The startup path returned the
+error. After the test released the mapping, the store opened on the same
+volume.
 [Mapped-index test](https://github.com/go-extras/goplsd/actions/runs/47710788482/job/146275711486).
+SQLite 3.54 (`modernc.org/sqlite` v1.64.0) writes zeros over the index
+header when Windows refuses that truncate, so a mapped index no longer
+stops the store. `TestStartPersisterWithAMappedWALIndex` checks that
+behavior. It also locks the header against that write: the open then fails
+with `SQLITE_IOERR_WRITE` (778), and startup reports the error instead of
+running without the store, because the volume has space.
 
 A separate 64 MiB image on macOS ARM64 reproduced
 `SQLITE_IOERR_SHMOPEN` (4618) when reopening the store and

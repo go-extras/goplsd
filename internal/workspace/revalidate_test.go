@@ -144,7 +144,7 @@ func TestConfiguredDirectoryFiltersKeepIndexedBindingEvidence(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(bound.evidence, qt.IsNotNil)
 	c.Assert(string(bound.Profile.Settings["directoryFilters"]), qt.Equals, `["-","+selected"]`)
-	c.Assert(bound.HasDirectGoSDK(), qt.IsFalse)
+	c.Assert(bound.HasDirectGoSDK(), qt.IsTrue)
 
 	var goCalls int
 	run := r.Run
@@ -160,6 +160,75 @@ func TestConfiguredDirectoryFiltersKeepIndexedBindingEvidence(t *testing.T) {
 	p.DirectoryFilters = []string{"-", "+other"}
 	err = r.Revalidate(t.Context(), p, bound, "backend")
 	c.Assert(code(t, err), qt.Equals, contract.CodeStaleGeneration)
+}
+
+func TestDirectSDKDoesNotDependOnTargetOrWorkspace(t *testing.T) {
+	c := qt.New(t)
+	r := testResolver(t)
+	_, program := testDirectSDK(t, r)
+	root := repository(t)
+	writeFixture(t, filepath.Join(root, "go.work"), "go 1.26.0\nuse .\n")
+	p := registration(t, root)
+	for name, test := range map[string]struct {
+		profile  project.Profile
+		direct   bool
+		evidence bool
+	}{
+		"other target":         {project.Profile{GOOS: "windows", GOARCH: "arm64", CGO: "0", GOWORK: "off"}, true, true},
+		"discovered workspace": {project.Profile{GOOS: "linux", GOARCH: "amd64", CGO: "0"}, true, false},
+		"cgo not disabled":     {project.Profile{GOOS: "linux", GOARCH: "amd64", GOWORK: "off"}, false, false},
+	} {
+		test.profile.Go = program
+		p.Profiles["default"] = test.profile
+		bound, err := r.ResolveIndexed(t.Context(), p, root, "", "backend")
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", name))
+		c.Check(bound.HasDirectGoSDK(), qt.Equals, test.direct, qt.Commentf("%s", name))
+		c.Check(bound.evidence != nil, qt.Equals, test.evidence, qt.Commentf("%s", name))
+	}
+}
+
+// A module replaced by a directory of the same checkout is declared in files
+// that the manager observes, so a bound build needs no new module listing.
+func TestLocalReplacementKeepsIndexedBindingEvidence(t *testing.T) {
+	c := qt.New(t)
+	r := testResolver(t)
+	_, program := testDirectSDK(t, r)
+	root := repository(t)
+	nested := filepath.Join(root, "nested")
+	singleModule(t, nested, "example.com/nested")
+	declare := func(target string) {
+		t.Helper()
+		writeFixture(t, filepath.Join(nested, "go.mod"), "module example.com/nested\n\ngo 1.26.0\n\n"+
+			"require example.com/shared v0.0.0\n\nreplace example.com/shared => "+target+"\n")
+	}
+	p := registration(t, root)
+	p.Profiles["default"] = project.Profile{Go: program, GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}
+	var goCalls int
+	run := r.Run
+	r.Run = func(ctx context.Context, exe, dir string, env, args []string) ([]byte, error) {
+		if exe == program {
+			goCalls++
+		}
+		return run(ctx, exe, dir, env, args)
+	}
+
+	declare("../")
+	bound, err := r.ResolveIndexed(t.Context(), p, nested, "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(bound.SourceRoots, qt.Contains, root)
+	c.Assert(bound.evidence, qt.IsNotNil)
+	goCalls = 0
+	c.Assert(r.Revalidate(t.Context(), p, bound, "backend"), qt.IsNil)
+	c.Assert(goCalls, qt.Equals, 0)
+
+	// A link can lead elsewhere later while every declaration stays the same.
+	alias := filepath.Join(root, "linked")
+	workspaceSymlink(t, root, alias)
+	declare("../linked")
+	linked, err := r.ResolveIndexed(t.Context(), p, nested, "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(linked.SourceRoots, qt.Contains, root)
+	c.Assert(linked.evidence, qt.IsNil)
 }
 
 func BenchmarkRevalidateIndexedResolution(b *testing.B) {
@@ -215,7 +284,7 @@ func TestExplicitVendoredCheckoutKeepsIndexedBindingEvidence(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(bound.evidence, qt.IsNotNil)
 	c.Assert(bound.Modules, qt.HasLen, 2)
-	c.Assert(bound.HasDirectGoSDK(), qt.IsFalse)
+	c.Assert(bound.HasDirectGoSDK(), qt.IsTrue)
 
 	var goCalls int
 	run := r.Run

@@ -22,7 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-const goldenArtifactPath = "testdata/artifact-format-v6.hex"
+const goldenArtifactPath = "testdata/artifact-format-v7.hex"
 
 // goldenArtifact uses every field of the format. Its payload is fixed by
 // goldenArtifactPath.
@@ -92,8 +92,8 @@ func goldenArtifact(t *testing.T) *artifact {
 		key: "key-1", local: "local-1", importerKey: "importer-1", sourceExports: true,
 		compilerExport: "/cache/export-1", exports: []byte("export data"), facts: dense,
 		headers: map[string]watch.GoHeader{
-			"b.go": {Bytes: 40, Digest: sha256.Sum256([]byte("b"))},
-			"a.go": {Bytes: 0},
+			"b.go": sha256.Sum256([]byte("b")),
+			"a.go": {},
 		},
 		dependency: &dependencySource{
 			dir: "/mod/example.test/dependency@v1.0.0",

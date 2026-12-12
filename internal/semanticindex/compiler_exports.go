@@ -2,6 +2,7 @@ package semanticindex
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -21,12 +22,86 @@ import (
 // This applies to the first discovery of a checkout, which
 // lists the whole graph. Later ones follow a change, and requests without a
 // checkout inventory confirm the graph with a second list, which would then
-// be a third. A filtered workspace lists with -e, where a package can lack
-// an export without failing the list; it is not deferred, so a deferred
-// dependency always has one.
+// be a third.
 func (e *Engine) deferExports(p publishRequest, prior *snapshot) bool {
-	filtered := p.selection.FilterDirectories || len(p.selection.ExcludedRoots) != 0
-	return prior == nil && p.inputs != nil && p.goHeaders && e.maxFiles > 0 && !filtered
+	return prior == nil && p.inputs != nil && p.goHeaders && e.maxFiles > 0
+}
+
+// dryRunsExports reports whether the deferred listing of p first tries a dry
+// run, which needs no separate query of the build cache.
+func (e *Engine) dryRunsExports(p publishRequest) bool {
+	return e.persister == nil && !e.tests && p.selection.File == "" && p.selection.VendorRoot == "" && !p.selection.filtered()
+}
+
+// cacheQuery asks Go which dependencies of a deferred discovery have compiler
+// exports in the build cache, while the external inventory is taken. A checker
+// then waits for the authoritative listing only for those. The others are
+// checked from observed source, which is correct whatever the cache holds by
+// then, so an answer that becomes outdated costs time but not correctness.
+type cacheQuery struct {
+	cancel  context.CancelFunc
+	done    chan struct{}
+	stats   Work
+	targets map[string][]int
+	inCache map[string]bool
+	err     error
+}
+
+// queryCache reads order until the query is done. The caller must not change
+// it before take or stop returns.
+func (e *Engine) queryCache(ctx context.Context, p publishRequest, order []packageInput) *cacheQuery {
+	ctx, cancel := context.WithCancel(ctx)
+	query := &cacheQuery{cancel: cancel, done: make(chan struct{}), stats: Work{StageNanos: make(map[string]int64)},
+		targets: compilerExportTargets(func(path string) bool { return p.selection.observes(p.Root, path) }, order)}
+	go func() {
+		defer close(query.done)
+		flags, environment, cleanup, err := listingFlags(ctx, e.environment, p.Tags, p.selection)
+		if err != nil {
+			query.err = err
+			return
+		}
+		listing := exportFileListing{goPath: e.goPath, root: p.Root, environment: environment, flags: flags, maxBytes: e.maxBytes, stats: &query.stats}
+		query.inCache, query.err = listing.fresh(ctx, order, query.targets)
+		query.err = errors.Join(query.err, cleanup())
+	}()
+	return query
+}
+
+// take marks the dependencies in order that the build cache does not hold for
+// a check from source, and returns what the cache holds. It returns nil and
+// leaves every dependency pending if the query failed; the authoritative
+// listing then asks again and reports the failure.
+func (q *cacheQuery) take(order []packageInput, stats *Work) map[string]bool {
+	if q == nil {
+		return nil
+	}
+	start := time.Now()
+	<-q.done
+	stats.elapsed("build-cache-wait", start)
+	for stage, nanos := range q.stats.StageNanos {
+		stats.StageNanos[stage] += nanos
+	}
+	if q.err != nil {
+		return nil
+	}
+	cached := cachedTargets(order, q.targets, q.inCache)
+	for path, indexes := range q.targets {
+		if _, ok := cached[path]; ok {
+			continue
+		}
+		for _, i := range indexes {
+			order[i].ExportPending = false
+		}
+	}
+	return q.inCache
+}
+
+// stop ends a query nobody took, and waits for its go list to exit.
+func (q *cacheQuery) stop() {
+	if q != nil {
+		q.cancel()
+		<-q.done
+	}
 }
 
 // exportListing owns the authoritative graph and export listing started
@@ -39,12 +114,15 @@ type exportListing struct {
 	err    error
 }
 
-func (e *Engine) listExports(ctx context.Context, p publishRequest, witness *externalWitness, inputs watch.Snapshot, bootstrap []packageInput) *exportListing {
+// listExports starts that listing. inCache is the answer of a cacheQuery, or nil.
+func (e *Engine) listExports(ctx context.Context, p publishRequest, witness *externalWitness, inputs watch.Snapshot, bootstrap []packageInput,
+	inCache map[string]bool,
+) *exportListing {
 	ctx, cancel := context.WithCancel(ctx)
 	listing := &exportListing{cancel: cancel, done: make(chan struct{}), stats: Work{StageNanos: make(map[string]int64)}}
 	go func() {
 		defer close(listing.done)
-		if e.persister == nil && !e.tests && p.selection.File == "" && p.selection.VendorRoot == "" {
+		if e.dryRunsExports(p) {
 			archives, err := e.confirmDryExports(ctx, p, bootstrap, &listing.stats)
 			if err == nil {
 				listing.order = archives
@@ -56,7 +134,7 @@ func (e *Engine) listExports(ctx context.Context, p publishRequest, witness *ext
 				return
 			}
 		}
-		listing.order, listing.err = e.listObservedExports(ctx, p, &listing.stats, witness, inputs)
+		listing.order, listing.err = e.listObservedExports(ctx, p, &listing.stats, witness, inputs, inCache)
 	}()
 	return listing
 }
@@ -78,7 +156,7 @@ func (e *Engine) confirmDryExports(ctx context.Context, p publishRequest, bootst
 		listing := exportFileListing{goPath: e.goPath, root: p.Root, environment: e.environment,
 			flags: []string{"-pgo=off", "-tags=" + strings.Join(p.Tags, ",")}, maxBytes: e.maxBytes,
 			stats: &dry.work, canonical: func(path string) string { return path }}
-		dry.err = listing.dryRun(ctx, dry.order, compilerExportTargets(p.Root, "", dry.order))
+		dry.err = listing.dryRun(ctx, dry.order, compilerExportTargets(func(path string) bool { return p.selection.observes(p.Root, path) }, dry.order))
 		if dry.err != nil {
 			// A failed dry run makes this confirmation unusable. Stop the
 			// competing graph command so the fallback can use the time left.
@@ -86,7 +164,7 @@ func (e *Engine) confirmDryExports(ctx context.Context, p publishRequest, bootst
 		}
 		exports <- dry
 	}()
-	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, false, e.maxBytes, stats, p.selection, p.inputs, false)
+	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, false, e.maxBytes, stats, p.selection, p.inputs, false, nil)
 	if err == nil && !sameGraph(bootstrap, order) {
 		err = ErrInputsChanged
 	}
@@ -112,9 +190,11 @@ func (e *Engine) confirmDryExports(ctx context.Context, p publishRequest, bootst
 // listObservedExports runs the authoritative graph and export commands after
 // the external inventory, then verifies that same scope before returning
 // any compiler export paths to a checker or a published snapshot.
-func (e *Engine) listObservedExports(ctx context.Context, p publishRequest, stats *Work, witness *externalWitness, inputs watch.Snapshot) ([]packageInput, error) {
+func (e *Engine) listObservedExports(ctx context.Context, p publishRequest, stats *Work, witness *externalWitness, inputs watch.Snapshot,
+	inCache map[string]bool,
+) ([]packageInput, error) {
 	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.tests, e.maxBytes,
-		stats, p.selection, p.inputs, true)
+		stats, p.selection, p.inputs, true, inCache)
 	if err != nil {
 		return nil, err
 	}
@@ -172,9 +252,10 @@ type compilerExportList struct {
 	complete []packageInput
 }
 
-// newCompilerExportList returns nil when order names no compiler export.
+// newCompilerExportList returns nil when order names no compiler export and no
+// listing has to confirm it.
 func newCompilerExportList(order []packageInput, listing *exportListing) *compilerExportList {
-	if pendingExports(order) {
+	if listing != nil || pendingExports(order) {
 		return &compilerExportList{order: order, listing: listing}
 	}
 	if slices.ContainsFunc(order, func(input packageInput) bool { return input.Export != "" }) {

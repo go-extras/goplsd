@@ -2,6 +2,7 @@
 """Prepare measured JSON for public retention without local machine identity."""
 
 import argparse
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -74,6 +75,16 @@ def publish(source):
     return clean
 
 
+def write(result, output):
+    """Write the public copy, compressed when the output name ends in .gz."""
+    content = (json.dumps(result, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    if output.suffix == ".gz":
+        # A fixed time keeps the file identical for the same record.
+        content = gzip.compress(content, mtime=0)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(content)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
@@ -82,8 +93,7 @@ def main():
     if args.output.exists():
         parser.error("select a new output file")
     result = publish(args.input)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write(result, args.output)
 
 
 if __name__ == "__main__":

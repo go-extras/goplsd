@@ -136,10 +136,20 @@ func openLazyEditor(t *testing.T, ctx context.Context, f *editorFixture, name st
 }
 
 func TestNativeEditorSignatureRefactorings(t *testing.T) {
+	runEditorSignatureRefactorings(t, editorFixtureSetup{})
+}
+
+// The embedded engine with package sharing applies the same edits under the
+// same guards.
+func TestEngineEditorSignatureRefactorings(t *testing.T) {
+	runEditorSignatureRefactorings(t, editorFixtureSetup{embedded: true, sharing: true})
+}
+
+func runEditorSignatureRefactorings(t *testing.T, setup editorFixtureSetup) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newEditorFixture(t, ctx, manager.DefaultOptions())
+	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), setup)
 	// The proxy sends gopls canonical long paths. The replace directive must
 	// name the dependency the same way, or gopls knows dep.go under a Windows
 	// short path that no request can reach.
@@ -279,5 +289,16 @@ func TestNativeEditorSignatureRefactorings(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		c.Assert(string(data), qt.Equals, text, qt.Commentf("%s", file))
 	}
-	c.Assert(client.Close(ctx), qt.IsNil)
+	closeRefactoringEditor(t, ctx, client)
+}
+
+// Refactoring can leave compiler or analyzer work to join during shutdown.
+// Use the editor protocol with its own deadline after exercising the edits.
+func closeRefactoringEditor(t *testing.T, parent context.Context, client *keeper.Client) {
+	t.Helper()
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	c.Assert(client.Call(ctx, "shutdown", nil, nil), qt.IsNil)
+	c.Assert(client.Notify(ctx, "exit", nil), qt.IsNil)
 }

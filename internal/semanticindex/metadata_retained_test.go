@@ -3,6 +3,7 @@ package semanticindex
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"os"
 	"path/filepath"
@@ -98,7 +99,7 @@ func TestCheckoutContentDigestRejectsInputsOutsideRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := checkoutContentDigest(root, inputs.Entries); ok {
+	if _, ok := checkoutContentDigest(root, inputs); ok {
 		t.Fatal("checkout identity included an external source root")
 	}
 }
@@ -108,15 +109,104 @@ func TestCheckoutContentDigestIgnoresLinkedGitMarker(t *testing.T) {
 	file := watch.Fingerprint{Digest: sha256.Sum256([]byte("source")), Size: 6, Mode: 0o600}
 	leftGit := watch.Fingerprint{Digest: sha256.Sum256([]byte("gitdir: left")), Size: 12, Mode: 0o600}
 	rightGit := watch.Fingerprint{Digest: sha256.Sum256([]byte("gitdir: right")), Size: 13, Mode: 0o600}
-	leftKey, leftOK := checkoutContentDigest(left, map[string]watch.Fingerprint{
+	leftKey, leftOK := checkoutContentDigest(left, watch.Snapshot{Entries: map[string]watch.Fingerprint{
 		filepath.Join(left, "source.go"): file,
 		filepath.Join(left, ".git"):      leftGit,
-	})
-	rightKey, rightOK := checkoutContentDigest(right, map[string]watch.Fingerprint{
+	}})
+	rightKey, rightOK := checkoutContentDigest(right, watch.Snapshot{Entries: map[string]watch.Fingerprint{
 		filepath.Join(right, "source.go"): file,
 		filepath.Join(right, ".git"):      rightGit,
-	})
+	}})
 	if !leftOK || !rightOK || leftKey != rightKey {
 		t.Fatalf("linked Git marker changed the source identity: left=%x right=%x", leftKey, rightKey)
+	}
+}
+
+// A link to a file that go list never looks at must not cost the package
+// graph. Go embeds a regular file but skips a link, so a link that becomes an
+// equal file still needs a new listing.
+func TestRetainedMetadataFollowsFileLinks(t *testing.T) {
+	root, engine := declarationTestIndex(t)
+	engine.maxFiles, engine.maxBytes = 10_000, 32<<20
+	sibling, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = "package linked\n\nfunc Lookup() int { return 1 }\n"
+	link := func(root string) string { return filepath.Join(root, "static", "link.txt") }
+	for _, root := range []string{root, sibling} {
+		writeDeclarationFixture(t, root, "go.mod", "module example.test/linked\n\ngo 1.26.11\n")
+		writeDeclarationFixture(t, root, "files.go", "package linked\n\nimport \"embed\"\n\n//go:embed static\nvar Files embed.FS\n")
+		writeDeclarationFixture(t, root, "linked.go", source)
+		if err := os.Mkdir(filepath.Join(root, "static"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeDeclarationFixture(t, root, "static/page.txt", "page")
+		if err := os.Symlink("page.txt", link(root)); err != nil {
+			t.Skipf("symbolic links are unavailable: %v", err)
+		}
+	}
+	observe := func(root string) watch.Snapshot {
+		t.Helper()
+		inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 10_000, MaxBytes: 32 << 20, MaxRegistrations: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inputs.HasAliases != (inputs.FileLink(link(root)) != "") || inputs.GoAliases {
+			t.Fatalf("inventory links: aliases=%t go=%t", inputs.HasAliases, inputs.GoAliases)
+		}
+		return inputs
+	}
+	previous := observe(root)
+	published, err := engine.AttachObserved(t.Context(), "root", root, nil, previous, true, Workspace{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := func(value string) Work {
+		t.Helper()
+		current, external, err := engine.ObserveExternal(t.Context(), published.Checkout, published.Generation)
+		if err != nil || !current {
+			t.Fatalf("external observation: current=%t error=%v", current, err)
+		}
+		writeDeclarationFixture(t, root, "linked.go", strings.Replace(source, "return 1", "return "+value, 1))
+		edited := observe(root)
+		published, err = engine.Reconcile(t.Context(), published.Checkout, published.Generation, previous, edited, external, nil,
+			func(ctx context.Context) error { return ctx.Err() })
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous = edited
+		return published.Work
+	}
+	if work := edit("2"); work.MetadataReuses != 1 || work.MetadataJobs != 0 {
+		t.Fatalf("a body edit beside a link listed the packages again: %+v", work)
+	}
+
+	replaceLink := func(root string) {
+		t.Helper()
+		if err := os.Remove(link(root)); err != nil {
+			t.Fatal(err)
+		}
+		// A hard link keeps the time and identity of the file as well.
+		if err := os.Link(filepath.Join(root, "static", "page.txt"), link(root)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replaceLink(root)
+	// Where a directory has no reuse identity, only the link itself differs.
+	if previous.SameFileLinks(observe(root)) {
+		t.Fatal("inventories with a link and with a file reported the same links")
+	}
+	if work := edit("3"); work.MetadataReuses != 0 || work.MetadataJobs == 0 {
+		t.Fatalf("a link replaced by an equal file kept the old graph: %+v", work)
+	}
+
+	writeDeclarationFixture(t, sibling, "linked.go", strings.Replace(source, "return 1", "return 3", 1))
+	linked, err := engine.AttachObserved(t.Context(), "sibling", sibling, nil, observe(sibling), true, Workspace{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linked.Work.MetadataReuses != 0 || linked.Work.MetadataJobs == 0 {
+		t.Fatalf("a sibling with a link reused the graph of one with a file: %+v", linked.Work)
 	}
 }

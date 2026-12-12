@@ -1,0 +1,283 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/keeper"
+	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+func factorySpec(t *testing.T, root string) manager.Spec {
+	t.Helper()
+	goExecutable, err := resolveExecutable("go")
+	qt.New(t).Assert(err, qt.IsNil)
+	return manager.Spec{ContextID: "embedded", Root: root, ModuleRoots: []string{root}, Environment: os.Environ(), GoExecutable: goExecutable}
+}
+
+func searchText(t *testing.T, ctx context.Context, client manager.Client, query string) string {
+	t.Helper()
+	c := qt.New(t)
+	result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_search", Arguments: map[string]any{"query": query}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.IsError, qt.IsFalse)
+	var text strings.Builder
+	for _, content := range result.Content {
+		if content, ok := content.(*mcp.TextContent); ok {
+			text.WriteString(content.Text)
+		}
+	}
+	return text.String()
+}
+
+// A manager session opened by the factory loads the workspace, serves the
+// native MCP tools, follows file changes and moves to a new generation,
+// all in this process.
+func TestFactorySessionServesNativeMCPInProcess(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("GOPLSCACHE", fileCache(t))
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("GOWORK", "off")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	root := writeWorktree(t, uniqueModule(sharedModule))
+	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 7)
+	c.Assert(err, qt.IsNil)
+
+	opened, err := factory.Open(ctx, factorySpec(t, root), 1, nil)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
+	c.Assert(opened.Identity(), qt.Equals, contract.Identity{ContextID: "embedded", Generation: 1, BackendEpoch: 7})
+	c.Assert(opened.Barrier(ctx), qt.IsNil)
+
+	client, err := opened.Connect(ctx)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(client.Close(), qt.IsNil) }()
+	c.Assert(client.InitializeResult().ServerInfo.Name, qt.Equals, "gopls")
+	tools, err := client.ListTools(ctx, nil)
+	c.Assert(err, qt.IsNil)
+	var names []string
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+	}
+	c.Assert(names, qt.Contains, "go_search")
+	c.Assert(searchText(t, ctx, client, "Answer"), qt.Contains, "api.go")
+
+	// Status reports the work counters of the process.
+	status, ok := factory.Status().(map[string]any)
+	c.Assert(ok, qt.IsTrue)
+	work, ok := status["work"].(Stats)
+	c.Assert(ok, qt.IsTrue, qt.Commentf("%#v", status))
+	c.Assert(work.Loads > 0 && work.Parses > 0 && work.SyntaxChecks > 0, qt.IsTrue, qt.Commentf("%+v", work))
+
+	// A saved change reaches the session through NotifyChanges.
+	path := filepath.Join(root, "api", "added.go")
+	c.Assert(os.WriteFile(path, []byte("package api\n\nfunc AddedLater() {}\n"), 0o600), qt.IsNil)
+	c.Assert(opened.NotifyChanges(ctx, []watch.Event{{URI: keeper.FileURI(path), Type: 1}}), qt.IsNil)
+	reconciler, ok := opened.(manager.SnapshotReconciler)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(reconciler.ReconcileSnapshot(ctx, 2, watch.Snapshot{}, watch.Snapshot{}, nil, func(context.Context) error { return nil }), qt.IsNil)
+	c.Assert(opened.Identity().Generation, qt.Equals, uint64(2))
+	c.Assert(searchText(t, ctx, client, "AddedLater"), qt.Contains, "added.go")
+}
+
+// buildGoWrapper builds a go command that records its arguments in log and
+// runs the go command that the tests use.
+func buildGoWrapper(t *testing.T, log string) string {
+	t.Helper()
+	c := qt.New(t)
+	goCommand, err := resolveExecutable("go")
+	c.Assert(err, qt.IsNil)
+	source := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(source, "go.mod"), []byte("module wrapper\n\ngo 1.26\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(source, "main.go"), []byte(`package main
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+func main() {
+	f, err := os.OpenFile(`+"`"+log+"`"+`, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		os.Exit(3)
+	}
+	_, _ = f.WriteString(strings.Join(os.Args[1:], " ") + "\n")
+	_ = f.Close()
+	cmd := exec.Command(`+"`"+goCommand+"`"+`, os.Args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(exit.ExitCode())
+		}
+		os.Exit(1)
+	}
+}
+`), 0o600), qt.IsNil)
+	name := "go"
+	if runtime.GOOS == "windows" {
+		name = "go.exe"
+	}
+	wrapper := filepath.Join(t.TempDir(), name)
+	build := exec.CommandContext(t.Context(), goCommand, "build", "-o", wrapper, ".") // #nosec G204 -- the test builds its own wrapper with the go command it runs.
+	build.Dir = source
+	build.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
+	output, err := build.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
+	return wrapper
+}
+
+// withPath returns environment with directory first on its PATH.
+func withPath(environment []string, directory string) []string {
+	result := make([]string, 0, len(environment)+1)
+	path := ""
+	for _, item := range environment {
+		if key, value, ok := strings.Cut(item, "="); ok && strings.EqualFold(key, "PATH") {
+			path = value
+			continue
+		}
+		result = append(result, item)
+	}
+	return append(result, "PATH="+directory+string(os.PathListSeparator)+path)
+}
+
+// A session runs the go command of its profile, not the one on the
+// broker's PATH: the core's package loads go through the profile's
+// executable.
+func TestFactoryRunsTheProfileGoCommand(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("GOPLSCACHE", fileCache(t))
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("GOWORK", "off")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	log := filepath.Join(t.TempDir(), "go.log")
+	wrapper := buildGoWrapper(t, log)
+	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 1)
+	c.Assert(err, qt.IsNil)
+	root := writeWorktree(t, uniqueModule(sharedModule))
+	spec := factorySpec(t, root)
+	spec.GoExecutable = wrapper
+	spec.Environment = withPath(spec.Environment, filepath.Dir(wrapper))
+
+	opened, err := factory.Open(ctx, spec, 1, nil)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
+	c.Assert(opened.Barrier(ctx), qt.IsNil)
+	client, err := opened.Connect(ctx)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(client.Close(), qt.IsNil) }()
+	c.Assert(searchText(t, ctx, client, "Answer"), qt.Contains, "api.go")
+
+	// go/packages passes -compiled to go list; the barrier's check does not.
+	data, err := os.ReadFile(log) // #nosec G304 -- the test reads the log its wrapper wrote.
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Contains, "-compiled=")
+}
+
+// A profile whose Go executable is not the go command that the session's
+// PATH finds first is refused, since the session would use another SDK.
+func TestFactoryRefusesAGoCommandTheSessionWouldNotRun(t *testing.T) {
+	c := qt.New(t)
+	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 1)
+	c.Assert(err, qt.IsNil)
+	other := filepath.Join(t.TempDir(), "go")
+	c.Assert(os.WriteFile(other, []byte("#!/bin/sh\n"), 0o700), qt.IsNil) // #nosec G306 -- the fake go command must be executable.
+	spec := factorySpec(t, t.TempDir())
+	spec.GoExecutable = other
+	_, err = factory.Open(t.Context(), spec, 1, nil)
+	failure, ok := errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
+	c.Assert(failure.Data().Code, qt.Equals, contract.CodeInvalidConfiguration)
+}
+
+// MCP tools and LSP requests of one session reuse the type-checked packages
+// and analysis of the first diagnostics pass: once it has settled, a mix of
+// operations on unchanged code type-checks nothing from syntax and runs no
+// analyzers.
+func TestMixedOperationsReuseOneAnalysis(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("GOPLSCACHE", fileCache(t))
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("GOWORK", "off")
+	t.Cleanup(func() { New(Options{Log: io.Discard}) }) // restore the process default
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	root := writeWorktree(t, uniqueModule(with(sharedModule, "lint/lint.go", lintSource)))
+	factory, err := NewFactory(Options{Log: io.Discard, Sharing: true}, t.TempDir(), 1)
+	c.Assert(err, qt.IsNil)
+	opened, err := factory.Open(ctx, factorySpec(t, root), 1, nil)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
+	c.Assert(opened.Barrier(ctx), qt.IsNil)
+	client, err := opened.Connect(ctx)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(client.Close(), qt.IsNil) }()
+	session, ok := opened.(*engineSession)
+	c.Assert(ok, qt.IsTrue)
+
+	file := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+	tool := func(name string, arguments map[string]any) string {
+		t.Helper()
+		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
+		c.Assert(err, qt.IsNil)
+		var text strings.Builder
+		for _, content := range result.Content {
+			if content, ok := content.(*mcp.TextContent); ok {
+				text.WriteString(content.Text)
+			}
+		}
+		c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s: %s", name, text.String()))
+		return text.String()
+	}
+	lsp := func(method string, params map[string]any) string {
+		t.Helper()
+		var result json.RawMessage
+		c.Assert(session.keeper.Call(ctx, method, params, &result), qt.IsNil, qt.Commentf("%s", method))
+		return string(result)
+	}
+	files := []string{file("api/api.go"), file("model/model.go"), file("use/use.go"), file("lint/lint.go")}
+	c.Assert(tool("go_diagnostics", map[string]any{"files": files}), qt.Contains, "len(s)")
+	settled := settle(t)
+
+	use := sharedModule["use/use.go"]
+	position := at(use, "api.Answer()", len("api."))
+	useDocument := map[string]any{"uri": keeper.FileURI(file("use/use.go"))}
+	c.Assert(tool("go_search", map[string]any{"query": "Answer"}), qt.Contains, "api.go")
+	c.Assert(tool("go_file_context", map[string]any{"file": file("use/use.go")}), qt.Contains, "Answer")
+	c.Assert(tool("go_package_api", map[string]any{"packagePaths": []string{"example.com/shared/api"}}), qt.Contains, "Answer")
+	c.Assert(tool("go_symbol_references", map[string]any{"file": file("api/api.go"), "symbol": "Answer"}), qt.Contains, "use.go")
+	c.Assert(tool("go_rename_symbol", map[string]any{"file": file("api/api.go"), "symbol": "Answer", "new_name": "Result"}), qt.Contains, "Result")
+	c.Assert(tool("go_workspace", map[string]any{}), qt.Contains, "example.com/shared")
+	c.Assert(tool("go_diagnostics", map[string]any{"files": files}), qt.Contains, "len(s)")
+	c.Assert(lsp("textDocument/definition", map[string]any{"textDocument": useDocument, "position": position}), qt.Contains, "api.go")
+	c.Assert(lsp("textDocument/references", map[string]any{"textDocument": useDocument, "position": position,
+		"context": map[string]bool{"includeDeclaration": true}}), qt.Contains, "use.go")
+	c.Assert(lsp("textDocument/hover", map[string]any{"textDocument": useDocument, "position": position}), qt.Contains, "Answer")
+	c.Assert(lsp("textDocument/documentSymbol", map[string]any{"textDocument": useDocument}), qt.Contains, "Twice")
+	after := settle(t)
+
+	t.Logf("after the first diagnostics: %+v; mixed operations: %d syntax checks, %d import checks, %d binds, %d analysis runs, %d analysis hits",
+		settled, after.SyntaxChecks-settled.SyntaxChecks, after.ImportChecks-settled.ImportChecks, after.SharedBinds-settled.SharedBinds,
+		after.AnalysisRuns-settled.AnalysisRuns, after.AnalysisHits-settled.AnalysisHits)
+	c.Assert(after.SyntaxChecks, qt.Equals, settled.SyntaxChecks)
+	c.Assert(after.ImportChecks, qt.Equals, settled.ImportChecks)
+	c.Assert(after.AnalysisRuns, qt.Equals, settled.AnalysisRuns)
+}

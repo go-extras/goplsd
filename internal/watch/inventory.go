@@ -266,7 +266,12 @@ type Snapshot struct {
 	HashedBytes int64
 	ReusedBytes int64
 	Roots       map[string]RootIdentity
-	HasAliases  bool
+	// HasAliases reports that the scan followed a symbolic link.
+	HasAliases bool
+	// GoAliases reports that a followed link can decide which packages the Go
+	// command finds or what it reads for them. It is unset when every link
+	// names a regular file that go list never looks at, such as a Makefile.
+	GoAliases   bool
 	fileAliases *observedFileAliases
 	reuseTree   *reuseManifest
 }

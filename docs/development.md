@@ -27,6 +27,104 @@ targets with `lineDirectives`; the default stays physical like native gopls.
 `go test ./internal/service -run 'LineDirective'` covers the mapping, its
 `go/token` oracle and the MCP path without a native backend.
 
+The shared engine of #341 uses the gopls core from the fork
+[go-extras/golang-tools](https://github.com/go-extras/golang-tools), branch
+`goplsd/v0.24.0`. The branch starts at upstream `gopls/v0.24.0` and keeps
+the upstream history, module paths and tests. Each goplsd change is a
+separate commit: the private backend patch, the `goplsdengine` entry point,
+then the engine changes, including one to x/tools itself:
+`internal/gocommand` runs the go command found on the invocation's `PATH`,
+so each session runs its profile's Go. Releases of the branch are two tags
+of one commit, `gopls/v0.24.0-goplsd.N` for the gopls module and
+`v0.51.1-goplsd.N` for the root x/tools module. `go.mod` replaces
+`golang.org/x/tools/gopls` with the first, from
+`github.com/go-extras/golang-tools/gopls`, and `golang.org/x/tools` with
+the second, from `github.com/go-extras/golang-tools`. The root module's
+`go.mod` must equal that of the x/tools version the gopls tag requires;
+newer x/tools releases removed internal packages that this core imports.
+`make fork-check`, which CI runs, verifies both tags, their origin and
+commit, and that `go.mod`. To change the core, commit to the fork branch,
+run the fork's tests with an isolated module cache, push both tags and
+update both replacements.
+[internal/engine](../internal/engine) runs the core in the broker process
+through `goplsdengine`; `go test ./internal/engine` serves an LSP session
+without a backend executable. With `Options.Sharing`, a session binds a
+package that another session already type-checked when both worktrees
+hold it identically, and reads that package's analyzer results instead of
+running the analyzers again; the measurements are in the
+[architecture page](shared-engine-architecture.md#shared-analysis).
+`engine.Factory` implements `manager.Factory` on the engine: each session is
+a keeper on an in-process `net.Pipe`, initialized without a backend
+adapter, and its native MCP tools come from the core's MCP server over an
+in-memory transport. The core runs the `go` command on the `PATH` of the
+session's environment, which the profile starts with its Go executable's
+directory; the factory refuses a profile whose Go executable is not the
+`go` command that this `PATH` finds first (`invalid_configuration`).
+`TestFactoryRunsTheProfileGoCommand` checks that package loads go through
+the profile's executable. The factory is also an `editor.Backend`: an
+editor session forwards its frames to an engine session over `net.Pipe`
+after the broker reads the session ID with `gopls/handshake`.
+`TestDifferentialSharedEngineBaseline`, which `make private-service` runs,
+records every result of the contract harness on the private backend and on
+the engine with sharing and compares them case by case. It normalizes only
+the fixture root, view IDs, the order of results that gopls leaves
+unspecified, and process statistics.
+`TestEngineSharedEngineBaseline` and
+`TestEngineSharedEngineBaselineWithSharing` run the whole contract harness
+on the engine in ordinary `go test`, without a backend executable, and
+`TestEngineEditorIsolation`, `TestEngineEditorAndIndexedMCPIsolation` and
+`TestEngineCLIStdio` cover editor isolation, restart and the CLI.
+`TestEngineEditorsOnSharedState` runs two editors with different buffers
+of one file, an agent attached to one of them, saved-file agents and an
+editor of an identical sibling worktree on one engine with sharing. It
+checks that each sees only its own state, that an invalid buffer blocks no
+other client, that completion follows the document version, and that
+closing a document or saving from outside reaches only the affected
+clients. `TestEngineCrossProjectSearch` runs the cross-project `search`
+operation on engine sessions, and `TestEngineEditorSignatureRefactorings`
+and `TestEngineEditorExtractToNewFile` run the guarded refactorings of #126
+and #127. `TestMixedOperationsReuseOneAnalysis` runs MCP
+tools and LSP requests on one session after a diagnostics pass: with
+sharing they check nothing from syntax and run no analyzers, binding the
+shared results instead; without sharing the same mix checks 16 packages
+again. `TestEngineErrorStatesAndFreshness` and its native twin check that a
+package with a type error still answers for its valid declarations and
+reports the error, that results after a save come only from the new
+snapshot with a new revision, and that a workspace whose `go.mod` cannot
+be parsed fails with `workspace_load_failed`.
+Every engine fixture clears `GOPLSD_TEST_PRIVATE_GOPLS` and, outside
+Windows, puts a `gopls` that records its arguments first on `PATH`; closing
+the fixture fails the test if it ran. `TestEngineWorkloadsRunWithoutNativeBackend`
+runs the MCP tools, cross-project search and editor LSP requests on one
+fixture and checks the engine's session counts.
+`TestEngineWorkspaceTransitions` and its native twin run a `go.work`
+workspace of two modules: references cross modules and include test
+variants, two profiles see the files of their build tags, and an import
+error and a dependency change are reported and recover.
+`TestEngineCgoInputsInvalidateGeneratedFiles` checks that C-family input
+changes reach the engine's generated cgo files.
+`TestEngineInlineCgoRevalidatesTheCompiler` verifies compiler replacement for
+Go files that use cgo without separate C-family files; see the
+[architecture page](shared-engine-architecture.md#cgo-inputs). `serve
+--engine` selects the engine in production (see the
+[runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
+drains the shard and starts a new epoch with a fresh engine.
+`daemon install --engine` and `daemon update --engine` stage just the broker.
+`TestNativeInstalledEngineWithoutBackend` covers the installed engine's MCP
+path and checks that update and rollback restore the selected sharing mode. Release
+bundles accept exactly the module-version replacements in `go.mod`, never a
+local directory.
+
+The [shared engine contract](shared-engine-contract.md) freezes what a shared
+semantic engine must provide before it replaces native gopls (#341). It lists
+every MCP tool, LSP method, command, fix, code action kind, code lens, inlay
+hint and setting of the qualified backend in `internal/parity/contract.json`,
+with its owner, status and conformance tests. `go test ./internal/parity`
+checks the contract against the captured baseline without a backend;
+`TestNativeSharedEngineBaseline` exercises every entry through goplsd when
+`GOPLSD_TEST_PRIVATE_GOPLS` selects the private backend. Native gopls still
+serves every entry that the contract marks missing.
+
 The opt-in `mcp --hybrid` route shares the indexed navigation implementation
 and borrows a native keeper only for an eligible fallback or native tool call.
 Run the [unified MCP](unified-mcp-contract.md) integration tests with
@@ -1366,6 +1464,304 @@ python3 scripts/acceptance_etcd.py --prepared "$etcd_prepared" \
   --budget "$etcd_budget" --log-dir "$logs" --output "$result"
 ```
 
+`scripts/acceptance_x_tools.py` (#245) qualifies the pinned
+`x-tools-current` source: the root `tools` module, its test-excluded
+`tools-without-tests` profile, and the nested `gopls-source` module, whose
+`go.mod` replaces `golang.org/x/tools` with the parent directory. The
+[fixture](../research/qualification/acceptance-x-tools.json) freezes the
+added probes (a field, a method, an interface method, a nested import of the
+parent module and a generic function), the UTF-8/CRLF and `//line` patches,
+the parent edits, the mixed batch and the generated workspace. Before any
+oracle or agent starts, the driver checks the prepared source, each
+profile's `preparation.json` and scope digest, the native preflight of all
+three profiles, the test-free mirror, the SDK, the backend manifest and
+`git`, and reports a missing or stale input as BLOCKED with the command that
+prepares it. It then captures every private-gopls oracle and resolves the
+preregistered test-file refusals and the mixed batch, and only after that
+starts one owned daemon per lane, each with its own log in the new
+`--log-dir`. Edits happen in three disposable worktrees of the prepared
+checkout; the prepared checkout and the mirror must stay byte-identical.
+The worktrees are removed with their Git entries, and entries of other
+worktrees stay, also when their directory is missing. `--output` and
+`--log-dir` must lie outside the prepared checkout.
+A client that gets the documented initialization timeout (`-32803` with
+`timeout` or `not_ready`) is retried through a new `goplsd` process until
+the deadline. An attach, a first read, an expected answer or a refusal that
+arrives only after its deadline fails. Only the two-folder LSP client, which
+must be refused at `initialize`, is started once.
+- `root` answers the catalog and fixture probes through one indexed client
+  with five warm rounds, then through 1- and 16-query batches. The driver
+  checks each answer between the timed requests and keeps the files it has
+  read, because goplsd scans the checkout again when more than 64 files were
+  opened since the last request. The first pass
+  waits out `not_ready` and `timeout`; the timings of a refused pass are
+  recorded under `attach` and left out of the warm-round trace. The oracle
+  must reach both a same-package and an external `_test` package file.
+- `rootPositions` patches clone A while the prepared checkout's client stays
+  attached: a CRLF file with non-ASCII text before a declaration, an
+  identifier `passé𝔸`, and a `//line` directive before another declaration.
+  Answers must equal the patched oracle with both `includeDeclaration`
+  values and keep the physical location of the directive's declaration. On
+  the indexed and hybrid tools, the identifier's first byte must answer a
+  definition, and a byte offset inside its four-byte letter must be refused
+  with a typed code and no fallback. The prepared checkout's context must
+  keep its generation and answers. After the restore, `restart` stops the
+  daemon once its artifact store drains and requires a new lifetime to
+  answer from stored artifacts.
+- `withoutTests` compares against the mirror oracle; a test file in those
+  answers is BLOCKED. Each test-file probe must be refused with the code its
+  profile preregisters on each of the indexed and hybrid tools, a strict
+  batch mixing a supported and a test-file query must fail as a whole, and
+  the next batch must return the latest answers.
+- `nested` answers from `gopls/`; the oracle's nested import of
+  `packages.Load` must resolve to the root context's declaration under the
+  `repository` root, or the check is BLOCKED. A `goplsd lsp` client must
+  match the oracle, and one that sends two workspace folders must get
+  `ambiguous_context`.
+- `parentEdits` edits `go/packages` in clone B while the nested client is
+  attached. A body edit needs a successor generation with the edited
+  oracle's answers. A renamed public API must give the frozen consumer
+  diagnostic in private gopls and `workspace_load_failed`, without a
+  fallback, on the resident, a new indexed, and a new hybrid client. After
+  the repair the driver records the time to the first correct answer on a
+  new client, and then judges the resident client as an existing client,
+  where `workspace_load_failed` may also precede the answer.
+- `workspace` writes a `go.work` for the root and `gopls` into clone C. Its
+  module graph needs modules that neither profile's cache holds, so every
+  step of this cell, its oracles and its daemon read a union cache in the
+  driver's work directory. The union hard-links both prepared caches, except
+  that every file under `cache/download` other than a zip is copied, because
+  Go rewrites zip hashes, version lists and lock files in place. The driver
+  then runs `go list -m -json all` and `go list -deps -test -e` over both
+  modules once online, with `GOPROXY=https://proxy.golang.org`,
+  `GOSUMDB=sum.golang.org`, `GOFLAGS=-mod=readonly` and
+  `GOTOOLCHAIN=local`, which writes only the union and `go.work.sum`. The
+  result records those commands, their exit codes, the module versions they
+  added and the union's inventory digest. This fill is the driver's only
+  online step, so the host needs access to the proxy and checksum database.
+  gopls imports packages of the root module that the `tools` profile filters
+  out, and goplsd refuses a selected package that needs an excluded
+  directory. The driver therefore adds every checkout directory that the
+  joined selection imports to the filters and patterns of both products and
+  records them as `importedDirectories`.
+  Before any oracle reads the workspace, the same two commands run again
+  with `GOPROXY=off`; a failure or a package error is BLOCKED and names the
+  command. The module caches of all three profiles are digested before the
+  union is built and again after the last cell; a difference blocks the
+  evidence criterion.
+  The oracles must leave `go.work` and
+  `go.work.sum` byte-identical to the bytes the product later receives. A
+  new client must answer from two main modules before the existing
+  root-only client is judged. After the files are removed, a new client must
+  answer the root-only oracle before the existing workspace client is
+  judged.
+- `methodBoundary` loads the
+  [method reference corpus](../research/qualification/method-reference-corpus.json):
+  supported cases must match, the constraint-interface, function-local and
+  anonymous-interface cases must be refused with `unsupported_index_query`,
+  and hybrid singles may use only the native-workspace fallback.
+
+An existing client passes when it answers the current state, possibly after
+`not_ready` or `timeout`, or when it reports a retired binding
+(`stale_generation`, `unknown_context` or `unavailable_root`). The first
+such reply must arrive before the deadline. After the first retired code the
+driver keeps asking for up to 10 seconds and at least once more; every later
+reply must be a retired code or the current answer. An answer from the old
+state fails.
+
+The result maps each acceptance criterion of the issue to named cell checks.
+A missing check is BLOCKED, never PASS. An error that ends a cell counts
+against every criterion that reads the cell, also when it follows the cell's
+last check. An error before the first product cell starts, including an
+oracle that disagrees with the fixture and a guarded checkout that changes,
+is BLOCKED; after that, an unexplained error is FAIL. A failure that a cell
+confirmed stays FAIL when a later step loses its evidence. Every exit writes
+the result file, which carries the input digests and host facts recorded at
+the start of preflight and replaces an earlier file only once it is
+complete. A worktree or an entry that cannot be removed is listed under
+`cleanup` and blocks the evidence criterion. The first correct answer, warm
+p50 and p95, CPU and memory samples, store counters, recovery time, and
+coverage, refusal and fallback counts are recorded per cell. The performance
+criterion is BLOCKED until `--budget` names limits frozen for this candidate
+before the run: a JSON object with `format` 1, `corpus`, the broker's
+`candidateSHA256`, a `baselineSHA256`, a `frozenAt` time earlier than the
+run, and `max` values for `firstCorrectAnswerMs`, `warmDefinitionP95Ms`,
+`warmReferencesP95Ms`, `peakSampledMemoryBytes`,
+`restartFirstCorrectAnswerMs` and `recoveryMs`. A measured value over its
+limit fails even when another limit or metric is missing. Every fixture and
+catalog anchor occurs once in its file at the pinned revision; an anchor
+that does not resolve blocks the cells that use it. Prepare the three
+profiles with `prepare-profile --native-preflight`, and create the
+`--output` directory first.
+
+`--calibrate` freezes that budget from the independent private gopls before
+any candidate timing, as #240 requires. It starts no `goplsd` and reads
+`--broker` only for its digest. After the same preflight it selects the
+`root` and `nested` lanes from the same profiles, scopes and initialization
+settings as the oracles, and measures each metric the way the candidate
+cells define it:
+- one private gopls lifetime on `root` gives the first correct answer from
+  process start, the warm p95 of each operation over the fixture's warm
+  rounds, and the peak owned process-tree memory sample of that lifetime;
+- after that process exits, a fresh private gopls on the same tree is timed
+  from its start to the end of its first pass that equals the first
+  lifetime. Private gopls has no artifact store, so only its own file cache
+  in the lane's environment carries over, and the raw record says so;
+- in a disposable clone, a resident private gopls on the nested lane answers
+  the valid state and then the frozen invalid API edit; recovery runs from
+  the restore to the end of its first pass that equals the valid state. The
+  driver reports each file change through `workspace/didChangeWatchedFiles`
+  and asks again every 0.2 seconds, like the candidate's repair probe.
+
+The raw record (`--output`) holds the driver digest, the scope of each lane,
+the input digests, host facts and every operation and process sample. The
+budget (`--budget`) follows the owner's rule: time limits are twice the
+oracle's measurement, the memory limit 1.5 times, and the recovery limit
+twice the calibrated recovery, each rounded up to an integer. It records
+`rule`, the `oracle` values, `max`, the broker's `candidateSHA256`, the raw
+file's SHA-256 as `baselineSHA256` and `frozenAt`, and is the file the
+candidate run reads with `--budget`. Both files must be new and lie outside
+the prepared checkout. A calibration that cannot measure every metric writes
+its raw record as BLOCKED with the reason, writes no budget and exits 1.
+Calibrate on the host that runs the candidate, with the same broker binary,
+then run the candidate.
+
+```sh
+python3 scripts/acceptance_x_tools.py --calibrate --prepared "$source" \
+  --scope tools="$tools/scope.json" \
+  --scope tools-without-tests="$tools_without_tests/scope.json" \
+  --scope gopls-source="$gopls_source/scope.json" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --output "$calibration" --budget "$budget"
+
+python3 scripts/acceptance_x_tools.py --prepared "$source" \
+  --scope tools="$tools/scope.json" \
+  --scope tools-without-tests="$tools_without_tests/scope.json" \
+  --scope gopls-source="$gopls_source/scope.json" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
+```
+
+`scripts/acceptance_kubernetes.py` (#242) qualifies the Kubernetes staging
+workspace from a `prepare-source` checkout at the pinned revision. It binds up
+to three prepared profiles, each with its `campaign-oracle` result:
+`staging-vendor` (the complete 36-module vendored workspace with tests,
+required), `staging-vendor-without-tests` and `staging-api` (one staging
+module with `GOWORK=off`). Before it starts, it checks that the pinned
+profiles and the `kubernetes-vendor-manifest-error` and
+`kubernetes-staging-live-edits` controls still have the shape it relies on.
+A lane that is not supplied is BLOCKED, as is every criterion that needs it.
+The prepared checkout must stay byte-identical. Every mutation happens in one
+of two disposable detached worktrees at the pinned revision, outside the
+checkout under the temporary directory. Each worktree must match the prepared
+snapshot at start, and both are removed with their Git entries on exit.
+Entries of other worktrees stay, also when their directory is missing. Each
+scope must carry the refusals of its catalog profile, and `--output` and
+`--log-dir` must lie outside the prepared checkout. Four daemon lifetimes
+cover the story:
+
+- The root daemon serves the product worktree and registers both vendored
+  profiles. Every attach, including the test-excluded and hybrid ones, is
+  retried through a new `goplsd mcp` process while initialize returns the
+  retryable `timeout` or `not_ready`. The first read waits out the same two
+  codes; a failed read is kept with its code and left out of the timing
+  trace. One `--timeout` bounds all attempts of an attach, and another one the
+  first read; a success after it fails. The full lane checks the catalog and asks every positive query,
+  followed by `--warm-repeats` warm rounds. The preregistered
+  vendor-origin query must be refused with `unsupported_index_query` and no
+  fallback. Answers must equal the oracle and must not leave the vendor tree
+  for the module cache. The context must report all 36 main modules, which
+  `go list -m` confirms independently. The test-excluded indexed lane must
+  get its own context. The hybrid lane runs only after an offline
+  whole-module `go list` check. When inputs are missing it is BLOCKED with the
+  remedy `prepare-profile --native-preflight`.
+- While the full client stays attached, the frozen `## explicit` marker in
+  `vendor/modules.txt` is removed. The SDK and the private gopls must report
+  the frozen diagnostic, or the scenario is BLOCKED. The attached client may
+  report `not_ready`, but its first other reply must be
+  `workspace_load_failed`. It is then asked again for up to ten seconds, and
+  at least once more. A later reply must confirm the refusal; `not_ready`
+  alone does not. It may repeat the refusal or retire its binding
+  (`stale_generation`, `unknown_context` or `unavailable_root`); any answer
+  is one from the previous graph and fails. A new client must be refused with
+  `workspace_load_failed`. After the file is restored, the worktree must
+  match its baseline and the module cache must be unchanged, judged by the
+  type, size, inode and times of every entry. A new client must
+  match the oracle again and report all 36 main modules. The attached client
+  is watched the same way. It may answer from the repaired graph, keep the
+  load failure or retire its binding, and after a retired-binding error it may
+  only stay retired or answer correctly. An answer from another graph, a reply
+  outside the selected sources, an untyped error or a client still not ready
+  at the deadline fails.
+- The narrowed daemon serves `staging/src/k8s.io/api` in the prepared
+  checkout as its own context. A narrowed scope whose roots lie outside the
+  prepared checkout is BLOCKED. The context must report one main module and
+  carry the narrowed label.
+- The live-edits control captures its oracle on the second worktree. That
+  oracle must agree with the supplied full-workspace oracle and with the
+  frozen anchors of the control; a disagreement is BLOCKED before the replay.
+  The control then replays the leaf, public API and atomic generated-file
+  edits, and the restart with store hits, on the product worktree in two
+  daemon lifetimes. The shared replay initializes each lifetime once, so a
+  retryable `timeout` or `not_ready` from that initialize is BLOCKED rather
+  than retried.
+
+The result judges `mainModuleScope`, `crossModuleProbes`, `initialization`,
+`vendorRefusals`, `oracleAgreement`, `pathContainment` and `lifecycleMetrics`
+from the recorded sections, plus the prepared checkout guard, stage problems
+and worktree cleanup. Cross-module
+evidence comes from the oracle answers themselves: definitions that leave the
+module of their query and references that span modules. The pinned
+`zz_generated` definition must be among them. An attach that fails with a
+code other than `timeout` or `not_ready`, or without a typed code, fails. So
+does a timeout well before the 120-second budget, an attempt that waited more
+than a minute past it, or a success well past it. Metrics are BLOCKED until the full lane's
+first answer, warm p50/p95, CPU, peak and steady memory are recorded, along
+with per-lane coverage and the edits' warm metrics. The recovery budget
+applies only through `--recovery-plan` and `--baseline` from
+`campaign-control`; without them the criterion is BLOCKED. `--navigation-plan`
+limits the full lane's first answer, warm p95 of definitions and references,
+and the peak memory. The peak is the highest of that lane and both lifetimes
+of the edits. Prepare the full profile with `prepare-profile --warm-repeats`
+equal to `--warm-repeats` and record its oracle with `campaign-oracle
+--calibrate`: the same file is then `--oracle` and the baseline of the plan.
+The plan names that file under `baselineSHA256`, the broker under
+`candidateSHA256`, its `rule`, `frozenAt`, `maxReferenceLoad1Before`, and the
+four limits under `max`. A plan that is missing, or was frozen for other bytes,
+another host, other warm rounds, or after the run started, leaves the
+criterion BLOCKED. A measured value over either budget fails even when other
+metrics are missing. A wrong answer, a
+missing refusal or a checkout changed while a daemon served is FAIL. A missing
+profile, an oracle that disagrees with the worktree selection or the control,
+or a host problem is BLOCKED.
+
+The verdict follows the phase. Before a daemon starts, every error is
+BLOCKED, including a guarded checkout that changed and an exception of an
+unexpected type. Once a daemon serves, every error is charged to the
+candidate and fails. A section that passed does not stay PASS when later
+evidence in it fails. An error raised after every section of a stage
+finished is kept under `problems`. One example is daemon descendants still
+running ten seconds after shutdown: they are killed and fail the lifetime.
+When the descendants cannot be listed, `orphanProcesses` is null and the
+result is BLOCKED. A worktree or an entry that cannot be removed is recorded
+under `worktreeCleanup` and is BLOCKED. Corpus, candidate, tool, manifest and input
+digests and the host are recorded before the run starts. A result is written
+in every case; when it cannot be judged or serialized, it is BLOCKED unless it
+already failed. It replaces an earlier file only once it is complete. If the
+file system refuses it, the driver says so on standard error and exits with 1. `--timeout` must leave room to observe the initialization budget.
+Keep the temporary directory on a local disk with room for two Kubernetes
+worktrees.
+
+```sh
+python3 scripts/acceptance_kubernetes.py --prepared "$prepared" \
+  --scope "$vendor_scope" --oracle "$vendor_oracle" \
+  --test-excluded-scope "$without_tests_scope" --test-excluded-oracle "$without_tests_oracle" \
+  --narrowed-scope "$api_scope" --narrowed-oracle "$api_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --navigation-plan "$navigation_plan" --recovery-plan "$recovery_plan" --baseline "$recovery_baseline" \
+  --go "$go" --log-dir "$logs" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
@@ -1480,7 +1876,12 @@ define the file list. Ordinary macOS and Windows notifications only start the
 same validated rebuild before a request arrives. On supported Linux filesystems,
 the fail-closed `SnapshotJournal` may retain the proof from a complete scan and
 establish that no selected change has occurred since it; unsupported or
-invalidated journals fall back to another complete traversal.
+invalidated journals fall back to another complete traversal. The resolver
+adds each directory that a symbolic link passes to the journal before it looks
+up the next name there. `Snapshot.GoAliases` reports a link that can decide
+which packages the Go command finds. Only such a link, and not one like
+`README.md`, keeps the index from reusing a package graph without a new
+listing.
 
 On APFS, a filter that starts by excluding everything and then includes
 literal paths lets the scanner verify a fully included subtree with directory
@@ -1575,14 +1976,41 @@ attach fails with changed inputs. A workspace package that type-checks but that
 the compiler would refuse, such as a function without a body and no assembly,
 is indexed as gopls indexes it.
 
+The checkout inventory covers the root and every other source directory that
+the resolver selects with it: the vendor directory, `go.work` modules, and the
+targets of local `replace` directives. The index treats all of them alike, even
+outside the root. Their packages are checked from source and saved as
+artifacts, the external inventory leaves them out, and an edit in one of them
+rebuilds its importers only if it changes the API. An edit that keeps the
+package clause and the imports of a file reuses the retained graph and runs no
+Go command. This needs `CGO_ENABLED=0` and a direct Go command of a version
+that `internal/service` accepts for Go header proofs. It does not depend on
+the target, directory filters, or the `go.work` file.
+
+A binding to a single module keeps its resolution evidence when every local
+replacement lies in the same checkout and is declared without a link. Its
+`go.mod` is among the observed declarations, so later requests do not repeat
+`go env` and `go list -m`.
+
+A build checks packages in dependency order, one at a time, because the key of
+a package covers the API of its imports. Up to four jobs run beside the checks.
+After four misses in a row they read and parse the packages that follow, within
+2 MiB of source, and they index the facts of packages already checked. Export
+data is decoded only while no such job runs, since decoding can add
+declarations to a package that a job reads. The stage times in `status` are sums
+over the jobs.
+
 The export listing asks only for packages whose exports the build cache
 already holds. A `go list -json=ImportPath,Stale,EmbedFiles` query over the same packages
 reports that without compiling anything. Other outside packages, for example
 all of them after a new module cache or build cache, are checked from source
-as gopls checks them. When discovery deferred their exports, the first checker
-that imports one checks it into an artifact with its own export data, which
-the snapshot keeps and the store saves, so later builds do not read the
-dependency's source again.
+as gopls checks them: only the declarations, because the index keeps no facts
+of these packages. When discovery deferred their exports, the first checker
+that imports one checks it, and every other such dependency the build has
+reached, in the order of the graph, so their sources can be parsed ahead too.
+Each becomes an artifact with its own export data, which the snapshot keeps
+and the store saves, so later builds do not read the dependency's source
+again.
 
 With an artifact store, the engine also keeps the package graph of each
 checkout and profile. The first discovery after a restart can use that graph
@@ -1605,6 +2033,16 @@ first proof. When discovery fixes the boundaries of unselected Go headers,
 the inventory keeps its reuse plan for those exact boundaries and the same
 pinned scope. An edit during listing rejects the build before it can publish
 or save artifacts for the changed inputs.
+
+On the first observed attach, the checks do not wait for the authoritative
+listing. While the external inventory is taken, a query asks Go which
+dependencies have exports in the build cache. The others are checked from
+observed source as soon as the inventory is ready, and only a check that
+imports a cached dependency waits for the listing to name its export. An
+answer that becomes outdated costs time but not correctness, because both ways
+to load a dependency give the same types. Publication still requires that the
+listing finishes, names the same packages and files, and finds the external
+scope unchanged. This applies to filtered profiles too.
 
 On the first observed attach of an unfiltered single-module checkout with
 SQLite and test indexing disabled, the authoritative graph listing can run
@@ -1818,8 +2256,11 @@ provenance; `scripts/macos_release.py` owns the native signing/verification stag
 ## Toolchain and first run
 
 [go.mod](../go.mod) is the source of truth for the minimum supported Go version
-and preferred toolchain. This foundation uses Go 1.26.11 as the compatibility
-floor and Go 1.27.5 for development and analysis. CI disables automatic toolchain
+and preferred toolchain. Go 1.27.4 is the compatibility floor and Go 1.27.5
+is used for development and analysis. The gopls fork needs at least Go
+1.27.0; the floor is 1.27.4 because it is the oldest 1.27 release that
+`qualifiedLoader` accepts, and the minimum-version job runs the indexed
+tests with it. CI disables automatic toolchain
 switching so the minimum-version job actually exercises that compiler.
 
 A toolchain update needs one change in the code. `qualifiedLoader` in

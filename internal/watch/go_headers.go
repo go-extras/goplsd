@@ -3,6 +3,7 @@ package watch
 import (
 	"bytes"
 	"crypto/sha256"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	goscan "go/scanner"
@@ -13,22 +14,33 @@ import (
 
 const goHeaderProbeSize = 4096
 
-// GoHeader identifies the loader-visible prefix of a regular Go source file.
-// A zero value means that the file requires ordinary metadata discovery.
-type GoHeader struct {
-	Bytes  int
-	Digest [sha256.Size]byte
-}
+// GoHeader identifies what the Go loader reads from a regular source file:
+// every byte through the line of the package clause, which holds the build
+// constraints and directives, and then the import declarations. Comments and
+// blank lines after that line do not change it.
+type GoHeader [sha256.Size]byte
 
-// ProveGoHeader returns a bounded proof of the package clause, build
-// constraints, imports, and the first declaration token. Files whose loader
-// behavior can depend on later bytes do not produce a proof.
-func ProveGoHeader(data []byte) GoHeader {
-	length := goHeaderLength(data[:min(len(data), goHeaderProbeSize)])
-	if length == 0 {
-		return GoHeader{}
+// ProveGoHeader returns the header of a file whose imports end within the
+// probe. It reports false for a file whose loader behavior can depend on later
+// bytes; such a file requires ordinary metadata discovery.
+func ProveGoHeader(data []byte) (GoHeader, bool) {
+	data = data[:min(len(data), goHeaderProbeSize)]
+	file, end := parseGoHeader(data)
+	if end == 0 {
+		return GoHeader{}, false
 	}
-	return GoHeader{Bytes: length, Digest: sha256.Sum256(data[:length])}
+	// The first declaration follows on a later line, so the clause ends in one.
+	clause := int(file.Name.End() - file.FileStart)
+	clause += bytes.IndexByte(data[clause:], '\n')
+	record := fmt.Appendf(nil, "%d\n%s\n", clause, data[:clause])
+	for _, spec := range file.Imports {
+		name := ""
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		record = fmt.Appendf(record, "%q %s\n", name, spec.Path.Value)
+	}
+	return sha256.Sum256(record), true
 }
 
 type goHeaderPlan struct {
@@ -96,14 +108,20 @@ func (o Options) goHeaderLimit(path string) int {
 	return -1 // Discover a boundary within the probe.
 }
 
-// goHeaderLength proves a complete package/import header and the first token
-// after it. Qualified Go loaders look past the header for embed directives
-// only when embed is imported. Ambiguous syntax and embeds use full hashes.
 func goHeaderLength(data []byte) int {
+	_, length := parseGoHeader(data)
+	return length
+}
+
+// parseGoHeader proves a complete package/import header and the first token
+// after it, and returns the length of both. Qualified Go loaders look past the
+// header for embed directives only when embed is imported. Ambiguous syntax
+// and embeds have no proof, and the length is zero.
+func parseGoHeader(data []byte) (*ast.File, int) {
 	set := token.NewFileSet()
 	file, err := parser.ParseFile(set, "", data, parser.ImportsOnly|parser.SkipObjectResolution)
 	if err != nil || importsSpecialPackage(file.Imports) {
-		return 0
+		return nil, 0
 	}
 	offset := set.File(file.End()).Offset(file.End())
 	rest := data[offset:]
@@ -113,16 +131,16 @@ func goHeaderLength(data []byte) int {
 	pos, kind, _ := lexer.Scan()
 	start := input.Offset(pos)
 	if lexer.ErrorCount != 0 || !bytes.ContainsRune(rest[:start], '\n') {
-		return 0
+		return nil, 0
 	}
 	switch kind {
 	case token.CONST, token.VAR, token.TYPE, token.FUNC:
 		end := start + len(kind.String())
 		if end < len(rest) && (rest[end] == ' ' || rest[end] == '\t' || rest[end] == '\r' || rest[end] == '\n') {
-			return offset + end + 1
+			return file, offset + end + 1
 		}
 	}
-	return 0
+	return nil, 0
 }
 
 func importsSpecialPackage(imports []*ast.ImportSpec) bool {

@@ -213,7 +213,7 @@ func TestRegistryMigrationAndCorruptionPreserveAcceptedBytes(t *testing.T) {
 		c := qt.New(t)
 		r, directory := registryFixture(t)
 		root := t.TempDir()
-		data, err := json.Marshal(diskState{Version: 1, Projects: []diskProject{{ID: "p-existing", Config: Config{Root: root}}}})
+		data, err := json.Marshal(diskState{Version: 1, Projects: []diskProject{{ID: "p-existing", Root: root}}})
 		c.Assert(err, qt.IsNil)
 		path := filepath.Join(directory, "registry.json")
 		writeRegistryFile(t, directory, data)
@@ -329,7 +329,7 @@ func TestRegistryRejectsPublicOrSymlinkedState(t *testing.T) {
 func TestProjectInspectionRedactsPrivateBuildInputs(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
-	p := Project{Config: Config{Root: "/configured", Profiles: map[string]Profile{"default": {Env: map[string]string{"GOFLAGS": "private-value"}, BuildFlags: []string{"private-value"}, Settings: map[string]json.RawMessage{"analysis": json.RawMessage(`"private-value"`)}}}}}
+	p := Project{Root: "/configured", Profiles: map[string]Profile{"default": {Env: map[string]string{"GOFLAGS": "private-value"}, BuildFlags: []string{"private-value"}, Settings: map[string]json.RawMessage{"analysis": json.RawMessage(`"private-value"`)}}}}
 	redacted := p.Redacted()
 	data, err := json.Marshal(redacted)
 	c.Assert(err, qt.IsNil)

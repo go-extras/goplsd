@@ -42,7 +42,7 @@ func scanTracked(ctx context.Context, options Options, previous Snapshot, reuse 
 }
 
 func finishTrackedScan(ctx context.Context, options Options, previous, snapshot Snapshot, journal *platformSnapshotJournal) (Snapshot, *SnapshotJournal, error) {
-	if snapshot.HasAliases || !journal.hasCoverage() {
+	if !journal.hasCoverage() {
 		return snapshot, nil, journal.close()
 	}
 	current, err := journal.current(ctx)

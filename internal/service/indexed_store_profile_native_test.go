@@ -15,6 +15,16 @@ import (
 )
 
 func TestIndexedMCPStoreRestoresOnlyMatchingDependencyAndProfile(t *testing.T) {
+	runIndexedMCPStoreRestores(t, editorFixtureSetup{})
+}
+
+// The persisted index store is compatible with engine sessions: restarts
+// restore only matching artifacts, and the engine oracle agrees with them.
+func TestEngineIndexedMCPStoreRestoresOnlyMatchingDependencyAndProfile(t *testing.T) {
+	runIndexedMCPStoreRestores(t, editorFixtureSetup{embedded: true, sharing: true})
+}
+
+func runIndexedMCPStoreRestores(t *testing.T, backend editorFixtureSetup) {
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	dirs := newEditorFixtureDirs(t)
@@ -45,6 +55,7 @@ func TestIndexedMCPStoreRestoresOnlyMatchingDependencyAndProfile(t *testing.T) {
 			persister, closeStore := openTestPersister(t, ctx, store)
 			f := newEditorFixtureWith(t, ctx, differentialLimits(), editorFixtureSetup{
 				profiles: differentialProfiles, persister: persister, dirs: dirs, restart: i != 0,
+				embedded: backend.embedded, sharing: backend.sharing,
 			})
 			defer func() {
 				f.close(t)

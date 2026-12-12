@@ -24,7 +24,7 @@ type profileResolution struct {
 }
 
 func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdentity string, configured project.Profile, retainEvidence bool) (profileResolution, error) {
-	if !retainEvidence || configured.GOWORK != "off" || configured.GOOS != "linux" || configured.GOARCH != "amd64" || configured.CGO != "0" {
+	if !retainEvidence || configured.GOWORK != "off" || configured.CGO != "0" {
 		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, retainEvidence)
 	}
 	if err := project.ValidateProfile(configured); err != nil {
@@ -70,8 +70,7 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	if err := validateCacheEnvironment(environment); err != nil {
 		return profileResolution{}, err
 	}
-	moduleMode, err := project.ModuleMode(configured.BuildFlags, environment["GOFLAGS"])
-	if err != nil {
+	if _, err := project.ModuleMode(configured.BuildFlags, environment["GOFLAGS"]); err != nil {
 		return profileResolution{}, err
 	}
 	for key, value := range map[string]string{"GOOS": configured.GOOS, "GOARCH": configured.GOARCH, "CGO_ENABLED": configured.CGO, "GOWORK": configured.GOWORK} {
@@ -93,10 +92,10 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	if err != nil {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
+	// The proof concerns the Go command, which reads sources the same way for
+	// every target and workspace. With cgo a build also reads C inputs.
 	var sdk *sdkEvidence
-	pinnedWorkspace := configured.GOWORK == "off" ||
-		retainEvidence && moduleMode == "vendor" && filepath.IsAbs(configured.GOWORK)
-	if pinnedWorkspace && configured.GOOS == "linux" && configured.GOARCH == "amd64" && configured.CGO == "0" {
+	if configured.CGO == "0" {
 		sdk = captureSDK(ctx, selected, goName, environment["PATH"])
 	}
 	probeEnvironment := maps.Clone(environment)

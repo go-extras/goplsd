@@ -37,8 +37,10 @@ real-worktree coverage; changing the default tool pin alone does not qualify it.
 
 The local default in [tools/versions.env](../tools/versions.env) selects the
 backend installed by `make backend-tools`. It does not widen the adapter's
-supported matrix. Go 1.26.11 remains the broker's minimum supported compiler;
-the external backend's newer build requirement does not change that floor.
+supported matrix. The broker's minimum supported compiler is Go 1.27.4. The
+gopls core that goplsd uses from its fork for #341 requires Go 1.27, and
+1.27.4 is the oldest 1.27 release with a qualified package loader.
+The Go SDK selected by a project profile is independent of that floor.
 
 ## Executable and session identity
 

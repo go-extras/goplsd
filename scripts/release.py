@@ -421,15 +421,57 @@ def verify_windows_evidence(directory, manifest, archive_name, checksum, evidenc
                     verify_signing_delta(unsigned_bundle.read(name), signed_bundle.read(name))
 
 
+def replacements_from_module(module):
+    """Return the replacements of a `go mod edit -json` document.
+
+    goplsd replaces gopls with its fork and pins golang.org/x/tools to the
+    version the fork requires (scripts/check_gopls_fork.py checks both). A
+    release may contain only these exact module versions, never a local
+    directory.
+    """
+    replacements = {}
+    for replace in module.get("Replace") or []:
+        new = replace["New"]
+        if not new.get("Version"):
+            raise ValueError(f"Release builds must not replace {replace['Old']['Path']} with a local directory")
+        replacements[replace["Old"]["Path"]] = (new["Path"], new["Version"])
+    return replacements
+
+
+def declared_replacements(go, environment):
+    return replacements_from_module(json.loads(run(go, "mod", "edit", "-json", str(ROOT / "go.mod"), env=environment)))
+
+
+def linked_modules(output, allowed):
+    """Parse `go version -m` output into (module, version) pairs.
+
+    A replaced dependency resolves to its replacement, which must be the
+    exact module version in allowed.
+    """
+    modules = []
+    for line in output.splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        if fields[0] == "dep":
+            modules.append((fields[1], fields[2]))
+        elif fields[0] == "=>":
+            if not modules:
+                raise ValueError("Replacement without a dependency")
+            module = modules[-1][0]
+            if module not in allowed:
+                raise ValueError(f"Release dependencies must not contain undeclared replacements: {module}")
+            if tuple(fields[1:3]) != allowed[module]:
+                raise ValueError(f"Replacement of {module} is {' '.join(fields[1:3])}, want {' '.join(allowed[module])}")
+            modules[-1] = allowed[module]
+    return modules
+
+
 def dependency_notices(go, binaries, environment):
     modules = set()
+    allowed = declared_replacements(go, environment)
     for binary in binaries:
-        for line in run(go, "version", "-m", str(binary), env=environment).splitlines():
-            fields = line.split()
-            if fields and fields[0] == "=>":
-                raise ValueError("Release dependencies must not contain local replacements")
-            if fields and fields[0] == "dep":
-                modules.add((fields[1], fields[2]))
+        modules.update(linked_modules(run(go, "version", "-m", str(binary), env=environment), allowed))
     paths = json.loads(run(go, "env", "-json", "GOMODCACHE", "GOROOT", env=environment))
     chunks = ["Go standard library\n" + (Path(paths["GOROOT"]) / "LICENSE").read_text(encoding="utf-8")]
     for module, version in sorted(modules):

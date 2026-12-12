@@ -1,0 +1,313 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/keeper"
+	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+// Factory opens manager sessions that the embedded engine serves in this
+// process. It implements [manager.Factory] without a backend executable.
+//
+// Each session runs the go command found on the PATH of its environment,
+// which the profile starts with its Go executable's directory.
+type Factory struct {
+	options    Options
+	runtimeDir string
+	// opened and editors count the manager and editor sessions that the
+	// factory has opened, for status and for tests that prove no backend
+	// process served a workload.
+	opened, editors atomic.Int64
+
+	mu     sync.Mutex
+	engine *Engine
+	epoch  uint64
+}
+
+// NewFactory returns a factory whose engine uses options. runtimeDir is a
+// private directory for workspace checks, and epoch the first backend epoch
+// its sessions report.
+func NewFactory(options Options, runtimeDir string, epoch uint64) (*Factory, error) {
+	if !filepath.IsAbs(runtimeDir) || epoch == 0 {
+		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+	}
+	return &Factory{options: options, runtimeDir: runtimeDir, engine: New(options), epoch: epoch}, nil
+}
+
+// current returns the engine and epoch that new sessions use.
+func (f *Factory) current() (*Engine, uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.engine, f.epoch
+}
+
+// DrainShard starts a new epoch with a new engine after the manager has
+// closed the shard's sessions, as a backend restart starts a new process.
+// Sessions of other shards keep the engine they were opened on until they
+// end. Packages shared between worktrees are keyed by content and stay
+// valid across epochs.
+func (f *Factory) DrainShard(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.epoch++
+	f.engine = New(f.options)
+	return nil
+}
+
+// Status reports the current epoch and the core's work counters.
+func (f *Factory) Status() any {
+	_, epoch := f.current()
+	return map[string]any{"engine": "embedded", "epoch": epoch, "work": ReadStats(),
+		"sessions": map[string]int64{"opened": f.opened.Load(), "editors": f.editors.Load()}}
+}
+
+func resolveExecutable(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", err
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(path)
+}
+
+// Open initializes a keeper on a new engine session for spec.
+func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64, subscriptions *watch.Set) (manager.Session, error) {
+	engine, epoch := f.current()
+	identity := contract.Identity{ContextID: spec.ContextID, Generation: generation, BackendEpoch: epoch}
+	if err := checkGo(identity, spec.GoExecutable, spec.Environment); err != nil {
+		return nil, err
+	}
+	cgo, err := observeCgo(ctx, spec, f.runtimeDir)
+	if err != nil {
+		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, err)
+	}
+	if cgo != nil && cgo.cache != "" {
+		spec.Environment = append(slices.Clone(spec.Environment), "GOCACHE="+cgo.cache)
+	}
+	environment := make(map[string]string, len(spec.Environment))
+	for _, item := range spec.Environment {
+		if key, value, ok := strings.Cut(item, "="); ok {
+			environment[key] = value
+		}
+	}
+	var watcher keeper.Watcher
+	if subscriptions != nil {
+		watcher = subscriptions
+	}
+
+	serveCtx, stop := context.WithCancel(context.Background())
+	server, conn := net.Pipe()
+	served := make(chan error, 1)
+	go func() { served <- engine.ServeLSP(serveCtx, server) }()
+	client, err := keeper.New(conn, keeper.Options{Identity: identity, Root: spec.Root, Roots: []string{spec.Root},
+		Environment: environment, Settings: spec.Configuration, Watcher: watcher})
+	if err != nil {
+		stop()
+		return nil, errors.Join(err, server.Close(), cgo.release())
+	}
+	sessionID, err := client.InitializeInProcess(ctx)
+	if err != nil {
+		client.Abort()
+		stop()
+		// Wait until the core stops using the cache. The connection ended
+		// with the abort, so how it ended does not matter.
+		ended := <-served
+		_ = ended
+		return nil, errors.Join(err, cgo.release())
+	}
+	s := &engineSession{engine: engine, keeper: client, sessionID: sessionID, spec: spec, runtimeDir: f.runtimeDir,
+		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo}
+	f.opened.Add(1)
+	return s, nil
+}
+
+// engineSession is a keeper on an engine session.
+type engineSession struct {
+	engine     *Engine
+	keeper     *keeper.Client
+	sessionID  string
+	spec       manager.Spec
+	runtimeDir string
+	stop       context.CancelFunc
+	served     chan error
+	// cgo is nil when disabled in the session profile.
+	cgo *cgoInputs
+
+	mu       sync.Mutex
+	identity contract.Identity
+
+	closeOnce sync.Once
+	closed    chan struct{}
+	closeErr  error
+}
+
+// closeTimeout bounds the cleanup of a closed session.
+const closeTimeout = 5 * time.Second
+
+func (s *engineSession) Identity() contract.Identity {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.identity
+}
+
+func (s *engineSession) Done() <-chan struct{} { return s.keeper.Done() }
+func (s *engineSession) Err() error            { return s.keeper.Err() }
+
+func (s *engineSession) NotifyChanges(ctx context.Context, events []watch.Event) error {
+	converted := make([]keeper.FileEvent, len(events))
+	for i, event := range events {
+		converted[i] = keeper.FileEvent{URI: event.URI, Type: event.Type}
+	}
+	err := s.keeper.NotifyChanges(ctx, converted)
+	if failure, ok := errors.AsType[*contract.Error](err); ok {
+		// The keeper stamps its failures with the identity it was opened
+		// with; a reconcile has since moved the session to a later
+		// generation.
+		return contract.NewError(failure.Data().Code, s.Identity(), failure)
+	}
+	return err
+}
+
+// Navigate answers a saved-file definition or references query on the
+// session's keeper, which Hybrid uses when the index refuses a query.
+func (s *engineSession) Navigate(ctx context.Context, query keeper.Navigation) ([]keeper.Location, error) {
+	return s.keeper.Navigate(ctx, query)
+}
+
+// SnapshotCurrent reports whether inputs outside the checkout inventory are
+// unchanged. For a session with cgo inputs those are its compiler launchers;
+// other sessions depend on nothing outside the inventory.
+func (s *engineSession) SnapshotCurrent(context.Context) (bool, error) {
+	return s.cgo == nil || !s.cgo.compilerChanged(), nil
+}
+
+// Barrier waits for the initial load and then checks the workspace with the
+// go command, as the supervisor does for a backend session.
+func (s *engineSession) Barrier(ctx context.Context) error {
+	identity := s.Identity()
+	if err := s.keeper.AwaitInitialLoad(ctx); err != nil {
+		code := contract.CodeWorkspaceLoadFailed
+		if errors.Is(err, keeper.ErrInitialLoadInterrupted) {
+			code = contract.CodeBackendFailure
+		}
+		return contract.NewError(code, identity, err)
+	}
+	err := supervisor.DiagnoseWorkspace(ctx, s.runtimeDir, supervisor.SessionSpec{Identity: identity, Root: s.spec.Root,
+		Roots: []string{s.spec.Root}, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment,
+		GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
+	if err != nil {
+		code := contract.CodeWorkspaceLoadFailed
+		if typed, ok := errors.AsType[*contract.Error](err); ok {
+			code = typed.Data().Code
+		}
+		return contract.NewError(code, identity, err)
+	}
+	select {
+	case <-s.Done():
+		return contract.NewError(contract.CodeBackendFailure, identity, s.Err())
+	default:
+	}
+	return nil
+}
+
+// Connect serves the session's native MCP tools to a new client over an
+// in-memory transport.
+func (s *engineSession) Connect(ctx context.Context) (manager.Client, error) {
+	return connectMCP(ctx, s.engine, s.sessionID, s.Identity())
+}
+
+// connectMCP leases a client on the native MCP tools of an engine session
+// over an in-memory transport.
+func connectMCP(ctx context.Context, engine *Engine, sessionID string, identity contract.Identity) (manager.Client, error) {
+	server := engine.MCPServer(sessionID)
+	if server == nil {
+		return nil, contract.NewError(contract.CodeBackendFailure, identity, errors.New("the engine session ended"))
+	}
+	return newMCPClient(ctx, server, identity)
+}
+
+// ReconcileSnapshot moves a live session to a successor generation once
+// every preceding change notification has been processed.
+func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64, previousInputs, inputs watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+	if s.cgo != nil && (cgoInputsChanged(previousInputs, inputs) || s.cgo.compilerChanged() ||
+		s.cgo.cache == "" && introducedCgoSource(ctx, s.spec, previousInputs, inputs)) {
+		// Generated cgo files in this session's build cache may be stale.
+		return manager.ErrReplaceSession
+	}
+	previous := s.Identity()
+	if inspect != nil || generation <= previous.Generation {
+		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
+	}
+	var state struct {
+		Current string `json:"currentClientID"`
+	}
+	if err := s.keeper.Call(ctx, "gopls/sessions", nil, &state); err != nil {
+		return contract.NewError(contract.CodeBackendFailure, previous, err)
+	}
+	if state.Current != s.sessionID {
+		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
+	}
+	if err := validate(ctx); err != nil {
+		return err
+	}
+	select {
+	case <-s.Done():
+		return contract.NewError(contract.CodeBackendFailure, previous, s.Err())
+	default:
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.identity != previous {
+		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
+	}
+	s.identity.Generation = generation
+	return nil
+}
+
+// Close shuts the keeper down and waits for the engine to end the session.
+// Close ends the session. The first call starts a cleanup with its own
+// deadline; every caller waits for it only as long as its own context
+// allows.
+func (s *engineSession) Close(ctx context.Context) error {
+	s.closeOnce.Do(func() {
+		go func() {
+			defer close(s.closed)
+			cleanup, cancel := context.WithTimeout(context.Background(), closeTimeout)
+			defer cancel()
+			err := s.keeper.Close(cleanup)
+			s.stop()
+			select {
+			case served := <-s.served:
+				// The engine reports how the connection ended, which a close
+				// always does.
+				_ = served
+			case <-cleanup.Done():
+				err = errors.Join(err, cleanup.Err())
+			}
+			s.closeErr = errors.Join(err, s.cgo.release())
+		}()
+	})
+	select {
+	case <-s.closed:
+		return s.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// mcpClient is one downstream lease on a session's native MCP tools.

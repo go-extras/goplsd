@@ -27,6 +27,23 @@ class NativeTestFailureReportTests(unittest.TestCase):
         self.assertIn("the failing assertion", output)
         self.assertNotIn("passing output", output)
 
+    def test_reports_panic_from_an_interrupted_test(self):
+        package = {"Package": "example.test/backend"}
+        active = dict(package, Test="TestWorkspace/didSave")
+        output = self.report([
+            dict(active, Action="run"),
+            *[dict(active, Action="output", Output="earlier active output")] * 100,
+            dict(active, Action="output", Output="panic: overlapping token.Pos ranges"),
+            dict(active, Action="output", Output="go/token.(*FileSet).AddExistingFiles"),
+            *[dict(active, Action="output", Output="later stack frames")] * 100,
+            dict(package, Action="fail"),
+        ])
+        self.assertIn("TestWorkspace/didSave", output)
+        self.assertIn("panic: overlapping token.Pos ranges", output)
+        self.assertIn("go/token.(*FileSet).AddExistingFiles", output)
+        self.assertNotIn("earlier active output", output)
+        self.assertLessEqual(output.count("later stack frames"), 60)
+
     def test_reports_build_failure_output(self):
         output = self.report([
             {"ImportPath": "example.test/pkg", "Action": "build-output", "Output": "compiler stopped"},

@@ -36,7 +36,7 @@ concurrency:
 jobs:
   smoke:
     name: Pinned Ptah and Tailscale smoke on Linux amd64
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
       GOFLAGS: -mod=readonly

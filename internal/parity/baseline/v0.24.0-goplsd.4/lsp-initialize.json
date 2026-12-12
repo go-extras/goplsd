@@ -1,0 +1,359 @@
+{
+  "clientCapabilities": {
+    "experimental": {
+      "interactiveResolve": {
+        "inputTypes": [
+          "string",
+          "file",
+          "bool",
+          "number",
+          "enum",
+          "lazyEnum",
+          "list"
+        ]
+      }
+    },
+    "general": {
+      "positionEncodings": [
+        "utf-16"
+      ]
+    },
+    "textDocument": {
+      "callHierarchy": {},
+      "codeAction": {
+        "codeActionLiteralSupport": {
+          "codeActionKind": {
+            "valueSet": [
+              "",
+              "quickfix",
+              "refactor",
+              "refactor.extract",
+              "refactor.inline",
+              "refactor.rewrite",
+              "source",
+              "source.organizeImports",
+              "source.fixAll"
+            ]
+          }
+        },
+        "dataSupport": true,
+        "resolveSupport": {
+          "properties": [
+            "edit"
+          ]
+        }
+      },
+      "codeLens": {},
+      "completion": {
+        "completionItem": {
+          "resolveSupport": {
+            "properties": [
+              "documentation",
+              "detail",
+              "additionalTextEdits"
+            ]
+          },
+          "snippetSupport": true
+        }
+      },
+      "definition": {},
+      "diagnostic": {},
+      "documentHighlight": {},
+      "documentLink": {},
+      "documentSymbol": {
+        "hierarchicalDocumentSymbolSupport": true
+      },
+      "foldingRange": {},
+      "formatting": {},
+      "hover": {
+        "contentFormat": [
+          "markdown",
+          "plaintext"
+        ]
+      },
+      "implementation": {},
+      "inlayHint": {},
+      "publishDiagnostics": {
+        "relatedInformation": true,
+        "versionSupport": true
+      },
+      "rangeFormatting": {},
+      "references": {},
+      "rename": {
+        "prepareSupport": true
+      },
+      "selectionRange": {},
+      "semanticTokens": {
+        "formats": [
+          "relative"
+        ],
+        "requests": {
+          "full": true,
+          "range": true
+        },
+        "tokenModifiers": [],
+        "tokenTypes": []
+      },
+      "signatureHelp": {},
+      "synchronization": {
+        "didSave": true
+      },
+      "typeDefinition": {},
+      "typeHierarchy": {}
+    },
+    "window": {
+      "showDocument": {
+        "support": true
+      },
+      "showMessage": {
+        "messageActionItem": {
+          "additionalPropertiesSupport": true
+        }
+      },
+      "workDoneProgress": true
+    },
+    "workspace": {
+      "applyEdit": true,
+      "codeLens": {
+        "refreshSupport": true
+      },
+      "configuration": true,
+      "didChangeWatchedFiles": {
+        "dynamicRegistration": true
+      },
+      "executeCommand": {},
+      "fileOperations": {
+        "didCreate": true
+      },
+      "inlayHint": {
+        "refreshSupport": true
+      },
+      "semanticTokens": {
+        "refreshSupport": true
+      },
+      "symbol": {},
+      "workspaceEdit": {
+        "documentChanges": true,
+        "resourceOperations": [
+          "create",
+          "rename",
+          "delete"
+        ]
+      },
+      "workspaceFolders": true
+    }
+  },
+  "initializationOptions": {
+    "hints": {
+      "assignVariableTypes": true,
+      "compositeLiteralFields": true,
+      "compositeLiteralTypes": true,
+      "constantValues": true,
+      "functionTypeParameters": true,
+      "ignoredError": true,
+      "parameterNames": true,
+      "rangeVariableTypes": true
+    },
+    "verboseWorkDoneProgress": true
+  },
+  "initializeResult": {
+    "capabilities": {
+      "callHierarchyProvider": true,
+      "codeActionProvider": {
+        "codeActionKinds": [
+          "gopls.doc.features",
+          "gopls.dragonSlayer",
+          "quickfix",
+          "refactor.extract.constant",
+          "refactor.extract.constant-all",
+          "refactor.extract.function",
+          "refactor.extract.method",
+          "refactor.extract.toNewFile",
+          "refactor.extract.variable",
+          "refactor.extract.variable-all",
+          "refactor.inline.call",
+          "refactor.inline.variable",
+          "refactor.move.moveDeclaration",
+          "refactor.move.moveType",
+          "refactor.rewrite.changeQuote",
+          "refactor.rewrite.fillStruct",
+          "refactor.rewrite.fillSwitch",
+          "refactor.rewrite.implementInterface",
+          "refactor.rewrite.invertIf",
+          "refactor.rewrite.joinLines",
+          "refactor.rewrite.removeUnusedParam",
+          "refactor.rewrite.splitLines",
+          "source.assembly",
+          "source.doc",
+          "source.fixAll",
+          "source.freesymbols",
+          "source.organizeImports",
+          "source.splitPackage"
+        ],
+        "resolveProvider": true
+      },
+      "codeLensProvider": {},
+      "completionProvider": {
+        "triggerCharacters": [
+          "."
+        ]
+      },
+      "definitionProvider": true,
+      "documentFormattingProvider": true,
+      "documentHighlightProvider": true,
+      "documentLinkProvider": {},
+      "documentSymbolProvider": true,
+      "executeCommandProvider": {
+        "commands": [
+          "gopls.add_dependency",
+          "gopls.add_import",
+          "gopls.add_telemetry_counters",
+          "gopls.add_test",
+          "gopls.apply_fix",
+          "gopls.assembly",
+          "gopls.change_signature",
+          "gopls.check_upgrades",
+          "gopls.client_open_url",
+          "gopls.diagnose_files",
+          "gopls.doc",
+          "gopls.dragon_slayer",
+          "gopls.edit_go_directive",
+          "gopls.extract_to_new_file",
+          "gopls.fetch_vulncheck_result",
+          "gopls.free_symbols",
+          "gopls.gc_details",
+          "gopls.generate",
+          "gopls.go_get_package",
+          "gopls.implement_interface",
+          "gopls.list_imports",
+          "gopls.list_known_packages",
+          "gopls.lsp",
+          "gopls.maybe_prompt_for_telemetry",
+          "gopls.mem_stats",
+          "gopls.modify_tags",
+          "gopls.modules",
+          "gopls.move_declaration",
+          "gopls.move_type",
+          "gopls.package_symbols",
+          "gopls.packages",
+          "gopls.regenerate_cgo",
+          "gopls.remove_dependency",
+          "gopls.reset_go_mod_diagnostics",
+          "gopls.resolve_target",
+          "gopls.run_go_work_command",
+          "gopls.run_govulncheck",
+          "gopls.run_tests",
+          "gopls.scan_imports",
+          "gopls.split_package",
+          "gopls.start_debugging",
+          "gopls.start_profile",
+          "gopls.stop_profile",
+          "gopls.tidy",
+          "gopls.update_go_sum",
+          "gopls.upgrade_dependency",
+          "gopls.vendor",
+          "gopls.views",
+          "gopls.vulncheck",
+          "gopls.workspace_stats"
+        ]
+      },
+      "experimental": {
+        "interactiveResolveProvider": {
+          "kinds": [
+            "command"
+          ]
+        }
+      },
+      "foldingRangeProvider": true,
+      "hoverProvider": true,
+      "implementationProvider": true,
+      "inlayHintProvider": {},
+      "referencesProvider": true,
+      "renameProvider": {
+        "prepareProvider": true
+      },
+      "selectionRangeProvider": true,
+      "semanticTokensProvider": {
+        "full": true,
+        "legend": {
+          "tokenModifiers": [
+            "definition",
+            "readonly",
+            "defaultLibrary",
+            "static",
+            "array",
+            "bool",
+            "chan",
+            "format",
+            "interface",
+            "map",
+            "number",
+            "pointer",
+            "signature",
+            "slice",
+            "string",
+            "struct",
+            "shadowing"
+          ],
+          "tokenTypes": [
+            "namespace",
+            "type",
+            "typeParameter",
+            "parameter",
+            "property",
+            "variable",
+            "function",
+            "method",
+            "macro",
+            "keyword",
+            "comment",
+            "string",
+            "number",
+            "operator",
+            "label"
+          ]
+        },
+        "range": true
+      },
+      "signatureHelpProvider": {
+        "retriggerCharacters": [
+          ")"
+        ],
+        "triggerCharacters": [
+          "(",
+          ","
+        ]
+      },
+      "textDocumentSync": {
+        "change": 2,
+        "openClose": true,
+        "save": {}
+      },
+      "typeDefinitionProvider": true,
+      "typeHierarchyProvider": true,
+      "workspace": {
+        "fileOperations": {
+          "didCreate": {
+            "filters": [
+              {
+                "pattern": {
+                  "glob": "**/*.go"
+                },
+                "scheme": "file"
+              }
+            ]
+          }
+        },
+        "workspaceFolders": {
+          "changeNotifications": "workspace/didChangeWorkspaceFolders",
+          "supported": true
+        }
+      },
+      "workspaceSymbolProvider": true
+    },
+    "serverInfo": {
+      "name": "gopls",
+      "version": "<BUILD_INFO_JSON>"
+    }
+  }
+}

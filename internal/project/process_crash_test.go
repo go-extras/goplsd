@@ -43,7 +43,7 @@ func TestRegistryProcessCrashRecovery(t *testing.T) {
 			root := t.TempDir()
 			id := "p-existing"
 			if test.operation == "migration" {
-				prior, err := json.Marshal(diskState{Version: 1, Projects: []diskProject{{ID: id, Config: Config{Root: root, Name: "accepted"}}}})
+				prior, err := json.Marshal(diskState{Version: 1, Projects: []diskProject{{ID: id, Root: root, Name: "accepted"}}})
 				c.Assert(err, qt.IsNil)
 				writeRegistryFile(t, directory, prior)
 			} else {

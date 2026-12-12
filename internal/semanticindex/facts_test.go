@@ -263,7 +263,7 @@ func queryFixture(t *testing.T, layout, text string) *Engine {
 		t.Fatal(err)
 	}
 	base := packageSet{"fixture": {artifact: payload, workspace: true}}
-	current := &snapshot{packageSnapshot: packageSnapshot{base: base}, checkout: "fixture", number: 1}
+	current := &snapshot{base: base, checkout: "fixture", number: 1}
 	return &Engine{checkouts: map[string]*checkout{
 		"fixture": {current: 1, versions: map[uint64]*snapshot{1: current}},
 	}}
@@ -278,9 +278,9 @@ func TestReferencesWithoutExternalDefinition(t *testing.T) {
 		defs: make(map[string]Span),
 		refs: map[string][]Span{symbol: {{File: "consumer.go", StartLine: 1, StartColumn: 1, EndLine: 1, EndColumn: 2}}},
 	}
-	current := &snapshot{packageSnapshot: packageSnapshot{base: packageSet{
+	current := &snapshot{base: packageSet{
 		"consumer": {artifact: &artifact{facts: facts}, workspace: true},
-	}}, checkout: "fixture", number: 1}
+	}, checkout: "fixture", number: 1}
 	index := &Engine{checkouts: map[string]*checkout{
 		"fixture": {current: 1, versions: map[uint64]*snapshot{1: current}},
 	}}
@@ -935,7 +935,7 @@ func queryPackagesFixture(t *testing.T, layout string, packages ...fixturePackag
 		base[pkg.name] = binding{artifact: payload, workspace: pkg.workspace}
 		order = append(order, packageInput{ImportPath: pkg.name, DepOnly: !pkg.workspace, Imports: fixtureImports(t, sources)})
 	}
-	current := &snapshot{packageSnapshot: packageSnapshot{base: base}, checkout: "fixture", number: 1, imports: newImportGraph(order)}
+	current := &snapshot{base: base, checkout: "fixture", number: 1, imports: newImportGraph(order)}
 	return &Engine{checkouts: map[string]*checkout{
 		"fixture": {current: 1, versions: map[uint64]*snapshot{1: current}},
 	}}

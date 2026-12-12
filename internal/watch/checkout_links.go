@@ -114,6 +114,10 @@ func (r *pathResolver) useLinks() error {
 	if _, err := r.scanner.openLinkRoot(); err != nil {
 		return err
 	}
+	if journal := r.scanner.journal; journal != nil {
+		// The journal does not watch the checks for nested checkouts.
+		journal.invalidate()
+	}
 	r.linked = true
 	for _, cursor := range r.visited {
 		if err := r.checkoutDirectory(cursor); err != nil {

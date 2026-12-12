@@ -1,0 +1,1450 @@
+{
+  "analyzers": [
+    {
+      "default": false,
+      "name": "QF1001"
+    },
+    {
+      "default": true,
+      "name": "QF1002"
+    },
+    {
+      "default": true,
+      "name": "QF1003"
+    },
+    {
+      "default": true,
+      "name": "QF1004"
+    },
+    {
+      "default": false,
+      "name": "QF1005"
+    },
+    {
+      "default": false,
+      "name": "QF1006"
+    },
+    {
+      "default": false,
+      "name": "QF1007"
+    },
+    {
+      "default": false,
+      "name": "QF1008"
+    },
+    {
+      "default": true,
+      "name": "QF1009"
+    },
+    {
+      "default": true,
+      "name": "QF1010"
+    },
+    {
+      "default": false,
+      "name": "QF1011"
+    },
+    {
+      "default": true,
+      "name": "QF1012"
+    },
+    {
+      "default": true,
+      "name": "S1000"
+    },
+    {
+      "default": true,
+      "name": "S1001"
+    },
+    {
+      "default": false,
+      "name": "S1002"
+    },
+    {
+      "default": true,
+      "name": "S1003"
+    },
+    {
+      "default": true,
+      "name": "S1004"
+    },
+    {
+      "default": false,
+      "name": "S1005"
+    },
+    {
+      "default": false,
+      "name": "S1006"
+    },
+    {
+      "default": true,
+      "name": "S1007"
+    },
+    {
+      "default": false,
+      "name": "S1008"
+    },
+    {
+      "default": true,
+      "name": "S1009"
+    },
+    {
+      "default": true,
+      "name": "S1010"
+    },
+    {
+      "default": false,
+      "name": "S1011"
+    },
+    {
+      "default": true,
+      "name": "S1012"
+    },
+    {
+      "default": false,
+      "name": "S1016"
+    },
+    {
+      "default": true,
+      "name": "S1017"
+    },
+    {
+      "default": true,
+      "name": "S1018"
+    },
+    {
+      "default": true,
+      "name": "S1019"
+    },
+    {
+      "default": true,
+      "name": "S1020"
+    },
+    {
+      "default": false,
+      "name": "S1021"
+    },
+    {
+      "default": true,
+      "name": "S1023"
+    },
+    {
+      "default": true,
+      "name": "S1024"
+    },
+    {
+      "default": false,
+      "name": "S1025"
+    },
+    {
+      "default": true,
+      "name": "S1028"
+    },
+    {
+      "default": false,
+      "name": "S1029"
+    },
+    {
+      "default": true,
+      "name": "S1030"
+    },
+    {
+      "default": true,
+      "name": "S1031"
+    },
+    {
+      "default": true,
+      "name": "S1032"
+    },
+    {
+      "default": true,
+      "name": "S1033"
+    },
+    {
+      "default": true,
+      "name": "S1034"
+    },
+    {
+      "default": true,
+      "name": "S1035"
+    },
+    {
+      "default": true,
+      "name": "S1036"
+    },
+    {
+      "default": true,
+      "name": "S1037"
+    },
+    {
+      "default": true,
+      "name": "S1038"
+    },
+    {
+      "default": true,
+      "name": "S1039"
+    },
+    {
+      "default": true,
+      "name": "S1040"
+    },
+    {
+      "default": false,
+      "name": "SA1000"
+    },
+    {
+      "default": true,
+      "name": "SA1001"
+    },
+    {
+      "default": false,
+      "name": "SA1002"
+    },
+    {
+      "default": false,
+      "name": "SA1003"
+    },
+    {
+      "default": true,
+      "name": "SA1004"
+    },
+    {
+      "default": true,
+      "name": "SA1005"
+    },
+    {
+      "default": false,
+      "name": "SA1007"
+    },
+    {
+      "default": true,
+      "name": "SA1008"
+    },
+    {
+      "default": false,
+      "name": "SA1010"
+    },
+    {
+      "default": false,
+      "name": "SA1011"
+    },
+    {
+      "default": true,
+      "name": "SA1012"
+    },
+    {
+      "default": true,
+      "name": "SA1013"
+    },
+    {
+      "default": false,
+      "name": "SA1014"
+    },
+    {
+      "default": false,
+      "name": "SA1015"
+    },
+    {
+      "default": true,
+      "name": "SA1016"
+    },
+    {
+      "default": false,
+      "name": "SA1017"
+    },
+    {
+      "default": false,
+      "name": "SA1018"
+    },
+    {
+      "default": false,
+      "name": "SA1020"
+    },
+    {
+      "default": false,
+      "name": "SA1021"
+    },
+    {
+      "default": false,
+      "name": "SA1023"
+    },
+    {
+      "default": false,
+      "name": "SA1024"
+    },
+    {
+      "default": false,
+      "name": "SA1025"
+    },
+    {
+      "default": false,
+      "name": "SA1026"
+    },
+    {
+      "default": false,
+      "name": "SA1027"
+    },
+    {
+      "default": false,
+      "name": "SA1028"
+    },
+    {
+      "default": false,
+      "name": "SA1029"
+    },
+    {
+      "default": false,
+      "name": "SA1030"
+    },
+    {
+      "default": false,
+      "name": "SA1031"
+    },
+    {
+      "default": false,
+      "name": "SA1032"
+    },
+    {
+      "default": true,
+      "name": "SA2001"
+    },
+    {
+      "default": false,
+      "name": "SA2002"
+    },
+    {
+      "default": false,
+      "name": "SA2003"
+    },
+    {
+      "default": true,
+      "name": "SA3000"
+    },
+    {
+      "default": true,
+      "name": "SA3001"
+    },
+    {
+      "default": true,
+      "name": "SA4000"
+    },
+    {
+      "default": true,
+      "name": "SA4001"
+    },
+    {
+      "default": true,
+      "name": "SA4003"
+    },
+    {
+      "default": true,
+      "name": "SA4004"
+    },
+    {
+      "default": false,
+      "name": "SA4005"
+    },
+    {
+      "default": false,
+      "name": "SA4006"
+    },
+    {
+      "default": false,
+      "name": "SA4008"
+    },
+    {
+      "default": false,
+      "name": "SA4009"
+    },
+    {
+      "default": false,
+      "name": "SA4010"
+    },
+    {
+      "default": true,
+      "name": "SA4011"
+    },
+    {
+      "default": false,
+      "name": "SA4012"
+    },
+    {
+      "default": true,
+      "name": "SA4013"
+    },
+    {
+      "default": true,
+      "name": "SA4014"
+    },
+    {
+      "default": false,
+      "name": "SA4015"
+    },
+    {
+      "default": true,
+      "name": "SA4016"
+    },
+    {
+      "default": false,
+      "name": "SA4017"
+    },
+    {
+      "default": false,
+      "name": "SA4018"
+    },
+    {
+      "default": true,
+      "name": "SA4019"
+    },
+    {
+      "default": true,
+      "name": "SA4020"
+    },
+    {
+      "default": true,
+      "name": "SA4022"
+    },
+    {
+      "default": false,
+      "name": "SA4023"
+    },
+    {
+      "default": true,
+      "name": "SA4024"
+    },
+    {
+      "default": true,
+      "name": "SA4025"
+    },
+    {
+      "default": true,
+      "name": "SA4026"
+    },
+    {
+      "default": true,
+      "name": "SA4027"
+    },
+    {
+      "default": true,
+      "name": "SA4028"
+    },
+    {
+      "default": true,
+      "name": "SA4029"
+    },
+    {
+      "default": true,
+      "name": "SA4030"
+    },
+    {
+      "default": false,
+      "name": "SA4031"
+    },
+    {
+      "default": true,
+      "name": "SA4032"
+    },
+    {
+      "default": false,
+      "name": "SA5000"
+    },
+    {
+      "default": true,
+      "name": "SA5001"
+    },
+    {
+      "default": false,
+      "name": "SA5002"
+    },
+    {
+      "default": true,
+      "name": "SA5003"
+    },
+    {
+      "default": true,
+      "name": "SA5004"
+    },
+    {
+      "default": false,
+      "name": "SA5005"
+    },
+    {
+      "default": false,
+      "name": "SA5007"
+    },
+    {
+      "default": true,
+      "name": "SA5008"
+    },
+    {
+      "default": false,
+      "name": "SA5010"
+    },
+    {
+      "default": false,
+      "name": "SA5012"
+    },
+    {
+      "default": false,
+      "name": "SA6000"
+    },
+    {
+      "default": false,
+      "name": "SA6001"
+    },
+    {
+      "default": false,
+      "name": "SA6002"
+    },
+    {
+      "default": false,
+      "name": "SA6003"
+    },
+    {
+      "default": true,
+      "name": "SA6005"
+    },
+    {
+      "default": true,
+      "name": "SA6006"
+    },
+    {
+      "default": false,
+      "name": "SA9001"
+    },
+    {
+      "default": true,
+      "name": "SA9002"
+    },
+    {
+      "default": false,
+      "name": "SA9003"
+    },
+    {
+      "default": true,
+      "name": "SA9004"
+    },
+    {
+      "default": false,
+      "name": "SA9005"
+    },
+    {
+      "default": true,
+      "name": "SA9006"
+    },
+    {
+      "default": false,
+      "name": "SA9007"
+    },
+    {
+      "default": false,
+      "name": "SA9008"
+    },
+    {
+      "default": true,
+      "name": "SA9009"
+    },
+    {
+      "default": true,
+      "name": "SA9010"
+    },
+    {
+      "default": false,
+      "name": "ST1000"
+    },
+    {
+      "default": false,
+      "name": "ST1001"
+    },
+    {
+      "default": false,
+      "name": "ST1003"
+    },
+    {
+      "default": false,
+      "name": "ST1005"
+    },
+    {
+      "default": false,
+      "name": "ST1006"
+    },
+    {
+      "default": false,
+      "name": "ST1008"
+    },
+    {
+      "default": false,
+      "name": "ST1011"
+    },
+    {
+      "default": false,
+      "name": "ST1012"
+    },
+    {
+      "default": false,
+      "name": "ST1013"
+    },
+    {
+      "default": false,
+      "name": "ST1015"
+    },
+    {
+      "default": false,
+      "name": "ST1016"
+    },
+    {
+      "default": false,
+      "name": "ST1017"
+    },
+    {
+      "default": false,
+      "name": "ST1018"
+    },
+    {
+      "default": false,
+      "name": "ST1019"
+    },
+    {
+      "default": false,
+      "name": "ST1020"
+    },
+    {
+      "default": false,
+      "name": "ST1021"
+    },
+    {
+      "default": false,
+      "name": "ST1022"
+    },
+    {
+      "default": false,
+      "name": "ST1023"
+    },
+    {
+      "default": true,
+      "name": "any"
+    },
+    {
+      "default": false,
+      "name": "appendclipped"
+    },
+    {
+      "default": true,
+      "name": "appends"
+    },
+    {
+      "default": true,
+      "name": "asmdecl"
+    },
+    {
+      "default": true,
+      "name": "assign"
+    },
+    {
+      "default": true,
+      "name": "atomic"
+    },
+    {
+      "default": true,
+      "name": "atomicalign"
+    },
+    {
+      "default": true,
+      "name": "atomictypes"
+    },
+    {
+      "default": true,
+      "name": "bloop"
+    },
+    {
+      "default": true,
+      "name": "bools"
+    },
+    {
+      "default": true,
+      "name": "buildtag"
+    },
+    {
+      "default": true,
+      "name": "cgocall"
+    },
+    {
+      "default": true,
+      "name": "composites"
+    },
+    {
+      "default": true,
+      "name": "copylocks"
+    },
+    {
+      "default": true,
+      "name": "deepequalerrors"
+    },
+    {
+      "default": true,
+      "name": "defers"
+    },
+    {
+      "default": true,
+      "name": "deprecated"
+    },
+    {
+      "default": true,
+      "name": "directive"
+    },
+    {
+      "default": true,
+      "name": "embed"
+    },
+    {
+      "default": true,
+      "name": "embedlit"
+    },
+    {
+      "default": true,
+      "name": "errorsas"
+    },
+    {
+      "default": true,
+      "name": "errorsastype"
+    },
+    {
+      "default": true,
+      "name": "errorsastypeshadow"
+    },
+    {
+      "default": false,
+      "name": "fieldalignment"
+    },
+    {
+      "default": true,
+      "name": "fillreturns"
+    },
+    {
+      "default": true,
+      "name": "fmtappendf"
+    },
+    {
+      "default": true,
+      "name": "forvar"
+    },
+    {
+      "default": true,
+      "name": "framepointer"
+    },
+    {
+      "default": true,
+      "name": "hostport"
+    },
+    {
+      "default": true,
+      "name": "httpresponse"
+    },
+    {
+      "default": true,
+      "name": "ifaceassert"
+    },
+    {
+      "default": true,
+      "name": "importcomment"
+    },
+    {
+      "default": true,
+      "name": "infertypeargs"
+    },
+    {
+      "default": true,
+      "name": "inline"
+    },
+    {
+      "default": true,
+      "name": "loopclosure"
+    },
+    {
+      "default": true,
+      "name": "lostcancel"
+    },
+    {
+      "default": true,
+      "name": "maprange"
+    },
+    {
+      "default": true,
+      "name": "mapsloop"
+    },
+    {
+      "default": true,
+      "name": "minmax"
+    },
+    {
+      "default": true,
+      "name": "newexpr"
+    },
+    {
+      "default": true,
+      "name": "nilfunc"
+    },
+    {
+      "default": true,
+      "name": "nilness"
+    },
+    {
+      "default": true,
+      "name": "nonewvars"
+    },
+    {
+      "default": true,
+      "name": "noresultvalues"
+    },
+    {
+      "default": true,
+      "name": "omitzero"
+    },
+    {
+      "default": true,
+      "name": "plusbuild"
+    },
+    {
+      "default": true,
+      "name": "printf"
+    },
+    {
+      "default": true,
+      "name": "ptrtoerror"
+    },
+    {
+      "default": true,
+      "name": "rangeint"
+    },
+    {
+      "default": true,
+      "name": "recursiveiter"
+    },
+    {
+      "default": true,
+      "name": "reflecttypeassert"
+    },
+    {
+      "default": true,
+      "name": "reflecttypefor"
+    },
+    {
+      "default": true,
+      "name": "scannererr"
+    },
+    {
+      "default": false,
+      "name": "shadow"
+    },
+    {
+      "default": true,
+      "name": "shift"
+    },
+    {
+      "default": true,
+      "name": "sigchanyzer"
+    },
+    {
+      "default": true,
+      "name": "simplifycompositelit"
+    },
+    {
+      "default": true,
+      "name": "simplifyrange"
+    },
+    {
+      "default": true,
+      "name": "simplifyslice"
+    },
+    {
+      "default": true,
+      "name": "slicesbackward"
+    },
+    {
+      "default": true,
+      "name": "slicesclip"
+    },
+    {
+      "default": true,
+      "name": "slicescontains"
+    },
+    {
+      "default": false,
+      "name": "slicesdelete"
+    },
+    {
+      "default": true,
+      "name": "slicessort"
+    },
+    {
+      "default": true,
+      "name": "slog"
+    },
+    {
+      "default": true,
+      "name": "sortslice"
+    },
+    {
+      "default": true,
+      "name": "sqlrowserr"
+    },
+    {
+      "default": true,
+      "name": "stditerators"
+    },
+    {
+      "default": true,
+      "name": "stdmethods"
+    },
+    {
+      "default": true,
+      "name": "stdversion"
+    },
+    {
+      "default": true,
+      "name": "stringintconv"
+    },
+    {
+      "default": true,
+      "name": "stringsbuilder"
+    },
+    {
+      "default": true,
+      "name": "stringscut"
+    },
+    {
+      "default": true,
+      "name": "stringscutprefix"
+    },
+    {
+      "default": true,
+      "name": "stringsseq"
+    },
+    {
+      "default": true,
+      "name": "structtag"
+    },
+    {
+      "default": true,
+      "name": "testingcontext"
+    },
+    {
+      "default": true,
+      "name": "testinggoroutine"
+    },
+    {
+      "default": true,
+      "name": "tests"
+    },
+    {
+      "default": true,
+      "name": "timeformat"
+    },
+    {
+      "default": true,
+      "name": "unmarshal"
+    },
+    {
+      "default": true,
+      "name": "unreachable"
+    },
+    {
+      "default": true,
+      "name": "unsafefuncs"
+    },
+    {
+      "default": true,
+      "name": "unsafeptr"
+    },
+    {
+      "default": true,
+      "name": "unusedfunc"
+    },
+    {
+      "default": true,
+      "name": "unusedparams"
+    },
+    {
+      "default": true,
+      "name": "unusedresult"
+    },
+    {
+      "default": true,
+      "name": "unusedvariable"
+    },
+    {
+      "default": true,
+      "name": "unusedwrite"
+    },
+    {
+      "default": true,
+      "name": "waitgroup"
+    },
+    {
+      "default": true,
+      "name": "waitgroupgo"
+    },
+    {
+      "default": true,
+      "name": "writestring"
+    },
+    {
+      "default": true,
+      "name": "yield"
+    }
+  ],
+  "hints": [
+    {
+      "default": false,
+      "name": "assignVariableTypes",
+      "status": ""
+    },
+    {
+      "default": false,
+      "name": "compositeLiteralFields",
+      "status": ""
+    },
+    {
+      "default": false,
+      "name": "compositeLiteralTypes",
+      "status": ""
+    },
+    {
+      "default": false,
+      "name": "constantValues",
+      "status": ""
+    },
+    {
+      "default": false,
+      "name": "functionTypeParameters",
+      "status": ""
+    },
+    {
+      "default": false,
+      "name": "ignoredError",
+      "status": ""
+    },
+    {
+      "default": false,
+      "name": "parameterNames",
+      "status": ""
+    },
+    {
+      "default": false,
+      "name": "rangeVariableTypes",
+      "status": ""
+    }
+  ],
+  "lenses": [
+    {
+      "default": true,
+      "fileType": "Go",
+      "lens": "generate",
+      "status": ""
+    },
+    {
+      "default": true,
+      "fileType": "Go",
+      "lens": "regenerate_cgo",
+      "status": ""
+    },
+    {
+      "default": false,
+      "fileType": "Go",
+      "lens": "test",
+      "status": ""
+    },
+    {
+      "default": true,
+      "fileType": "go.mod",
+      "lens": "run_govulncheck",
+      "status": ""
+    },
+    {
+      "default": true,
+      "fileType": "go.mod",
+      "lens": "tidy",
+      "status": ""
+    },
+    {
+      "default": true,
+      "fileType": "go.mod",
+      "lens": "upgrade_dependency",
+      "status": ""
+    },
+    {
+      "default": true,
+      "fileType": "go.mod",
+      "lens": "vendor",
+      "status": ""
+    },
+    {
+      "default": false,
+      "fileType": "go.mod",
+      "lens": "vulncheck",
+      "status": "experimental"
+    }
+  ],
+  "options": [
+    {
+      "default": "[]",
+      "deprecated": false,
+      "hierarchy": "build",
+      "name": "buildFlags",
+      "status": "",
+      "type": "[]string"
+    },
+    {
+      "default": "{}",
+      "deprecated": false,
+      "hierarchy": "build",
+      "name": "env",
+      "status": "",
+      "type": "map[string]string"
+    },
+    {
+      "default": "[\"-**/node_modules\"]",
+      "deprecated": false,
+      "hierarchy": "build",
+      "name": "directoryFilters",
+      "status": "",
+      "type": "[]string"
+    },
+    {
+      "default": "[]",
+      "deprecated": false,
+      "hierarchy": "build",
+      "name": "templateExtensions",
+      "status": "",
+      "type": "[]string"
+    },
+    {
+      "default": "\"\"",
+      "deprecated": false,
+      "hierarchy": "build",
+      "name": "memoryMode",
+      "status": "experimental",
+      "type": "string"
+    },
+    {
+      "default": "true",
+      "deprecated": false,
+      "hierarchy": "build",
+      "name": "expandWorkspaceToModule",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "[\"ignore\"]",
+      "deprecated": false,
+      "hierarchy": "build",
+      "name": "standaloneTags",
+      "status": "",
+      "type": "[]string"
+    },
+    {
+      "default": "[]",
+      "deprecated": false,
+      "hierarchy": "build",
+      "name": "workspaceFiles",
+      "status": "",
+      "type": "[]string"
+    },
+    {
+      "default": "\"FullDocumentation\"",
+      "deprecated": false,
+      "hierarchy": "ui.documentation",
+      "name": "hoverKind",
+      "status": "",
+      "type": "enum"
+    },
+    {
+      "default": "\"pkg.go.dev\"",
+      "deprecated": false,
+      "hierarchy": "ui.documentation",
+      "name": "linkTarget",
+      "status": "",
+      "type": "string"
+    },
+    {
+      "default": "true",
+      "deprecated": false,
+      "hierarchy": "ui.documentation",
+      "name": "linksInHover",
+      "status": "",
+      "type": "enum"
+    },
+    {
+      "default": "false",
+      "deprecated": false,
+      "hierarchy": "ui.completion",
+      "name": "usePlaceholders",
+      "status": "",
+      "type": "bool"
+    },
+    {
+      "default": "\"100ms\"",
+      "deprecated": false,
+      "hierarchy": "ui.completion",
+      "name": "completionBudget",
+      "status": "debug",
+      "type": "time.Duration"
+    },
+    {
+      "default": "\"Fuzzy\"",
+      "deprecated": false,
+      "hierarchy": "ui.completion",
+      "name": "matcher",
+      "status": "advanced",
+      "type": "enum"
+    },
+    {
+      "default": "true",
+      "deprecated": false,
+      "hierarchy": "ui.completion",
+      "name": "experimentalPostfixCompletions",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "true",
+      "deprecated": false,
+      "hierarchy": "ui.completion",
+      "name": "completeFunctionCalls",
+      "status": "",
+      "type": "bool"
+    },
+    {
+      "default": "\"Both\"",
+      "deprecated": false,
+      "hierarchy": "ui.navigation",
+      "name": "importShortcut",
+      "status": "",
+      "type": "enum"
+    },
+    {
+      "default": "\"FastFuzzy\"",
+      "deprecated": false,
+      "hierarchy": "ui.navigation",
+      "name": "symbolMatcher",
+      "status": "advanced",
+      "type": "enum"
+    },
+    {
+      "default": "\"Dynamic\"",
+      "deprecated": false,
+      "hierarchy": "ui.navigation",
+      "name": "symbolStyle",
+      "status": "advanced",
+      "type": "enum"
+    },
+    {
+      "default": "\"all\"",
+      "deprecated": false,
+      "hierarchy": "ui.navigation",
+      "name": "symbolScope",
+      "status": "",
+      "type": "enum"
+    },
+    {
+      "default": "{}",
+      "deprecated": false,
+      "hierarchy": "ui.diagnostic",
+      "name": "analyses",
+      "status": "",
+      "type": "map[string]bool"
+    },
+    {
+      "default": "false",
+      "deprecated": false,
+      "hierarchy": "ui.diagnostic",
+      "name": "staticcheck",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "false",
+      "deprecated": false,
+      "hierarchy": "ui.diagnostic",
+      "name": "staticcheckProvided",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "{\"bounds\":true,\"escape\":true,\"inline\":true,\"nil\":true}",
+      "deprecated": false,
+      "hierarchy": "ui.diagnostic",
+      "name": "annotations",
+      "status": "",
+      "type": "map[enum]bool"
+    },
+    {
+      "default": "\"Prompt\"",
+      "deprecated": false,
+      "hierarchy": "ui.diagnostic",
+      "name": "vulncheck",
+      "status": "experimental",
+      "type": "enum"
+    },
+    {
+      "default": "\"1s\"",
+      "deprecated": false,
+      "hierarchy": "ui.diagnostic",
+      "name": "diagnosticsDelay",
+      "status": "advanced",
+      "type": "time.Duration"
+    },
+    {
+      "default": "\"Edit\"",
+      "deprecated": false,
+      "hierarchy": "ui.diagnostic",
+      "name": "diagnosticsTrigger",
+      "status": "experimental",
+      "type": "enum"
+    },
+    {
+      "default": "true",
+      "deprecated": false,
+      "hierarchy": "ui.diagnostic",
+      "name": "analysisProgressReporting",
+      "status": "",
+      "type": "bool"
+    },
+    {
+      "default": "{}",
+      "deprecated": false,
+      "hierarchy": "ui.inlayhint",
+      "name": "hints",
+      "status": "experimental",
+      "type": "map[enum]bool"
+    },
+    {
+      "default": "{\"generate\":true,\"regenerate_cgo\":true,\"run_govulncheck\":true,\"tidy\":true,\"upgrade_dependency\":true,\"vendor\":true}",
+      "deprecated": false,
+      "hierarchy": "ui",
+      "name": "codelenses",
+      "status": "",
+      "type": "map[enum]bool"
+    },
+    {
+      "default": "false",
+      "deprecated": false,
+      "hierarchy": "ui",
+      "name": "semanticTokens",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "false",
+      "deprecated": true,
+      "hierarchy": "ui",
+      "name": "noSemanticString",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "false",
+      "deprecated": true,
+      "hierarchy": "ui",
+      "name": "noSemanticNumber",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "{}",
+      "deprecated": false,
+      "hierarchy": "ui",
+      "name": "semanticTokenTypes",
+      "status": "experimental",
+      "type": "map[string]bool"
+    },
+    {
+      "default": "{}",
+      "deprecated": false,
+      "hierarchy": "ui",
+      "name": "semanticTokenModifiers",
+      "status": "experimental",
+      "type": "map[string]bool"
+    },
+    {
+      "default": "true",
+      "deprecated": false,
+      "hierarchy": "ui",
+      "name": "newGoFileHeader",
+      "status": "",
+      "type": "bool"
+    },
+    {
+      "default": "false",
+      "deprecated": false,
+      "hierarchy": "ui",
+      "name": "renameMovesSubpackages",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "false",
+      "deprecated": false,
+      "hierarchy": "ui",
+      "name": "moveType",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "false",
+      "deprecated": false,
+      "hierarchy": "ui",
+      "name": "moveDeclaration",
+      "status": "experimental",
+      "type": "bool"
+    },
+    {
+      "default": "\"\"",
+      "deprecated": false,
+      "hierarchy": "formatting",
+      "name": "local",
+      "status": "",
+      "type": "string"
+    },
+    {
+      "default": "false",
+      "deprecated": false,
+      "hierarchy": "formatting",
+      "name": "gofumpt",
+      "status": "",
+      "type": "bool"
+    },
+    {
+      "default": "\"off\"",
+      "deprecated": false,
+      "hierarchy": "",
+      "name": "fileWatcher",
+      "status": "experimental",
+      "type": "enum"
+    },
+    {
+      "default": "0",
+      "deprecated": false,
+      "hierarchy": "",
+      "name": "maxFileCacheBytes",
+      "status": "experimental",
+      "type": "int64"
+    },
+    {
+      "default": "0",
+      "deprecated": false,
+      "hierarchy": "",
+      "name": "memoryLimit",
+      "status": "experimental",
+      "type": "int64"
+    },
+    {
+      "default": "false",
+      "deprecated": false,
+      "hierarchy": "",
+      "name": "verboseOutput",
+      "status": "debug",
+      "type": "bool"
+    }
+  ]
+}

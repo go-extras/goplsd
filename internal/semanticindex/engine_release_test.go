@@ -14,7 +14,7 @@ func TestReleasePrunesObsoleteBaseAndRebasesAfterFullTurnover(t *testing.T) {
 	editedA := binding{artifact: &artifact{key: "new-a"}, workspace: true}
 	editedB := binding{artifact: &artifact{key: "new-b"}, workspace: true}
 	base := packageSet{"a": originalA, "b": originalB}
-	owner := &snapshot{packageSnapshot: packageSnapshot{base: base}, number: 1}
+	owner := &snapshot{base: base, number: 1}
 	pinned := &snapshot{packageSnapshot: packageSnapshot{base, packageSet{"a": editedA}}, number: 2}
 	final := packageSet{"a": editedA, "b": editedB}
 	changed := &snapshot{packageSnapshot: packageSnapshot{base, deltaFrom(base, final)}, number: 3}

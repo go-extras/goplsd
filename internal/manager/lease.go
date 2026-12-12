@@ -292,10 +292,23 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	}
 	if healthy && sourceOnly && len(failures) == 0 {
 		if observed != nil {
-			return m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect)
+			if err := m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect); !errors.Is(err, ErrReplaceSession) {
+				return err
+			}
 		}
 		if reconciler, ok := session.(SnapshotReconciler); ok {
-			return m.reconcileSnapshot(ctx, e, session, reconciler.ReconcileSnapshot, snapshot, inspect)
+			reconcile := reconciler.ReconcileSnapshot
+			if observer, ok := session.(SnapshotObserver); ok {
+				// A refresh after a failed load still holds the predecessor. Proving
+				// its external inputs lets the successor reuse the package graph.
+				// Without that proof the ordinary reconciler loads a new one.
+				if current, observed, err := observer.ObserveSnapshot(ctx); err == nil && current && observed != nil {
+					reconcile = observed
+				}
+			}
+			if err := m.reconcileSnapshot(ctx, e, session, reconcile, snapshot, inspect); !errors.Is(err, ErrReplaceSession) {
+				return err
+			}
 		}
 	}
 	if subscriptions != nil {
@@ -367,7 +380,9 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 		return nil
 	}
 	if err := reconcile(ctx, generation, previousInputs, before, inspect, validate); err != nil {
-		m.markDegraded(e, err)
+		if !errors.Is(err, ErrReplaceSession) {
+			m.markDegraded(e, err)
+		}
 		return err
 	}
 	identity := session.Identity()

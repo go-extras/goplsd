@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -88,9 +90,9 @@ func TestExecutableNamespaceFollowsTheRunningImage(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		// Windows does not let an upgrade replace a running executable, but
 		// it may rename it first.
-		c.Assert(os.Rename(running, filepath.Join(dir, "goplsd-old"+suffix)), qt.IsNil)
+		c.Assert(renameExecutable(ctx, running, filepath.Join(dir, "goplsd-old"+suffix)), qt.IsNil)
 	}
-	c.Assert(os.Rename(replacement, running), qt.IsNil)
+	c.Assert(renameExecutable(ctx, replacement, running), qt.IsNil)
 	_, err = fmt.Fprintln(stdin)
 	c.Assert(err, qt.IsNil)
 	got := next()
@@ -101,4 +103,24 @@ func TestExecutableNamespaceFollowsTheRunningImage(t *testing.T) {
 	}
 	c.Assert(stdin.Close(), qt.IsNil)
 	c.Assert(cmd.Wait(), qt.IsNil)
+}
+
+// renameExecutable renames an executable that the test has just written. On
+// Windows another process, such as a virus scanner, can hold a new executable
+// open for a moment, and the rename fails until it lets go.
+func renameExecutable(ctx context.Context, from, to string) error {
+	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for {
+		err := os.Rename(from, to)
+		if runtime.GOOS != "windows" || !errors.Is(err, sharingViolation) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }

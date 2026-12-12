@@ -69,23 +69,25 @@ type ResolvedProfile struct {
 // Context describes a build, not a loaded session. Ordinary source edits do
 // not alter ID; configuration and physical checkout replacement do.
 type Context struct {
-	ID                   string          `json:"id"`
-	ProjectID            string          `json:"projectId"`
-	ProjectRevision      uint64          `json:"projectRevision"`
-	Checkout             Checkout        `json:"checkout"`
-	Root                 string          `json:"root"`
-	WorkspaceFile        string          `json:"workspaceFile,omitempty"`
-	VendorRoot           string          `json:"-"`
-	WorkspaceMode        string          `json:"workspaceMode"`
-	Modules              []Module        `json:"modules"`
-	SourceRoots          []string        `json:"sourceRoots"`
-	ExternalRoots        []string        `json:"externalRoots,omitempty"`
-	EditRoots            []string        `json:"editRoots"`
-	ExcludedRoots        []string        `json:"excludedRoots,omitempty"`
-	ConfigurationFiles   []string        `json:"configurationFiles"`
-	Revision             string          `json:"revision"`
-	Profile              ResolvedProfile `json:"profile"`
-	evidence             *resolutionEvidence
+	ID                 string          `json:"id"`
+	ProjectID          string          `json:"projectId"`
+	ProjectRevision    uint64          `json:"projectRevision"`
+	Checkout           Checkout        `json:"checkout"`
+	Root               string          `json:"root"`
+	WorkspaceFile      string          `json:"workspaceFile,omitempty"`
+	VendorRoot         string          `json:"-"`
+	WorkspaceMode      string          `json:"workspaceMode"`
+	Modules            []Module        `json:"modules"`
+	SourceRoots        []string        `json:"sourceRoots"`
+	ExternalRoots      []string        `json:"externalRoots,omitempty"`
+	EditRoots          []string        `json:"editRoots"`
+	ExcludedRoots      []string        `json:"excludedRoots,omitempty"`
+	ConfigurationFiles []string        `json:"configurationFiles"`
+	Revision           string          `json:"revision"`
+	Profile            ResolvedProfile `json:"profile"`
+	evidence           *resolutionEvidence
+	// directGo is the version of the verified Go executable, or empty.
+	directGo             string
 	registrationDigest   string
 	registrationRoot     string
 	indexedWorkspace     bool
@@ -104,9 +106,11 @@ func (c Context) MatchesRegistration(p project.Project) bool {
 }
 
 // HasDirectGoSDK reports whether indexed resolution verified the actual Go
-// executable and its SDK defaults. Wrappers use ordinary resolution.
+// executable and its SDK defaults. Wrappers use ordinary resolution. The
+// answer covers the SDK only: whether a binding keeps evidence for its later
+// checks also depends on its workspace.
 func (c Context) HasDirectGoSDK() bool {
-	return c.WorkspaceFile == "" && len(c.Profile.Settings) == 0 && c.evidence != nil && c.evidence.sdk.version == c.Profile.GoVersion
+	return c.directGo != "" && c.directGo == c.Profile.GoVersion
 }
 
 // Inspection returns a detached status view with arbitrary build inputs

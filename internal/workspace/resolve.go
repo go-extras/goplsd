@@ -103,6 +103,9 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	profile, effective, sdk := build.profile, build.effective, build.sdk
 	resolved := Context{ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile,
 		EditRoots: []string{selected.Root}, registrationDigest: configDigest(p.Config), registrationRoot: p.ResolvedRoot}
+	if sdk != nil {
+		resolved.directGo = sdk.version
+	}
 	mode := configured.GOWORK
 	if mode == "" {
 		mode = configured.Env["GOWORK"]
@@ -192,6 +195,9 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	}
 	seenModules := map[string]string{}
 	hasLocalReplacements := false
+	// replacementPaths are the directories that go.mod names for local
+	// replacements, selected or not.
+	var replacementPaths []string
 	for _, replacement := range workspaceReplacements {
 		hasLocalReplacements = hasLocalReplacements || replacement.New.Version == ""
 	}
@@ -223,7 +229,14 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		resolved.ConfigurationFiles = append(resolved.ConfigurationFiles, goMod)
 		auxiliaryPaths = append(auxiliaryPaths, filepath.Join(moduleRoot, "go.sum"))
 		for _, replacement := range module.Replace {
-			hasLocalReplacements = hasLocalReplacements || replacement.New.Version == ""
+			if replacement.New.Version == "" {
+				hasLocalReplacements = true
+				path := filepath.FromSlash(replacement.New.Path)
+				if !filepath.IsAbs(path) {
+					path = filepath.Join(moduleRoot, path)
+				}
+				replacementPaths = append(replacementPaths, filepath.Clean(path))
+			}
 		}
 	}
 	moduleMode, err := project.ModuleMode(profile.BuildFlags, environmentMap(profile.Environment)["GOFLAGS"])
@@ -392,9 +405,13 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	resolved.Profile.Fingerprint = hashStrings(profile.Fingerprint, string(settings), strings.Join(resolved.Profile.BuildFlags, "\x00"))
 	resolved.ID = "c-" + hashStrings(p.ID, selected.ID, root, profileName, resolved.WorkspaceMode, resolved.Profile.Fingerprint, resolved.Revision)[:40]
 	flags := effective["GOFLAGS"]
+	// The manager observes the go.mod of every selected module, replacements
+	// included, and the same declarations select the same replacements. A
+	// linked replacement could be retargeted without changing any of them.
 	readOnlyModule := (flags == "" || flags == "-mod=readonly") &&
 		resolved.WorkspaceMode == "off" && resolved.WorkspaceFile == "" && moduleMode == "readonly" &&
-		!hasLocalReplacements && len(resolved.Modules) == 1 && effective["GOMOD"] == filepath.Join(root, "go.mod")
+		len(resolved.Modules) == 1 && effective["GOMOD"] == filepath.Join(root, "go.mod") &&
+		len(resolved.ExternalRoots) == 0 && !linkedReplacement(replacementPaths, localReplacements)
 	// With explicit vendor selection and all inputs inside this checkout, the
 	// manager already observes every module declaration, go.work and vendor.
 	vendoredWorkspace := (flags == "" || flags == "-mod=vendor") && !automaticVendor && moduleMode == "vendor" &&
@@ -530,6 +547,15 @@ func replacementFromModfile(value *modfile.Replace) replacement {
 
 func declarationStampFromInfo(info os.FileInfo) string {
 	return strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+}
+
+// linkedReplacement reports whether a declared path leads to a selected
+// replacement directory through a link or another spelling.
+func linkedReplacement(declared, selected []string) bool {
+	return slices.ContainsFunc(declared, func(path string) bool {
+		canonical, err := project.CanonicalPath(path)
+		return err == nil && canonical != path && slices.Contains(selected, canonical)
+	})
 }
 
 func replacementDirectory(base, target string) (string, error) {

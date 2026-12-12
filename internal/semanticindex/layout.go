@@ -165,10 +165,9 @@ func (d *denseFacts) lookup(file string, offset int) (selectedOccurrence, bool) 
 	if int(site.start) > offset || offset >= int(site.end) {
 		return selectedOccurrence{}, false
 	}
-	selected := selectedOccurrence{occurrence: occurrence{
+	selected := selectedOccurrence{
 		symbol: d.symbols[site.symbol], start: int(site.start), end: int(site.end),
-		supported: site.symbol != 0, instantiated: site.instantiated,
-	}}
+		supported: site.symbol != 0, instantiated: site.instantiated}
 	// #nosec G115 -- at indexes a packed row whose uint32 endpoints were validated by pack.
 	siteIndex := run.start + uint32(at)
 	selected.definition = d.symbols[d.definitionOverrides[siteIndex]]
