@@ -16,6 +16,37 @@ import scale_indexed_boundary_report as report
 
 
 class BoundaryReportTests(unittest.TestCase):
+    def test_frozen_cell_seeds_private_caches_and_verifies_each_warm_round(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = SimpleNamespace(
+                go="go", backend="gopls", prepared=root, runtime_parent=root, settle_seconds=0,
+                experimental_artifact_store=False, frozen_comparison={
+                    "queryWorkers": 1, "warmRoundsPerWorktree": 3, "scheduledInitialAdmissionSpacingSeconds": 11,
+                },
+            )
+            env = {"GOCACHE": "private-go", "GOMODCACHE": "private-mod"}
+            with (
+                patch.object(boundary.oracle, "environment", return_value=env),
+                patch.object(boundary.shared, "seed_caches") as seed,
+                patch.object(boundary, "Tree", return_value=nullcontext(Mock(darwin=False))),
+                patch.object(boundary.benchmark, "product", return_value=nullcontext()),
+                patch.object(boundary, "initialize_client", side_effect=[("first", {}), ("second", {})]),
+                patch.object(boundary.benchmark, "observe_query", side_effect=lambda client, probe: [client, probe]),
+                patch.object(boundary, "boundary", return_value={"cpuSeconds": 2}),
+                patch.object(boundary.time, "sleep"),
+            ):
+                row = boundary.execute_cell(args, boundary.benchmark.SHARED, "ten-only", [[1, 2], [3, 4]], None)
+            seed.assert_called_once()
+            self.assertEqual(seed.call_args.args[0], root)
+            self.assertNotEqual(seed.call_args.args[1], root)
+            self.assertEqual(env, {"GOCACHE": "private-go", "GOMODCACHE": "private-mod"})
+            self.assertEqual([entry["scheduledOffsetMs"] for entry in row["initial"]], [0, 11000])
+            self.assertEqual(row["warm"], [
+                [["first", 1], ["first", 2], ["first", 1]],
+                [["second", 3], ["second", 4], ["second", 3]],
+            ])
+
     def test_darwin_pressure_records_the_cell_and_stops_later_observations(self):
         guard = {"stopReason": "system descriptor pressure", "minSampledFree": 3}
 

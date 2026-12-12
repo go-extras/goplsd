@@ -34,6 +34,28 @@ same round, divides the engine increment by the retained-gopls increment,
 and reports the median of those paired ratios. An invalid or missing pair
 leaves the median empty. The full mixed workload below has its own schedule.
 
+For the Ptah boundary run, set `GOPLSD_QUALIFICATION_MANIFEST` to
+`research/qualification/shared-engine-ptah.json`. This manifest pins the
+original Ptah fixture by hash and requires Go 1.27.5 and private gopls
+`v0.24.0-goplsd.4` built with Go 1.27.5. Use the same host's Go executable,
+backend and build manifest for oracle capture and replay. The fixture,
+oracle and measured results record the tool digests.
+Each cell gets a copy of the prepared Go caches, spaces the ten initial
+admissions 11 seconds apart, and verifies eight warm query pairs per
+worktree. Six workers serve the ten fixed background pairs at the boundary,
+alongside the eleventh admission.
+
+```sh
+export GOPLSD_QUALIFICATION_MANIFEST="$PWD/research/qualification/shared-engine-ptah.json"
+export GOTOOLCHAIN=local GOENV=off
+python3 scripts/shared_index_oracle.py prepare ptah --go "$sdk_go" --prepared "$fixture"
+python3 scripts/shared_index_oracle.py oracle ptah --go "$sdk_go" --prepared "$fixture" \
+  --backend "$backend" --backend-manifest "$backend_manifest" --output "$oracle"
+python3 scripts/scale_indexed_boundary.py ptah --go "$sdk_go" --prepared "$fixture" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --oracle "$oracle" --arms shared-gopls shared-engine --repeats 5 --output "$result"
+```
+
 ## Corpora
 
 - Ptah at `e4bfb85d0da1aa1ca4ab3090301e0517c48b6980` with the profiles of

@@ -138,13 +138,14 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added):
             "pairs": answers,
         }
 
-    workers = len(clients) + int(added is not None)
+    protocol = getattr(args, "frozen_comparison", None)
+    workers = (protocol["queryWorkers"] if protocol else len(clients)) + int(added is not None)
     with added_stack, ThreadPoolExecutor(max_workers=workers) as pool:
+        added_job = pool.submit(addition) if added is not None else None
         background_jobs = [
             pool.submit(background, client, probes)
             for client, probes in zip(clients, initial, strict=True)
         ]
-        added_job = pool.submit(addition) if added is not None else None
         started = time.monotonic_ns()
         before = begin_boundary(begin, tree)
         background_answers = [job.result() for job in background_jobs]
@@ -166,10 +167,11 @@ def execute_cell(args, arm, scenario, initial, added):
         env = oracle.environment(runtime, args.go, runtime, analysis_target=getattr(args, "analysis_target", None))
         if getattr(args, "workspace", False):
             env.pop("GOWORK", None)
-        env.update(
-            GOCACHE=str(args.prepared / "gocache"),
-            GOMODCACHE=str(args.prepared / "modcache"),
-        )
+        protocol = getattr(args, "frozen_comparison", None)
+        if protocol:
+            shared.seed_caches(args.prepared, runtime)
+        else:
+            env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
         with Tree(args.backend) as tree, resource_guard(tree, args.backend) as (guard, start_guard):
             if start_guard is not None:
                 start_guard()
@@ -178,10 +180,25 @@ def execute_cell(args, arm, scenario, initial, added):
             ), ExitStack() as stack:
                 clients = []
                 readiness = []
-                for probes in initial:
+                start = time.monotonic()
+                for number, probes in enumerate(initial):
+                    if protocol:
+                        scheduled = number * protocol["scheduledInitialAdmissionSpacingSeconds"]
+                        time.sleep(max(0, start + scheduled - time.monotonic()))
+                        offset = time.monotonic() - start
                     client, row = initialize_client(stack, args, env, runtime, arm, probes, tree)
+                    if protocol:
+                        row.update(scheduledOffsetMs=scheduled * 1000, actualStartOffsetMs=offset * 1000)
                     clients.append(client)
                     readiness.append(row)
+                if protocol:
+                    def warm(client, probes):
+                        return [benchmark.observe_query(client, probes[index % len(probes)])
+                                for index in range(protocol["warmRoundsPerWorktree"])]
+
+                    with ThreadPoolExecutor(max_workers=protocol["queryWorkers"]) as pool:
+                        jobs = [pool.submit(warm, client, probes) for client, probes in zip(clients, initial, strict=True)]
+                        warm_answers = [job.result() for job in jobs]
                 time.sleep(args.settle_seconds)
                 service_before = service_state(args, runtime, env, arm, len(initial))
                 measured = boundary(args, env, runtime, arm, tree, clients, initial, added)
@@ -204,6 +221,8 @@ def execute_cell(args, arm, scenario, initial, added):
                     "serviceAfter": service_after,
                     "complete": complete,
                 }
+                if protocol:
+                    result["warm"] = warm_answers
                 if not complete:
                     result["failure"] = "invalid process-tree CPU measurement"
                 if guard is not None:
@@ -308,9 +327,10 @@ def summarize(rows, repeats=None):
 
 def evaluate(args):
     analysis_target = getattr(args, "analysis_target", None)
-    prepared = oracle.verify_prepared(args.prepared, args.corpus, analysis_target)
+    prepared = oracle.verify_prepared(args.prepared, args.corpus, analysis_target, go=args.go)
     expected = json.loads(args.oracle.read_text(encoding="utf-8"))
     tools = oracle.validate_tools(args, exact=True, expected=expected["tools"])
+    protocol = oracle.manifest()
     if (
         expected["tools"] != tools
         or expected["corpus"] != args.corpus
@@ -321,6 +341,12 @@ def evaluate(args):
     fixture = oracle.query_fixture(args.corpus)
     args.index_tests = expected.get("indexTests", False)
     args.workspace = fixture.get("workspace", False)
+    if protocol.get("qualification", {}).get("backendManifest"):
+        if expected.get("smoke") or expected.get("layoutProbeSHA256") or args.index_tests != protocol["profile"]["tests"]:
+            raise ValueError("oracle must use the frozen test scope, probes, and backend")
+        args.frozen_comparison = protocol["comparison"]
+    else:
+        args.frozen_comparison = None
     initial = [
         shared.probes(args.prepared / f"w{number:02}", fixture, expected["variants"]["identical"])
         for number in range(1, 11)
@@ -353,7 +379,7 @@ def evaluate(args):
     }
     engine_run = benchmark.ENGINE in args.arms
     if engine_run:
-        profile = dict(oracle.manifest()["profile"]["environment"])
+        profile = dict(protocol["profile"]["environment"])
         if analysis_target:
             profile["GOOS"], profile["GOARCH"] = analysis_target.split("/")
         if args.workspace:
@@ -362,6 +388,13 @@ def evaluate(args):
                       workspace=args.workspace, oracleSmoke=expected.get("smoke", False),
                       cacheState="shared prepared Go build cache; fresh gopls analysis cache per cell",
                       routingHarnessSHA256=scale.digest(Path(benchmark.__file__)))
+        if args.frozen_comparison:
+            header.update(
+                cacheState="per-cell copy of prepared Go caches; fresh gopls analysis cache",
+                queryWorkers=args.frozen_comparison["queryWorkers"],
+                warmRoundsPerWorktree=args.frozen_comparison["warmRoundsPerWorktree"],
+                scheduledInitialAdmissionSpacingSeconds=args.frozen_comparison["scheduledInitialAdmissionSpacingSeconds"],
+            )
     result = header
     if args.resume:
         result = json.loads(args.output.read_text(encoding="utf-8"))

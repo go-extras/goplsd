@@ -644,7 +644,7 @@ def target_probes(args, expected, fixture, count):
 
 
 def evaluate(args):
-    prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target)
+    prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target, go=args.go)
     if args.worktree_state == "diverged":
         with oracle.diverged_worktrees(args.prepared, args.go, prepared["revision"], max(args.contexts)) as roots:
             return evaluate_prepared(args, prepared, roots)
