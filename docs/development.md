@@ -87,6 +87,10 @@ package with a type error still answers for its valid declarations and
 reports the error, that results after a save come only from the new
 snapshot with a new revision, and that a workspace whose `go.mod` cannot
 be parsed fails with `workspace_load_failed`.
+`TestEngineWorkspaceTransitions` and its native twin run a `go.work`
+workspace of two modules: references cross modules and include test
+variants, two profiles see the files of their build tags, and an import
+error and a dependency change are reported and recover.
 `TestEngineCgoInputsInvalidateGeneratedFiles` checks that C-family input
 changes reach the engine's generated cgo files; see the
 [architecture page](shared-engine-architecture.md#cgo-inputs). `serve
