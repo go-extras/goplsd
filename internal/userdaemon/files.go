@@ -58,6 +58,10 @@ func (m *Manager) decodeState(data []byte) (installation, error) {
 		if !validDigest(snapshot.ID) || !validDigest(snapshot.DaemonSHA256) || !validDigest(snapshot.BackendSHA256) || !validDigest(snapshot.ManifestSHA256) {
 			return state, errors.New("invalid version digest")
 		}
+		if snapshot.embedded() && (snapshot.ID != snapshot.identity() ||
+			snapshot.ManifestSHA256 != engineManifestDigest && !snapshot.sharePackages()) {
+			return state, errors.New("invalid embedded engine version identity")
+		}
 		if _, ok := known[snapshot.ID]; ok {
 			return state, errors.New("duplicate version identity")
 		}
@@ -187,13 +191,18 @@ func (m *Manager) stage(ctx context.Context, snapshot Snapshot, options Options)
 	}
 	// Every created file is named here; cleanup never recursively removes an
 	// unrecognized file placed in the directory by another process.
-	files := []struct {
+	type stagedFile struct {
 		source, name, digest string
 		executable           bool
-	}{
+	}
+	files := []stagedFile{
 		{options.Executable, "goplsd", snapshot.DaemonSHA256, true},
-		{options.Backend, "gopls", snapshot.BackendSHA256, true},
-		{options.Manifest, "backend.json", snapshot.ManifestSHA256, false},
+	}
+	if !snapshot.embedded() {
+		files = append(files,
+			stagedFile{options.Backend, "gopls", snapshot.BackendSHA256, true},
+			stagedFile{options.Manifest, "backend.json", snapshot.ManifestSHA256, false},
+		)
 	}
 	published := false
 	defer func() {
@@ -270,7 +279,12 @@ func copyVerified(ctx context.Context, source, destination, expected string, exe
 }
 
 func (m *Manager) verifySnapshot(ctx context.Context, snapshot Snapshot) error {
-	for name, expected := range map[string]string{"goplsd": snapshot.DaemonSHA256, "gopls": snapshot.BackendSHA256, "backend.json": snapshot.ManifestSHA256} {
+	files := map[string]string{"goplsd": snapshot.DaemonSHA256}
+	if !snapshot.embedded() {
+		files["gopls"] = snapshot.BackendSHA256
+		files["backend.json"] = snapshot.ManifestSHA256
+	}
+	for name, expected := range files {
 		path := m.binary(snapshot, name)
 		if err := checkFile(path); err != nil {
 			return err

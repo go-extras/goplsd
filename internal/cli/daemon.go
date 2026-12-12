@@ -33,6 +33,8 @@ Flags:
   --executable PATH        Explicit goplsd binary (default: current executable)
   --backend PATH           Qualified private gopls binary (install/update)
   --backend-manifest PATH  Matching backend manifest (install/update)
+  --engine                 Use the embedded engine (install/update)
+  --share-packages         Share analysis between worktrees with --engine
   --go PATH                Explicit Go launcher (resolved and captured at install)
   --no-artifact-store      Disable persistent artifacts (install/update)
   --login                  Enable optional login startup during installation
@@ -64,6 +66,8 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	flags.StringVar(&options.Executable, "executable", "", "explicit goplsd binary")
 	flags.StringVar(&options.Backend, "backend", "", "qualified private backend")
 	flags.StringVar(&options.Manifest, "backend-manifest", "", "matching backend manifest")
+	flags.BoolVar(&options.Engine, "engine", false, "use the embedded engine")
+	flags.BoolVar(&options.SharePackages, "share-packages", false, "share analysis between worktrees with --engine")
 	flags.StringVar(&options.Go, "go", "", "Go launcher")
 	flags.BoolVar(&options.Login, "login", false, "start at user login")
 	flags.BoolVar(&noArtifactStore, "no-artifact-store", false, "disable persistent semantic artifacts")
@@ -85,6 +89,9 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	})
 	if options.DisableArtifactStore != nil && operation != "install" && operation != "update" {
 		return fail(stderr, errors.New("--no-artifact-store requires daemon install or update"), exitUsage)
+	}
+	if (options.Engine || options.SharePackages) && operation != "install" && operation != "update" {
+		return fail(stderr, errors.New("--engine and --share-packages require daemon install or update"), exitUsage)
 	}
 	for _, value := range []*string{&options.InstallDir, &options.ServiceDir, &options.RuntimeDir, &options.ConfigDir, &options.Executable, &options.Backend, &options.Manifest} {
 		if *value != "" {
