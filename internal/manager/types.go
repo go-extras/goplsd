@@ -4,6 +4,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -103,6 +104,12 @@ type SnapshotObserver interface {
 }
 
 type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
+
+// ErrReplaceSession is returned by a reconciler whose session cannot absorb
+// the change, for example because inputs outside its go command's view
+// changed. The manager then closes the session and opens a new one within
+// the same request instead of marking the context degraded.
+var ErrReplaceSession = errors.New("the session must be replaced")
 
 // SnapshotReconciler transitions a live session to a validated successor after
 // the manager has fenced all deliveries. Failure leaves the predecessor as the

@@ -292,7 +292,9 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	}
 	if healthy && sourceOnly && len(failures) == 0 {
 		if observed != nil {
-			return m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect)
+			if err := m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect); !errors.Is(err, ErrReplaceSession) {
+				return err
+			}
 		}
 		if reconciler, ok := session.(SnapshotReconciler); ok {
 			reconcile := reconciler.ReconcileSnapshot
@@ -304,7 +306,9 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 					reconcile = observed
 				}
 			}
-			return m.reconcileSnapshot(ctx, e, session, reconcile, snapshot, inspect)
+			if err := m.reconcileSnapshot(ctx, e, session, reconcile, snapshot, inspect); !errors.Is(err, ErrReplaceSession) {
+				return err
+			}
 		}
 	}
 	if subscriptions != nil {
@@ -376,7 +380,9 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 		return nil
 	}
 	if err := reconcile(ctx, generation, previousInputs, before, inspect, validate); err != nil {
-		m.markDegraded(e, err)
+		if !errors.Is(err, ErrReplaceSession) {
+			m.markDegraded(e, err)
+		}
 		return err
 	}
 	identity := session.Identity()

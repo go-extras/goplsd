@@ -386,8 +386,44 @@ Engine-specific:
 No setting needs migration: the engine is the gopls core, so it interprets
 every forwarded setting as the backend does, and the contract records each
 one as shared ([shared engine contract](shared-engine-contract.md)). cgo
-profiles load, but their compiler, header and generated-file inputs are not
-yet verified on the engine; the stage 5 cgo items cover them.
+inputs are handled as described in [cgo inputs](#cgo-inputs).
+
+## cgo inputs
+
+The go command keys the Go files that cgo generates on the package
+directory, the reported compiler version and the flags. A warm build cache
+therefore keeps stale generated files after an edit to a header outside the
+package directory, after a header is deleted, or after the compiler is
+replaced at the same path ([cgo study](indexed-cgo-feasibility.md)). The
+core type-checks those generated files, so the engine would answer with
+stale types, as a backend process does.
+
+An engine session whose profile enables cgo (`go env CGO_ENABLED`) and whose
+read roots hold a C-family file runs its go commands with a private build
+cache, created under the runtime directory and removed when the session
+closes. When reconciliation finds a C-family file added, removed or
+changed, or the compiler launcher (`go env CC` resolved on the profile's
+`PATH`) changed size, mode or time, the session returns
+`manager.ErrReplaceSession`. The manager then closes it and opens a new
+session, with a new cache, within the same request. Other engine sessions,
+and sessions without C-family files, keep the shared build cache.
+
+`TestEngineCgoInputsInvalidateGeneratedFiles` checks a header outside the
+package directory, a header inside it, a compiler wrapper replaced at the
+same path, and a deleted header. Without the private cache the first change
+already returns the stale length. Scope and limits:
+
+- Headers outside the read roots, such as SDK and system headers, count as
+  part of the compiler installation and are revalidated only with the
+  compiler launcher.
+- A new session regenerates every cgo package of the context with a cold
+  cache, which took a few seconds per change in the study.
+- Editor sessions keep the shared cache and see C-family changes only on
+  their next restart, as with a backend.
+- `pkg-config` runs as the go command runs it; its output is not part of
+  the identity.
+- cgo packages are not shared between worktrees, because their compiled
+  files lie outside the checkout.
 
 ## Counters and retention
 

@@ -86,7 +86,10 @@ again. `TestEngineErrorStatesAndFreshness` and its native twin check that a
 package with a type error still answers for its valid declarations and
 reports the error, that results after a save come only from the new
 snapshot with a new revision, and that a workspace whose `go.mod` cannot
-be parsed fails with `workspace_load_failed`. `serve
+be parsed fails with `workspace_load_failed`.
+`TestEngineCgoInputsInvalidateGeneratedFiles` checks that C-family input
+changes reach the engine's generated cgo files; see the
+[architecture page](shared-engine-architecture.md#cgo-inputs). `serve
 --engine` selects the engine in production (see the
 [runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
 drains the shard and starts a new epoch with a fresh engine. Release

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -85,6 +86,13 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	if err := checkGo(identity, spec.GoExecutable, spec.Environment); err != nil {
 		return nil, err
 	}
+	cgo, err := observeCgo(ctx, spec, f.runtimeDir)
+	if err != nil {
+		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, err)
+	}
+	if cgo != nil {
+		spec.Environment = append(slices.Clone(spec.Environment), "GOCACHE="+cgo.cache)
+	}
 	environment := make(map[string]string, len(spec.Environment))
 	for _, item := range spec.Environment {
 		if key, value, ok := strings.Cut(item, "="); ok {
@@ -104,16 +112,20 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		Environment: environment, Settings: spec.Configuration, Watcher: watcher})
 	if err != nil {
 		stop()
-		return nil, errors.Join(err, server.Close())
+		return nil, errors.Join(err, server.Close(), cgo.release())
 	}
 	sessionID, err := client.InitializeInProcess(ctx)
 	if err != nil {
 		client.Abort()
 		stop()
-		return nil, err
+		// Wait until the core stops using the cache. The connection ended
+		// with the abort, so how it ended does not matter.
+		ended := <-served
+		_ = ended
+		return nil, errors.Join(err, cgo.release())
 	}
 	s := &engineSession{engine: engine, keeper: client, sessionID: sessionID, spec: spec, runtimeDir: f.runtimeDir,
-		identity: identity, stop: stop, served: served, closed: make(chan struct{})}
+		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo}
 	return s, nil
 }
 
@@ -126,6 +138,8 @@ type engineSession struct {
 	runtimeDir string
 	stop       context.CancelFunc
 	served     chan error
+	// cgo is nil unless the session's results depend on C-family inputs.
+	cgo *cgoInputs
 
 	mu       sync.Mutex
 	identity contract.Identity
@@ -160,6 +174,13 @@ func (s *engineSession) NotifyChanges(ctx context.Context, events []watch.Event)
 		return contract.NewError(failure.Data().Code, s.Identity(), failure)
 	}
 	return err
+}
+
+// SnapshotCurrent reports whether inputs outside the checkout inventory are
+// unchanged. For a session with cgo inputs that is the compiler launcher;
+// other sessions depend on nothing outside the inventory.
+func (s *engineSession) SnapshotCurrent(context.Context) (bool, error) {
+	return s.cgo == nil || !s.cgo.compilerChanged(), nil
 }
 
 // Barrier waits for the initial load and then checks the workspace with the
@@ -209,7 +230,11 @@ func connectMCP(ctx context.Context, engine *Engine, sessionID string, identity 
 
 // ReconcileSnapshot moves a live session to a successor generation once
 // every preceding change notification has been processed.
-func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64, previousInputs, inputs watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+	if s.cgo != nil && (cgoInputsChanged(previousInputs, inputs) || s.cgo.compilerChanged()) {
+		// Generated cgo files in this session's build cache may be stale.
+		return manager.ErrReplaceSession
+	}
 	previous := s.Identity()
 	if inspect != nil || generation <= previous.Generation {
 		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
@@ -260,7 +285,7 @@ func (s *engineSession) Close(ctx context.Context) error {
 			case <-cleanup.Done():
 				err = errors.Join(err, cleanup.Err())
 			}
-			s.closeErr = err
+			s.closeErr = errors.Join(err, s.cgo.release())
 		}()
 	})
 	select {
