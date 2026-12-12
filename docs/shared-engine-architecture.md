@@ -351,6 +351,17 @@ retention the second worktree added 120 MiB instead of 57 MiB: it read 72
 more packages from export data, each into a copy of its own, instead of
 binding retained results.
 
+Shared results are released with their users. The store holds them by weak
+reference; only sessions and the retention list keep them alive.
+`TestSharedStateIsReleasedWithItsSessions` ends two sessions that shared
+packages, with retention set to keep none, and sees the process hold no
+shared result after garbage collection. A batch that needs a package
+another batch is checking waits for that check; it stops waiting when its
+own request is cancelled, and checks the package itself when the other
+check fails or is cancelled (the fork's `TestClaimSharedCheck`). The
+type-checking CPU limit and the manager's session and admission limits
+apply to the engine as they do to a backend.
+
 Packages with cgo or assembly files, files outside the folder, or IDs that
 name absolute paths are never relocated: other worktrees reuse their
 results only where the absolute paths match, as in the module cache. Files with absolute `//line`

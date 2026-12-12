@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -574,4 +575,41 @@ func TestSharingRecoversFromBrokenCode(t *testing.T) {
 		save(use)
 		checkValid(use)
 	})
+}
+
+// Shared results live only while a session or the retention limits hold
+// them. Once the sessions that used them end and retention keeps none, the
+// process holds no shared result.
+func TestSharedStateIsReleasedWithItsSessions(t *testing.T) {
+	c := qt.New(t)
+	e := prototypeEngineWith(t, Options{Sharing: true, RetentionBytes: -1})
+	module := uniqueModule(sharedModule)
+	before := ReadStats()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	sessions := []*session{openSession(t, ctx, e, writeWorktree(t, module)), openSession(t, ctx, e, writeWorktree(t, module))}
+	for _, s := range sessions {
+		s.workload()
+	}
+	during := settle(t)
+	c.Assert(during.SharedBinds > before.SharedBinds, qt.IsTrue, qt.Commentf("%+v", during))
+	c.Assert(during.SharedCores > 0, qt.IsTrue)
+	c.Assert(during.Retained, qt.Equals, int64(0))
+
+	for _, s := range sessions {
+		s.client.Abort()
+	}
+	cancel()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		runtime.GC()
+		stats := ReadStats()
+		if stats.SharedCores == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d shared results are still alive after their sessions ended", stats.SharedCores)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
