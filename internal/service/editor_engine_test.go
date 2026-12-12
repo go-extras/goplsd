@@ -74,10 +74,24 @@ func TestEngineEditorsOnSharedState(t *testing.T) {
 
 	uri := keeper.FileURI(filepath.Join(f.root, "api.go"))
 	siblingURI := keeper.FileURI(filepath.Join(sibling, "api.go"))
+	notifyDocument := func(client *keeper.Client, method string, params map[string]any) {
+		t.Helper()
+		c.Assert(client.Notify(ctx, method, params), qt.IsNil)
+		// The separate MCP connection can race an unprocessed notification.
+		// A response on the same LSP stream follows the document transition.
+		// Use a saved, unchanged file so the probe also works during a syntax error.
+		callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		var result json.RawMessage
+		stable := keeper.FileURI(filepath.Join(f.root, "external.go"))
+		c.Assert(client.Call(callCtx, "textDocument/documentSymbol",
+			map[string]any{"textDocument": map[string]any{"uri": stable}}, &result), qt.IsNil, qt.Commentf("%s", method))
+		c.Assert(string(result), qt.Contains, "BeforeSignal")
+	}
 	change := func(client *keeper.Client, uri string, version int, text string) {
 		t.Helper()
-		c.Assert(client.Notify(ctx, "textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": uri, "version": version},
-			"contentChanges": []map[string]string{{"text": text}}}), qt.IsNil)
+		notifyDocument(client, "textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": uri, "version": version},
+			"contentChanges": []map[string]string{{"text": text}}})
 	}
 	definition := func(name string, client *keeper.Client, uri string) {
 		t.Helper()
@@ -119,10 +133,7 @@ func TestEngineEditorsOnSharedState(t *testing.T) {
 
 	// Closing the document discards Alpha's buffer: its agent sees the saved
 	// file again.
-	c.Assert(alpha.Notify(ctx, "textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": uri}}), qt.IsNil)
-	// The LSP stream orders the notification before this query. The MCP
-	// connection can otherwise race the pending document transition.
-	definition("alpha after close", alpha, uri)
+	notifyDocument(alpha, "textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": uri}})
 	expectMarker("alpha agent after close", a, "Disk")
 
 	// An external save reaches the saved-file agent and the closed editor
