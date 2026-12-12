@@ -246,7 +246,9 @@ itself, then retire it or keep only the parts that B reuses.
    - the baseline harness passes.
 
    The resource and latency gates of #251 apply afterwards. Results are in
-   [Integrated slice](#integrated-slice).
+   [Integrated slice](#integrated-slice). The schedule and budgets for
+   those measurements are frozen in the
+   [qualification page](shared-engine-qualification.md).
 
 ## Prototype results
 
