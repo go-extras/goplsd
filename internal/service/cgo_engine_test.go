@@ -103,7 +103,10 @@ func TestEngineCgoLocationsAndDivergentWorktrees(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true, sharing: true,
+	limits := manager.DefaultOptions()
+	// The first diagnostic compiles cgo inputs in a cold private Go cache.
+	limits.RequestTimeout = time.Minute
+	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true, sharing: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1"}}})
 	shape := "package shape\n\n/*\n#cgo CFLAGS: -I${SRCDIR}/../include\n#include \"ext.h\"\n*/\nimport \"C\"\n\n// Shape has a length decided by a header.\nvar Shape [C.EXT_N]byte\n\n// Size returns the length.\nfunc Size() int { return len(Shape) }\n"
 	files := map[string]string{
