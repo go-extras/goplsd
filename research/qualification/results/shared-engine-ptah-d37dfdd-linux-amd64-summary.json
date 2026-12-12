@@ -1,0 +1,259 @@
+{
+  "brokerSHA256": "e6bf64f077a570085e75715624c5871d68a1912ea801441060472b74cffd12a9",
+  "candidateRevision": "d37dfdd85df550428b22fed78ca27b80105d1c92",
+  "cellsCompleted": 40,
+  "cellsExpected": 40,
+  "firstCorrectAnswerGates": {
+    "api": {
+      "maxRatio": 1.1,
+      "medianRatio": 1.3920327660260587,
+      "pairs": [
+        {
+          "engineMs": 6403.944193,
+          "ratio": 1.497269177347799,
+          "repeat": 0,
+          "sharedGoplsMs": 4277.082765
+        },
+        {
+          "engineMs": 6129.847734,
+          "ratio": 1.3920327660260587,
+          "repeat": 1,
+          "sharedGoplsMs": 4403.522592
+        },
+        {
+          "engineMs": 6856.87153,
+          "ratio": 1.5827124123721503,
+          "repeat": 2,
+          "sharedGoplsMs": 4332.354682
+        },
+        {
+          "engineMs": 4860.358306,
+          "ratio": 1.1113018599647055,
+          "repeat": 3,
+          "sharedGoplsMs": 4373.571647
+        },
+        {
+          "engineMs": 4283.05843,
+          "ratio": 1.039792884589656,
+          "repeat": 4,
+          "sharedGoplsMs": 4119.145739
+        }
+      ],
+      "status": "FAIL"
+    },
+    "body": {
+      "maxRatio": 1.1,
+      "medianRatio": 1.2593680969955643,
+      "pairs": [
+        {
+          "engineMs": 5475.774531,
+          "ratio": 1.2593680969955643,
+          "repeat": 0,
+          "sharedGoplsMs": 4348.033386
+        },
+        {
+          "engineMs": 5076.071697,
+          "ratio": 1.162075816004408,
+          "repeat": 1,
+          "sharedGoplsMs": 4368.107164
+        },
+        {
+          "engineMs": 4485.689688,
+          "ratio": 1.063115800821143,
+          "repeat": 2,
+          "sharedGoplsMs": 4219.380132
+        },
+        {
+          "engineMs": 6249.596836,
+          "ratio": 1.4899251995400842,
+          "repeat": 3,
+          "sharedGoplsMs": 4194.570867
+        },
+        {
+          "engineMs": 6799.596147,
+          "ratio": 1.6623790704781967,
+          "repeat": 4,
+          "sharedGoplsMs": 4090.28017
+        }
+      ],
+      "status": "FAIL"
+    },
+    "identical": {
+      "maxRatio": 1.1,
+      "medianRatio": 1.2082569985223153,
+      "pairs": [
+        {
+          "engineMs": 4846.884659,
+          "ratio": 1.0401868411197528,
+          "repeat": 0,
+          "sharedGoplsMs": 4659.628893
+        },
+        {
+          "engineMs": 6246.872517,
+          "ratio": 1.4006345905517372,
+          "repeat": 1,
+          "sharedGoplsMs": 4460.03016
+        },
+        {
+          "engineMs": 4262.646996,
+          "ratio": 0.9792936150315938,
+          "repeat": 2,
+          "sharedGoplsMs": 4352.777278
+        },
+        {
+          "engineMs": 5277.981219,
+          "ratio": 1.2082569985223153,
+          "repeat": 3,
+          "sharedGoplsMs": 4368.260416
+        },
+        {
+          "engineMs": 6189.35398,
+          "ratio": 1.559078354620523,
+          "repeat": 4,
+          "sharedGoplsMs": 3969.880001
+        }
+      ],
+      "status": "FAIL"
+    }
+  },
+  "fixture": {
+    "corpus": "ptah",
+    "goExecutableSHA256": "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9",
+    "manifestSHA256": "8dea5403564b3f2e44cadfd673f9e680c1c4342130dc91f79fc9982fad0a601f",
+    "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980"
+  },
+  "format": 1,
+  "harnessSHA256": "3348e3fee4172b48fd13f195fd0c0472d6736c672183de562a59ae41fb7f1ce9",
+  "host": {
+    "architecture": "x86_64",
+    "logicalCPUs": 16,
+    "memoryBytes": 62918090752,
+    "processor": "AMD Ryzen 7 PRO 8840HS w/ Radeon 780M Graphics",
+    "release": "7.0.0-44-generic",
+    "system": "Linux"
+  },
+  "incrementalCPUGates": {
+    "api": {
+      "maxRatio": 1.0,
+      "medianRatio": 1.460197559558397,
+      "pairs": [
+        {
+          "engineCPUSeconds": 53.58999999999992,
+          "ratio": 1.7028916428344445,
+          "repeat": 0,
+          "sharedGoplsCPUSeconds": 31.46999999999997
+        },
+        {
+          "engineCPUSeconds": 50.96999999999997,
+          "ratio": 1.51336104513064,
+          "repeat": 1,
+          "sharedGoplsCPUSeconds": 33.68000000000001
+        },
+        {
+          "engineCPUSeconds": 50.26000000000005,
+          "ratio": 1.460197559558397,
+          "repeat": 2,
+          "sharedGoplsCPUSeconds": 34.420000000000016
+        },
+        {
+          "engineCPUSeconds": 36.49000000000001,
+          "ratio": 1.111483399329882,
+          "repeat": 3,
+          "sharedGoplsCPUSeconds": 32.829999999999984
+        },
+        {
+          "engineCPUSeconds": 30.720000000000027,
+          "ratio": 0.9814696485623026,
+          "repeat": 4,
+          "sharedGoplsCPUSeconds": 31.299999999999955
+        }
+      ],
+      "status": "FAIL"
+    },
+    "body": {
+      "maxRatio": 0.5,
+      "medianRatio": 1.495330220146766,
+      "pairs": [
+        {
+          "engineCPUSeconds": 44.829999999999984,
+          "ratio": 1.495330220146766,
+          "repeat": 0,
+          "sharedGoplsCPUSeconds": 29.97999999999996
+        },
+        {
+          "engineCPUSeconds": 38.44,
+          "ratio": 1.1319199057714946,
+          "repeat": 1,
+          "sharedGoplsCPUSeconds": 33.960000000000036
+        },
+        {
+          "engineCPUSeconds": 33.360000000000014,
+          "ratio": 0.9777256740914423,
+          "repeat": 2,
+          "sharedGoplsCPUSeconds": 34.120000000000005
+        },
+        {
+          "engineCPUSeconds": 53.0,
+          "ratio": 1.6183206106870258,
+          "repeat": 3,
+          "sharedGoplsCPUSeconds": 32.74999999999994
+        },
+        {
+          "engineCPUSeconds": 52.150000000000034,
+          "ratio": 1.6698687159782262,
+          "repeat": 4,
+          "sharedGoplsCPUSeconds": 31.230000000000018
+        }
+      ],
+      "status": "FAIL"
+    },
+    "identical": {
+      "maxRatio": 0.5,
+      "medianRatio": 1.2193587054240334,
+      "pairs": [
+        {
+          "engineCPUSeconds": 36.69999999999993,
+          "ratio": 1.2020962987225667,
+          "repeat": 0,
+          "sharedGoplsCPUSeconds": 30.529999999999973
+        },
+        {
+          "engineCPUSeconds": 48.53000000000003,
+          "ratio": 1.7227547035853712,
+          "repeat": 1,
+          "sharedGoplsCPUSeconds": 28.170000000000073
+        },
+        {
+          "engineCPUSeconds": 32.200000000000045,
+          "ratio": 0.93740902474527,
+          "repeat": 2,
+          "sharedGoplsCPUSeconds": 34.35000000000002
+        },
+        {
+          "engineCPUSeconds": 40.69,
+          "ratio": 1.2193587054240334,
+          "repeat": 3,
+          "sharedGoplsCPUSeconds": 33.370000000000005
+        },
+        {
+          "engineCPUSeconds": 48.5,
+          "ratio": 1.785714285714284,
+          "repeat": 4,
+          "sharedGoplsCPUSeconds": 27.160000000000025
+        }
+      ],
+      "status": "FAIL"
+    }
+  },
+  "observationSHA256": "46e2cd6d89f444698de569b5e5dd8a26ef0fa26967619c8a8981f321e97f3cbe",
+  "oracleAnswerGate": {
+    "status": "PASS"
+  },
+  "oracleSHA256": "e3c558b1e42f8d418b2e63e08cfcd3972aa6da12e1e06a540d25d0eb4243f288",
+  "tools": {
+    "backendExecutableSHA256": "59cc6f80d5b6de9073d1d1e62f68ac493b423d07295b1e457011f8e56da42c3e",
+    "backendManifestSHA256": "8e3c8807f96b895611e4fe769e16dabda411f1eb6e050869e69cfaff40d829d5",
+    "goExecutableSHA256": "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9",
+    "goVersion": "go1.27.5"
+  }
+}
