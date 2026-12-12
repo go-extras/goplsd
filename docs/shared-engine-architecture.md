@@ -400,14 +400,18 @@ replaced at the same path ([cgo study](indexed-cgo-feasibility.md)). The
 core type-checks those generated files, so the engine would answer with
 stale types, as a backend process does.
 
-An engine session whose profile enables cgo (`go env CGO_ENABLED`) and whose
-read roots hold a C-family file runs its go commands with a private build
-cache, created under the runtime directory and removed when the session
-closes. When reconciliation finds a C-family file added, removed or
-changed, or a compiler launcher changes, the session returns
-`manager.ErrReplaceSession`. The manager then closes it and opens a new
-session, with a new cache, within the same request. Other engine sessions,
-and sessions without C-family files, keep the shared build cache.
+An engine disk session whose profile enables cgo (`go env CGO_ENABLED`) uses
+a private build cache when the read roots contain C-family inputs or Go
+sources that import `"C"`. The cache lives under the runtime directory and is
+removed when the session closes. A bounded inspection of Go import headers
+selects the private cache when it cannot rule out cgo. Filtered scopes also
+use it without inspecting Go sources outside the filters.
+
+Adding the first possible cgo input to a running session replaces the session
+and switches caches before publishing the new generation. A C-family file
+change or compiler launcher change replaces an existing private cache within
+the same request. The regression `TestEngineInlineCgoRevalidatesTheCompiler`
+covers an inline C preamble at first attach and introduced into a live session.
 
 The disk session resolves the first argument of Go's CC, CXX, and FC
 commands on the profile's PATH. It repeats lookup to detect a newly
