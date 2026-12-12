@@ -366,14 +366,18 @@ def normalize(root, selected, items):
 
 
 class Native:
-    def __init__(self, peer, root, tags, include_tests=False, workspace=False):
+    def __init__(self, peer, root, tags, include_tests=False, workspace=False, *, managed_profile=False):
         self.peer = peer
         self.root = root
         self.tags = tags
         self.include_tests = include_tests
         self.env = scale.profile(root) if workspace else None
+        self.managed_profile = managed_profile
 
     def initialize(self):
+        if self.managed_profile:
+            # The broker owns the registered environment and build flags.
+            return self.peer.initialize(self.root)
         return self.peer.initialize(self.root, env=self.env, options={"buildFlags": ["-tags=" + ",".join(self.tags)]})
 
     def query(self, query, point):

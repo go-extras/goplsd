@@ -17,13 +17,22 @@ and scenarios come from #251 and the ten-repository matrix of #239.
 | Baseline | `goplsd serve` with one retained shared private gopls daemon (`v0.24.0-goplsd.4`) | Gate denominator, as in #251 |
 | Reference | One independent gopls process per worktree | Reported separately; not a gate |
 
-Both measured arms run the same goplsd revision, SDK, profiles, test scope,
-module selection and cache state. `scripts/scale_indexed_mcp.py --arms
-shared-gopls shared-engine` runs the two arms of the #251 benchmark; the
-`shared-engine` arm sends the same LSP queries through `goplsd lsp` to an
-engine with sharing, registered with the host target and cgo off as the
-`shared-gopls` arm uses. The candidate's fork tag and the
-baseline's backend are recorded with every result.
+Both measured arms use the same SDK, profiles, test scope, module selection and
+cache state. For the original #251 navigation comparison,
+`scripts/scale_indexed_mcp.py --arms shared-gopls shared-engine` queries the
+retained gopls daemon directly and the engine through `goplsd lsp`. Both use
+the target selected by the prepared profile, with cgo off. The candidate's
+fork tag and the baseline's backend are recorded with the results.
+
+Run the original ten-to-eleven admission workload with
+`scripts/scale_indexed_boundary.py --arms shared-gopls shared-engine`. It
+alternates arm order and uses the ten-only, identical, body and API scenarios.
+For each trial the raw record captures the effective build profile, host load
+around the cell, and the engine's session and work counters surrounding the
+timed boundary. The reducer subtracts each arm's own ten-only CPU in the
+same round, divides the engine increment by the retained-gopls increment,
+and reports the median of those paired ratios. An invalid or missing pair
+leaves the median empty. The full mixed workload below has its own schedule.
 
 ## Corpora
 

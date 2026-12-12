@@ -218,6 +218,48 @@ class BoundaryReportTests(unittest.TestCase):
         )
         self.assertIsNone(summary["incrementalRatios"]["identical"])
 
+    def test_engine_boundary_checks_session_counts_around_the_measurement(self):
+        engine = boundary.benchmark.ENGINE
+        before = {"engine": "embedded", "sessions": {"editors": 10, "opened": 0}, "work": {"checks": 2}}
+        after = {"engine": "embedded", "sessions": {"editors": 11, "opened": 0}, "work": {"checks": 3}}
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            args = SimpleNamespace(go="go", backend="gopls", prepared=base, runtime_parent=base, settle_seconds=0)
+            with (
+                patch.object(boundary.oracle, "environment", return_value={}),
+                patch.object(boundary, "Tree", return_value=nullcontext(Mock())),
+                patch.object(boundary, "resource_guard", return_value=nullcontext((None, None))),
+                patch.object(boundary.benchmark, "product", return_value=nullcontext()),
+                patch.object(boundary, "initialize_client", return_value=(Mock(), {})),
+                patch.object(boundary, "boundary", return_value={"cpuSeconds": 2}),
+                patch.object(boundary.scale_request_path, "control",
+                             side_effect=[{"backendProcesses": before}, {"backendProcesses": after},
+                                          {"backendProcesses": before}, {"backendProcesses": before}]),
+            ):
+                row = boundary.execute_cell(args, engine, "identical", [None] * 10, object())
+                self.assertEqual((row["complete"], row["serviceBefore"], row["serviceAfter"]), (True, before, after))
+                with self.assertRaisesRegex(ValueError, "unexpected session count"):
+                    boundary.execute_cell(args, engine, "identical", [None] * 10, object())
+        with patch.object(boundary.scale_request_path, "control", return_value={"backendProcesses": [{"pid": 42}]}):
+            with self.assertRaisesRegex(ValueError, "did not use the embedded engine"):
+                boundary.service_state(None, None, None, engine, 10)
+
+    def test_median_engine_ratio_pairs_against_both_ten_only_controls(self):
+        rows = []
+        engine, shared = boundary.benchmark.ENGINE, boundary.benchmark.SHARED
+        for repeat, cpu in enumerate([(10, 11, 6, 8), (2, 3, 10, 14), (3, 8, 1, 21)]):
+            for value, arm, case in zip(cpu, [engine, engine, shared, shared], ["ten-only", "body"] * 2, strict=True):
+                rows.append({"repeat": repeat, "arm": arm, "scenario": case, "complete": True,
+                             "boundary": {"cpuSeconds": value}})
+        result = boundary.summarize(rows)["engineIncrementalCPU"]["body"]
+        self.assertEqual(result["medianRatio"], .25)
+        self.assertEqual([pair["ratio"] for pair in result["pairs"]], [.5, .25, .25])
+        self.assertIsNone(boundary.summarize(rows, 4)["engineIncrementalCPU"]["body"]["medianRatio"])
+        rows[-1]["boundary"]["cpuSeconds"] = 0
+        result = boundary.summarize(rows)["engineIncrementalCPU"]["body"]
+        self.assertEqual(result["pairs"][-1]["sharedGoplsCPUSeconds"], -1)
+        self.assertIsNone(result["medianRatio"])
+
     def test_schema2_store_reports_total_and_incremental_cpu_separately(self):
         reducer = Path(__file__).resolve().parents[1] / "research/qualification/store_44_gates.py"
         values = {

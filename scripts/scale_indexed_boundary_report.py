@@ -25,8 +25,8 @@ def summarize(raw):
     }
     if keys != declared:
         raise ValueError("boundary cohort does not match the declared cells")
-    summary = boundary.summarize(observations)
-    return {
+    summary = boundary.summarize(observations, raw["repeats"])
+    result = {
         "format": 1,
         "observationSHA256": None,
         "fixture": raw["fixture"],
@@ -37,6 +37,10 @@ def summarize(raw):
         "repeats": raw["repeats"],
         "summary": summary,
     }
+    for key in ("host", "profile", "indexTests", "workspace", "oracleSmoke", "cacheState", "routingHarnessSHA256"):
+        if key in raw:
+            result[key] = raw[key]
+    return result
 
 
 def main():
