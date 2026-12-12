@@ -190,7 +190,7 @@ func (s *engineSession) Navigate(ctx context.Context, query keeper.Navigation) (
 }
 
 // SnapshotCurrent reports whether inputs outside the checkout inventory are
-// unchanged. For a session with cgo inputs that is the compiler launcher;
+// unchanged. For a session with cgo inputs those are its compiler launchers;
 // other sessions depend on nothing outside the inventory.
 func (s *engineSession) SnapshotCurrent(context.Context) (bool, error) {
 	return s.cgo == nil || !s.cgo.compilerChanged(), nil
