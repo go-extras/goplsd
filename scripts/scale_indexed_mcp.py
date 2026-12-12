@@ -30,6 +30,10 @@ STORE_ARMS = (INDEXED_STORE, INDEXED_SINGLE_STORE)
 SINGLE_QUERY_ARMS = (INDEXED, INDEXED_SINGLE_STORE)
 INDEXED_ARMS = (INDEXED, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS)
 SHARED = "shared-gopls"
+# The shared engine candidate of #341: goplsd serve --engine with package
+# sharing, queried over LSP like the shared-gopls arm. It is not a default
+# arm; docs/shared-engine-qualification.md selects it.
+ENGINE = "shared-engine"
 ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
 SCENARIOS = ("saved", "mixed-editor")
 CONTEXT_META = "go-extras.github.io/goplsd/context"
@@ -138,7 +142,10 @@ class IndexedMCP:
 
 @contextmanager
 def product(args, env, runtime, arm, tree, registration_root):
-    if arm not in INDEXED_ARMS:
+    if arm == ENGINE:
+        args = copy.copy(args)
+        args.engine = True
+    if arm not in INDEXED_ARMS and arm != ENGINE:
         if arm == SHARED:
             endpoint = runtime / "stock.sock"
             command = [args.backend, "serve", f"-listen=unix;{endpoint}", "-listen.timeout=10m"]
@@ -160,8 +167,13 @@ def product(args, env, runtime, arm, tree, registration_root):
         tree.add(daemon.pid, "broker")
         try:
             config = runtime / "project.json"
-            goos, goarch = (getattr(args, "analysis_target", None) or "linux/amd64").split("/")
-            profile = {"goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off"}
+            if arm == ENGINE:
+                # The profile of the shared-gopls arm (scale.profile): the
+                # host target with cgo off.
+                profile = {"cgo": "0", "gowork": "off"}
+            else:
+                goos, goarch = (getattr(args, "analysis_target", None) or "linux/amd64").split("/")
+                profile = {"goos": goos, "goarch": goarch, "cgo": "0", "gowork": "off"}
             if getattr(args, "workspace", False):
                 del profile["gowork"]
             if getattr(args, "index_tests", False):
@@ -183,7 +195,7 @@ def agent(args, env, runtime, arm, root, tree):
             peer = scale.Peer(launch.stdout.fileno(), launch.stdin.fileno(), args.timeout, lsp=False)
             yield IndexedMCP(peer, root, arm, getattr(args, "analysis_target", None))
     else:
-        mode = "retained" if arm == SHARED else "independent"
+        mode = {SHARED: "retained", ENGINE: "broker"}.get(arm, "independent")
         with scale.lsp(args, env, root, mode, runtime, tree) as peer:
             yield oracle.Native(peer, root, (), getattr(args, "index_tests", False),
                                 workspace=getattr(args, "workspace", False))
@@ -370,7 +382,7 @@ class Editor:
 
 @contextmanager
 def editor(args, env, runtime, arm, tree, probe):
-    mode = "broker" if arm in INDEXED_ARMS else {SHARED: "retained", shared.INDEPENDENT: "independent"}[arm]
+    mode = "broker" if arm in INDEXED_ARMS or arm == ENGINE else {SHARED: "retained", shared.INDEPENDENT: "independent"}[arm]
     started = time.monotonic_ns()
     with scale.lsp(args, env, probe.root, mode, runtime, tree,
                    stderr_path=getattr(args, "editor_log", None)) as peer:
@@ -766,7 +778,7 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS),
+    parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS, ENGINE),
                         default=list(ARMS))
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])

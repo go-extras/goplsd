@@ -32,8 +32,12 @@ def control(args, runtime, env, *words):
 
 @contextmanager
 def serve(args, runtime, env, log, *, inventory_bytes=None):
-    command = [args.broker, "serve", "--runtime-dir", runtime, "--config-dir", runtime / "config",
-               "--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go]
+    command = [args.broker, "serve", "--runtime-dir", runtime, "--config-dir", runtime / "config"]
+    if getattr(args, "engine", False):
+        # The shared engine candidate of #341 runs in the broker process.
+        command.extend(("--engine", "--share-packages", "--go", args.go))
+    else:
+        command.extend(("--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go))
     if inventory_bytes is not None:
         command.extend(("--max-inventory-bytes", str(inventory_bytes)))
     if timeout := getattr(args, "service_request_timeout", None):

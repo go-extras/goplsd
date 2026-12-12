@@ -1,8 +1,11 @@
+import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import scale_indexed_mcp as benchmark
 
@@ -66,3 +69,66 @@ class ServiceStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EngineArmTests(unittest.TestCase):
+    def args(self, **values):
+        defaults = dict(broker=Path("/bin/goplsd"), backend=Path("/bin/gopls"), manifest=Path("/m.json"), go=Path("/sdk/bin/go"),
+                        timeout=5, extended=False, mode="wall", trace_log=None, index_tests=False, workspace=False,
+                        analysis_target=None, experimental_artifact_store=False)
+        defaults.update(values)
+        return argparse.Namespace(**defaults)
+
+    def test_serve_starts_the_engine_without_a_backend(self):
+        started = []
+
+        class Service:
+            def poll(self):
+                return 0
+
+            def wait(self, timeout=None):
+                return 0
+
+        def popen(command, **_):
+            started.append([str(part) for part in command])
+            return Service()
+
+        with mock.patch.object(benchmark.scale_request_path.subprocess, "Popen", popen), \
+                mock.patch.object(benchmark.scale, "wait_for_socket"):
+            with benchmark.scale_request_path.serve(self.args(engine=True), Path("/run"), {}, None):
+                pass
+        command, = started
+        self.assertIn("--engine", command)
+        self.assertIn("--share-packages", command)
+        self.assertNotIn("--backend", command)
+        self.assertEqual(command[command.index("--go") + 1], "/sdk/bin/go")
+
+    def test_product_registers_the_shared_gopls_profile(self):
+        registered = {}
+
+        @contextmanager
+        def serve(args, runtime, env, log):
+            registered["engine"] = getattr(args, "engine", False)
+            yield mock.Mock(pid=1)
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(benchmark.scale_request_path, "serve", serve), \
+                mock.patch.object(benchmark.scale_request_path, "control"), \
+                mock.patch.object(benchmark.scale, "dump", lambda path, value: registered.update(config=value)):
+            with benchmark.product(self.args(), {}, Path(directory), benchmark.ENGINE, mock.Mock(), Path("/repo")):
+                pass
+        self.assertTrue(registered["engine"])
+        self.assertEqual(registered["config"]["profiles"]["default"], {"cgo": "0", "gowork": "off"})
+
+    def test_agent_queries_the_engine_over_the_broker_lsp(self):
+        modes = []
+
+        @contextmanager
+        def lsp(args, env, root, mode, runtime, tree, **_):
+            modes.append(mode)
+            yield mock.Mock()
+
+        with mock.patch.object(benchmark.scale, "lsp", lsp), mock.patch.object(benchmark.oracle, "Native"):
+            with benchmark.agent(self.args(), {}, Path("/run"), benchmark.ENGINE, Path("/repo"), mock.Mock()):
+                pass
+        self.assertEqual(modes, ["broker"])

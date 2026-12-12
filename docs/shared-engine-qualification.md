@@ -18,7 +18,11 @@ and scenarios come from #251 and the ten-repository matrix of #239.
 | Reference | One independent gopls process per worktree | Reported separately; not a gate |
 
 Both measured arms run the same goplsd revision, SDK, profiles, test scope,
-module selection and cache state. The candidate's fork tag and the
+module selection and cache state. `scripts/scale_indexed_mcp.py --arms
+shared-gopls shared-engine` runs the two arms of the #251 benchmark; the
+`shared-engine` arm sends the same LSP queries through `goplsd lsp` to an
+engine with sharing, registered with the host target and cgo off as the
+`shared-gopls` arm uses. The candidate's fork tag and the
 baseline's backend are recorded with every result.
 
 ## Corpora
