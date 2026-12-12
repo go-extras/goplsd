@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -26,6 +27,10 @@ import (
 type Factory struct {
 	options    Options
 	runtimeDir string
+	// opened and editors count the manager and editor sessions that the
+	// factory has opened, for status and for tests that prove no backend
+	// process served a workload.
+	opened, editors atomic.Int64
 
 	mu     sync.Mutex
 	engine *Engine
@@ -65,7 +70,8 @@ func (f *Factory) DrainShard(context.Context, string) error {
 // Status reports the current epoch and the core's work counters.
 func (f *Factory) Status() any {
 	_, epoch := f.current()
-	return map[string]any{"engine": "embedded", "epoch": epoch, "work": ReadStats()}
+	return map[string]any{"engine": "embedded", "epoch": epoch, "work": ReadStats(),
+		"sessions": map[string]int64{"opened": f.opened.Load(), "editors": f.editors.Load()}}
 }
 
 func resolveExecutable(name string) (string, error) {
@@ -126,6 +132,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	}
 	s := &engineSession{engine: engine, keeper: client, sessionID: sessionID, spec: spec, runtimeDir: f.runtimeDir,
 		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo}
+	f.opened.Add(1)
 	return s, nil
 }
 

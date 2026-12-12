@@ -41,6 +41,7 @@ func (f *Factory) OpenEditor(ctx context.Context, spec supervisor.SessionSpec) (
 	if err := u.handshake(ctx); err != nil {
 		return nil, errors.Join(contract.NewError(contract.CodeBackendFailure, identity, err), u.Close())
 	}
+	f.editors.Add(1)
 	return u, nil
 }
 

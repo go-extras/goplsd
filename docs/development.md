@@ -87,6 +87,11 @@ package with a type error still answers for its valid declarations and
 reports the error, that results after a save come only from the new
 snapshot with a new revision, and that a workspace whose `go.mod` cannot
 be parsed fails with `workspace_load_failed`.
+Every engine fixture clears `GOPLSD_TEST_PRIVATE_GOPLS` and, outside
+Windows, puts a `gopls` that records its arguments first on `PATH`; closing
+the fixture fails the test if it ran. `TestEngineWorkloadsRunWithoutNativeBackend`
+runs the MCP tools, cross-project search and editor LSP requests on one
+fixture and checks the engine's session counts.
 `TestEngineWorkspaceTransitions` and its native twin run a `go.work`
 workspace of two modules: references cross modules and include test
 variants, two profiles see the files of their build tags, and an import

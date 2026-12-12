@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,9 @@ type editorFixture struct {
 	stop       context.CancelFunc
 	served     chan error
 	closed     bool
+	// sentinel is the log of a gopls executable placed first on PATH for
+	// an engine fixture. It exists only if something launched gopls.
+	sentinel string
 }
 
 func newEditorFixture(t *testing.T, ctx context.Context, limits manager.Options) *editorFixture {
@@ -66,7 +70,11 @@ type editorFixtureSetup struct {
 	sharing  bool
 }
 
-type editorFixtureDirs struct{ runtime, config, root string }
+// editorFixtureDirs outlive a fixture when a test restarts the service over
+// them. sentinel holds the gopls that engine fixtures put first on PATH; it
+// stays the same across restarts, because the profile environment is part of
+// persisted artifact identities.
+type editorFixtureDirs struct{ runtime, config, root, sentinel string }
 
 func newEditorFixtureDirs(t *testing.T) *editorFixtureDirs {
 	t.Helper()
@@ -75,7 +83,7 @@ func newEditorFixtureDirs(t *testing.T) *editorFixtureDirs {
 	c.Assert(err, qt.IsNil)
 	runtimeDir := filepath.Join(parent, "gde-"+rand.Text()[:12])
 	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
-	return &editorFixtureDirs{runtime: runtimeDir, config: filepath.Join(t.TempDir(), "config"), root: t.TempDir()}
+	return &editorFixtureDirs{runtime: runtimeDir, config: filepath.Join(t.TempDir(), "config"), root: t.TempDir(), sentinel: t.TempDir()}
 }
 
 func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Options, setup editorFixtureSetup) *editorFixture {
@@ -95,10 +103,21 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 	var s *Service
 	var pool *supervisor.Pool
 	var err error
+	var sentinel string
 	if embedded {
 		// The embedded engine runs the go command on PATH; put the test's
-		// SDK first so that it is the one the profile selects.
-		t.Setenv("PATH", filepath.Dir(testGo(t))+string(os.PathListSeparator)+os.Getenv("PATH"))
+		// SDK first so that it is the one the profile selects. No backend
+		// executable is available: a gopls first on PATH records any launch.
+		t.Setenv("GOPLSD_TEST_PRIVATE_GOPLS", "")
+		path := filepath.Dir(testGo(t)) + string(os.PathListSeparator) + os.Getenv("PATH")
+		if runtime.GOOS != "windows" {
+			dir := dirs.sentinel
+			sentinel = filepath.Join(dir, "launched")
+			script := "#!/bin/sh\necho \"$@\" >> '" + sentinel + "'\nexit 1\n"
+			c.Assert(os.WriteFile(filepath.Join(dir, "gopls"), []byte(script), 0o700), qt.IsNil) // #nosec G306 -- the sentinel must be executable.
+			path = dir + string(os.PathListSeparator) + path
+		}
+		t.Setenv("PATH", path)
 		t.Cleanup(func() { engine.New(engine.Options{Log: io.Discard}) }) // restore the process default
 		factory, err := engine.NewFactory(engine.Options{Log: io.Discard, Sharing: setup.sharing}, runtimeDir, 1)
 		c.Assert(err, qt.IsNil)
@@ -107,6 +126,7 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		s.editors, err = editor.New(factory, limits, s.config.Logger)
 		c.Assert(err, qt.IsNil)
 		s.embedded = true
+		s.backendStatus = factory.Status
 	} else {
 		pool, err = supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2, IdleTTL: limits.IdleTTL, MaxSessionsPerShard: limits.MaxSessionsPerShard})
 		c.Assert(err, qt.IsNil)
@@ -124,7 +144,7 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		c.Assert(os.WriteFile(filepath.Join(root, "external.go"), []byte("package fixture\nfunc BeforeSignal() {}\n"), 0o600), qt.IsNil)
 	}
 	serveCtx, stop := context.WithCancel(ctx)
-	f := &editorFixture{s: s, pool: pool, root: root, runtimeDir: runtimeDir, stop: stop, served: make(chan error, 1)}
+	f := &editorFixture{s: s, pool: pool, root: root, runtimeDir: runtimeDir, stop: stop, served: make(chan error, 1), sentinel: sentinel}
 	go func() { f.served <- s.Serve(serveCtx) }()
 	t.Cleanup(func() { f.close(t) })
 	ticker := time.NewTicker(10 * time.Millisecond)
@@ -175,6 +195,10 @@ func (f *editorFixture) close(t *testing.T) {
 		c.Check(f.pool.Status(), qt.HasLen, 0)
 	}
 	c.Check(f.s.editors.List(), qt.HasLen, 0)
+	if f.sentinel != "" {
+		launches, err := os.ReadFile(f.sentinel)
+		c.Check(os.IsNotExist(err), qt.IsTrue, qt.Commentf("an engine fixture launched gopls: %s", launches))
+	}
 }
 
 func editorSource(marker string) string {
