@@ -157,9 +157,10 @@ func (s *Set) RegisterContext(ctx context.Context, id string, raw json.RawMessag
 	}
 	s.nextToken++
 	token := s.nextToken
+	seed := newestBaseline(s.registrations)
 	s.registrations[id] = registration{token: token}
 	s.mu.Unlock()
-	baseline, err := Scan(ctx, s.options)
+	baseline, err := ScanReuse(ctx, s.options, seed)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, exists := s.registrations[id]
@@ -215,7 +216,7 @@ func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) er
 	if len(registrations) == 0 {
 		return nil
 	}
-	now, err := Scan(ctx, s.options)
+	now, err := ScanReuse(ctx, s.options, newestBaseline(registrations))
 	if err != nil {
 		s.MarkDegraded()
 		return err
@@ -292,6 +293,21 @@ func (s *Set) Status() (registrations, physical int, degraded bool) {
 }
 func (s *Set) MarkDegraded() { s.mu.Lock(); defer s.mu.Unlock(); s.degraded = true }
 func (s *Set) Close()        { s.mu.Lock(); defer s.mu.Unlock(); s.closed = true; clear(s.registrations) }
+
+// newestBaseline returns the baseline of the most recent ready registration,
+// the newest complete observation the set holds. Polls and registrations scan
+// from it with the reuse rules of the manager's freshness scan, so an
+// unchanged scope is proven from metadata and only changed files are read.
+// Events are still diffed against each registration's own baseline.
+func newestBaseline(registrations map[string]registration) Snapshot {
+	var newest registration
+	for _, registration := range registrations {
+		if registration.ready && registration.token > newest.token {
+			newest = registration
+		}
+	}
+	return newest.baseline
+}
 
 // LSP glob operators: *, **, ?, character classes and brace alternatives.
 // Numeric ranges are rejected explicitly rather than silently under-watched.
