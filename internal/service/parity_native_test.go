@@ -796,7 +796,7 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 	c.Assert(ok, qt.IsTrue)
 	e := openBaselineEditor(t, ctx, f, initialize, options)
 	e.recording = setup.recording
-	runBaselineInitialize(t, frozen, initialize, e)
+	runBaselineInitialize(t, frozen, initialize, e, setup.embedded)
 	runBaselineCodeActions(t, ctx, frozen, e, run)
 	runBaselineCommands(t, ctx, frozen, e, run)
 	runBaselineLSP(t, ctx, f, e, initialize, run)
@@ -808,8 +808,8 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 }
 
 // The engine answers every case of the contract harness as the private
-// backend does, once the fixture root is replaced: both run the same gopls
-// source, so a difference is a defect of the engine or of its integration.
+// backend does once the fixture root is replaced. Differences between
+// upstream versions must not change the results of admitted operations.
 func TestDifferentialSharedEngineBaseline(t *testing.T) {
 	if os.Getenv("GOPLSD_TEST_PRIVATE_GOPLS") == "" {
 		t.Skip("native private backend not selected")
@@ -842,12 +842,27 @@ var baselineViewIDs = regexp.MustCompile(`("ID":|"arguments":\[)"[0-9]+"`)
 
 // normalizeBaselineResult removes what may differ between two correct runs:
 // the order of elements that gopls returns in no defined order (inlay
-// hints, highlights, the sections of a file context), view IDs, and the
-// statistics of a process. Everything else must be equal.
+// hints, highlights, the sections of a file context), view IDs, semantic
+// token result IDs, and process statistics. Everything else must be equal.
 func normalizeBaselineResult(t *testing.T, key, result string) string {
 	t.Helper()
 	result = baselineViewIDs.ReplaceAllString(result, `$1"view"`)
 	switch {
+	case strings.HasSuffix(key, " textDocument/semanticTokens/full"), strings.HasSuffix(key, " textDocument/semanticTokens/range"):
+		// The optional resultId identifies this response for a later delta.
+		// gopls uses the current time. Compare all token data in order.
+		c := qt.New(t)
+		var tokens map[string]json.RawMessage
+		c.Assert(json.Unmarshal([]byte(result), &tokens), qt.IsNil)
+		if id, ok := tokens["resultId"]; ok {
+			var value string
+			c.Assert(json.Unmarshal(id, &value), qt.IsNil)
+			c.Assert(value, qt.Not(qt.Equals), "")
+			delete(tokens, "resultId")
+		}
+		data, err := json.Marshal(tokens)
+		c.Assert(err, qt.IsNil)
+		return string(data)
 	case strings.Contains(key, "gopls.mem_stats"):
 		var stats map[string]json.RawMessage
 		qt.New(t).Assert(json.Unmarshal([]byte(result), &stats), qt.IsNil)
@@ -877,9 +892,20 @@ func normalizeBaselineResult(t *testing.T, key, result string) string {
 	return strings.Join(lines, "\n")
 }
 
+func TestBaselineSemanticTokensCompareAllData(t *testing.T) {
+	c := qt.New(t)
+	const key = "/lsp/textDocument/semanticTokens/full textDocument/semanticTokens/full"
+	const base = `{"data":[0,1,3,2,0]}`
+	const tagged = `{"resultId":"session-2","data":[0,1,3,2,0]}`
+	const changed = `{"resultId":"session-2","data":[0,1,2,3,0]}`
+	c.Assert(normalizeBaselineResult(t, key, tagged), qt.Equals, normalizeBaselineResult(t, key, base))
+	c.Assert(normalizeBaselineResult(t, key, changed), qt.Not(qt.Equals), normalizeBaselineResult(t, key, base))
+	c.Assert(normalizeBaselineResult(t, "other", tagged), qt.Equals, tagged)
+}
+
 // The capabilities that the editor receives through goplsd are the frozen
-// baseline, except that the command list holds only admitted commands.
-func runBaselineInitialize(t *testing.T, frozen *parity.Contract, initialize map[string]any, e *baselineEditor) {
+// baseline with the admitted command list and the core's advertised actions.
+func runBaselineInitialize(t *testing.T, frozen *parity.Contract, initialize map[string]any, e *baselineEditor, embedded bool) {
 	t.Helper()
 	c := qt.New(t)
 	var got, want struct {
@@ -889,6 +915,24 @@ func runBaselineInitialize(t *testing.T, frozen *parity.Contract, initialize map
 	raw, err := json.Marshal(initialize["initializeResult"])
 	c.Assert(err, qt.IsNil)
 	c.Assert(json.Unmarshal(raw, &want), qt.IsNil)
+	if embedded {
+		// Upstream 5d7abf099 removed Move Type in v0.25. Require the exact
+		// remaining action list and confirm the removed action was excluded.
+		const removed = "refactor.move.moveType"
+		action := slices.IndexFunc(frozen.CodeActions, func(a parity.CodeAction) bool { return a.Kind == removed })
+		c.Assert(action >= 0, qt.IsTrue)
+		c.Assert(frozen.CodeActions[action].Status, qt.Equals, parity.Excluded)
+		var provider map[string]json.RawMessage
+		c.Assert(json.Unmarshal(want.Capabilities["codeActionProvider"], &provider), qt.IsNil)
+		var kinds []string
+		c.Assert(json.Unmarshal(provider["codeActionKinds"], &kinds), qt.IsNil)
+		index := slices.Index(kinds, removed)
+		c.Assert(index >= 0, qt.IsTrue)
+		provider["codeActionKinds"], err = json.Marshal(slices.Delete(kinds, index, index+1))
+		c.Assert(err, qt.IsNil)
+		want.Capabilities["codeActionProvider"], err = json.Marshal(provider)
+		c.Assert(err, qt.IsNil)
+	}
 	var execute struct{ Commands []string }
 	c.Assert(json.Unmarshal(got.Capabilities["executeCommandProvider"], &execute), qt.IsNil)
 	var admitted []string

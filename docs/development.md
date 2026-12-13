@@ -44,19 +44,30 @@ targets with `lineDirectives`; the default stays physical like native gopls.
 
 The shared engine of #341 uses the gopls core from the fork
 [go-extras/golang-tools](https://github.com/go-extras/golang-tools), branch
-`goplsd/v0.24.0`. The branch starts at upstream `gopls/v0.24.0` and keeps
+`goplsd/v0.25.0`. The branch starts at upstream `gopls/v0.25.0` and keeps
 the upstream history, module paths and tests. Each goplsd change is a
 separate commit: the private backend patch, the `goplsdengine` entry point,
-then the engine changes, including one to x/tools itself:
-`internal/gocommand` runs the go command found on the invocation's `PATH`,
-so each session runs its profile's Go. Releases of the branch are two tags
-of one commit, `gopls/v0.24.0-goplsd.N` for the gopls module and
-`v0.51.1-goplsd.N` for the root x/tools module. `go.mod` replaces
+then the engine changes. In x/tools, `internal/gocommand` runs the Go
+command on the profile's `PATH` and `internal/exportdata` relocates source
+paths when importing a shared package into another worktree. Each release
+uses two tags on one commit, `gopls/v0.25.0-goplsd.N` for the gopls module and
+`v0.53.1-goplsd.N` for the root x/tools module. `go.mod` replaces
 `golang.org/x/tools/gopls` with the first, from
 `github.com/go-extras/golang-tools/gopls`, and `golang.org/x/tools` with
 the second, from `github.com/go-extras/golang-tools`. The root module's
-`go.mod` must equal that of the x/tools version the gopls tag requires;
-newer x/tools releases removed internal packages that this core imports.
+`go.mod` must equal that of the x/tools version the gopls tag requires.
+For gopls v0.25.0 that is `v0.53.1-0.20261204192905-8cc1ff0a71e0`.
+Use the same revision in the broker's direct x/tools requirement.
+Each replacement must apply to every version of the upstream module.
+The fork check and release build both reject duplicate and version-specific
+rules, which could select a different source for the version being built.
+The private backend used for comparisons stays on its qualified v0.24.0
+patch. Embedded sessions apply watched file changes before serving the
+next request, even when the editor configures a debounce interval.
+The embedded hybrid catalog carries v0.25's read-only annotations.
+Edit proposals still pass through the edit guard. The editor contract
+accounts for the removal of the excluded Move Type action. The differential
+test compares semantic tokens in order and ignores their per-response ID.
 `make fork-check`, which CI runs, verifies both tags, their origin and
 commit, and that `go.mod`. To change the core, commit to the fork branch,
 run the fork's tests with an isolated module cache, push both tags and

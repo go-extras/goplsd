@@ -148,8 +148,8 @@ class ReleaseTests(unittest.TestCase):
         del manifest["backend"], manifest["protocols"]["privateBackend"], manifest["reproducible"]["backend"]
         manifest["format"] = 2
         manifest["engine"] = {"kind": "embedded", "modules": {
-            "github.com/go-extras/golang-tools": "v0.51.1-goplsd.14",
-            "github.com/go-extras/golang-tools/gopls": "v0.24.0-goplsd.14",
+            "github.com/go-extras/golang-tools": "v0.53.1-goplsd.1",
+            "github.com/go-extras/golang-tools/gopls": "v0.25.0-goplsd.1",
         }}
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
@@ -214,7 +214,7 @@ class ReleaseTests(unittest.TestCase):
                               manifest, 1795910400)
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             release.verify_archive(archive, release.digest(archive), engine=True)
-        for invalid in ("../local", "v0.24.0", "v0.24.0-goplsd.15"):
+        for invalid in ("../local", "v0.25.0", "v0.25.0-goplsd.2"):
             manifest["engine"]["modules"]["github.com/go-extras/golang-tools/gopls"] = invalid
             with self.subTest(version=invalid), self.assertRaisesRegex(ValueError, "engine"):
                 release.validate_manifest(manifest, engine=True)
@@ -1083,6 +1083,11 @@ class LinkedModuleTests(unittest.TestCase):
             {"Old": {"Path": "golang.org/x/tools"}, "New": {"Path": self.TOOLS[0], "Version": self.TOOLS[1]}},
         ]}
         self.assertEqual(release.replacements_from_module(module), self.ALLOWED)
+        pinned = module["Replace"][0]
+        scoped = dict(pinned, Old=dict(pinned["Old"], Version="v0.1.0"))
+        for rules in ([scoped], [scoped, pinned], [pinned, pinned]):
+            with self.subTest(rules=rules), self.assertRaises(ValueError):
+                release.replacements_from_module({"Replace": rules})
         module["Replace"].append({"Old": {"Path": "example.com/m"}, "New": {"Path": "../m"}})
         with self.assertRaises(ValueError):
             release.replacements_from_module(module)

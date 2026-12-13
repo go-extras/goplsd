@@ -78,6 +78,12 @@ func (b *hybridBinding) prepareCatalog() error {
 			enabled = slices.Contains(defaultHybridNativeTools, tool.Name)
 		}
 		if enabled {
+			// The catalog is from the private v0.24 backend. The embedded
+			// v0.25 core marks all these tools read-only, including tools
+			// that propose edits. Keep the edit guard's checks above.
+			if b.service.embedded {
+				tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
+			}
 			b.tools = append(b.tools, tool)
 		}
 	}

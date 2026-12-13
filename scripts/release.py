@@ -459,11 +459,10 @@ def replacements_from_module(module):
     directory.
     """
     replacements = {}
-    for replace in module.get("Replace") or []:
-        new = replace["New"]
+    for path, new in fork.replacements(module).items():
         if not new.get("Version"):
-            raise ValueError(f"Release builds must not replace {replace['Old']['Path']} with a local directory")
-        replacements[replace["Old"]["Path"]] = (new["Path"], new["Version"])
+            raise ValueError(f"Release builds must not replace {path} with a local directory")
+        replacements[path] = (new["Path"], new["Version"])
     return replacements
 
 

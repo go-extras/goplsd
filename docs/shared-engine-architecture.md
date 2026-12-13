@@ -197,13 +197,13 @@ itself, then retire it or keep only the parts that B reuses.
 
 ## Delivery
 
-1. **Fork mechanics.** Branch `goplsd/v0.24.0` of
+1. **Fork mechanics.** Branch `goplsd/v0.25.0` of
    [go-extras/golang-tools](https://github.com/go-extras/golang-tools)
-   starts at upstream `gopls/v0.24.0`. It keeps the upstream history,
+   starts at upstream `gopls/v0.25.0`. It keeps the upstream history,
    module paths and tests, and carries goplsd changes as separate commits,
    beginning with the private backend patch and the `goplsdengine` entry
-   package. goplsd replaces gopls with a `gopls/v0.24.0-goplsd.N` tag of the
-   fork and x/tools with the `v0.51.1-goplsd.N` tag of the same commit,
+   package. goplsd replaces gopls with a `gopls/v0.25.0-goplsd.N` tag of the
+   fork and x/tools with the `v0.53.1-goplsd.N` tag of the same commit,
    whose `go.mod` equals that of the x/tools version gopls requires.
    `make fork-check` verifies both in CI.
 2. **Prototype.** Run the embedded core in the broker with the shared key,
