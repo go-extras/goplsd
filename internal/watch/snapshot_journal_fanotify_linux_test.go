@@ -147,6 +147,100 @@ func TestFanotifySnapshotJournalCloseKeepsSharedMarksQuiet(t *testing.T) {
 	}
 }
 
+// Removing a mark leaves its queued events in the queue. A journal that marks
+// the same file again must not receive them: its scan already saw the write
+// they report, so treating it as a change would only rescan the scope.
+func TestFanotifyMarkedAgainFileMissesEventsOfItsPreviousMark(t *testing.T) {
+	root, _ := fanotifySourceTree(t, 4)
+	other, _ := fanotifySourceTree(t, 4)
+	keep := trackFanotify(t, other)
+	first := trackFanotify(t, root)
+	group := first.platform.files.group
+	if keep.platform.files.group != group {
+		t.Fatal("the journals use separate fanotify groups")
+	}
+	// Stop the background reader, so that events stay queued until a pump
+	// reads them. An open wakes it, and it stops before reading again.
+	group.stop()
+	if file, err := os.Open(filepath.Join(other, "source_00.go")); err != nil { // #nosec G304 -- The file is in the test's own temporary directory.
+		t.Fatal(err)
+	} else if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-group.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reader did not stop")
+	}
+	path := filepath.Join(root, "source_01.go")
+	if err := os.WriteFile(path, []byte("package source\n\n// changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	second := trackFanotify(t, root)
+	if second.platform.files.group != group {
+		t.Fatal("the new journal uses another group")
+	}
+	if current, err := second.Current(t.Context()); err != nil || !current {
+		t.Fatalf("the journal that marked the files again is current=%v err=%v", current, err)
+	}
+}
+
+// A mark whose file was renamed cannot be removed through its old path, and
+// it lasts as long as its group. A group that collects too many such marks
+// must stop taking new journals, so that it closes with its last journal.
+func TestFanotifyGroupWithStrandedMarksStopsBeingShared(t *testing.T) {
+	root, _ := fanotifySourceTree(t, 4)
+	other, _ := fanotifySourceTree(t, 4)
+	limit := fanotifyStrandedLimit
+	fanotifyStrandedLimit = 1
+	t.Cleanup(func() { fanotifyStrandedLimit = limit })
+	keep := trackFanotify(t, other)
+	first := trackFanotify(t, root)
+	group := first.platform.files.group
+	if keep.platform.files.group != group {
+		t.Fatal("the journals use separate fanotify groups")
+	}
+	moved := filepath.Join(t.TempDir(), "moved.go")
+	if err := os.Rename(filepath.Join(root, "source_02.go"), moved); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("no inode number")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if marks := markedInodes(t, group.fd, map[uint64]bool{stat.Ino: true}); marks != 1 {
+		t.Fatalf("the moved file has %d marks, want the stranded one", marks)
+	}
+	group.mu.Lock()
+	stranded := group.stranded
+	group.mu.Unlock()
+	if stranded != 1 {
+		t.Fatalf("the group counts %d stranded marks, want 1", stranded)
+	}
+
+	next := trackFanotify(t, other)
+	if next.platform.files.group == group {
+		t.Fatal("a group with stranded marks took a new journal")
+	}
+	if err := keep.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unix.FcntlInt(uintptr(group.fd), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
+		t.Fatalf("the retired group stayed open after its last journal closed: %v", err)
+	}
+}
+
 // A journal verifies an opened file by opening it again under a read lease.
 // That open reaches every journal tracking the file. Unless the verified
 // content settles it for them, overlapping journals revalidate each other's
@@ -415,6 +509,49 @@ func TestFanotifyDeliverReachesEveryJournalWhenItCannotAttributeAnEvent(t *testi
 			c.Assert(tracker.opens, qt.DeepEquals, wantOpens)
 		})
 	}
+}
+
+// A synchronous pump holds the group mutex, which every other journal needs
+// for its own drain and close. When the queue keeps filling, the pump must
+// stop at its bound and leave its journal unproven instead of reading on.
+func TestFanotifyDrainStopsAtItsBoundWhileEventsKeepArriving(t *testing.T) {
+	c := qt.New(t)
+	info := binary.NativeEndian.AppendUint16([]byte{unix.FAN_EVENT_INFO_TYPE_FID, 0}, 28)
+	info = binary.NativeEndian.AppendUint32(info, 7)
+	info = binary.NativeEndian.AppendUint32(info, 9)
+	info = binary.NativeEndian.AppendUint32(info, 8)
+	info = binary.NativeEndian.AppendUint32(info, 1)
+	untracked := fanotifyTestEvent(unix.FAN_OPEN, append(info, "handle02"...))
+	reads := 0
+	journal := &fanotifyFileJournal{opens: map[fanotifyFileKey]int{}}
+	group := &fanotifyGroup{
+		source: func(buffer []byte) (int, error) {
+			reads++
+			return copy(buffer, untracked), nil
+		},
+		tracking: map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}{},
+		members:  map[*fanotifyFileJournal]struct{}{journal: {}},
+	}
+	journal.group = group
+	opens, changed, err := journal.drain(t.Context(), nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(changed, qt.IsTrue)
+	c.Assert(opens, qt.HasLen, 0)
+	c.Assert(reads, qt.Equals, fanotifyPumpBuffers)
+
+	// A queue that empties within the bound proves freshness as before.
+	reads = 0
+	group.source = func(buffer []byte) (int, error) {
+		reads++
+		if reads > 3 {
+			return -1, unix.EAGAIN
+		}
+		return copy(buffer, untracked), nil
+	}
+	_, changed, err = journal.drain(t.Context(), nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(changed, qt.IsFalse)
+	c.Assert(reads, qt.Equals, 4)
 }
 
 // The reader takes the group mutex for one buffer at a time. If it kept the
