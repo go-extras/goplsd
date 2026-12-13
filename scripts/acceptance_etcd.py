@@ -1642,13 +1642,17 @@ class Campaign:
                                                     since=repaired)
         # The candidate also asks for native diagnostics of the external probe: go_diagnostics diagnoses every
         # workspace package while goplsd keeps its own index. Without the same work here, its peak would be
-        # compared with navigation only.
+        # compared with navigation only. goplsd passes HOME but no cache override to its backend, so that
+        # backend starts with an empty gopls cache; the earlier oracles warmed theirs, so this one gets its own.
         self.result["stage"] = "calibration external diagnostics"
+        gopls_cache = self.work / "calibration-diagnostics-gopls"
+        gopls_cache.mkdir(mode=0o700)
         restore_replacement, restore_probe = retarget(self.trees["c"], self.fixture, self.external)
         try:
             tree = self.states["external"].tree
-            row["externalDiagnostics"] = diagnostics_timing(self.args, tree, dict(tree.env, GOCACHE=str(cache)),
-                                                            self.fixture["externalReplacement"]["probe"]["file"])
+            row["externalDiagnostics"] = diagnostics_timing(
+                self.args, tree, dict(tree.env, GOCACHE=str(cache), GOPLSCACHE=str(gopls_cache)),
+                self.fixture["externalReplacement"]["probe"]["file"])
         finally:
             try:
                 restore_replacement()

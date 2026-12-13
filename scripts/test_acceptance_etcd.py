@@ -536,7 +536,9 @@ class CalibrateMainTest(unittest.TestCase):
             return next(records)
 
         def diagnostics_timing(args, tree, env, relative):
-            self.events.append(("diagnostics", tree.label, Path(env["GOCACHE"]).name, relative))
+            cache = Path(env["GOPLSCACHE"])
+            self.events.append(("diagnostics", tree.label, Path(env["GOCACHE"]).name, relative, cache.name,
+                                cache.is_dir() and not any(cache.iterdir())))
             return next(records)
 
         def retarget(checkout, fixture, destination):
@@ -584,7 +586,9 @@ class CalibrateMainTest(unittest.TestCase):
             "retarget c", "restore replacement", "remove probe", ("timed", "c-lane", "calibration-build", 0, True),
             "break unavailable in w", "repair unavailable", ("timed", "w-workspace", "calibration-build", 0, True),
             "break checksums in w", "repair checksums", ("timed", "w-workspace", "calibration-build", 0, True),
-            "retarget c", ("diagnostics", "external", "calibration-build", FIXTURE["externalReplacement"]["probe"]["file"]),
+            # The diagnostics oracle starts with an empty gopls cache of its own, as goplsd's backend does.
+            "retarget c", ("diagnostics", "external", "calibration-build", FIXTURE["externalReplacement"]["probe"]["file"],
+                           "calibration-diagnostics-gopls", True),
             "restore replacement", "remove probe"])
 
     def test_the_peak_budget_covers_the_native_diagnostics_oracle(self):
