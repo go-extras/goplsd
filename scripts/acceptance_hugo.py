@@ -59,9 +59,10 @@ ASSET, CONTROL_ASSET = f"{WARPC_DIR}/wasm/webp.wasm", f"{WARPC_DIR}/wasm/greet.w
 # go list reports a pattern without files as "pattern wasm/webp.wasm: no matching files found".
 MISSING_ASSET = "no matching files found"
 NESTED_MODULE = "docs"
-# The explicit attach outcomes of a selected root without Go packages that the contract names (runtime.md: an
-# explicitly selected non-Go root is unavailable_root). Any other code, or an answer, fails the cell.
-NESTED_REFUSALS = ("unavailable_root",)
+# The explicit attach refusals the contract allows for a selected root without Go packages: unavailable_root for a
+# root that is not Go (contracts.md), and workspace_load_failed, which initial validation returns for a module that
+# loads no packages (internal/supervisor/barrier.go). Any other code, or an answer, fails the cell.
+NESTED_REFUSALS = ("workspace_load_failed", "unavailable_root")
 REPOSITORY = tailscale.REPOSITORY
 # (worktree, profile). The deploy worktree also carries the default profile, so the type error in deploy.go has an
 # unaffected profile inside the same checkout. The asset cells use the plain worktree.
@@ -307,6 +308,7 @@ def bind_profile(args, prepared, repository, scope_path, oracle_path, work):
     if not set(DISTINGUISHING) <= set(record["answers"]):
         raise Blocked(f"the {name} oracle lacks a distinguishing probe")
     navigation.verify_definition_files(wanted["definitionFiles"], record["answers"])
+    prometheus.selection_problem(name, record["answers"], profiles.load_recipe({"corpus": CORPUS}, name)[2])
     work.mkdir()
     (work / "environment").mkdir()
     env, fixed = oracle.campaign_environment(args.go, spec, work / "environment", args.timeout)
@@ -596,17 +598,34 @@ class Story(prometheus.Story):
                              "oracle": states, "resident": resident, "repair": repair,
                              "recoveryMs": repair["elapsedMs"]}}
 
+    def settled_counters(self, view, identity):
+        """Wait for the service to go quiet, then read the counters around reads with no change at all.
+
+        The type-check counter covers every context, so work that an earlier
+        cell left running would otherwise count against the control asset.
+        """
+        quiet = self.quiet()
+        before = self.counters()
+        for _ in range(3):
+            self.await_answers(view, view.expected, same_context=identity)
+        after = self.counters()
+        if after != before:
+            raise Blocked(f"the type-check counters still moved with no change at all: {before} -> {after}")
+        return after, quiet
+
     def control_asset(self):
         """Change the unselected asset: answers stay current and no package is type-checked again."""
         view = self.asset_view()
         root = self.trees[ASSET_WORKTREE]
         baseline = guard.snapshot_checkout(root)["sha256"]
         identity = self.await_answers(view, view.expected)["context"]["identity"]
-        before = self.counters()
+        before, quiet = self.settled_counters(view, identity)
         original = changed_byte(root / CONTROL_ASSET)
         try:
             # Each indexed read verifies the checkout's inputs first, so a read after the write has seen it.
             reads = [self.await_answers(view, view.expected, same_context=identity) for _ in range(3)]
+            # Work the change started in the background counts too.
+            after_change = self.quiet()
             during = self.counters()
         finally:
             (root / CONTROL_ASSET).write_bytes(original)
@@ -616,6 +635,7 @@ class Story(prometheus.Story):
         return {"status": status, "reason": reason,
                 "evidence": {"asset": CONTROL_ASSET, "before": identity,
                              "generations": [row["context"]["identity"] for row in reads],
+                             "quiet": {"before": quiet, "afterChange": after_change},
                              "counters": {"before": before, "changed": during}}}
 
     def nested_module(self):
@@ -769,6 +789,9 @@ def run(args, work, result):
             bound, cells["profiles"] = bind_profiles(args, prepared, repository, work, system)
             if not bound:
                 raise Blocked("no prepared Hugo profile passed its offline preflight; " + remedy("default"))
+            problem = prometheus.warm_samples_problem(bound, args.warm_repeats, BUDGETED_PROFILES)
+            if problem:
+                raise Blocked(problem)
             if {profile.record["checkouts"]["source"]["afterSHA256"] for profile in bound.values()} \
                     != {upstream["beforeSHA256"]}:
                 raise Blocked("source bytes do not match the independent oracles")
@@ -874,8 +897,9 @@ def reduce_story(args, result, bound, recipes, sdk):
 
 RECOVERY_NOTE = ("one resident private gopls serves deploy on the deploy worktree while both profiles' private gopls "
                  "stay loaded on the prepared checkout; it returns the frozen answers, is told about the type error "
-                 "through workspace/didChangeWatchedFiles and must publish it, and is told about the restore the same "
-                 "way; the time runs from the restore to the end of the first complete pass with every frozen answer")
+                 "through workspace/didChangeWatchedFiles and must publish it, the sampled processes get the "
+                 "candidate's bounded quiet wait, and it is told about the restore the same way; the time runs from "
+                 "the restore to the end of the first complete pass with every frozen answer")
 
 
 @contextmanager
@@ -947,7 +971,9 @@ def oracle_recoveries(args, profile, root, build, running):
                 if not checked["marker"]:
                     raise Blocked("gopls check did not confirm the frozen deploy type error")
                 edited = {"published": published, "answers": "differ from the frozen answers",
-                          "rejectedPasses": attempts, "independentCheck": checked}
+                          "rejectedPasses": attempts, "independentCheck": checked,
+                          # The candidate waits the same way before its repair.
+                          "beforeRestore": tailscale.quiet_wait(trace.tree.cpu_seconds) if trace.tree else None}
             finally:
                 path.write_bytes(original)
                 restored = time.monotonic_ns()
@@ -989,6 +1015,9 @@ def calibrate(args, work, result):
         result["profiles"] = {key: cell["evidence"][key] for key in ("profiles", "blocked")}
         if cell["status"] != "PASS":
             raise Blocked("the calibration needs every pinned profile: " + cell["reason"])
+        problem = prometheus.warm_samples_problem(bound, args.warm_repeats, BUDGETED_PROFILES)
+        if problem:
+            raise Blocked(problem)
         if {profile.record["checkouts"]["source"]["afterSHA256"] for profile in bound.values()} \
                 != {upstream["beforeSHA256"]}:
             raise Blocked("source bytes do not match the independent oracles")
@@ -1090,6 +1119,9 @@ def parse_args(argv):
             parser.error("--calibrate needs --budget-output, a file other than --output")
     elif args.budget_output or args.log_dir is None:
         parser.error("--budget-output needs --calibrate, and a candidate run needs --log-dir")
+    overwritten = prometheus.overwritten_inputs(args)
+    if overwritten:
+        parser.error(", ".join("--" + name.replace("_", "-") for name in overwritten) + " must not name an input file")
     repository = (args.prepared / "repository").resolve()
     for name in ("output", "budget_output", "log_dir"):
         destination = getattr(args, name)

@@ -114,6 +114,8 @@ class NestedModuleTests(unittest.TestCase):
     def test_only_a_preregistered_refusal_passes(self):
         refused = {"outcome": "REFUSED", "errorCode": "unavailable_root", "goFiles": 0}
         self.assertEqual(hugo.nested_verdict(refused), ("PASS", None))
+        self.assertEqual(hugo.nested_verdict(dict(refused, errorCode="workspace_load_failed")), ("PASS", None))
+        self.assertEqual(hugo.nested_verdict(dict(refused, errorCode="not_ready"))[0], "FAIL")
         self.assertEqual(hugo.nested_verdict(dict(refused, errorCode="internal"))[0], "FAIL")
         self.assertEqual(hugo.nested_verdict({"outcome": "ACCEPTED", "errorCode": None, "goFiles": 0})[0], "FAIL")
         self.assertEqual(hugo.nested_verdict(dict(refused, goFiles=2))[0], "BLOCKED")
