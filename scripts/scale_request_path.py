@@ -42,6 +42,8 @@ def serve(args, runtime, env, log, *, inventory_bytes=None):
         command.extend(("--max-inventory-bytes", str(inventory_bytes)))
     if timeout := getattr(args, "service_request_timeout", None):
         command.extend(("--request-timeout", f"{timeout}s"))
+    if idle := getattr(args, "service_idle_ttl", None):
+        command.extend(("--idle-ttl", f"{idle}s"))
     if store := getattr(args, "artifact_store", None):
         command.extend(("--experimental-artifact-store", store))
     if args.extended:
