@@ -269,7 +269,7 @@ func TestFanotifyGroupReadsItsQueueBetweenDrains(t *testing.T) {
 		t.Skipf("the fanotify queue limit is unreadable: %v", err)
 	}
 	limit, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || limit > 1<<16 {
+	if err != nil || limit <= 0 || limit > 1<<16 {
 		t.Skipf("the fanotify queue holds %q events", strings.TrimSpace(string(data)))
 	}
 	files := limit + 1024
@@ -287,9 +287,9 @@ func TestFanotifyGroupReadsItsQueueBetweenDrains(t *testing.T) {
 	if err != nil || len(paths) != files {
 		t.Fatalf("found %d of %d files (err %v)", len(paths), files, err)
 	}
-	// Every chunk fits the queue, so only a group that reads it between
-	// drains can take the next one without overflowing.
-	const chunk = 4096
+	// Every chunk fits the queue with room to spare, so only a group that
+	// reads it between drains can take the next one without overflowing.
+	chunk := min(4096, max(limit/2, 1))
 	for start := 0; start < len(paths); start += chunk {
 		for _, path := range paths[start:min(start+chunk, len(paths))] {
 			file, err := os.Open(path) // #nosec G304 -- The file is in the test's own temporary directory.
