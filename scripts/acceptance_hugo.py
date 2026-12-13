@@ -42,6 +42,7 @@ import acceptance_verdict
 import oracle_test_scope
 import scale
 import scale_indexed_mcp
+import scale_request_path
 import shared_index_oracle as oracle
 
 
@@ -410,6 +411,12 @@ def oracle_missing_states(args, root, profile):
     return states
 
 
+def difference(before, after):
+    """The counters that changed between two index status readings."""
+    return {key: after.get(key, 0) - before.get(key, 0) for key in sorted(set(before) | set(after))
+            if after.get(key, 0) != before.get(key, 0)}
+
+
 def changed_byte(path, index=-1):
     """Invert one byte of a file in place; return its original bytes.
 
@@ -438,6 +445,16 @@ class Story(prometheus.Story):
     def diagnose(self, checkout, registered, relative, marker, frontend="hybrid"):
         """Native diagnostics with a required marker; the inherited default names the Prometheus error."""
         return super().diagnose(checkout, registered, relative, marker=marker, frontend=frontend)
+
+    def index_status(self):
+        """The service's numeric index counters, recorded around an asset change to explain the store counters."""
+        index = scale_request_path.control(self.args, self.directory, self.env, "status").get("index") or {}
+        flat = {key: value for key, value in index.items() if type(value) is int}
+        for group in ("missReasons", "stageNanos"):
+            for key, value in (index.get(group) or {}).items():
+                if type(value) is int:
+                    flat[f"{group}.{key}"] = value
+        return flat
 
     def counters(self):
         return tailscale.store_counters(scale_indexed_mcp.service_state(self.args, self.directory, self.env))
@@ -640,6 +657,7 @@ class Story(prometheus.Story):
         baseline = guard.snapshot_checkout(root)["sha256"]
         identity = self.await_answers(view, view.expected)["context"]["identity"]
         before, quiet = self.settled_counters(view, identity)
+        index_before = self.index_status()
         original = changed_byte(root / CONTROL_ASSET)
         try:
             # Each indexed read verifies the checkout's inputs first, so a read after the write has seen it.
@@ -647,6 +665,7 @@ class Story(prometheus.Story):
             # Work the change started in the background counts too.
             after_change = self.quiet()
             during = self.counters()
+            index_after = self.index_status()
         finally:
             (root / CONTROL_ASSET).write_bytes(original)
         self.await_answers(view, view.expected, same_context=identity)
@@ -656,7 +675,8 @@ class Story(prometheus.Story):
                 "evidence": {"asset": CONTROL_ASSET, "before": identity,
                              "generations": [row["context"]["identity"] for row in reads],
                              "quiet": {"before": quiet, "afterChange": after_change},
-                             "counters": {"before": before, "changed": during}}}
+                             "counters": {"before": before, "changed": during},
+                             "indexDifference": difference(index_before, index_after)}}
 
     def nested_module(self):
         """Select the nested docs module explicitly; then the root must still answer its oracle."""

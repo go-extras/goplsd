@@ -69,6 +69,9 @@ class AssetTests(unittest.TestCase):
         self.assertEqual(hugo.rebuild_verdict(counters(), counters(), required=False), ("PASS", None))
         self.assertEqual(hugo.rebuild_verdict(counters(), counters(typeChecks=12), required=False)[0], "FAIL")
 
+    def test_only_changed_index_counters_are_recorded(self):
+        self.assertEqual(hugo.difference({"a": 1, "b": 2}, {"a": 1, "b": 5, "c": 1}), {"b": 3, "c": 1})
+
     def test_store_errors_fail_and_missing_counters_block(self):
         self.assertEqual(hugo.rebuild_verdict(counters(), counters(storeErrors=1, typeChecks=11), required=True)[0],
                          "FAIL")
