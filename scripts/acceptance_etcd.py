@@ -998,11 +998,14 @@ def oracle_timing(args, tree, env, expected, repeats=0, since=None):
 
 
 def diagnostics_timing(args, tree, env, relative):
-    """Time a new private gopls over the tree until it publishes the diagnostics of one opened file.
+    """Time a new private gopls over the tree until it has diagnosed the whole workspace and one opened file.
 
-    This is the oracle of the candidate's native diagnostics of the same file
-    in the same state. The whole process tree is sampled from process start
-    to the first publication for that file, which must carry no error.
+    This is the oracle of the candidate's go_diagnostics of the same file in
+    the same state, which computes the diagnostics of every workspace package
+    and then those of the file. The private gopls reports both through
+    verbose diagnosis progress: the whole process tree is sampled from process
+    start until the initial workspace diagnosis and every later diagnosis
+    have ended and the file has been published, without an error.
     """
     path = tree.checkout / relative
     uri = path.as_uri()
@@ -1013,16 +1016,21 @@ def diagnostics_timing(args, tree, env, relative):
             trace.call("initialize", peer.initialize, tree.root, options=settings)
             peer.send(method="textDocument/didOpen", params={"textDocument": {
                 "uri": uri, "languageId": "go", "version": 1, "text": path.read_text(encoding="utf-8")}})
-            deadline = started + args.timeout
-            while True:
+            deadline, active, published = started + args.timeout, set(), None
+            while not (getattr(peer, "loaded", False) and not active and published is not None):
                 message = peer.receive(deadline)
-                parameters = message.get("params") or {}
-                if message.get("method") == "textDocument/publishDiagnostics" and parameters.get("uri") == uri:
-                    errors = [item for item in parameters.get("diagnostics") or () if item.get("severity") == 1]
-                    break
+                method, parameters = message.get("method"), message.get("params") or {}
+                if method == "$/progress":
+                    value = parameters.get("value") or {}
+                    if value.get("kind") == "begin" and str(value.get("title", "")).startswith("diagnosing"):
+                        active.add(parameters.get("token"))
+                    elif value.get("kind") == "end":
+                        active.discard(parameters.get("token"))
+                if method == "textDocument/publishDiagnostics" and parameters.get("uri") == uri:
+                    published = parameters.get("diagnostics") or []
                 peer.observe(message)
         elapsed = (time.monotonic() - started) * 1000
-    if errors:
+    if any(item.get("severity") == 1 for item in published):
         raise Blocked(f"the private gopls reports an error in {relative} of the timed {tree.label} state")
     return {"elapsedMs": elapsed, "runtime": trace.record()}
 
@@ -1632,8 +1640,9 @@ class Campaign:
             repaired = time.monotonic()
             row["recoveries"][name] = oracle_timing(self.args, tree, dict(tree.env, GOCACHE=str(cache)), expected,
                                                     since=repaired)
-        # The candidate also asks for native diagnostics of the external probe, where goplsd starts a native
-        # backend beside its own index. Without the same work here, its peak would be compared with navigation only.
+        # The candidate also asks for native diagnostics of the external probe: go_diagnostics diagnoses every
+        # workspace package while goplsd keeps its own index. Without the same work here, its peak would be
+        # compared with navigation only.
         self.result["stage"] = "calibration external diagnostics"
         restore_replacement, restore_probe = retarget(self.trees["c"], self.fixture, self.external)
         try:

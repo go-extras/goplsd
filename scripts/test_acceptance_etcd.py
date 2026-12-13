@@ -428,41 +428,73 @@ class OracleTimingTest(unittest.TestCase):
 
 
 class DiagnosticsTimingTest(unittest.TestCase):
-    def run_timing(self, published):
+    def run_timing(self, published, messages=None):
         tree = SimpleNamespace(label="external", spec={"tags": ["e2e"]}, filters=["-tests"], env={"GOCACHE": "/own"},
                                root=Path("/w/client/v3"), checkout=Path("/w"))
-        probe = Path("/w/client/v3/probe.go")
-        uri, calls = probe.as_uri(), []
-        messages = iter([{"method": "window/workDoneProgress/create", "id": 1, "params": {}},
-                         {"method": "textDocument/publishDiagnostics",
-                          "params": {"uri": Path("/w/other.go").as_uri(), "diagnostics": [{"severity": 1}]}},
-                         {"method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": published}}])
+        uri, calls = Path("/w/client/v3/probe.go").as_uri(), []
+
+        def progress(token, kind, title=None):
+            return {"method": "$/progress", "params": {"token": token, "value": dict({"kind": kind},
+                                                                                     **({"title": title} if title else {}))}}
+
+        def publish(target, diagnostics):
+            return {"method": "textDocument/publishDiagnostics", "params": {"uri": target, "diagnostics": diagnostics}}
+
+        if messages is None:
+            # The probe is published once before the workspace diagnosis ends and once by a later diagnosis.
+            messages = [progress(1, "begin", "diagnosing initial workspace load"),
+                        publish(uri, [{"severity": 2}]), publish(Path("/w/other.go").as_uri(), [{"severity": 1}]),
+                        progress(2, "begin", "diagnosing opened files"), progress(1, "end"),
+                        publish(uri, published), progress(2, "end"), progress(3, "begin", "unrelated")]
+        stream = iter(messages)
+        peer = SimpleNamespace(loaded=False, initialize=lambda root, options: calls.append(options),
+                               send=lambda **message: calls.append(message["method"]))
+
+        def receive(deadline):
+            message = next(stream, None)
+            if message is None:
+                raise TimeoutError("no message before the deadline")
+            return message
+
+        def observe(message):
+            calls.append(message["method"])
+            value = (message.get("params") or {}).get("value") or {}
+            if value.get("kind") == "end" and message["params"]["token"] == 1:
+                peer.loaded = True
+
+        peer.receive, peer.observe = receive, observe
 
         @contextmanager
         def lsp(args, env, root, mode, runtime, sampler, stderr_path=None, profile_env=None):
             calls.append((env["GOCACHE"], root, mode, profile_env))
-            yield SimpleNamespace(initialize=lambda root, options: calls.append(options),
-                                  send=lambda **message: calls.append(message["method"]),
-                                  receive=lambda deadline: next(messages),
-                                  observe=lambda message: calls.append("observed " + message["method"]))
+            yield peer
 
-        with mock.patch.object(etcd.scale, "lsp", lsp), mock.patch.object(Path, "read_text", lambda path, **_: "package probe\n"):
+        with mock.patch.object(etcd.scale, "lsp", lsp), \
+                mock.patch.object(Path, "read_text", lambda path, **_: "package probe\n"):
             timed = etcd.diagnostics_timing(SimpleNamespace(timeout=30), tree, {"GOCACHE": "/shared"},
                                             "client/v3/probe.go")
         return timed, calls
 
-    def test_the_private_gopls_is_timed_until_the_probe_publishes_its_diagnostics(self):
+    def test_the_private_gopls_is_timed_until_every_diagnosis_has_ended(self):
         timed, calls = self.run_timing([{"severity": 2, "message": "unused"}])
-        self.assertGreaterEqual(timed["elapsedMs"], 0)
-        self.assertEqual(calls, [("/shared", Path("/w/client/v3"), "independent", {}),
-                                 {"buildFlags": ["-tags=e2e"], "directoryFilters": ["-tests"]},
-                                 "textDocument/didOpen", "observed window/workDoneProgress/create",
-                                 "observed textDocument/publishDiagnostics"])
+        self.assertEqual(calls[:3], [("/shared", Path("/w/client/v3"), "independent", {}),
+                                     {"buildFlags": ["-tags=e2e"], "directoryFilters": ["-tests"]},
+                                     "textDocument/didOpen"])
+        # The run ends with the last diagnosis, not at the first publication of the probe.
+        self.assertEqual(calls[3:], ["$/progress", "textDocument/publishDiagnostics",
+                                     "textDocument/publishDiagnostics", "$/progress", "$/progress",
+                                     "textDocument/publishDiagnostics", "$/progress"])
         self.assertEqual([row["operation"] for row in timed["runtime"]["operations"]], ["initialize"])
 
-    def test_an_error_in_the_valid_state_blocks_the_calibration(self):
+    def test_the_last_publication_of_the_probe_decides(self):
         with self.assertRaisesRegex(etcd.Blocked, "reports an error in client/v3/probe.go of the timed external"):
             self.run_timing([{"severity": 1, "message": "undefined: Sentinel"}])
+
+    def test_a_run_without_the_workspace_diagnosis_does_not_end(self):
+        uri = Path("/w/client/v3/probe.go").as_uri()
+        with self.assertRaises(TimeoutError):
+            self.run_timing([], messages=[{"method": "textDocument/publishDiagnostics",
+                                           "params": {"uri": uri, "diagnostics": []}}])
 
 
 class CalibrateMainTest(unittest.TestCase):
