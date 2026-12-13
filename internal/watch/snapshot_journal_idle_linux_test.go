@@ -3,8 +3,10 @@
 package watch
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -114,5 +116,46 @@ func TestFanotifyIdleVerificationStaysOffWithoutADelay(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if opens := queuedOpens(t, journal); opens != 1 {
 		t.Fatalf("with the delay off, %d opens are queued, want 1", opens)
+	}
+}
+
+// Each idle verification opens the files it checks, and those opens reach
+// every journal that tracks the same files. They must settle there instead of
+// starting another round, or idle journals would keep verifying each other.
+func TestFanotifyIdleVerificationOfOverlappingJournalsComesToRest(t *testing.T) {
+	settleIdleAfter(t, 20*time.Millisecond)
+	root, _ := fanotifySourceTree(t, 64)
+	journals := []*SnapshotJournal{trackFanotify(t, root), trackFanotify(t, root), trackFanotify(t, root)}
+	var calls atomic.Int64
+	group := journals[0].platform.files.group
+	group.mu.Lock()
+	for _, journal := range journals {
+		verify := journal.platform.files.idle
+		journal.platform.files.idle = func() {
+			calls.Add(1)
+			verify()
+		}
+	}
+	group.mu.Unlock()
+	for index := range 64 {
+		readTestFile(t, filepath.Join(root, fmt.Sprintf("source_%02d.go", index)))
+	}
+	for _, journal := range journals {
+		awaitQueuedOpens(t, journal, 0)
+	}
+	// Let any verification still in progress finish and its opens arrive.
+	time.Sleep(300 * time.Millisecond)
+	before := calls.Load()
+	time.Sleep(500 * time.Millisecond)
+	if after := calls.Load(); after != before {
+		t.Fatalf("idle verifications kept running after the opens settled: %d more in 500 ms", after-before)
+	}
+	for index, journal := range journals {
+		if opens := queuedOpens(t, journal); opens != 0 {
+			t.Fatalf("journal %d has %d queued opens at rest", index, opens)
+		}
+		if current, err := journal.Current(t.Context()); err != nil || !current {
+			t.Fatalf("journal %d is current=%v err=%v", index, current, err)
+		}
 	}
 }
