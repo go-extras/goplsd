@@ -35,8 +35,9 @@ type fanotifyFileJournal struct {
 	opens   map[fanotifyFileKey]int
 	changed bool
 	// revalidating protects this journal's own verification opens, which
-	// it must count, from being settled by another journal.
-	revalidating bool
+	// it must count, from being settled by another journal. Closing the
+	// channel wakes waiting checks that share at least one tracked file.
+	revalidating chan struct{}
 }
 
 // leasedSnapshotFile is a file whose recorded content was verified while its
@@ -210,7 +211,7 @@ func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path strin
 // verification opens forever. The caller holds the group mutex.
 func (g *fanotifyGroup) settle(verifier *fanotifyFileJournal, key fanotifyFileKey, proof snapshotFileProof) {
 	for member := range g.tracking[key] {
-		if member == verifier || member.revalidating {
+		if member == verifier || member.revalidating != nil {
 			continue
 		}
 		recorded, ok := member.proofs[key]
@@ -223,9 +224,58 @@ func (g *fanotifyGroup) settle(verifier *fanotifyFileJournal, key fanotifyFileKe
 	}
 }
 
-func (j *fanotifyFileJournal) setRevalidating(revalidating bool) {
+// Two verifiers of the same file would both have to count their own
+// opens, so neither could settle the other's. Wait before taking any
+// leases, without holding the group lock. Check the entire proof set:
+// later batches can pick up opens outside the initial set. Disjoint
+// checks and journals with no opens never have to wait for each other.
+func (j *fanotifyFileJournal) beginRevalidation(ctx context.Context) bool {
+	g := j.group
+	for ctx.Err() == nil {
+		g.mu.Lock()
+		if g.retired || j.changed {
+			g.mu.Unlock()
+			return false
+		}
+		wait := j.overlappingRevalidation()
+		if wait == nil {
+			j.revalidating = make(chan struct{})
+			g.mu.Unlock()
+			return true
+		}
+		g.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wait:
+		}
+	}
+	return false
+}
+
+// The group mutex protects the check and the reservation as one operation.
+func (j *fanotifyFileJournal) overlappingRevalidation() <-chan struct{} {
+	for peer := range j.group.members {
+		if peer.revalidating == nil || peer == j {
+			continue
+		}
+		small, large := j.proofs, peer.proofs
+		if len(small) > len(large) {
+			small, large = large, small
+		}
+		for key := range small {
+			if _, ok := large[key]; ok {
+				return peer.revalidating
+			}
+		}
+	}
+	return nil
+}
+
+func (j *fanotifyFileJournal) endRevalidation() {
 	j.group.mu.Lock()
-	j.revalidating = revalidating
+	close(j.revalidating)
+	j.revalidating = nil
 	j.group.mu.Unlock()
 }
 

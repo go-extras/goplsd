@@ -425,8 +425,10 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 		if len(fileOpens) == 0 {
 			return true, nil
 		}
-		j.files.setRevalidating(true)
-		defer j.files.setRevalidating(false)
+		if !j.files.beginRevalidation(ctx) {
+			return false, ctx.Err()
+		}
+		defer j.files.endRevalidation()
 		var leased []leasedSnapshotFile
 		verify := func(ctx context.Context, proof snapshotFileProof) (*os.File, error) {
 			file, err := j.verifyOpenedFile(ctx, proof)

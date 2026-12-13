@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -354,6 +355,50 @@ func TestFanotifyOverlappingJournalsSettleVerificationOpens(t *testing.T) {
 	}
 }
 
+// Each caller owns its platform journal lock for the entire check.
+// Exercise the separate group-level handoff without relying on the kernel
+// delivering distinct events for two opens of the same inode.
+func TestFanotifyRevalidationWaitsOnlyForOverlappingProofs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		g := &fanotifyGroup{members: make(map[*fanotifyFileJournal]struct{})}
+		journal := func(handles ...string) *fanotifyFileJournal {
+			j := &fanotifyFileJournal{group: g, proofs: make(map[fanotifyFileKey]snapshotFileProof)}
+			for _, handle := range handles {
+				j.proofs[fanotifyFileKey{handle: handle}] = snapshotFileProof{}
+			}
+			g.members[j] = struct{}{}
+			return j
+		}
+		first := journal("one", "shared")
+		second := journal("two", "shared", "three")
+		disjoint := journal("other")
+		c.Assert(first.beginRevalidation(t.Context()), qt.IsTrue)
+		c.Assert(disjoint.beginRevalidation(t.Context()), qt.IsTrue)
+		start := func(ctx context.Context) <-chan bool {
+			started := make(chan bool, 1)
+			go func() { started <- second.beginRevalidation(ctx) }()
+			synctest.Wait()
+			select {
+			case result := <-started:
+				t.Fatalf("overlapping journal returned %v while the first verifier was active", result)
+			default:
+			}
+			return started
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		canceled := start(ctx)
+		cancel()
+		c.Assert(<-canceled, qt.IsFalse)
+		c.Assert(second.revalidating, qt.IsNil)
+		waiting := start(t.Context())
+		first.endRevalidation()
+		c.Assert(<-waiting, qt.IsTrue)
+		second.endRevalidation()
+		disjoint.endRevalidation()
+	})
+}
+
 // settle may discard another journal's open only when the verified content
 // proves that journal's record of the same file. It never discards the
 // verifier's own opens, the opens of a journal that is revalidating, or the
@@ -396,9 +441,11 @@ func TestFanotifySettleKeepsOpensItCannotProve(t *testing.T) {
 				opens:  map[fanotifyFileKey]int{key: 1},
 			}
 			member := &fanotifyFileJournal{
-				proofs:       map[fanotifyFileKey]snapshotFileProof{key: recorded, otherKey: verified},
-				opens:        map[fanotifyFileKey]int{key: 2, otherKey: 1},
-				revalidating: tc.revalidating,
+				proofs: map[fanotifyFileKey]snapshotFileProof{key: recorded, otherKey: verified},
+				opens:  map[fanotifyFileKey]int{key: 2, otherKey: 1},
+			}
+			if tc.revalidating {
+				member.revalidating = make(chan struct{})
 			}
 			group := &fanotifyGroup{tracking: map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}{
 				key:      {verifier: {}, member: {}},

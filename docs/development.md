@@ -2103,11 +2103,16 @@ which packages the Go command finds. Only such a link, and not one like
 `README.md`, keeps the index from reusing a package graph without a new
 listing.
 
-The Linux file journals share a fanotify group. When a rename makes a
-mark impossible to remove safely, the group can reuse it if another
-journal observes that file. At 4,096 stranded marks the broker invalidates
-all remaining journals in the group and closes its descriptor before
-admitting a replacement. Run
+The Linux file journals share a fanotify group. Journals that track at
+least one common file take turns revalidating pending opens so they can
+distinguish their own verification reads. Waiting consumes the request's
+deadline but holds no read leases. Checks with no opens and checks of
+disjoint files can proceed concurrently.
+
+When a rename makes a mark impossible to remove safely, the group can
+reuse it if another journal observes that file. At 4,096 stranded marks
+the broker invalidates all remaining journals in the group and closes
+its descriptor before admitting a replacement. Run
 `TestFanotifyGroupWithStrandedMarksStopsBeingShared` on Linux with
 `GOPLSD_TEST_REQUIRE_FANOTIFY=1` to exercise repeated retirements with
 live observers.
