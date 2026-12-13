@@ -1781,6 +1781,15 @@ class ModuleCacheTests(unittest.TestCase):
             with self.assertRaises(tailscale.Blocked):
                 tailscale.union_module_cache([cache], Path(directory) / "union")
 
+    def test_a_partial_file_inside_a_module_is_module_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "cache"
+            content = cache / "github.com" / "go-openapi" / "loads@v0.25.3" / "testdata" / "path-item.partial"
+            content.parent.mkdir(parents=True)
+            content.write_text("{}")
+            self.assertEqual(tailscale.union_module_cache([cache], Path(directory) / "union"), 1)
+            self.assertTrue((Path(directory) / "union" / content.relative_to(cache)).is_file())
+
     def test_aliases_move_to_each_worktree(self):
         repository, worktree = Path("/prepared/repository"), Path("/work/trees/linux")
         aliases = {repository / "a/link.go": repository / "b/real.go", Path("/sdk/x.go"): Path("/sdk/y.go")}

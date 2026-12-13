@@ -812,7 +812,7 @@ def union_module_cache(caches, target):
                     raise Blocked(f"the module cache {cache} holds a symbolic link: {(relative / name).as_posix()}")
             for name in entries:
                 source, destination = base / name, target / relative / name
-                if name.endswith(".partial") or source.is_symlink():
+                if restart.interrupted_cache_entry(relative / name) or source.is_symlink():
                     raise Blocked(f"the module cache {cache} holds an interrupted or linked entry: "
                                   f"{(relative / name).as_posix()}")
                 if destination.exists():
