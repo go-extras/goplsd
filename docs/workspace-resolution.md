@@ -125,6 +125,14 @@ Resolution verifies its reported SDK and uses that SDK's actual `bin/go`, rather
 than assuming changing a subprocess's `PATH` changes executable lookup. Environment
 keys are normalized case-insensitively on Windows.
 
+On Windows the SDK path may pass through directory symbolic links or
+junctions, including links to another drive. At attachment, the resolver
+uses the target of the open launcher and the physical directory reported
+by the SDK. It puts that SDK's `bin` first on the session's `PATH`. Switching
+the link selects a new profile and process shard on the next attachment,
+even when the two executables have identical bytes. A missing or unreadable
+target produces an SDK diagnostic without disclosing the path.
+
 M1 uses an explicit offline policy: `GOTOOLCHAIN=local`, `GOENV=off`, `GOPROXY=off`,
 `GOSUMDB=off`, `GONOPROXY=none` and `GOVCS=*:off`. The last two settings prevent
 `GOPRIVATE` from enabling direct VCS or vanity-import lookups. Required modules or

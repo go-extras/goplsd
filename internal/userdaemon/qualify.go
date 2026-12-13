@@ -134,7 +134,7 @@ func selectedOptions(options Options) (Options, error) {
 	}
 	path, err := exec.LookPath(options.Go)
 	if err != nil {
-		return options, err
+		return options, fmt.Errorf("configured Go SDK launcher is unavailable: %w", err)
 	}
 	options.Go, err = filepath.Abs(path)
 	if err != nil {

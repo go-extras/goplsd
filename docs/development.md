@@ -21,6 +21,11 @@ the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
+On Windows, `go test ./internal/service -run '^TestLinkedGoSDK$'` exercises
+indexed attachment through a directory symlink and a junction, a switch to
+another SDK with the same executable bytes and a missing target. The test
+requires permission to create symlinks. CI uses the SDK path from setup-go
+directly so that a linked tool cache also exercises the normal launcher.
 
 Indexed definition and reference queries can opt in to `//line` directive
 targets with `lineDirectives`; the default stays physical like native gopls.
