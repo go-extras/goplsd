@@ -241,6 +241,29 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(len(patterns), len(prometheus.WORKSPACE_MODULES))
 
 
+class BaseCommitTests(unittest.TestCase):
+    def test_the_worktree_base_holds_the_ignored_workspace_sum(self):
+        env = prometheus.git_environment()
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Path(directory)
+
+            def run(*words):
+                return prometheus.git(repository, *words, env=env, timeout=60)
+
+            run("init", "-q")
+            (repository / ".gitignore").write_text("/go.work.sum\n")
+            (repository / "go.work").write_text("go 1.27\n\nuse .\n")
+            run("add", "--all")
+            run("commit", "-q", "-m", "pinned")
+            revision = run("rev-parse", "HEAD")
+            self.assertEqual(prometheus.base_commit(repository, revision, env, 60), revision)
+            (repository / "go.work.sum").write_text("example.com/a v1.0.0 h1:x\n")
+            base = prometheus.base_commit(repository, revision, env, 60)
+            self.assertNotEqual(base, revision)
+            self.assertEqual(run("show", f"{base}:go.work.sum"), "example.com/a v1.0.0 h1:x")
+            self.assertEqual(run("status", "--porcelain", "--ignored"), "!! go.work.sum")
+
+
 class RegistrationTests(unittest.TestCase):
     def story(self):
         def spec(name):

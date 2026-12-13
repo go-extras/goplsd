@@ -418,9 +418,10 @@ def native_check(args, root, env, relative, marker):
 def base_commit(repository, revision, env, timeout):
     """Commit the prepared checkout's exact bytes, including the go.work.sum fixture, for the worktrees.
 
-    A copy of the index takes the staged and untracked files, and only objects
-    are written, so the prepared checkout and its index stay as the oracle saw
-    them.
+    A copy of the index takes the staged, untracked and ignored files:
+    Prometheus ignores /go.work.sum, and the worktrees must hold every file
+    that the checkout snapshot covers. Only objects are written, so the
+    prepared checkout and its index stay as the oracle saw them.
     """
     if git(repository, "rev-parse", "HEAD", env=env, timeout=timeout) != revision:
         raise Blocked("the prepared checkout is not at the pinned revision")
@@ -428,7 +429,7 @@ def base_commit(repository, revision, env, timeout):
         index = Path(scratch) / "index"
         shutil.copyfile(Path(git(repository, "rev-parse", "--absolute-git-dir", env=env, timeout=timeout)) / "index",
                         index)
-        git(repository, "add", "--all", env=env, timeout=timeout, index=index)
+        git(repository, "add", "--all", "--force", env=env, timeout=timeout, index=index)
         tree = git(repository, "write-tree", env=env, timeout=timeout, index=index)
     if tree == git(repository, "rev-parse", "HEAD^{tree}", env=env, timeout=timeout):
         return revision
