@@ -34,6 +34,26 @@ func TestRelevantMountsIgnoreUnrelatedMountPoints(t *testing.T) {
 	})
 }
 
+// The kernel escapes only space, tab, newline and backslash in mountinfo
+// paths, so other Unicode spaces arrive as they are and must not split a field.
+func TestRelevantMountsKeepUnicodeSpacesInMountPoints(t *testing.T) {
+	roots := []string{"/srv/a\u00a0b"}
+	for _, tc := range []struct {
+		name string
+		line string
+		want bool
+	}{
+		{name: "below a root with a no-break space", line: "31 22 0:56 / /srv/a\u00a0b/nested rw - tmpfs tmpfs rw", want: true},
+		{name: "beside a root with a no-break space", line: "32 22 0:57 / /srv/a\u00a0c rw - tmpfs tmpfs rw", want: false},
+		{name: "escaped ASCII space", line: "33 22 0:58 / /srv/a\\040b rw - tmpfs tmpfs rw", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := selectRelevantMounts(tc.line+"\n", roots)
+			qt.New(t).Assert(len(got) == 1, qt.Equals, tc.want)
+		})
+	}
+}
+
 func TestMountAffectsRootsAncestorsAndDescendants(t *testing.T) {
 	roots := []string{"/srv/a", "/srv/b/c"}
 	bound := map[string]bool{"/srv/a": true, "/srv/b/c": true}

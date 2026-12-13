@@ -37,11 +37,14 @@ type platformSnapshotJournal struct {
 	// mountRoots resolves to, as read after mountFD was opened.
 	mounts     []string
 	mountRoots []string
-	files      *fanotifyFileJournal
-	maximum    int
-	roots      map[string]rootBinding
-	watched    map[string]int32
-	proofs     map[int32]snapshotFileProof
+	// settled is set when the scan that built the journal has finished.
+	// Until then any mount change fails the journal; see mountsCurrent.
+	settled bool
+	files   *fanotifyFileJournal
+	maximum int
+	roots   map[string]rootBinding
+	watched map[string]int32
+	proofs  map[int32]snapshotFileProof
 	// downloads holds the module cache download directories whose only
 	// tracked entries are .ziphash and .partial files. filtered marks their
 	// watches while no other use needs every entry. A watch that any use
@@ -389,6 +392,13 @@ func (j *platformSnapshotJournal) invalidate() {
 	j.mu.Unlock()
 }
 
+// settle marks the end of the scan that built the journal.
+func (j *platformSnapshotJournal) settle() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.settled = true
+}
+
 func (j *platformSnapshotJournal) hasCoverage() bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -470,9 +480,17 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 // watched path, so the table is read again and only those lines compared.
 // The replacement descriptor is opened before that read, so it wakes for
 // any change the read did not see.
+//
+// The comparison only shows the table as it is now. While the scan that
+// builds the journal runs, a mount that came and went could have shown it
+// another directory's entries, so any change fails the journal then. Once
+// the scan has finished, the journal reads no directory through a path
+// again: inotify and fanotify marks follow inodes, and a verification
+// compares the reopened inode. A mount that left the table as it was
+// therefore changed nothing the journal recorded.
 func (j *platformSnapshotJournal) mountsCurrent(ctx context.Context) (bool, error) {
 	quiet, err := snapshotMountsCurrent(ctx, j.mountFD)
-	if quiet || err != nil {
+	if quiet || err != nil || !j.settled {
 		return quiet, err
 	}
 	next, err := unix.Open("/proc/self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
@@ -526,7 +544,10 @@ func selectRelevantMounts(table string, roots []string) []string {
 	}
 	var relevant []string
 	for line := range strings.SplitSeq(table, "\n") {
-		fields := strings.Fields(line)
+		// The kernel separates fields with single ASCII spaces and escapes
+		// only space, tab, newline and backslash in paths, so a path can
+		// hold other Unicode spaces that strings.Fields would split at.
+		fields := strings.Split(line, " ")
 		if len(fields) < 5 {
 			continue
 		}
