@@ -86,7 +86,9 @@ func repository(t testing.TB) string {
 	writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/shared\n\ngo 1.26.0\n")
 	writeFixture(t, filepath.Join(root, "main.go"), "package shared\nfunc Parent() {}\n")
 	gitCommand(t, root, "add", ".")
-	gitCommand(t, root, "-c", "commit.gpgsign=false", "commit", "-m", "fixture")
+	// Callers add worktrees immediately. Background maintenance can prune
+	// a new worktree directory before Git writes its initialization lock.
+	gitCommand(t, root, "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "commit", "-m", "fixture")
 	return root
 }
 

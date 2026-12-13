@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strconv"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -24,26 +26,118 @@ type fanotifyFileKey struct {
 }
 
 type fanotifyFileJournal struct {
-	fd           int
+	group        *fanotifyGroup
 	maximum      int
 	proofs       map[fanotifyFileKey]snapshotFileProof
 	fsidByDevice map[uint64][2]int32
+	// opens and changed collect the events the group delivered to this
+	// journal. The group mutex guards them and revalidating.
+	opens   map[fanotifyFileKey]int
+	changed bool
+	// revalidating protects this journal's own verification opens, which
+	// it must count, from being settled by another journal.
+	revalidating bool
+}
+
+// leasedSnapshotFile is a file whose recorded content was verified while its
+// read lease excluded writers.
+type leasedSnapshotFile struct {
+	file  *os.File
+	proof snapshotFileProof
+}
+
+// fanotifyGroup is the process's one notification group for snapshot file
+// proofs. The kernel limits inode marks per user, and the journals of sibling
+// build profiles track largely the same module cache and SDK files, so a file
+// costs one mark however many journals track it. Every event reaches each
+// journal that tracks its file; an overflow reaches all of them.
+//
+// The kernel also limits the queue of an unprivileged group, by default to
+// 16384 events, and replaces what does not fit with one overflow event. One
+// package load opens thousands of the files that every journal tracks, so the
+// group reads its queue whenever it becomes readable instead of only when a
+// journal drains. Every read happens under the group mutex, so a drain, which
+// reads the rest of the queue first, never misses an event already read. The
+// reader holds the mutex for one buffer at a time, so neither a drain nor the
+// last close waits behind a queue that keeps filling.
+type fanotifyGroup struct {
+	mu sync.Mutex
+	fd int
+	// file owns fd and lets the reader wait in the runtime poller. Closing
+	// the group cancels the reader's pump with stop and then closes file,
+	// which ends its wait; done closes when the reader has returned.
+	file *os.File
+	stop context.CancelFunc
+	done chan struct{}
+	// source reads queued events; it reads fd unless a test replaces it.
+	source   func([]byte) (int, error)
+	tracking map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}
+	members  map[*fanotifyFileJournal]struct{}
+	// unmarked holds the files whose marks were removed since the queue was
+	// last found empty. Events of the removed marks may still be queued, so
+	// a journal that marks such a file again first reads the queue, which
+	// delivers those events to no one.
+	unmarked map[fanotifyFileKey]struct{}
+	// stranded holds the files whose marks could not be removed because
+	// their path no longer names the marked file. Such a mark keeps queueing
+	// events for no journal, so a journal that tracks the file again reads
+	// the queue first.
+	stranded map[fanotifyFileKey]struct{}
+	buffer   [64 << 10]byte
+}
+
+// fanotifyStrandedLimit is how many unremovable marks a shared group may
+// collect before new journals get a group of their own. The kernel limits
+// marks per user, and a stranded mark lasts until its group closes, which
+// happens only after its last journal closes.
+var fanotifyStrandedLimit = 4096
+
+// Lock order: platform journal, then sharedFanotify, then the group.
+var sharedFanotify struct {
+	mu    sync.Mutex
+	group *fanotifyGroup
 }
 
 func newFanotifyFileJournal(maximum int) *fanotifyFileJournal {
-	fd, err := unix.FanotifyInit(
-		unix.FAN_CLASS_NOTIF|unix.FAN_REPORT_FID|unix.FAN_CLOEXEC|unix.FAN_NONBLOCK,
-		unix.O_RDONLY|unix.O_LARGEFILE|unix.O_CLOEXEC,
-	)
-	if err != nil {
-		return nil
+	sharedFanotify.mu.Lock()
+	defer sharedFanotify.mu.Unlock()
+	group := sharedFanotify.group
+	if group == nil {
+		fd, err := unix.FanotifyInit(
+			unix.FAN_CLASS_NOTIF|unix.FAN_REPORT_FID|unix.FAN_CLOEXEC|unix.FAN_NONBLOCK,
+			unix.O_RDONLY|unix.O_LARGEFILE|unix.O_CLOEXEC,
+		)
+		if err != nil {
+			return nil
+		}
+		// #nosec G115 -- A successfully created Linux file descriptor is nonnegative.
+		file := os.NewFile(uintptr(fd), "fanotify")
+		raw, err := file.SyscallConn()
+		if err != nil {
+			_ = file.Close() //nolint:errcheck // A group that has no marks has nothing to flush.
+			return nil
+		}
+		reading, stop := context.WithCancel(context.Background())
+		group = &fanotifyGroup{fd: fd, file: file, stop: stop, done: make(chan struct{}),
+			source:   func(buffer []byte) (int, error) { return unix.Read(fd, buffer) },
+			tracking: make(map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}),
+			members:  make(map[*fanotifyFileJournal]struct{}),
+			unmarked: make(map[fanotifyFileKey]struct{}),
+			stranded: make(map[fanotifyFileKey]struct{})}
+		sharedFanotify.group = group
+		go group.read(reading, raw)
 	}
-	return &fanotifyFileJournal{
-		fd:           fd,
+	journal := &fanotifyFileJournal{
+		group:        group,
 		maximum:      maximum,
 		proofs:       make(map[fanotifyFileKey]snapshotFileProof),
 		fsidByDevice: make(map[uint64][2]int32),
+		opens:        make(map[fanotifyFileKey]int),
 	}
+	group.mu.Lock()
+	group.members[journal] = struct{}{}
+	group.mu.Unlock()
+	return journal
 }
 
 func (j *fanotifyFileJournal) supports(path string) bool {
@@ -51,22 +145,83 @@ func (j *fanotifyFileJournal) supports(path string) bool {
 	return err == nil
 }
 
-func (j *fanotifyFileJournal) add(file *os.File, path string, info fs.FileInfo, fingerprint Fingerprint) bool {
+// add marks the leased file for this journal. A file another journal already
+// tracks keeps its mark, and this journal receives its later events as well.
+func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path string, info fs.FileInfo, fingerprint Fingerprint) bool {
 	key, ok := j.fileKey(file, info)
 	if !ok {
 		return false
 	}
+	group := j.group
+	group.mu.Lock()
+	defer group.mu.Unlock()
 	if _, exists := j.proofs[key]; exists {
 		return true
 	}
 	if len(j.proofs) >= j.maximum {
 		return false
 	}
-	if err := unix.FanotifyMark(j.fd, unix.FAN_MARK_ADD, snapshotFanotifyMask, int(file.Fd()), ""); err != nil {
-		return false
+	proof := snapshotFileProof{path: path, info: info, fingerprint: fingerprint}
+	trackers := group.tracking[key]
+	if len(trackers) == 0 {
+		_, unmarked := group.unmarked[key]
+		_, stranded := group.stranded[key]
+		if unmarked || stranded {
+			// An event of the file's previous mark may still be queued; it
+			// must not reach this journal, whose scan already saw the file.
+			if err := group.pump(ctx); err != nil {
+				return false
+			}
+		}
+		if err := unix.FanotifyMark(group.fd, unix.FAN_MARK_ADD, snapshotFanotifyMask, int(file.Fd()), ""); err != nil {
+			return false
+		}
+		delete(group.stranded, key)
+		trackers = make(map[*fanotifyFileJournal]struct{})
+		group.tracking[key] = trackers
+	} else {
+		// The scan opened the file before this journal tracked it, as it
+		// would have before a mark of its own existed. Deliver that open
+		// only to the journals already tracking the file, and settle it for
+		// them while the lease still proves the content.
+		if err := group.pump(ctx); err != nil {
+			return false
+		}
+		if snapshotReadLeaseCurrent(file) {
+			group.settle(j, key, proof)
+		}
 	}
-	j.proofs[key] = snapshotFileProof{path: path, info: info, fingerprint: fingerprint}
+	trackers[j] = struct{}{}
+	j.proofs[key] = proof
 	return true
+}
+
+// settle discards the opens of key queued for other journals whose proof
+// records the content that verifier has just verified under a read lease that
+// is still current. Every such open happened before the lease was checked: a
+// writer among them would hold the file open and so prevent or break the
+// lease, or would have closed it and emitted a change event of its own.
+// Without this, overlapping journals would revalidate each other's
+// verification opens forever. The caller holds the group mutex.
+func (g *fanotifyGroup) settle(verifier *fanotifyFileJournal, key fanotifyFileKey, proof snapshotFileProof) {
+	for member := range g.tracking[key] {
+		if member == verifier || member.revalidating {
+			continue
+		}
+		recorded, ok := member.proofs[key]
+		if ok && sameSnapshotFile(recorded.info, proof.info) &&
+			recorded.fingerprint.Digest == proof.fingerprint.Digest &&
+			recorded.fingerprint.Size == proof.fingerprint.Size &&
+			recorded.fingerprint.HeaderBytes == proof.fingerprint.HeaderBytes {
+			delete(member.opens, key)
+		}
+	}
+}
+
+func (j *fanotifyFileJournal) setRevalidating(revalidating bool) {
+	j.group.mu.Lock()
+	j.revalidating = revalidating
+	j.group.mu.Unlock()
 }
 
 func (j *fanotifyFileJournal) fileKey(file *os.File, info fs.FileInfo) (fanotifyFileKey, bool) {
@@ -91,55 +246,161 @@ func (j *fanotifyFileJournal) fileKey(file *os.File, info fs.FileInfo) (fanotify
 	return fanotifyFileKey{fsid: fsid, handleType: handle.Type(), handle: string(handle.Bytes())}, true
 }
 
-func (j *fanotifyFileJournal) drain(ctx context.Context, buffer []byte) (map[fanotifyFileKey]int, bool, error) {
-	opens := make(map[fanotifyFileKey]int)
-	for {
-		if err := ctx.Err(); err != nil {
+// drain returns the opens of tracked files and whether any other event, an
+// overflow or an unreadable event reached this journal since the last drain.
+// The opens of the leased files are settled for the other journals.
+func (j *fanotifyFileJournal) drain(ctx context.Context, leased []leasedSnapshotFile) (map[fanotifyFileKey]int, bool, error) {
+	group := j.group
+	group.mu.Lock()
+	defer group.mu.Unlock()
+	if err := group.pump(ctx); err != nil {
+		if !errors.Is(err, errFanotifyQueueBusy) {
 			return nil, false, err
 		}
-		count, err := unix.Read(j.fd, buffer)
+		// A change may still be queued, so this journal cannot prove
+		// freshness now; its caller scans instead.
+		j.changed = true
+	}
+	for _, verified := range leased {
+		key, ok := j.fileKey(verified.file, verified.proof.info)
+		if ok && snapshotReadLeaseCurrent(verified.file) {
+			group.settle(j, key, verified.proof)
+		}
+	}
+	opens, changed := j.opens, j.changed
+	j.opens, j.changed = make(map[fanotifyFileKey]int), false
+	return opens, changed, nil
+}
+
+// read empties the queue each time it becomes readable until the group
+// closes. It takes the group mutex for each buffer and reads on until the
+// queue is empty, because the poller reports only that the queue became
+// readable. A failed read has marked every journal changed and stops the
+// reader. So does a descriptor that cannot wait in the poller; in both cases
+// the drains still read the queue for themselves and see an overflow.
+func (g *fanotifyGroup) read(ctx context.Context, raw syscall.RawConn) {
+	defer close(g.done)
+	//nolint:errcheck // Closing the group ends the wait with an error, and every other ending is covered above.
+	_ = raw.Read(func(uintptr) bool {
+		for ctx.Err() == nil {
+			g.mu.Lock()
+			empty, err := g.readBuffer()
+			g.mu.Unlock()
+			if err != nil {
+				return true
+			}
+			if empty {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// fanotifyPumpBuffers bounds one synchronous pump. A full queue of the
+// default 16384 events fits in about sixteen buffers, so a pump that reads
+// this many has found a queue that keeps filling, and holding the group mutex
+// longer would hold off the drains and closes of every other journal.
+const fanotifyPumpBuffers = 256
+
+// errFanotifyQueueBusy reports a pump that stopped at its bound before the
+// queue was empty. The events still queued are delivered later, but the
+// caller cannot tell whether one of them is a change.
+var errFanotifyQueueBusy = errors.New("the fanotify queue kept filling")
+
+// pump reads every queued event and delivers it to the journals that track
+// its file, up to fanotifyPumpBuffers buffers. The caller holds the group
+// mutex.
+func (g *fanotifyGroup) pump(ctx context.Context) error {
+	for range fanotifyPumpBuffers {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		empty, err := g.readBuffer()
+		if err != nil || empty {
+			return err
+		}
+	}
+	return errFanotifyQueueBusy
+}
+
+// readBuffer reads and delivers one buffer of queued events and reports
+// whether the queue was empty. The caller holds the group mutex.
+func (g *fanotifyGroup) readBuffer() (bool, error) {
+	for {
+		count, err := g.source(g.buffer[:])
 		switch {
 		case count > 0:
-			for offset := 0; offset < count; {
-				if count-offset < unix.FAN_EVENT_METADATA_LEN {
-					return nil, false, fmt.Errorf("short fanotify metadata: %d bytes", count-offset)
-				}
-				event := buffer[offset:count]
-				eventLength := int(binary.NativeEndian.Uint32(event[0:4]))
-				metadataLength := int(binary.NativeEndian.Uint16(event[6:8]))
-				if event[4] != unix.FANOTIFY_METADATA_VERSION || eventLength < metadataLength ||
-					metadataLength < unix.FAN_EVENT_METADATA_LEN || eventLength > len(event) {
-					return nil, false, errors.New("invalid fanotify metadata")
-				}
-				mask := binary.NativeEndian.Uint64(event[8:16])
-				reportedFD := fanotifyInt32(event[16:20])
-				if reportedFD >= 0 {
-					if closeErr := unix.Close(int(reportedFD)); closeErr != nil {
-						return nil, false, closeErr
-					}
-				}
-				if mask&unix.FAN_Q_OVERFLOW != 0 {
-					return opens, true, nil
-				}
-				key, ok := fanotifyEventKey(event[:eventLength], metadataLength)
-				if !ok {
-					return opens, true, nil
-				}
-				if mask&^uint64(unix.FAN_OPEN) != 0 {
-					return opens, true, nil
-				}
-				opens[key]++
-				offset += eventLength
-			}
-		case err == nil:
-			continue
+			return false, g.deliver(g.buffer[:count])
 		case errors.Is(err, unix.EINTR):
-			continue
+			// Let the caller count the attempt, check its context and, in
+			// the reader, release the mutex before trying again.
+			return false, nil
 		case errors.Is(err, unix.EAGAIN), errors.Is(err, unix.EWOULDBLOCK):
-			return opens, false, nil
+			// Every event of a removed mark has been delivered by now.
+			clear(g.unmarked)
+			return true, nil
+		case err == nil:
+			g.everyone()
+			return false, errors.New("empty fanotify read")
 		default:
-			return nil, false, err
+			g.everyone()
+			return false, err
 		}
+	}
+}
+
+// deliver hands each event in data to the journals that track its file. An
+// overflow, which stands for events the kernel dropped, and an event without a
+// file the group can identify reach every journal. Malformed metadata reaches
+// every journal too and ends the read, because the events after it cannot be
+// found. The caller holds the group mutex.
+func (g *fanotifyGroup) deliver(data []byte) error {
+	for offset := 0; offset < len(data); {
+		if len(data)-offset < unix.FAN_EVENT_METADATA_LEN {
+			g.everyone()
+			return fmt.Errorf("short fanotify metadata: %d bytes", len(data)-offset)
+		}
+		event := data[offset:]
+		eventLength := int(binary.NativeEndian.Uint32(event[0:4]))
+		metadataLength := int(binary.NativeEndian.Uint16(event[6:8]))
+		if event[4] != unix.FANOTIFY_METADATA_VERSION || eventLength < metadataLength ||
+			metadataLength < unix.FAN_EVENT_METADATA_LEN || eventLength > len(event) {
+			g.everyone()
+			return errors.New("invalid fanotify metadata")
+		}
+		mask := binary.NativeEndian.Uint64(event[8:16])
+		reportedFD := fanotifyInt32(event[16:20])
+		if reportedFD >= 0 {
+			if closeErr := unix.Close(int(reportedFD)); closeErr != nil {
+				g.everyone()
+				return closeErr
+			}
+		}
+		offset += eventLength
+		if mask&unix.FAN_Q_OVERFLOW != 0 {
+			g.everyone()
+			continue
+		}
+		key, ok := fanotifyEventKey(event[:eventLength], metadataLength)
+		if !ok {
+			g.everyone()
+			continue
+		}
+		for member := range g.tracking[key] {
+			if mask&^uint64(unix.FAN_OPEN) != 0 {
+				member.changed = true
+			} else {
+				member.opens[key]++
+			}
+		}
+	}
+	return nil
+}
+
+func (g *fanotifyGroup) everyone() {
+	for member := range g.members {
+		member.changed = true
 	}
 }
 
@@ -179,10 +440,71 @@ func fanotifyInt32(data []byte) int32 {
 }
 
 func (j *fanotifyFileJournal) close() error {
-	if j == nil || j.fd < 0 {
+	if j == nil || j.group == nil {
 		return nil
 	}
-	err := unix.Close(j.fd)
-	j.fd = -1
+	group := j.group
+	j.group = nil
+	sharedFanotify.mu.Lock()
+	group.mu.Lock()
+	delete(group.members, j)
+	if len(group.members) > 0 {
+		for key, proof := range j.proofs {
+			trackers := group.tracking[key]
+			delete(trackers, j)
+			if len(trackers) == 0 {
+				delete(group.tracking, key)
+				if group.unmark(key, proof.path) {
+					group.unmarked[key] = struct{}{}
+				} else {
+					group.stranded[key] = struct{}{}
+				}
+			}
+		}
+		if len(group.stranded) >= fanotifyStrandedLimit && sharedFanotify.group == group {
+			// Stop sharing the group; it closes with its last journal and
+			// takes the stranded marks with it.
+			sharedFanotify.group = nil
+		}
+		group.mu.Unlock()
+		sharedFanotify.mu.Unlock()
+		return nil
+	}
+	if sharedFanotify.group == group {
+		sharedFanotify.group = nil
+	}
+	group.mu.Unlock()
+	sharedFanotify.mu.Unlock()
+	// Closing the group removes every mark at once. The reader may be waiting
+	// for the group mutex, so neither lock is held here. Canceling its pump
+	// first bounds the wait for it while events are still arriving.
+	group.stop()
+	err := group.file.Close()
+	<-group.done
 	return err
+}
+
+// unmark removes the mark of a file no journal tracks any more and reports
+// whether it could. The path must still name the marked file; otherwise the
+// mark stays until the group closes, because removing it could drop another
+// file's mark. An O_PATH descriptor emits no open event for the journals that
+// remain, and the mark is removed through its magic link, which names exactly
+// the checked file.
+func (g *fanotifyGroup) unmark(key fanotifyFileKey, path string) bool {
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(fd) //nolint:errcheck // A read-only descriptor opened only to name the mark has nothing to flush.
+	var statfs unix.Statfs_t
+	handle, _, err := unix.NameToHandleAt(fd, "", unix.AT_EMPTY_PATH)
+	if err != nil || unix.Fstatfs(fd, &statfs) != nil || statfs.Fsid.Val != key.fsid ||
+		handle.Type() != key.handleType || string(handle.Bytes()) != key.handle {
+		return false
+	}
+	// #nosec G115 -- A successfully opened Linux file descriptor is nonnegative.
+	target := "/proc/self/fd/" + strconv.FormatUint(uint64(fd), 10)
+	err = unix.FanotifyMark(g.fd, unix.FAN_MARK_REMOVE, snapshotFanotifyMask, unix.AT_FDCWD, target)
+	// The kernel reports a mark it already dropped as missing.
+	return err == nil || errors.Is(err, unix.ENOENT)
 }

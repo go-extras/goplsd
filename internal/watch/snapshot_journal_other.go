@@ -12,6 +12,7 @@ type platformSnapshotJournal struct{}
 
 func newPlatformSnapshotJournal(Options) *platformSnapshotJournal { return nil }
 func (*platformSnapshotJournal) watchDirectory(string)            {}
+func (*platformSnapshotJournal) watchDirectoryFor(string, string) {}
 func (*platformSnapshotJournal) invalidate()                      {}
 func (*platformSnapshotJournal) hasCoverage() bool                { return false }
 func (*platformSnapshotJournal) watchFile(context.Context, *os.Root, string, string, fs.FileInfo, fs.FileInfo, Fingerprint) error {

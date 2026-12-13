@@ -1792,6 +1792,196 @@ python3 scripts/acceptance_kubernetes.py --prepared "$prepared" \
   --go "$go" --log-dir "$logs" --output "$result"
 ```
 
+`scripts/acceptance_tailscale.py` (#248) checks platform and feature-profile
+isolation on the pinned Tailscale source in one owned service. Pass one
+`--scope` and `--oracle` pair per prepared profile: `linux-amd64`,
+`linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64` and `no-ssh`
+(`ts_omit_ssh`). Before any agent starts, each profile is bound to its oracle
+as in `campaign-replay`, Go lists its condregister membership again, and the
+offline attach preflight must pass for its target and tags: `go list -m -json
+all` when `go.mod` has a local replacement, then `go list -e -json ./...`. A
+profile that is missing or fails this check is BLOCKED with the remedy
+`prepare-profile --native-preflight`. The prepared module caches are then
+linked into one shared cache, and each profile must pass the preflight again
+and select the same files from it. Otherwise the profile keys would differ by
+`GOMODCACHE` alone, and a key that ignored the target or the tags would go
+unnoticed. The prepared checkout stays read-only under the guard, and
+`--output`, `--budget-output` and `--log-dir` must lie outside it. Edits go to
+disposable worktrees made from a commit of its exact bytes, and every worktree
+must end with those bytes. The worktrees are removed with their Git entries on
+exit. Entries of other worktrees stay, also when their directory is missing.
+Cleanup problems are recorded in `worktreeCleanup`.
+
+The `checkouts` cell also compares the type, size, inode, modification time
+and change time of every shared module-cache file before the service starts and
+after it ends. A file that was changed, replaced or removed fails the cell and
+is named in `moduleCacheChanges`; a new file, such as Go's lock file, is not
+judged. The shared cache hard-links the prepared caches, and a new or removed
+link moves the change time, so no other run may use the same prepared caches at
+the same time. A record without `moduleCacheChanges` comes from a driver that
+did not compare the cache.
+
+Each cell has its own verdict, and each acceptance criterion of the issue is
+reduced from named cells. A criterion without evidence is BLOCKED, never PASS.
+Anything that goes wrong before the product phase, including an oracle that
+disagrees with the frozen fixture, is BLOCKED. After it starts, a wrong answer
+or an unexplained error fails its cell and stops the run, and every cell not
+reached is BLOCKED. Every exit writes the result file, with input digests and
+host identity recorded first. It replaces an earlier file only once it is
+complete. If the file system refuses it, the driver says so on standard error
+and exits with 1. A refused attach with `timeout` or `not_ready`
+is retried through a new `goplsd mcp` process, and the rows of refused reads
+are left out of the timing trace. An attach, a first read, a reconnect, a
+refusal or a followed change that arrives only after its `--timeout` fails.
+- `concurrent` attaches every profile to the prepared checkout, compares the
+  first answers and the warm rounds with the profile's oracle, and then sends
+  strict batches in rotating profile order. Two profiles may never share a
+  profile key, and two checkout and profile pairs may never share a context.
+  `platform` and `feature` judge the Windows and SSH definition files from
+  these answers. The condregister membership in `feature` comes from Go on
+  both sides, so a mismatch is BLOCKED; goplsd's own view of it is not probed.
+- `worktrees` adds Linux, Darwin and Windows contexts on separate worktrees,
+  plus a Linux context on the Windows worktree. The answers must stay inside
+  each worktree.
+- `featureLevels` registers `GOAMD64=v3` and `GOARM64=v8.1`, records the
+  SDK default, and reuses the base oracle only when the level selects the
+  same files. A level that selects other files or equals the SDK default is
+  BLOCKED.
+- `unsupportedTarget` registers `freebsd/amd64`, which must be refused with
+  `unsupported_index_profile` and without a native fallback.
+- `alternateSDK` needs `--alternate-go`, a second verified SDK with another
+  Go version. Its own private gopls answers the oracle queries over the shared
+  module cache, and it must get its own profile key. Its oracle must match the
+  pinned definition files and the primary oracle on every checkout probe;
+  only the standard-library probe may differ. Otherwise, or without the
+  option, the cell is BLOCKED.
+- `platformEdit` inserts a comment line into the Windows file of one
+  worktree. The Windows context there must publish a successor generation
+  with shifted answers, while the Linux context in the same worktree and the
+  Windows context on the prepared checkout keep their contexts and answers.
+- `intentionalFailure` adds an undefined name to that Windows file. Private
+  gopls reports it first. The resident and a new Windows client must be
+  refused with `workspace_load_failed`, native `go_diagnostics` must report
+  the error only for the edited Windows build, and the other contexts keep
+  answering. Those diagnostics start three private gopls under the daemon,
+  which go on working after they answered. The driver waits up to 120 seconds
+  until the daemon and its children use less than 0.2 cores for 2 seconds, and
+  records the wait in `beforeRepair` with the processes that used the most
+  processor time during it, by command name; the calibration also starts its
+  recovery with idle processes. If they never become idle, the repair is timed
+  anyway.
+  After the repair a new client must recover first; then the old client is
+  watched as below.
+- `profileChange` gives `linux-amd64` the `no-ssh` settings through `goplsd
+  project update`. Every open connection is watched: it may wait while not
+  ready, follow the current state, or report a retired-binding error. After
+  such an error it is asked again for up to 10 seconds, and at least once,
+  and an answer from the old state fails. A connection of the changed name
+  must retire and never answer. The changed name must get a new profile key,
+  and the original settings are restored afterward.
+- `restart` drains the store, starts a second service on it, and requires
+  every profile, feature level and alternate SDK to return its own answers.
+  The views reconnect one at a time, and each must answer without a type
+  check or a store error; the service as a whole must report store hits. A
+  failed or dropped save in the first lifetime fails the cell, and a store
+  that saved nothing blocks it.
+- `sdk` requires that `goplsd doctor` reports the verified SDK's path and
+  version for every profile, that the service ran with `GOTOOLCHAIN=local`
+  and `GOPROXY=off`, and that no toolchain module appeared in a prepared or
+  shared module cache. A wrong path or version fails, also when `doctor` did
+  not report another profile. The repository's `tool/go` wrapper is recorded
+  but not run.
+- `performance` compares the slowest first answer, warm p95, peak memory and
+  recovery with a budget passed through `--budget`. The budget must name the
+  candidate's digest and be frozen before the run starts. Without one the
+  cell is BLOCKED. A value over its limit fails, also when another metric was
+  not measured.
+
+The analysis target is labeled host or cross target; no target binary is
+run. LSP clients and the native catalog are left to `campaign-replay`. The
+type error uses only one platform file, and host-specific native tools on
+release hosts are not covered.
+
+Freeze the budget first with `--calibrate`, an oracle-only run on the host
+that will run the candidate, with the same prepared profiles and
+`--warm-repeats`. It never starts goplsd: `--broker` only supplies the
+candidate digest. Every pinned profile must be bound, pass the offline
+preflight and load from the shared module cache, as above. Each profile's
+independent private gopls then answers that profile's queries on the
+prepared checkout and is timed as `concurrent` times a client. The trace
+starts before the process, so the first correct answer includes its start
+and initial load, and the warm rounds give the p95 values (a p95 needs 20
+warm samples per operation; the pinned queries reach that from two warm
+rounds). Each oracle keeps running while the later profiles are measured,
+and every trace samples all running oracles, because each `concurrent` trace
+samples the one daemon that keeps every earlier profile attached. The oracle
+processes share one empty Go build cache, as the service does.
+
+Recovery is measured with a resident private gopls, because the candidate
+recovers in a daemon that is already loaded. The six profile oracles keep
+running on the prepared checkout and stay in the trace. One more private
+gopls serves `windows-amd64` on the Windows worktree for both recoveries.
+Before each edit it must return the frozen answers. The driver then writes
+the `platformEdit` comment line or the `intentionalFailure` undefined name
+and reports the change through `workspace/didChangeWatchedFiles`, since gopls
+leaves file watching to its client. The same process must show that it
+followed the edit: the answers shifted by the inserted line, or the type
+error in the diagnostics it publishes together with answers that differ from
+the frozen ones. A separate `gopls check` confirms the type error. The driver
+restores the file, starts the timer, reports the change again, and stops the
+timer at the end of the first complete pass that returns every frozen answer.
+A rejected pass is asked again after 0.2 seconds, as in the candidate's
+recovery, and `--timeout` limits the wait. A resident process that misses an
+edit or a restore blocks the calibration. The raw file describes the method
+in `recoveryMethod` and lists the loaded processes in
+`samples.recoveryResident`. At this point the candidate's daemon also holds
+the other worktree contexts, the feature levels and the alternate SDK; the
+calibration does not load counterparts for them.
+
+The slowest value of each metric over the profiles and both recoveries is
+reduced as the candidate's is. Peak memory comes from the profile traces
+only, on both sides.
+
+The budget is then frozen automatically by the owner's rule: every time
+limit is twice the oracle's value, peak memory 1.5 times, and recovery
+twice the oracle's recovery, each rounded up to an integer. All five
+budgeted metrics have an oracle measurement, so none is left out. The
+artifact-store restart has no oracle counterpart, but it is not a budgeted
+metric; its timings stay in the `restart` cell. `--output` receives the
+raw calibration: the tool, scope, private gopls identity, input and catalog
+digests, host facts, load averages and every trace. `--budget-output`
+receives the budget in the format `--budget` reads, with `baselineSHA256`
+(the digest of the raw file), `rule`, the oracle values under `oracle`,
+`candidateSHA256` and `frozenAt`. A missing metric, an oracle that disagrees
+with its record, a missing profile or an existing budget file writes no
+budget; the raw file is BLOCKED with the reason and the exit status is 1.
+The budget binds only the candidate digest and the time it was frozen, so
+the host, profiles and warm repeats of the candidate run must match the raw
+calibration.
+
+```sh
+python3 scripts/acceptance_tailscale.py --calibrate --prepared "$prepared" \
+  --scope "$linux_amd64_scope" --oracle "$linux_amd64_oracle" \
+  --scope "$linux_arm64_scope" --oracle "$linux_arm64_oracle" \
+  --scope "$darwin_amd64_scope" --oracle "$darwin_amd64_oracle" \
+  --scope "$darwin_arm64_scope" --oracle "$darwin_arm64_oracle" \
+  --scope "$windows_amd64_scope" --oracle "$windows_amd64_oracle" \
+  --scope "$no_ssh_scope" --oracle "$no_ssh_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --output "$calibration" --budget-output "$budget"
+
+python3 scripts/acceptance_tailscale.py --prepared "$prepared" \
+  --scope "$linux_amd64_scope" --oracle "$linux_amd64_oracle" \
+  --scope "$linux_arm64_scope" --oracle "$linux_arm64_oracle" \
+  --scope "$darwin_amd64_scope" --oracle "$darwin_amd64_oracle" \
+  --scope "$darwin_arm64_scope" --oracle "$darwin_arm64_oracle" \
+  --scope "$windows_amd64_scope" --oracle "$windows_amd64_oracle" \
+  --scope "$no_ssh_scope" --oracle "$no_ssh_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --alternate-go "$alternate_go" --budget "$budget" \
+  --log-dir "$logs" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
