@@ -57,16 +57,20 @@ type leasedSnapshotFile struct {
 // package load opens thousands of the files that every journal tracks, so the
 // group reads its queue whenever it becomes readable instead of only when a
 // journal drains. Every read happens under the group mutex, so a drain, which
-// reads the rest of the queue first, never misses an event already read.
+// reads the rest of the queue first, never misses an event already read. The
+// reader holds the mutex for one buffer at a time, so neither a drain nor the
+// last close waits behind a queue that keeps filling.
 type fanotifyGroup struct {
 	mu sync.Mutex
 	fd int
 	// file owns fd and lets the reader wait in the runtime poller. Closing
 	// the group cancels the reader's pump with stop and then closes file,
 	// which ends its wait; done closes when the reader has returned.
-	file     *os.File
-	stop     context.CancelFunc
-	done     chan struct{}
+	file *os.File
+	stop context.CancelFunc
+	done chan struct{}
+	// source reads queued events; it reads fd unless a test replaces it.
+	source   func([]byte) (int, error)
 	tracking map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}
 	members  map[*fanotifyFileJournal]struct{}
 	buffer   [64 << 10]byte
@@ -99,6 +103,7 @@ func newFanotifyFileJournal(maximum int) *fanotifyFileJournal {
 		}
 		reading, stop := context.WithCancel(context.Background())
 		group = &fanotifyGroup{fd: fd, file: file, stop: stop, done: make(chan struct{}),
+			source:   func(buffer []byte) (int, error) { return unix.Read(fd, buffer) },
 			tracking: make(map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}),
 			members:  make(map[*fanotifyFileJournal]struct{})}
 		sharedFanotify.group = group
@@ -234,17 +239,28 @@ func (j *fanotifyFileJournal) drain(ctx context.Context, leased []leasedSnapshot
 	return opens, changed, nil
 }
 
-// read pumps the queue each time it becomes readable until the group closes.
-// A failed pump has marked every journal changed and stops the reader. So
-// does a descriptor that cannot wait in the poller; in both cases the drains
-// still read the queue for themselves and see an overflow.
+// read empties the queue each time it becomes readable until the group
+// closes. It takes the group mutex for each buffer and reads on until the
+// queue is empty, because the poller reports only that the queue became
+// readable. A failed read has marked every journal changed and stops the
+// reader. So does a descriptor that cannot wait in the poller; in both cases
+// the drains still read the queue for themselves and see an overflow.
 func (g *fanotifyGroup) read(ctx context.Context, raw syscall.RawConn) {
 	defer close(g.done)
 	//nolint:errcheck // Closing the group ends the wait with an error, and every other ending is covered above.
 	_ = raw.Read(func(uintptr) bool {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		return g.pump(ctx) != nil
+		for ctx.Err() == nil {
+			g.mu.Lock()
+			empty, err := g.readBuffer()
+			g.mu.Unlock()
+			if err != nil {
+				return true
+			}
+			if empty {
+				return false
+			}
+		}
+		return true
 	})
 }
 
@@ -255,22 +271,31 @@ func (g *fanotifyGroup) pump(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		count, err := unix.Read(g.fd, g.buffer[:])
+		empty, err := g.readBuffer()
+		if err != nil || empty {
+			return err
+		}
+	}
+}
+
+// readBuffer reads and delivers one buffer of queued events and reports
+// whether the queue was empty. The caller holds the group mutex.
+func (g *fanotifyGroup) readBuffer() (bool, error) {
+	for {
+		count, err := g.source(g.buffer[:])
 		switch {
 		case count > 0:
-			if err := g.deliver(g.buffer[:count]); err != nil {
-				return err
-			}
+			return false, g.deliver(g.buffer[:count])
 		case errors.Is(err, unix.EINTR):
 			continue
 		case errors.Is(err, unix.EAGAIN), errors.Is(err, unix.EWOULDBLOCK):
-			return nil
+			return true, nil
 		case err == nil:
 			g.everyone()
-			return errors.New("empty fanotify read")
+			return false, errors.New("empty fanotify read")
 		default:
 			g.everyone()
-			return err
+			return false, err
 		}
 	}
 }

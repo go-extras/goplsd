@@ -3,6 +3,7 @@
 package watch
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -412,6 +414,67 @@ func TestFanotifyDeliverReachesEveryJournalWhenItCannotAttributeAnEvent(t *testi
 			}
 			c.Assert(tracker.opens, qt.DeepEquals, wantOpens)
 		})
+	}
+}
+
+// The reader takes the group mutex for one buffer at a time. If it kept the
+// mutex until the queue emptied, a queue that keeps filling would hold off the
+// last close, which needs the mutex before it can stop the reader, forever.
+func TestFanotifyLastCloseEndsWhileEventsKeepArriving(t *testing.T) {
+	// A pipe with unread data stays readable, and the source never reports
+	// an empty queue, so the reader never waits.
+	readable, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := writer.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := writer.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := readable.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	overflow := fanotifyTestEvent(unix.FAN_Q_OVERFLOW, nil)
+	var reads atomic.Int64
+	journal := &fanotifyFileJournal{opens: map[fanotifyFileKey]int{}}
+	reading, stop := context.WithCancel(context.Background())
+	group := &fanotifyGroup{file: readable, stop: stop, done: make(chan struct{}),
+		source: func(buffer []byte) (int, error) {
+			reads.Add(1)
+			return copy(buffer, overflow), nil
+		},
+		tracking: map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}{},
+		members:  map[*fanotifyFileJournal]struct{}{journal: {}},
+	}
+	journal.group = group
+	go group.read(reading, raw)
+	deadline := time.Now().Add(10 * time.Second)
+	for reads.Load() < 100 {
+		if time.Now().After(deadline) {
+			t.Fatal("the reader did not read")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- journal.close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the last close waited behind a queue that kept filling")
+	}
+	select {
+	case <-group.done:
+	default:
+		t.Fatal("the last close returned before the reader")
 	}
 }
 
