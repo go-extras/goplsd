@@ -2159,6 +2159,102 @@ python3 scripts/acceptance_hugo.py --prepared "$prepared" \
   --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
 ```
 
+`scripts/acceptance_go_ethereum.py` (#249) checks go-ethereum's cgo native
+routing and pure-Go isolation in one owned service. Pass the `pure-go`,
+`native-cgo` and `native-cgo-ckzg` scope and oracle pairs, prepared with
+`--native-preflight` on the measured host, because both cgo profiles analyze
+the native host with the C compiler and flags pinned in their scope.
+`pure-go` attaches through strict indexed mode; the cgo profiles, which the
+index refuses, attach through hybrid native routing. Each cgo view answers
+every selected probe but `crypto-ecdsa-dependency`, whose definition lies in
+the module cache and which hybrid navigation must refuse with
+`permission_denied`. The registration carries each profile's anchor-package
+directory filters and, for the cgo profiles, `cgo: "1"` and the pinned `CC`
+and `CGO_*` settings. Binding, the shared module cache, the read-only guard,
+the worktrees and the result rules are those of the Hugo driver above.
+Preflight also reads the cgo preamble of `crypto/secp256k1/secp256.go`, which
+must include `ext.h` from the package directory, and records gopls check
+results for the clean wrapper files, the wrapper type error and the header
+error.
+
+- `concurrent` attaches every profile to the prepared checkout through its
+  primary frontend, compares first and warm answers with each oracle, and
+  alternates at least 100 query sets: strict batches for `pure-go`, one call
+  per query for the hybrid views.
+- `pureGo` asks `pure-go` through strict indexed mode, hybrid navigation and
+  `goplsd lsp`. Every route must match the oracle and resolve `Ecrecover`,
+  `SigToPub` and `VerifySignature` into `crypto/recover_nocgo.go`; the MCP
+  routes must report the engine that `acceptance_suite.expected_probes`
+  derives from the recipe.
+- `nativeCgo` requires both cgo profiles to resolve the same probes into
+  `crypto/recover_cgo.go`, the wrapper probe into
+  `crypto/secp256k1/secp256.go`, and to report the `native-gopls` engine with
+  `native-workspace` coverage and cgo enabled. The dependency probe must be
+  refused with `permission_denied` and no fallback, and native diagnostics
+  must report no error in the clean wrapper files, as gopls check does.
+- `indexedRefusal` requires strict indexed mode to refuse both cgo profiles
+  with `unsupported_index_profile`, never with an answer, and only the
+  `pure-go` hybrid catalog to offer `goplsd_index_batch`.
+- `ckzg` asks `pure-go` and `native-cgo-ckzg` for the KZG wrapper at the same
+  time for ten rounds. Every round must resolve
+  `crypto/kzg4844/kzg4844_ckzg_nocgo.go` and
+  `crypto/kzg4844/kzg4844_ckzg_cgo.go` respectively, as each oracle does.
+- `worktrees` adds a wrapper worktree with `native-cgo` and `pure-go`, a
+  header worktree with `native-cgo` and a plain worktree with
+  `native-cgo-ckzg`.
+- `wrapperEdit` adds an undefined name after the imports of
+  `crypto/recover_cgo.go` in the wrapper worktree. The first native answer
+  after the write must come from a successor generation with the shifted
+  oracle answers. `pure-go` there and `native-cgo` on the prepared checkout
+  keep their answers, strict indexed mode still refuses with
+  `unsupported_index_profile`, and only the edited build's native diagnostics
+  may report the name. Its repair is the budgeted recovery.
+- `headerChange` appends an `#error` line to `crypto/secp256k1/ext.h` in the
+  header worktree. The native contract promises no refresh for a header, so
+  the diagnostics and answers before any reload are recorded only. The frozen
+  explicit reload is `goplsd context close` for that context followed by a new
+  client: after it the native diagnostics must report the error, and after
+  the restore a second reload must clear it and answer the oracle. Any later
+  claim of stronger C-input freshness needs a contract change first.
+- `missingCompiler` registers `native-cgo` once more as
+  `native-cgo-missing-cc`, with `CC` set to a path that does not exist. The
+  registration, the hybrid attach or each probe must be refused with
+  `invalid_configuration` or `workspace_load_failed`; any answer is a partial
+  analysis and fails the cell. The source predicts an admitted profile,
+  because nothing resolves `CC` before an attach and the barrier lists
+  packages without running cgo, so this cell is expected to fail until the
+  product checks the compiler. The result records the prediction next to the
+  observation. The registration is restored afterwards.
+- `restart` drains the store, starts a second service, and requires `pure-go`
+  to answer from restored artifacts without a type check and both cgo
+  profiles to answer their oracles natively.
+- `profiles`, `sdk`, `checkouts` and `performance` are judged as in the
+  Tailscale driver. A missing cgo profile blocks `profiles` with its exact
+  preparation error. The budget covers all three profiles and the
+  `wrapperEdit` recovery.
+
+`--calibrate` freezes the budget as the Hugo driver does: one private gopls
+per profile on the prepared checkout, all loaded, and one resident private
+gopls for `native-cgo` on the wrapper worktree, which must publish the type
+error and is timed from the restore to the first complete pass with the
+frozen answers.
+
+```sh
+python3 scripts/acceptance_go_ethereum.py --calibrate --prepared "$prepared" \
+  --scope "$pure_scope" --oracle "$pure_oracle" \
+  --scope "$cgo_scope" --oracle "$cgo_oracle" \
+  --scope "$ckzg_scope" --oracle "$ckzg_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --output "$calibration" --budget-output "$budget"
+
+python3 scripts/acceptance_go_ethereum.py --prepared "$prepared" \
+  --scope "$pure_scope" --oracle "$pure_oracle" \
+  --scope "$cgo_scope" --oracle "$cgo_oracle" \
+  --scope "$ckzg_scope" --oracle "$ckzg_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
