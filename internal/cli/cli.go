@@ -169,6 +169,10 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 			ArtifactStore: opt.artifactStore, DisableArtifactStore: opt.noArtifactStore,
 		}
 		if opt.embedded {
+			if opt.sharePackages {
+				restore := limitSharedParallelism()
+				defer restore()
+			}
 			err = service.RunEmbedded(ctx, config, opt.sharePackages)
 		} else {
 			err = service.Run(ctx, config, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})

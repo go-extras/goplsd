@@ -23,8 +23,14 @@ use. `doctor` runs the same read-only package preflight used by keeper readiness
 unless `GOGC` is set: the service keeps its indexes beside the native gopls
 processes it supervises, and the default target let its heap headroom
 dominate its memory in the etcd acceptance run. Native backends keep their
-own defaults. `serve --engine` keeps the default target, because the gopls
-core then shares the service's heap and no measurement covers that mode.
+own defaults. `serve --engine` keeps the default garbage collection target.
+On macOS arm64, `serve --engine --share-packages` limits the broker to six
+simultaneously executing Go threads unless `GOMAXPROCS` is set. This bounds
+parallel work during garbage collection and checkout scans when another
+worktree joins a busy broker. It leaves smaller limits and the environment
+of child processes alone. The shared core can reuse a relocated file set
+within a type-checking batch after the source batch finishes. The source
+file set and both workspace roots must match.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 On Windows, `go test ./internal/service -run '^TestLinkedGoSDK$'` exercises
