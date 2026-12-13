@@ -19,10 +19,12 @@ documents command examples, configuration, routing, freshness and policy limits.
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
-`serve` sets its own garbage collection target to 50 unless `GOGC` is set:
-the service keeps its indexes beside the native gopls processes it
-supervises, and the default target let its heap headroom dominate its
-memory in the etcd acceptance run. Native backends keep their own defaults.
+`serve` with a native backend sets its own garbage collection target to 50
+unless `GOGC` is set: the service keeps its indexes beside the native gopls
+processes it supervises, and the default target let its heap headroom
+dominate its memory in the etcd acceptance run. Native backends keep their
+own defaults. `serve --engine` keeps the default target, because the gopls
+core then shares the service's heap and no measurement covers that mode.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 On Windows, `go test ./internal/service -run '^TestLinkedGoSDK$'` exercises
