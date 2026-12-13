@@ -698,6 +698,14 @@ def base_commit(repository, revision, env, timeout):
                timeout=timeout)
 
 
+def diagnostic_text(result):
+    """Return the text items of a go_diagnostics result, or "" when it carries none."""
+    content = result.get("content") if isinstance(result, dict) else None
+    if not isinstance(content, list):
+        return ""
+    return "".join(item["text"] for item in content if isinstance(item, dict) and isinstance(item.get("text"), str))
+
+
 def registered_worktrees(repository, directory, env, timeout):
     """List the worktrees of repository that are registered below directory."""
     directory = directory.resolve()
@@ -1354,7 +1362,12 @@ class Story:
             # A timed-out or not yet ready attach is retried through a new launcher.
             agent = overlays.Agent(self.args, self.directory, self.env, root,
                                    ["--root", root, "--hybrid", "--profile", registered])
-            refused = agent.open()
+            # The launcher runs from construction, so a malformed reply during initialize must not leak it.
+            try:
+                refused = agent.open()
+            except BaseException:
+                agent.close()
+                raise
             if refused is None:
                 break
             agent.close()
@@ -1375,7 +1388,10 @@ class Story:
                 time.sleep(.5)
         finally:
             agent.close()
-        text = "".join(item.get("text", "") for item in (result or {}).get("content") or [] if isinstance(item, dict))
+        text = diagnostic_text(result)
+        if not text:
+            # An empty or missing payload says nothing about the error, so it cannot count as its absence.
+            raise navigation.CandidateFailure(f"native diagnostics for {checkout}/{registered} returned no text")
         return {"file": relative, "profile": registered, "checkout": checkout, "marker": UNDEFINED in text,
                 "retries": retries, "textSHA256": hashlib.sha256(text.encode()).hexdigest()}
 

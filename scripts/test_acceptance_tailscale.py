@@ -1292,7 +1292,7 @@ class DeadlineTests(unittest.TestCase):
     def test_late_native_diagnostics_fail(self):
         def tool(_name, _arguments):
             self.clock.sleep(self.SECONDS)
-            return ("ok", None, {"content": []}), False
+            return ("ok", None, {"content": [{"type": "text", "text": "No diagnostics"}]}), False
 
         agent = SimpleNamespace(open=lambda: None, tool=tool, close=lambda: None)
         with mock.patch.object(tailscale.overlays, "Agent", lambda *_args: agent):
@@ -1657,6 +1657,70 @@ class ModuleCacheTests(unittest.TestCase):
         aliases = {repository / "a/link.go": repository / "b/real.go", Path("/sdk/x.go"): Path("/sdk/y.go")}
         self.assertEqual(tailscale.rebind_aliases(aliases, repository, worktree),
                          {worktree / "a/link.go": worktree / "b/real.go", Path("/sdk/x.go"): Path("/sdk/y.go")})
+
+
+class DiagnosticTextTests(unittest.TestCase):
+    def test_only_text_items_count(self):
+        for result, text in (
+            ({"content": [{"type": "text", "text": "No diagnostics"}]}, "No diagnostics"),
+            ({"content": [{"type": "text", "text": "a"}, {"type": "image"}, "b", {"text": 3}, {"text": "c"}]}, "ac"),
+            (None, ""),
+            ({}, ""),
+            ({"content": None}, ""),
+            ({"content": "text"}, ""),
+            ({"content": []}, ""),
+            ([], ""),
+        ):
+            with self.subTest(result=result):
+                self.assertEqual(tailscale.diagnostic_text(result), text)
+
+
+class DiagnoseTests(unittest.TestCase):
+    """A hybrid diagnostic request must prove what it reports and never leak its launcher."""
+
+    class Agent:
+        instances = []
+
+        def __init__(self, *args, opened=None, result=None):
+            self.closed, self.opened, self.result = 0, opened, result
+            DiagnoseTests.Agent.instances.append(self)
+
+        def open(self):
+            if isinstance(self.opened, BaseException):
+                raise self.opened
+            return self.opened
+
+        def tool(self, name, arguments):
+            return ("ok", None, self.result), False
+
+        def close(self):
+            self.closed += 1
+
+    def diagnose(self, **agent):
+        DiagnoseTests.Agent.instances = []
+        story = tailscale.Story.__new__(tailscale.Story)
+        story.args = SimpleNamespace(timeout=5)
+        story.directory, story.env = Path("/runtime"), {}
+        story.root = lambda checkout: Path("/trees") / checkout
+        factory = lambda *args, **kwargs: DiagnoseTests.Agent(*args, **agent)
+        with mock.patch.object(tailscale.overlays, "Agent", factory):
+            return story.diagnose("linux", "linux-amd64", "atomicfile/atomicfile.go")
+
+    def test_a_malformed_initialize_reply_closes_the_launcher(self):
+        with self.assertRaises(AttributeError):
+            self.diagnose(opened=AttributeError("'list' object has no attribute 'get'"))
+        self.assertEqual([agent.closed for agent in DiagnoseTests.Agent.instances], [1])
+
+    def test_a_result_without_text_is_not_evidence_of_absence(self):
+        for result in (None, {}, {"content": []}):
+            with self.subTest(result=result), self.assertRaisesRegex(tailscale.navigation.CandidateFailure,
+                                                                       "returned no text"):
+                self.diagnose(result=result)
+            self.assertEqual([agent.closed for agent in DiagnoseTests.Agent.instances], [1])
+
+    def test_a_clean_report_records_no_marker(self):
+        row = self.diagnose(result={"content": [{"type": "text", "text": "No diagnostics"}]})
+        self.assertEqual((row["marker"], row["retries"]), (False, []))
 
 
 class WorktreeCleanupTests(unittest.TestCase):
