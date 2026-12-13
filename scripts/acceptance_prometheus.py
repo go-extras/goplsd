@@ -635,13 +635,18 @@ class Story(tailscale.Story):
             outcome = {"outcome": "MIXED", "errorCode": None, "fallback": any(row["fallback"] for row in rows.values())}
         return dict(outcome, operations=rows)
 
-    def diagnose(self, checkout, registered, relative, marker=UNDEFINED):
-        """Ask a hybrid client for native diagnostics of one file; record whether marker appears."""
+    def diagnose(self, checkout, registered, relative, marker=UNDEFINED, frontend="hybrid"):
+        """Ask a hybrid or native MCP client for native diagnostics of one file; record whether marker appears.
+
+        A hybrid client binds an indexed lease, so it is refused at attach for
+        a profile that never loaded. The native frontend has no index and
+        reports the diagnostics of any profile its backend can open.
+        """
         root = self.root(checkout)
         deadline, retries = time.monotonic() + self.args.timeout, []
+        selection = ["--root", root, *(["--hybrid"] if frontend == "hybrid" else []), "--profile", registered]
         while True:
-            agent = overlays.Agent(self.args, self.directory, self.env, root,
-                                   ["--root", root, "--hybrid", "--profile", registered])
+            agent = overlays.Agent(self.args, self.directory, self.env, root, selection)
             try:
                 refused = agent.open()
             except BaseException:
@@ -651,7 +656,7 @@ class Story(tailscale.Story):
                 break
             agent.close()
             if refused not in ATTACH_RETRY or time.monotonic() >= deadline:
-                raise navigation.CandidateFailure(f"the {checkout}/{registered} hybrid attach was refused: {refused}")
+                raise navigation.CandidateFailure(f"the {checkout}/{registered} {frontend} attach was refused: {refused}")
             retries.append(refused)
             time.sleep(.5)
         try:
@@ -670,8 +675,8 @@ class Story(tailscale.Story):
         text = tailscale.diagnostic_text(result)
         if not text:
             raise navigation.CandidateFailure(f"native diagnostics for {checkout}/{registered} returned no text")
-        return {"file": relative, "profile": registered, "checkout": checkout, "marker": marker in text,
-                "retries": retries, "textSHA256": hashlib.sha256(text.encode()).hexdigest()}
+        return {"file": relative, "profile": registered, "checkout": checkout, "frontend": frontend,
+                "marker": marker in text, "retries": retries, "textSHA256": hashlib.sha256(text.encode()).hexdigest()}
 
     # Registration.
 
@@ -892,7 +897,9 @@ class Story(tailscale.Story):
         row = {"registration": {"invalid": self.update_project("project-conflicting.json", conflicting="invalid")}}
         row["refusals"] = {"indexed": self.settled(lambda: self.attach_refusal(invalid, query)),
                            "hybrid": self.settled(lambda: self.hybrid_refusal(invalid, query))}
-        row["diagnostics"] = self.diagnose(REPOSITORY, CONFLICTING, relative, marker=REDECLARED)
+        # The hybrid refusal above is the preregistered attach result for a profile that never loaded, so the
+        # native errors come from the native frontend.
+        row["diagnostics"] = self.diagnose(REPOSITORY, CONFLICTING, relative, marker=REDECLARED, frontend="native")
         # The failure must not reach the valid profile that shares every other setting.
         row["valid"] = self.reconnect(valid)
         row["registration"]["repaired"] = self.update_project("project-repaired.json", conflicting="repaired")

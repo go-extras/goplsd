@@ -2035,8 +2035,10 @@ checkout.
   and `dedupelabels`, which select two implementations of one package.
   Private gopls must report the redeclarations for these tags and none for
   `slicelabels` alone. The product must refuse an indexed and a hybrid client
-  with `workspace_load_failed`, native diagnostics must show the
-  redeclarations, and `slice-labels` must still answer its oracle. The
+  with `workspace_load_failed`. The profile never loaded, so a hybrid client
+  is refused at attach; this is the preregistered result, and native
+  diagnostics come from a native `goplsd mcp` client instead, which must
+  show the redeclarations. `slice-labels` must still answer its oracle. The
   registration then gives the same name the `slicelabels` settings: a new
   client must answer the slicelabels oracle within `--timeout`, so a cached
   load failure fails the cell. Whether the repaired name shares the profile

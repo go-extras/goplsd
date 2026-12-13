@@ -302,6 +302,43 @@ class RegistrationTests(unittest.TestCase):
         self.assertNotIn(prometheus.CONFLICTING, story.registration()["profiles"])
 
 
+class DiagnosticsFrontendTests(unittest.TestCase):
+    def diagnose(self, **options):
+        selections = []
+
+        class Agent:
+            def __init__(self, args, directory, env, root, selection):
+                selections.append(selection)
+
+            def open(self):
+                return None
+
+            def tool(self, name, arguments):
+                text = "labels_slicelabels.go:28:7: ImplementationName redeclared in this block"
+                return ("ok", None, {"content": [{"type": "text", "text": text}]}), False
+
+            def close(self):
+                pass
+
+        story = prometheus.Story.__new__(prometheus.Story)
+        story.args, story.directory, story.env = SimpleNamespace(timeout=30), "/run", {}
+        story.repository, story.trees = Path("/repo"), {}
+        with mock.patch.object(prometheus.overlays, "Agent", Agent):
+            row = story.diagnose(prometheus.REPOSITORY, prometheus.CONFLICTING, "model/labels/labels_slicelabels.go",
+                                 marker=prometheus.REDECLARED, **options)
+        return row, selections[0]
+
+    def test_the_native_frontend_attaches_without_an_indexed_lease(self):
+        row, selection = self.diagnose(frontend="native")
+        self.assertEqual(selection, ["--root", Path("/repo"), "--profile", prometheus.CONFLICTING])
+        self.assertEqual((row["frontend"], row["marker"]), ("native", True))
+
+    def test_the_default_frontend_is_hybrid(self):
+        row, selection = self.diagnose()
+        self.assertEqual(selection, ["--root", Path("/repo"), "--hybrid", "--profile", prometheus.CONFLICTING])
+        self.assertEqual(row["frontend"], "hybrid")
+
+
 class PerformanceTests(unittest.TestCase):
     def budget(self, candidate="c", frozen=None, **limits):
         maxima = dict({"firstCorrectAnswerMs": 100, "warmDefinitionP95Ms": 10, "warmReferencesP95Ms": 10,
