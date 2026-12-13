@@ -2201,6 +2201,15 @@ overflow invalidates every journal, and one package load opens more tracked
 files than that, so the group reads its queue whenever it becomes readable
 rather than only when a journal checks freshness.
 
+When more than 64 files were opened since the last check, the journal proves
+them again in batches of 64 read leases instead of scanning the checkout. A
+batch fails the check if a file changed, lost its lease or lacks its own
+verification open. A file that another process opened while its batch verified
+it is verified again in a later batch. Right after a repair gopls reads many
+tracked files at once, so this is common. Beyond one verification of each
+opened file, these retries are bounded by the number of tracked files; past
+that bound, the observer scans the inventory.
+
 The comparison ran eight cells with the same frozen workload in the order
 inotify, fanotify, separate gopls, shared gopls, shared gopls, separate gopls,
 fanotify, inotify. Each cell ran ten active worktrees and eight warm pairs per
