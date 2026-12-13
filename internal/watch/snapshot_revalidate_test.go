@@ -128,6 +128,28 @@ func TestSnapshotRevalidationVerifiesFilesOpenedDuringABatchAgain(t *testing.T) 
 	c.Assert(fake.batches, qt.DeepEquals, []int{maxSimultaneousLeases, 10, 2})
 }
 
+// A reader such as gopls may open a file while a batch verifies it. That open
+// must not discard the whole revalidation; the file is verified again under a
+// lease of its own, and the snapshot is current once it shows one open.
+func TestSnapshotRevalidationVerifiesAFileOpenedTwiceInItsBatchAgain(t *testing.T) {
+	c := qt.New(t)
+	fake := newRevalidationFake(t)
+	reopened := -1
+	fake.extra = func(batch int, members [][]int) map[int]int {
+		if batch == 1 {
+			reopened = members[1][3]
+			return map[int]int{reopened: 1}
+		}
+		return nil
+	}
+	current, err := fake.run(openedKeys(keyRange(2*maxSimultaneousLeases)...), fake.proofs(200))
+	c.Assert(err, qt.IsNil)
+	c.Assert(current, qt.IsTrue)
+	c.Assert(reopened >= 0, qt.IsTrue)
+	c.Assert(fake.verified[reopened], qt.Equals, 2)
+	c.Assert(fake.batches, qt.DeepEquals, []int{maxSimultaneousLeases, maxSimultaneousLeases, 1})
+}
+
 func TestSnapshotRevalidationFailsClosed(t *testing.T) {
 	opens := openedKeys(keyRange(2 * maxSimultaneousLeases)...)
 	for _, tc := range []struct {
@@ -136,13 +158,16 @@ func TestSnapshotRevalidationFailsClosed(t *testing.T) {
 		setup  func(*revalidationFake)
 	}{
 		{name: "change event in a later batch", proofs: 200, setup: func(f *revalidationFake) { f.changed = 1 }},
-		{name: "second open of a batch file", proofs: 200, setup: func(f *revalidationFake) {
+		{name: "missing open of a batch file", proofs: 200, setup: func(f *revalidationFake) {
 			f.extra = func(batch int, members [][]int) map[int]int {
 				if batch == 1 {
-					return map[int]int{members[1][3]: 1}
+					return map[int]int{members[1][3]: -1}
 				}
 				return nil
 			}
+		}},
+		{name: "batch file opened again in every batch", proofs: 200, setup: func(f *revalidationFake) {
+			f.extra = func(batch int, members [][]int) map[int]int { return map[int]int{members[batch][0]: 1} }
 		}},
 		{name: "missing proof", proofs: 2*maxSimultaneousLeases - 1},
 		{name: "lost lease", proofs: 200, setup: func(f *revalidationFake) { f.lost = true }},

@@ -15,10 +15,12 @@ const maxSimultaneousLeases = 64
 // maxSimultaneousLeases files under read leases and drains its own open
 // events while the leases are held, exactly as a single batch would. An open
 // of another file reported during a batch is revalidated in a later batch, so
-// a file released by one batch and then reopened is verified again. The work
-// is bounded by the number of proofs; past that, the caller falls back to a
-// complete scan. Any change event, missing proof, failed verification, lost
-// lease or unexpected open count still makes the snapshot not current.
+// a file released by one batch and then reopened is verified again. So is a
+// file of the batch that another process opened while the batch verified it.
+// The work is bounded by the number of proofs; past that, the caller falls
+// back to a complete scan. Any change event, missing proof, failed
+// verification, lost lease or missing open of a verified file still makes the
+// snapshot not current.
 func revalidateSnapshotOpenBatches[K comparable, P any](ctx context.Context, opens map[K]int, proofs map[K]P,
 	verify func(context.Context, P) (*os.File, error), leaseCurrent func(*os.File) bool,
 	drain func() (map[K]int, bool, error)) (bool, error) {
@@ -93,10 +95,17 @@ func revalidateSnapshotBatch[K comparable, P any](ctx context.Context, batch []K
 		return false, nil, nil
 	}
 	for _, key := range batch {
-		if opened[key] != 1 {
+		switch count := opened[key]; {
+		case count < 1:
 			return false, nil, nil
+		case count == 1:
+			delete(opened, key)
+		default:
+			// Another process opened the file too. A writer would have
+			// broken the lease checked below, or reported a change, so this
+			// batch proves the file only up to that open; verify it again.
+			opened[key] = count - 1
 		}
-		delete(opened, key)
 	}
 	for _, file := range leases {
 		if !leaseCurrent(file) {
