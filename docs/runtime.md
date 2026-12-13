@@ -738,7 +738,12 @@ preflight used after keeper initialization, without starting a backend. It
 distinguishes an invalid SDK, an unavailable cache path, inputs absent from the
 selected offline module cache, a missing workspace checksum, and other package
 load failures. Each category has a fixed remediation; native stderr, source
-text, cache values and credentials stay private.
+text, cache values and credentials stay private. The preflight lists packages
+without compiling them, so it never runs cgo. When a selected package has cgo
+files, it also looks up the C compiler that `go env CC` names, using the
+profile's `PATH`, and reports a missing one as a package load failure
+(`workspace_load_failed`) instead of letting gopls answer from a partial
+analysis.
 
 `support --json` emits a local support bundle with project names and paths
 omitted by default; `--include-paths` explicitly includes them. Neither command

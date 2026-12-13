@@ -340,7 +340,7 @@ func TestPackageLoadDiagnosticRemainsPrivateAndBounded(t *testing.T) {
 	for key, value := range map[string]string{"GOENV": "off", "GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly"} {
 		environment = setEnv(environment, key, value)
 	}
-	_, err := validatePackages(t.Context(), fixtureGoExecutable(t), root, environment, nil, "")
+	_, _, err := validatePackages(t.Context(), fixtureGoExecutable(t), root, environment, nil, "")
 	if err == nil || !strings.Contains(err.Error(), "example.invalid/missing-private-import") {
 		t.Fatal("missing import diagnostic lost", err)
 	}

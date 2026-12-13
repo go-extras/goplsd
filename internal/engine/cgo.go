@@ -12,11 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/go-extras/goplsd/internal/cgocompiler"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -97,13 +97,13 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 			return inputs, err
 		}
 	}
-	inputs.search = compilerSearchPath(spec.Environment)
+	inputs.search = cgocompiler.SearchPath(spec.Environment)
 	if environment.FC == "" {
 		environment.FC = "gfortran" // the Go command supplies this default when compiling Fortran.
 	}
 	for _, command := range []string{environment.CC, environment.CXX, environment.FC} {
-		if program := compilerProgram(command); program != "" {
-			launcher, info := compilerLauncher(program, inputs.search)
+		if program := cgocompiler.Program(command); program != "" {
+			launcher, info := cgocompiler.Launcher(program, inputs.search)
 			inputs.compilers = append(inputs.compilers, cgoCompiler{program: program, launcher: launcher, info: info})
 		}
 	}
@@ -266,72 +266,11 @@ func introducedCgoSource(ctx context.Context, spec manager.Spec, previous, curre
 	return false
 }
 
-// compilerProgram reads the first argument with the Go command's quoting
-// rules: single and double quotes wrap a whole argument, with no escaping.
-func compilerProgram(command string) string {
-	const spaces = " \t\r\n"
-	command = strings.TrimLeft(command, spaces)
-	if command == "" {
-		return ""
-	}
-	if quote := command[0]; quote == '\'' || quote == '"' {
-		if end := strings.IndexByte(command[1:], quote); end >= 0 {
-			return command[1 : end+1]
-		}
-		return ""
-	}
-	if end := strings.IndexAny(command, spaces); end >= 0 {
-		return command[:end]
-	}
-	return command
-}
-
-func compilerSearchPath(environment []string) []string {
-	var path string
-	for _, item := range environment {
-		if key, value, ok := strings.Cut(item, "="); ok && (key == "PATH" || runtime.GOOS == "windows" && strings.EqualFold(key, "PATH")) {
-			path = value
-		}
-	}
-	return filepath.SplitList(path)
-}
-
-// compilerLauncher resolves an explicit program using only the profile's
-// absolute PATH directories, checking executability in the host's Go runtime.
-func compilerLauncher(name string, search []string) (string, fs.FileInfo) {
-	check := func(candidate string) (string, fs.FileInfo) {
-		launcher, err := exec.LookPath(candidate)
-		if err != nil {
-			return "", nil
-		}
-		info, err := os.Stat(launcher)
-		if err != nil || !info.Mode().IsRegular() {
-			return "", nil
-		}
-		return launcher, info
-	}
-	if filepath.IsAbs(name) {
-		return check(name)
-	}
-	if filepath.Base(name) != name {
-		return "", nil
-	}
-	for _, dir := range search {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		if launcher, info := check(filepath.Join(dir, name)); launcher != "" {
-			return launcher, info
-		}
-	}
-	return "", nil
-}
-
 // compilerChanged repeats lookup so an earlier executable appearing on PATH
 // invalidates the session even when the previous launcher remains unchanged.
 func (c *cgoInputs) compilerChanged() bool {
 	for _, compiler := range c.compilers {
-		launcher, info := compilerLauncher(compiler.program, c.search)
+		launcher, info := cgocompiler.Launcher(compiler.program, c.search)
 		if launcher != compiler.launcher || launcher != "" && (!os.SameFile(compiler.info, info) ||
 			compiler.info.Size() != info.Size() || compiler.info.Mode() != info.Mode() ||
 			!compiler.info.ModTime().Equal(info.ModTime())) {
