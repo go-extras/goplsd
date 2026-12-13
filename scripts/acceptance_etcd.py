@@ -977,6 +977,10 @@ def native_answers(args, tree):
     return answers, trace.record()
 
 
+# The verbose progress title of gopls for the diagnosis of a didOpen.
+OPENED_DIAGNOSIS = "diagnosing opened files"
+
+
 def oracle_timing(args, tree, env, expected, repeats=0, since=None):
     """Time a new private gopls over the tree as the candidate's attach is timed.
 
@@ -1002,10 +1006,12 @@ def diagnostics_timing(args, tree, env, relative):
 
     This is the oracle of the candidate's go_diagnostics of the same file in
     the same state, which computes the diagnostics of every workspace package
-    and then those of the file. The private gopls reports both through
-    verbose diagnosis progress: the whole process tree is sampled from process
-    start until the initial workspace diagnosis and every later diagnosis
-    have ended and the file has been published, without an error.
+    and then those of the file. initialize returns once the initial workspace
+    diagnosis has ended. The opened file's own diagnosis is then awaited by
+    its verbose progress: the run ends when that diagnosis and every one
+    begun after it have ended, and only a publication of the file after it
+    began counts; the last one must carry no error. The whole process tree is
+    sampled from process start.
     """
     path = tree.checkout / relative
     uri = path.as_uri()
@@ -1016,17 +1022,20 @@ def diagnostics_timing(args, tree, env, relative):
             trace.call("initialize", peer.initialize, tree.root, options=settings)
             peer.send(method="textDocument/didOpen", params={"textDocument": {
                 "uri": uri, "languageId": "go", "version": 1, "text": path.read_text(encoding="utf-8")}})
-            deadline, active, published = started + args.timeout, set(), None
-            while not (getattr(peer, "loaded", False) and not active and published is not None):
+            deadline, opened, active, published = started + args.timeout, None, set(), None
+            while opened is None or active or published is None:
                 message = peer.receive(deadline)
                 method, parameters = message.get("method"), message.get("params") or {}
                 if method == "$/progress":
-                    value = parameters.get("value") or {}
+                    token, value = parameters.get("token"), parameters.get("value") or {}
                     if value.get("kind") == "begin" and str(value.get("title", "")).startswith("diagnosing"):
-                        active.add(parameters.get("token"))
+                        if opened is None and value.get("title") == OPENED_DIAGNOSIS:
+                            opened = token
+                        if opened is not None:
+                            active.add(token)
                     elif value.get("kind") == "end":
-                        active.discard(parameters.get("token"))
-                if method == "textDocument/publishDiagnostics" and parameters.get("uri") == uri:
+                        active.discard(token)
+                if method == "textDocument/publishDiagnostics" and parameters.get("uri") == uri and opened is not None:
                     published = parameters.get("diagnostics") or []
                 peer.observe(message)
         elapsed = (time.monotonic() - started) * 1000
