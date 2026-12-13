@@ -441,10 +441,14 @@ func TestFanotifyLastCloseEndsWhileEventsKeepArriving(t *testing.T) {
 	}
 	overflow := fanotifyTestEvent(unix.FAN_Q_OVERFLOW, nil)
 	var reads atomic.Int64
+	var exhausted atomic.Bool
 	journal := &fanotifyFileJournal{opens: map[fanotifyFileKey]int{}}
 	reading, stop := context.WithCancel(context.Background())
 	group := &fanotifyGroup{file: readable, stop: stop, done: make(chan struct{}),
 		source: func(buffer []byte) (int, error) {
+			if exhausted.Load() {
+				return -1, unix.EAGAIN
+			}
 			reads.Add(1)
 			return copy(buffer, overflow), nil
 		},
@@ -453,6 +457,23 @@ func TestFanotifyLastCloseEndsWhileEventsKeepArriving(t *testing.T) {
 	}
 	journal.group = group
 	go group.read(reading, raw)
+	closed := make(chan error, 1)
+	finished := make(chan struct{})
+	var closing atomic.Bool
+	t.Cleanup(func() {
+		// After a failure, let the reader find the queue empty, so that a
+		// close stuck behind it releases sharedFanotify for later tests.
+		exhausted.Store(true)
+		if closing.Load() {
+			<-finished
+			return
+		}
+		stop()
+		if err := readable.Close(); err != nil {
+			t.Error(err)
+		}
+		<-group.done
+	})
 	deadline := time.Now().Add(10 * time.Second)
 	for reads.Load() < 100 {
 		if time.Now().After(deadline) {
@@ -461,8 +482,11 @@ func TestFanotifyLastCloseEndsWhileEventsKeepArriving(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
-	closed := make(chan error, 1)
-	go func() { closed <- journal.close() }()
+	closing.Store(true)
+	go func() {
+		defer close(finished)
+		closed <- journal.close()
+	}()
 	select {
 	case err := <-closed:
 		if err != nil {
