@@ -3101,6 +3101,7 @@ and obsolete runs for the same ref are cancelled.
 | Native tests and CLI smoke | Ubuntu on minimum and preferred Go; macOS and Windows on preferred Go; Python tooling fixtures on each platform |
 | Race detector | Ubuntu on preferred Go; internal packages |
 | Stock gopls worktree feasibility | Ubuntu on preferred Go; every qualified backend version, three real executions per version through the adapter, two same-module-path worktrees, native MCP tools, retention/retirement, and cleanup assertions |
+| Standalone engine archive | The Linux and macOS package jobs build and extract the broker alone, then run `TestEngineCLIStdio` with package sharing off and on before building private gopls |
 | Private shared service | Linux, macOS and Windows on preferred Go; qualified private backend, real IPC/process ownership, worktree isolation and CLI; `GOPLSD_REQUIRE_PRIVATE_IPC=1` makes missing IPC capability a failure |
 | `CI` | Aggregate check that succeeds only when every prerequisite job succeeded |
 
