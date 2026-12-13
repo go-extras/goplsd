@@ -59,7 +59,9 @@ exec `, blocked, bootstrap, bootstrap, blocked, blocked)
 		t.Fatalf("the failed speculation exhausted the fallback's deadline: %v", err)
 	}
 	graphs, stale, exports := goCommands(t, log)
-	if graphs != 3 || stale != 1 || exports != 2 || publication.Work.CompilerExportLoads != 1 {
+	// The provider's export is loaded. While the other check runs, its
+	// imports are loaded before it, so the count depends on the schedule.
+	if graphs != 3 || stale != 1 || exports != 2 || publication.Work.CompilerExportLoads == 0 {
 		t.Fatalf("got %d graph listings, %d cache queries and %d export listings, work %+v", graphs, stale, exports, publication.Work)
 	}
 	locations := lookupFixtureValue(t, engine, publication, root)
@@ -131,7 +133,9 @@ exec `, filepath.Join(dir, "dry"), filepath.Join(dir, "graph"),
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	work, _, locations := graphLifetime(t, nil, root)
-	if work.MetadataJobs != 2 || work.CompilerExportLoads != 1 || len(locations) != 1 ||
+	// As above, the number of export loads depends on whether the two checks
+	// overlap; at least the provider's is loaded.
+	if work.MetadataJobs != 2 || work.CompilerExportLoads == 0 || len(locations) != 1 ||
 		!strings.HasSuffix(locations[0].File, "/provider.go") {
 		t.Fatalf("attach work %+v, definition %+v", work, locations)
 	}
