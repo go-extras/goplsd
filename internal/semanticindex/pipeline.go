@@ -14,9 +14,9 @@ import (
 // The key of a package covers the API of its imports, so a build checks a
 // package only after its imports. Packages that do not depend on each other
 // are checked at the same time; see dispatcher. Two other parts of the work
-// run beside the checks: reading and parsing the packages that follow, and
-// indexing the facts of the packages already checked. All three share the
-// CPU slots of the build.
+// run beside the checks: indexing the facts of the packages already checked,
+// and reading and parsing the pending dependencies that the dispatcher checks
+// one at a time. All three share the CPU slots of the build.
 
 const (
 	// parseAheadAfter is the number of packages in a row that a build must
@@ -76,9 +76,11 @@ type parsedPackage struct {
 	stats   Work
 }
 
-// parseAhead reads and parses the packages that a build is about to check.
-// Only the dispatcher of the build calls its methods; a worker waits for a
-// claimed package with parsedPackage.result.
+// parseAhead reads and parses the packages that a build is about to check one
+// at a time, in the order it gives: the pending dependencies that the
+// dispatcher checks from source. The workers of a build read and parse their
+// own packages, so the build itself does not parse ahead. Only the dispatcher
+// calls its methods.
 type parseAhead struct {
 	builder keyBuilder
 	order   []packageInput
@@ -165,28 +167,13 @@ func (a *parseAhead) miss(i int) {
 // not reported: the caller then reads and parses the package itself and gets
 // the same failure in the order of the build.
 func (a *parseAhead) take(i int, stats *Work) *parsedPackage {
-	return a.claim(i).result(stats)
-}
-
-// claim hands the package at position i, which may still be parsing, to the
-// check that needs it, or returns nil if it was not parsed ahead.
-func (a *parseAhead) claim(i int) *parsedPackage {
 	if a == nil || a.parsed[i] == nil {
 		return nil
 	}
 	pkg := a.parsed[i]
 	delete(a.parsed, i)
-	a.bytes -= pkg.size
-	return pkg
-}
-
-// result waits for a claimed package and adds its counters to stats. It
-// returns nil when the package was not parsed ahead or did not parse.
-func (pkg *parsedPackage) result(stats *Work) *parsedPackage {
-	if pkg == nil {
-		return nil
-	}
 	<-pkg.done
+	a.bytes -= pkg.size
 	if pkg.err != nil {
 		return nil
 	}

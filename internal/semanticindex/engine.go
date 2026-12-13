@@ -629,9 +629,7 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	set := make(packageSet, len(order))
 	pending := &pendingDependencies{engine: e, builder: builder, batch: &batch, exports: exports, order: order, set: set,
 		cpu: cpu, considered: make([]bool, len(order)), restored: make(map[string]*artifact)}
-	ahead := newParseAhead(builder, order, batch.fset, cpu)
-	defer ahead.stop()
-	checks := newDispatcher(ctx, e, order, handoffs, builder, &batch, keys, pending, ahead, cpu)
+	checks := newDispatcher(ctx, e, order, handoffs, builder, &batch, keys, pending, cpu)
 	if exports != nil {
 		batch.compilerExport = func(path string) (string, error) {
 			export, err := exports.path(ctx, stats, path)

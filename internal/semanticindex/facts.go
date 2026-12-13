@@ -377,8 +377,12 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		}
 		pkg, _, err := b.checkTypes(version, nil)
 		b.stats.elapsed("source-import", start)
+		if err != nil {
+			// The next import checks it again and fails the same way.
+			return nil, err
+		}
 		delete(b.sourceImports, path)
-		return pkg, err
+		return pkg, nil
 	}
 	export := dependency.compilerExport
 	if export == "" && dependency.exportPending && b.compilerExport != nil {
@@ -506,8 +510,12 @@ func (b *packageBatch) loadSourceFallback(path string, start time.Time, cause er
 	}
 	pkg, _, err := b.checkTypes(version, nil)
 	b.stats.elapsed("compiler-export-fallback", start)
+	if err != nil {
+		// The next import checks it again and fails the same way.
+		return nil, err
+	}
 	delete(b.sourceImports, path)
-	return pkg, err
+	return pkg, nil
 }
 
 // checkPending checks a pending dependency without a compiler export from

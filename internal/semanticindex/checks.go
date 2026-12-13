@@ -19,15 +19,21 @@ import (
 // One goroutine, the dispatcher, owns all state of the build that is not safe
 // for concurrent use: the key builder with its input budget, the keys and
 // bindings of the packages done so far, the batch with its packages and
-// artifacts, the pending dependencies, and the packages parsed ahead. It keys
-// a package once its imports are done, and takes a hit from memory, a handoff
-// or the store itself. A miss becomes a job for one of a bounded number of
-// workers. A worker reads and checks the package of its job, asks the
-// dispatcher for each import, and hands the checked package back. So one
-// package serves every import of a path, and a package that several checks
-// import is decoded or checked from source once; see packageBatch.load. The
-// pending dependencies without a compiler export are still checked on the
-// dispatcher, one at a time, when a check first imports one of them.
+// artifacts, and the pending dependencies. It keys a package once its
+// imports are done, and takes a hit from memory, a handoff or the store
+// itself. A miss becomes a job for one of a bounded number of workers. A
+// worker reads, parses and checks the package of its job, asks the dispatcher
+// for each import, and hands the checked package back. So one package serves
+// every import of a path, and a package that several checks import is decoded
+// or checked from source once; see packageBatch.load. The pending
+// dependencies without a compiler export are still checked on the dispatcher,
+// one at a time, when a check first imports one of them.
+//
+// The dispatcher also decodes all export data, one package at a time. While
+// other checks run, it decodes the dependency closure of a package before the
+// package; see packageBatch.prepareDecode. That is a known cost: 8 packages
+// importing different standard library packages loaded 221 compiler exports
+// (6.2 MB) at GOMAXPROCS 8, against 8 (1.1 MB) at 1.
 //
 // The dispatcher keys the local inputs of packages in the order of the graph,
 // so the input budget fails at the same package as in a build that checks one
@@ -35,7 +41,11 @@ import (
 // failure of the earliest package in that order. A pending dependency without
 // a compiler export fails at its own position when its check from source
 // fails, and a failed build first completes the pending dependencies before
-// the failure, so the reported failure does not depend on the schedule.
+// the failure, so the reported failure does not depend on the schedule. A
+// failed load keeps the source of the package, so the next import of the same
+// path fails the same way, whether an import or the decode of an importer
+// tried it first. A pending dependency is the exception: its failure is
+// reported at its own position, which precedes every importer.
 type dispatcher struct {
 	engine *Engine
 	// ctx is the context of the build call that owns the dispatcher.
@@ -45,7 +55,6 @@ type dispatcher struct {
 	order    []packageInput
 	handoffs []*snapshot
 	pending  *pendingDependencies
-	ahead    *parseAhead
 	keys     map[string]string
 	set      packageSet
 	persist  bool
@@ -104,7 +113,6 @@ type buildFailure struct {
 type checkJob struct {
 	position int
 	version  packageVersion
-	parsed   *parsedPackage
 	// exportErr is the first failure to find a compiler export or to complete
 	// a pending dependency while the dispatcher loaded an import of the job.
 	// The checker reports an import failure as text, so the build returns
@@ -136,10 +144,10 @@ type importReply struct {
 var errCheckAbandoned = errors.New("check abandoned after an earlier failure")
 
 func newDispatcher(ctx context.Context, e *Engine, order []packageInput, handoffs []*snapshot, builder *keyBuilder,
-	batch *packageBatch, keys map[string]string, pending *pendingDependencies, ahead *parseAhead, cpu cpuSlots,
+	batch *packageBatch, keys map[string]string, pending *pendingDependencies, cpu cpuSlots,
 ) *dispatcher {
 	d := &dispatcher{engine: e, ctx: ctx, builder: builder, batch: batch, order: order, handoffs: handoffs,
-		pending: pending, ahead: ahead, keys: keys, set: pending.set, persist: e.persister != nil && e.reuse,
+		pending: pending, keys: keys, set: pending.set, persist: e.persister != nil && e.reuse,
 		cpu: cpu, hooks: e.checkHooks, positions: make(map[string]int, len(order)),
 		imports: make([][]int, len(order)), importers: make([][]int, len(order)), waiting: make([]int, len(order)),
 		locals: make([]packageVersion, len(order)), queued: make(map[int]*checkJob), checked: make(map[int]*artifact),
@@ -173,7 +181,9 @@ func newDispatcher(ctx context.Context, e *Engine, order []packageInput, handoff
 // it checked that a persister may save, in that order.
 func (d *dispatcher) run() ([]*artifact, error) {
 	for range d.cpu.workers() {
-		// The copy shares no field the dispatcher changes later.
+		// The copy shares its maps with the builder, as the copies of
+		// parseAhead do: readSources reads only maps that the build no
+		// longer changes.
 		reader := *d.builder
 		d.workers.Go(func() {
 			for job := range d.jobs {
@@ -188,14 +198,12 @@ func (d *dispatcher) run() ([]*artifact, error) {
 	}
 	if d.failure != nil {
 		// A pending dependency before the failure may fail as well; see
-		// dispatcher.
-		err := d.pending.complete(d.ctx, d.failure.position)
-		if ctxErr := d.ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+		// dispatcher. A failed export list does not replace the failure: a
+		// check that imported through the list already reported it.
+		if err := d.pending.complete(d.ctx, d.failure.position); err != nil {
+			d.notePending()
 		}
-		d.notePending()
-		if err != nil && d.pending.failure == nil {
-			// The export list failed, so the inputs of the build changed.
+		if err := d.ctx.Err(); err != nil {
 			return nil, err
 		}
 		return nil, d.failure.err
@@ -408,7 +416,6 @@ func (d *dispatcher) key(i int) {
 		}
 	}
 	if payload != nil {
-		d.ahead.hit(i)
 		stats.Hits++
 		if payload.sourceExports || payload.compilerExport != "" || payload.exportPending {
 			// Facts still match. Only a checker importing this package needs its source.
@@ -429,8 +436,7 @@ func (d *dispatcher) key(i int) {
 	}
 	stats.MissReasons[reason]++
 	if !compilerExport {
-		d.ahead.miss(i)
-		d.queued[i] = &checkJob{position: i, version: version, parsed: d.ahead.claim(i)}
+		d.queued[i] = &checkJob{position: i, version: version}
 		d.queue.push(i)
 		return
 	}
@@ -535,15 +541,11 @@ func (d *dispatcher) check(job *checkJob, reader keyBuilder) {
 		d.events <- event
 		return
 	}
-	if parsed := job.parsed.result(&stats); parsed != nil {
-		version.sources, version.files = parsed.sources, parsed.files
-	} else {
-		reader.stats = &stats
-		if err := reader.readSources(version.sources); err != nil {
-			event.stats, event.err = stats, err
-			d.events <- event
-			return
-		}
+	reader.stats = &stats
+	if err := reader.readSources(version.sources); err != nil {
+		event.stats, event.err = stats, err
+		d.events <- event
+		return
 	}
 	imports := &checkImporter{dispatcher: d, job: job, aliases: version.input.ImportMap, sourceExports: make(map[string]bool)}
 	d.cpu.acquire()
