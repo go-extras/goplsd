@@ -428,7 +428,9 @@ class OracleTimingTest(unittest.TestCase):
 
 
 class DiagnosticsTimingTest(unittest.TestCase):
-    URI = Path("/w/client/v3/probe.go").as_uri()
+    CHECKOUT = Path.cwd() / "w"
+    CLIENT = CHECKOUT / "client/v3"
+    URI = (CLIENT / "probe.go").as_uri()
 
     @staticmethod
     def progress(token, kind, title=None):
@@ -441,7 +443,7 @@ class DiagnosticsTimingTest(unittest.TestCase):
 
     def run_timing(self, messages):
         tree = SimpleNamespace(label="external", spec={"tags": ["e2e"]}, filters=["-tests"], env={"GOCACHE": "/own"},
-                               root=Path("/w/client/v3"), checkout=Path("/w"))
+                               root=self.CLIENT, checkout=self.CHECKOUT)
         stream, calls = iter(messages), []
         # initialize returns after the initial workspace diagnosis, as scale.RPC.initialize does.
         peer = SimpleNamespace(initialize=lambda root, options: calls.append(options),
@@ -473,11 +475,11 @@ class DiagnosticsTimingTest(unittest.TestCase):
         # it, and an unrelated progress token after the end.
         timed, calls = self.run_timing([
             publish(self.URI, []), progress(1, "begin", "diagnosing opened files"),
-            publish(Path("/w/other.go").as_uri(), [{"severity": 1}]), publish(self.URI, [{"severity": 2}]),
+            publish((self.CHECKOUT / "other.go").as_uri(), [{"severity": 1}]), publish(self.URI, [{"severity": 2}]),
             progress(2, "begin", "diagnosing changed files"), progress(1, "end"),
             publish(self.URI, [{"severity": 2, "message": "unused"}]), progress(2, "end"),
             progress(3, "begin", "unrelated")])
-        self.assertEqual(calls[:3], [("/shared", Path("/w/client/v3"), "independent", {}),
+        self.assertEqual(calls[:3], [("/shared", self.CLIENT, "independent", {}),
                                      {"buildFlags": ["-tags=e2e"], "directoryFilters": ["-tests"]},
                                      "textDocument/didOpen"])
         self.assertEqual(len(calls[3:]), 8)
@@ -1102,9 +1104,10 @@ class ModuleInputsTest(unittest.TestCase):
         return calls, observed
 
     def test_the_module_graph_and_whole_modules_load_offline_with_go_work_sum_pinned(self):
-        calls, observed = self.check(overlay=Path("/pins/overlay.json"))
+        overlay = Path("/pins/overlay.json")
+        calls, observed = self.check(overlay=overlay)
         self.assertEqual([row["step"] for row in observed], ["go list -m all", "whole-module load"])
-        self.assertTrue(all("-overlay=/pins/overlay.json" in arguments for arguments in calls))
+        self.assertTrue(all(f"-overlay={overlay}" in arguments for arguments in calls))
         self.assertEqual(calls[1][-3:], ["-tags=e2e", "./...", "./api/..."])
         self.assertIn("-e", calls[1])
         calls, _ = self.check()
@@ -1149,8 +1152,11 @@ def write_bytes(root, files):
 
 
 def prepared_cache(root):
-    """A profile module cache as Go leaves it: the extracted module read-only, download files writable."""
+    """Model the extracted module's Unix modes separately from writable download metadata."""
     write_bytes(root, PREPARED)
+    if os.name == "nt":
+        # Windows read-only attributes also prevent deleting the union's hard links.
+        return root, lambda: None
     module = root / "go.uber.org/zap@v1.27.0"
     (module / "logger.go").chmod(0o444)
     module.chmod(0o555)
@@ -1215,7 +1221,7 @@ class FakeGo:
             (cache / name).parent.mkdir(parents=True, exist_ok=True)
             (cache / (name + ".tmp")).write_bytes(content)
             os.replace(cache / (name + ".tmp"), cache / name)
-            if not name.startswith("cache/"):
+            if os.name != "nt" and not name.startswith("cache/"):
                 (cache / name).chmod(0o444)
                 extracted.add((cache / name).parent)
         for directory in extracted:
@@ -1305,7 +1311,8 @@ class UnionModuleCacheTest(unittest.TestCase):
                                              "bytes": sum(map(len, LANE_DOWNLOADS.values()))})
             self.assertEqual(fill["inventory"], etcd.cache_inventory(union))
             self.assertNotEqual(fill["inventory"], record["prepared"]["before"])
-            self.assertFalse((union / "go.uber.org/zap@v1.17.0").stat().st_mode & 0o200)
+            if os.name != "nt":
+                self.assertFalse((union / "go.uber.org/zap@v1.17.0").stat().st_mode & 0o200)
         # The union, read-only extracted module included, is gone, and no prepared file changed its mode.
         self.assertFalse(self.union.exists())
         self.assertNotIn("cleanup", record)
