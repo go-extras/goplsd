@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/gosdk"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/supervisor"
@@ -82,7 +83,7 @@ func resolveExecutable(name string) (string, error) {
 	if path, err = filepath.Abs(path); err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(path)
+	return gosdk.Executable(path)
 }
 
 // Open initializes a keeper on a new engine session for spec.

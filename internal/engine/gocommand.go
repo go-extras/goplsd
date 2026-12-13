@@ -19,14 +19,17 @@ import (
 func checkGo(identity contract.Identity, goExecutable string, environment []string) error {
 	selected, err := resolveExecutable(goExecutable)
 	if err != nil {
-		return contract.NewError(contract.CodeInvalidConfiguration, identity, err)
+		return contract.NewGoSDKError(identity, err)
 	}
 	found, ok := sessionGo(environment)
 	if !ok {
 		return contract.NewError(contract.CodeInvalidConfiguration, identity,
 			fmt.Errorf("the session's PATH has no go command; the profile selects %s", goExecutable))
 	}
-	if found, err = resolveExecutable(found); err != nil || found != selected {
+	if found, err = resolveExecutable(found); err != nil {
+		return contract.NewGoSDKError(identity, err)
+	}
+	if found != selected {
 		return contract.NewError(contract.CodeInvalidConfiguration, identity,
 			fmt.Errorf("the session would run %s, but the profile selects %s", found, goExecutable))
 	}

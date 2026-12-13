@@ -197,8 +197,7 @@ func declarationTestIndex(t testing.TB) (string, *Engine) {
 		t.Fatal(err)
 	}
 	return root, New(Config{GoExecutable: goExe, BuildKey: "declaration-fixture", Reuse: true, Layout: "postings",
-		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
-			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+		Environment: testProfileEnvironment(t)})
 }
 
 func writeDeclarationFixture(t testing.TB, root, name, data string) {

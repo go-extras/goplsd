@@ -1,4 +1,5 @@
-package workspace
+// Package gosdk resolves Go launchers and SDK roots for build profiles.
+package gosdk
 
 import (
 	"errors"
@@ -10,11 +11,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func resolveGoExecutable(path string) (string, error) {
+// Executable resolves the target of an absolute Go launcher path.
+func Executable(path string) (string, error) {
 	return sdkTarget(path, false)
 }
 
-func resolveSDKRoot(path string) (string, error) {
+// Root resolves directory links in the reported GOROOT on Windows.
+func Root(path string) (string, error) {
 	return sdkTarget(path, true)
 }
 

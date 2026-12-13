@@ -2,6 +2,7 @@ package semanticindex
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/go-extras/goplsd/internal/gosdk"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -70,35 +72,47 @@ func graphLifetime(t *testing.T, store *memoryStore, root string) (Work, Persist
 	return publication.Work, saved, result.Locations
 }
 
-// graphAttach attaches root with its inventory to a new engine.
 // toolchainEnvironment names the toolchain and module cache, as a build
 // profile does for the service.
 var toolchainEnvironment = sync.OnceValues(func() ([]string, error) {
-	output, err := exec.Command("go", "env", "GOROOT", "GOMODCACHE").Output()
+	output, err := exec.Command("go", "env", "-json", "GOROOT", "GOMODCACHE").Output()
 	if err != nil {
 		return nil, err
 	}
-	values := strings.Fields(string(output))
-	if len(values) != 2 {
+	var paths struct{ GOROOT, GOMODCACHE string }
+	if err := json.Unmarshal(output, &paths); err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(paths.GOROOT) || !filepath.IsAbs(paths.GOMODCACHE) {
 		return nil, fmt.Errorf("go env printed %q", output)
 	}
-	return []string{"GOROOT=" + values[0], "GOMODCACHE=" + values[1]}, nil
+	root, err := gosdk.Root(paths.GOROOT)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"GOROOT=" + root, "GOMODCACHE=" + paths.GOMODCACHE}, nil
 })
 
+// Direct index fixtures bypass workspace resolution. Give go list the same
+// physical SDK root as the service so the inventory observes its source files.
+func testProfileEnvironment(t testing.TB) []string {
+	t.Helper()
+	toolchain, err := toolchainEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(restartEnvironment(), toolchain...)
+}
+
+// graphAttach attaches root with its inventory to a new engine.
 func graphAttach(t *testing.T, persister *Persister, root string) (*Engine, Publication, error) {
 	t.Helper()
 	goExe, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	toolchain, err := toolchainEnvironment()
-	if err != nil {
-		t.Fatal(err)
-	}
-	environment := append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
-		"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")
 	engine := New(Config{GoExecutable: goExe, BuildKey: "graph-fixture", Reuse: true, Layout: "postings", Persister: persister,
-		Environment: append(environment, toolchain...)})
+		Environment: testProfileEnvironment(t)})
 	engine.maxBytes, engine.maxFiles = 128<<20, 20000
 	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
 	if err != nil {

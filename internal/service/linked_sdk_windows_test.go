@@ -42,7 +42,9 @@ func TestLinkedGoSDK(t *testing.T) {
 			root, err := project.CanonicalPath(t.TempDir())
 			c.Assert(err, qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/linked\n\ngo 1.26.0\n"), 0o600), qt.IsNil)
-			c.Assert(os.WriteFile(filepath.Join(root, "linked.go"), []byte("package linked\nfunc Value() {}\n"), 0o600), qt.IsNil)
+			// Import a standard package so the index must inventory SDK sources.
+			const source = "package linked\nimport \"strings\"\nfunc Value() string { return strings.TrimSpace(\" example \") }\n"
+			c.Assert(os.WriteFile(filepath.Join(root, "linked.go"), []byte(source), 0o600), qt.IsNil)
 			registered, err := s.registry.Add(t.Context(), project.Config{Root: root, Discovery: "none",
 				Profiles: map[string]project.Profile{"default": {CGO: "0", GOWORK: "off"}}})
 			c.Assert(err, qt.IsNil)

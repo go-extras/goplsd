@@ -221,7 +221,7 @@ func observedLifetime(t *testing.T, goExe string, store *memoryStore, root strin
 		persister = NewPersister(store, 4)
 	}
 	engine := New(Config{GoExecutable: goExe, BuildKey: "restart-fixture", Reuse: true, Layout: "postings", Persister: persister,
-		Environment: restartEnvironment()})
+		Environment: testProfileEnvironment(t)})
 	engine.maxBytes, engine.maxFiles = 128<<20, 20000
 	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
 	if err != nil {

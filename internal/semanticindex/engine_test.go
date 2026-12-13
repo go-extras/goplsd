@@ -109,8 +109,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 		t.Fatal(err)
 	}
 	engine := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
-		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
-			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+		Environment: testProfileEnvironment(t)})
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -224,8 +223,7 @@ func TestObservedAttachReadsMissesAndUsesDigestsForHits(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
-		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
-			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+		Environment: testProfileEnvironment(t)})
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -261,8 +259,7 @@ func TestObservedAttachAndReconcileReadWorkspaceAlias(t *testing.T) {
 	}
 	index := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings", Tests: true,
 		MaxInputBytes: 64 << 20, MaxInputFiles: 5000,
-		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
-			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+		Environment: testProfileEnvironment(t)})
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -323,8 +320,7 @@ func TestObservedWorkspaceReadsDeclarationsBelowAnAliasedBase(t *testing.T) {
 	}
 	index := New(Config{GoExecutable: goExe, BuildKey: "fixture", Reuse: true, Layout: "postings",
 		MaxInputBytes: 16 << 20, MaxInputFiles: 500,
-		Environment: append(os.Environ(), "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOFLAGS=-mod=readonly",
-			"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0", "GOPROXY=off", "GOSUMDB=off")})
+		Environment: testProfileEnvironment(t)})
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
