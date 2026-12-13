@@ -2343,11 +2343,12 @@ the target, directory filters, or the `go.work` file.
 A binding to a single module keeps its resolution evidence when every local
 replacement lies in the same checkout and is declared without a link. Its
 `go.mod` is among the observed declarations, so later requests do not repeat
-`go env` and `go list -m`. The profile must fix `CGO_ENABLED` to 0 or 1:
-resolution reads no C input, but with an automatic setting Go enables cgo only
-when it finds a C compiler. A hybrid binding checks its resolution before and
-after each native request, so a cgo profile served natively depends on this
-evidence for its warm latency.
+`go env` and `go list -m`. Its profile may set `directoryFilters`, which the
+registration digest binds, but no other settings. The profile must also fix
+`CGO_ENABLED` to 0 or 1: resolution reads no C input, but with an automatic
+setting Go enables cgo only when it finds a C compiler. A hybrid binding checks
+its resolution before and after each native request, so a cgo profile served
+natively depends on this evidence for its warm latency.
 
 A build checks packages in dependency order, one at a time, because the key of
 a package covers the API of its imports. Up to four jobs run beside the checks.
