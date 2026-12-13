@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strconv"
 	"sync"
 	"syscall"
 
@@ -30,9 +31,19 @@ type fanotifyFileJournal struct {
 	proofs       map[fanotifyFileKey]snapshotFileProof
 	fsidByDevice map[uint64][2]int32
 	// opens and changed collect the events the group delivered to this
-	// journal. The group mutex guards them.
+	// journal. The group mutex guards them and revalidating.
 	opens   map[fanotifyFileKey]int
 	changed bool
+	// revalidating protects this journal's own verification opens, which
+	// it must count, from being settled by another journal.
+	revalidating bool
+}
+
+// leasedSnapshotFile is a file whose recorded content was verified while its
+// read lease excluded writers.
+type leasedSnapshotFile struct {
+	file  *os.File
+	proof snapshotFileProof
 }
 
 // fanotifyGroup is the process's one notification group for snapshot file
@@ -88,9 +99,9 @@ func (j *fanotifyFileJournal) supports(path string) bool {
 	return err == nil
 }
 
-// add marks the file for this journal. A file another journal already tracks
-// keeps its mark; this journal then receives its later events as well.
-func (j *fanotifyFileJournal) add(file *os.File, path string, info fs.FileInfo, fingerprint Fingerprint) bool {
+// add marks the leased file for this journal. A file another journal already
+// tracks keeps its mark, and this journal receives its later events as well.
+func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path string, info fs.FileInfo, fingerprint Fingerprint) bool {
 	key, ok := j.fileKey(file, info)
 	if !ok {
 		return false
@@ -104,6 +115,7 @@ func (j *fanotifyFileJournal) add(file *os.File, path string, info fs.FileInfo, 
 	if len(j.proofs) >= j.maximum {
 		return false
 	}
+	proof := snapshotFileProof{path: path, info: info, fingerprint: fingerprint}
 	trackers := group.tracking[key]
 	if len(trackers) == 0 {
 		if err := unix.FanotifyMark(group.fd, unix.FAN_MARK_ADD, snapshotFanotifyMask, int(file.Fd()), ""); err != nil {
@@ -111,10 +123,49 @@ func (j *fanotifyFileJournal) add(file *os.File, path string, info fs.FileInfo, 
 		}
 		trackers = make(map[*fanotifyFileJournal]struct{})
 		group.tracking[key] = trackers
+	} else {
+		// The scan opened the file before this journal tracked it, as it
+		// would have before a mark of its own existed. Deliver that open
+		// only to the journals already tracking the file, and settle it for
+		// them while the lease still proves the content.
+		if err := group.pump(ctx); err != nil {
+			return false
+		}
+		if snapshotReadLeaseCurrent(file) {
+			group.settle(j, key, proof)
+		}
 	}
 	trackers[j] = struct{}{}
-	j.proofs[key] = snapshotFileProof{path: path, info: info, fingerprint: fingerprint}
+	j.proofs[key] = proof
 	return true
+}
+
+// settle discards the opens of key queued for other journals whose proof
+// records the content that verifier has just verified under a read lease that
+// is still current. Every such open happened before the lease was checked: a
+// writer among them would hold the file open and so prevent or break the
+// lease, or would have closed it and emitted a change event of its own.
+// Without this, overlapping journals would revalidate each other's
+// verification opens forever. The caller holds the group mutex.
+func (g *fanotifyGroup) settle(verifier *fanotifyFileJournal, key fanotifyFileKey, proof snapshotFileProof) {
+	for member := range g.tracking[key] {
+		if member == verifier || member.revalidating {
+			continue
+		}
+		recorded, ok := member.proofs[key]
+		if ok && sameSnapshotFile(recorded.info, proof.info) &&
+			recorded.fingerprint.Digest == proof.fingerprint.Digest &&
+			recorded.fingerprint.Size == proof.fingerprint.Size &&
+			recorded.fingerprint.HeaderBytes == proof.fingerprint.HeaderBytes {
+			delete(member.opens, key)
+		}
+	}
+}
+
+func (j *fanotifyFileJournal) setRevalidating(revalidating bool) {
+	j.group.mu.Lock()
+	j.revalidating = revalidating
+	j.group.mu.Unlock()
 }
 
 func (j *fanotifyFileJournal) fileKey(file *os.File, info fs.FileInfo) (fanotifyFileKey, bool) {
@@ -141,12 +192,19 @@ func (j *fanotifyFileJournal) fileKey(file *os.File, info fs.FileInfo) (fanotify
 
 // drain returns the opens of tracked files and whether any other event, an
 // overflow or an unreadable event reached this journal since the last drain.
-func (j *fanotifyFileJournal) drain(ctx context.Context) (map[fanotifyFileKey]int, bool, error) {
+// The opens of the leased files are settled for the other journals.
+func (j *fanotifyFileJournal) drain(ctx context.Context, leased []leasedSnapshotFile) (map[fanotifyFileKey]int, bool, error) {
 	group := j.group
 	group.mu.Lock()
 	defer group.mu.Unlock()
 	if err := group.pump(ctx); err != nil {
 		return nil, false, err
+	}
+	for _, verified := range leased {
+		key, ok := j.fileKey(verified.file, verified.proof.info)
+		if ok && snapshotReadLeaseCurrent(verified.file) {
+			group.settle(j, key, verified.proof)
+		}
 	}
 	opens, changed := j.opens, j.changed
 	j.opens, j.changed = make(map[fanotifyFileKey]int), false
@@ -265,6 +323,14 @@ func (j *fanotifyFileJournal) close() error {
 	defer sharedFanotify.mu.Unlock()
 	group.mu.Lock()
 	defer group.mu.Unlock()
+	delete(group.members, j)
+	if len(group.members) == 0 {
+		// Closing the group removes every mark at once.
+		if sharedFanotify.group == group {
+			sharedFanotify.group = nil
+		}
+		return unix.Close(group.fd)
+	}
 	for key, proof := range j.proofs {
 		trackers := group.tracking[key]
 		delete(trackers, j)
@@ -273,21 +339,16 @@ func (j *fanotifyFileJournal) close() error {
 			group.unmark(key, proof.path)
 		}
 	}
-	delete(group.members, j)
-	if len(group.members) != 0 {
-		return nil
-	}
-	if sharedFanotify.group == group {
-		sharedFanotify.group = nil
-	}
-	return unix.Close(group.fd)
+	return nil
 }
 
-// unmark removes the mark of a file no journal tracks any more. The path is
-// reopened and must still name the marked file; otherwise the mark stays until
-// the group closes, because removing it could drop another file's mark.
+// unmark removes the mark of a file no journal tracks any more. The path must
+// still name the marked file; otherwise the mark stays until the group closes,
+// because removing it could drop another file's mark. An O_PATH descriptor
+// emits no open event for the journals that remain, and the mark is removed
+// through its magic link, which names exactly the checked file.
 func (g *fanotifyGroup) unmark(key fanotifyFileKey, path string) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return
 	}
@@ -298,5 +359,7 @@ func (g *fanotifyGroup) unmark(key fanotifyFileKey, path string) {
 		handle.Type() != key.handleType || string(handle.Bytes()) != key.handle {
 		return
 	}
-	_ = unix.FanotifyMark(g.fd, unix.FAN_MARK_REMOVE, snapshotFanotifyMask, fd, "") //nolint:errcheck // A mark the kernel already dropped needs no removal.
+	// #nosec G115 -- A successfully opened Linux file descriptor is nonnegative.
+	target := "/proc/self/fd/" + strconv.FormatUint(uint64(fd), 10)
+	_ = unix.FanotifyMark(g.fd, unix.FAN_MARK_REMOVE, snapshotFanotifyMask, unix.AT_FDCWD, target) //nolint:errcheck // A mark the kernel already dropped needs no removal.
 }

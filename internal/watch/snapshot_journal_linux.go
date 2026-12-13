@@ -169,7 +169,7 @@ func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root
 	// move while the watch is installed, even when it later names this file again.
 	if j.files != nil {
 		j.mu.Lock()
-		if !j.dirty && !j.closed && !j.files.add(file, path, leased, fingerprint) {
+		if !j.dirty && !j.closed && !j.files.add(ctx, file, path, leased, fingerprint) {
 			j.dirty = true
 		}
 		j.mu.Unlock()
@@ -283,15 +283,27 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 		return false, nil
 	}
 	if j.files != nil {
-		fileOpens, changed, err := j.files.drain(ctx)
+		fileOpens, changed, err := j.files.drain(ctx, nil)
 		if err != nil || changed || len(opens) != 0 {
 			return false, err
 		}
 		if len(fileOpens) == 0 {
 			return true, nil
 		}
-		current, err := revalidateSnapshotOpens(ctx, fileOpens, j.files.proofs, j.verifyOpenedFile, func() (map[fanotifyFileKey]int, bool, error) {
-			return j.files.drain(ctx)
+		j.files.setRevalidating(true)
+		defer j.files.setRevalidating(false)
+		var leased []leasedSnapshotFile
+		verify := func(ctx context.Context, proof snapshotFileProof) (*os.File, error) {
+			file, err := j.verifyOpenedFile(ctx, proof)
+			if file != nil {
+				leased = append(leased, leasedSnapshotFile{file: file, proof: proof})
+			}
+			return file, err
+		}
+		current, err := revalidateSnapshotOpens(ctx, fileOpens, j.files.proofs, verify, func() (map[fanotifyFileKey]int, bool, error) {
+			opens, changed, err := j.files.drain(ctx, leased)
+			leased = leased[:0]
+			return opens, changed, err
 		})
 		if err != nil || !current {
 			return false, err
