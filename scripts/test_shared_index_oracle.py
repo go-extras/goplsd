@@ -9,6 +9,27 @@ from unittest import mock
 import shared_index_oracle as oracle
 
 
+class CampaignQueryTests(unittest.TestCase):
+    def test_the_revision_check_ignores_exported_git_variables(self):
+        source = {"corpus": "hugo", "revision": "r"}
+        seen = []
+
+        def git(root, *words, env):
+            seen.append(env)
+            return "r"
+
+        with tempfile.TemporaryDirectory() as directory:
+            prepared = Path(directory)
+            (prepared / "source.json").write_text(json.dumps(source), encoding="utf-8")
+            with mock.patch.dict(oracle.os.environ, {"GIT_DIR": "/elsewhere/.git", "GIT_WORK_TREE": "/elsewhere"}), \
+                    mock.patch.object(oracle, "verify_campaign_source"), \
+                    mock.patch.object(oracle.scale, "git", git):
+                _, queries = oracle.read_campaign_queries(prepared, ["hugo-deploy-command"])
+        self.assertEqual([query["id"] for query in queries], ["hugo-deploy-command"])
+        self.assertFalse([key for key in seen[0] if key.startswith("GIT_") and key not in
+                          ("GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL")])
+
+
 class OracleScopeTests(unittest.TestCase):
     def test_native_test_references_follow_declared_scope(self):
         with tempfile.TemporaryDirectory() as temporary:

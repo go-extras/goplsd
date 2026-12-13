@@ -136,6 +136,15 @@ class RefusedStartTests(unittest.TestCase):
 
 
 class ModuleCacheTests(unittest.TestCase):
+    def test_only_go_markers_are_interrupted_entries(self):
+        for relative, interrupted in (("example.com/a@v1.0.0.partial", True),
+                                      ("cache/download/example.com/a/@v/v1.0.0.partial", True),
+                                      ("example.com/a@v1.0.0/testdata/item.partial", False),
+                                      ("example.com/a@v1.0.0/a.go", False),
+                                      ("example.com/a@v1.0.0", False)):
+            with self.subTest(relative=relative):
+                self.assertIs(restart.interrupted_cache_entry(Path(relative)), interrupted)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.cache = Path(self.temporary.name).resolve() / "modcache"

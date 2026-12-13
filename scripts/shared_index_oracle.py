@@ -716,7 +716,9 @@ def read_campaign_queries(prepared, names):
     specifications = {q["id"]: q for q in queries}
     if not names or not set(names) <= specifications.keys() or len(set(names)) != len(names):
         raise ValueError("missing, unknown, or repeated campaign query")
-    git_env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    # An exported GIT_DIR or GIT_WORK_TREE would point Git at another repository.
+    git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    git_env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     if scale.git(prepared / "repository", "rev-parse", "HEAD", env=git_env) != source["revision"]:
         raise ValueError("prepared repository is no longer at its recorded revision")
     return source, [specifications[name] for name in names]

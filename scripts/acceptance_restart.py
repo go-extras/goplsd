@@ -140,6 +140,20 @@ def module_root(answers):
     return None
 
 
+def interrupted_cache_entry(relative):
+    """Report whether a module cache path is Go's marker of an interrupted download or extraction.
+
+    Go marks an extraction with `<module>@<version>.partial` beside the module
+    directory, and a download with a `.partial` file under cache/download. A
+    `.partial` file inside an extracted module is module content:
+    go-openapi/loads ships testdata/json/bench/path-item.partial.
+    """
+    parts = Path(relative).parts
+    if not parts or not parts[-1].endswith(".partial"):
+        return False
+    return parts[0] == "cache" or not any("@" in part for part in parts[:-1])
+
+
 def rename_cache_entry(source, destination):
     """Move an entry in the disposable cache while preserving its mode."""
     mode = source.lstat().st_mode

@@ -1988,6 +1988,101 @@ python3 scripts/acceptance_tailscale.py --prepared "$prepared" \
   --log-dir "$logs" --output "$result"
 ```
 
+`scripts/acceptance_prometheus.py` (#246) checks the three build-tag-selected
+label implementations of the pinned Prometheus workspace in one owned service.
+Pass one `--scope` and `--oracle` pair per prepared profile: `string-labels`
+(no tags), `slice-labels` (`slicelabels`), `dedupe-labels` (`dedupelabels`)
+and `string-labels-without-tests`. Every profile uses the committed five-module
+`go.work` and the `go.work.sum` fixture that `prepare-source` writes beside it.
+Binding, the offline preflight, the shared module cache, the read-only guard,
+the worktrees and the result rules are those of the Tailscale driver above,
+except that the preflight lists every workspace module and each checkout,
+worktrees included, uses its own `go.work`: the registered profiles set
+`gowork` to the empty string, and the oracle commands set `GOWORK` per
+checkout.
+
+- `concurrent` attaches all four profiles to the prepared checkout, compares
+  first and warm answers with each oracle, and then sends at least 100 strict
+  batches in rotating profile order. No two profiles may share a profile key,
+  and every batch must come from the context and profile key its client
+  attached to; only the generation may advance.
+- `implementations` judges the `labels.Labels` and
+  `labels.ImplementationName` definitions of the three implementation
+  profiles: each must name its own `labels_*.go` file, as the catalog pins and
+  the oracle answers, and the line of the `ImplementationName` definition
+  must declare that profile's value (`"stringlabels"`, `"slicelabels"` or
+  `"dedupelabels"`). The three files must differ, so an empty or shared answer
+  cannot pass. Hover text is not probed; the declaration line carries the same
+  value.
+- `parser` requires every profile to resolve the generated PromQL parser into
+  `promql/parser/generated_parser.y.go` with the oracle's references.
+- `tests` requires the default profile to answer the test-file probe
+  `engine-test-constructor` as its oracle does, and the test-free profile to
+  refuse it with `unsupported_index_query` in both the indexed and the hybrid
+  frontend, without a native fallback. The two oracles must also differ on a
+  shared probe, so the setting is visible apart from the refusal.
+- `worktrees` adds one worktree per implementation, plus the default profile
+  on the slicelabels worktree.
+- `intentionalFailure` adds an undefined name after the import block of
+  `labels_slicelabels.go` in that worktree. Private gopls reports it first.
+  The resident and a new indexed client and a hybrid client must be refused
+  with `workspace_load_failed` without a fallback, native `go_diagnostics`
+  must report the error only for the slicelabels build of that worktree, and
+  the default profile there and the slicelabels profile on the prepared
+  checkout keep their contexts and answers. The repair is timed as in the
+  Tailscale driver, after the same quiet wait.
+- `profileChange` gives `slice-labels` the `dedupelabels` settings, as the
+  Tailscale driver does with `linux-amd64`, and restores them.
+- `conflictingTags` registers `conflicting-labels` with both `slicelabels`
+  and `dedupelabels`, which select two implementations of one package.
+  Private gopls must report the redeclarations for these tags and none for
+  `slicelabels` alone. The product must refuse an indexed and a hybrid client
+  with `workspace_load_failed`. The profile never loaded, so a hybrid client
+  is refused at attach; this is the preregistered result, and native
+  diagnostics come from a native `goplsd mcp` client instead, which must
+  show the redeclarations. `slice-labels` must still answer its oracle. The
+  registration then gives the same name the `slicelabels` settings: a new
+  client must answer the slicelabels oracle within `--timeout`, so a cached
+  load failure fails the cell. Whether the repaired name shares the profile
+  key of `slice-labels` is recorded, not judged. The name is removed again
+  and `slice-labels` must still answer.
+- `restart` drains the store, starts a second service and requires every
+  profile, with all its probes, to answer from restored artifacts.
+- `sdk`, `checkouts` and `performance` are judged as in the Tailscale driver.
+  The budget covers the three implementation profiles and the
+  `intentionalFailure` recovery. The test-free oracle was captured on a
+  test-free mirror, which private gopls on the checkout cannot reproduce, so
+  that profile is a correctness lane only.
+
+`--calibrate` freezes the budget as the Tailscale driver does: one private
+gopls per implementation profile on the prepared checkout, all of them
+loaded, and one resident private gopls for `slice-labels` on the slicelabels
+worktree, which must publish the type error. The sampled oracle processes
+then get the candidate's bounded quiet wait, and the recovery is timed from
+the restore to the first complete pass with the frozen answers. Both modes
+require each oracle to answer exactly its profile's pinned query selection,
+refuse a `--warm-repeats` value that gives a budgeted profile fewer than 20
+warm samples of an operation, and refuse an `--output` or `--budget-output`
+that names an input file.
+
+```sh
+python3 scripts/acceptance_prometheus.py --calibrate --prepared "$prepared" \
+  --scope "$string_scope" --oracle "$string_oracle" \
+  --scope "$slice_scope" --oracle "$slice_oracle" \
+  --scope "$dedupe_scope" --oracle "$dedupe_oracle" \
+  --scope "$without_tests_scope" --oracle "$without_tests_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --output "$calibration" --budget-output "$budget"
+
+python3 scripts/acceptance_prometheus.py --prepared "$prepared" \
+  --scope "$string_scope" --oracle "$string_oracle" \
+  --scope "$slice_scope" --oracle "$slice_oracle" \
+  --scope "$dedupe_scope" --oracle "$dedupe_oracle" \
+  --scope "$without_tests_scope" --oracle "$without_tests_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies

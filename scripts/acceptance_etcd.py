@@ -768,7 +768,7 @@ def union_module_cache(prepared, target):
         relative = base.relative_to(prepared)
         names[:] = [name for name in names if (relative / name).parts not in UNSHARED_CACHE]
         for name in (*names, *entries):
-            if (base / name).is_symlink() or name.endswith(".partial"):
+            if (base / name).is_symlink() or restart.interrupted_cache_entry(relative / name):
                 raise Blocked(f"the prepared module cache holds a linked or interrupted entry: "
                               f"{(relative / name).as_posix()}")
         for name in names:
