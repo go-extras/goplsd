@@ -3,14 +3,13 @@ package watch
 import (
 	"bytes"
 	"context"
-	"errors"
+	"go/ast"
+	goscanner "go/scanner"
+	"go/token"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
 // EmbeddedInputChanged reports whether a file or directory that a //go:embed
@@ -128,76 +127,42 @@ func hiddenGoName(name string) bool {
 	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 }
 
-var errEmbedDirective = errors.New("invalid //go:embed arguments")
-
-// embedPatterns returns the arguments of every line that begins with a
-// //go:embed directive. It does not check that the file imports embed or
+// embedPatterns returns the arguments of every //go:embed comment, found
+// and parsed as go/build does for go list: the comments of a Go scanner, then
+// go/ast directive parsing. A carriage return or code before the comment on
+// its line does not hide it. It does not check that the file imports embed or
 // that the directive precedes a variable; a pattern the go command ignores
 // can only cause an unnecessary reload. ok is false when an argument list
 // cannot be parsed; patterns then holds the ones parsed before it.
 func embedPatterns(data []byte) (patterns []string, ok bool) {
-	const directive = "//go:embed"
-	if !bytes.Contains(data, []byte(directive)) {
+	if !bytes.Contains(data, []byte("//go:embed")) {
 		return nil, true
 	}
-	for line := range bytes.Lines(data) {
-		arguments, found := bytes.CutPrefix(bytes.TrimLeft(line, " \t"), []byte(directive))
-		if !found {
+	fset := token.NewFileSet()
+	file := fset.AddFile("", -1, len(data))
+	var sc goscanner.Scanner
+	// A scan error leaves the comments that follow it to be found.
+	sc.Init(file, data, nil, goscanner.ScanComments)
+	for {
+		pos, tok, literal := sc.Scan()
+		if tok == token.EOF {
+			return patterns, true
+		}
+		if tok != token.COMMENT || !strings.HasPrefix(literal, "//go:embed") {
 			continue
 		}
-		if r, _ := utf8.DecodeRune(arguments); len(arguments) > 0 && !unicode.IsSpace(r) {
+		directive, found := ast.ParseDirective(pos, literal)
+		if !found || directive.Tool != "go" || directive.Name != "embed" {
 			continue // Another directive, such as //go:embedded.
 		}
-		parsed, err := parseEmbedArguments(string(bytes.TrimSpace(arguments)))
+		arguments, err := directive.ParseArgs()
 		if err != nil {
 			return patterns, false
 		}
-		patterns = append(patterns, parsed...)
-	}
-	return patterns, true
-}
-
-// parseEmbedArguments splits a directive's arguments as go/build does: plain
-// words separated by spaces, or Go string literals.
-func parseEmbedArguments(arguments string) ([]string, error) {
-	var patterns []string
-	for arguments = strings.TrimLeftFunc(arguments, unicode.IsSpace); arguments != ""; arguments = strings.TrimLeftFunc(arguments, unicode.IsSpace) {
-		var pattern string
-		switch arguments[0] {
-		case '`':
-			end := strings.IndexByte(arguments[1:], '`')
-			if end < 0 {
-				return nil, errEmbedDirective
-			}
-			pattern, arguments = arguments[1:end+1], arguments[end+2:]
-		case '"':
-			end := 1
-			for ; end < len(arguments) && arguments[end] != '"'; end++ {
-				if arguments[end] == '\\' {
-					end++
-				}
-			}
-			if end >= len(arguments) {
-				return nil, errEmbedDirective
-			}
-			unquoted, err := strconv.Unquote(arguments[:end+1])
-			if err != nil {
-				return nil, errEmbedDirective
-			}
-			pattern, arguments = unquoted, arguments[end+1:]
-		default:
-			end := strings.IndexFunc(arguments, unicode.IsSpace)
-			if end < 0 {
-				end = len(arguments)
-			}
-			pattern, arguments = arguments[:end], arguments[end:]
+		for _, argument := range arguments {
+			patterns = append(patterns, argument.Arg)
 		}
-		if r, _ := utf8.DecodeRuneInString(arguments); arguments != "" && !unicode.IsSpace(r) {
-			return nil, errEmbedDirective
-		}
-		patterns = append(patterns, pattern)
 	}
-	return patterns, nil
 }
 
 // embedSelects reports whether a pattern, relative to its package directory,
