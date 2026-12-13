@@ -24,9 +24,6 @@ type profileResolution struct {
 }
 
 func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdentity string, configured project.Profile, retainEvidence bool) (profileResolution, error) {
-	if !retainEvidence || configured.GOWORK != "off" || configured.CGO != "0" {
-		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, retainEvidence)
-	}
 	if err := project.ValidateProfile(configured); err != nil {
 		return profileResolution{}, err
 	}
@@ -39,9 +36,17 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 	if goName == "" {
 		goName = "go"
 	}
-	selected, err := executablePath(goName, environment)
+	selected, err := goExecutablePath(goName, environment)
 	if err != nil {
-		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
+		return profileResolution{}, contract.NewGoSDKError(err)
+	}
+	// Resolve once per attachment. A version manager can switch a directory
+	// link between the profile cache lookup and the first Go command.
+	capture := func() (profileResolution, error) {
+		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, retainEvidence, selected, goName, environment)
+	}
+	if !retainEvidence || configured.GOWORK != "off" || configured.CGO != "0" {
+		return capture()
 	}
 	encoded, err := json.Marshal(struct {
 		Name, Backend, Go string
@@ -52,17 +57,11 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
 	key := hashStrings(string(encoded))
-	return r.cachedProfileEvidence(ctx, key, root, func() (profileResolution, error) {
-		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, true)
-	})
+	return r.cachedProfileEvidence(ctx, key, root, capture)
 }
 
-func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backendIdentity string, configured project.Profile, retainEvidence bool) (profileResolution, error) {
-	if err := project.ValidateProfile(configured); err != nil {
-		return profileResolution{}, err
-	}
-	environment := r.baseEnvironment()
-	maps.Copy(environment, configured.Env)
+func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backendIdentity string, configured project.Profile,
+	retainEvidence bool, selected, goName string, environment map[string]string) (profileResolution, error) {
 	// Both resolution and analysis have an explicit offline policy in M1.
 	environment["GOTOOLCHAIN"], environment["GOENV"] = "local", "off"
 	environment["GOPROXY"], environment["GOSUMDB"] = "off", "off"
@@ -80,17 +79,6 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	}
 	if value := environment["GOWORK"]; value != "" && value != "off" && !filepath.IsAbs(value) {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, nil)
-	}
-	goName := configured.Go
-	if goName == "" {
-		goName = r.goPath
-	}
-	if goName == "" {
-		goName = "go"
-	}
-	selected, err := executablePath(goName, environment)
-	if err != nil {
-		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
 	// The proof concerns the Go command, which reads sources the same way for
 	// every target and workspace. With cgo a build also reads C inputs.
@@ -110,9 +98,13 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	if err := json.Unmarshal(data, &first); err != nil || !filepath.IsAbs(first["GOROOT"]) || !strings.HasPrefix(first["GOVERSION"], "go1.") {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
-	goPath, err := executablePath(filepath.Join(first["GOROOT"], "bin", "go"), environment)
+	first["GOROOT"], err = resolveSDKRoot(first["GOROOT"])
 	if err != nil {
-		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
+		return profileResolution{}, contract.NewGoSDKError(err)
+	}
+	goPath, err := goExecutablePath(filepath.Join(first["GOROOT"], "bin", "go"), environment)
+	if err != nil {
+		return profileResolution{}, contract.NewGoSDKError(err)
 	}
 	environment["GOROOT"] = first["GOROOT"]
 	environment["PATH"] = filepath.Dir(goPath) + string(filepath.ListSeparator) + environment["PATH"]

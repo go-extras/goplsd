@@ -99,6 +99,13 @@ func NewInitializationTimeout(identity Identity, cause error) *Error {
 	return err
 }
 
+// NewGoSDKError reports an unavailable SDK without exposing launcher paths.
+func NewGoSDKError(cause error) *Error {
+	err := NewError(CodeInvalidConfiguration, Identity{}, cause)
+	err.failure.Message = "cannot resolve the Go SDK to a readable executable and directory. Check the launcher and any directory link or junction target"
+	return err
+}
+
 // NewIndexProfileError gives a specific refusal for a saved-file profile.
 // The caller supplies a fixed diagnostic that contains no profile input.
 func NewIndexProfileError(reason string) *Error {

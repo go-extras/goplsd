@@ -311,7 +311,7 @@ func TestExplicitVendoredCheckoutKeepsIndexedBindingEvidence(t *testing.T) {
 func testDirectSDK(t *testing.T, r *Resolver) (root, program string) {
 	t.Helper()
 	c := qt.New(t)
-	selected, err := executablePath(r.goPath, r.baseEnvironment())
+	selected, err := goExecutablePath(r.goPath, r.baseEnvironment())
 	c.Assert(err, qt.IsNil)
 	if captureSDK(t.Context(), selected, selected, "") == nil {
 		t.Skip("the test uses a direct trimmed Go SDK")

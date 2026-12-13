@@ -191,6 +191,14 @@ func (r *Resolver) baseEnvironment() map[string]string {
 }
 
 func executablePath(name string, environment map[string]string) (string, error) {
+	return findExecutable(name, environment, filepath.EvalSymlinks)
+}
+
+func goExecutablePath(name string, environment map[string]string) (string, error) {
+	return findExecutable(name, environment, resolveGoExecutable)
+}
+
+func findExecutable(name string, environment map[string]string, resolve func(string) (string, error)) (string, error) {
 	if name == "" {
 		return "", errors.New("executable is not configured")
 	}
@@ -211,7 +219,7 @@ func executablePath(name string, environment map[string]string) (string, error) 
 		if runtime.GOOS == "windows" && filepath.Ext(path) == "" {
 			path += ".exe"
 		}
-		resolved, err := filepath.EvalSymlinks(path)
+		resolved, err := resolve(path)
 		if err != nil {
 			continue
 		}

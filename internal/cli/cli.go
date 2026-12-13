@@ -146,7 +146,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		limits.PollInterval = opt.pollInterval
 		goPath, lookupErr := exec.LookPath(opt.goPath)
 		if lookupErr != nil {
-			return fail(stderr, fmt.Errorf("configured Go launcher is unavailable: %w", lookupErr), exitFailure)
+			return fail(stderr, fmt.Errorf("configured Go SDK launcher is unavailable: %w", lookupErr), exitFailure)
 		}
 		goPath, lookupErr = filepath.Abs(goPath)
 		if lookupErr != nil {
