@@ -698,6 +698,19 @@ def base_commit(repository, revision, env, timeout):
                timeout=timeout)
 
 
+def drained_store(saved):
+    """Check the first lifetime's artifact store once its saves have drained.
+
+    A failed or dropped save is the candidate's failure; a store that saved
+    nothing leaves nothing to restore, which blocks the restart cell.
+    """
+    if saved.get("failed") or saved.get("dropped"):
+        raise navigation.CandidateFailure(f"the artifact store reported failed or dropped saves: {saved}")
+    if not saved.get("saved"):
+        raise Blocked(f"the first lifetime saved no artifacts: {saved}")
+    return saved
+
+
 def diagnostic_text(result):
     """Return the text items of a go_diagnostics result, or "" when it carries none."""
     content = result.get("content") if isinstance(result, dict) else None
@@ -1763,11 +1776,8 @@ class Story:
                 self.phase("intentionalFailure", self.intentional_failure)
                 self.phase("profileChange", self.profile_change)
                 self.close_clients()
-                saved = self.phase("restart", lambda: scale_indexed_mcp.wait_for_saves(self.args, directory, self.env),
-                                   record=False)
-                if not saved or not saved.get("saved") or saved.get("failed") or saved.get("dropped"):
-                    self.cells["restart"] = {"status": "BLOCKED", "evidence": {"saved": saved},
-                                             "reason": "the first lifetime did not leave a drained artifact store"}
+                saved = self.phase("restart", lambda: drained_store(
+                    scale_indexed_mcp.wait_for_saves(self.args, directory, self.env)), record=False)
             self.result["lifetimes"] = {"first": owner.record()}
             if self.cells.get("restart", {}).get("status") == "BLOCKED":
                 return

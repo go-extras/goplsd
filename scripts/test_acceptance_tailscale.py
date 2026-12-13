@@ -1659,6 +1659,27 @@ class ModuleCacheTests(unittest.TestCase):
                          {worktree / "a/link.go": worktree / "b/real.go", Path("/sdk/x.go"): Path("/sdk/y.go")})
 
 
+class DrainedStoreTests(unittest.TestCase):
+    def test_failed_saves_fail_and_an_empty_store_blocks(self):
+        clean = {"pending": 0, "saved": 12, "failed": 0, "dropped": 0}
+        self.assertIs(tailscale.drained_store(clean), clean)
+        for saved in (dict(clean, failed=1), dict(clean, dropped=2), {"pending": 0, "saved": 0, "failed": 1}):
+            with self.subTest(saved=saved), self.assertRaisesRegex(tailscale.navigation.CandidateFailure,
+                                                                     "failed or dropped saves"):
+                tailscale.drained_store(saved)
+        for saved in ({"pending": 0, "saved": 0}, {}):
+            with self.subTest(saved=saved), self.assertRaisesRegex(tailscale.Blocked, "saved no artifacts"):
+                tailscale.drained_store(saved)
+
+    def test_a_failed_save_records_the_restart_cell_as_failed(self):
+        story = bare_story(30)
+        with self.assertRaises(tailscale.navigation.CandidateFailure):
+            story.phase("restart", lambda: tailscale.drained_store({"pending": 0, "saved": 1, "failed": 1}),
+                        record=False)
+        self.assertEqual(story.cells["restart"]["status"], "FAIL")
+        self.assertIn("'failed': 1", story.cells["restart"]["reason"])
+
+
 class DiagnosticTextTests(unittest.TestCase):
     def test_only_text_items_count(self):
         for result, text in (
