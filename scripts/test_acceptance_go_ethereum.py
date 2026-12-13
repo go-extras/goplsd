@@ -62,6 +62,13 @@ def refused(code):
     return {"outcome": "REFUSED", "errorCode": code, "fallback": False, "late": False}
 
 
+
+class SelectionTests(unittest.TestCase):
+    def test_the_prepared_scope_selects_the_whole_root_module(self):
+        self.assertTrue(geth.whole_module({"directoryFilters": [], "original": {"patterns": ["./..."]}}))
+        self.assertFalse(geth.whole_module({"directoryFilters": ["-", "+crypto"], "original": {"patterns": ["./crypto/..."]}}))
+        self.assertFalse(geth.whole_module({"directoryFilters": [], "original": {"patterns": ["./crypto/..."]}}))
+
 class CatalogTests(unittest.TestCase):
     def test_the_pinned_catalogs_hold_every_profile(self):
         found = geth.check_catalog()

@@ -2168,9 +2168,10 @@ the native host with the C compiler and flags pinned in their scope.
 index refuses, attach through hybrid native routing. Each cgo view answers
 every selected probe but `crypto-ecdsa-dependency`, whose definition lies in
 the module cache and which hybrid navigation must refuse with
-`permission_denied`. The registration carries each profile's anchor-package
-directory filters and, for the cgo profiles, `cgo: "1"` and the pinned `CC`
-and `CGO_*` settings. Binding, the shared module cache, the read-only guard,
+`permission_denied`. The anchor-package closure of the probes includes the
+root package, so preparation selects the whole root module (`./...`) with no
+directory filters, and binding requires exactly that. The registration carries
+the cgo profiles' `cgo: "1"` and the pinned `CC` and `CGO_*` settings. Binding, the shared module cache, the read-only guard,
 the worktrees and the result rules are those of the Hugo driver above.
 Preflight also reads the cgo preamble of `crypto/secp256k1/secp256.go`, which
 must include `ext.h` from the package directory, and records gopls check

@@ -171,6 +171,15 @@ def remedy(name):
             "--oracle")
 
 
+def whole_module(spec):
+    """Whether a prepared scope selects the whole root module with no directory filters.
+
+    The anchor-package closure of the go-ethereum probes includes the root package, so preparation
+    (acceptance_profiles.py, the selected == ["."] case) selects ./... without filters.
+    """
+    return spec.get("directoryFilters") == [] and spec["original"].get("patterns") == ["./..."]
+
+
 def expected_recipe(name):
     """The target, tags, definition files and refusals the story pins for one profile."""
     cgo = name in CGO_PROFILES
@@ -558,7 +567,7 @@ def bind_profile(args, prepared, repository, scope_path, oracle_path, work, host
     cgo = wanted["cgo"]
     if (spec["target"] != target or spec["tags"] != wanted["tags"] or spec["cgo"] is not cgo
             or spec["moduleMode"] != "readonly" or spec["indexTests"] is not True
-            or spec["original"]["workspace"] != "off" or not hugo.anchored(spec)
+            or spec["original"]["workspace"] != "off" or not whole_module(spec)
             or {identity: Path(path).resolve() for identity, path in spec["original"]["roots"].items()}
             != {"checkout": repository}
             or spec.get("indexedAdmission") != wanted.get("indexedAdmission")
