@@ -11,14 +11,17 @@ import (
 )
 
 // revalidationFake verifies keys by opening a real file and drains one event
-// per key verified since the previous drain, plus any injected events.
+// per key verified since the previous drain, plus any injected events. Batch
+// membership follows map iteration order, so injected events name keys by the
+// batches recorded in members, never by a fixed key.
 type revalidationFake struct {
 	t        *testing.T
 	path     string
 	since    []int
 	verified map[int]int
 	batches  []int
-	extra    func(batch int) map[int]int
+	members  [][]int
+	extra    func(batch int, members [][]int) map[int]int
 	changed  int
 	lost     bool
 }
@@ -46,13 +49,14 @@ func (f *revalidationFake) verify(_ context.Context, key int) (*os.File, error) 
 func (f *revalidationFake) drain() (map[int]int, bool, error) {
 	batch := len(f.batches)
 	f.batches = append(f.batches, len(f.since))
+	f.members = append(f.members, f.since)
 	opened := make(map[int]int, len(f.since))
 	for _, key := range f.since {
 		opened[key]++
 	}
 	f.since = nil
 	if f.extra != nil {
-		for key, count := range f.extra(batch) {
+		for key, count := range f.extra(batch, f.members) {
 			opened[key] += count
 		}
 	}
@@ -107,16 +111,19 @@ func TestSnapshotRevalidationVerifiesFilesOpenedDuringABatchAgain(t *testing.T) 
 	fake := newRevalidationFake(t)
 	// The second batch reports an open of a file that the first batch has
 	// already released and of one that no batch has seen yet.
-	fake.extra = func(batch int) map[int]int {
+	released := -1
+	fake.extra = func(batch int, members [][]int) map[int]int {
 		if batch == 1 {
-			return map[int]int{0: 1, 150: 1}
+			released = members[0][0]
+			return map[int]int{released: 1, 150: 1}
 		}
 		return nil
 	}
 	current, err := fake.run(openedKeys(keyRange(maxSimultaneousLeases+10)...), fake.proofs(200))
 	c.Assert(err, qt.IsNil)
 	c.Assert(current, qt.IsTrue)
-	c.Assert(fake.verified[0], qt.Equals, 2)
+	c.Assert(released >= 0, qt.IsTrue)
+	c.Assert(fake.verified[released], qt.Equals, 2)
 	c.Assert(fake.verified[150], qt.Equals, 1)
 	c.Assert(fake.batches, qt.DeepEquals, []int{maxSimultaneousLeases, 10, 2})
 }
@@ -130,9 +137,9 @@ func TestSnapshotRevalidationFailsClosed(t *testing.T) {
 	}{
 		{name: "change event in a later batch", proofs: 200, setup: func(f *revalidationFake) { f.changed = 1 }},
 		{name: "second open of a batch file", proofs: 200, setup: func(f *revalidationFake) {
-			f.extra = func(batch int) map[int]int {
+			f.extra = func(batch int, members [][]int) map[int]int {
 				if batch == 1 {
-					return map[int]int{maxSimultaneousLeases + 3: 1}
+					return map[int]int{members[1][3]: 1}
 				}
 				return nil
 			}
@@ -140,7 +147,7 @@ func TestSnapshotRevalidationFailsClosed(t *testing.T) {
 		{name: "missing proof", proofs: 2*maxSimultaneousLeases - 1},
 		{name: "lost lease", proofs: 200, setup: func(f *revalidationFake) { f.lost = true }},
 		{name: "opens without end", proofs: 2 * maxSimultaneousLeases, setup: func(f *revalidationFake) {
-			f.extra = func(batch int) map[int]int { return map[int]int{batch % (2 * maxSimultaneousLeases): 1} }
+			f.extra = func(batch int, _ [][]int) map[int]int { return map[int]int{batch % (2 * maxSimultaneousLeases): 1} }
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
