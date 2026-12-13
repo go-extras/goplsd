@@ -3,9 +3,10 @@
 Hugo selects its deploy command with the withdeploy tag: the default build
 compiles commands/deploy_off.go and the tagged build commands/deploy.go with
 its cloud deployment graph. internal/warpc embeds WASM modules through
-literal go:embed patterns, next to wasm/greet.wasm, which no pattern
-selects. The driver binds the default and withdeploy campaign profiles, each
-with its independent private gopls oracle, and serves both from one daemon on
+literal go:embed patterns, and its test embeds wasm/greet.wasm. No pattern
+selects js/greet.js, the script that module is built from. The driver binds
+the default and withdeploy campaign profiles, each with its independent
+private gopls oracle, and serves both from one daemon on
 the read-only prepared checkout and on disposable worktrees: clean attach and
 warm rounds, at least 100 alternating batches, a type error in deploy.go, a
 byte change to a selected embedded asset with all Go source unchanged, the
@@ -24,6 +25,7 @@ import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -56,7 +58,9 @@ DISTINGUISHING = (DEPLOY_QUERY, WASM_QUERY)
 DEPLOY_FILES = {"default": "commands/deploy_off.go", "deploy": "commands/deploy.go"}
 WARPC, WARPC_DIR = "github.com/gohugoio/hugo/internal/warpc", "internal/warpc"
 EMBEDDED = ["wasm/avif.wasm", "wasm/quickjs.wasm", "wasm/renderkatex.wasm", "wasm/webp.wasm"]
-ASSET, CONTROL_ASSET = f"{WARPC_DIR}/wasm/webp.wasm", f"{WARPC_DIR}/wasm/greet.wasm"
+# The control is a file that no pattern of the package or its tests selects: wasm/greet.wasm is embedded
+# by warpc_test.go, so its test variant and every package built for that variant depend on it.
+ASSET, CONTROL_ASSET = f"{WARPC_DIR}/wasm/webp.wasm", f"{WARPC_DIR}/js/greet.js"
 # go list reports a pattern without files as "pattern wasm/webp.wasm: no matching files found".
 MISSING_ASSET = "no matching files found"
 # How long a stale missing-asset diagnostic is observed after the first judged request, in seconds.
@@ -246,18 +250,37 @@ def safe_entry_digest(path):
         return None
 
 
+EMBED_FIELDS = ("EmbedPatterns", "EmbedFiles", "TestEmbedPatterns", "TestEmbedFiles", "XTestEmbedPatterns",
+                "XTestEmbedFiles")
+
+
 def embedded_inputs(go, root, env, tags, timeout):
-    """The selected embedded files of internal/warpc and the files of its directory that no pattern selects."""
-    rows = list(oracle_test_scope.go_json(go, ["list", "-e", "-json=ImportPath,EmbedPatterns,EmbedFiles,Error",
+    """The embedded files of internal/warpc and its tests, and the non-Go files of its tree that none selects.
+
+    A nested module below the package directory is its own build, so its files are not classified.
+    """
+    rows = list(oracle_test_scope.go_json(go, ["list", "-e", f"-json=ImportPath,Error,{','.join(EMBED_FIELDS)}",
                                                "-tags=" + ",".join(tags), "./" + WARPC_DIR], root,
                                           dict(env, **oracle_test_scope.OFFLINE), timeout, "embedded inputs"))
     if len(rows) != 1 or rows[0].get("ImportPath") != WARPC or rows[0].get("Error"):
         raise Blocked(f"go list does not load {WARPC} cleanly")
-    files = sorted(rows[0].get("EmbedFiles") or ())
-    present = sorted(path.relative_to(Path(root) / WARPC_DIR).as_posix()
-                     for path in (Path(root) / WARPC_DIR / "wasm").iterdir() if path.is_file())
-    return {"patterns": sorted(rows[0].get("EmbedPatterns") or ()), "files": files,
-            "unselected": [name for name in present if name not in files]}
+    row = rows[0]
+    files = sorted(row.get("EmbedFiles") or ())
+    tests = sorted({*(row.get("TestEmbedFiles") or ()), *(row.get("XTestEmbedFiles") or ())})
+    return {"patterns": sorted(row.get("EmbedPatterns") or ()), "files": files,
+            "testPatterns": sorted({*(row.get("TestEmbedPatterns") or ()), *(row.get("XTestEmbedPatterns") or ())}),
+            "testFiles": tests, "unselected": unselected_files(Path(root) / WARPC_DIR, {*files, *tests})}
+
+
+def unselected_files(package, selected):
+    """The non-Go files below a package directory, outside nested modules, that no embed pattern selects."""
+    found = []
+    for directory, names, files in os.walk(package):
+        here = Path(directory)
+        names[:] = sorted(name for name in names if not (here / name / "go.mod").is_file())
+        found.extend((here / name).relative_to(package).as_posix() for name in files
+                     if not name.endswith(".go") and (here / name).is_file())
+    return sorted(name for name in found if name not in selected)
 
 
 def nested_go_files(root):

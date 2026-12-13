@@ -2092,8 +2092,11 @@ two selections differ by the `deploy` packages. Binding, the whole-module
 offline preflight, the shared module cache, the read-only guard, the worktrees
 and the result rules are those of the Prometheus driver above. Preflight also
 requires `go list` to report exactly the four pinned embedded files of
-`internal/warpc`, with `wasm/greet.wasm` present and not selected, and
-counts the Go files of the nested `docs` module, which must be none.
+`internal/warpc` and lists the files its tests embed. The control file
+`js/greet.js` must be present and selected by no pattern of the package or its
+tests; `wasm/greet.wasm` is not a control, because `warpc_test.go` embeds it and
+every package built for that test variant depends on it. Preflight also counts
+the Go files of the nested `docs` module, which must be none.
 
 - `concurrent` attaches both profiles to the prepared checkout, compares first
   and warm answers with each oracle and sends at least 100 strict alternating
@@ -2118,13 +2121,15 @@ counts the Go files of the nested `docs` module, which must be none.
   fallback, native diagnostics must report the missing file, and both
   profiles on the prepared checkout keep their answers. Once the file is back,
   a new client must answer the oracle and the diagnostics must clear.
-- `controlAsset` inverts a byte of the unselected `wasm/greet.wasm`. Three
+- `controlAsset` inverts a byte of the unselected `js/greet.js`. Three
   reads must keep the context and the oracle answers, and no package may be
-  type-checked again.
+  type-checked again. The result records the index counters that changed.
 - `nestedModule` attaches with `--root docs`, a module without Go source.
-  The preregistered outcome is the contract's explicit refusal,
-  `unavailable_root`; an answer or another code fails the cell. Both profiles
-  must still answer on the prepared checkout afterwards.
+  The preregistered outcome is an explicit refusal: `unavailable_root` for a
+  root that is not Go, or `workspace_load_failed`, which initial validation
+  returns for a module that loads no packages. An answer or another code
+  fails the cell. Both profiles must still answer on the prepared checkout
+  afterwards.
 - `restart` drains the store, inverts another byte of `wasm/webp.wasm` in the
   plain worktree, starts a second service, and requires both profiles on the
   prepared checkout to answer from restored artifacts without a type check,

@@ -42,6 +42,14 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn(Path(hugo.CONTROL_ASSET).relative_to(hugo.WARPC_DIR).as_posix(), hugo.EMBEDDED)
         self.assertIn(Path(hugo.ASSET).relative_to(hugo.WARPC_DIR).as_posix(), hugo.EMBEDDED)
 
+    def test_files_that_tests_embed_are_selected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory)
+            for name in ("wasm/webp.wasm", "wasm/greet.wasm", "js/greet.js", "warpc.go", "gen/go.mod", "gen/x.c"):
+                (package / name).parent.mkdir(parents=True, exist_ok=True)
+                (package / name).write_text("x")
+            self.assertEqual(hugo.unselected_files(package, {"wasm/webp.wasm", "wasm/greet.wasm"}), ["js/greet.js"])
+
 
 class ImplementationTests(unittest.TestCase):
     def recipes(self):
