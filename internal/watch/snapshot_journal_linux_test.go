@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -391,6 +392,73 @@ func TestSnapshotObservationCachesOnlyCurrentJournal(t *testing.T) {
 	if scans.Load() != 2 || changed.Revision == initial.Revision {
 		t.Fatalf("changed observation scans=%d revision=%q", scans.Load(), changed.Revision)
 	}
+}
+
+// Reading more files than one lease batch holds between two observations is
+// not a change. Each observation either reuses the journal (no scan) or scans
+// the checkout; a scan that returns the previous revision is a fallback. The
+// test counts both, then checks that an edit hidden among the opens and a new
+// file each still produce a scan with a new revision.
+func TestSnapshotObservationRevalidatesManyReadOnlyOpensWithoutRescan(t *testing.T) {
+	root := t.TempDir()
+	paths := make([]string, 3*maxSimultaneousLeases+5)
+	for index := range paths {
+		paths[index] = filepath.Join(root, "f"+strconv.Itoa(index)+".go")
+		write(t, paths[index], "package source\n")
+	}
+	options := testOptions(root)
+	initial, err := Scan(t.Context(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scans atomic.Int64
+	observer := NewSnapshotObservation(options, initial, func(Snapshot) { scans.Add(1) })
+	t.Cleanup(observer.Close)
+	revision := initial.Revision
+	observe := func(step string, wantScans int64, wantChanged bool) {
+		t.Helper()
+		snapshot, err := observer.Observe(t.Context())
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got := scans.Load(); got != wantScans {
+			t.Fatalf("%s: %d scans, want %d", step, got, wantScans)
+		}
+		if changed := snapshot.Revision != revision; changed != wantChanged {
+			t.Fatalf("%s: revision changed=%v, want %v", step, changed, wantChanged)
+		}
+		revision = snapshot.Revision
+	}
+	readAll := func() {
+		t.Helper()
+		for _, path := range paths {
+			// #nosec G304 -- path belongs to this test's owned temporary fixture.
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	observe("first observation", 1, false)
+	if _, err := observer.Observe(t.Context()); err != nil || scans.Load() != 1 {
+		if snapshotJournalFilesystem(root) {
+			t.Fatalf("snapshot observation did not retain a journal on a claimed supported filesystem: %v", err)
+		}
+		t.Skip("filesystem does not support a retained snapshot journal")
+	}
+	readAll()
+	observe("read-only opens of every file", 1, false)
+	readAll()
+	observe("second round of read-only opens", 1, false)
+	readAll()
+	write(t, paths[2*maxSimultaneousLeases+1], "package changed\n")
+	observe("edit among read-only opens", 2, true)
+	observe("unchanged after the edit", 2, false)
+	write(t, filepath.Join(root, "added.go"), "package source\n")
+	observe("new file changes the selection", 3, true)
 }
 
 // The journal watches every directory that a link passes, so it can vouch for

@@ -1332,8 +1332,8 @@ must be refused at `initialize`, is started once.
 - `root` answers the catalog and fixture probes through one indexed client
   with five warm rounds, then through 1- and 16-query batches. The driver
   checks each answer between the timed requests and keeps the files it has
-  read, because goplsd scans the checkout again when more than 64 files were
-  opened since the last request. The first pass
+  read, because goplsd revalidates every checkout file opened since the last
+  request before it answers. The first pass
   waits out `not_ready` and `timeout`; the timings of a refused pass are
   recorded under `attach` and left out of the warm-round trace. The oracle
   must reach both a same-package and an external `_test` package file.
