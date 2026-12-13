@@ -48,7 +48,11 @@ type platformSnapshotJournal struct {
 	widened   map[int32]bool
 	dirty     bool
 	closed    bool
-	buffer    [64 << 10]byte
+	// settled is set once the scan that built the journal has finished and
+	// its first check passed. The scan reads through paths and uses buffer
+	// outside mu, so work that assumes the scan is over waits for it.
+	settled bool
+	buffer  [64 << 10]byte
 }
 
 // downloadDirectory names the tracked entries of a module cache download
@@ -378,6 +382,13 @@ func (j *platformSnapshotJournal) invalidate() {
 	j.mu.Unlock()
 }
 
+// settle marks the end of the scan that built the journal.
+func (j *platformSnapshotJournal) settle() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.settled = true
+}
+
 func (j *platformSnapshotJournal) hasCoverage() bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -387,27 +398,38 @@ func (j *platformSnapshotJournal) hasCoverage() bool {
 func (j *platformSnapshotJournal) current(ctx context.Context) (bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.currentLocked(ctx)
+	return j.currentLocked(ctx, true)
 }
 
 // settleIdleOpens verifies the opens that were queued while no request
 // checked this journal, so that the next request does not wait for them. It
-// gives way to a request or a scan that holds the journal, which then sees
-// the opens itself. A failed check leaves the journal dirty, as the next
-// request would have.
+// gives way to a request that holds the journal, which then sees the opens
+// itself, and does nothing until the journal's scan has settled. It never
+// waits for an overlapping peer while it holds the journal; the opens then
+// stay queued for the next request, which waits with its own deadline. A
+// failed check leaves the journal dirty, as the next request would have.
 func (j *platformSnapshotJournal) settleIdleOpens() {
 	if !j.mu.TryLock() {
 		return
 	}
 	defer j.mu.Unlock()
-	_, _ = j.currentLocked(context.Background()) //nolint:errcheck // A failed check has already marked the journal dirty for the next request.
+	if !j.settled {
+		return
+	}
+	_, _ = j.currentLocked(context.Background(), false) //nolint:errcheck // A failed check has already marked the journal dirty for the next request.
 }
 
-func (j *platformSnapshotJournal) currentLocked(ctx context.Context) (current bool, resultErr error) {
+// currentLocked checks the journal. Without waitForPeers it returns false
+// and leaves the journal as it was when an overlapping peer is verifying.
+func (j *platformSnapshotJournal) currentLocked(ctx context.Context, waitForPeers bool) (current bool, resultErr error) {
 	if j.dirty || j.closed {
 		return false, nil
 	}
+	deferred := false
 	defer func() {
+		if deferred {
+			return
+		}
 		if current && resultErr == nil {
 			current, resultErr = snapshotMountsCurrent(ctx, j.mountFD)
 		}
@@ -442,8 +464,15 @@ func (j *platformSnapshotJournal) currentLocked(ctx context.Context) (current bo
 		if !pending {
 			return true, nil
 		}
-		if !j.files.beginRevalidation(ctx) {
-			return false, ctx.Err()
+		if waitForPeers {
+			if !j.files.beginRevalidation(ctx) {
+				return false, ctx.Err()
+			}
+		} else if wait, reserved := j.files.reserveRevalidation(); !reserved {
+			return false, nil
+		} else if wait != nil {
+			deferred = true
+			return false, nil
 		}
 		defer j.files.endRevalidation()
 		// Take the remaining opens and any events queued during the wait.

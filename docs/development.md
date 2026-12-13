@@ -2118,8 +2118,12 @@ another process opens thousands of the module cache files that every
 journal tracks, and the next request on such a journal used to verify all
 of them first (about 0.8 s for 22,700 files on the Tailscale corpus). When
 the queue has stayed empty for half a second, the group now asks each
-journal with queued opens to verify them. A journal that a request or a
-scan holds is skipped, and that caller sees the opens itself. Run
+journal with queued opens to verify them. A journal that a request holds
+is skipped, and that request sees the opens itself. A journal whose scan
+has not finished is skipped too, because the scan hashes files with the
+journal's buffer outside its lock. If an overlapping peer is verifying the
+same files, the idle check leaves the opens queued rather than wait for the
+peer while it holds the journal. Run
 `TestFanotifyIdleJournalVerifiesQueuedOpensBeforeTheNextCheck` on Linux
 with `GOPLSD_TEST_REQUIRE_FANOTIFY=1` to exercise it.
 

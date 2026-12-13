@@ -159,3 +159,79 @@ func TestFanotifyIdleVerificationOfOverlappingJournalsComesToRest(t *testing.T) 
 		}
 	}
 }
+
+// The scan that builds a journal hashes files with the journal's buffer
+// outside its lock, so idle verification must wait until the scan settles.
+func TestFanotifyIdleVerificationWaitsForTheScanToSettle(t *testing.T) {
+	settleIdleAfter(t, 20*time.Millisecond)
+	root, _ := fanotifySourceTree(t, 16)
+	journal := trackFanotify(t, root)
+	journal.platform.mu.Lock()
+	journal.platform.settled = false
+	journal.platform.mu.Unlock()
+	readTestFile(t, filepath.Join(root, "source_04.go"))
+	awaitQueuedOpens(t, journal, 1)
+	// Let several idle periods pass before the scan settles.
+	time.Sleep(200 * time.Millisecond)
+	if opens := queuedOpens(t, journal); opens != 1 {
+		t.Fatalf("the idle verification took %d opens before the scan settled", 1-opens)
+	}
+	journal.platform.settle()
+	readTestFile(t, filepath.Join(root, "source_09.go"))
+	awaitQueuedOpens(t, journal, 0)
+	if current, err := journal.Current(t.Context()); err != nil || !current {
+		t.Fatalf("the journal is current=%v err=%v", current, err)
+	}
+}
+
+// Idle verification holds the journal, so it must not wait for a peer that
+// verifies the same files: a request on the journal would wait past its own
+// deadline. It leaves the opens queued instead.
+func TestFanotifyIdleVerificationLeavesOpensToAnOverlappingPeer(t *testing.T) {
+	root, _ := fanotifySourceTree(t, 16)
+	journal, peer := trackFanotify(t, root), trackFanotify(t, root)
+	group := journal.platform.files.group
+	group.mu.Lock()
+	busy := make(chan struct{})
+	peer.platform.files.revalidating = busy
+	group.mu.Unlock()
+	readTestFile(t, filepath.Join(root, "source_06.go"))
+	awaitQueuedOpens(t, journal, 1)
+
+	settled := make(chan struct{})
+	go func() {
+		journal.platform.settleIdleOpens()
+		close(settled)
+	}()
+	select {
+	case <-settled:
+	case <-time.After(10 * time.Second):
+		group.mu.Lock()
+		close(busy)
+		peer.platform.files.revalidating = nil
+		group.mu.Unlock()
+		<-settled
+		t.Fatal("the idle verification waited for an overlapping peer")
+	}
+	journal.platform.mu.Lock()
+	dirty := journal.platform.dirty
+	journal.platform.mu.Unlock()
+	if dirty {
+		t.Fatal("giving way to a peer made the journal dirty")
+	}
+	if opens := queuedOpens(t, journal); opens != 1 {
+		t.Fatalf("the journal has %d queued opens after giving way, want 1", opens)
+	}
+
+	group.mu.Lock()
+	close(busy)
+	peer.platform.files.revalidating = nil
+	group.mu.Unlock()
+	journal.platform.settleIdleOpens()
+	if opens := queuedOpens(t, journal); opens != 0 {
+		t.Fatalf("the journal has %d queued opens after the peer finished", opens)
+	}
+	if current, err := journal.Current(t.Context()); err != nil || !current {
+		t.Fatalf("the journal is current=%v err=%v", current, err)
+	}
+}

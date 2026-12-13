@@ -251,20 +251,11 @@ func (g *fanotifyGroup) settle(verifier *fanotifyFileJournal, key fanotifyFileKe
 // later batches can pick up opens outside the initial set. Disjoint
 // checks and journals with no opens never have to wait for each other.
 func (j *fanotifyFileJournal) beginRevalidation(ctx context.Context) bool {
-	g := j.group
 	for ctx.Err() == nil {
-		g.mu.Lock()
-		if g.retired || j.changed {
-			g.mu.Unlock()
-			return false
+		wait, reserved := j.reserveRevalidation()
+		if !reserved || wait == nil {
+			return reserved
 		}
-		wait := j.overlappingRevalidation()
-		if wait == nil {
-			j.revalidating = make(chan struct{})
-			g.mu.Unlock()
-			return true
-		}
-		g.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return false
@@ -272,6 +263,24 @@ func (j *fanotifyFileJournal) beginRevalidation(ctx context.Context) bool {
 		}
 	}
 	return false
+}
+
+// reserveRevalidation makes one attempt to reserve the journal for
+// revalidation. It returns reserved false when the group has retired or the
+// journal has changed, and a channel to wait on when an overlapping peer
+// holds a reservation; only reserved true with no channel reserves it.
+func (j *fanotifyFileJournal) reserveRevalidation() (<-chan struct{}, bool) {
+	g := j.group
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.retired || j.changed {
+		return nil, false
+	}
+	if wait := j.overlappingRevalidation(); wait != nil {
+		return wait, true
+	}
+	j.revalidating = make(chan struct{})
+	return nil, true
 }
 
 // The group mutex protects the check and the reservation as one operation.
