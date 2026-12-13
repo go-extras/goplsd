@@ -19,6 +19,10 @@ documents command examples, configuration, routing, freshness and policy limits.
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
+`serve` sets its own garbage collection target to 50 unless `GOGC` is set:
+the service keeps its indexes beside the native gopls processes it
+supervises, and the default target let its heap headroom dominate its
+memory in the etcd acceptance run. Native backends keep their own defaults.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 On Windows, `go test ./internal/service -run '^TestLinkedGoSDK$'` exercises
@@ -1449,8 +1453,16 @@ sample of every timed oracle process. Recovery is measured as for the
 candidate: each of the three frozen invalid edits is applied and restored,
 and the time runs from the restore to the complete correct answer of a new
 private gopls; the slowest of the three counts. The timed runs share one
-fresh build cache, as the daemon's sessions do. `--broker` is only digested
-and goplsd never starts; `--budget` and `--log-dir` are refused.
+fresh build cache, as the daemon's sessions do. The daemon also starts with
+an empty store and an empty gopls cache, so the root workspace oracle and the
+recoveries after it share a fresh gopls cache instead of the one the
+preflight oracles filled. The candidate also asks for native diagnostics of
+the external probe, where its native backend loads the client lane beside
+goplsd's indexes; the calibration times the same work with a private gopls
+that starts with an empty gopls cache, opens the probe and waits for the
+`diagnosing opened files` progress and every later diagnosis to end. Its
+peak counts toward the memory budget. `--broker` is only digested and goplsd
+never starts; `--budget` and `--log-dir` are refused.
 
 The owner's rule freezes the budget automatically: time limits are twice
 the oracle's value, memory limits 1.5 times, and the recovery limit twice
