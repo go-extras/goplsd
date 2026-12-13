@@ -154,7 +154,7 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 		// Every entry that decides this resolution lies in a directory that the
 		// journal watches from before the lookup.
 		if journal := r.scanner.journal; journal != nil {
-			journal.watchDirectory(cursor.physical)
+			journal.watchDirectoryFor(cursor.physical, component)
 		}
 		info, err := cursor.root.Lstat(component)
 		if err != nil {

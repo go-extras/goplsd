@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -36,9 +38,23 @@ type platformSnapshotJournal struct {
 	roots   map[string]rootBinding
 	watched map[string]int32
 	proofs  map[int32]snapshotFileProof
-	dirty   bool
-	closed  bool
-	buffer  [64 << 10]byte
+	// downloads holds the module cache download directories whose only
+	// tracked entries are .ziphash and .partial files. filtered marks their
+	// watches while no other use needs every entry, and widened records a
+	// directory that some other use needs in full.
+	downloads map[string]downloadDirectory
+	filtered  map[int32]downloadDirectory
+	widened   map[string]bool
+	dirty     bool
+	closed    bool
+	buffer    [64 << 10]byte
+}
+
+// downloadDirectory names the tracked entries of a module cache download
+// directory and the versions they belong to.
+type downloadDirectory struct {
+	names    map[string]bool
+	versions map[string]bool
 }
 
 type snapshotFileProof struct {
@@ -77,7 +93,9 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 	if len(options.bindings) <= int(^uint(0)>>1)-maximum {
 		maximum += len(options.bindings)
 	}
-	journal := &platformSnapshotJournal{fd: fd, mountFD: mountFD, maximum: maximum, roots: options.bindings, watched: make(map[string]int32), proofs: make(map[int32]snapshotFileProof)}
+	journal := &platformSnapshotJournal{fd: fd, mountFD: mountFD, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
+		proofs: make(map[int32]snapshotFileProof), downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory),
+		widened: make(map[string]bool)}
 	if files := newFanotifyFileJournal(options.MaxFiles); files != nil {
 		journal.files = files
 		for _, binding := range options.bindings {
@@ -89,7 +107,8 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 		}
 	}
 	for _, binding := range options.bindings {
-		journal.watchDirectory(binding.physical)
+		path := filepath.Clean(binding.physical)
+		journal.watchDirectoryAs(path, journal.downloads[path].names != nil)
 	}
 	if journal.dirty {
 		_ = journal.close() //nolint:errcheck // Setup has already failed closed and this constructor cannot return a cleanup error.
@@ -112,9 +131,72 @@ func supportedJournalFilesystem(info unix.Statfs_t) bool {
 	}
 }
 
+// downloadDirectories finds the explicit-file bases that are module cache
+// download directories: every scope path based there is a .ziphash or
+// .partial file directly inside, and no root, shallow root, identity root or
+// Go candidate covers the directory.
+func downloadDirectories(options Options) map[string]downloadDirectory {
+	downloads := make(map[string]downloadDirectory)
+	disqualified := make(map[string]bool)
+	for _, path := range options.Files {
+		path = filepath.Clean(path)
+		base := options.configurationBases[path]
+		name := filepath.Base(path)
+		version, ok := strings.CutSuffix(name, ".ziphash")
+		if !ok {
+			version, ok = strings.CutSuffix(name, ".partial")
+		}
+		if !ok || version == "" || filepath.Dir(path) != base {
+			disqualified[base] = true
+			continue
+		}
+		directory := downloads[base]
+		if directory.names == nil {
+			directory = downloadDirectory{names: make(map[string]bool), versions: make(map[string]bool)}
+			downloads[base] = directory
+		}
+		directory.names[name] = true
+		directory.versions[version] = true
+	}
+	for _, path := range options.GoCandidates {
+		path = filepath.Clean(path)
+		disqualified[path] = true
+		disqualified[options.configurationBases[path]] = true
+	}
+	for _, path := range slices.Concat(options.ShallowRoots, options.IdentityRoots) {
+		disqualified[filepath.Clean(path)] = true
+	}
+	for base := range downloads {
+		if disqualified[base] || slices.ContainsFunc(options.Roots, func(root string) bool { return Within(root, base) }) {
+			delete(downloads, base)
+		}
+	}
+	return downloads
+}
+
+// watchDirectory watches a directory whose every entry can matter.
 func (j *platformSnapshotJournal) watchDirectory(path string) {
+	j.watchDirectoryAs(filepath.Clean(path), false)
+}
+
+// watchDirectoryFor watches a directory for a lookup of the named entry.
+func (j *platformSnapshotJournal) watchDirectoryFor(path, name string) {
+	path = filepath.Clean(path)
+	j.watchDirectoryAs(path, j.downloads[path].names[name])
+}
+
+// watchDirectoryAs watches a directory. A download directory keeps its
+// filter only while every use names one of its tracked entries; any other
+// use widens the watch to every entry for the life of the journal.
+func (j *platformSnapshotJournal) watchDirectoryAs(path string, download bool) {
 	j.mu.Lock()
-	_, exists := j.watched[filepath.Clean(path)]
+	watch, exists := j.watched[path]
+	if !download {
+		j.widened[path] = true
+		if exists {
+			delete(j.filtered, watch)
+		}
+	}
 	skip := j.dirty || j.closed || exists
 	j.mu.Unlock()
 	if skip {
@@ -124,7 +206,44 @@ func (j *platformSnapshotJournal) watchDirectory(path string) {
 		j.invalidate()
 		return
 	}
-	_, _ = j.addWatch(path, path, snapshotDirectoryMask)
+	watch, watched := j.addWatch(path, path, snapshotDirectoryMask)
+	if !watched {
+		return
+	}
+	j.mu.Lock()
+	// Another path can reach the same directory and so share its watch.
+	if download && !j.widened[path] {
+		j.filtered[watch] = j.downloads[path]
+	} else {
+		delete(j.filtered, watch)
+	}
+	j.mu.Unlock()
+}
+
+// transientDownload reports whether an event concerns only a temporary file
+// that the go command creates beside a version's zip while it downloads, and
+// removes when the download fails. Go names it with os.CreateTemp, so its
+// name is the zip name followed by ASCII digits and ".tmp", which can never
+// name, or fold to, a tracked .ziphash or .partial entry. A completed download
+// is renamed to the zip, which is a different event and still counts.
+func transientDownload(directory downloadDirectory, mask uint32, name string) bool {
+	if directory.names == nil || name == "" || mask&unix.IN_ISDIR != 0 ||
+		mask&^uint32(unix.IN_CREATE|unix.IN_DELETE|unix.IN_MODIFY|unix.IN_CLOSE_WRITE|unix.IN_ATTRIB|unix.IN_MOVED_FROM) != 0 {
+		return false
+	}
+	stem, ok := strings.CutSuffix(name, ".tmp")
+	if !ok {
+		return false
+	}
+	digits := len(stem)
+	for digits > 0 && stem[digits-1] >= '0' && stem[digits-1] <= '9' {
+		digits--
+	}
+	if digits == len(stem) {
+		return false
+	}
+	version, ok := strings.CutSuffix(stem[:digits], ".zip")
+	return ok && directory.versions[version]
 }
 
 // A temporary read lease proves that no writable descriptor or shared
@@ -359,6 +478,13 @@ func (j *platformSnapshotJournal) drain(ctx context.Context) (map[int32]int, boo
 				mask := binary.NativeEndian.Uint32(j.buffer[offset+4 : offset+8])
 				length := int(binary.NativeEndian.Uint32(j.buffer[offset+12 : offset+16]))
 				if mask&^uint32(unix.IN_OPEN) != 0 {
+					if directory, filtered := j.filtered[watch]; filtered && offset+unix.SizeofInotifyEvent+length <= count {
+						name := strings.TrimRight(string(j.buffer[offset+unix.SizeofInotifyEvent:offset+unix.SizeofInotifyEvent+length]), "\x00")
+						if transientDownload(directory, mask, name) {
+							offset += unix.SizeofInotifyEvent + length
+							continue
+						}
+					}
 					return opens, true, nil
 				}
 				opens[watch]++
