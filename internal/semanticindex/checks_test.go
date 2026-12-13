@@ -526,7 +526,6 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 	waiting := make(chan struct{})
 	var releaseOnce, waitingOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
-	var useChecked atomic.Bool
 	checked := make(map[string]*types.Package)
 	engine.checkHooks = &checkHooks{
 		started: func(path string) {
@@ -545,7 +544,11 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 			}
 			checked[path] = pkg
 			if path == module+"/use" {
-				useChecked.Store(true)
+				select {
+				case <-release:
+				default:
+					t.Error("use was checked while hold ran, so s was extended under a running check")
+				}
 			}
 		},
 		quiescing: func(path string) {
@@ -563,21 +566,14 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 	case <-time.After(time.Minute):
 		t.Fatal("use did not start")
 	}
-	// The decode of s for use must wait while hold runs.
+	// The decode of s for use must wait while hold runs. The hook runs inside
+	// that wait, so hold is released only once the dispatcher waits for it.
 	select {
 	case <-waiting:
 	case err := <-done:
 		t.Fatalf("build returned %v while hold ran", err)
 	case <-time.After(time.Minute):
 		t.Fatal("the decode of s did not wait for the other checks")
-	}
-	select {
-	case err := <-done:
-		t.Fatalf("build returned %v while hold ran", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	if useChecked.Load() {
-		t.Fatal("use was checked while hold ran, so s was extended under a running check")
 	}
 	releaseOnce.Do(func() { close(release) })
 	select {
@@ -744,6 +740,18 @@ func TestParallelCheckReportsAChangedExportList(t *testing.T) {
 	}
 	if !errors.Is(err, ErrInputsChanged) {
 		t.Fatalf("a different export list returned %v", err)
+	}
+}
+
+// A dependency of a decode can fail to load because the build was canceled.
+// When every other check then waits for an import, there is nothing to wait
+// for, and the decode must still not start.
+func TestCanceledBuildStartsNoDecode(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	d := &dispatcher{ctx: ctx, inflight: 2, blocked: 2}
+	if err := d.quiesceFor("example.test/p"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("quiesceFor returned %v, want %v", err, context.Canceled)
 	}
 }
 

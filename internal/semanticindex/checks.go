@@ -102,8 +102,8 @@ type checkHooks struct {
 	started func(path string)
 	// checked runs on the dispatcher with the result of each check of a worker.
 	checked func(path string, pkg *types.Package, err error)
-	// quiescing runs on the dispatcher before a decode of the export data of
-	// path waits until every other check is paused in an import.
+	// quiescing runs on the dispatcher when a decode of the export data of
+	// path starts to wait for a running check to pause in an import.
 	quiescing func(path string)
 }
 
@@ -344,10 +344,20 @@ func (d *dispatcher) alone() bool {
 	return others == 0
 }
 
-// quiesce waits until every running check waits for an import, which the
-// dispatcher holds until it is done with the import it is loading.
-func (d *dispatcher) quiesce() error {
+// quiesceFor waits, before a decode of the export data of path, until every
+// running check waits for an import, which the dispatcher holds until it is
+// done with the import it is loading. A canceled build decodes nothing more,
+// even when no check runs.
+func (d *dispatcher) quiesceFor(path string) error {
+	if err := d.ctx.Err(); err != nil {
+		return err
+	}
+	waiting := false
 	for d.inflight > d.blocked {
+		if !waiting && d.hooks != nil && d.hooks.quiescing != nil {
+			d.hooks.quiescing(path)
+		}
+		waiting = true
 		select {
 		case event := <-d.events:
 			d.receive(event)
@@ -356,14 +366,6 @@ func (d *dispatcher) quiesce() error {
 		}
 	}
 	return nil
-}
-
-// quiesceFor runs quiesce before a decode of the export data of path.
-func (d *dispatcher) quiesceFor(path string) error {
-	if d.hooks != nil && d.hooks.quiescing != nil {
-		d.hooks.quiescing(path)
-	}
-	return d.quiesce()
 }
 
 // dependencies returns the import paths of the package at path in the order.
