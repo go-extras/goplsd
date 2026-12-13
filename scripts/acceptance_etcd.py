@@ -997,6 +997,36 @@ def oracle_timing(args, tree, env, expected, repeats=0, since=None):
     return {"elapsedMs": elapsed, "runtime": trace.record()}
 
 
+def diagnostics_timing(args, tree, env, relative):
+    """Time a new private gopls over the tree until it publishes the diagnostics of one opened file.
+
+    This is the oracle of the candidate's native diagnostics of the same file
+    in the same state. The whole process tree is sampled from process start
+    to the first publication for that file, which must carry no error.
+    """
+    path = tree.checkout / relative
+    uri = path.as_uri()
+    settings = {"buildFlags": ["-tags=" + ",".join(tree.spec["tags"])], "directoryFilters": tree.filters}
+    with runtime.Trace() as trace:
+        started = time.monotonic()
+        with scale.lsp(args, env, tree.root, "independent", None, trace.tree, profile_env={}) as peer:
+            trace.call("initialize", peer.initialize, tree.root, options=settings)
+            peer.send(method="textDocument/didOpen", params={"textDocument": {
+                "uri": uri, "languageId": "go", "version": 1, "text": path.read_text(encoding="utf-8")}})
+            deadline = started + args.timeout
+            while True:
+                message = peer.receive(deadline)
+                parameters = message.get("params") or {}
+                if message.get("method") == "textDocument/publishDiagnostics" and parameters.get("uri") == uri:
+                    errors = [item for item in parameters.get("diagnostics") or () if item.get("severity") == 1]
+                    break
+                peer.observe(message)
+        elapsed = (time.monotonic() - started) * 1000
+    if errors:
+        raise Blocked(f"the private gopls reports an error in {relative} of the timed {tree.label} state")
+    return {"elapsedMs": elapsed, "runtime": trace.record()}
+
+
 def native_check(args, tree, relative):
     """Private gopls diagnostics of one file at error severity."""
     checked = subprocess.run([str(args.backend), "check", "-severity=error", str(tree.checkout / relative)],
@@ -1602,7 +1632,20 @@ class Campaign:
             repaired = time.monotonic()
             row["recoveries"][name] = oracle_timing(self.args, tree, dict(tree.env, GOCACHE=str(cache)), expected,
                                                     since=repaired)
-        timed = [row["workspace"], *row["recoveries"].values()]
+        # The candidate also asks for native diagnostics of the external probe, where goplsd starts a native
+        # backend beside its own index. Without the same work here, its peak would be compared with navigation only.
+        self.result["stage"] = "calibration external diagnostics"
+        restore_replacement, restore_probe = retarget(self.trees["c"], self.fixture, self.external)
+        try:
+            tree = self.states["external"].tree
+            row["externalDiagnostics"] = diagnostics_timing(self.args, tree, dict(tree.env, GOCACHE=str(cache)),
+                                                            self.fixture["externalReplacement"]["probe"]["file"])
+        finally:
+            try:
+                restore_replacement()
+            finally:
+                restore_probe()
+        timed = [row["workspace"], *row["recoveries"].values(), row["externalDiagnostics"]]
         peaks = [runtime.metrics(item["runtime"], {}).get("peakSampledMemoryBytes") for item in timed]
         measured.update(peakSampledMemoryBytes=max(peaks) if all(map(metric, peaks)) else None,
                         recoveryMs=max(item["elapsedMs"] for item in row["recoveries"].values()))

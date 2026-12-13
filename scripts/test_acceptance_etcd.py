@@ -427,6 +427,44 @@ class OracleTimingTest(unittest.TestCase):
                          [("initialize", 0), ("definition", 0), ("definition", 1), ("definition", 2)])
 
 
+class DiagnosticsTimingTest(unittest.TestCase):
+    def run_timing(self, published):
+        tree = SimpleNamespace(label="external", spec={"tags": ["e2e"]}, filters=["-tests"], env={"GOCACHE": "/own"},
+                               root=Path("/w/client/v3"), checkout=Path("/w"))
+        probe = Path("/w/client/v3/probe.go")
+        uri, calls = probe.as_uri(), []
+        messages = iter([{"method": "window/workDoneProgress/create", "id": 1, "params": {}},
+                         {"method": "textDocument/publishDiagnostics",
+                          "params": {"uri": Path("/w/other.go").as_uri(), "diagnostics": [{"severity": 1}]}},
+                         {"method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": published}}])
+
+        @contextmanager
+        def lsp(args, env, root, mode, runtime, sampler, stderr_path=None, profile_env=None):
+            calls.append((env["GOCACHE"], root, mode, profile_env))
+            yield SimpleNamespace(initialize=lambda root, options: calls.append(options),
+                                  send=lambda **message: calls.append(message["method"]),
+                                  receive=lambda deadline: next(messages),
+                                  observe=lambda message: calls.append("observed " + message["method"]))
+
+        with mock.patch.object(etcd.scale, "lsp", lsp), mock.patch.object(Path, "read_text", lambda path, **_: "package probe\n"):
+            timed = etcd.diagnostics_timing(SimpleNamespace(timeout=30), tree, {"GOCACHE": "/shared"},
+                                            "client/v3/probe.go")
+        return timed, calls
+
+    def test_the_private_gopls_is_timed_until_the_probe_publishes_its_diagnostics(self):
+        timed, calls = self.run_timing([{"severity": 2, "message": "unused"}])
+        self.assertGreaterEqual(timed["elapsedMs"], 0)
+        self.assertEqual(calls, [("/shared", Path("/w/client/v3"), "independent", {}),
+                                 {"buildFlags": ["-tags=e2e"], "directoryFilters": ["-tests"]},
+                                 "textDocument/didOpen", "observed window/workDoneProgress/create",
+                                 "observed textDocument/publishDiagnostics"])
+        self.assertEqual([row["operation"] for row in timed["runtime"]["operations"]], ["initialize"])
+
+    def test_an_error_in_the_valid_state_blocks_the_calibration(self):
+        with self.assertRaisesRegex(etcd.Blocked, "reports an error in client/v3/probe.go of the timed external"):
+            self.run_timing([{"severity": 1, "message": "undefined: Sentinel"}])
+
+
 class CalibrateMainTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="etcd-calibrate-")
@@ -458,9 +496,15 @@ class CalibrateMainTest(unittest.TestCase):
             campaign.baselines, campaign.external = dict.fromkeys(campaign.trees, "base"), self.root / "external"
             campaign.c_lane = SimpleNamespace(label="c-lane", env={"GOCACHE": "/c-build"})
             campaign.w_ws = SimpleNamespace(label="w-workspace", env={"GOCACHE": "/w-build"})
+            campaign.states["external"] = SimpleNamespace(tree=SimpleNamespace(label="external",
+                                                                               env={"GOCACHE": "/e-build"}))
 
         def oracle_timing(args, tree, env, expected, repeats=0, since=None):
             self.events.append(("timed", tree.label, Path(env["GOCACHE"]).name, repeats, since is not None))
+            return next(records)
+
+        def diagnostics_timing(args, tree, env, relative):
+            self.events.append(("diagnostics", tree.label, Path(env["GOCACHE"]).name, relative))
             return next(records)
 
         def retarget(checkout, fixture, destination):
@@ -480,7 +524,8 @@ class CalibrateMainTest(unittest.TestCase):
         forbidden = mock.Mock(side_effect=AssertionError("the calibration reached a goplsd path"))
         with mock.patch.multiple(etcd.Campaign, bind=bind, disposable=disposable, state_oracles=lambda campaign: None,
                                  run_product=forbidden), \
-                mock.patch.multiple(etcd, oracle_timing=oracle_timing, retarget=retarget,
+                mock.patch.multiple(etcd, oracle_timing=oracle_timing, diagnostics_timing=diagnostics_timing,
+                                    retarget=retarget,
                                     break_workspace=break_workspace, lifetime=forbidden), \
                 mock.patch.object(etcd.scale_request_path, "serve", forbidden), \
                 mock.patch.object(etcd.scale, "process", forbidden), \
@@ -493,7 +538,7 @@ class CalibrateMainTest(unittest.TestCase):
 
     def passing(self):
         return [timing(), timing(elapsed=1500.25, memory=(1201, 5, 5, 5)), timing(elapsed=1000.0),
-                timing(elapsed=1200.0)]
+                timing(elapsed=1200.0), timing(elapsed=2600.0, memory=(1100, 5, 5, 5))]
 
     def test_calibration_never_starts_the_broker(self):
         code, record = self.calibrate(self.passing())
@@ -506,7 +551,19 @@ class CalibrateMainTest(unittest.TestCase):
             ("timed", "workspace", "calibration-build", FIXTURE["warmRepeats"], False),
             "retarget c", "restore replacement", "remove probe", ("timed", "c-lane", "calibration-build", 0, True),
             "break unavailable in w", "repair unavailable", ("timed", "w-workspace", "calibration-build", 0, True),
-            "break checksums in w", "repair checksums", ("timed", "w-workspace", "calibration-build", 0, True)])
+            "break checksums in w", "repair checksums", ("timed", "w-workspace", "calibration-build", 0, True),
+            "retarget c", ("diagnostics", "external", "calibration-build", FIXTURE["externalReplacement"]["probe"]["file"]),
+            "restore replacement", "remove probe"])
+
+    def test_the_peak_budget_covers_the_native_diagnostics_oracle(self):
+        timings = self.passing()
+        timings[-1] = timing(elapsed=2600.0, memory=(1900, 5, 5, 5))
+        code, record = self.calibrate(timings)
+        self.assertEqual(code, 0)
+        self.assertEqual(record["calibration"]["oracle"]["peakSampledMemoryBytes"], 1900)
+        # Diagnostics time no recovery and no navigation.
+        self.assertEqual(record["calibration"]["oracle"]["recoveryMs"], 1500.25)
+        self.assertEqual(record["calibration"]["oracle"]["firstCorrectAnswerMs"], 110.0)
 
     def test_the_frozen_budget_follows_the_rule_and_binds_its_candidate_and_time(self):
         code, record = self.calibrate(self.passing())
