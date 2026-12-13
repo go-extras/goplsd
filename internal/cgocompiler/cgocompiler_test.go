@@ -55,3 +55,19 @@ func TestSearchPathUsesTheLastPathVariable(t *testing.T) {
 	c.Check(cgocompiler.SearchPath([]string{"PATH=/a", "HOME=/h", "PATH=/b" + list + "/c"}), qt.DeepEquals, []string{"/b", "/c"})
 	c.Check(cgocompiler.SearchPath([]string{"HOME=/h"}), qt.HasLen, 0)
 }
+
+// The Go command finds a compiler with the default Windows extensions, because
+// the profile environment carries no PATHEXT. The daemon's own PATHEXT must not
+// hide such a compiler.
+func TestMissingFindsWindowsCompilerWithDefaultExtensions(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PATHEXT applies only on Windows")
+	}
+	c := qt.New(t)
+	t.Setenv("PATHEXT", ".COM")
+	dir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "gcc.exe"), []byte("MZ"), 0o700), qt.IsNil)
+	c.Assert(cgocompiler.Missing("gcc", []string{dir}), qt.IsFalse)
+	c.Assert(cgocompiler.Missing(filepath.Join(dir, "gcc"), nil), qt.IsFalse)
+	c.Assert(cgocompiler.Missing("cc", []string{dir}), qt.IsTrue)
+}

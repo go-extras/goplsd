@@ -50,6 +50,16 @@ func SearchPath(environment []string) []string {
 func Launcher(name string, search []string) (string, fs.FileInfo) {
 	check := func(candidate string) (string, fs.FileInfo) {
 		launcher, err := exec.LookPath(candidate)
+		if err != nil && runtime.GOOS == "windows" && filepath.Ext(candidate) == "" {
+			// exec.LookPath reads this process's PATHEXT, but the Go command
+			// runs with the profile environment, which has none, and so
+			// tries the default extensions.
+			for _, extension := range []string{".com", ".exe", ".bat", ".cmd"} {
+				if launcher, err = exec.LookPath(candidate + extension); err == nil {
+					break
+				}
+			}
+		}
 		if err != nil {
 			return "", nil
 		}
