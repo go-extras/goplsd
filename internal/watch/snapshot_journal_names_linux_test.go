@@ -14,15 +14,38 @@ import (
 )
 
 // A module cache download directory is watched only for the files a scope
-// names in it. The go command creates and removes a temporary file there for
-// every failed offline zip download; that must not make the snapshot stale,
-// while the named files and the directory itself still must.
+// names in it. For every failed offline zip download the go command reopens
+// the version's lock for writing and creates and removes a temporary file
+// there; that must not make the snapshot stale, while the named files and the
+// directory itself still must.
 func TestSnapshotJournalIgnoresUnnamedSiblingsOfExplicitFiles(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
+		noLock  bool
 		change  func(t *testing.T, dir string)
 		current bool
 	}{
+		{name: "lock reopened for writing", current: true, change: func(t *testing.T, dir string) {
+			// #nosec G304 -- The lock is in the test's own temporary directory.
+			lock, err := os.OpenFile(filepath.Join(dir, "v1.0.0.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+			qt.New(t).Assert(err, qt.IsNil)
+			qt.New(t).Assert(lock.Close(), qt.IsNil)
+		}},
+		{name: "lock created", noLock: true, current: true, change: func(t *testing.T, dir string) {
+			// #nosec G304 -- The lock is in the test's own temporary directory.
+			lock, err := os.OpenFile(filepath.Join(dir, "v1.0.0.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+			qt.New(t).Assert(err, qt.IsNil)
+			qt.New(t).Assert(lock.Close(), qt.IsNil)
+		}},
+		{name: "lock written", change: func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, "v1.0.0.lock"), "x")
+		}},
+		{name: "lock removed", change: func(t *testing.T, dir string) {
+			qt.New(t).Assert(os.Remove(filepath.Join(dir, "v1.0.0.lock")), qt.IsNil)
+		}},
+		{name: "lock of another version", change: func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, "v2.0.0.lock"), "")
+		}},
 		{name: "temporary download file", current: true, change: func(t *testing.T, dir string) {
 			path := filepath.Join(dir, "v1.0.0.zip123456.tmp")
 			write(t, path, "partial")
@@ -58,7 +81,9 @@ func TestSnapshotJournalIgnoresUnnamedSiblingsOfExplicitFiles(t *testing.T) {
 			root := t.TempDir()
 			dir := filepath.Join(root, "cache", "download", "example.com", "m", "@v")
 			c.Assert(os.MkdirAll(dir, 0o700), qt.IsNil)
-			write(t, filepath.Join(dir, "v1.0.0.lock"), "")
+			if !tc.noLock {
+				write(t, filepath.Join(dir, "v1.0.0.lock"), "")
+			}
 			options := Options{Files: []string{filepath.Join(dir, "v1.0.0.partial"), filepath.Join(dir, "v1.0.0.ziphash")},
 				MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8}
 			_, journal, err := ScanTracked(t.Context(), options, Snapshot{})
@@ -266,6 +291,16 @@ func TestTransientDownloadNames(t *testing.T) {
 		mask      uint32
 		transient bool
 	}{
+		{name: "v1.lock", mask: unix.IN_CLOSE_WRITE, transient: true},
+		{name: "v1.lock", mask: unix.IN_CREATE, transient: true},
+		{name: "v1.lock", mask: unix.IN_MODIFY},
+		{name: "v1.lock", mask: unix.IN_DELETE},
+		{name: "v1.lock", mask: unix.IN_ATTRIB},
+		{name: "v1.lock", mask: unix.IN_MOVED_TO},
+		{name: "v1.lock", mask: unix.IN_CREATE | unix.IN_ISDIR},
+		{name: "v2.lock", mask: unix.IN_CLOSE_WRITE},
+		{name: "v1.LOCK", mask: unix.IN_CLOSE_WRITE},
+		{name: ".lock", mask: unix.IN_CLOSE_WRITE},
 		{name: "v1.zip123.tmp", mask: unix.IN_CREATE, transient: true},
 		{name: "v1.zip123.tmp", mask: unix.IN_DELETE, transient: true},
 		{name: "v1.zip123.tmp", mask: unix.IN_CLOSE_WRITE, transient: true},

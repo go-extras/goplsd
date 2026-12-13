@@ -227,15 +227,24 @@ func (j *platformSnapshotJournal) useWatch(watch int32, path string, download bo
 	}
 }
 
-// transientDownload reports whether an event concerns only a temporary file
-// that the go command creates beside a version's zip while it downloads, and
-// removes when the download fails. Go names it with os.CreateTemp, so its
-// name is the zip name followed by ASCII digits and ".tmp", which can never
-// name, or fold to, a tracked .ziphash or .partial entry. A completed download
-// is renamed to the zip, which is a different event and still counts.
+// transientDownload reports whether an event concerns only the go command's
+// bookkeeping for a failed download of a tracked version's zip. Go creates
+// the temporary file with os.CreateTemp beside the zip, so its name is the zip
+// name followed by ASCII digits and ".tmp", and removes it when the download
+// fails. It serializes downloads with an empty <version>.lock file that it
+// creates and reopens for writing without ever writing to it. Neither name can
+// name, or fold to, a tracked .ziphash or .partial entry, and the go command
+// never reads either as module content. A completed download is renamed to
+// the zip, which is a different event and still counts, as does any other
+// change to the lock.
 func transientDownload(directory downloadDirectory, mask uint32, name string) bool {
-	if directory.names == nil || name == "" || mask&unix.IN_ISDIR != 0 ||
-		mask&^uint32(unix.IN_CREATE|unix.IN_DELETE|unix.IN_MODIFY|unix.IN_CLOSE_WRITE|unix.IN_ATTRIB|unix.IN_MOVED_FROM) != 0 {
+	if directory.names == nil || name == "" || mask&unix.IN_ISDIR != 0 {
+		return false
+	}
+	if version, ok := strings.CutSuffix(name, ".lock"); ok {
+		return directory.versions[version] && mask&^uint32(unix.IN_CREATE|unix.IN_CLOSE_WRITE) == 0
+	}
+	if mask&^uint32(unix.IN_CREATE|unix.IN_DELETE|unix.IN_MODIFY|unix.IN_CLOSE_WRITE|unix.IN_ATTRIB|unix.IN_MOVED_FROM) != 0 {
 		return false
 	}
 	stem, ok := strings.CutSuffix(name, ".tmp")
