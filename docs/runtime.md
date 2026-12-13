@@ -444,9 +444,14 @@ a change: the request verifies each opened file's recorded content under a
 read lease, at most 64 files at a time, and verifies again any file opened
 while it works. Reading many checkout files, as a build, a search or an
 editor does, therefore costs a check of those files rather than a traversal.
-Revalidation that would exceed the number of watched files, a change event,
-a lost lease or a content difference fails closed. Unsupported filesystems and every
-coverage or validation failure fall back to a complete worktree traversal.
+The verification budget covers the initial set of opened files plus one
+retry per watched file in total, with a minimum budget of 64. Exhausting
+that budget, a change event, a lost lease or a content difference forces a
+complete scan. If Linux cannot remove 4,096 file marks from a shared
+fanotify group after paths move, the broker invalidates the remaining
+journals and closes the group immediately. Their next checks rescan the
+affected scopes. Unsupported filesystems and every coverage or validation
+failure fall back to a complete worktree traversal.
 Thus every request still checks its own worktree, but a supported Linux check
 need not repeat the traversal when the retained kernel proof remains current.
 

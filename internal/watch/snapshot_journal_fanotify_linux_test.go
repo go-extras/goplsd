@@ -240,55 +240,68 @@ func TestFanotifyMovedFileTrackedAgainMissesEventsOfItsStrandedMark(t *testing.T
 	}
 }
 
-// A mark whose file was renamed cannot be removed through its old path, and
-// it lasts as long as its group. A group that collects too many such marks
-// must stop taking new journals, so that it closes with its last journal.
+// A single long-lived journal must not pin every retired group's marks.
+// Keep all survivors alive until a replacement is already watching files.
 func TestFanotifyGroupWithStrandedMarksStopsBeingShared(t *testing.T) {
-	root, _ := fanotifySourceTree(t, 4)
 	other, _ := fanotifySourceTree(t, 4)
 	limit := fanotifyStrandedLimit
 	fanotifyStrandedLimit = 1
 	t.Cleanup(func() { fanotifyStrandedLimit = limit })
-	keep := trackFanotify(t, other)
-	first := trackFanotify(t, root)
-	group := first.platform.files.group
-	if keep.platform.files.group != group {
-		t.Fatal("the journals use separate fanotify groups")
-	}
-	moved := filepath.Join(t.TempDir(), "moved.go")
-	if err := os.Rename(filepath.Join(root, "source_02.go"), moved); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(moved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		t.Fatal("no inode number")
-	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if marks := markedInodes(t, group.fd, map[uint64]bool{stat.Ino: true}); marks != 1 {
-		t.Fatalf("the moved file has %d marks, want the stranded one", marks)
-	}
-	group.mu.Lock()
-	stranded := len(group.stranded)
-	group.mu.Unlock()
-	if stranded != 1 {
-		t.Fatalf("the group counts %d stranded marks, want 1", stranded)
+	var survivors []*SnapshotJournal
+	for round := range 3 {
+		root, _ := fanotifySourceTree(t, 4)
+		keep := trackFanotify(t, other)
+		first := trackFanotify(t, root)
+		group := first.platform.files.group
+		if keep.platform.files.group != group {
+			t.Fatal("the journals use separate fanotify groups")
+		}
+		survivors = append(survivors, keep)
+		moved := filepath.Join(t.TempDir(), "moved.go")
+		if err := os.Rename(filepath.Join(root, "source_02.go"), moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := first.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-group.done:
+		default:
+			t.Fatalf("round %d: the retired reader still runs with a live peer", round)
+		}
+		if _, err := unix.FcntlInt(uintptr(group.fd), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
+			t.Fatalf("round %d: retired group descriptor still open: %v", round, err)
+		}
 	}
 
 	next := trackFanotify(t, other)
-	if next.platform.files.group == group {
-		t.Fatal("a group with stranded marks took a new journal")
+	for _, keep := range survivors {
+		files := keep.platform.files
+		if next.platform.files.group == files.group {
+			t.Fatal("a group with stranded marks took a new journal")
+		}
+		// Even a second drain must not read an fd that the new group
+		// might already own. The old journal remains invalid until closed.
+		for range 2 {
+			if _, changed, err := files.drain(t.Context(), nil); err != nil || !changed {
+				t.Fatalf("retired group returned changed=%v err=%v", changed, err)
+			}
+		}
+		if current, err := keep.Current(t.Context()); err != nil || current {
+			t.Fatalf("retired journal returned current=%v err=%v", current, err)
+		}
+		if err := keep.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := keep.Close(); err != nil {
+	if current, err := next.Current(t.Context()); err != nil || !current {
+		t.Fatalf("closing retired journals affected their successor: current=%v err=%v", current, err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "source_00.go"), []byte("package changed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unix.FcntlInt(uintptr(group.fd), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
-		t.Fatalf("the retired group stayed open after its last journal closed: %v", err)
+	if current, err := next.Current(t.Context()); err != nil || current {
+		t.Fatalf("successor missed a write: current=%v err=%v", current, err)
 	}
 }
 

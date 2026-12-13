@@ -2103,6 +2103,15 @@ which packages the Go command finds. Only such a link, and not one like
 `README.md`, keeps the index from reusing a package graph without a new
 listing.
 
+The Linux file journals share a fanotify group. When a rename makes a
+mark impossible to remove safely, the group can reuse it if another
+journal observes that file. At 4,096 stranded marks the broker invalidates
+all remaining journals in the group and closes its descriptor before
+admitting a replacement. Run
+`TestFanotifyGroupWithStrandedMarksStopsBeingShared` on Linux with
+`GOPLSD_TEST_REQUIRE_FANOTIFY=1` to exercise repeated retirements with
+live observers.
+
 On APFS, a filter that starts by excluding everything and then includes
 literal paths lets the scanner verify a fully included subtree with directory
 attributes in bulk. It still traverses the ancestors of the included paths and

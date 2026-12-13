@@ -78,6 +78,9 @@ type fanotifyGroup struct {
 	// a journal that marks such a file again first reads the queue, which
 	// delivers those events to no one.
 	unmarked map[fanotifyFileKey]struct{}
+	// retired invalidates every surviving journal before closing the fd.
+	// The journal can outlive the group, but must never use its fd again.
+	retired bool
 	// stranded holds the files whose marks could not be removed because
 	// their path no longer names the marked file. Such a mark keeps queueing
 	// events for no journal, so a journal that tracks the file again reads
@@ -86,10 +89,9 @@ type fanotifyGroup struct {
 	buffer   [64 << 10]byte
 }
 
-// fanotifyStrandedLimit is how many unremovable marks a shared group may
-// collect before new journals get a group of their own. The kernel limits
-// marks per user, and a stranded mark lasts until its group closes, which
-// happens only after its last journal closes.
+// At fanotifyStrandedLimit the group drops all marks, even when another
+// journal still uses it. Otherwise a single long-lived journal per retired
+// group could keep consuming the per-user mark quota indefinitely.
 var fanotifyStrandedLimit = 4096
 
 // Lock order: platform journal, then sharedFanotify, then the group.
@@ -155,6 +157,9 @@ func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path strin
 	group := j.group
 	group.mu.Lock()
 	defer group.mu.Unlock()
+	if group.retired {
+		return false
+	}
 	if _, exists := j.proofs[key]; exists {
 		return true
 	}
@@ -253,6 +258,9 @@ func (j *fanotifyFileJournal) drain(ctx context.Context, leased []leasedSnapshot
 	group := j.group
 	group.mu.Lock()
 	defer group.mu.Unlock()
+	if group.retired {
+		return nil, true, nil
+	}
 	if err := group.pump(ctx); err != nil {
 		if !errors.Is(err, errFanotifyQueueBusy) {
 			return nil, false, err
@@ -284,6 +292,10 @@ func (g *fanotifyGroup) read(ctx context.Context, raw syscall.RawConn) {
 	_ = raw.Read(func(uintptr) bool {
 		for ctx.Err() == nil {
 			g.mu.Lock()
+			if g.retired {
+				g.mu.Unlock()
+				return true
+			}
 			empty, err := g.readBuffer()
 			g.mu.Unlock()
 			if err != nil {
@@ -445,43 +457,58 @@ func (j *fanotifyFileJournal) close() error {
 	}
 	group := j.group
 	j.group = nil
+	// Serialize group replacement with mark release. The reader only takes
+	// group.mu, which is released before waiting for it.
 	sharedFanotify.mu.Lock()
+	defer sharedFanotify.mu.Unlock()
 	group.mu.Lock()
-	delete(group.members, j)
-	if len(group.members) > 0 {
-		for key, proof := range j.proofs {
-			trackers := group.tracking[key]
-			delete(trackers, j)
-			if len(trackers) == 0 {
-				delete(group.tracking, key)
-				if group.unmark(key, proof.path) {
-					group.unmarked[key] = struct{}{}
-				} else {
-					group.stranded[key] = struct{}{}
-				}
-			}
-		}
-		if len(group.stranded) >= fanotifyStrandedLimit && sharedFanotify.group == group {
-			// Stop sharing the group; it closes with its last journal and
-			// takes the stranded marks with it.
-			sharedFanotify.group = nil
-		}
+	if group.retired {
 		group.mu.Unlock()
-		sharedFanotify.mu.Unlock()
 		return nil
 	}
+	delete(group.members, j)
+	if len(group.members) != 0 && group.releaseMarks(j) {
+		group.mu.Unlock()
+		return nil
+	}
+
+	// Stop all uses of the descriptor before closing it. In particular a
+	// drain following a concurrent verification must force a fresh scan.
+	group.retired = true
+	group.everyone()
+	group.tracking, group.members = nil, nil
+	group.stranded, group.unmarked = nil, nil
 	if sharedFanotify.group == group {
 		sharedFanotify.group = nil
 	}
 	group.mu.Unlock()
-	sharedFanotify.mu.Unlock()
-	// Closing the group removes every mark at once. The reader may be waiting
-	// for the group mutex, so neither lock is held here. Canceling its pump
-	// first bounds the wait for it while events are still arriving.
 	group.stop()
 	err := group.file.Close()
 	<-group.done
 	return err
+}
+
+// releaseMarks removes a departing journal from the group. Stop at the
+// limit even within one large close. Closing the group drops the rest.
+// The caller holds group.mu.
+func (g *fanotifyGroup) releaseMarks(j *fanotifyFileJournal) bool {
+	for key, proof := range j.proofs {
+		trackers := g.tracking[key]
+		delete(trackers, j)
+		if len(trackers) != 0 {
+			continue
+		}
+		delete(g.tracking, key)
+		if g.unmark(key, proof.path) {
+			g.unmarked[key] = struct{}{}
+			continue
+		}
+		g.stranded[key] = struct{}{}
+		if len(g.stranded) >= fanotifyStrandedLimit {
+			return false
+		}
+	}
+	return true
 }
 
 // unmark removes the mark of a file no journal tracks any more and reports
