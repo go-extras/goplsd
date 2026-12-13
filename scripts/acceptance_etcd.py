@@ -1626,8 +1626,11 @@ class Campaign:
         """Measure every budgeted metric with the independent private gopls only; goplsd never starts.
 
         The metric definitions are the candidate's. The timed runs share one
-        fresh build cache, as the daemon's runs do. Every sample is recorded
-        before a missing value blocks the calibration.
+        fresh build cache, as the daemon's runs do. The daemon also starts
+        with an empty store and an empty gopls cache, so the root workspace
+        oracle and the recoveries after it share a fresh gopls cache instead of
+        the one the preflight oracles filled. Every sample is recorded before a
+        missing value blocks the calibration.
         """
         self.result["tool"] = dict(self.tools, driverSHA256=scale.digest(Path(__file__).resolve()))
         blocked = [f"{name}: {self.blocked[name]}" for name in ("external-replacement", "workspace-membership")
@@ -1635,10 +1638,12 @@ class Campaign:
         if blocked:
             raise Blocked("the oracles did not confirm the recoveries' invalid states: " + "; ".join(blocked))
         cache, repeats = self.work / "calibration-build", self.fixture["warmRepeats"]
+        gopls = self.work / "calibration-gopls"
+        gopls.mkdir(mode=0o700)
         row = self.result["calibration"] = {"rule": CALIBRATION_RULE, "warmRepeats": repeats, "recoveries": {}}
         self.result["stage"] = "calibration root workspace"
-        row["workspace"] = oracle_timing(self.args, self.ws, dict(self.ws.env, GOCACHE=str(cache)), self.ws_oracle,
-                                         repeats)
+        row["workspace"] = oracle_timing(self.args, self.ws, dict(self.ws.env, GOCACHE=str(cache),
+                                                                  GOPLSCACHE=str(gopls)), self.ws_oracle, repeats)
         recorded = row["workspace"]["runtime"]
         measured = dict(runtime.navigation_metrics(recorded, self.ws_oracle, repeats),
                         steadySampledMemoryBytes=steady_memory(recorded))
@@ -1647,7 +1652,8 @@ class Campaign:
             repair = invalid()
             repair()
             repaired = time.monotonic()
-            row["recoveries"][name] = oracle_timing(self.args, tree, dict(tree.env, GOCACHE=str(cache)), expected,
+            row["recoveries"][name] = oracle_timing(self.args, tree, dict(tree.env, GOCACHE=str(cache),
+                                                                          GOPLSCACHE=str(gopls)), expected,
                                                     since=repaired)
         # The candidate also asks for native diagnostics of the external probe: go_diagnostics diagnoses every
         # workspace package while goplsd keeps its own index. Without the same work here, its peak would be

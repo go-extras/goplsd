@@ -535,7 +535,11 @@ class CalibrateMainTest(unittest.TestCase):
                                                                                env={"GOCACHE": "/e-build"}))
 
         def oracle_timing(args, tree, env, expected, repeats=0, since=None):
-            self.events.append(("timed", tree.label, Path(env["GOCACHE"]).name, repeats, since is not None))
+            cache = Path(env["GOPLSCACHE"])
+            # The fake oracle fills the cache, so only the first timed run can see it empty.
+            self.events.append(("timed", tree.label, Path(env["GOCACHE"]).name, repeats, since is not None,
+                                cache.name, cache.is_dir() and not any(cache.iterdir())))
+            (cache / "filled").touch()
             return next(records)
 
         def diagnostics_timing(args, tree, env, relative):
@@ -585,10 +589,14 @@ class CalibrateMainTest(unittest.TestCase):
         self.assertNotIn("scenarios", record)
         # The candidate's recoveries in its order: each repair precedes a new timed oracle on the restored tree.
         self.assertEqual(self.events, [
-            ("timed", "workspace", "calibration-build", FIXTURE["warmRepeats"], False),
-            "retarget c", "restore replacement", "remove probe", ("timed", "c-lane", "calibration-build", 0, True),
-            "break unavailable in w", "repair unavailable", ("timed", "w-workspace", "calibration-build", 0, True),
-            "break checksums in w", "repair checksums", ("timed", "w-workspace", "calibration-build", 0, True),
+            # The root workspace oracle starts with an empty gopls cache, as the daemon does; the recoveries reuse it.
+            ("timed", "workspace", "calibration-build", FIXTURE["warmRepeats"], False, "calibration-gopls", True),
+            "retarget c", "restore replacement", "remove probe",
+            ("timed", "c-lane", "calibration-build", 0, True, "calibration-gopls", False),
+            "break unavailable in w", "repair unavailable",
+            ("timed", "w-workspace", "calibration-build", 0, True, "calibration-gopls", False),
+            "break checksums in w", "repair checksums",
+            ("timed", "w-workspace", "calibration-build", 0, True, "calibration-gopls", False),
             # The diagnostics oracle starts with an empty gopls cache of its own, as goplsd's backend does.
             "retarget c", ("diagnostics", "external", "calibration-build", FIXTURE["externalReplacement"]["probe"]["file"],
                            "calibration-diagnostics-gopls", True),
