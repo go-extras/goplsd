@@ -97,7 +97,7 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 	journal := &platformSnapshotJournal{fd: fd, mountFD: mountFD, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
 		proofs: make(map[int32]snapshotFileProof), downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory),
 		widened: make(map[int32]bool)}
-	if files := newFanotifyFileJournal(options.MaxFiles); files != nil {
+	if files := newFanotifyFileJournal(options.MaxFiles, journal.settleIdleOpens); files != nil {
 		journal.files = files
 		for _, binding := range options.bindings {
 			if !files.supports(binding.physical) {
@@ -384,9 +384,26 @@ func (j *platformSnapshotJournal) hasCoverage() bool {
 	return !j.dirty && !j.closed
 }
 
-func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, resultErr error) {
+func (j *platformSnapshotJournal) current(ctx context.Context) (bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	return j.currentLocked(ctx)
+}
+
+// settleIdleOpens verifies the opens that were queued while no request
+// checked this journal, so that the next request does not wait for them. It
+// gives way to a request or a scan that holds the journal, which then sees
+// the opens itself. A failed check leaves the journal dirty, as the next
+// request would have.
+func (j *platformSnapshotJournal) settleIdleOpens() {
+	if !j.mu.TryLock() {
+		return
+	}
+	defer j.mu.Unlock()
+	_, _ = j.currentLocked(context.Background()) //nolint:errcheck // A failed check has already marked the journal dirty for the next request.
+}
+
+func (j *platformSnapshotJournal) currentLocked(ctx context.Context) (current bool, resultErr error) {
 	if j.dirty || j.closed {
 		return false, nil
 	}

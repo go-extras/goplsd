@@ -11,7 +11,9 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -38,6 +40,9 @@ type fanotifyFileJournal struct {
 	// it must count, from being settled by another journal. Closing the
 	// channel wakes waiting checks that share at least one tracked file.
 	revalidating chan struct{}
+	// idle verifies this journal's queued opens when no request is
+	// checking it. The group calls it without holding its mutex.
+	idle func()
 }
 
 // leasedSnapshotFile is a file whose recorded content was verified while its
@@ -87,8 +92,23 @@ type fanotifyGroup struct {
 	// events for no journal, so a journal that tracks the file again reads
 	// the queue first.
 	stranded map[fanotifyFileKey]struct{}
-	buffer   [64 << 10]byte
+	// idleTimer runs settleIdle once the queue has stayed empty for
+	// fanotifyIdleDelay.
+	idleTimer *time.Timer
+	buffer    [64 << 10]byte
 }
+
+// fanotifyIdleDelay is how long, in nanoseconds, the queue must stay empty
+// before the group asks idle journals to verify their queued opens. A
+// package load by another process opens thousands of the files that every
+// journal tracks. Without this, the next request on a journal that nobody
+// checked since then verifies all of those opens first: about 0.8 s for the
+// 22,700 module cache files of the Tailscale corpus. Zero turns it off.
+var fanotifyIdleDelay = func() *atomic.Int64 {
+	delay := new(atomic.Int64)
+	delay.Store(int64(500 * time.Millisecond))
+	return delay
+}()
 
 // At fanotifyStrandedLimit the group drops all marks, even when another
 // journal still uses it. Otherwise a single long-lived journal per retired
@@ -101,7 +121,7 @@ var sharedFanotify struct {
 	group *fanotifyGroup
 }
 
-func newFanotifyFileJournal(maximum int) *fanotifyFileJournal {
+func newFanotifyFileJournal(maximum int, idle func()) *fanotifyFileJournal {
 	sharedFanotify.mu.Lock()
 	defer sharedFanotify.mu.Unlock()
 	group := sharedFanotify.group
@@ -136,6 +156,7 @@ func newFanotifyFileJournal(maximum int) *fanotifyFileJournal {
 		proofs:       make(map[fanotifyFileKey]snapshotFileProof),
 		fsidByDevice: make(map[uint64][2]int32),
 		opens:        make(map[fanotifyFileKey]int),
+		idle:         idle,
 	}
 	group.mu.Lock()
 	group.members[journal] = struct{}{}
@@ -364,6 +385,9 @@ func (g *fanotifyGroup) read(ctx context.Context, raw syscall.RawConn) {
 				return true
 			}
 			empty, err := g.readBuffer()
+			if empty && err == nil {
+				g.scheduleIdle()
+			}
 			g.mu.Unlock()
 			if err != nil {
 				return true
@@ -374,6 +398,50 @@ func (g *fanotifyGroup) read(ctx context.Context, raw syscall.RawConn) {
 		}
 		return true
 	})
+}
+
+// scheduleIdle restarts the idle timer while a journal that can verify its
+// own opens has some queued. The reader calls it each time it empties the
+// queue, so the timer fires only after the opens stop arriving. The caller
+// holds the group mutex.
+func (g *fanotifyGroup) scheduleIdle() {
+	delay := time.Duration(fanotifyIdleDelay.Load())
+	if delay <= 0 || len(g.idleJournals()) == 0 {
+		return
+	}
+	if g.idleTimer == nil {
+		g.idleTimer = time.AfterFunc(delay, g.settleIdle)
+		return
+	}
+	g.idleTimer.Reset(delay)
+}
+
+// idleJournals returns the verifiers of the journals that have queued opens
+// and no queued change. A change already makes the next check fail, so
+// verifying opens would not help it. The caller holds the group mutex.
+func (g *fanotifyGroup) idleJournals() []func() {
+	var idle []func()
+	for member := range g.members {
+		if member.idle != nil && len(member.opens) != 0 && !member.changed {
+			idle = append(idle, member.idle)
+		}
+	}
+	return idle
+}
+
+// settleIdle lets each journal with queued opens verify them before a
+// request needs it. It holds no group lock while a journal verifies,
+// because a journal takes its own lock before the group's.
+func (g *fanotifyGroup) settleIdle() {
+	g.mu.Lock()
+	var idle []func()
+	if !g.retired {
+		idle = g.idleJournals()
+	}
+	g.mu.Unlock()
+	for _, verify := range idle {
+		verify()
+	}
 }
 
 // fanotifyPumpBuffers bounds one synchronous pump. A full queue of the
@@ -542,6 +610,9 @@ func (j *fanotifyFileJournal) close() error {
 	// Stop all uses of the descriptor before closing it. In particular a
 	// drain following a concurrent verification must force a fresh scan.
 	group.retired = true
+	if group.idleTimer != nil {
+		group.idleTimer.Stop()
+	}
 	group.everyone()
 	group.tracking, group.members = nil, nil
 	group.stranded, group.unmarked = nil, nil
