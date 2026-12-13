@@ -66,7 +66,7 @@ func TestMissingFindsWindowsCompilerWithDefaultExtensions(t *testing.T) {
 	c := qt.New(t)
 	t.Setenv("PATHEXT", ".COM")
 	dir := t.TempDir()
-	c.Assert(os.WriteFile(filepath.Join(dir, "gcc.exe"), []byte("MZ"), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "gcc.exe"), []byte("MZ"), 0o600), qt.IsNil)
 	c.Assert(cgocompiler.Missing("gcc", []string{dir}), qt.IsFalse)
 	c.Assert(cgocompiler.Missing(filepath.Join(dir, "gcc"), nil), qt.IsFalse)
 	c.Assert(cgocompiler.Missing("cc", []string{dir}), qt.IsTrue)
