@@ -68,7 +68,11 @@ metadata. `tools/list` returns exactly an empty array:
 No backend launch is authorized by the inactive state, and request admission is
 rejected as `not_ready`. An explicitly selected non-Go or unavailable root
 returns `unavailable_root`; a missing automatic root is also an error, not
-silently treated as a valid non-Go directory.
+silently treated as a valid non-Go directory. A root is non-Go when it lies
+outside every registered checkout and has no `go.mod` or `go.work` in it or
+above it. A selected root that resolves to a module but loads no packages,
+such as a nested module that holds no Go source, fails initial validation with
+`workspace_load_failed`.
 
 The transport first negotiates a supported MCP revision and then supplies that
 revision to `InactiveMCP`. The reference fixtures use the initialization-based

@@ -66,10 +66,9 @@ MISSING_ASSET = "no matching files found"
 # How long a stale missing-asset diagnostic is observed after the first judged request, in seconds.
 STALE_DIAGNOSTICS_LIMIT = 120
 NESTED_MODULE = "docs"
-# The explicit attach refusals the contract allows for a selected root without Go packages: unavailable_root for a
-# root that is not Go (contracts.md), and workspace_load_failed, which initial validation returns for a module that
-# loads no packages (internal/supervisor/barrier.go). Any other code, or an answer, fails the cell.
-NESTED_REFUSALS = ("workspace_load_failed", "unavailable_root")
+# The explicit attach refusal the contract names for a selected module that loads no packages (contracts.md, #410):
+# initial validation fails with workspace_load_failed. Any other code, or an answer, fails the cell.
+NESTED_REFUSALS = ("workspace_load_failed",)
 REPOSITORY = tailscale.REPOSITORY
 # (worktree, profile). The deploy worktree also carries the default profile, so the type error in deploy.go has an
 # unaffected profile inside the same checkout. The asset cells use the plain worktree.
