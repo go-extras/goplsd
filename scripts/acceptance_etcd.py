@@ -30,7 +30,7 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shlex
 import shutil
@@ -122,8 +122,10 @@ class Blocked(restart.Blocked):
 def relative_path(name):
     if not isinstance(name, str) or not name:
         return False
-    path = Path(name)
-    return not path.is_absolute() and ".." not in path.parts and path.as_posix() == name
+    # Fixture paths use forward slashes on every host. Reject both a root
+    # without a drive (/api) and a drive without a root (C:api).
+    path = PureWindowsPath(name)
+    return not path.anchor and ".." not in path.parts and path.as_posix() == name
 
 
 def error_codes(codes):

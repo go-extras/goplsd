@@ -91,6 +91,9 @@ class FixtureTest(unittest.TestCase):
         cases = {
             "anchor without its token": set_path(("seeds", 0, "anchor"), "var resp *pb.Range"),
             "absolute definition": set_path(("seeds", 0, "definition"), "/api/etcdserverpb/rpc.pb.go"),
+            "drive-qualified definition": set_path(("seeds", 0, "definition"), "C:/api/rpc.pb.go"),
+            "drive-relative definition": set_path(("seeds", 0, "definition"), "C:api/rpc.pb.go"),
+            "backslash in definition": set_path(("seeds", 0, "definition"), r"api\rpc.pb.go"),
             "seed outside the lane": set_path(("clientLane", "seeds"), ["kv-range-response", "server-range-request"]),
             "probe outside the lane": set_path(("externalReplacement", "probe", "file"), "server/use.go"),
             "probe moved elsewhere": set_path(("externalReplacement", "movedDefinitions", "sentinel-use"), "other.go"),
