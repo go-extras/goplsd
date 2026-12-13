@@ -1,0 +1,89 @@
+{
+  "format": 1,
+  "corpus": "etcd",
+  "revision": "93bdce2f78cfa2925ea55d46f1b3de11ec123b24",
+  "workspaceProfile": "committed-workspace",
+  "seeds": [
+    {
+      "id": "kv-range-response",
+      "file": "client/v3/kv.go",
+      "anchor": "var resp *pb.RangeResponse",
+      "token": "RangeResponse",
+      "operations": ["definition"],
+      "includeDeclaration": true,
+      "definition": "api/etcdserverpb/rpc.pb.go"
+    },
+    {
+      "id": "server-range-request",
+      "file": "server/etcdserver/api/v3rpc/key.go",
+      "anchor": "Range(ctx context.Context, r *pb.RangeRequest)",
+      "token": "RangeRequest",
+      "operations": ["definition"],
+      "includeDeclaration": true,
+      "definition": "api/etcdserverpb/rpc.pb.go"
+    },
+    {
+      "id": "api-range-response",
+      "file": "api/etcdserverpb/rpc.pb.go",
+      "anchor": "type RangeResponse struct {",
+      "token": "RangeResponse",
+      "operations": ["definition", "references"],
+      "includeDeclaration": true,
+      "definition": "api/etcdserverpb/rpc.pb.go",
+      "referencesInto": ["client/v3/", "server/"]
+    },
+    {
+      "id": "client-tls-info",
+      "file": "client/v3/config.go",
+      "anchor": "&transport.TLSInfo{",
+      "token": "TLSInfo",
+      "operations": ["definition"],
+      "includeDeclaration": true,
+      "definition": "client/pkg/transport/listener.go"
+    }
+  ],
+  "workspace": {
+    "seeds": ["kv-range-response", "server-range-request", "api-range-response"],
+    "mainModules": 14
+  },
+  "clientLane": {
+    "root": "client/v3",
+    "queries": ["client-constructor", "client-grpc-dial-option", "client-test-constructor"],
+    "seeds": ["kv-range-response", "client-tls-info"]
+  },
+  "externalReplacement": {
+    "goMod": "client/v3/go.mod",
+    "before": "go.etcd.io/etcd/api/v3 => ../../api",
+    "module": "go.etcd.io/etcd/api/v3",
+    "copy": "api",
+    "sentinel": {
+      "file": "etcdserverpb/acceptance_sentinel.go",
+      "header": "package etcdserverpb\n\n",
+      "body": "// AcceptanceSentinel243 exists only in the external acceptance copy.\nfunc AcceptanceSentinel243() int { return 243 }\n",
+      "sourceEdit": "// A source-only acceptance edit moves the sentinel by one line.\n"
+    },
+    "probe": {
+      "id": "sentinel-use",
+      "file": "client/v3/acceptance_sentinel_use.go",
+      "content": "package clientv3\n\nimport pb \"go.etcd.io/etcd/api/v3/etcdserverpb\"\n\n// acceptanceSentinel resolves only through the external API copy.\nvar acceptanceSentinel = pb.AcceptanceSentinel243()\n",
+      "anchor": "pb.AcceptanceSentinel243()",
+      "token": "AcceptanceSentinel243",
+      "operations": ["definition"],
+      "includeDeclaration": true
+    },
+    "movedDefinitions": {
+      "kv-range-response": "etcdserverpb/rpc.pb.go",
+      "sentinel-use": "etcdserverpb/acceptance_sentinel.go"
+    },
+    "diagnostic": "undefined: pb.AcceptanceSentinel243",
+    "restoredErrorCodes": ["workspace_load_failed"],
+    "rename": {"symbol": "AcceptanceSentinel243", "newName": "AcceptanceRenamed243"}
+  },
+  "workspaceChanges": {
+    "removeUse": {"before": "\t./api\n", "module": "api", "excludedSeeds": ["api-range-response"]},
+    "unavailable": {"module": "tools/rw-heatmaps", "errorCodes": ["workspace_load_failed"]},
+    "checksums": {"file": "go.work.sum", "errorCodes": ["workspace_checksum_missing"]},
+    "sibling": {"before": "\t./api\n", "module": "api", "errorCodes": ["unsupported_index_profile"]}
+  },
+  "warmRepeats": 5
+}
