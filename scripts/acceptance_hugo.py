@@ -58,6 +58,8 @@ EMBEDDED = ["wasm/avif.wasm", "wasm/quickjs.wasm", "wasm/renderkatex.wasm", "was
 ASSET, CONTROL_ASSET = f"{WARPC_DIR}/wasm/webp.wasm", f"{WARPC_DIR}/wasm/greet.wasm"
 # go list reports a pattern without files as "pattern wasm/webp.wasm: no matching files found".
 MISSING_ASSET = "no matching files found"
+# How long a stale missing-asset diagnostic is observed after the first judged request, in seconds.
+STALE_DIAGNOSTICS_LIMIT = 120
 NESTED_MODULE = "docs"
 # The explicit attach refusals the contract allows for a selected root without Go packages: unavailable_root for a
 # root that is not Go (contracts.md), and workspace_load_failed, which initial validation returns for a module that
@@ -433,6 +435,10 @@ class Story(prometheus.Story):
         return {"root": str(self.repository), "discovery": "git", "directoryFilters": [], "defaultProfile": first,
                 "profiles": registered}
 
+    def diagnose(self, checkout, registered, relative, marker, frontend="hybrid"):
+        """Native diagnostics with a required marker; the inherited default names the Prometheus error."""
+        return super().diagnose(checkout, registered, relative, marker=marker, frontend=frontend)
+
     def counters(self):
         return tailscale.store_counters(scale_indexed_mcp.service_state(self.args, self.directory, self.env))
 
@@ -507,9 +513,10 @@ class Story(prometheus.Story):
                         "hybrid": self.settled(lambda: self.hybrid_refusal(edited, query))}
             unaffected = {view.label: self.await_answers(view, view.expected, same_context=before[view.label])
                           for view in bystanders}
-            diagnostics = {"edited": self.diagnose(EDITED_WORKTREE, EDITED_PROFILE, EDITED_FILE),
-                           "bystander": self.diagnose(EDITED_WORKTREE, BYSTANDER, DEPLOY_FILES[BYSTANDER]),
-                           "otherCheckout": self.diagnose(REPOSITORY, EDITED_PROFILE, EDITED_FILE)}
+            diagnostics = {"edited": self.diagnose(EDITED_WORKTREE, EDITED_PROFILE, EDITED_FILE, marker=UNDEFINED),
+                           "bystander": self.diagnose(EDITED_WORKTREE, BYSTANDER, DEPLOY_FILES[BYSTANDER],
+                                                      marker=UNDEFINED),
+                           "otherCheckout": self.diagnose(REPOSITORY, EDITED_PROFILE, EDITED_FILE, marker=UNDEFINED)}
             before_repair = self.quiet()
         finally:
             (root / EDITED_FILE).write_bytes(original)
@@ -520,7 +527,7 @@ class Story(prometheus.Story):
         if status != "PASS":
             raise navigation.CandidateFailure(f"after the repair: {reason}")
         self.reconnect(edited)
-        diagnostics["restored"] = self.diagnose(EDITED_WORKTREE, EDITED_PROFILE, EDITED_FILE)
+        diagnostics["restored"] = self.diagnose(EDITED_WORKTREE, EDITED_PROFILE, EDITED_FILE, marker=UNDEFINED)
         self.unchanged(EDITED_WORKTREE, baseline, "the intentional type error")
         for frontend, row in refusals.items():
             status, reason = refusal_verdict(row, LOAD_FAILURE)
@@ -587,6 +594,9 @@ class Story(prometheus.Story):
             raise navigation.CandidateFailure(f"after the asset came back: {reason}")
         self.reconnect(view)
         diagnostics["restored"] = self.diagnose(ASSET_WORKTREE, ASSET_PROFILE, relative, marker=MISSING_ASSET)
+        if diagnostics["restored"]["marker"]:
+            # Judged on the first request; recorded only to show whether the stale error clears later.
+            diagnostics["laterRestored"] = self.until_cleared(relative)
         self.unchanged(ASSET_WORKTREE, baseline, "the asset removal")
         for frontend, row in refusals.items():
             status, reason = refusal_verdict(row, LOAD_FAILURE)
@@ -612,6 +622,16 @@ class Story(prometheus.Story):
         if after != before:
             raise Blocked(f"the type-check counters still moved with no change at all: {before} -> {after}")
         return after, quiet
+
+    def until_cleared(self, relative, limit=STALE_DIAGNOSTICS_LIMIT):
+        """Ask native diagnostics again every few seconds until the missing-asset error clears or the limit ends."""
+        started = time.monotonic()
+        while True:
+            row = self.diagnose(ASSET_WORKTREE, ASSET_PROFILE, relative, marker=MISSING_ASSET)
+            elapsed = (time.monotonic() - started) * 1000
+            if not row["marker"] or elapsed >= limit * 1000:
+                return dict(row, elapsedMs=elapsed, cleared=not row["marker"])
+            time.sleep(5)
 
     def control_asset(self):
         """Change the unselected asset: answers stay current and no package is type-checked again."""
