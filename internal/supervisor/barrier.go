@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-extras/goplsd/internal/cgocompiler"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/keeper"
@@ -97,16 +99,57 @@ func DiagnoseWorkspace(ctx context.Context, runtimeDir string, spec SessionSpec)
 			return failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 		}
 	}
-	packages := 0
+	packages, cgoRoot := 0, ""
 	for _, root := range modules {
-		count, err := validatePackages(ctx, spec.GoExecutable, root, spec.Environment, flags, overlay)
+		count, cgo, err := validatePackages(ctx, spec.GoExecutable, root, spec.Environment, flags, overlay)
 		if err != nil {
 			return failure(gocommandguard.PackageLoadCode(err), contract.Identity{}, err)
 		}
 		packages += count
+		if cgo && cgoRoot == "" {
+			cgoRoot = root
+		}
+	}
+	if cgoRoot != "" {
+		if err := checkCompiler(ctx, spec.GoExecutable, cgoRoot, spec.Environment); err != nil {
+			return failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, err)
+		}
 	}
 	if packages == 0 {
 		return failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, errors.New("workspace has no loaded packages"))
+	}
+	return nil
+}
+
+// checkCompiler fails when the C compiler that the Go command would run for
+// cgo is not found. It is called only for a workspace with cgo files. The
+// package preflight lists packages without compiling them, so it never runs
+// cgo; gopls would then report the missing compiler only as package errors
+// and keep answering from a partial analysis.
+func checkCompiler(parent context.Context, goExecutable, root string, environment []string) error {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	// #nosec G204 -- The resolved profile selects an absolute Go executable;
+	// arguments are passed directly, with no shell.
+	cmd := exec.CommandContext(ctx, goExecutable, "env", "-json", "CC")
+	cmd.Dir, cmd.Env = root, slices.Clone(environment)
+	cmd.WaitDelay = time.Second
+	output, err := cmd.Output()
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		return fmt.Errorf("reading the cgo environment: %w", err)
+	}
+	var settings struct {
+		CC string `json:"CC"`
+	}
+	if err := json.Unmarshal(output, &settings); err != nil {
+		return fmt.Errorf("reading the cgo environment: %w", err)
+	}
+	if program := cgocompiler.Program(settings.CC); cgocompiler.Missing(program, cgocompiler.SearchPath(environment)) {
+		// The Go command's own wording.
+		return fmt.Errorf("cgo: C compiler %q not found", program)
 	}
 	return nil
 }
@@ -130,10 +173,10 @@ func (b *boundedOutput) Write(data []byte) (int, error) {
 	return b.buffer.Write(data)
 }
 
-func validatePackages(parent context.Context, goExecutable, root string, environment, flags []string, overlay string) (int, error) {
+func validatePackages(parent context.Context, goExecutable, root string, environment, flags []string, overlay string) (int, bool, error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	args := []string{"list", "-e", "-json=ImportPath,Error,DepsErrors,Incomplete"}
+	args := []string{"list", "-e", "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles"}
 	args = append(args, flags...)
 	if overlay != "" {
 		args = append(args, "-overlay="+overlay)
@@ -149,27 +192,28 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	if output.exceeded || diagnostics.exceeded {
-		return 0, errors.New("package loading output limit exceeded")
+		return 0, false, errors.New("package loading output limit exceeded")
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if err != nil {
-		return 0, errors.Join(err, packageDiagnostic("package command failed", diagnostics.buffer.String()))
+		return 0, false, errors.Join(err, packageDiagnostic("package command failed", diagnostics.buffer.String()))
 	}
 	decoder := json.NewDecoder(bytes.NewReader(output.buffer.Bytes()))
-	count := 0
+	count, cgo := 0, false
 	for {
 		var pkg struct {
 			ImportPath string
 			Error      *struct{ Err string }
 			DepsErrors []struct{ Err string }
 			Incomplete bool
+			CgoFiles   []string
 		}
 		if err := decoder.Decode(&pkg); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if pkg.Error != nil || len(pkg.DepsErrors) > 0 || pkg.Incomplete || pkg.ImportPath == "" {
 			detail := ""
@@ -178,14 +222,15 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 			} else if len(pkg.DepsErrors) > 0 {
 				detail = pkg.DepsErrors[0].Err
 			}
-			return 0, packageDiagnostic("package metadata load failed", detail)
+			return 0, false, packageDiagnostic("package metadata load failed", detail)
 		}
 		count++
+		cgo = cgo || len(pkg.CgoFiles) > 0
 		if count > 100000 {
-			return 0, errors.New("package loading count limit exceeded")
+			return 0, false, errors.New("package loading count limit exceeded")
 		}
 	}
-	return count, nil
+	return count, cgo, nil
 }
 
 // Diagnostics remain a private cause of the selected failure; public contract
