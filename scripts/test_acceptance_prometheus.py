@@ -282,7 +282,7 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual(set(registered["profiles"]), set(prometheus.PROFILES))
         for row in registered["profiles"].values():
             self.assertEqual(row["gowork"], "")
-            self.assertEqual(row["env"], {"GOMODCACHE": "/cache"})
+            self.assertEqual(row["env"], {"GOMODCACHE": str(Path("/cache"))})
         self.assertEqual(registered["profiles"]["dedupe-labels"]["tags"], ["dedupelabels"])
         self.assertIs(registered["profiles"][prometheus.WITHOUT_TESTS]["indexTests"], False)
 
