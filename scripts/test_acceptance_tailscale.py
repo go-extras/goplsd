@@ -1292,6 +1292,45 @@ def view(label="repository/linux-amd64"):
     return SimpleNamespace(label=label, checkout=checkout, registered=registered, root=Path("/repository"))
 
 
+class AttachRefusalDeadlineTests(unittest.TestCase):
+    """The unsupported-target probe has one deadline for its attach and its query."""
+
+    def probe(self, attach_seconds, query_seconds, refused_at_attach=False):
+        clock, story = Clock(), bare_story(10)
+        closed = []
+
+        def open_client(_view):
+            clock.sleep(attach_seconds)
+            if refused_at_attach:
+                raise tailscale.scale.RPCError("initialize", -32000, {"code": tailscale.UNSUPPORTED["errorCode"]})
+            return SimpleNamespace(peer="peer", retries=[], stack=SimpleNamespace(close=lambda: closed.append(1)))
+
+        def refusal(_view, _query, _peer):
+            clock.sleep(query_seconds)
+            return {"outcome": "REFUSED", "errorCode": tailscale.UNSUPPORTED["errorCode"], "fallback": False}
+
+        with mock.patch.multiple(story, open_client=open_client, refusal=refusal), \
+                mock.patch.multiple(tailscale.time, monotonic=clock.monotonic, sleep=clock.sleep):
+            row = story.attach_refusal(view(), {"id": "q"})
+        return row, closed, tailscale.refusal_verdict(row, tailscale.UNSUPPORTED["errorCode"])
+
+    def test_a_slow_attach_and_a_quick_refusal_together_are_late(self):
+        row, closed, verdict = self.probe(9, 2)
+        self.assertEqual((row["late"], closed), (True, [1]))
+        self.assertEqual(verdict[0], "FAIL")
+        self.assertIn("only after the deadline", verdict[1])
+
+    def test_a_late_attach_refusal_fails(self):
+        row, _closed, verdict = self.probe(11, 0, refused_at_attach=True)
+        self.assertEqual((row["stage"], row["late"], verdict[0]), ("attach", True, "FAIL"))
+
+    def test_a_timely_refusal_passes(self):
+        for attach, query, at_attach in ((4, 5, False), (9, 0, True)):
+            with self.subTest(attach=attach, query=query, at_attach=at_attach):
+                row, _closed, verdict = self.probe(attach, query, refused_at_attach=at_attach)
+                self.assertEqual((row["late"], verdict), (False, ("PASS", None)))
+
+
 class DeadlineTests(unittest.TestCase):
     """Each step answers correctly after SECONDS on a fake clock; --timeout decides whether that is a success."""
 

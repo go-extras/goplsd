@@ -1345,16 +1345,23 @@ class Story:
         return dict(outcome, operations=rows)
 
     def attach_refusal(self, view, query):
-        """Attach a new client and ask one query; a refused attach is recorded with its typed code."""
+        """Attach a new client and ask one query; a refused attach is recorded with its typed code.
+
+        One deadline covers the attach and the query, so a refusal is late
+        when the two together take longer than --timeout, whichever refused.
+        """
+        deadline = time.monotonic() + self.args.timeout
         try:
             client = self.open_client(view)
         except (scale.RPCError, LauncherExit) as error:
-            return {"outcome": "REFUSED", "errorCode": attach_code(error), "fallback": False, "stage": "attach",
-                    "message": str(error)[:300]}
-        try:
-            return dict(self.refusal(view, query, client.peer), attachRetries=client.retries)
-        finally:
-            client.stack.close()
+            row = {"outcome": "REFUSED", "errorCode": attach_code(error), "fallback": False, "stage": "attach",
+                   "message": str(error)[:300]}
+        else:
+            try:
+                row = dict(self.refusal(view, query, client.peer), attachRetries=client.retries)
+            finally:
+                client.stack.close()
+        return dict(row, late=time.monotonic() >= deadline)
 
     def settled(self, probe):
         """Repeat a refusal probe while it reports a transient state, and record whether it ended too late."""
