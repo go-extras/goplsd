@@ -1090,6 +1090,18 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("git worktree remove linux failed", problems[0])
 
+    @unittest.skipIf(os.name == "nt", "Windows does not permit newlines in directory names")
+    def test_cleanup_removes_a_locked_entry_whose_path_has_a_newline(self):
+        problems = []
+        with tailscale.worktrees(self.repository, self.head, ["linux"], self.work / "two\nlines", self.env, 60,
+                                 problems) as trees:
+            self.git("worktree", "lock", str(trees["linux"]))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("git worktree remove linux failed", problems[0])
+        listed = self.git("worktree", "list", "--porcelain", "-z")
+        self.assertEqual([field for field in listed.split("\0") if field.startswith("worktree ")],
+                         [f"worktree {self.repository.as_posix()}"])
+
 
 class Clock:
     """A fake monotonic clock that time.sleep advances."""
@@ -1682,7 +1694,7 @@ class WorktreeCleanupTests(unittest.TestCase):
     def test_a_failed_remove_is_recorded_and_only_its_own_entry_removed_after_deletion(self):
         self.fail_remove = {"linux"}
         # Git prints forward slashes on every platform.
-        self.listed = "".join(f"worktree {root.as_posix()}\nprunable\n\n"
+        self.listed = "".join(f"worktree {root.as_posix()}\0prunable\0\0"
                               for root in (self.work.with_name("trees-other") / "linux", self.work / "linux"))
         problems = self.enter()
         self.assertEqual(len(problems), 1)
@@ -1692,7 +1704,7 @@ class WorktreeCleanupTests(unittest.TestCase):
 
     def test_entries_left_after_the_cleanup_are_recorded(self):
         self.keep = True
-        self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'linux'}\nprunable\n"
+        self.listed = f"worktree /repository\0HEAD {'0' * 40}\0\0worktree {self.work / 'linux'}\0prunable\0"
         self.assertEqual(self.enter(), ["1 worktree entries remain after the cleanup"])
 
 

@@ -701,8 +701,9 @@ def base_commit(repository, revision, env, timeout):
 def registered_worktrees(repository, directory, env, timeout):
     """List the worktrees of repository that are registered below directory."""
     directory = directory.resolve()
-    listed = git(repository, "worktree", "list", "--porcelain", env=env, timeout=timeout)
-    roots = [line.removeprefix("worktree ") for line in listed.splitlines() if line.startswith("worktree ")]
+    # -z keeps a path with a newline in one field.
+    listed = git(repository, "worktree", "list", "--porcelain", "-z", env=env, timeout=timeout)
+    roots = [field.removeprefix("worktree ") for field in listed.split("\0") if field.startswith("worktree ")]
     # Git prints forward slashes on Windows too, so compare paths rather than text.
     return [root for root in roots if Path(root).is_relative_to(directory)]
 
