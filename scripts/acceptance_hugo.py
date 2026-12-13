@@ -488,10 +488,13 @@ class Story(prometheus.Story):
         for name, profile in self.bound.items():
             view = self.view(REPOSITORY, name)
             deadline = time.monotonic() + self.args.timeout
+            index_before = self.index_status()
             with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
                 client = trace.call("attach", self.open_client, view, deadline)
                 self.keep(view, client)
                 answers, context, retried = self.ready_read(view, trace, deadline)
+                # The index work behind the first answer, which explains the first-answer time.
+                first_index = difference(index_before, self.index_status())
                 if answers != view.expected:
                     raise navigation.CandidateFailure(f"{view.label} differs from its independent oracle")
                 navigation.repeat_navigation(self.args.warm_repeats, trace, (answers, context),
@@ -499,7 +502,7 @@ class Story(prometheus.Story):
             recorded = trace.record()
             self.remember(view, context)
             rows[name] = {"answers": answers, "context": context, "runtime": recorded, "tags": profile.spec["tags"],
-                          "attachRetries": client.retries, "readRetries": retried,
+                          "attachRetries": client.retries, "readRetries": retried, "firstAnswerIndex": first_index,
                           "metrics": tailscale.metrics_row(recorded, answers, self.args.warm_repeats),
                           "probes": {"accepted": sum(len(operations) for operations in answers.values()),
                                      "refused": 0, "fallbacks": 0}}
