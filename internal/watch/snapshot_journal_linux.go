@@ -33,11 +33,15 @@ type platformSnapshotJournal struct {
 	mu      sync.Mutex
 	fd      int
 	mountFD int
-	files   *fanotifyFileJournal
-	maximum int
-	roots   map[string]rootBinding
-	watched map[string]int32
-	proofs  map[int32]snapshotFileProof
+	// mounts holds the mount table lines that can change what a path below
+	// mountRoots resolves to, as read after mountFD was opened.
+	mounts     []string
+	mountRoots []string
+	files      *fanotifyFileJournal
+	maximum    int
+	roots      map[string]rootBinding
+	watched    map[string]int32
+	proofs     map[int32]snapshotFileProof
 	// downloads holds the module cache download directories whose only
 	// tracked entries are .ziphash and .partial files. filtered marks their
 	// watches while no other use needs every entry. A watch that any use
@@ -94,7 +98,14 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 	if len(options.bindings) <= int(^uint(0)>>1)-maximum {
 		maximum += len(options.bindings)
 	}
-	journal := &platformSnapshotJournal{fd: fd, mountFD: mountFD, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
+	mountRoots := snapshotMountRoots(options)
+	mounts, err := relevantMounts(mountRoots)
+	if err != nil {
+		_ = unix.Close(fd) //nolint:errcheck // The new inotify descriptor holds no watches yet.
+		owned = false
+		return nil
+	}
+	journal := &platformSnapshotJournal{fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
 		proofs: make(map[int32]snapshotFileProof), downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory),
 		widened: make(map[int32]bool)}
 	if files := newFanotifyFileJournal(options.MaxFiles); files != nil {
@@ -392,7 +403,7 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 	}
 	defer func() {
 		if current && resultErr == nil {
-			current, resultErr = snapshotMountsCurrent(ctx, j.mountFD)
+			current, resultErr = j.mountsCurrent(ctx)
 		}
 		if !current || resultErr != nil {
 			j.dirty = true
@@ -450,6 +461,117 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 		return true, nil
 	}
 	return revalidateSnapshotOpens(ctx, opens, j.proofs, j.verifyOpenedFile, func() (map[int32]int, bool, error) { return j.drain(ctx) })
+}
+
+// mountsCurrent reports whether no mount that matters to the roots changed.
+// Any mount or unmount in the namespace wakes the descriptor, including the
+// container and build mounts of unrelated programs. Only a change to a mount
+// on a root, on one of its ancestors or below it can hide or reveal a
+// watched path, so the table is read again and only those lines compared.
+// The replacement descriptor is opened before that read, so it wakes for
+// any change the read did not see.
+func (j *platformSnapshotJournal) mountsCurrent(ctx context.Context) (bool, error) {
+	quiet, err := snapshotMountsCurrent(ctx, j.mountFD)
+	if quiet || err != nil {
+		return quiet, err
+	}
+	next, err := unix.Open("/proc/self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false, nil
+	}
+	mounts, err := relevantMounts(j.mountRoots)
+	if err != nil || !slices.Equal(mounts, j.mounts) {
+		_ = unix.Close(next) //nolint:errcheck // A read-only proc descriptor has nothing to flush.
+		return false, nil
+	}
+	_ = unix.Close(j.mountFD) //nolint:errcheck // A read-only proc descriptor has nothing to flush.
+	j.mountFD = next
+	return true, nil
+}
+
+// snapshotMountRoots returns the directories whose mounts the journal
+// depends on: every bound root and the directory of every tracked file,
+// both as named and as resolved.
+func snapshotMountRoots(options Options) []string {
+	roots := make([]string, 0, len(options.bindings)+2*len(options.Files))
+	for _, binding := range options.bindings {
+		roots = append(roots, filepath.Clean(binding.physical))
+	}
+	for _, file := range options.Files {
+		roots = append(roots, filepath.Dir(filepath.Clean(file)))
+		if physical, err := filepath.EvalSymlinks(file); err == nil {
+			roots = append(roots, filepath.Dir(physical))
+		}
+	}
+	slices.Sort(roots)
+	return slices.Compact(roots)
+}
+
+// relevantMounts returns, in table order, the mountinfo lines whose mount
+// point is one of roots, an ancestor of one or below one.
+func relevantMounts(roots []string) ([]string, error) {
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return nil, err
+	}
+	return selectRelevantMounts(string(data), roots), nil
+}
+
+// selectRelevantMounts keeps the lines whose mount point is "/", one of
+// the sorted roots, an ancestor of one or below one.
+func selectRelevantMounts(table string, roots []string) []string {
+	bound := make(map[string]bool, len(roots))
+	for _, root := range roots {
+		bound[root] = true
+	}
+	var relevant []string
+	for line := range strings.SplitSeq(table, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		if mountAffects(unescapeMountPath(fields[4]), roots, bound) {
+			relevant = append(relevant, line)
+		}
+	}
+	return relevant
+}
+
+// mountAffects reports whether a mount at point can change what one of the
+// sorted roots or a path below it names.
+func mountAffects(point string, roots []string, bound map[string]bool) bool {
+	point = filepath.Clean(point)
+	for ancestor := point; ; ancestor = filepath.Dir(ancestor) {
+		if bound[ancestor] {
+			return true
+		}
+		if ancestor == "/" || ancestor == "." {
+			break
+		}
+	}
+	prefix := strings.TrimSuffix(point, "/") + "/"
+	index, _ := slices.BinarySearch(roots, prefix)
+	return index < len(roots) && strings.HasPrefix(roots[index], prefix)
+}
+
+// unescapeMountPath decodes the octal escapes that mountinfo uses for
+// space, tab, newline and backslash.
+func unescapeMountPath(field string) string {
+	if !strings.Contains(field, "\\") {
+		return field
+	}
+	var decoded strings.Builder
+	for index := 0; index < len(field); index++ {
+		if field[index] == '\\' && index+3 < len(field) {
+			if value, err := strconv.ParseUint(field[index+1:index+4], 8, 8); err == nil {
+				decoded.WriteByte(byte(value))
+				index += 3
+				continue
+			}
+		}
+		decoded.WriteByte(field[index])
+	}
+	return decoded.String()
 }
 
 // Mount overlays can hide watched paths without delivering inotify events.
