@@ -47,6 +47,7 @@ func finishTrackedScan(ctx context.Context, options Options, previous, snapshot 
 	}
 	current, err := journal.current(ctx)
 	if current && err == nil {
+		journal.settle()
 		return snapshot, &SnapshotJournal{platform: journal}, nil
 	}
 	if err := errors.Join(err, journal.close()); err != nil {
