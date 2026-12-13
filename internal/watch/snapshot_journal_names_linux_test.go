@@ -148,6 +148,87 @@ func TestSnapshotJournalWidensDownloadDirectoryForOtherUses(t *testing.T) {
 	}
 }
 
+// The kernel gives every path to one directory the same watch. Once any use
+// widens that watch, another spelling of the directory registering later as
+// a download use must not filter it again, and the order must not matter.
+func TestSnapshotJournalWidensSharedWatchAcrossAliases(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		widenFirst bool
+	}{
+		{name: "widened before the alias registers", widenFirst: true},
+		{name: "widened after the alias registers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			root := t.TempDir()
+			dir := filepath.Join(root, "real", "@v")
+			c.Assert(os.MkdirAll(dir, 0o700), qt.IsNil)
+			c.Assert(os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "alias")), qt.IsNil)
+			alias := filepath.Join(root, "alias", "@v")
+			options := Options{Files: []string{filepath.Join(dir, "v1.0.0.partial"), filepath.Join(dir, "v1.0.0.ziphash")},
+				MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8}
+			_, journal, err := ScanTracked(t.Context(), options, Snapshot{})
+			c.Assert(err, qt.IsNil)
+			if journal == nil {
+				t.Skip("the snapshot journal is unavailable on this file system")
+			}
+			t.Cleanup(func() { c.Check(journal.Close(), qt.IsNil) })
+			platform := journal.platform
+			// Let the alias qualify as a download directory too, as a second
+			// spelling of a qualified base would.
+			platform.downloads[alias] = platform.downloads[dir]
+			if tc.widenFirst {
+				platform.watchDirectory(dir)
+				platform.watchDirectoryFor(alias, "v1.0.0.ziphash")
+			} else {
+				platform.watchDirectoryFor(alias, "v1.0.0.ziphash")
+				platform.watchDirectory(dir)
+			}
+			platform.mu.Lock()
+			shared := platform.watched[alias] == platform.watched[dir]
+			platform.mu.Unlock()
+			c.Assert(shared, qt.IsTrue, qt.Commentf("the alias did not share the directory's watch"))
+			path := filepath.Join(dir, "v1.0.0.zip123456.tmp")
+			write(t, path, "partial")
+			c.Assert(os.Remove(path), qt.IsNil)
+			current, err := journal.Current(t.Context())
+			c.Assert(err, qt.IsNil)
+			c.Assert(current, qt.IsFalse)
+		})
+	}
+}
+
+// A scope file may name a directory, which the scan then walks. A temporary
+// name inside it is an entry of that directory and always counts, while the
+// download directory around it keeps its filter.
+func TestSnapshotJournalWalksADirectoryNamedLikeADownloadEntry(t *testing.T) {
+	c := qt.New(t)
+	dir := filepath.Join(t.TempDir(), "@v")
+	selected := filepath.Join(dir, "v1.0.0.ziphash")
+	c.Assert(os.MkdirAll(selected, 0o700), qt.IsNil)
+	write(t, filepath.Join(selected, "a"), "a")
+	options := Options{Files: []string{selected}, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8}
+	_, journal, err := ScanTracked(t.Context(), options, Snapshot{})
+	c.Assert(err, qt.IsNil)
+	if journal == nil {
+		t.Skip("the snapshot journal is unavailable on this file system")
+	}
+	t.Cleanup(func() { c.Check(journal.Close(), qt.IsNil) })
+	beside := filepath.Join(dir, "v1.0.0.zip123456.tmp")
+	write(t, beside, "partial")
+	c.Assert(os.Remove(beside), qt.IsNil)
+	current, err := journal.Current(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(current, qt.IsTrue, qt.Commentf("a temporary file beside the selected directory"))
+	inside := filepath.Join(selected, "v1.0.0.zip123456.tmp")
+	write(t, inside, "partial")
+	c.Assert(os.Remove(inside), qt.IsNil)
+	current, err = journal.Current(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(current, qt.IsFalse, qt.Commentf("a temporary file inside the selected directory"))
+}
+
 // A directory that a shallow root, a Go candidate or a deep root also covers,
 // or that holds a scope file other than a .ziphash or .partial entry, is never
 // filtered.

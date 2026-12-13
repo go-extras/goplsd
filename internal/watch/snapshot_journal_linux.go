@@ -40,11 +40,12 @@ type platformSnapshotJournal struct {
 	proofs  map[int32]snapshotFileProof
 	// downloads holds the module cache download directories whose only
 	// tracked entries are .ziphash and .partial files. filtered marks their
-	// watches while no other use needs every entry, and widened records a
-	// directory that some other use needs in full.
+	// watches while no other use needs every entry. A watch that any use
+	// needs in full stays widened, whichever path reached it and in whatever
+	// order the uses registered.
 	downloads map[string]downloadDirectory
 	filtered  map[int32]downloadDirectory
-	widened   map[string]bool
+	widened   map[int32]bool
 	dirty     bool
 	closed    bool
 	buffer    [64 << 10]byte
@@ -95,7 +96,7 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 	}
 	journal := &platformSnapshotJournal{fd: fd, mountFD: mountFD, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
 		proofs: make(map[int32]snapshotFileProof), downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory),
-		widened: make(map[string]bool)}
+		widened: make(map[int32]bool)}
 	if files := newFanotifyFileJournal(options.MaxFiles); files != nil {
 		journal.files = files
 		for _, binding := range options.bindings {
@@ -187,15 +188,14 @@ func (j *platformSnapshotJournal) watchDirectoryFor(path, name string) {
 
 // watchDirectoryAs watches a directory. A download directory keeps its
 // filter only while every use names one of its tracked entries; any other
-// use widens the watch to every entry for the life of the journal.
+// use widens the watch to every entry for the life of the journal. The kernel
+// gives every path to one directory the same watch, so widening belongs to
+// the watch rather than to the path.
 func (j *platformSnapshotJournal) watchDirectoryAs(path string, download bool) {
 	j.mu.Lock()
 	watch, exists := j.watched[path]
-	if !download {
-		j.widened[path] = true
-		if exists {
-			delete(j.filtered, watch)
-		}
+	if exists {
+		j.useWatch(watch, path, download)
 	}
 	skip := j.dirty || j.closed || exists
 	j.mu.Unlock()
@@ -211,13 +211,20 @@ func (j *platformSnapshotJournal) watchDirectoryAs(path string, download bool) {
 		return
 	}
 	j.mu.Lock()
-	// Another path can reach the same directory and so share its watch.
-	if download && !j.widened[path] {
-		j.filtered[watch] = j.downloads[path]
-	} else {
-		delete(j.filtered, watch)
-	}
+	j.useWatch(watch, path, download)
 	j.mu.Unlock()
+}
+
+// useWatch records one use of a directory watch. The caller holds j.mu.
+func (j *platformSnapshotJournal) useWatch(watch int32, path string, download bool) {
+	if !download {
+		j.widened[watch] = true
+	}
+	if j.widened[watch] {
+		delete(j.filtered, watch)
+	} else if _, filtered := j.filtered[watch]; !filtered {
+		j.filtered[watch] = j.downloads[path]
+	}
 }
 
 // transientDownload reports whether an event concerns only a temporary file
