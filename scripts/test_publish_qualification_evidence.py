@@ -115,6 +115,39 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(result["root"], "<analysis-sdk>")
         self.assertEqual(result["publication"]["namedPrefixes"], ["alternate-sdk", "analysis-sdk", "work"])
 
+    def test_keeps_paths_that_only_start_with_a_named_directory(self):
+        prefixes = {"/srv/run/go": "analysis-sdk"}
+        for sibling in ("/srv/run/go+private/report.json", "/srv/run/go.old/bin/go", "/srv/run/go:extra"):
+            with self.subTest(sibling=sibling), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "raw.json"
+                source.write_text(json.dumps({"path": sibling}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "private machine value at path"):
+                    publication.publish(source, prefixes)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "raw.json"
+            source.write_text(json.dumps({
+                "errors": ["open /srv/run/go: missing", "(/srv/run/go)", "'/srv/run/go', other"],
+            }), encoding="utf-8")
+            result = publication.publish(source, prefixes)
+        self.assertEqual(result["errors"], ["open <analysis-sdk>: missing", "(<analysis-sdk>)", "'<analysis-sdk>', other"])
+
+    def test_rejects_keys_that_become_equal(self):
+        for prefixes, keys in (
+            ({"/sdk/a": "sdk", "/sdk/b": "sdk"}, ["/sdk/a/modcache", "/sdk/b/modcache"]),
+            ({"/sdk/a": "sdk"}, ["/sdk/a/modcache", "<sdk>/modcache"]),
+            ({"/sdk/a": "sdk"}, ["<sdk>/modcache", "/sdk/a/modcache"]),
+        ):
+            with self.subTest(keys=keys), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "raw.json"
+                source.write_text(json.dumps({"caches": {key: index for index, key in enumerate(keys)}}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "two keys at caches name <sdk>/modcache"):
+                    publication.publish(source, prefixes)
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "raw.json"
+            source.write_text(json.dumps({"caches": {"/sdk/a/modcache": 1, "/sdk/b/modcache": 2}}), encoding="utf-8")
+            result = publication.publish(source, {"/sdk/a": "sdk-a", "/sdk/b": "sdk-b"})
+        self.assertEqual(result["caches"], {"<sdk-a>/modcache": 1, "<sdk-b>/modcache": 2})
+
     def test_rejects_an_invalid_prefix_name(self):
         for prefixes in ({"/srv/run": "Work Dir"}, {"/srv/run": "a/b"}, {"/": "root"}):
             with self.subTest(prefixes=prefixes), tempfile.TemporaryDirectory() as directory:

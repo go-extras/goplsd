@@ -17,6 +17,7 @@ PRIVATE_KEYS = {"dockercontext", "hostname", "host_name", "sshhost"}
 # The broker build path and the project status echo of the local checkout.
 PUBLICATION_ONLY_FIELDS = {("broker", "build"), ("project", "root"), ("project", "resolvedRoot")}
 PREFIX_NAME = re.compile(r"[a-z][a-z0-9-]*")
+PATH_END = r"(?=[/\\]|$|[\s\"'`),;\]}]|:(?:\s|$))"
 
 
 def digest(path):
@@ -34,9 +35,13 @@ def private_machine_string(value):
 def prefix_replacer(prefixes):
     """Return a function that names each local directory in prefixes.
 
-    prefixes maps an absolute directory to a logical name. A path at or below
-    the directory becomes <name> followed by the rest of the path, so equal
-    paths stay equal and the name says what the directory was.
+    prefixes maps an absolute directory to a logical name. The directory
+    itself becomes <name>, and a path below it <name> followed by the rest of
+    the path, so equal paths stay equal and the name says what the directory
+    was. The directory must end where a path ends: at a separator, at the end
+    of the string, or before whitespace, a quote, a closing bracket or a
+    diagnostic separator, so a sibling such as <directory>+other keeps its
+    local path and stops the publication.
     """
     rules = []
     for directory, name in sorted(prefixes.items(), key=lambda item: -len(item[0])):
@@ -45,7 +50,7 @@ def prefix_replacer(prefixes):
         directory = directory.rstrip("/\\")
         if not directory:
             raise ValueError(f"empty directory for prefix name {name!r}")
-        rules.append((re.compile(re.escape(directory) + r"(?=[/\\]|$|[^\w.-])"), f"<{name}>"))
+        rules.append((re.compile(re.escape(directory) + PATH_END), f"<{name}>"))
 
     def replace(value):
         for pattern, replacement in rules:
@@ -64,7 +69,10 @@ def sanitize(value, path=(), redacted=None, replace=None):
         clean = {}
         for key, child in value.items():
             if isinstance(key, str):
-                key = replace(key)
+                named = replace(key)
+                if named in clean:
+                    raise ValueError(f"two keys at {'.'.join(path)} name {named}")
+                key = named
             child_path = (*path, str(key))
             if isinstance(key, str) and private_machine_string(key):
                 raise ValueError(f"private machine key at {'.'.join(path)}")
