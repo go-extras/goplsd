@@ -226,6 +226,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	healthy := session != nil && subscriptions != nil && session.Identity() == e.identity
 	previousInputs := e.inventory
 	previous := previousInputs.Revision
+	options := e.watchOptions
 	m.mu.Unlock()
 	if healthy {
 		_, _, degraded := subscriptions.Status()
@@ -257,6 +258,12 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		}
 	}
 	sourceOnly := configurationMatches(e.spec.ConfigurationFiles, previousInputs, snapshot)
+	// A keeper reloads package metadata only for Go and module files, so it
+	// keeps a go:embed result after the file that a pattern selects appears,
+	// disappears or changes. The indexed reconciler lists embed inputs itself.
+	if sourceOnly && !e.spec.Indexed && watch.EmbeddedInputChanged(ctx, options, previousInputs, snapshot) {
+		sourceOnly = false
+	}
 	m.mu.Lock()
 	e.fresh = false
 	e.state = "loading"

@@ -120,7 +120,13 @@ error and a dependency change are reported and recover.
 changes reach the engine's generated cgo files.
 `TestEngineInlineCgoRevalidatesTheCompiler` verifies compiler replacement for
 Go files that use cgo without separate C-family files; see the
-[architecture page](shared-engine-architecture.md#cgo-inputs). `serve
+[architecture page](shared-engine-architecture.md#cgo-inputs).
+`TestEngineNativeDiagnosticsFollowEmbeddedFiles` (#395) starts a keeper while
+a `go:embed` pattern matches nothing, then requires native diagnostics to
+drop and restore `no matching files found` as the file is created and
+deleted, and an unselected file in the same directory to keep the keeper.
+`TestEmbeddedInputChangeRebuildsNativeKeeper` in `internal/manager` checks the
+same split between rebuild and source-only reconciliation. `serve
 --engine` selects the engine in production (see the
 [runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
 drains the shard and starts a new epoch with a fresh engine.

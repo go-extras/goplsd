@@ -570,11 +570,18 @@ inventory validation, publishes the next generation, and reconnects the
 client's native MCP transport without rebuilding the keeper. A change to
 `go.mod`, `go.sum`, `go.work`, `go.work.sum`, a selected vendor tree, or local
 replacement configuration keeps the full rebuild and initial-load path.
-Polling also discovers package additions, atomic file replacement, embedded
-resources, local dependencies and bulk Git changes. If eager observation
-publishes a compatible successor while a native read-only tool is in flight,
-the broker replays the tool once within the original request deadline. Proposal
-tools are not replayed automatically.
+Creating, deleting or changing a file that a `//go:embed` pattern selects
+takes the same path. gopls reloads package metadata only for Go and module
+files, so the existing keeper would keep the go command's earlier embed
+result, such as `no matching files found`. The broker reads the patterns from
+the saved Go sources in the directories that enclose the changed file. A file
+that no pattern selects stays on the source-only path. A source that cannot
+be read against the inventory, or a directive that cannot be parsed, counts
+as selecting every file below its directory. Polling also discovers package
+additions, atomic file replacement, embedded resources, local dependencies and
+bulk Git changes. If eager observation publishes a compatible successor while
+a native read-only tool is in flight, the broker replays the tool once within
+the original request deadline. Proposal tools are not replayed automatically.
 
 An opt-in indexed query can read the published immutable snapshot immediately.
 Indexed lookups and checkout verification can overlap within a context under
