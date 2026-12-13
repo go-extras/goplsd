@@ -1338,10 +1338,12 @@ def calibration_main(args):
     except Exception as error:  # A malformed reply must still leave a result file.
         result["reason"] = f"{type(error).__name__}: {error}"
     result.setdefault("candidateSHA256", safe_digest(args.broker))
+    profile_catalog = safe_entry_digest(profiles.PROFILES)
+    query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
     result.update(tool={"name": "acceptance_prometheus.py", "mode": "calibrate",
                         "driverSHA256": safe_digest(Path(__file__))},
-                  corpus=CORPUS, sourceRevision=REVISION, profileCatalogSHA256=safe_entry_digest(profiles.PROFILES),
-                  queryCatalogSHA256=safe_entry_digest(oracle.ACCEPTANCE_QUERIES))
+                  corpus=CORPUS, sourceRevision=REVISION, profileCatalogSHA256=profile_catalog,
+                  queryCatalogSHA256=query_catalog)
     if not tailscale.save_result(args.output, result) or result["status"] != "PASS":
         return 1
     try:
@@ -1424,10 +1426,11 @@ def main(argv):
         status = "FAIL"
     elif status == "PASS" and result.get("reason"):
         status = "BLOCKED"
+    profile_catalog = safe_entry_digest(profiles.PROFILES)
+    query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
     result.update(status=status, criteria=criteria, corpus=CORPUS, sourceRevision=REVISION,
                   candidateSHA256=safe_digest(args.broker), driverSHA256=safe_digest(Path(__file__)),
-                  profileCatalogSHA256=safe_entry_digest(profiles.PROFILES),
-                  queryCatalogSHA256=safe_entry_digest(oracle.ACCEPTANCE_QUERIES))
+                  profileCatalogSHA256=profile_catalog, queryCatalogSHA256=query_catalog)
     return 0 if tailscale.save_result(args.output, result) and status == "PASS" else 1
 
 
