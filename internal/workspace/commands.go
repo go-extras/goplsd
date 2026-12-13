@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
+	"github.com/go-extras/goplsd/internal/gosdk"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/safefs"
 )
@@ -195,7 +196,7 @@ func executablePath(name string, environment map[string]string) (string, error) 
 }
 
 func goExecutablePath(name string, environment map[string]string) (string, error) {
-	return findExecutable(name, environment, resolveGoExecutable)
+	return findExecutable(name, environment, gosdk.Executable)
 }
 
 func findExecutable(name string, environment map[string]string, resolve func(string) (string, error)) (string, error) {

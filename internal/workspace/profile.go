@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/gosdk"
 	"github.com/go-extras/goplsd/internal/project"
 )
 
@@ -38,7 +39,7 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 	}
 	selected, err := goExecutablePath(goName, environment)
 	if err != nil {
-		return profileResolution{}, contract.NewGoSDKError(err)
+		return profileResolution{}, contract.NewGoSDKError(contract.Identity{}, err)
 	}
 	// Resolve once per attachment. A version manager can switch a directory
 	// link between the profile cache lookup and the first Go command.
@@ -98,13 +99,13 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 	if err := json.Unmarshal(data, &first); err != nil || !filepath.IsAbs(first["GOROOT"]) || !strings.HasPrefix(first["GOVERSION"], "go1.") {
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, err)
 	}
-	first["GOROOT"], err = resolveSDKRoot(first["GOROOT"])
+	first["GOROOT"], err = gosdk.Root(first["GOROOT"])
 	if err != nil {
-		return profileResolution{}, contract.NewGoSDKError(err)
+		return profileResolution{}, contract.NewGoSDKError(contract.Identity{}, err)
 	}
 	goPath, err := goExecutablePath(filepath.Join(first["GOROOT"], "bin", "go"), environment)
 	if err != nil {
-		return profileResolution{}, contract.NewGoSDKError(err)
+		return profileResolution{}, contract.NewGoSDKError(contract.Identity{}, err)
 	}
 	environment["GOROOT"] = first["GOROOT"]
 	environment["PATH"] = filepath.Dir(goPath) + string(filepath.ListSeparator) + environment["PATH"]

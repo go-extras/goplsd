@@ -26,6 +26,10 @@ indexed attachment through a directory symlink and a junction, a switch to
 another SDK with the same executable bytes and a missing target. The test
 requires permission to create symlinks. CI uses the SDK path from setup-go
 directly so that a linked tool cache also exercises the normal launcher.
+`TestLinkedSDKOnSessionPath` checks that the embedded engine accepts the
+same launcher through a junction on either side of the session PATH check
+and refuses a different SDK. Index fixtures that bypass the resolver supply
+the physical GOROOT so that the package graph and source inventory agree.
 
 Indexed definition and reference queries can opt in to `//line` directive
 targets with `lineDirectives`; the default stays physical like native gopls.
