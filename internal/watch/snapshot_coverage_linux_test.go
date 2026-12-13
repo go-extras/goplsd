@@ -61,13 +61,20 @@ func bindCoverageFixture(t *testing.T, source, target string) {
 	qt.New(t).Assert(err, qt.IsNil)
 }
 
-func TestSnapshotJournalRejectsDescendantMountChanges(t *testing.T) {
+// A mount below a root fails the journal while it hides entries. One that is
+// gone again by the check changed nothing a finished journal recorded, since
+// its marks follow inodes. During the journal's own scan it fails the journal
+// all the same, because the scan may have read the hidden directory.
+func TestSnapshotJournalDescendantMountChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		transient bool
+		scanning  bool
+		current   bool
 	}{
 		{name: "active mount"},
-		{name: "mount removed before check", transient: true},
+		{name: "mount removed before check", transient: true, current: true},
+		{name: "mount removed during the journal's scan", transient: true, scanning: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -75,6 +82,11 @@ func TestSnapshotJournalRejectsDescendantMountChanges(t *testing.T) {
 			masked := filepath.Join(root, "nested")
 			c.Assert(os.Mkdir(masked, 0o700), qt.IsNil)
 			_, journal := requireCoveredJournal(t, testOptions(root))
+			if tc.scanning {
+				journal.platform.mu.Lock()
+				journal.platform.settled = false
+				journal.platform.mu.Unlock()
+			}
 			replacement := t.TempDir()
 			bindCoverageFixture(t, replacement, masked)
 			if tc.transient {
@@ -84,7 +96,7 @@ func TestSnapshotJournalRejectsDescendantMountChanges(t *testing.T) {
 			}
 			current, err := journal.Current(t.Context())
 			c.Assert(err, qt.IsNil)
-			c.Check(current, qt.IsFalse)
+			c.Check(current, qt.Equals, tc.current)
 		})
 	}
 }
