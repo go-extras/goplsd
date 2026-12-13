@@ -3,6 +3,7 @@
 package watch
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 	"golang.org/x/sys/unix"
@@ -100,6 +102,9 @@ func TestFanotifySnapshotJournalCloseKeepsSharedMarksQuiet(t *testing.T) {
 	first := trackFanotify(t, root)
 	second := trackFanotify(t, root)
 	keep := trackFanotify(t, other)
+	// The group reads its own queue in the background, so watch the files
+	// through a separate group to see whether removing marks opened them.
+	observer := observeFanotify(t, root)
 	group := first.platform.files.group
 	if second.platform.files.group != group || keep.platform.files.group != group {
 		t.Fatal("the journals use separate fanotify groups")
@@ -117,10 +122,8 @@ func TestFanotifySnapshotJournalCloseKeepsSharedMarksQuiet(t *testing.T) {
 	if marks := markedInodes(t, group.fd, inodes); marks != 0 {
 		t.Fatalf("%d marks remain on files no journal tracks", marks)
 	}
-	group.mu.Lock()
 	var buffer [4096]byte
-	queued, err := unix.Read(group.fd, buffer[:])
-	group.mu.Unlock()
+	queued, err := unix.Read(observer, buffer[:])
 	if queued > 0 || !errors.Is(err, unix.EAGAIN) {
 		t.Fatalf("closing journals queued %d bytes of events (err %v)", queued, err)
 	}
@@ -252,6 +255,224 @@ func TestFanotifySettleKeepsOpensItCannotProve(t *testing.T) {
 	}
 }
 
+// The kernel replaces the events that do not fit in a group's queue with one
+// overflow event, which makes every journal of the process stale. Sibling
+// journals share the group and its queue, so a group read only when some
+// journal drained overflowed whenever a package load opened more tracked files
+// than the queue holds, and every external scope rescanned. The group must
+// empty its queue as it fills, and lose no open.
+func TestFanotifyGroupReadsItsQueueBetweenDrains(t *testing.T) {
+	data, err := os.ReadFile("/proc/sys/fs/fanotify/max_queued_events")
+	if err != nil {
+		t.Skipf("the fanotify queue limit is unreadable: %v", err)
+	}
+	limit, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || limit > 1<<16 {
+		t.Skipf("the fanotify queue holds %q events", strings.TrimSpace(string(data)))
+	}
+	files := limit + 1024
+	root, _ := fanotifySourceTree(t, files)
+	options := testOptions(root)
+	options.MaxFiles = files + 16 // The directories count as entries.
+	options.MaxBytes = 1 << 30
+	journal := trackFanotifyWith(t, options)
+	tracked := journal.platform.files
+	if _, _, err := tracked.drain(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	paths, err := filepath.Glob(filepath.Join(root, "source_*.go"))
+	if err != nil || len(paths) != files {
+		t.Fatalf("found %d of %d files (err %v)", len(paths), files, err)
+	}
+	// Every chunk fits the queue, so only a group that reads it between
+	// drains can take the next one without overflowing.
+	const chunk = 4096
+	for start := 0; start < len(paths); start += chunk {
+		for _, path := range paths[start:min(start+chunk, len(paths))] {
+			file, err := os.Open(path) // #nosec G304 -- The file is in the test's own temporary directory.
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		awaitEmptyFanotifyQueue(t, tracked.group.fd)
+	}
+	opens, changed, err := tracked.drain(t.Context(), nil)
+	if err != nil || changed {
+		t.Fatalf("the drain after %d opens reports changed=%v err=%v", files, changed, err)
+	}
+	if len(opens) != files {
+		t.Fatalf("the drain reports opens of %d files, want %d", len(opens), files)
+	}
+	for key, count := range opens {
+		if count != 1 {
+			t.Fatalf("the drain reports %d opens of %v, want 1", count, key)
+		}
+	}
+
+	// With the reader held off, the same opens overflow the queue. The kernel
+	// must report that as an overflow event, distinct from malformed input,
+	// and the overflow must still make the journal stale.
+	group := tracked.group
+	group.mu.Lock()
+	for _, path := range paths {
+		file, err := os.Open(path) // #nosec G304 -- The file is in the test's own temporary directory.
+		if err != nil {
+			group.mu.Unlock()
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			group.mu.Unlock()
+			t.Fatal(err)
+		}
+	}
+	overflows, delivered := 0, error(nil)
+	for {
+		count, err := unix.Read(group.fd, group.buffer[:])
+		if count <= 0 {
+			if !errors.Is(err, unix.EAGAIN) {
+				delivered = err
+			}
+			break
+		}
+		for offset := 0; offset+unix.FAN_EVENT_METADATA_LEN <= count; {
+			if binary.NativeEndian.Uint64(group.buffer[offset+8:offset+16])&unix.FAN_Q_OVERFLOW != 0 {
+				overflows++
+			}
+			offset += int(binary.NativeEndian.Uint32(group.buffer[offset : offset+4]))
+		}
+		if err := group.deliver(group.buffer[:count]); err != nil {
+			delivered = err
+			break
+		}
+	}
+	changed = tracked.changed
+	group.mu.Unlock()
+	if overflows != 1 || delivered != nil || !changed {
+		t.Fatalf("%d opens left unread queued %d overflow events (err %v) and changed=%v, want one overflow and a change",
+			files, overflows, delivered, changed)
+	}
+}
+
+// Every event that might stand for a change the group cannot attribute to the
+// files it marks reaches every journal: an overflow, an event without a file
+// identifier, and malformed metadata, which also ends the read. An open of a
+// tracked file reaches only the journals that track it.
+func TestFanotifyDeliverReachesEveryJournalWhenItCannotAttributeAnEvent(t *testing.T) {
+	key := fanotifyFileKey{fsid: [2]int32{7, 9}, handleType: 1, handle: "handle01"}
+	// identified encodes an event with the file identifier of key's file
+	// system and type and an eight-byte handle.
+	identified := func(mask uint64, handle string) []byte {
+		info := binary.NativeEndian.AppendUint16([]byte{unix.FAN_EVENT_INFO_TYPE_FID, 0}, 28)
+		info = binary.NativeEndian.AppendUint32(info, 7)
+		info = binary.NativeEndian.AppendUint32(info, 9)
+		info = binary.NativeEndian.AppendUint32(info, 8)
+		info = binary.NativeEndian.AppendUint32(info, 1)
+		return fanotifyTestEvent(mask, append(info, handle...))
+	}
+	for _, tc := range []struct {
+		name      string
+		data      []byte
+		err       bool
+		everyone  bool
+		trackerOp int
+	}{
+		{name: "open of a tracked file", data: identified(unix.FAN_OPEN, key.handle), trackerOp: 1},
+		{name: "write to a tracked file", data: identified(unix.FAN_MODIFY, key.handle), trackerOp: -1},
+		{name: "open of an untracked file", data: identified(unix.FAN_OPEN, "handle02")},
+		{name: "overflow", data: fanotifyTestEvent(unix.FAN_Q_OVERFLOW, nil), everyone: true},
+		{name: "event without a file identifier", data: fanotifyTestEvent(unix.FAN_OPEN, nil), everyone: true},
+		{name: "short metadata", data: fanotifyTestEvent(unix.FAN_OPEN, nil)[:10], err: true, everyone: true},
+		{name: "unknown metadata version", data: func() []byte {
+			event := identified(unix.FAN_OPEN, key.handle)
+			event[4]++
+			return event
+		}(), err: true, everyone: true},
+		{name: "event longer than the read", data: identified(unix.FAN_OPEN, key.handle)[:30], err: true, everyone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			tracker := &fanotifyFileJournal{opens: map[fanotifyFileKey]int{}}
+			bystander := &fanotifyFileJournal{opens: map[fanotifyFileKey]int{}}
+			group := &fanotifyGroup{
+				tracking: map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}{key: {tracker: {}}},
+				members:  map[*fanotifyFileJournal]struct{}{tracker: {}, bystander: {}},
+			}
+			err := group.deliver(tc.data)
+			c.Assert(err != nil, qt.Equals, tc.err, qt.Commentf("err %v", err))
+			c.Assert(bystander.changed, qt.Equals, tc.everyone)
+			c.Assert(bystander.opens, qt.HasLen, 0)
+			c.Assert(tracker.changed, qt.Equals, tc.everyone || tc.trackerOp < 0)
+			wantOpens := map[fanotifyFileKey]int{}
+			if tc.trackerOp > 0 {
+				wantOpens[key] = 1
+			}
+			c.Assert(tracker.opens, qt.DeepEquals, wantOpens)
+		})
+	}
+}
+
+// fanotifyTestEvent encodes one event without a descriptor, followed by info.
+func fanotifyTestEvent(mask uint64, info []byte) []byte {
+	// #nosec G115 -- A test event is a few dozen bytes long.
+	event := binary.NativeEndian.AppendUint32(nil, uint32(unix.FAN_EVENT_METADATA_LEN+len(info)))
+	event = append(event, unix.FANOTIFY_METADATA_VERSION, 0)
+	event = binary.NativeEndian.AppendUint16(event, unix.FAN_EVENT_METADATA_LEN)
+	event = binary.NativeEndian.AppendUint64(event, mask)
+	event = binary.NativeEndian.AppendUint32(event, uint32(0xffffffff)) // FAN_NOFD
+	event = binary.NativeEndian.AppendUint32(event, 1)
+	return append(event, info...)
+}
+
+func awaitEmptyFanotifyQueue(t *testing.T, fd int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		// #nosec G115 -- A Linux file descriptor fits in the poll ABI's int32.
+		ready, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
+		if err != nil && !errors.Is(err, unix.EINTR) {
+			t.Fatal(err)
+		}
+		if ready == 0 && err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing read the fanotify queue between drains")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// observeFanotify watches the files in root through a group of its own and
+// returns its nonblocking descriptor.
+func observeFanotify(t *testing.T, root string) int {
+	t.Helper()
+	fd, err := unix.FanotifyInit(unix.FAN_CLASS_NOTIF|unix.FAN_REPORT_FID|unix.FAN_CLOEXEC|unix.FAN_NONBLOCK,
+		unix.O_RDONLY|unix.O_LARGEFILE|unix.O_CLOEXEC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := unix.Close(fd); err != nil {
+			t.Error(err)
+		}
+	})
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if err := unix.FanotifyMark(fd, unix.FAN_MARK_ADD, snapshotFanotifyMask, unix.AT_FDCWD,
+			filepath.Join(root, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return fd
+}
+
 func fanotifySourceTree(t *testing.T, files int) (string, map[uint64]bool) {
 	t.Helper()
 	root := t.TempDir()
@@ -276,7 +497,12 @@ func fanotifySourceTree(t *testing.T, files int) (string, map[uint64]bool) {
 
 func trackFanotify(t *testing.T, root string) *SnapshotJournal {
 	t.Helper()
-	_, journal, err := ScanTracked(t.Context(), testOptions(root), Snapshot{})
+	return trackFanotifyWith(t, testOptions(root))
+}
+
+func trackFanotifyWith(t *testing.T, options Options) *SnapshotJournal {
+	t.Helper()
+	_, journal, err := ScanTracked(t.Context(), options, Snapshot{})
 	if err != nil {
 		t.Fatal(err)
 	}
