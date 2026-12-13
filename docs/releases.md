@@ -65,6 +65,30 @@ The supported protocol contract is LSP 3.17 and MCP `2025-11-25`, with the
 `bearer-file-v1` private backend transport. The current upstream source and
 temporary patch rationale are in the [patch ledger](backend-patch.md).
 
+## Standalone engine candidates
+
+For an experimental build without a private backend, use a clean checkout
+and the pinned Go SDK. The builder checks two builds of the broker,
+records the linked fork modules, and reproduces the ZIP before verifying
+its contents. The `goplsd-engine_` prefix and format 2 distinguish this
+archive from the native release. Each archive includes the broker,
+[installation instructions](engine-install.md), and license notices for
+the linked dependencies.
+
+```sh
+make engine-package RELEASE_VERSION=v0.0.0-engine
+# Substitute the target and SHA-256 from the build result.
+archive=dist/goplsd-engine_v0.0.0-engine_linux_amd64.zip
+python3 scripts/release.py verify --engine --archive "$archive" --sha256 "$expected"
+python3 scripts/release.py extract --engine --archive "$archive" --sha256 "$expected" \
+  --destination /absolute/path/to/a/new/directory
+```
+
+Engine candidates require explicit selection at every step. The native
+record, collection, signing and publication paths still require a format 1
+archive with its private backend and provenance. Engine qualification
+uses an independent oracle outside the candidate installation.
+
 ## Integrity and publisher identity
 
 Ordinary PR, scheduled and local candidates remain **unsigned development or

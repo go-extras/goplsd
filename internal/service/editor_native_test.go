@@ -68,6 +68,8 @@ type editorFixtureSetup struct {
 	// private backend process; sharing enables its package sharing.
 	embedded bool
 	sharing  bool
+	// previousEngine simulates another broker build using the same store.
+	previousEngine bool
 	// recording, when set, keeps the contract harness's results.
 	recording *baselineRecording
 }
@@ -123,7 +125,11 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		t.Cleanup(func() { engine.New(engine.Options{Log: io.Discard}) }) // restore the process default
 		factory, err := engine.NewFactory(engine.Options{Log: io.Discard, Sharing: setup.sharing}, runtimeDir, 1)
 		c.Assert(err, qt.IsNil)
-		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: "embedded-engine", Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, factory)
+		identity := factory.Identity()
+		if setup.previousEngine {
+			identity = "embedded:previous-build"
+		}
+		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: identity, Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, factory)
 		c.Assert(err, qt.IsNil)
 		s.editors, err = editor.New(factory, limits, s.config.Logger)
 		c.Assert(err, qt.IsNil)

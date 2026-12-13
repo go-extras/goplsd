@@ -9,7 +9,7 @@ FEASIBILITY_BACKEND ?=
 FEASIBILITY_VERSION ?=
 export GO FEASIBILITY_BACKEND FEASIBILITY_VERSION
 
-.PHONY: help tools backend-tools private-backend private-service tool-versions feasibility build test test-race smoke fmt fmt-check lint lint-go lint-qtlint lint-nolintguard mod-check fork-check security check-repo check clean release-package release-tests
+.PHONY: help tools backend-tools private-backend private-service tool-versions feasibility build test test-race smoke fmt fmt-check lint lint-go lint-qtlint lint-nolintguard mod-check fork-check security check-repo check clean release-package engine-package release-tests
 
 help:
 	@printf '%s\n' \
@@ -19,6 +19,7 @@ help:
 	  'make private-backend Build and qualify the pinned private service backend' \
 	  'make private-service Exercise the real private shared-service release gate' \
 	  'make release-package Build a verifiable unsigned native bundle (RELEASE_VERSION and RELEASE_BACKEND required)' \
+	  'make engine-package  Build an unsigned standalone engine candidate (RELEASE_VERSION required)' \
 	  'make release-tests Check archive safety and release acceptance rejection cases' \
 	  'make tool-versions Show the configured Go tool pins' \
 	  'make feasibility   Run the real-worktree stock-gopls experiment three times' \
@@ -116,6 +117,9 @@ clean:
 # These targets create local candidates only. Publication is a separate owner action.
 release-package:
 	$(PYTHON) scripts/release.py build --version "$(RELEASE_VERSION)" --backend "$(RELEASE_BACKEND)" $(if $(RELEASE_BACKEND_REBUILD),--backend-rebuild "$(RELEASE_BACKEND_REBUILD)",)
+
+engine-package:
+	$(PYTHON) scripts/release.py build --version "$(RELEASE_VERSION)" --engine
 
 release-tests:
 	$(PYTHON) -m unittest discover -s scripts -p test_release.py
