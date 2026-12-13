@@ -46,7 +46,7 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 	capture := func() (profileResolution, error) {
 		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, retainEvidence, selected, goName, environment)
 	}
-	if !retainEvidence || configured.GOWORK != "off" || configured.CGO != "0" {
+	if !retainEvidence || configured.GOWORK != "off" || !explicitCgo(configured.CGO) {
 		return capture()
 	}
 	encoded, err := json.Marshal(struct {
@@ -82,9 +82,13 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
 	// The proof concerns the Go command, which reads sources the same way for
-	// every target and workspace. With cgo a build also reads C inputs.
+	// every target and workspace. An explicit cgo setting does not change what
+	// resolution reads: go env and the module graph do not depend on the C
+	// compiler or its inputs, which the keeper observes for analysis. Without
+	// one, Go enables cgo only when it finds a C compiler, so the result can
+	// change with PATH.
 	var sdk *sdkEvidence
-	if configured.CGO == "0" {
+	if explicitCgo(configured.CGO) {
 		sdk = captureSDK(ctx, selected, goName, environment["PATH"])
 	}
 	probeEnvironment := maps.Clone(environment)
@@ -270,4 +274,10 @@ func cloneProfileResolution(value profileResolution) profileResolution {
 		result.sdk = &sdk
 	}
 	return result
+}
+
+// explicitCgo reports whether a profile fixes CGO_ENABLED instead of leaving
+// it to the Go command's search for a C compiler.
+func explicitCgo(value string) bool {
+	return value == "0" || value == "1"
 }
