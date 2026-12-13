@@ -150,6 +150,34 @@ func TestSnapshotRevalidationVerifiesAFileOpenedTwiceInItsBatchAgain(t *testing.
 	c.Assert(fake.batches, qt.DeepEquals, []int{maxSimultaneousLeases, maxSimultaneousLeases, 1})
 }
 
+// When almost every tracked file was opened since the last check, the first
+// pass alone needs nearly one verification per proof. Files that a reader
+// reopens meanwhile must still fit: the retries have their own bound.
+func TestSnapshotRevalidationVerifiesReopenedFilesWhenEveryFileWasOpened(t *testing.T) {
+	c := qt.New(t)
+	fake := newRevalidationFake(t)
+	files := 2 * maxSimultaneousLeases
+	var reopened []int
+	fake.extra = func(batch int, members [][]int) map[int]int {
+		if batch != 1 {
+			return nil
+		}
+		reopened = append([]int(nil), members[0][:40]...)
+		extra := make(map[int]int, len(reopened))
+		for _, key := range reopened {
+			extra[key] = 1
+		}
+		return extra
+	}
+	current, err := fake.run(openedKeys(keyRange(files)...), fake.proofs(files))
+	c.Assert(err, qt.IsNil)
+	c.Assert(current, qt.IsTrue)
+	c.Assert(reopened, qt.HasLen, 40)
+	for _, key := range reopened {
+		c.Assert(fake.verified[key], qt.Equals, 2, qt.Commentf("key %d", key))
+	}
+}
+
 func TestSnapshotRevalidationFailsClosed(t *testing.T) {
 	opens := openedKeys(keyRange(2 * maxSimultaneousLeases)...)
 	for _, tc := range []struct {
@@ -188,7 +216,7 @@ func TestSnapshotRevalidationFailsClosed(t *testing.T) {
 			for _, count := range fake.verified {
 				total += count
 			}
-			c.Assert(total <= max(tc.proofs, maxSimultaneousLeases), qt.IsTrue, qt.Commentf("verified %d files", total))
+			c.Assert(total <= max(len(opens)+tc.proofs, maxSimultaneousLeases), qt.IsTrue, qt.Commentf("verified %d files", total))
 		})
 	}
 }
