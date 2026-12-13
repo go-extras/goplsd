@@ -89,6 +89,8 @@ BUDGET_METRICS = (*NAVIGATION_METRICS, "recoveryMs")
 # The budget covers the implementation profiles. The test-free profile is a correctness lane: its oracle was
 # measured on a test-free mirror, which private gopls on the checkout cannot reproduce for timing.
 BUDGETED_PROFILES = tuple(IMPLEMENTATIONS)
+# The shared reducer reports a p95 only from this many warm samples of one operation.
+WARM_P95_SAMPLES = 20
 CELLS = ("profiles", "sdk", "implementations", "parser", "tests", "concurrent", "worktrees", "intentionalFailure",
          "profileChange", "conflictingTags", "restart", "checkouts", "performance")
 # Each acceptance criterion of #246 and the cells whose evidence decides it.
@@ -476,6 +478,7 @@ def bind_profile(args, prepared, repository, scope_path, oracle_path, work):
         raise Blocked(f"the {name} oracle lacks a distinguishing probe")
     if (TEST_QUERY in record["answers"]) is not wanted["indexTests"]:
         raise Blocked(f"the {name} oracle does not match its test scope for {TEST_QUERY}")
+    selection_problem(name, record["answers"], profiles.load_recipe({"corpus": CORPUS}, name)[2])
     navigation.verify_definition_files(wanted["definitionFiles"], record["answers"])
     refusals = oracle.read_campaign_queries(prepared, sorted(wanted["refusals"]))[1] if wanted["refusals"] else []
     work.mkdir()
@@ -500,6 +503,37 @@ def bind_profile(args, prepared, repository, scope_path, oracle_path, work):
                            version=version, cache=cache, ownCache=cache, aliases=dict(scope.selected_aliases),
                            preflight=preflight, packages=len(packages), scopePath=scope_path, oraclePath=oracle_path,
                            work=work, profile=navigation_profile(spec))
+
+
+def selection_problem(name, answered, selected):
+    """Require the oracle to answer exactly the profile's pinned query selection; refused queries are not in it."""
+    wanted = {query["id"] for query in selected}
+    missing, extra = sorted(wanted - set(answered)), sorted(set(answered) - wanted)
+    if missing or extra:
+        raise Blocked(f"the {name} oracle does not answer its pinned query selection: missing {missing}, extra {extra}")
+
+
+def warm_samples_problem(bound, repeats, budgeted):
+    """Name a budgeted profile whose warm rounds cannot give a p95 for a timed operation, before any timing."""
+    for name in budgeted:
+        if name not in bound:
+            continue
+        for operation in ("definition", "references"):
+            count = repeats * sum(operation in query["operations"] for query in bound[name].queries)
+            if count < WARM_P95_SAMPLES:
+                return (f"--warm-repeats {repeats} gives {name} {count} warm {operation} samples; "
+                        f"a p95 needs {WARM_P95_SAMPLES}")
+    return None
+
+
+def overwritten_inputs(args):
+    """The destination options that name an input file of the run."""
+    inputs = {Path(path).resolve() for path in [*args.scope, *args.oracle, args.manifest, args.broker, args.backend,
+                                                Path(args.prepared) / "source.json"]}
+    if args.budget:
+        inputs.add(args.budget.resolve())
+    return [name for name in ("output", "budget_output")
+            if getattr(args, name) is not None and getattr(args, name).resolve() in inputs]
 
 
 def share_module_cache(args, bound, repository, work):
@@ -676,7 +710,8 @@ class Story(tailscale.Story):
         if not text:
             raise navigation.CandidateFailure(f"native diagnostics for {checkout}/{registered} returned no text")
         return {"file": relative, "profile": registered, "checkout": checkout, "frontend": frontend,
-                "marker": marker in text, "retries": retries, "textSHA256": hashlib.sha256(text.encode()).hexdigest()}
+                "marker": marker in text, "retries": retries, "textSHA256": hashlib.sha256(text.encode()).hexdigest(),
+                "excerpt": text.replace(str(root), "<checkout>")[:600]}
 
     # Registration.
 
@@ -731,6 +766,12 @@ class Story(tailscale.Story):
                     if answers != view.expected:
                         raise navigation.CandidateFailure(
                             f"{label} answered another identity's result in round {number}")
+                    # A generation may advance; the context and the profile key a view attached to may not.
+                    attached = self.contexts[label]
+                    if (context["profileKey"] != attached["profileKey"]
+                            or context["identity"]["contextId"] != attached["contextId"]):
+                        raise navigation.CandidateFailure(
+                            f"{label} answered from another context or profile key in round {number}")
                     order.append({"round": number, "label": label, "generation": context["identity"]["generation"]})
         return {"rounds": rounds, "batches": order, "runtime": trace.record()}
 
@@ -1043,6 +1084,9 @@ def run(args, work, result):
             bound, cells["profiles"] = bind_profiles(args, prepared, repository, work, system)
             if not bound:
                 raise Blocked("no prepared Prometheus profile passed its offline preflight; " + remedy("string-labels"))
+            problem = warm_samples_problem(bound, args.warm_repeats, BUDGETED_PROFILES)
+            if problem:
+                raise Blocked(problem)
             if {profile.record["checkouts"]["source"]["afterSHA256"] for profile in bound.values()} \
                     != {upstream["beforeSHA256"]}:
                 raise Blocked("source bytes do not match the independent oracles")
@@ -1166,9 +1210,10 @@ def probe_counts(cells):
 
 RECOVERY_NOTE = ("one resident private gopls serves slice-labels on the slice worktree while every implementation "
                  "profile's private gopls stays loaded on the prepared checkout; it returns the frozen answers, is "
-                 "told about the type error through workspace/didChangeWatchedFiles and must publish it, and is told "
-                 "about the restore the same way; the time runs from the restore to the end of the first complete "
-                 "pass that returns every frozen answer")
+                 "told about the type error through workspace/didChangeWatchedFiles and must publish it, the sampled "
+                 "processes get the candidate's bounded quiet wait, and it is told about the restore the same way; "
+                 "the time runs from the restore to the end of the first complete pass that returns every frozen "
+                 "answer")
 
 
 @contextmanager
@@ -1249,7 +1294,9 @@ def oracle_recoveries(args, profile, root, build, running):
                 if not checked["marker"]:
                     raise Blocked("gopls check did not confirm the frozen slicelabels type error")
                 edited = {"published": published, "answers": "differ from the frozen answers",
-                          "rejectedPasses": attempts, "independentCheck": checked}
+                          "rejectedPasses": attempts, "independentCheck": checked,
+                          # The candidate waits the same way before its repair.
+                          "beforeRestore": tailscale.quiet_wait(trace.tree.cpu_seconds) if trace.tree else None}
             finally:
                 path.write_bytes(original)
                 restored = time.monotonic_ns()
@@ -1293,6 +1340,9 @@ def calibrate(args, work, result):
         result["profiles"] = {key: cell["evidence"][key] for key in ("profiles", "blocked")}
         if cell["status"] != "PASS":
             raise Blocked("the calibration needs every pinned profile: " + cell["reason"])
+        problem = warm_samples_problem(bound, args.warm_repeats, BUDGETED_PROFILES)
+        if problem:
+            raise Blocked(problem)
         if {profile.record["checkouts"]["source"]["afterSHA256"] for profile in bound.values()} \
                 != {upstream["beforeSHA256"]}:
             raise Blocked("source bytes do not match the independent oracles")
@@ -1397,6 +1447,9 @@ def parse_args(argv):
             parser.error("--calibrate needs --budget-output, a file other than --output")
     elif args.budget_output or args.log_dir is None:
         parser.error("--budget-output needs --calibrate, and a candidate run needs --log-dir")
+    overwritten = overwritten_inputs(args)
+    if overwritten:
+        parser.error(", ".join("--" + name.replace("_", "-") for name in overwritten) + " must not name an input file")
     repository = (args.prepared / "repository").resolve()
     for name in ("output", "budget_output", "log_dir"):
         destination = getattr(args, name)

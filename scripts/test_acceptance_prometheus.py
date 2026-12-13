@@ -339,6 +339,70 @@ class DiagnosticsFrontendTests(unittest.TestCase):
         self.assertEqual(row["frontend"], "hybrid")
 
 
+class AlternationTests(unittest.TestCase):
+    def alternate(self, replies):
+        class Trace:
+            tree = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def own(self, pid, role):
+                return self
+
+            def record(self):
+                return {}
+
+        story = prometheus.Story.__new__(prometheus.Story)
+        story.daemon = SimpleNamespace(pid=1)
+        story.views = {label: SimpleNamespace(profile={}, scope=None, files=set(), root=Path("/repo"), queries=[],
+                                              expected={"q": label}) for label in ("a", "b")}
+        story.clients = {label: SimpleNamespace(peer=label) for label in story.views}
+        story.batch_limits = {label: 8 for label in story.views}
+        story.contexts = {label: {"profile": label, "profileKey": "key-" + label, "contextId": "c-" + label}
+                          for label in story.views}
+
+        def batches(peer, profile, scope, files, root, queries, trace, limit):
+            key, context = replies(peer)
+            return {"q": peer}, {"profileKey": key, "identity": {"contextId": context, "generation": 2}}
+
+        with mock.patch.object(prometheus.runtime, "Trace", Trace), \
+                mock.patch.object(prometheus.navigation, "indexed_batches", batches):
+            return story.alternate_batches(["a", "b"], batches=4)
+
+    def test_a_generation_may_advance_within_the_attached_identity(self):
+        result = self.alternate(lambda label: ("key-" + label, "c-" + label))
+        self.assertEqual(len(result["batches"]), 4)
+
+    def test_a_reply_from_another_context_or_profile_key_fails(self):
+        for reply in (lambda label: ("key-a", "c-" + label), lambda label: ("key-" + label, "c-a")):
+            with self.assertRaises(prometheus.navigation.CandidateFailure):
+                self.alternate(reply)
+
+
+class BindingTests(unittest.TestCase):
+    def test_the_oracle_must_answer_exactly_the_pinned_selection(self):
+        selected = [{"id": "a"}, {"id": "b"}]
+        prometheus.selection_problem("p", {"a": 1, "b": 2}, selected)
+        for answered in ({"a": 1}, {"a": 1, "b": 2, "c": 3}):
+            with self.assertRaises(prometheus.Blocked):
+                prometheus.selection_problem("p", answered, selected)
+
+    def test_a_refused_query_is_not_part_of_the_selection(self):
+        _, _, selected = prometheus.profiles.load_recipe({"corpus": prometheus.CORPUS}, prometheus.WITHOUT_TESTS)
+        self.assertNotIn(prometheus.TEST_QUERY, {query["id"] for query in selected})
+
+    def test_too_few_warm_rounds_are_refused_before_timing(self):
+        queries = [{"operations": ["definition", "references"]}] * 12
+        bound = {"string-labels": SimpleNamespace(queries=queries), "string-labels-without-tests":
+                 SimpleNamespace(queries=queries[:1])}
+        self.assertIn("warm definition samples", prometheus.warm_samples_problem(bound, 1, ("string-labels",)))
+        self.assertIsNone(prometheus.warm_samples_problem(bound, 2, ("string-labels",)))
+
+
 class PerformanceTests(unittest.TestCase):
     def budget(self, candidate="c", frozen=None, **limits):
         maxima = dict({"firstCorrectAnswerMs": 100, "warmDefinitionP95Ms": 10, "warmReferencesP95Ms": 10,
@@ -434,6 +498,14 @@ class ParsingTests(unittest.TestCase):
     def test_results_stay_outside_the_prepared_checkout(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.parse("--log-dir", "/prepared/repository/logs")
+
+    def test_a_result_never_replaces_an_input(self):
+        for extra in (("--log-dir", "/logs", "--budget", "/out.json"),
+                      ("--log-dir", "/logs", "--scope", "/out.json", "--oracle", "/o2.json"),
+                      ("--calibrate", "--budget-output", "/o.json")):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.parse(*extra)
+        self.assertEqual(self.parse("--log-dir", "/logs", "--budget", "/budget.json").budget, Path("/budget.json"))
 
 
 if __name__ == "__main__":

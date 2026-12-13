@@ -2003,7 +2003,9 @@ checkout.
 
 - `concurrent` attaches all four profiles to the prepared checkout, compares
   first and warm answers with each oracle, and then sends at least 100 strict
-  batches in rotating profile order. No two profiles may share a profile key.
+  batches in rotating profile order. No two profiles may share a profile key,
+  and every batch must come from the context and profile key its client
+  attached to; only the generation may advance.
 - `implementations` judges the `labels.Labels` and
   `labels.ImplementationName` definitions of the three implementation
   profiles: each must name its own `labels_*.go` file, as the catalog pins and
@@ -2055,8 +2057,13 @@ checkout.
 `--calibrate` freezes the budget as the Tailscale driver does: one private
 gopls per implementation profile on the prepared checkout, all of them
 loaded, and one resident private gopls for `slice-labels` on the slicelabels
-worktree, which must publish the type error and is timed from the restore to
-the first complete pass with the frozen answers.
+worktree, which must publish the type error. The sampled oracle processes
+then get the candidate's bounded quiet wait, and the recovery is timed from
+the restore to the first complete pass with the frozen answers. Both modes
+require each oracle to answer exactly its profile's pinned query selection,
+refuse a `--warm-repeats` value that gives a budgeted profile fewer than 20
+warm samples of an operation, and refuse an `--output` or `--budget-output`
+that names an input file.
 
 ```sh
 python3 scripts/acceptance_prometheus.py --calibrate --prepared "$prepared" \
