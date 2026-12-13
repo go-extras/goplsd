@@ -4,7 +4,7 @@ from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tempfile
@@ -372,7 +372,7 @@ class RegistrationTests(unittest.TestCase):
         registered = self.story().registration()
         self.assertEqual(registered["defaultProfile"], geth.INDEXED)
         self.assertEqual(registered["profiles"][geth.INDEXED]["cgo"], "0")
-        self.assertEqual(registered["profiles"][geth.INDEXED]["env"], {"GOMODCACHE": "/cache"})
+        self.assertEqual(registered["profiles"][geth.INDEXED]["env"], {"GOMODCACHE": str(Path("/cache"))})
         self.assertEqual(registered["profiles"][geth.CGO]["cgo"], "1")
         self.assertEqual(registered["profiles"][geth.CGO]["env"]["CC"], "/usr/bin/gcc")
         self.assertEqual(registered["profiles"][geth.CKZG]["tags"], ["ckzg"])
@@ -385,7 +385,8 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual(missing["env"], dict(base["env"], CC=geth.MISSING_CC))
         self.assertEqual({key: value for key, value in missing.items() if key != "env"},
                          {key: value for key, value in base.items() if key != "env"})
-        self.assertTrue(Path(geth.MISSING_CC).is_absolute())
+        # The cgo lanes run on Linux only, so the missing compiler is a POSIX path.
+        self.assertTrue(PurePosixPath(geth.MISSING_CC).is_absolute())
 
     def test_secondary_frontends_keep_their_own_label(self):
         story = self.story()
