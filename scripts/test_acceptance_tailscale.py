@@ -923,6 +923,34 @@ class ParsingTests(unittest.TestCase):
                     mock.patch("sys.stderr", sink):
                 tailscale.parse_args(argv)
 
+    @unittest.skipIf(os.name != "posix", "Windows needs a privilege for symbolic links")
+    def test_calibration_refuses_one_file_named_through_a_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "real").mkdir()
+            (base / "alias").symlink_to(base / "real", target_is_directory=True)
+            calibrate = self.base()[:-2] + ["--calibrate"]
+            tailscale.parse_args([*calibrate, "--output", str(base / "real" / "run.json"),
+                                  "--budget-output", str(base / "alias" / "budget.json")])
+            with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit):
+                tailscale.parse_args([*calibrate, "--output", str(base / "real" / "run.json"),
+                                      "--budget-output", str(base / "alias" / "run.json")])
+            self.assertIn("a file other than --output", stderr.getvalue())
+
+    def test_a_budget_is_published_whole_and_never_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "budget.json"
+            tailscale.write_budget(path, {"max": {"recoveryMs": 1}})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"max": {"recoveryMs": 1}})
+            with self.assertRaises(FileExistsError):
+                tailscale.write_budget(path, {"max": {"recoveryMs": 2}})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"max": {"recoveryMs": 1}})
+            failed = Path(directory) / "failed.json"
+            with mock.patch.object(tailscale.os, "fsync", side_effect=OSError(27, "File too large")), \
+                    self.assertRaises(OSError):
+                tailscale.write_budget(failed, {"max": {"recoveryMs": 3}})
+            self.assertEqual(sorted(entry.name for entry in Path(directory).iterdir()), ["budget.json"])
+
     def test_results_budgets_and_logs_stay_outside_the_prepared_checkout(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

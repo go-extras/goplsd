@@ -2255,9 +2255,21 @@ def save_result(output, result):
 
 
 def write_budget(path, budget):
-    """Create the budget file; an existing budget is never replaced."""
-    with path.open("x", encoding="utf-8") as stream:
-        stream.write(json.dumps(budget, sort_keys=True, indent=2) + "\n")
+    """Publish the budget file whole; an existing budget is never replaced.
+
+    The budget is written to a temporary file beside path and linked into
+    place, so a failed write leaves no partial budget that a retry would
+    refuse as existing.
+    """
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(budget, sort_keys=True, indent=2) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, path)
+    finally:
+        os.unlink(temporary)
 
 
 def calibration_main(args):
@@ -2291,8 +2303,12 @@ def calibration_main(args):
                   queryCatalogSHA256=query_catalog)
     if not save_result(args.output, result) or result["status"] != "PASS":
         return 1
-    write_budget(args.budget_output, freeze_budget(result["measured"], scale.digest(args.output),
-                                                   result["candidateSHA256"], datetime.now(timezone.utc)))
+    try:
+        write_budget(args.budget_output, freeze_budget(result["measured"], scale.digest(args.output),
+                                                       result["candidateSHA256"], datetime.now(timezone.utc)))
+    except OSError as error:
+        print(f"no budget was published: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -2327,7 +2343,8 @@ def parse_args(argv):
         if args.budget or args.alternate_go or args.log_dir:
             parser.error("--calibrate starts no service and freezes a new budget; it takes no --budget, "
                          "--alternate-go or --log-dir")
-        if args.budget_output is None or args.budget_output.absolute() == args.output.absolute():
+        # Compare resolved paths, so a link to the same directory cannot name one file twice.
+        if args.budget_output is None or args.budget_output.resolve() == args.output.resolve():
             parser.error("--calibrate needs --budget-output, a file other than --output")
     elif args.budget_output or args.log_dir is None:
         parser.error("--budget-output needs --calibrate, and a candidate run needs --log-dir")
