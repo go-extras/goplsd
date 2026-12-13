@@ -399,6 +399,91 @@ func TestFanotifyRevalidationWaitsOnlyForOverlappingProofs(t *testing.T) {
 	})
 }
 
+// The first verifier can prove the second journal's pending open while
+// that journal waits. A later open or change still needs its own check.
+func TestFanotifyWaiterUsesOnlySettledProofs(t *testing.T) {
+	root, _ := fanotifySourceTree(t, 1)
+	path := filepath.Join(root, "source_00.go")
+	info, err := os.Stat(path)
+	qt.New(t).Assert(err, qt.IsNil)
+	key := fanotifyFileKey{handle: "shared"}
+	proof := snapshotFileProof{path: path, info: info, fingerprint: Fingerprint{Size: info.Size()}}
+	for _, tc := range []struct {
+		name    string
+		current bool
+	}{
+		{name: "settled", current: true},
+		{name: "reopened"},
+		{name: "changed"},
+		{name: "queued change"},
+		{name: "retired"},
+		{name: "different digest"},
+		{name: "directory changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := qt.New(t)
+				// A nonblocking pipe supplies the directory event stream.
+				// The file queue never produces a self-open, so any attempt
+				// to verify the file again must fall back to a scan.
+				var pipe [2]int
+				c.Assert(unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK), qt.IsNil)
+				defer func() { c.Assert(unix.Close(pipe[0]), qt.IsNil) }()
+				defer func() { c.Assert(unix.Close(pipe[1]), qt.IsNil) }()
+				g := &fanotifyGroup{source: func([]byte) (int, error) { return -1, unix.EAGAIN }}
+				first := &fanotifyFileJournal{group: g, proofs: map[fanotifyFileKey]snapshotFileProof{key: proof}}
+				second := &fanotifyFileJournal{group: g, proofs: first.proofs, opens: map[fanotifyFileKey]int{key: 1}}
+				g.members = map[*fanotifyFileJournal]struct{}{first: {}, second: {}}
+				g.tracking = map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}{key: g.members}
+				journal := platformSnapshotJournal{fd: pipe[0], mountFD: pipe[0], files: second}
+				c.Assert(first.beginRevalidation(t.Context()), qt.IsTrue)
+				type outcome struct {
+					current bool
+					err     error
+				}
+				result := make(chan outcome, 1)
+				go func() {
+					current, checkErr := journal.current(t.Context())
+					result <- outcome{current, checkErr}
+				}()
+				synctest.Wait()
+				c.Assert(result, qt.HasLen, 0)
+				verified := proof
+				if tc.name == "different digest" {
+					verified.fingerprint.Digest[0]++
+				}
+				g.mu.Lock()
+				g.settle(first, key, verified)
+				switch tc.name {
+				case "reopened":
+					second.opens[key]++
+				case "changed":
+					second.changed = true
+				case "queued change":
+					g.source = func([]byte) (int, error) {
+						second.changed = true
+						return -1, unix.EAGAIN
+					}
+				case "retired":
+					g.retired = true
+				}
+				g.mu.Unlock()
+				if tc.name == "directory changed" {
+					var event [unix.SizeofInotifyEvent]byte
+					binary.NativeEndian.PutUint32(event[4:], unix.IN_CREATE)
+					_, err := unix.Write(pipe[1], event[:])
+					c.Assert(err, qt.IsNil)
+				}
+				first.endRevalidation()
+				got := <-result
+				c.Assert(got.err, qt.IsNil)
+				c.Assert(got.current, qt.Equals, tc.current)
+				c.Assert(second.revalidating, qt.IsNil)
+			})
+		})
+	}
+}
+
 // settle may discard another journal's open only when the verified content
 // proves that journal's record of the same file. It never discards the
 // verifier's own opens, the opens of a journal that is revalidating, or the

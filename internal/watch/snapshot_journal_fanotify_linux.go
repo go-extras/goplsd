@@ -301,6 +301,31 @@ func (j *fanotifyFileJournal) fileKey(file *os.File, info fs.FileInfo) (fanotify
 	return fanotifyFileKey{fsid: fsid, handleType: handle.Type(), handle: string(handle.Bytes())}, true
 }
 
+// The caller holds the group mutex. A retired group has already dropped
+// its descriptor, and a busy queue could still contain a change.
+func (j *fanotifyFileJournal) pumpLocked(ctx context.Context) error {
+	if j.group.retired {
+		j.changed = true
+		return nil
+	}
+	if err := j.group.pump(ctx); err != nil {
+		if !errors.Is(err, errFanotifyQueueBusy) {
+			return err
+		}
+		j.changed = true
+	}
+	return nil
+}
+
+// Keep opens available to settle while an overlapping verifier finishes.
+// Only the journal that acquired the reservation takes its pending map.
+func (j *fanotifyFileJournal) pending(ctx context.Context) (opens, changed bool, err error) {
+	j.group.mu.Lock()
+	defer j.group.mu.Unlock()
+	err = j.pumpLocked(ctx)
+	return len(j.opens) != 0, j.changed, err
+}
+
 // drain returns the opens of tracked files and whether any other event, an
 // overflow or an unreadable event reached this journal since the last drain.
 // The opens of the leased files are settled for the other journals.
@@ -308,16 +333,8 @@ func (j *fanotifyFileJournal) drain(ctx context.Context, leased []leasedSnapshot
 	group := j.group
 	group.mu.Lock()
 	defer group.mu.Unlock()
-	if group.retired {
-		return nil, true, nil
-	}
-	if err := group.pump(ctx); err != nil {
-		if !errors.Is(err, errFanotifyQueueBusy) {
-			return nil, false, err
-		}
-		// A change may still be queued, so this journal cannot prove
-		// freshness now; its caller scans instead.
-		j.changed = true
+	if err := j.pumpLocked(ctx); err != nil {
+		return nil, false, err
 	}
 	for _, verified := range leased {
 		key, ok := j.fileKey(verified.file, verified.proof.info)

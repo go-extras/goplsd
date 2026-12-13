@@ -2106,8 +2106,12 @@ listing.
 The Linux file journals share a fanotify group. Journals that track at
 least one common file take turns revalidating pending opens so they can
 distinguish their own verification reads. Waiting consumes the request's
-deadline but holds no read leases. Checks with no opens and checks of
-disjoint files can proceed concurrently.
+deadline but holds no read leases. Pending opens stay visible while the
+journal waits. A peer can clear them only after verifying the same file
+and content under a current lease. The waiter checks for new events before
+using that result and checks directory events again even if every open was
+cleared. Checks with no opens and checks of disjoint files can proceed
+concurrently.
 
 When a rename makes a mark impossible to remove safely, the group can
 reuse it if another journal observes that file. At 4,096 stranded marks

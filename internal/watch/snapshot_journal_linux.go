@@ -418,17 +418,23 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 		return false, nil
 	}
 	if j.files != nil {
-		fileOpens, changed, err := j.files.drain(ctx, nil)
+		pending, changed, err := j.files.pending(ctx)
 		if err != nil || changed || len(opens) != 0 {
 			return false, err
 		}
-		if len(fileOpens) == 0 {
+		if !pending {
 			return true, nil
 		}
 		if !j.files.beginRevalidation(ctx) {
 			return false, ctx.Err()
 		}
 		defer j.files.endRevalidation()
+		// Take the remaining opens and any events queued during the wait.
+		// Even when a peer proved every open, recheck directories below.
+		fileOpens, changed, err := j.files.drain(ctx, nil)
+		if err != nil || changed {
+			return false, err
+		}
 		var leased []leasedSnapshotFile
 		verify := func(ctx context.Context, proof snapshotFileProof) (*os.File, error) {
 			file, err := j.verifyOpenedFile(ctx, proof)
