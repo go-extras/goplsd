@@ -283,7 +283,7 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 		return false, nil
 	}
 	if j.files != nil {
-		fileOpens, changed, err := j.files.drain(ctx, j.buffer[:])
+		fileOpens, changed, err := j.files.drain(ctx)
 		if err != nil || changed || len(opens) != 0 {
 			return false, err
 		}
@@ -291,7 +291,7 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 			return true, nil
 		}
 		current, err := revalidateSnapshotOpens(ctx, fileOpens, j.files.proofs, j.verifyOpenedFile, func() (map[fanotifyFileKey]int, bool, error) {
-			return j.files.drain(ctx, j.buffer[:])
+			return j.files.drain(ctx)
 		})
 		if err != nil || !current {
 			return false, err
