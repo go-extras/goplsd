@@ -111,8 +111,9 @@ POLL_SECONDS = .2
 QUIET_CORES, QUIET_WINDOW_SECONDS, QUIET_LIMIT_SECONDS = .2, 2, 120
 FILE_CHANGED = 2  # LSP FileChangeType.Changed
 ALTERNATING_ROUNDS = 3
-BUDGET_METRICS = ("firstCorrectAnswerMs", "warmDefinitionP95Ms", "warmReferencesP95Ms", "peakSampledMemoryBytes",
-                  "recoveryMs")
+NAVIGATION_METRICS = ("firstCorrectAnswerMs", "warmDefinitionP95Ms", "warmReferencesP95Ms", "peakSampledMemoryBytes")
+RECOVERY_CASES = ("platformEdit", "intentionalFailure")
+BUDGET_METRICS = (*NAVIGATION_METRICS, "recoveryMs")
 # The owner's rule for freezing a budget from the oracle-only calibration, and the factor of each metric.
 RULE = {"timeFactor": 2.0, "memoryFactor": 1.5, "recoveryFactor": 2.0}
 FACTORS = {"firstCorrectAnswerMs": "timeFactor", "warmDefinitionP95Ms": "timeFactor",
@@ -396,18 +397,27 @@ def steady_memory(recorded):
     return statistics.median(values) if values else None
 
 
-def worst_metrics(rows):
-    """The slowest and largest value of each budgeted metric across measured profiles and recoveries."""
-    measured = {}
-    for row in rows:
-        for key in BUDGET_METRICS:
-            value = row.get(key)
-            if acceptance_verdict.metric(value):
+def worst_metrics(navigation, recovery):
+    """Keep measured breaches visible even when another required row is incomplete."""
+    measured, missing = {}, []
+
+    def include(name, row, keys):
+        for key in keys:
+            value = row.get(key) if isinstance(row, dict) else None
+            if not acceptance_verdict.metric(value):
+                missing.append(f"{name}.{key}")
+            else:
                 measured[key] = max(measured.get(key, value), value)
-    return measured
+
+    for name in PROFILES:
+        row = navigation.get(name)
+        include(name, row.get("metrics") if isinstance(row, dict) else None, NAVIGATION_METRICS)
+    for name in RECOVERY_CASES:
+        include(name, recovery.get(name), ("recoveryMs",))
+    return measured, missing
 
 
-def performance_verdict(measured, budget, candidate, started):
+def performance_verdict(measured, budget, candidate, started, missing_rows=()):
     """Judge measured metrics against a budget frozen for this candidate before timing began."""
     if budget is None:
         return "BLOCKED", ("no frozen Tailscale performance budget; freeze one from an oracle-only calibration "
@@ -418,7 +428,7 @@ def performance_verdict(measured, budget, candidate, started):
     except (KeyError, TypeError, ValueError):
         return "BLOCKED", "the budget lacks a time-zone-qualified frozenAt"
     if (budget.get("format") != 1 or budget.get("candidateSHA256") != candidate or not isinstance(maxima, dict)
-            or not maxima or not maxima.keys() <= set(BUDGET_METRICS)
+            or maxima.keys() != set(BUDGET_METRICS)
             or not all(acceptance_verdict.metric(value) for value in maxima.values())):
         return "BLOCKED", "the budget does not name this candidate with finite limits for known metrics"
     if frozen >= started:
@@ -428,6 +438,8 @@ def performance_verdict(measured, budget, candidate, started):
     exceeded = sorted(key for key, limit in maxima.items() if key not in missing and measured[key] > limit)
     if exceeded:
         return "FAIL", "performance limit exceeded: " + ", ".join(exceeded)
+    if missing_rows:
+        return "BLOCKED", "no measurement for " + ", ".join(missing_rows)
     if missing:
         return "BLOCKED", "no measurement for " + ", ".join(missing)
     return "PASS", None
@@ -1971,12 +1983,10 @@ def reduce_story(args, result, bound, recipes, sdk):
     cells["feature"] = {"status": status, "reason": reason,
                         "evidence": {"definitions": definitions["feature"], "membership": membership}}
 
-    measured = [row["metrics"] for row in concurrent.values()]
-    measured += [{"recoveryMs": (cells.get(cell) or {}).get("evidence", {}).get("recoveryMs")}
-                 for cell in ("platformEdit", "intentionalFailure")]
-    worst = worst_metrics(measured)
+    recoveries = {cell: (cells.get(cell) or {}).get("evidence") for cell in RECOVERY_CASES}
+    worst, missing = worst_metrics(concurrent, recoveries)
     status, reason = performance_verdict(worst, args.budget, scale.digest(args.broker),
-                                         datetime.fromisoformat(result["startedAt"]))
+                                         datetime.fromisoformat(result["startedAt"]), missing)
     cells["performance"] = {"status": status, "reason": reason,
                             "evidence": {"measured": worst, "budget": args.budget} if worst else {}}
     result["probes"] = probe_counts(cells)
@@ -2045,7 +2055,7 @@ def resident_until(resident, trace, accept, deadline, failure):
     until the deadline. The peer's own timeout bounds each request.
     """
     attempts = Counter()
-    while True:
+    while time.monotonic() < deadline:
         try:
             answers = resident.ask(trace)
         except TimeoutError as error:
@@ -2054,13 +2064,16 @@ def resident_until(resident, trace, accept, deadline, failure):
             reason = f"{type(error).__name__}: {error}"[:200]
         else:
             answered = time.monotonic_ns()
+            if answered / 1e9 >= deadline:
+                raise Blocked(f"{failure}: response reached the deadline")
             if accept(answers):
                 return answered, dict(attempts)
             reason = "other answers"
         attempts[reason] += 1
-        if time.monotonic() >= deadline:
-            raise Blocked(f"{failure}: {dict(attempts)}")
-        time.sleep(POLL_SECONDS)
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(POLL_SECONDS, remaining))
+    raise Blocked(f"{failure}: {dict(attempts)}")
 
 
 def published_error(peer, path, line, deadline):
@@ -2150,10 +2163,7 @@ def oracle_recoveries(args, profile, repository, root, build, running):
 
 def calibrated_values(samples):
     """Reduce the samples as reduce_story reduces the product's; every budgeted metric must be measured."""
-    rows = [row["metrics"] for row in samples.get("navigation", {}).values()]
-    rows += [{"recoveryMs": row.get("recoveryMs")} for row in samples.get("recovery", {}).values()]
-    values = worst_metrics(rows)
-    missing = [key for key in BUDGET_METRICS if key not in values]
+    values, missing = worst_metrics(samples.get("navigation", {}), samples.get("recovery", {}))
     if missing:
         raise Blocked("the calibration did not measure " + ", ".join(missing))
     return values

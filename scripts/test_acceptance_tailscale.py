@@ -219,7 +219,7 @@ class PerformanceTests(unittest.TestCase):
 
     def budget(self, **changes):
         value = {"format": 1, "candidateSHA256": "abc", "frozenAt": (self.started - timedelta(hours=1)).isoformat(),
-                 "max": {"firstCorrectAnswerMs": 1000, "recoveryMs": 500}}
+                 "max": dict(tailscale.frozen_limits(ORACLE_VALUES), firstCorrectAnswerMs=1000, recoveryMs=500)}
         return dict(value, **changes)
 
     def test_without_a_frozen_budget_performance_is_blocked(self):
@@ -233,7 +233,7 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(tailscale.performance_verdict({}, unknown, "abc", self.started)[0], "BLOCKED")
 
     def test_measurements_are_judged_against_the_budget(self):
-        measured = {"firstCorrectAnswerMs": 900, "recoveryMs": 400}
+        measured = dict(ORACLE_VALUES, firstCorrectAnswerMs=900, recoveryMs=400)
         self.assertEqual(tailscale.performance_verdict(measured, self.budget(), "abc", self.started), ("PASS", None))
         status, reason = tailscale.performance_verdict(dict(measured, recoveryMs=501), self.budget(), "abc",
                                                        self.started)
@@ -244,10 +244,40 @@ class PerformanceTests(unittest.TestCase):
                                                        self.started),
                          ("FAIL", "performance limit exceeded: firstCorrectAnswerMs"))
 
-    def test_worst_metrics_ignore_missing_values(self):
-        rows = [{"firstCorrectAnswerMs": 10, "recoveryMs": None}, {"firstCorrectAnswerMs": 30},
-                {"recoveryMs": 7, "peakSampledMemoryBytes": math.nan}]
-        self.assertEqual(tailscale.worst_metrics(rows), {"firstCorrectAnswerMs": 30, "recoveryMs": 7})
+    def test_a_partial_budget_cannot_pass_even_with_complete_measurements(self):
+        for key in tailscale.BUDGET_METRICS:
+            with self.subTest(key=key):
+                budget = self.budget()
+                del budget["max"][key]
+                result = tailscale.performance_verdict(ORACLE_VALUES, budget, "abc", self.started)
+                self.assertEqual(result[0], "BLOCKED")
+
+    def test_one_missing_row_blocks_both_arms_without_masking_a_breach(self):
+        for gap in ("linux-amd64.warmReferencesP95Ms", "darwin-amd64.peakSampledMemoryBytes",
+                    "no-ssh.firstCorrectAnswerMs", "platformEdit.recoveryMs"):
+            with self.subTest(gap=gap):
+                samples = calibration_samples()
+                name, metric = gap.split(".")
+                if name == "platformEdit":
+                    del samples["recovery"][name]
+                elif name == "no-ssh":
+                    del samples["navigation"][name]
+                elif name == "linux-amd64":
+                    del samples["navigation"][name]["metrics"][metric]
+                else:
+                    samples["navigation"][name]["metrics"][metric] = math.nan
+                with self.assertRaises(tailscale.Blocked) as blocked:
+                    tailscale.calibrated_values(samples)
+                self.assertIn(gap, str(blocked.exception))
+                measured, missing = tailscale.worst_metrics(**samples)
+                self.assertEqual(measured, ORACLE_VALUES)
+                status, reason = tailscale.performance_verdict(measured, self.budget(), "abc", self.started, missing)
+                self.assertEqual(status, "BLOCKED")
+                self.assertIn(gap, reason)
+                samples["recovery"]["intentionalFailure"]["recoveryMs"] = 501
+                measured, missing = tailscale.worst_metrics(**samples)
+                self.assertEqual(tailscale.performance_verdict(measured, self.budget(), "abc", self.started, missing),
+                                 ("FAIL", "performance limit exceeded: recoveryMs"))
 
     def test_steady_memory_starts_at_the_first_warm_round(self):
         recorded = {"memoryKind": "pssBytes", "resourceSampleLimitReached": False,
@@ -304,13 +334,14 @@ ORACLE_VALUES = {"firstCorrectAnswerMs": 100.2, "warmDefinitionP95Ms": 3.0001, "
 
 
 def calibration_samples(drop=None):
-    """Two profiles and both recoveries whose worst values are ORACLE_VALUES, without the metric drop."""
+    """Every profile and both recoveries with one slowest profile and optional missing metrics."""
     navigation = {key: value for key, value in ORACLE_VALUES.items() if key != "recoveryMs"}
     smaller = {key: value / 2 for key, value in navigation.items()}
-    samples = {"navigation": {"linux-amd64": {"metrics": dict(smaller, steadySampledMemoryBytes=10)},
-                              "windows-amd64": {"metrics": navigation}},
+    samples = {"navigation": {name: {"metrics": dict(smaller, steadySampledMemoryBytes=10)}
+                              for name in tailscale.PROFILES},
                "recovery": {"platformEdit": {"recoveryMs": 12.0},
                             "intentionalFailure": {"recoveryMs": ORACLE_VALUES["recoveryMs"]}}}
+    samples["navigation"]["linux-arm64"]["metrics"] = navigation
     for row in samples["navigation"].values():
         row["metrics"].pop(drop, None)
     if drop == "recoveryMs":
@@ -389,11 +420,12 @@ class CalibrationTests(unittest.TestCase):
 
     def test_a_calibration_that_misses_a_metric_writes_no_budget(self):
         def calibrate(args, work, result):
-            result["samples"].update(calibration_samples(drop="peakSampledMemoryBytes"))
+            result["samples"].update(calibration_samples())
+            del result["samples"]["navigation"]["linux-arm64"]["metrics"]["peakSampledMemoryBytes"]
 
         code, record, path, _, _ = self.main(calibrate)
         self.assertEqual((code, record["status"]), (1, "BLOCKED"))
-        self.assertIn("peakSampledMemoryBytes", record["reason"])
+        self.assertIn("linux-arm64.peakSampledMemoryBytes", record["reason"])
         self.assertFalse(path.exists())
 
         code, record, path, _, _ = self.main(mock.Mock(side_effect=tailscale.Blocked("the darwin-amd64 oracle "
@@ -528,6 +560,30 @@ class CalibrationTests(unittest.TestCase):
                                                     "note": tailscale.RECOVERY_NOTE,
                                                     "pollSeconds": tailscale.POLL_SECONDS})
 
+    def test_resident_deadline_covers_retries_and_the_last_answer(self):
+        for duration, correct in ((0.95, False), (1.0, True), (1.1, True)):
+            with self.subTest(duration=duration, correct=correct):
+                clock = Clock()
+                deadline = clock.now + 1
+
+                def ask(_trace):
+                    clock.sleep(duration)
+                    return correct
+
+                resident = mock.Mock()
+                resident.ask.side_effect = ask
+                with mock.patch.multiple(tailscale.time, monotonic=clock.monotonic, sleep=clock.sleep,
+                                         monotonic_ns=lambda: round(clock.now * 1e9)):
+                    with self.assertRaises(tailscale.Blocked):
+                        tailscale.resident_until(resident, None, bool, deadline, "late oracle")
+                resident.ask.assert_called_once_with(None)
+                self.assertAlmostEqual(clock.now, deadline + max(0, duration - 1))
+
+        resident = mock.Mock()
+        with self.assertRaises(tailscale.Blocked):
+            tailscale.resident_until(resident, None, bool, time.monotonic(), "expired")
+        resident.ask.assert_not_called()
+
     def test_a_resident_that_misses_a_change_blocks_the_calibration_without_a_budget(self):
         # The notifications are the comment, its restore, the undefined name and its restore.
         for ignored, reason in ((1, "did not follow the platform edit"), (2, "did not return the frozen answers"),
@@ -540,8 +596,8 @@ class CalibrationTests(unittest.TestCase):
                 self.assertNotIn("recovery", record["samples"])
                 self.assertFalse(budget.exists())
                 self.assertEqual(sum(kind == "notified" for kind, _ in world.events), ignored)
-                # The wait is bounded by --timeout, with at most one more pause and pass.
-                self.assertLessEqual(world.clock.now - world.notified, world.timeout + 2)
+                # Only a pass already in flight can outlast the deadline.
+                self.assertLessEqual(world.clock.now - world.notified, world.timeout + 1)
 
     def test_an_unconfirmed_type_error_blocks_and_restores_the_worktree(self):
         _, code, record, budget = self.resident(confirmed=False)
@@ -673,7 +729,8 @@ class ResidentWorld:
                 if not self.outbox:
                     world.clock.now = deadline
                     raise TimeoutError("protocol response deadline")
-                world.clock.sleep(1)
+                # Leave time for the one-second answer after the four queued notifications.
+                world.clock.sleep(.5)
                 message = self.outbox.pop(0)
                 if message["method"] == "textDocument/publishDiagnostics":
                     world.event("published", self.seen)
