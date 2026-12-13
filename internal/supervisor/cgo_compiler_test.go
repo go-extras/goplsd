@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,7 +75,7 @@ func TestDiagnoseWorkspaceRequiresTheCCompilerOfCgoPackages(t *testing.T) {
 		if !ok || typed.Data().Code != contract.CodeWorkspaceLoadFailed {
 			t.Fatalf("CC=%s: got %v, want %s", cc, err, contract.CodeWorkspaceLoadFailed)
 		}
-		if want := "C compiler \"" + cc + "\" not found"; !strings.Contains(errors.Unwrap(err).Error(), want) {
+		if want := fmt.Sprintf("C compiler %q not found", cc); !strings.Contains(errors.Unwrap(err).Error(), want) {
 			t.Fatalf("CC=%s: cause %q lacks %q", cc, errors.Unwrap(err), want)
 		}
 		if strings.Contains(typed.Error(), root) {
