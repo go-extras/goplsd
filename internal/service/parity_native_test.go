@@ -802,6 +802,10 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 	runBaselineLSP(t, ctx, f, e, initialize, run)
 	runBaselineHints(t, ctx, frozen, e, run)
 	runBaselineServer(t, ctx, f, frozen, e, initialize, run)
+	run("settings", func(t *testing.T) {
+		e.connection.awaitMessage(t, ctx, "workspace/configuration", nil)
+		checkMoveSettings(t, ctx, f, frozen, initialize, setup.embedded)
+	})
 	runBaselineShutdown(t, ctx, f, e, initialize, run)
 
 	c.Assert(slices.Sorted(maps.Keys(seen)), qt.DeepEquals, baselineHarnessCases(frozen))
@@ -1553,9 +1557,34 @@ func runBaselineServer(t *testing.T, ctx context.Context, f *editorFixture, froz
 			editor.connection.awaitMessage(t, ctx, method.Method, nil)
 		})
 	}
-	run("settings", func(t *testing.T) {
-		// The backend asked for configuration and accepted the frozen
-		// initialization options; every passthrough setting is native.
-		e.connection.awaitMessage(t, ctx, "workspace/configuration", nil)
-	})
+}
+
+// Both v0.24 options control actions whose commands goplsd refuses.
+// v0.25 reports an unknown option even when an editor sends false.
+func checkMoveSettings(t *testing.T, ctx context.Context, f *editorFixture, frozen *parity.Contract, initialize map[string]any, embedded bool) {
+	t.Helper()
+	c := qt.New(t)
+	options, ok := initialize["initializationOptions"].(map[string]any)
+	c.Assert(ok, qt.IsTrue)
+	for _, key := range []string{"moveType", "moveDeclaration"} {
+		setting := slices.IndexFunc(frozen.Settings, func(s parity.Setting) bool { return s.Setting == key })
+		c.Assert(setting >= 0, qt.IsTrue)
+		c.Assert(frozen.Settings[setting].Status, qt.Equals, parity.Excluded)
+		action := slices.IndexFunc(frozen.CodeActions, func(a parity.CodeAction) bool { return a.Kind == "refactor.move."+key })
+		c.Assert(action >= 0, qt.IsTrue)
+		c.Assert(frozen.CodeActions[action].Status, qt.Equals, parity.Excluded)
+		for _, value := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s=%t", key, value), func(t *testing.T) {
+				settings := maps.Clone(options)
+				settings[key] = value
+				other, err := startBaselineEditor(t, ctx, f, initialize, settings)
+				if embedded {
+					qt.New(t).Assert(err, qt.ErrorMatches, `(?s).*`+key+`.*unexpected setting.*`)
+					other.connection.awaitMessage(t, ctx, "window/showMessage", nil)
+				} else {
+					qt.New(t).Assert(err, qt.IsNil)
+				}
+			})
+		}
+	}
 }

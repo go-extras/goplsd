@@ -1775,10 +1775,11 @@
       "produces": "gopls.move_declaration",
       "owner": "goplsd",
       "status": "excluded",
-      "outputs": "The action is offered, but its command is refused.",
+      "outputs": "Both versions advertise Move Declaration. The v0.25 core checks client dialog support. Both modes refuse its command.",
       "reason": "Its command gopls.move_declaration is outside the editor command effect policy.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/command/denied"
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEngineSharedEngineBaseline/command/denied"
       ]
     },
     {
@@ -1786,10 +1787,11 @@
       "produces": "gopls.move_type",
       "owner": "goplsd",
       "status": "excluded",
-      "outputs": "The action is offered, but its command is refused.",
+      "outputs": "Only the v0.24 backend advertises Move Type. Both modes refuse its command.",
       "reason": "Its command gopls.move_type is outside the editor command effect policy.",
       "conformance": [
-        "TestNativeSharedEngineBaseline/command/denied"
+        "TestNativeSharedEngineBaseline/command/denied",
+        "TestEngineSharedEngineBaseline/command/denied"
       ]
     },
     {
@@ -2507,6 +2509,11 @@
       "source": "gopls",
       "handling": "passthrough",
       "index": false,
+      "status": "excluded",
+      "reason": "The option controlled an action whose command gopls.move_type is outside the editor command effect policy.",
+      "outputs": "The v0.24 backend accepts a boolean. The v0.25 core has removed this setting.",
+      "configuration": "Remove moveType from profiles and editor settings before enabling the embedded engine.",
+      "errors": "The embedded engine reports moveType as an unexpected setting even when false.",
       "conformance": [
         "TestNativeSharedEngineBaseline/settings",
         "TestEngineSharedEngineBaseline/settings"
@@ -2517,6 +2524,11 @@
       "source": "gopls",
       "handling": "passthrough",
       "index": false,
+      "status": "excluded",
+      "reason": "The option controlled an action whose command gopls.move_declaration is outside the editor command effect policy.",
+      "outputs": "The v0.24 backend accepts a boolean. The v0.25 core has removed this setting.",
+      "configuration": "Remove moveDeclaration from profiles and editor settings before enabling the embedded engine.",
+      "errors": "The embedded engine reports moveDeclaration as an unexpected setting even when false.",
       "conformance": [
         "TestNativeSharedEngineBaseline/settings",
         "TestEngineSharedEngineBaseline/settings"

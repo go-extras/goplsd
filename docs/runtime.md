@@ -43,9 +43,12 @@ processes, so it needs no `--backend` or `--backend-manifest` (#341):
 
 For an OS-managed service, see [installing the embedded engine](install.md#install-the-embedded-engine-experimental).
 
-Contexts, MCP tools, editor sessions and attached agents behave as with the
-private backend; the [shared engine contract](shared-engine-contract.md)
-harness passes on it. Add `--share-packages` to let worktrees that hold the
+Before switching from the private v0.24 backend, remove `moveType` and
+`moveDeclaration` from profiles and editor settings. The embedded v0.25
+core reports either key as an unexpected setting even when set to `false`.
+See the [shared engine contract](shared-engine-contract.md#exclusions).
+
+Add `--share-packages` to let worktrees that hold the
 same package reuse one type-checked result and its analyzer results; see
 the [measurements](shared-engine-architecture.md#shared-analysis). Each
 session runs the Go command of its profile, as a backend process would. A

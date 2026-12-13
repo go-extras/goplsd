@@ -402,11 +402,12 @@ Engine-specific:
   backend process could run it.
 - Sharing, the retention budget and the core's log are process-wide options
   of `serve --engine`, not profile settings.
+- The v0.25 core dropped the `moveType` and `moveDeclaration` options.
+  Remove both keys before switching from the v0.24 backend. The
+  [shared engine contract](shared-engine-contract.md#exclusions) records
+  the setting errors and the command restrictions that apply in both modes.
 
-No setting needs migration: the engine is the gopls core, so it interprets
-every forwarded setting as the backend does, and the contract records each
-one as shared ([shared engine contract](shared-engine-contract.md)). cgo
-inputs are handled as described in the [cgo execution and freshness guide](cgo.md).
+See the [cgo execution and freshness guide](cgo.md) for the compiler and input requirements.
 
 ## cgo inputs
 

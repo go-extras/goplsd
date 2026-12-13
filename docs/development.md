@@ -66,7 +66,10 @@ patch. Embedded sessions apply watched file changes before serving the
 next request, even when the editor configures a debounce interval.
 The embedded hybrid catalog carries v0.25's read-only annotations.
 Edit proposals still pass through the edit guard. The editor contract
-accounts for the removal of the excluded Move Type action. The differential
+accounts for the removal of the excluded Move Type action. Its settings
+tests send both boolean values of `moveType` and `moveDeclaration` through
+`workspace/configuration`. The private backend accepts each value and the
+embedded core must identify the obsolete setting by name. The differential
 test compares semantic tokens in order and ignores their per-response ID.
 `make fork-check`, which CI runs, verifies both tags, their origin and
 commit, and that `go.mod`. To change the core, commit to the fork branch,
