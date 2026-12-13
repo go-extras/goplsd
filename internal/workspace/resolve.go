@@ -439,9 +439,10 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		len(moduleLoaderPaths) == 0 && len(resolved.ExternalRoots) == 0 && !linkedReplacement(replacementPaths, localReplacements)
 	// Registration directory filters become resolved settings, but the
 	// registration digest already binds their values to the warm context.
-	// A read-only workspace may also take its filters from the profile,
-	// which the same digest binds.
-	settingsBound := len(configured.Settings) == 0 || readOnlyWorkspace && onlyDirectoryFilters(configured.Settings)
+	// A read-only module or workspace may also take its filters from the
+	// profile, which the same digest binds. Other settings can change what
+	// gopls asks the Go command, so they still need complete resolution.
+	settingsBound := len(configured.Settings) == 0 || (readOnlyModule || readOnlyWorkspace) && onlyDirectoryFilters(configured.Settings)
 	if sdk != nil && (readOnlyModule || vendoredWorkspace || readOnlyWorkspace) &&
 		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && settingsBound {
 		resolved.evidence = &resolutionEvidence{owner: r, sdk: *sdk, backend: backendIdentity,

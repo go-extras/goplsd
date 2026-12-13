@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -46,7 +47,12 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 	capture := func() (profileResolution, error) {
 		return r.resolveProfileUncached(ctx, root, name, backendIdentity, configured, retainEvidence, selected, goName, environment)
 	}
-	if !retainEvidence || configured.GOWORK != "off" || configured.CGO != "0" {
+	if !retainEvidence || configured.GOWORK != "off" || !readsNoCInput(configured, environment["GOFLAGS"]) {
+		return capture()
+	}
+	// The key leaves out the root, and a hit takes the root's own go.mod. A
+	// root without one selects a module above it, which only Go can find.
+	if info, err := os.Lstat(filepath.Join(root, "go.mod")); err != nil || !info.Mode().IsRegular() {
 		return capture()
 	}
 	encoded, err := json.Marshal(struct {
@@ -82,9 +88,9 @@ func (r *Resolver) resolveProfileUncached(ctx context.Context, root, name, backe
 		return profileResolution{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
 	// The proof concerns the Go command, which reads sources the same way for
-	// every target and workspace. With cgo a build also reads C inputs.
+	// every target and workspace. See readsNoCInput for when C inputs stay out.
 	var sdk *sdkEvidence
-	if configured.CGO == "0" {
+	if readsNoCInput(configured, environment["GOFLAGS"]) {
 		sdk = captureSDK(ctx, selected, goName, environment["PATH"])
 	}
 	probeEnvironment := maps.Clone(environment)
@@ -270,4 +276,23 @@ func cloneProfileResolution(value profileResolution) profileResolution {
 		result.sdk = &sdk
 	}
 	return result
+}
+
+// readsNoCInput reports whether resolving a profile reads no C toolchain
+// input, so that SDK evidence can stand for it. With an explicit CGO_ENABLED,
+// go env and the module graph do not depend on the C compiler or its inputs,
+// which the keeper observes for analysis. Without one, Go enables cgo only when
+// it finds a C compiler, so the result can change with PATH. An -asan flag
+// makes go list check the version of $(go env CC).
+func readsNoCInput(configured project.Profile, goflags string) bool {
+	if configured.CGO != "0" && configured.CGO != "1" {
+		return false
+	}
+	for _, flag := range append(strings.Fields(goflags), configured.BuildFlags...) {
+		name, _, _ := strings.Cut(strings.TrimLeft(flag, "-"), "=")
+		if name == "asan" {
+			return false
+		}
+	}
+	return true
 }
