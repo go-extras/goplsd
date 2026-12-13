@@ -104,6 +104,7 @@ func TestReadOnlyWorkspaceSelectionChangesOnlyThroughTrackedInputs(t *testing.T)
 	for _, test := range []struct {
 		name    string
 		changed string
+		prepare func(t *testing.T, f *readOnlyWorkspaceFixture)
 		mutate  func(t *testing.T, f *readOnlyWorkspaceFixture)
 		same    bool
 		// graph marks a change that must also change the selected modules
@@ -113,6 +114,28 @@ func TestReadOnlyWorkspaceSelectionChangesOnlyThroughTrackedInputs(t *testing.T)
 		{name: "new go.work.sum", changed: "go.work.sum", same: true, mutate: func(t *testing.T, f *readOnlyWorkspaceFixture) {
 			writeFixture(t, f.path("go.work.sum"), "example.com/unused v1.0.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n")
 		}},
+		{name: "modified go.work.sum", changed: "go.work.sum", same: true, prepare: func(t *testing.T, f *readOnlyWorkspaceFixture) {
+			writeFixture(t, f.path("go.work.sum"), "example.com/unused v1.0.0/go.mod h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n")
+		}, mutate: func(t *testing.T, f *readOnlyWorkspaceFixture) {
+			writeFixture(t, f.path("go.work.sum"), "example.com/unused v1.0.0/go.mod h1:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\n")
+		}},
+		// The explicit read-only mode ignores vendor, so a new tree is
+		// observed configuration that selects nothing.
+		{name: "vendor directory appears", changed: "vendor", same: true, mutate: func(t *testing.T, f *readOnlyWorkspaceFixture) {
+			writeFixture(t, f.path("vendor/modules.txt"), "")
+		}},
+		// While the root's own go.work exists, Go never reads an ancestor's.
+		// Removing it is a changed declaration, and the ancestor's selection
+		// then applies to a new binding.
+		{name: "own go.work removed under an ancestor workspace", changed: "go.work", graph: true,
+			prepare: func(t *testing.T, f *readOnlyWorkspaceFixture) {
+				base := filepath.Base(f.root)
+				writeFixture(t, filepath.Join(filepath.Dir(f.root), "go.work"), "go 1.26.0\n\nuse (\n\t./"+base+
+					"\n\t./"+base+"/extra\n\t./"+base+"/nested\n)\n")
+			}, mutate: func(t *testing.T, f *readOnlyWorkspaceFixture) {
+				c := qt.New(t)
+				c.Assert(os.Remove(f.path("go.work")), qt.IsNil)
+			}},
 		{name: "workspace uses another module", changed: "go.work", graph: true, mutate: func(t *testing.T, f *readOnlyWorkspaceFixture) {
 			writeFixture(t, f.path("go.work"), "go 1.26.0\n\nuse (\n\t.\n\t./extra\n\t./nested\n)\n")
 		}},
@@ -138,8 +161,12 @@ func TestReadOnlyWorkspaceSelectionChangesOnlyThroughTrackedInputs(t *testing.T)
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			f := newReadOnlyWorkspace(t)
+			if test.prepare != nil {
+				test.prepare(t, f)
+			}
 			bound := f.resolve(t)
 			c.Assert(bound.evidence, qt.IsNotNil)
+			c.Assert(bound.WorkspaceFile, qt.Equals, f.path("go.work"))
 			changed := f.path(test.changed)
 			c.Assert(bound.ConfigurationFiles, qt.Contains, changed)
 			test.mutate(t, f)
@@ -149,6 +176,8 @@ func TestReadOnlyWorkspaceSelectionChangesOnlyThroughTrackedInputs(t *testing.T)
 				c.Assert(after.ID, qt.Equals, bound.ID)
 				c.Assert(after.Modules, qt.DeepEquals, bound.Modules)
 				c.Assert(after.SourceRoots, qt.DeepEquals, bound.SourceRoots)
+				c.Assert(after.Profile.ModuleMode, qt.Equals, "readonly")
+				c.Assert(after.evidence, qt.IsNotNil)
 				return
 			}
 			c.Assert(declaration(bound, changed), qt.IsTrue)
@@ -190,6 +219,13 @@ func TestReadOnlyWorkspaceFallsBackToResolution(t *testing.T) {
 		}},
 		{name: "ancestor workspace", setup: func(t *testing.T, f *readOnlyWorkspaceFixture) string {
 			return f.path("nested")
+		}},
+		// A link at the root's go.work could later lead elsewhere.
+		{name: "go.work is a link", setup: func(t *testing.T, f *readOnlyWorkspaceFixture) string {
+			c := qt.New(t)
+			c.Assert(os.Rename(f.path("go.work"), f.path("real.go.work")), qt.IsNil)
+			workspaceSymlink(t, f.path("real.go.work"), f.path("go.work"))
+			return f.root
 		}},
 		{name: "aliased workspace file", setup: func(t *testing.T, f *readOnlyWorkspaceFixture) string {
 			alias := f.path("aliased.go.work")

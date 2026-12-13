@@ -571,13 +571,15 @@ func declarationStampFromInfo(info os.FileInfo) string {
 	return strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
 }
 
-// linkedReplacement reports whether a declared path leads to a selected
-// replacement directory through a link or another spelling.
+// onlyDirectoryFilters reports whether profile settings hold directory
+// filters and nothing else.
 func onlyDirectoryFilters(settings map[string]json.RawMessage) bool {
 	_, ok := settings["directoryFilters"]
 	return ok && len(settings) == 1
 }
 
+// linkedReplacement reports whether a declared path leads to a selected
+// replacement directory through a link or another spelling.
 func linkedReplacement(declared, selected []string) bool {
 	return slices.ContainsFunc(declared, func(path string) bool {
 		canonical, err := project.CanonicalPath(path)
