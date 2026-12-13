@@ -319,8 +319,15 @@ func TestProbeVersionBoundsChildOutputAndLifetime(t *testing.T) {
 			}
 			path := filepath.Join(t.TempDir(), name)
 			c.Assert(os.Link(helper, path), qt.IsNil)
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
+			// Only the waiting child exercises an early caller deadline.
+			// Starting the helper on a busy Windows runner can itself take
+			// over a second. All other cases use the normal probe limit.
+			ctx := t.Context()
+			if test.code == contract.CodeTimeout {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, time.Second)
+				defer cancel()
+			}
 			output, err := probeVersion(ctx, path, nil)
 			if test.code == "" {
 				c.Assert(err, qt.IsNil)
