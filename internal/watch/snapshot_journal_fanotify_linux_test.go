@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	qt "github.com/frankban/quicktest"
 	"golang.org/x/sys/unix"
 )
 
@@ -68,9 +69,17 @@ func TestFanotifySnapshotJournalsShareOneMarkPerFile(t *testing.T) {
 	}
 
 	// Both live journals must see a write to a file they share; a journal
-	// over other files must not.
+	// over other files must not. Check the fanotify delivery itself, because
+	// the directory watches also report the write.
 	if err := os.WriteFile(filepath.Join(root, "source_03.go"), []byte("package changed\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	group.mu.Lock()
+	err := group.pump(t.Context())
+	delivered := [3]bool{first.platform.files.changed, second.platform.files.changed, disjoint.platform.files.changed}
+	group.mu.Unlock()
+	if err != nil || delivered != [3]bool{true, true, false} {
+		t.Fatalf("the write marked first, second, disjoint changed = %v (err %v), want true, true, false", delivered, err)
 	}
 	for name, journal := range map[string]*SnapshotJournal{"first": first, "second": second} {
 		if current, err := journal.Current(t.Context()); err != nil || current {
@@ -179,6 +188,67 @@ func TestFanotifyOverlappingJournalsSettleVerificationOpens(t *testing.T) {
 		if current, err := journal.Current(t.Context()); err != nil || current {
 			t.Fatalf("the %s journal is current=%v err=%v after a write", name, current, err)
 		}
+	}
+}
+
+// settle may discard another journal's open only when the verified content
+// proves that journal's record of the same file. It never discards the
+// verifier's own opens, the opens of a journal that is revalidating, or the
+// opens of other files.
+func TestFanotifySettleKeepsOpensItCannotProve(t *testing.T) {
+	root, _ := fanotifySourceTree(t, 2)
+	info, err := os.Stat(filepath.Join(root, "source_00.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherInfo, err := os.Stat(filepath.Join(root, "source_01.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := fanotifyFileKey{handle: "verified"}
+	otherKey := fanotifyFileKey{handle: "other"}
+	verified := snapshotFileProof{path: "a", info: info, fingerprint: Fingerprint{Digest: [32]byte{1}, Size: 15}}
+	for _, tc := range []struct {
+		name         string
+		change       func(*snapshotFileProof)
+		revalidating bool
+		settled      bool
+	}{
+		{name: "same content", settled: true},
+		{name: "other path to the same content", change: func(p *snapshotFileProof) { p.path = "b" }, settled: true},
+		{name: "revalidating member", revalidating: true},
+		{name: "different digest", change: func(p *snapshotFileProof) { p.fingerprint.Digest = [32]byte{2} }},
+		{name: "different size", change: func(p *snapshotFileProof) { p.fingerprint.Size++ }},
+		{name: "different header bytes", change: func(p *snapshotFileProof) { p.fingerprint.HeaderBytes = 8 }},
+		{name: "different file", change: func(p *snapshotFileProof) { p.info = otherInfo }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			recorded := verified
+			if tc.change != nil {
+				tc.change(&recorded)
+			}
+			verifier := &fanotifyFileJournal{
+				proofs: map[fanotifyFileKey]snapshotFileProof{key: verified},
+				opens:  map[fanotifyFileKey]int{key: 1},
+			}
+			member := &fanotifyFileJournal{
+				proofs:       map[fanotifyFileKey]snapshotFileProof{key: recorded, otherKey: verified},
+				opens:        map[fanotifyFileKey]int{key: 2, otherKey: 1},
+				revalidating: tc.revalidating,
+			}
+			group := &fanotifyGroup{tracking: map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}{
+				key:      {verifier: {}, member: {}},
+				otherKey: {member: {}},
+			}}
+			group.settle(verifier, key, verified)
+			want := map[fanotifyFileKey]int{key: 2, otherKey: 1}
+			if tc.settled {
+				want = map[fanotifyFileKey]int{otherKey: 1}
+			}
+			c.Assert(member.opens, qt.DeepEquals, want)
+			c.Assert(verifier.opens, qt.DeepEquals, map[fanotifyFileKey]int{key: 1})
+		})
 	}
 }
 
