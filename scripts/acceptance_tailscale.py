@@ -1878,7 +1878,9 @@ def run(args, work, result):
     # Host and SDK identity come first, so that a BLOCKED result carries them.
     try:
         result["system"] = dict(runtime.observed_system(args.go, repository), goVersion=scale.run(args.go, "version"))
-    except (AttributeError, OSError, ValueError, subprocess.SubprocessError) as error:
+    except (AttributeError, ImportError, OSError, ValueError, subprocess.SubprocessError) as error:
+        # A host without POSIX resource limits, for example, still records
+        # why its identity is missing before the source is checked.
         result["system"] = {"error": f"{type(error).__name__}: {error}"}
     recipes = check_catalog()
     source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))

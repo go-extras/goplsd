@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager, redirect_stderr
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
 import math
@@ -496,7 +497,7 @@ class CalibrationTests(unittest.TestCase):
             finally:
                 self.assertEqual(alive, set())
         self.assertEqual({(tuple(argv), cache, role) for argv, cache, role in launched},
-                         {(("/private/gopls", "serve"), str(work / "build"), "backend")})
+                         {((str(Path("/private/gopls")), "serve"), str(work / "build"), "backend")})
         return rows, traces, during
 
     def test_every_oracle_keeps_running_and_is_sampled_by_each_later_profile(self):
@@ -988,7 +989,7 @@ class ParsingTests(unittest.TestCase):
     def test_registered_settings_keep_the_profile_module_cache(self):
         spec = {"target": "windows/amd64", "indexTests": True, "tags": ["ts_omit_ssh"], "moduleMode": "readonly"}
         value = tailscale.settings(spec, Path("/sdk/bin/go"), Path("/cache/windows"), {"GOAMD64": "v3"})
-        self.assertEqual((value["goos"], value["goarch"], value["go"]), ("windows", "amd64", "/sdk/bin/go"))
+        self.assertEqual((value["goos"], value["goarch"], value["go"]), ("windows", "amd64", str(Path("/sdk/bin/go"))))
         self.assertEqual(value["env"], {"GOMODCACHE": "/cache/windows", "GOAMD64": "v3"})
         self.assertEqual(value["buildFlags"], ["-mod=readonly"])
         self.assertEqual(value["tags"], ["ts_omit_ssh"])
@@ -1599,14 +1600,18 @@ class PhaseTests(unittest.TestCase):
 
 
 class MainStatusTests(unittest.TestCase):
+    BROKER = b"a broker that never runs\n"
+
     def main(self, behavior):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             (work / "manifest.json").write_text("{}\n")
             (work / "scope.json").write_text("{}\n")
             output = work / "result.json"
+            (work / "broker").write_bytes(self.BROKER)
             argv = ["--prepared", str(work / "prepared"), "--scope", str(work / "scope.json"), "--oracle", "o",
-                    "--broker", "/bin/sh", "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json"),
+                    "--broker", str(work / "broker"), "--backend", str(work / "broker"),
+                    "--backend-manifest", str(work / "manifest.json"),
                     "--output", str(output), "--log-dir", str(work / "logs")]
             with mock.patch.object(tailscale.scale, "resolve_go", return_value=Path("/bin/sh")), \
                     mock.patch.object(tailscale, "run", behavior):
@@ -1645,7 +1650,7 @@ class MainStatusTests(unittest.TestCase):
             result["phase"] = "product"
         code, result = self.main(passing)
         self.assertEqual((code, result["status"]), (0, "PASS"))
-        self.assertEqual(result["inputs"]["broker"], scale.digest(Path("/bin/sh")))
+        self.assertEqual(result["inputs"]["broker"], hashlib.sha256(self.BROKER).hexdigest())
 
     def test_a_failed_write_keeps_the_earlier_result_and_says_so(self):
         def full(descriptor, *_args, **_kwargs):
