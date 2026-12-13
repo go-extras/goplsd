@@ -37,14 +37,11 @@ type platformSnapshotJournal struct {
 	// mountRoots resolves to, as read after mountFD was opened.
 	mounts     []string
 	mountRoots []string
-	// settled is set when the scan that built the journal has finished.
-	// Until then any mount change fails the journal; see mountsCurrent.
-	settled bool
-	files   *fanotifyFileJournal
-	maximum int
-	roots   map[string]rootBinding
-	watched map[string]int32
-	proofs  map[int32]snapshotFileProof
+	files      *fanotifyFileJournal
+	maximum    int
+	roots      map[string]rootBinding
+	watched    map[string]int32
+	proofs     map[int32]snapshotFileProof
 	// downloads holds the module cache download directories whose only
 	// tracked entries are .ziphash and .partial files. filtered marks their
 	// watches while no other use needs every entry. A watch that any use
@@ -55,7 +52,11 @@ type platformSnapshotJournal struct {
 	widened   map[int32]bool
 	dirty     bool
 	closed    bool
-	buffer    [64 << 10]byte
+	// settled is set once the scan that built the journal has finished and
+	// its first check passed. The scan reads through paths and uses buffer
+	// outside mu, so work that assumes the scan is over waits for it.
+	settled bool
+	buffer  [64 << 10]byte
 }
 
 // downloadDirectory names the tracked entries of a module cache download
