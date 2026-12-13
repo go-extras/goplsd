@@ -206,6 +206,40 @@ func TestSubscriptionsRegisterRetryDeliveryAndUnregister(t *testing.T) {
 	c.Assert(calls, qt.Equals, 0)
 }
 
+// A registration replaced from inside a notification keeps its own baseline,
+// and the poll that delivered advances only the registrations it observed.
+func TestReplacedRegistrationKeepsItsOwnBaseline(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	a, b := filepath.Join(root, "a.go"), filepath.Join(root, "b.go")
+	write(t, a, "package first\n")
+	write(t, b, "package first\n")
+	set, err := New(testOptions(root))
+	c.Assert(err, qt.IsNil)
+	defer set.Close()
+	register := func(id string) error {
+		return set.Register(id, json.RawMessage(`{"watchers":[{"globPattern":"**/`+id+`.go"}]}`))
+	}
+	c.Assert(register("a"), qt.IsNil)
+	write(t, a, "package second\n")
+	write(t, b, "package second\n")
+	c.Assert(register("b"), qt.IsNil)
+	var first []Event
+	var replaced error
+	err = set.Poll(t.Context(), func(_ context.Context, events []Event) error {
+		first = events
+		replaced = errors.Join(set.Unregister("a"), os.WriteFile(a, []byte("package third\n"), 0o600), register("a"),
+			os.WriteFile(b, []byte("package third\n"), 0o600))
+		return nil
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(replaced, qt.IsNil)
+	c.Assert(first, qt.DeepEquals, []Event{{PathURI(a), Changed}})
+	var second []Event
+	c.Assert(set.Poll(t.Context(), func(_ context.Context, events []Event) error { second = events; return nil }), qt.IsNil)
+	c.Assert(second, qt.DeepEquals, []Event{{PathURI(b), Changed}})
+}
+
 func TestRelativeRegistrationsKindsAndGenerationCleanup(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()

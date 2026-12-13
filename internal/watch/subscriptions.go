@@ -294,11 +294,13 @@ func (s *Set) Status() (registrations, physical int, degraded bool) {
 func (s *Set) MarkDegraded() { s.mu.Lock(); defer s.mu.Unlock(); s.degraded = true }
 func (s *Set) Close()        { s.mu.Lock(); defer s.mu.Unlock(); s.closed = true; clear(s.registrations) }
 
-// newestBaseline returns the baseline of the most recent ready registration,
-// the newest complete observation the set holds. Polls and registrations scan
-// from it with the reuse rules of the manager's freshness scan, so an
-// unchanged scope is proven from metadata and only changed files are read.
-// Events are still diffed against each registration's own baseline.
+// newestBaseline returns the baseline of the most recently started ready
+// registration. When callbacks overlap it need not be the latest scan to
+// finish, but every baseline is a complete observation of the same scope and
+// so a valid reuse seed. Polls and registrations scan from it with the reuse
+// rules of the manager's freshness scan: an unchanged scope is proven from
+// metadata and only changed files are read. Events are still diffed against
+// each registration's own baseline.
 func newestBaseline(registrations map[string]registration) Snapshot {
 	var newest registration
 	for _, registration := range registrations {
