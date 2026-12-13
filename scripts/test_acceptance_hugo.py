@@ -81,6 +81,9 @@ class AssetTests(unittest.TestCase):
             original = hugo.changed_byte(path)
             self.assertEqual(original, b"\x00asm\x01")
             self.assertEqual(path.read_bytes(), b"\x00asm\xfe")
+            path.write_bytes(original)
+            hugo.changed_byte(path, hugo.BETWEEN_LIFETIMES_BYTE)
+            self.assertEqual(path.read_bytes(), b"\x00as\x92\x01")
             path.write_text("")
             with self.assertRaises(hugo.Blocked):
                 hugo.changed_byte(path)
@@ -109,11 +112,11 @@ class AssetTests(unittest.TestCase):
 
 class NestedModuleTests(unittest.TestCase):
     def test_only_a_preregistered_refusal_passes(self):
-        refused = {"outcome": "REFUSED", "errorCode": "unavailable_root", "goPackages": 0}
+        refused = {"outcome": "REFUSED", "errorCode": "unavailable_root", "goFiles": 0}
         self.assertEqual(hugo.nested_verdict(refused), ("PASS", None))
         self.assertEqual(hugo.nested_verdict(dict(refused, errorCode="internal"))[0], "FAIL")
-        self.assertEqual(hugo.nested_verdict({"outcome": "ACCEPTED", "errorCode": None, "goPackages": 0})[0], "FAIL")
-        self.assertEqual(hugo.nested_verdict(dict(refused, goPackages=2))[0], "BLOCKED")
+        self.assertEqual(hugo.nested_verdict({"outcome": "ACCEPTED", "errorCode": None, "goFiles": 0})[0], "FAIL")
+        self.assertEqual(hugo.nested_verdict(dict(refused, goFiles=2))[0], "BLOCKED")
         self.assertEqual(hugo.nested_verdict(None)[0], "BLOCKED")
 
 
@@ -121,7 +124,7 @@ class RegistrationTests(unittest.TestCase):
     def test_both_profiles_turn_the_workspace_off(self):
         def spec(name):
             return {"target": hugo.TARGET, "tags": hugo.TAGS[name], "indexTests": True, "cgo": False,
-                    "moduleMode": "readonly"}
+                    "moduleMode": "readonly", "directoryFilters": ["-", "+commands", "+" + name]}
 
         story = hugo.Story.__new__(hugo.Story)
         story.args, story.repository = SimpleNamespace(go=Path("/sdk/bin/go")), Path("/repo")
@@ -130,6 +133,18 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual(registered["defaultProfile"], "default")
         self.assertEqual({row["gowork"] for row in registered["profiles"].values()}, {"off"})
         self.assertEqual(registered["profiles"]["deploy"]["tags"], ["withdeploy"])
+        self.assertEqual(registered["directoryFilters"], [])
+        self.assertEqual(registered["profiles"]["deploy"]["settings"]["directoryFilters"],
+                         ["-", "+commands", "+deploy"])
+
+    def test_only_an_anchor_package_selection_is_accepted(self):
+        def spec(filters, patterns):
+            return {"directoryFilters": filters, "original": {"patterns": patterns}}
+
+        self.assertTrue(hugo.anchored(spec(["-", "+commands", "+deploy"], ["./commands/...", "./deploy/..."])))
+        self.assertFalse(hugo.anchored(spec([], ["./..."])))
+        self.assertFalse(hugo.anchored(spec(["-", "+commands"], ["./..."])))
+        self.assertFalse(hugo.anchored(spec(["-", "+../x"], ["./../x/..."])))
 
 
 class PerformanceTests(unittest.TestCase):

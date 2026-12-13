@@ -71,6 +71,8 @@ EDITED_FILE = DEPLOY_FILES["deploy"]
 IMPORTS_END = b'\t"github.com/spf13/cobra"\n)\n'
 UNDEFINED = "goplsdHugoUndefined"
 ASSET_WORKTREE, ASSET_PROFILE = "plain", "default"
+# The asset change in the first lifetime inverts the last byte; the change between lifetimes another one.
+BETWEEN_LIFETIMES_BYTE = -2
 LOAD_FAILURE, TRANSIENT = tailscale.LOAD_FAILURE, tailscale.TRANSIENT
 NAVIGATION_METRICS = tailscale.NAVIGATION_METRICS
 RECOVERY_CASES = ("intentionalFailure",)
@@ -185,8 +187,8 @@ def nested_verdict(row):
     """A selected nested module without Go source is refused with a preregistered code, never answered."""
     if not isinstance(row, dict) or row.get("outcome") not in ("REFUSED", "ACCEPTED"):
         return "BLOCKED", "no attach outcome was recorded for the nested module"
-    if row.get("goPackages") != 0:
-        return "BLOCKED", f"the nested module {NESTED_MODULE} is not free of Go packages in preflight"
+    if row.get("goFiles") != 0:
+        return "BLOCKED", f"the nested module {NESTED_MODULE} is not free of Go source in preflight"
     if row["outcome"] == "ACCEPTED":
         return "FAIL", f"an attach to the nested module {NESTED_MODULE} answered instead of being refused"
     if row.get("errorCode") not in NESTED_REFUSALS:
@@ -254,19 +256,35 @@ def embedded_inputs(go, root, env, tags, timeout):
             "unselected": [name for name in present if name not in files]}
 
 
-def nested_packages(go, root, env, timeout):
-    """Count the Go packages of the nested module; its go.mod must exist."""
+def nested_go_files(root):
+    """Count the Go source files of the nested module; its go.mod must exist."""
     module = Path(root) / NESTED_MODULE
     if not (module / "go.mod").is_file():
         raise Blocked(f"the nested module {NESTED_MODULE} has no go.mod")
-    listed = subprocess.run([str(go), "list", "-e", "-f", "{{.ImportPath}}", "./..."], cwd=module,
-                            env=dict(env, **oracle_test_scope.OFFLINE), capture_output=True, text=True,
-                            timeout=timeout, check=False)
-    return len([line for line in listed.stdout.splitlines() if line.strip()])
+    return sum(1 for path in module.rglob("*.go") if path.is_file())
+
+
+def anchored(spec):
+    """The anchor-packages selection: dependency filters over package directories, and the patterns they name."""
+    filters = spec.get("directoryFilters")
+    if not isinstance(filters, list) or len(filters) < 2 or filters[0] != "-":
+        return False
+    if not all(isinstance(item, str) and item.startswith("+") and item[1:] for item in filters[1:]):
+        return False
+    directories = {Path(item[1:]) for item in filters[1:]}
+    if any(directory.is_absolute() or ".." in directory.parts for directory in directories):
+        return False
+    return spec["original"].get("patterns") == profiles.package_patterns(directories)
 
 
 def settings(spec, go, cache):
-    return tailscale.settings(spec, go, cache)
+    """The registered profile: GOWORK off and the profile's own anchor-package filters.
+
+    Filters are relative to the selected root, so they are a profile setting
+    that each worktree applies to itself, and the two profiles keep their
+    different dependency selections.
+    """
+    return dict(tailscale.settings(spec, go, cache), settings={"directoryFilters": list(spec["directoryFilters"])})
 
 
 def bind_profile(args, prepared, repository, scope_path, oracle_path, work):
@@ -279,8 +297,8 @@ def bind_profile(args, prepared, repository, scope_path, oracle_path, work):
     wanted = expected_recipe(name)
     _, queries = restart.verify_inputs(args, record, prepared, scope_path)
     if (spec["target"] != wanted["target"] or spec["tags"] != wanted["tags"] or spec["cgo"] is not False
-            or spec["moduleMode"] != "readonly" or spec["indexTests"] is not True or spec.get("directoryFilters")
-            or spec["original"]["workspace"] != "off"
+            or spec["moduleMode"] != "readonly" or spec["indexTests"] is not True
+            or spec["original"]["workspace"] != "off" or not anchored(spec)
             or {identity: Path(path).resolve() for identity, path in spec["original"]["roots"].items()}
             != {"checkout": repository}):
         raise Blocked(f"the {name} scope is not the pinned profile over the prepared repository")
@@ -388,12 +406,18 @@ def oracle_missing_states(args, root, profile):
     return states
 
 
-def changed_byte(path):
-    """Flip the last byte of a file in place; return its original bytes."""
+def changed_byte(path, index=-1):
+    """Invert one byte of a file in place; return its original bytes.
+
+    Each mutation of one asset uses its own index, so no two of them write
+    content that the store has already seen.
+    """
     original = path.read_bytes()
-    if not original:
-        raise Blocked(f"{path.name} is empty")
-    path.write_bytes(original[:-1] + bytes([original[-1] ^ 0xFF]))
+    if len(original) < abs(index):
+        raise Blocked(f"{path.name} is too short")
+    changed = bytearray(original)
+    changed[index] ^= 0xFF
+    path.write_bytes(bytes(changed))
     return original
 
 
@@ -596,9 +620,9 @@ class Story(prometheus.Story):
 
     def nested_module(self):
         """Select the nested docs module explicitly; then the root must still answer its oracle."""
-        packages = self.extras.get("nestedPackages")
-        if packages is None:
-            raise Blocked("the nested module was not classified in preflight")
+        files = self.extras.get("nestedGoFiles")
+        if files is None:
+            raise Blocked(self.extras.get("nestedReason") or "the nested module was not classified in preflight")
         root = self.repository / NESTED_MODULE
         view = SimpleNamespace(**{**vars(self.view(REPOSITORY, ASSET_PROFILE)), "root": root,
                                   "label": f"{NESTED_MODULE}/{ASSET_PROFILE}"})
@@ -610,7 +634,7 @@ class Story(prometheus.Story):
         else:
             client.stack.close()
             row = {"outcome": "ACCEPTED", "errorCode": None}
-        row["goPackages"] = packages
+        row["goFiles"] = files
         retained = {name: self.reconnect(self.view(REPOSITORY, name)) for name in self.bound}
         status, reason = nested_verdict(row)
         return {"status": status, "reason": reason, "evidence": {"attach": row, "retained": retained}}
@@ -668,7 +692,7 @@ class Story(prometheus.Story):
                 return
             # The asset-only change between lifetimes; the worktree is disposable and is not restored.
             self.result["betweenLifetimes"] = {"changedAsset": ASSET}
-            changed_byte(self.trees[ASSET_WORKTREE] / ASSET)
+            changed_byte(self.trees[ASSET_WORKTREE] / ASSET, BETWEEN_LIFETIMES_BYTE)
             with self.service(2) as owner:
                 self.phase("restart", lambda: self.restart(saved))
             self.result["lifetimes"]["second"] = owner.record()
@@ -769,10 +793,9 @@ def run(args, work, result):
             result["checkouts"]["base"] = base
             extras = {}
             result["stage"] = "oracle diagnostics"
-            any_profile = next(iter(bound.values()))
             try:
-                extras["nestedPackages"] = nested_packages(args.go, repository, any_profile.env, args.timeout)
-            except (OSError, subprocess.SubprocessError) as error:
+                extras["nestedGoFiles"] = nested_go_files(repository)
+            except OSError as error:
                 extras["nestedReason"] = str(error)
             if EDITED_WORKTREE in trees and {EDITED_PROFILE, BYSTANDER} <= bound.keys():
                 try:
@@ -859,7 +882,8 @@ RECOVERY_NOTE = ("one resident private gopls serves deploy on the deploy worktre
 def oracle_client(args, profile, root, build, trace):
     env = dict(profile.env, GOCACHE=str(build))
     scope = tailscale.checkout_scope(profile, profile.repository, root)
-    options = {"buildFlags": ["-tags=" + ",".join(profile.spec["tags"])], "directoryFilters": []}
+    options = {"buildFlags": ["-tags=" + ",".join(profile.spec["tags"])],
+               "directoryFilters": list(profile.spec["directoryFilters"])}
     with tailscale.private_gopls(args, env, root, trace.tree) as (pid, peer):
         trace.call("initialize", peer.initialize, root, options=options)
         yield SimpleNamespace(pid=pid, peer=peer, ask=lambda trace: {
