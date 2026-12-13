@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -407,9 +408,11 @@ func TestConcurrentChecksShareImportedTypes(t *testing.T) {
 	requireShared(checked, "example.test/graph/base")
 }
 
-// TestParallelBuildReportsTheEarliestFailure breaks two leaves and lets the
-// later one fail first. The build must report the earlier one, as a build
-// that checks one package at a time does.
+// TestParallelBuildReportsTheEarliestFailure breaks two leaves and lets one
+// fail while the other waits in its check. The build must report the
+// earlier leaf, as a build that checks one package at a time does. When the
+// earlier leaf fails first, the dispatcher must refuse the imports of the
+// later one.
 func TestParallelBuildReportsTheEarliestFailure(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -421,33 +424,312 @@ func TestParallelBuildReportsTheEarliestFailure(t *testing.T) {
 	if serial == nil || !strings.Contains(serial.Error(), "leaf03") {
 		t.Fatalf("serial build returned %v", serial)
 	}
+	for _, tc := range []struct {
+		name          string
+		first, waiter string
+		abandoned     bool
+	}{
+		{name: "later leaf fails first", first: "/leaf09", waiter: "/leaf03"},
+		{name: "earlier leaf fails first", first: "/leaf03", waiter: "/leaf09", abandoned: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 3 {
+				waiterStarted, firstFailed := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				var waiterErr error
+				hooks := &checkHooks{
+					started: func(path string) {
+						var wait <-chan struct{}
+						switch {
+						case strings.HasSuffix(path, tc.first):
+							wait = waiterStarted
+						case strings.HasSuffix(path, tc.waiter):
+							close(waiterStarted)
+							wait = firstFailed
+						default:
+							return
+						}
+						select {
+						case <-wait:
+						case <-time.After(10 * time.Second):
+						}
+					},
+					checked: func(path string, _ *types.Package, err error) {
+						if strings.HasSuffix(path, tc.first) && err != nil {
+							once.Do(func() { close(firstFailed) })
+						}
+						if strings.HasSuffix(path, tc.waiter) {
+							waiterErr = err
+						}
+					},
+				}
+				_, _, err := attachCheckGraph(t.Context(), t, root, environment, 4, hooks)
+				select {
+				case <-firstFailed:
+				default:
+					t.Fatalf("%s did not fail while %s waited", tc.first, tc.waiter)
+				}
+				if err == nil || err.Error() != serial.Error() {
+					t.Fatalf("parallel build returned %v, serial %v", err, serial)
+				}
+				if tc.abandoned && (waiterErr == nil || !strings.Contains(waiterErr.Error(), errCheckAbandoned.Error())) {
+					t.Fatalf("%s returned %v, want its imports refused", tc.waiter, waiterErr)
+				}
+			}
+		})
+	}
+}
+
+// TestDecodeIntoAPartialPackageWaitsForOtherChecks loads p's import a from
+// its export data while no other check runs, which creates a part of s:
+// the API of a holds a type of s. Then hold and use are checked at the same
+// time, and use imports s itself. Decoding s adds to that part, which hold
+// can reach through p, so use must not get s while hold runs.
+func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	const module = "example.test/partial"
+	write := func(root, edit string) {
+		writeDeclarationFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26.11\n")
+		writeDeclarationFixture(t, root, "s/s.go", "package s\n\ntype T struct{ N int }\n\nfunc (T) M() int { return 1 }\n\ntype U int\n")
+		writeDeclarationFixture(t, root, "a/a.go", "package a\n\nimport \""+module+"/s\"\n\ntype W struct{ T s.T }\n\nfunc New() W { return W{} }\n")
+		writeDeclarationFixture(t, root, "p/p.go", "package p\n\nimport \""+module+"/a\"\n\nvar V = a.New()\n"+edit)
+		writeDeclarationFixture(t, root, "hold/hold.go", "package hold\n\nimport \""+module+"/p\"\n\nvar H = p.V\n"+edit)
+		writeDeclarationFixture(t, root, "use/use.go", "package use\n\nimport (\n\t\""+module+"/p\"\n\t\""+module+"/s\"\n)\n\n"+
+			"var Y = p.V\n\nvar U s.U\n"+edit)
+	}
+	_, engine := declarationTestIndex(t)
+	engine.layout, engine.maxBytes, engine.maxFiles = "postings", 128<<20, 20000
+	attach := func(ctx context.Context, checkout, root string) error {
+		inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 200, MaxBytes: 1 << 20, MaxRegistrations: 1})
+		if err != nil {
+			return err
+		}
+		_, err = engine.AttachObserved(ctx, checkout, root, nil, inputs, true, Workspace{})
+		return err
+	}
+	first, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(first, "")
+	if err := attach(t.Context(), "first", first); err != nil {
+		t.Fatal(err)
+	}
+	// A second checkout takes s and a from the artifacts of the first and
+	// checks the others, p alone before hold and use.
+	second, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(second, "\nvar Edited = true\n")
+	holdStarted, useStarted, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	var useChecked atomic.Bool
+	checked := make(map[string]*types.Package)
+	engine.checkHooks = &checkHooks{
+		started: func(path string) {
+			switch path {
+			case module + "/hold":
+				close(holdStarted)
+				<-release
+			case module + "/use":
+				<-holdStarted
+				close(useStarted)
+			}
+		},
+		checked: func(path string, pkg *types.Package, err error) {
+			if err != nil {
+				t.Errorf("check %s: %v", path, err)
+			}
+			checked[path] = pkg
+			if path == module+"/use" {
+				useChecked.Store(true)
+			}
+		},
+	}
+	done := make(chan error, 1)
+	go func() { done <- attach(t.Context(), "second", second) }()
+	select {
+	case <-useStarted:
+	case err := <-done:
+		t.Fatalf("build returned %v before use started", err)
+	case <-time.After(time.Minute):
+		t.Fatal("use did not start")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("build returned %v while hold ran", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if useChecked.Load() {
+		t.Fatal("use was checked while hold ran, so s was extended under a running check")
+	}
+	releaseOnce.Do(func() { close(release) })
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("build did not finish")
+	}
+	if checked[module+"/s"] != nil || checked[module+"/a"] != nil || checked[module+"/p"] == nil {
+		t.Fatalf("the second checkout checked %v", slices.Sorted(maps.Keys(checked)))
+	}
+	use := checked[module+"/use"]
+	value, ok := use.Scope().Lookup("Y").Type().Underlying().(*types.Struct)
+	if !ok {
+		t.Fatalf("use.Y has type %v", use.Scope().Lookup("Y").Type())
+	}
+	field, ok := value.Field(0).Type().(*types.Named)
+	if !ok {
+		t.Fatalf("p.V.T has type %v", value.Field(0).Type())
+	}
+	var imported *types.Package
+	for _, pkg := range use.Imports() {
+		if pkg.Path() == module+"/s" {
+			imported = pkg
+		}
+	}
+	if imported == nil || imported.Scope().Lookup("T") != field.Obj() || imported.Scope().Lookup("U") == nil {
+		t.Fatalf("use imports s %v, and p.V.T has type %v", imported, field)
+	}
+}
+
+// TestParallelBudgetFailsAtTheSamePackage ends the input budget inside a
+// package of a chain. The leaves follow the chain in the order of the graph,
+// but a parallel build can key them first, since only base precedes them.
+// The build must still fail at that package and check the same packages as
+// a build with one CPU. The fixture imports nothing outside the module, so
+// the budget counts only its own files.
+func TestParallelBudgetFailsAtTheSamePackage(t *testing.T) {
+	const module, target = "example.test/budget", "example.test/budget/chain05"
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDeclarationFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26.11\n")
+	writeDeclarationFixture(t, root, "base/base.go", "package base\n\ntype ID int\n")
+	var imports strings.Builder
+	for i := range 8 {
+		previous := "base"
+		if i > 0 {
+			previous = fmt.Sprintf("chain%02d", i-1)
+		}
+		text := fmt.Sprintf("package chain%02d\n\nimport %q\n\ntype ID = %s.ID\n", i, module+"/"+previous, previous)
+		if module+fmt.Sprintf("/chain%02d", i) == target {
+			// Half of the padding leaves room for go.mod, which the budget
+			// also counts, and for the go list output, which it bounds.
+			text += "\n// " + strings.Repeat("padding ", 50000) + "\n"
+		}
+		writeDeclarationFixture(t, root, fmt.Sprintf("chain%02d/chain.go", i), text)
+	}
+	fmt.Fprintf(&imports, "\t_ %q\n", module+"/chain07")
+	for i := range checkGraphLeaves {
+		writeDeclarationFixture(t, root, fmt.Sprintf("leaf%02d/leaf.go", i),
+			fmt.Sprintf("package leaf%02d\n\nimport %q\n\nvar ID base.ID = %d\n", i, module+"/base", i))
+		fmt.Fprintf(&imports, "\t_ %q\n", fmt.Sprintf("%s/leaf%02d", module, i))
+	}
+	writeDeclarationFixture(t, root, "root/root.go", "package root\n\nimport (\n"+imports.String()+")\n")
+	environment := checkGraphEnvironment(t, root, false)
+	build := func(cpus int, maxBytes int64) (Publication, []string, error) {
+		t.Helper()
+		defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(cpus))
+		var order []string
+		engine, attach := newCheckGraphEngine(t, root, environment, &checkHooks{checked: func(path string, _ *types.Package, _ error) {
+			order = append(order, path)
+		}})
+		engine.maxBytes = maxBytes
+		publication, err := attach(t.Context())
+		return publication, order, err
+	}
+	publication, order, err := build(1, 128<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.Index(order, target)
+	if index < 1 || len(order) != checkGraphLeaves+10 {
+		t.Fatalf("checked %v", order)
+	}
+	// The serial build checks in the order of the graph, and every package
+	// is a miss.
+	budget := publication.Work.ObservedKeyBytes
+	for _, path := range order[index:] {
+		budget -= packageBytes(t, root, strings.TrimPrefix(path, module+"/"))
+	}
+	budget += packageBytes(t, root, strings.TrimPrefix(target, module+"/")) / 2
+	_, want, serial := build(1, budget)
+	if !errors.Is(serial, ErrInputBudget) || !slices.Equal(want, order[:index]) {
+		t.Fatalf("budget %d: serial build returned %v after checking %v, want %v", budget, serial, want, order[:index])
+	}
+	slices.Sort(want)
 	for range 3 {
-		laterFailed := make(chan struct{})
-		var once sync.Once
-		hooks := &checkHooks{
-			started: func(path string) {
-				if strings.HasSuffix(path, "/leaf03") {
-					select {
-					case <-laterFailed:
-					case <-time.After(10 * time.Second):
-					}
-				}
-			},
-			checked: func(path string, _ *types.Package, err error) {
-				if strings.HasSuffix(path, "/leaf09") && err != nil {
-					once.Do(func() { close(laterFailed) })
-				}
-			},
+		_, got, err := build(4, budget)
+		slices.Sort(got)
+		if err == nil || err.Error() != serial.Error() || !slices.Equal(got, want) {
+			t.Fatalf("parallel build returned %v after checking %v\nserial build returned %v after checking %v", err, got, serial, want)
 		}
-		_, _, err := attachCheckGraph(t.Context(), t, root, environment, 4, hooks)
-		select {
-		case <-laterFailed:
-		default:
-			t.Fatal("leaf09 did not fail before leaf03")
+	}
+}
+
+// packageBytes returns the size of the Go files in dir under root.
+func packageBytes(t *testing.T, root, dir string) int64 {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(root, dir, "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("files of %s: %v %v", dir, files, err)
+	}
+	var total int64
+	for _, file := range files {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err == nil || err.Error() != serial.Error() {
-			t.Fatalf("parallel build returned %v, serial %v", err, serial)
+		total += info.Size()
+	}
+	return total
+}
+
+// TestParallelCheckReportsAChangedExportList lists exports that disagree with
+// the graph. The checker of the fixture imports provider, which waits for
+// that list, so the check fails on the import. The build must return the
+// failure of the list, which the checker only reports as text.
+func TestParallelCheckReportsAChangedExportList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the go wrapper is a shell script")
+	}
+	goExe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	root, _ := restartFixture(t, "Value(n int)", "Value(1)")
+	buildDependencies(t, restartEnvironment(), root)
+	wrapper := filepath.Join(t.TempDir(), "go")
+	script := fmt.Sprintf("#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = -export ]; then\n    %q \"$@\" | sed 's/\"Name\": \"provider\"/\"Name\": \"renamed\"/'\n    exit 0\n  fi\ndone\nexec %q \"$@\"\n", goExe, goExe)
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil { // #nosec G306 -- the test runs its own wrapper.
+		t.Fatal(err)
+	}
+	engine := New(Config{GoExecutable: wrapper, BuildKey: "restart-fixture", Reuse: true, Layout: "postings",
+		Environment: testProfileEnvironment(t)})
+	engine.maxBytes, engine.maxFiles = 128<<20, 20000
+	var importErr error
+	engine.checkHooks = &checkHooks{checked: func(path string, _ *types.Package, err error) {
+		if path == "example.test/fixture" {
+			importErr = err
 		}
+	}}
+	inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = engine.AttachObserved(t.Context(), "restart", root, nil, inputs, true, Workspace{})
+	if importErr == nil || !strings.Contains(importErr.Error(), "could not import example.test/provider") {
+		t.Fatalf("the check of the fixture returned %v, want a failed import of provider", importErr)
+	}
+	if !errors.Is(err, ErrInputsChanged) {
+		t.Fatalf("a different export list returned %v", err)
 	}
 }
 
