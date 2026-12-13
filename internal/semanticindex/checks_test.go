@@ -523,7 +523,8 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 	}
 	write(second, "\nvar Edited = true\n")
 	holdStarted, useStarted, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
+	waiting := make(chan struct{})
+	var releaseOnce, waitingOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 	var useChecked atomic.Bool
 	checked := make(map[string]*types.Package)
@@ -547,6 +548,11 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 				useChecked.Store(true)
 			}
 		},
+		quiescing: func(path string) {
+			if path == module+"/s" {
+				waitingOnce.Do(func() { close(waiting) })
+			}
+		},
 	}
 	done := make(chan error, 1)
 	go func() { done <- attach(t.Context(), "second", second) }()
@@ -557,10 +563,18 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 	case <-time.After(time.Minute):
 		t.Fatal("use did not start")
 	}
+	// The decode of s for use must wait while hold runs.
+	select {
+	case <-waiting:
+	case err := <-done:
+		t.Fatalf("build returned %v while hold ran", err)
+	case <-time.After(time.Minute):
+		t.Fatal("the decode of s did not wait for the other checks")
+	}
 	select {
 	case err := <-done:
 		t.Fatalf("build returned %v while hold ran", err)
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(100 * time.Millisecond):
 	}
 	if useChecked.Load() {
 		t.Fatal("use was checked while hold ran, so s was extended under a running check")
@@ -749,6 +763,8 @@ func TestCanceledParallelBuildWaitsForItsChecks(t *testing.T) {
 	var started, active atomic.Int32
 	var returned, released atomic.Bool
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	open := func() { releaseOnce.Do(func() { released.Store(true); close(release) }) }
 	full := make(chan struct{})
 	hooks := &checkHooks{started: func(path string) {
 		if returned.Load() {
@@ -764,10 +780,12 @@ func TestCanceledParallelBuildWaitsForItsChecks(t *testing.T) {
 		}
 		<-release
 	}}
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(cpus))
+	previous := runtime.GOMAXPROCS(cpus)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
 	_, attach := newCheckGraphEngine(t, root, environment, hooks)
-	done := make(chan error, 1)
+	done, exited := make(chan error, 1), make(chan struct{})
 	go func() {
+		defer close(exited)
 		_, err := attach(ctx)
 		returned.Store(true)
 		if !released.Load() {
@@ -775,6 +793,16 @@ func TestCanceledParallelBuildWaitsForItsChecks(t *testing.T) {
 		}
 		done <- err
 	}()
+	// A failed test still releases its checks and waits for the build.
+	t.Cleanup(func() {
+		cancel()
+		open()
+		select {
+		case <-exited:
+		case <-time.After(30 * time.Second):
+			t.Error("the build did not return after the test")
+		}
+	})
 	select {
 	case <-full:
 	case err := <-done:
@@ -788,8 +816,7 @@ func TestCanceledParallelBuildWaitsForItsChecks(t *testing.T) {
 		t.Fatalf("build returned %v while its checks ran", err)
 	case <-time.After(200 * time.Millisecond):
 	}
-	released.Store(true)
-	close(release)
+	open()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {

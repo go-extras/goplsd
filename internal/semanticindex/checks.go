@@ -102,6 +102,9 @@ type checkHooks struct {
 	started func(path string)
 	// checked runs on the dispatcher with the result of each check of a worker.
 	checked func(path string, pkg *types.Package, err error)
+	// quiescing runs on the dispatcher before a decode of the export data of
+	// path waits until every other check is paused in an import.
+	quiescing func(path string)
 }
 
 // buildFailure is the failure of the package at a position of the order.
@@ -355,6 +358,14 @@ func (d *dispatcher) quiesce() error {
 	return nil
 }
 
+// quiesceFor runs quiesce before a decode of the export data of path.
+func (d *dispatcher) quiesceFor(path string) error {
+	if d.hooks != nil && d.hooks.quiescing != nil {
+		d.hooks.quiescing(path)
+	}
+	return d.quiesce()
+}
+
 // dependencies returns the import paths of the package at path in the order.
 func (d *dispatcher) dependencies(path string) []string {
 	i, ok := d.positions[path]
@@ -549,6 +560,13 @@ func (d *dispatcher) check(job *checkJob, reader keyBuilder) {
 	}
 	imports := &checkImporter{dispatcher: d, job: job, aliases: version.input.ImportMap, sourceExports: make(map[string]bool)}
 	d.cpu.acquire()
+	// The wait for a slot may outlast the build.
+	if err := d.ctx.Err(); err != nil {
+		d.cpu.release()
+		event.stats, event.err = stats, err
+		d.events <- event
+		return
+	}
 	if d.hooks != nil && d.hooks.started != nil {
 		d.hooks.started(version.input.ImportPath)
 	}

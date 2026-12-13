@@ -470,18 +470,25 @@ func (b *packageBatch) prepareDecode(path string) (bool, error) {
 	}
 	noted := b.checks.exportErr()
 	for _, dependency := range b.checks.dependencies(path) {
+		// A canceled build loads nothing more; a decode in progress ends.
+		if err := b.checks.ctx.Err(); err != nil {
+			return true, err
+		}
 		if _, err := b.load(dependency); err != nil {
 			// The deep export of path may still serve the import, as it
 			// does in a build that checks one package at a time, so this
 			// failure is not the check's.
 			b.checks.resetExportErr(noted)
-			return true, b.checks.quiesce()
+			return true, b.checks.quiesceFor(path)
 		}
+	}
+	if err := b.checks.ctx.Err(); err != nil {
+		return true, err
 	}
 	if b.packages[path] == nil {
 		return false, nil
 	}
-	return true, b.checks.quiesce()
+	return true, b.checks.quiesceFor(path)
 }
 
 func (b *packageBatch) importSource(dependency *artifact, path string) (packageVersion, error) {
