@@ -2345,8 +2345,10 @@ replacement lies in the same checkout and is declared without a link. Its
 `go.mod` is among the observed declarations, so later requests do not repeat
 `go env` and `go list -m`. Its profile may set `directoryFilters`, which the
 registration digest binds, but no other settings. The profile must also fix
-`CGO_ENABLED` to 0 or 1: resolution reads no C input, but with an automatic
-setting Go enables cgo only when it finds a C compiler. A hybrid binding checks
+`CGO_ENABLED` to 0 or 1 and leave out `-asan`: resolution then reads no C
+input, but with an automatic setting Go enables cgo only when it finds a C
+compiler, and `-asan` makes `go list` check the compiler's version. Only a root
+that holds its own `go.mod` reuses a cached profile. A hybrid binding checks
 its resolution before and after each native request, so a cgo profile served
 natively depends on this evidence for its warm latency.
 
