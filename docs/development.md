@@ -1880,8 +1880,11 @@ refusal or a followed change that arrives only after its `--timeout` fails.
   must retire and never answer. The changed name must get a new profile key,
   and the original settings are restored afterward.
 - `restart` drains the store, starts a second service on it, and requires
-  every profile, feature level and alternate SDK to return its own answers
-  with store hits and no store errors.
+  every profile, feature level and alternate SDK to return its own answers.
+  The views reconnect one at a time, and each must answer without a type
+  check or a store error; the service as a whole must report store hits. A
+  failed or dropped save in the first lifetime fails the cell, and a store
+  that saved nothing blocks it.
 - `sdk` requires that `goplsd doctor` reports the verified SDK's path and
   version for every profile, that the service ran with `GOTOOLCHAIN=local`
   and `GOPROXY=off`, and that no toolchain module appeared in a prepared or

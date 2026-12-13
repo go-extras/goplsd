@@ -1804,6 +1804,51 @@ class DrainedStoreTests(unittest.TestCase):
         self.assertIn("'failed': 1", story.cells["restart"]["reason"])
 
 
+class RestartStoreTests(unittest.TestCase):
+    """Every view must answer from restored artifacts, not only the service as a whole."""
+
+    def restart(self, deltas):
+        story = bare_story(30)
+        story.bound = {"linux-amd64": SimpleNamespace(), "windows-amd64": SimpleNamespace()}
+        story.extras = {"featureLevels": {}}
+        story.alternate_source = None
+        story.view = lambda checkout, name, profile=None: SimpleNamespace(label=f"{checkout}/{name}", expected={})
+        story.reconnect = lambda view: {"runtime": {}}
+        totals = {key: 0 for key in tailscale.STORE_COUNTERS}
+        states = [dict(totals)]
+        for delta in deltas:
+            totals = {key: totals[key] + delta.get(key, 0) for key in totals}
+            states.append(dict(totals))
+        with mock.patch.object(tailscale.scale_indexed_mcp, "service_state", lambda *args: states.pop(0)), \
+                mock.patch.object(tailscale.runtime, "metrics", lambda *args: {}), \
+                mock.patch.object(tailscale, "isolation_problem", lambda contexts: None), \
+                mock.patch.object(story, "missing", lambda *names: []):
+            return story.restart({"saved": 1})
+
+    def test_each_view_records_its_own_restoration(self):
+        result = self.restart([{"storeHits": 5}, {"storeHits": 7, "storeMisses": 1}])
+        self.assertEqual(result["status"], "PASS")
+        contexts = result["evidence"]["contexts"]
+        self.assertEqual(contexts["repository/linux-amd64"]["store"]["storeHits"], 5)
+        self.assertEqual(contexts["repository/windows-amd64"]["store"],
+                         {"storeHits": 7, "storeMisses": 1, "storeErrors": 0, "typeChecks": 0})
+        self.assertEqual(result["evidence"]["store"]["storeHits"], 12)
+
+    def test_a_view_that_type_checks_again_fails_although_another_hit_the_store(self):
+        for second in ({"typeChecks": 3}, {"storeErrors": 1}, {"storeHits": 4, "typeChecks": 1}):
+            with self.subTest(second=second), self.assertRaisesRegex(
+                    tailscale.navigation.CandidateFailure, "repository/windows-amd64 did not answer from restored"):
+                self.restart([{"storeHits": 5}, second])
+
+    def test_no_store_hit_at_all_fails(self):
+        with self.assertRaisesRegex(tailscale.navigation.CandidateFailure, "did not restore clean artifacts"):
+            self.restart([{}, {}])
+
+    def test_missing_counters_fail(self):
+        with self.assertRaisesRegex(tailscale.navigation.CandidateFailure, "did not report its artifact-store"):
+            tailscale.store_counters({"storeHits": 1})
+
+
 class DiagnosticTextTests(unittest.TestCase):
     def test_only_text_items_count(self):
         for result, text in (

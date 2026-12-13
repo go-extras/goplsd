@@ -710,6 +710,17 @@ def base_commit(repository, revision, env, timeout):
                timeout=timeout)
 
 
+STORE_COUNTERS = ("storeHits", "storeMisses", "storeErrors", "typeChecks")
+
+
+def store_counters(state):
+    """The artifact-store counters of a service state; a missing or malformed counter is the candidate's failure."""
+    counters = {key: state.get(key) for key in STORE_COUNTERS}
+    if any(type(value) is not int for value in counters.values()):
+        raise navigation.CandidateFailure(f"the service did not report its artifact-store counters: {counters}")
+    return counters
+
+
 def drained_store(saved):
     """Check the first lifetime's artifact store once its saves have drained.
 
@@ -1763,13 +1774,19 @@ class Story:
                 views.append(self.view(REPOSITORY, row["registered"], profile=self.bound[row["base"]]))
         if self.alternate_source is not None:
             views.append(self.view(REPOSITORY, ALTERNATE_SDK, profile=self.alternate_source))
+        before = store_counters(scale_indexed_mcp.service_state(self.args, self.directory, self.env))
         for view in views:
             observed = self.reconnect(view)
             observed["metrics"] = runtime.metrics(observed["runtime"], view.expected)
-            rows[view.label] = observed
-        counters = scale_indexed_mcp.service_state(self.args, self.directory, self.env)
-        store = {key: counters.get(key) for key in ("storeHits", "storeMisses", "storeErrors", "typeChecks")}
-        if type(store["storeHits"]) is not int or store["storeHits"] <= 0 or store["storeErrors"] != 0:
+            after = store_counters(scale_indexed_mcp.service_state(self.args, self.directory, self.env))
+            # The views reconnect one at a time, so each difference belongs to one view.
+            observed["store"] = {key: after[key] - before[key] for key in STORE_COUNTERS}
+            if observed["store"]["storeErrors"] or observed["store"]["typeChecks"]:
+                raise navigation.CandidateFailure(
+                    f"after the restart {view.label} did not answer from restored artifacts: {observed['store']}")
+            rows[view.label], before = observed, after
+        store = before
+        if store["storeHits"] <= 0:
             raise navigation.CandidateFailure(f"the cache-preserving restart did not restore clean artifacts: {store}")
         problem = isolation_problem(self.contexts)
         if problem:
