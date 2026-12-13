@@ -2103,6 +2103,38 @@ which packages the Go command finds. Only such a link, and not one like
 `README.md`, keeps the index from reusing a package graph without a new
 listing.
 
+The Linux file journals share a fanotify group. Journals that track at
+least one common file take turns revalidating pending opens so they can
+distinguish their own verification reads. Waiting consumes the request's
+deadline but holds no read leases. Pending opens stay visible while the
+journal waits. A peer can clear them only after verifying the same file
+and content under a current lease. The waiter checks for new events before
+using that result and checks directory events again even if every open was
+cleared. Checks with no opens and checks of disjoint files can proceed
+concurrently.
+
+Opens also reach journals that no request is checking. A package load by
+another process opens thousands of the module cache files that every
+journal tracks, and the next request on such a journal used to verify all
+of them first (about 0.8 s for 22,700 files on the Tailscale corpus). When
+the queue has stayed empty for half a second, the group now asks each
+journal with queued opens to verify them. A journal that a request holds
+is skipped, and that request sees the opens itself. A journal whose scan
+has not finished is skipped too, because the scan hashes files with the
+journal's buffer outside its lock. If an overlapping peer is verifying the
+same files, the idle check leaves the opens queued rather than wait for the
+peer while it holds the journal. Run
+`TestFanotifyIdleJournalVerifiesQueuedOpensBeforeTheNextCheck` on Linux
+with `GOPLSD_TEST_REQUIRE_FANOTIFY=1` to exercise it.
+
+When a rename makes a mark impossible to remove safely, the group can
+reuse it if another journal observes that file. At 4,096 stranded marks
+the broker invalidates all remaining journals in the group and closes
+its descriptor before admitting a replacement. Run
+`TestFanotifyGroupWithStrandedMarksStopsBeingShared` on Linux with
+`GOPLSD_TEST_REQUIRE_FANOTIFY=1` to exercise repeated retirements with
+live observers.
+
 On APFS, a filter that starts by excluding everything and then includes
 literal paths lets the scanner verify a fully included subtree with directory
 attributes in bulk. It still traverses the ancestors of the included paths and

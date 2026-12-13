@@ -11,7 +11,9 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -35,8 +37,12 @@ type fanotifyFileJournal struct {
 	opens   map[fanotifyFileKey]int
 	changed bool
 	// revalidating protects this journal's own verification opens, which
-	// it must count, from being settled by another journal.
-	revalidating bool
+	// it must count, from being settled by another journal. Closing the
+	// channel wakes waiting checks that share at least one tracked file.
+	revalidating chan struct{}
+	// idle verifies this journal's queued opens when no request is
+	// checking it. The group calls it without holding its mutex.
+	idle func()
 }
 
 // leasedSnapshotFile is a file whose recorded content was verified while its
@@ -78,18 +84,35 @@ type fanotifyGroup struct {
 	// a journal that marks such a file again first reads the queue, which
 	// delivers those events to no one.
 	unmarked map[fanotifyFileKey]struct{}
+	// retired invalidates every surviving journal before closing the fd.
+	// The journal can outlive the group, but must never use its fd again.
+	retired bool
 	// stranded holds the files whose marks could not be removed because
 	// their path no longer names the marked file. Such a mark keeps queueing
 	// events for no journal, so a journal that tracks the file again reads
 	// the queue first.
 	stranded map[fanotifyFileKey]struct{}
-	buffer   [64 << 10]byte
+	// idleTimer runs settleIdle once the queue has stayed empty for
+	// fanotifyIdleDelay.
+	idleTimer *time.Timer
+	buffer    [64 << 10]byte
 }
 
-// fanotifyStrandedLimit is how many unremovable marks a shared group may
-// collect before new journals get a group of their own. The kernel limits
-// marks per user, and a stranded mark lasts until its group closes, which
-// happens only after its last journal closes.
+// fanotifyIdleDelay is how long, in nanoseconds, the queue must stay empty
+// before the group asks idle journals to verify their queued opens. A
+// package load by another process opens thousands of the files that every
+// journal tracks. Without this, the next request on a journal that nobody
+// checked since then verifies all of those opens first: about 0.8 s for the
+// 22,700 module cache files of the Tailscale corpus. Zero turns it off.
+var fanotifyIdleDelay = func() *atomic.Int64 {
+	delay := new(atomic.Int64)
+	delay.Store(int64(500 * time.Millisecond))
+	return delay
+}()
+
+// At fanotifyStrandedLimit the group drops all marks, even when another
+// journal still uses it. Otherwise a single long-lived journal per retired
+// group could keep consuming the per-user mark quota indefinitely.
 var fanotifyStrandedLimit = 4096
 
 // Lock order: platform journal, then sharedFanotify, then the group.
@@ -98,7 +121,7 @@ var sharedFanotify struct {
 	group *fanotifyGroup
 }
 
-func newFanotifyFileJournal(maximum int) *fanotifyFileJournal {
+func newFanotifyFileJournal(maximum int, idle func()) *fanotifyFileJournal {
 	sharedFanotify.mu.Lock()
 	defer sharedFanotify.mu.Unlock()
 	group := sharedFanotify.group
@@ -133,6 +156,7 @@ func newFanotifyFileJournal(maximum int) *fanotifyFileJournal {
 		proofs:       make(map[fanotifyFileKey]snapshotFileProof),
 		fsidByDevice: make(map[uint64][2]int32),
 		opens:        make(map[fanotifyFileKey]int),
+		idle:         idle,
 	}
 	group.mu.Lock()
 	group.members[journal] = struct{}{}
@@ -155,6 +179,9 @@ func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path strin
 	group := j.group
 	group.mu.Lock()
 	defer group.mu.Unlock()
+	if group.retired {
+		return false
+	}
 	if _, exists := j.proofs[key]; exists {
 		return true
 	}
@@ -205,7 +232,7 @@ func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path strin
 // verification opens forever. The caller holds the group mutex.
 func (g *fanotifyGroup) settle(verifier *fanotifyFileJournal, key fanotifyFileKey, proof snapshotFileProof) {
 	for member := range g.tracking[key] {
-		if member == verifier || member.revalidating {
+		if member == verifier || member.revalidating != nil {
 			continue
 		}
 		recorded, ok := member.proofs[key]
@@ -218,9 +245,67 @@ func (g *fanotifyGroup) settle(verifier *fanotifyFileJournal, key fanotifyFileKe
 	}
 }
 
-func (j *fanotifyFileJournal) setRevalidating(revalidating bool) {
+// Two verifiers of the same file would both have to count their own
+// opens, so neither could settle the other's. Wait before taking any
+// leases, without holding the group lock. Check the entire proof set:
+// later batches can pick up opens outside the initial set. Disjoint
+// checks and journals with no opens never have to wait for each other.
+func (j *fanotifyFileJournal) beginRevalidation(ctx context.Context) bool {
+	for ctx.Err() == nil {
+		wait, reserved := j.reserveRevalidation()
+		if !reserved || wait == nil {
+			return reserved
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-wait:
+		}
+	}
+	return false
+}
+
+// reserveRevalidation makes one attempt to reserve the journal for
+// revalidation. It returns reserved false when the group has retired or the
+// journal has changed, and a channel to wait on when an overlapping peer
+// holds a reservation; only reserved true with no channel reserves it.
+func (j *fanotifyFileJournal) reserveRevalidation() (<-chan struct{}, bool) {
+	g := j.group
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.retired || j.changed {
+		return nil, false
+	}
+	if wait := j.overlappingRevalidation(); wait != nil {
+		return wait, true
+	}
+	j.revalidating = make(chan struct{})
+	return nil, true
+}
+
+// The group mutex protects the check and the reservation as one operation.
+func (j *fanotifyFileJournal) overlappingRevalidation() <-chan struct{} {
+	for peer := range j.group.members {
+		if peer.revalidating == nil || peer == j {
+			continue
+		}
+		small, large := j.proofs, peer.proofs
+		if len(small) > len(large) {
+			small, large = large, small
+		}
+		for key := range small {
+			if _, ok := large[key]; ok {
+				return peer.revalidating
+			}
+		}
+	}
+	return nil
+}
+
+func (j *fanotifyFileJournal) endRevalidation() {
 	j.group.mu.Lock()
-	j.revalidating = revalidating
+	close(j.revalidating)
+	j.revalidating = nil
 	j.group.mu.Unlock()
 }
 
@@ -246,6 +331,31 @@ func (j *fanotifyFileJournal) fileKey(file *os.File, info fs.FileInfo) (fanotify
 	return fanotifyFileKey{fsid: fsid, handleType: handle.Type(), handle: string(handle.Bytes())}, true
 }
 
+// The caller holds the group mutex. A retired group has already dropped
+// its descriptor, and a busy queue could still contain a change.
+func (j *fanotifyFileJournal) pumpLocked(ctx context.Context) error {
+	if j.group.retired {
+		j.changed = true
+		return nil
+	}
+	if err := j.group.pump(ctx); err != nil {
+		if !errors.Is(err, errFanotifyQueueBusy) {
+			return err
+		}
+		j.changed = true
+	}
+	return nil
+}
+
+// Keep opens available to settle while an overlapping verifier finishes.
+// Only the journal that acquired the reservation takes its pending map.
+func (j *fanotifyFileJournal) pending(ctx context.Context) (opens, changed bool, err error) {
+	j.group.mu.Lock()
+	defer j.group.mu.Unlock()
+	err = j.pumpLocked(ctx)
+	return len(j.opens) != 0, j.changed, err
+}
+
 // drain returns the opens of tracked files and whether any other event, an
 // overflow or an unreadable event reached this journal since the last drain.
 // The opens of the leased files are settled for the other journals.
@@ -253,13 +363,8 @@ func (j *fanotifyFileJournal) drain(ctx context.Context, leased []leasedSnapshot
 	group := j.group
 	group.mu.Lock()
 	defer group.mu.Unlock()
-	if err := group.pump(ctx); err != nil {
-		if !errors.Is(err, errFanotifyQueueBusy) {
-			return nil, false, err
-		}
-		// A change may still be queued, so this journal cannot prove
-		// freshness now; its caller scans instead.
-		j.changed = true
+	if err := j.pumpLocked(ctx); err != nil {
+		return nil, false, err
 	}
 	for _, verified := range leased {
 		key, ok := j.fileKey(verified.file, verified.proof.info)
@@ -284,7 +389,14 @@ func (g *fanotifyGroup) read(ctx context.Context, raw syscall.RawConn) {
 	_ = raw.Read(func(uintptr) bool {
 		for ctx.Err() == nil {
 			g.mu.Lock()
+			if g.retired {
+				g.mu.Unlock()
+				return true
+			}
 			empty, err := g.readBuffer()
+			if empty && err == nil {
+				g.scheduleIdle()
+			}
 			g.mu.Unlock()
 			if err != nil {
 				return true
@@ -295,6 +407,50 @@ func (g *fanotifyGroup) read(ctx context.Context, raw syscall.RawConn) {
 		}
 		return true
 	})
+}
+
+// scheduleIdle restarts the idle timer while a journal that can verify its
+// own opens has some queued. The reader calls it each time it empties the
+// queue, so the timer fires only after the opens stop arriving. The caller
+// holds the group mutex.
+func (g *fanotifyGroup) scheduleIdle() {
+	delay := time.Duration(fanotifyIdleDelay.Load())
+	if delay <= 0 || len(g.idleJournals()) == 0 {
+		return
+	}
+	if g.idleTimer == nil {
+		g.idleTimer = time.AfterFunc(delay, g.settleIdle)
+		return
+	}
+	g.idleTimer.Reset(delay)
+}
+
+// idleJournals returns the verifiers of the journals that have queued opens
+// and no queued change. A change already makes the next check fail, so
+// verifying opens would not help it. The caller holds the group mutex.
+func (g *fanotifyGroup) idleJournals() []func() {
+	var idle []func()
+	for member := range g.members {
+		if member.idle != nil && len(member.opens) != 0 && !member.changed {
+			idle = append(idle, member.idle)
+		}
+	}
+	return idle
+}
+
+// settleIdle lets each journal with queued opens verify them before a
+// request needs it. It holds no group lock while a journal verifies,
+// because a journal takes its own lock before the group's.
+func (g *fanotifyGroup) settleIdle() {
+	g.mu.Lock()
+	var idle []func()
+	if !g.retired {
+		idle = g.idleJournals()
+	}
+	g.mu.Unlock()
+	for _, verify := range idle {
+		verify()
+	}
 }
 
 // fanotifyPumpBuffers bounds one synchronous pump. A full queue of the
@@ -445,43 +601,61 @@ func (j *fanotifyFileJournal) close() error {
 	}
 	group := j.group
 	j.group = nil
+	// Serialize group replacement with mark release. The reader only takes
+	// group.mu, which is released before waiting for it.
 	sharedFanotify.mu.Lock()
+	defer sharedFanotify.mu.Unlock()
 	group.mu.Lock()
-	delete(group.members, j)
-	if len(group.members) > 0 {
-		for key, proof := range j.proofs {
-			trackers := group.tracking[key]
-			delete(trackers, j)
-			if len(trackers) == 0 {
-				delete(group.tracking, key)
-				if group.unmark(key, proof.path) {
-					group.unmarked[key] = struct{}{}
-				} else {
-					group.stranded[key] = struct{}{}
-				}
-			}
-		}
-		if len(group.stranded) >= fanotifyStrandedLimit && sharedFanotify.group == group {
-			// Stop sharing the group; it closes with its last journal and
-			// takes the stranded marks with it.
-			sharedFanotify.group = nil
-		}
+	if group.retired {
 		group.mu.Unlock()
-		sharedFanotify.mu.Unlock()
 		return nil
 	}
+	delete(group.members, j)
+	if len(group.members) != 0 && group.releaseMarks(j) {
+		group.mu.Unlock()
+		return nil
+	}
+
+	// Stop all uses of the descriptor before closing it. In particular a
+	// drain following a concurrent verification must force a fresh scan.
+	group.retired = true
+	if group.idleTimer != nil {
+		group.idleTimer.Stop()
+	}
+	group.everyone()
+	group.tracking, group.members = nil, nil
+	group.stranded, group.unmarked = nil, nil
 	if sharedFanotify.group == group {
 		sharedFanotify.group = nil
 	}
 	group.mu.Unlock()
-	sharedFanotify.mu.Unlock()
-	// Closing the group removes every mark at once. The reader may be waiting
-	// for the group mutex, so neither lock is held here. Canceling its pump
-	// first bounds the wait for it while events are still arriving.
 	group.stop()
 	err := group.file.Close()
 	<-group.done
 	return err
+}
+
+// releaseMarks removes a departing journal from the group. Stop at the
+// limit even within one large close. Closing the group drops the rest.
+// The caller holds group.mu.
+func (g *fanotifyGroup) releaseMarks(j *fanotifyFileJournal) bool {
+	for key, proof := range j.proofs {
+		trackers := g.tracking[key]
+		delete(trackers, j)
+		if len(trackers) != 0 {
+			continue
+		}
+		delete(g.tracking, key)
+		if g.unmark(key, proof.path) {
+			g.unmarked[key] = struct{}{}
+			continue
+		}
+		g.stranded[key] = struct{}{}
+		if len(g.stranded) >= fanotifyStrandedLimit {
+			return false
+		}
+	}
+	return true
 }
 
 // unmark removes the mark of a file no journal tracks any more and reports

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -240,55 +241,68 @@ func TestFanotifyMovedFileTrackedAgainMissesEventsOfItsStrandedMark(t *testing.T
 	}
 }
 
-// A mark whose file was renamed cannot be removed through its old path, and
-// it lasts as long as its group. A group that collects too many such marks
-// must stop taking new journals, so that it closes with its last journal.
+// A single long-lived journal must not pin every retired group's marks.
+// Keep all survivors alive until a replacement is already watching files.
 func TestFanotifyGroupWithStrandedMarksStopsBeingShared(t *testing.T) {
-	root, _ := fanotifySourceTree(t, 4)
 	other, _ := fanotifySourceTree(t, 4)
 	limit := fanotifyStrandedLimit
 	fanotifyStrandedLimit = 1
 	t.Cleanup(func() { fanotifyStrandedLimit = limit })
-	keep := trackFanotify(t, other)
-	first := trackFanotify(t, root)
-	group := first.platform.files.group
-	if keep.platform.files.group != group {
-		t.Fatal("the journals use separate fanotify groups")
-	}
-	moved := filepath.Join(t.TempDir(), "moved.go")
-	if err := os.Rename(filepath.Join(root, "source_02.go"), moved); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(moved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		t.Fatal("no inode number")
-	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if marks := markedInodes(t, group.fd, map[uint64]bool{stat.Ino: true}); marks != 1 {
-		t.Fatalf("the moved file has %d marks, want the stranded one", marks)
-	}
-	group.mu.Lock()
-	stranded := len(group.stranded)
-	group.mu.Unlock()
-	if stranded != 1 {
-		t.Fatalf("the group counts %d stranded marks, want 1", stranded)
+	var survivors []*SnapshotJournal
+	for round := range 3 {
+		root, _ := fanotifySourceTree(t, 4)
+		keep := trackFanotify(t, other)
+		first := trackFanotify(t, root)
+		group := first.platform.files.group
+		if keep.platform.files.group != group {
+			t.Fatal("the journals use separate fanotify groups")
+		}
+		survivors = append(survivors, keep)
+		moved := filepath.Join(t.TempDir(), "moved.go")
+		if err := os.Rename(filepath.Join(root, "source_02.go"), moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := first.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-group.done:
+		default:
+			t.Fatalf("round %d: the retired reader still runs with a live peer", round)
+		}
+		if _, err := unix.FcntlInt(uintptr(group.fd), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
+			t.Fatalf("round %d: retired group descriptor still open: %v", round, err)
+		}
 	}
 
 	next := trackFanotify(t, other)
-	if next.platform.files.group == group {
-		t.Fatal("a group with stranded marks took a new journal")
+	for _, keep := range survivors {
+		files := keep.platform.files
+		if next.platform.files.group == files.group {
+			t.Fatal("a group with stranded marks took a new journal")
+		}
+		// Even a second drain must not read an fd that the new group
+		// might already own. The old journal remains invalid until closed.
+		for range 2 {
+			if _, changed, err := files.drain(t.Context(), nil); err != nil || !changed {
+				t.Fatalf("retired group returned changed=%v err=%v", changed, err)
+			}
+		}
+		if current, err := keep.Current(t.Context()); err != nil || current {
+			t.Fatalf("retired journal returned current=%v err=%v", current, err)
+		}
+		if err := keep.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := keep.Close(); err != nil {
+	if current, err := next.Current(t.Context()); err != nil || !current {
+		t.Fatalf("closing retired journals affected their successor: current=%v err=%v", current, err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "source_00.go"), []byte("package changed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unix.FcntlInt(uintptr(group.fd), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
-		t.Fatalf("the retired group stayed open after its last journal closed: %v", err)
+	if current, err := next.Current(t.Context()); err != nil || current {
+		t.Fatalf("successor missed a write: current=%v err=%v", current, err)
 	}
 }
 
@@ -341,6 +355,135 @@ func TestFanotifyOverlappingJournalsSettleVerificationOpens(t *testing.T) {
 	}
 }
 
+// Each caller owns its platform journal lock for the entire check.
+// Exercise the separate group-level handoff without relying on the kernel
+// delivering distinct events for two opens of the same inode.
+func TestFanotifyRevalidationWaitsOnlyForOverlappingProofs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		g := &fanotifyGroup{members: make(map[*fanotifyFileJournal]struct{})}
+		journal := func(handles ...string) *fanotifyFileJournal {
+			j := &fanotifyFileJournal{group: g, proofs: make(map[fanotifyFileKey]snapshotFileProof)}
+			for _, handle := range handles {
+				j.proofs[fanotifyFileKey{handle: handle}] = snapshotFileProof{}
+			}
+			g.members[j] = struct{}{}
+			return j
+		}
+		first := journal("one", "shared")
+		second := journal("two", "shared", "three")
+		disjoint := journal("other")
+		c.Assert(first.beginRevalidation(t.Context()), qt.IsTrue)
+		c.Assert(disjoint.beginRevalidation(t.Context()), qt.IsTrue)
+		start := func(ctx context.Context) <-chan bool {
+			started := make(chan bool, 1)
+			go func() { started <- second.beginRevalidation(ctx) }()
+			synctest.Wait()
+			select {
+			case result := <-started:
+				t.Fatalf("overlapping journal returned %v while the first verifier was active", result)
+			default:
+			}
+			return started
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		canceled := start(ctx)
+		cancel()
+		c.Assert(<-canceled, qt.IsFalse)
+		c.Assert(second.revalidating, qt.IsNil)
+		waiting := start(t.Context())
+		first.endRevalidation()
+		c.Assert(<-waiting, qt.IsTrue)
+		second.endRevalidation()
+		disjoint.endRevalidation()
+	})
+}
+
+// The first verifier can prove the second journal's pending open while
+// that journal waits. A later open or change still needs its own check.
+func TestFanotifyWaiterUsesOnlySettledProofs(t *testing.T) {
+	root, _ := fanotifySourceTree(t, 1)
+	path := filepath.Join(root, "source_00.go")
+	info, err := os.Stat(path)
+	qt.New(t).Assert(err, qt.IsNil)
+	key := fanotifyFileKey{handle: "shared"}
+	proof := snapshotFileProof{path: path, info: info, fingerprint: Fingerprint{Size: info.Size()}}
+	for _, tc := range []struct {
+		name    string
+		current bool
+	}{
+		{name: "settled", current: true},
+		{name: "reopened"},
+		{name: "changed"},
+		{name: "queued change"},
+		{name: "retired"},
+		{name: "different digest"},
+		{name: "directory changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := qt.New(t)
+				// A nonblocking pipe supplies the directory event stream.
+				// The file queue never produces a self-open, so any attempt
+				// to verify the file again must fall back to a scan.
+				var pipe [2]int
+				c.Assert(unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK), qt.IsNil)
+				defer func() { c.Assert(unix.Close(pipe[0]), qt.IsNil) }()
+				defer func() { c.Assert(unix.Close(pipe[1]), qt.IsNil) }()
+				g := &fanotifyGroup{source: func([]byte) (int, error) { return -1, unix.EAGAIN }}
+				first := &fanotifyFileJournal{group: g, proofs: map[fanotifyFileKey]snapshotFileProof{key: proof}}
+				second := &fanotifyFileJournal{group: g, proofs: first.proofs, opens: map[fanotifyFileKey]int{key: 1}}
+				g.members = map[*fanotifyFileJournal]struct{}{first: {}, second: {}}
+				g.tracking = map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}{key: g.members}
+				journal := platformSnapshotJournal{fd: pipe[0], mountFD: pipe[0], files: second}
+				c.Assert(first.beginRevalidation(t.Context()), qt.IsTrue)
+				type outcome struct {
+					current bool
+					err     error
+				}
+				result := make(chan outcome, 1)
+				go func() {
+					current, checkErr := journal.current(t.Context())
+					result <- outcome{current, checkErr}
+				}()
+				synctest.Wait()
+				c.Assert(result, qt.HasLen, 0)
+				verified := proof
+				if tc.name == "different digest" {
+					verified.fingerprint.Digest[0]++
+				}
+				g.mu.Lock()
+				g.settle(first, key, verified)
+				switch tc.name {
+				case "reopened":
+					second.opens[key]++
+				case "changed":
+					second.changed = true
+				case "queued change":
+					g.source = func([]byte) (int, error) {
+						second.changed = true
+						return -1, unix.EAGAIN
+					}
+				case "retired":
+					g.retired = true
+				}
+				g.mu.Unlock()
+				if tc.name == "directory changed" {
+					var event [unix.SizeofInotifyEvent]byte
+					binary.NativeEndian.PutUint32(event[4:], unix.IN_CREATE)
+					_, err := unix.Write(pipe[1], event[:])
+					c.Assert(err, qt.IsNil)
+				}
+				first.endRevalidation()
+				got := <-result
+				c.Assert(got.err, qt.IsNil)
+				c.Assert(got.current, qt.Equals, tc.current)
+				c.Assert(second.revalidating, qt.IsNil)
+			})
+		})
+	}
+}
+
 // settle may discard another journal's open only when the verified content
 // proves that journal's record of the same file. It never discards the
 // verifier's own opens, the opens of a journal that is revalidating, or the
@@ -383,9 +526,11 @@ func TestFanotifySettleKeepsOpensItCannotProve(t *testing.T) {
 				opens:  map[fanotifyFileKey]int{key: 1},
 			}
 			member := &fanotifyFileJournal{
-				proofs:       map[fanotifyFileKey]snapshotFileProof{key: recorded, otherKey: verified},
-				opens:        map[fanotifyFileKey]int{key: 2, otherKey: 1},
-				revalidating: tc.revalidating,
+				proofs: map[fanotifyFileKey]snapshotFileProof{key: recorded, otherKey: verified},
+				opens:  map[fanotifyFileKey]int{key: 2, otherKey: 1},
+			}
+			if tc.revalidating {
+				member.revalidating = make(chan struct{})
 			}
 			group := &fanotifyGroup{tracking: map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}{
 				key:      {verifier: {}, member: {}},

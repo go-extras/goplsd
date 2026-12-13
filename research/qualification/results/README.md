@@ -151,6 +151,50 @@ the raw file.
 
 ## Reproduction
 
+### Rebuild the measured Tailscale broker
+
+The candidate revision predates the rebase. To recover its exact tree,
+take the product commits from [PR #389](https://github.com/go-extras/goplsd/pull/389)
+and reverse [#387](https://github.com/go-extras/goplsd/pull/387), which
+entered master after the measurement base. The tree check covers every
+tracked path. The historical release stamps below come from the original
+build. This reproduces the Linux amd64 broker and verifies the measured
+driver file. It does not reconstruct the private backend or ZIP, rerun
+the workload, or qualify later changes.
+
+Run in a subshell with Go 1.27.5, Git and `shasum`. The commands print
+the path of a new temporary directory and leave the sources and broker
+there for inspection.
+
+```sh
+(
+set -eu
+work=$(mktemp -d)
+echo "Rebuilding in $work"
+cd "$work"
+git init -q
+git fetch --no-tags https://github.com/go-extras/goplsd.git refs/pull/389/head
+git read-tree 9f406e2780994332bcc74c09ca35b447c6447432
+change=53c6cf8d45401ab3d2520e6a3c4ef94c0b3b80cb
+git diff --binary "$change^" "$change" | git apply --cached --reverse
+test "$(git write-tree)" = a77bd0d0e823935bd0e7bb06bfad12825ab9f1a9
+git checkout-index -a
+git show 7c63464de438d634bf860ace61c265bcf2ea5fc0:scripts/acceptance_tailscale.py > driver.py
+echo 'dc7e7876216601def65b91b89c40607cda46e8e0401bc9644ef3b4c3894a1a63  driver.py' | shasum -a 256 -c -
+
+export GOOS=linux GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0
+export GOTOOLCHAIN=local GOWORK=off GOENV=off GOFLAGS=-mod=readonly
+test "$(go env GOVERSION)" = go1.27.5
+pkg=github.com/go-extras/goplsd/internal/version
+revision=3327d5b0f1cccf5448f42848cf1789c16fe4457c
+stamp="-X $pkg.version=v0.0.0-acc.3327d5b -X $pkg.commit=$revision -X $pkg.date=2026-12-13T08:21:39Z"
+go build -trimpath -buildvcs=false -ldflags "$stamp" -o broker ./cmd/goplsd
+echo '903a47cfabc752ae5882cbefd5e733cc16fff6a79ba63cc1f0a207c1c0f6b3de  broker' | shasum -a 256 -c -
+)
+```
+
+### Preparing and publishing measurements
+
 A record that names local directories, such as an SDK or a per-profile
 module cache, is published with one `--name-prefix DIRECTORY=NAME` per
 directory. The directory itself appears as `<NAME>` and a path below it as

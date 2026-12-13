@@ -990,7 +990,7 @@ class ParsingTests(unittest.TestCase):
         spec = {"target": "windows/amd64", "indexTests": True, "tags": ["ts_omit_ssh"], "moduleMode": "readonly"}
         value = tailscale.settings(spec, Path("/sdk/bin/go"), Path("/cache/windows"), {"GOAMD64": "v3"})
         self.assertEqual((value["goos"], value["goarch"], value["go"]), ("windows", "amd64", str(Path("/sdk/bin/go"))))
-        self.assertEqual(value["env"], {"GOMODCACHE": "/cache/windows", "GOAMD64": "v3"})
+        self.assertEqual(value["env"], {"GOMODCACHE": str(Path("/cache/windows")), "GOAMD64": "v3"})
         self.assertEqual(value["buildFlags"], ["-mod=readonly"])
         self.assertEqual(value["tags"], ["ts_omit_ssh"])
 

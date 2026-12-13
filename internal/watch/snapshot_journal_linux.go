@@ -112,7 +112,7 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 	journal := &platformSnapshotJournal{fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
 		proofs: make(map[int32]snapshotFileProof), downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory),
 		widened: make(map[int32]bool)}
-	if files := newFanotifyFileJournal(options.MaxFiles); files != nil {
+	if files := newFanotifyFileJournal(options.MaxFiles, journal.settleIdleOpens); files != nil {
 		journal.files = files
 		for _, binding := range options.bindings {
 			if !files.supports(binding.physical) {
@@ -406,13 +406,41 @@ func (j *platformSnapshotJournal) hasCoverage() bool {
 	return !j.dirty && !j.closed
 }
 
-func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, resultErr error) {
+func (j *platformSnapshotJournal) current(ctx context.Context) (bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	return j.currentLocked(ctx, true)
+}
+
+// settleIdleOpens verifies the opens that were queued while no request
+// checked this journal, so that the next request does not wait for them. It
+// gives way to a request that holds the journal, which then sees the opens
+// itself, and does nothing until the journal's scan has settled. It never
+// waits for an overlapping peer while it holds the journal; the opens then
+// stay queued for the next request, which waits with its own deadline. A
+// failed check leaves the journal dirty, as the next request would have.
+func (j *platformSnapshotJournal) settleIdleOpens() {
+	if !j.mu.TryLock() {
+		return
+	}
+	defer j.mu.Unlock()
+	if !j.settled {
+		return
+	}
+	_, _ = j.currentLocked(context.Background(), false) //nolint:errcheck // A failed check has already marked the journal dirty for the next request.
+}
+
+// currentLocked checks the journal. Without waitForPeers it returns false
+// and leaves the journal as it was when an overlapping peer is verifying.
+func (j *platformSnapshotJournal) currentLocked(ctx context.Context, waitForPeers bool) (current bool, resultErr error) {
 	if j.dirty || j.closed {
 		return false, nil
 	}
+	deferred := false
 	defer func() {
+		if deferred {
+			return
+		}
 		if current && resultErr == nil {
 			current, resultErr = j.mountsCurrent(ctx)
 		}
@@ -440,15 +468,30 @@ func (j *platformSnapshotJournal) current(ctx context.Context) (current bool, re
 		return false, nil
 	}
 	if j.files != nil {
-		fileOpens, changed, err := j.files.drain(ctx, nil)
+		pending, changed, err := j.files.pending(ctx)
 		if err != nil || changed || len(opens) != 0 {
 			return false, err
 		}
-		if len(fileOpens) == 0 {
+		if !pending {
 			return true, nil
 		}
-		j.files.setRevalidating(true)
-		defer j.files.setRevalidating(false)
+		if waitForPeers {
+			if !j.files.beginRevalidation(ctx) {
+				return false, ctx.Err()
+			}
+		} else if wait, reserved := j.files.reserveRevalidation(); !reserved {
+			return false, nil
+		} else if wait != nil {
+			deferred = true
+			return false, nil
+		}
+		defer j.files.endRevalidation()
+		// Take the remaining opens and any events queued during the wait.
+		// Even when a peer proved every open, recheck directories below.
+		fileOpens, changed, err := j.files.drain(ctx, nil)
+		if err != nil || changed {
+			return false, err
+		}
 		var leased []leasedSnapshotFile
 		verify := func(ctx context.Context, proof snapshotFileProof) (*os.File, error) {
 			file, err := j.verifyOpenedFile(ctx, proof)
