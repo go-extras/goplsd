@@ -1112,7 +1112,7 @@ class ModuleInputsTest(unittest.TestCase):
         self.assertEqual([row["step"] for row in observed], ["go list -m all", "whole-module load"])
         self.assertTrue(all(f"-overlay={overlay}" in arguments for arguments in calls))
         self.assertEqual(calls[1][-3:], ["-tags=e2e", "./...", "./api/..."])
-        self.assertIn("-e", calls[1])
+        self.assertIn("-e=false", calls[1])
         calls, _ = self.check()
         self.assertFalse(any(argument.startswith("-overlay") for arguments in calls for argument in arguments))
 
@@ -1542,7 +1542,10 @@ class WorktreeCleanupTest(unittest.TestCase):
                 raise subprocess.CalledProcessError(128, "git worktree remove")
             else:
                 shutil.rmtree(root)
-        return self.listed if args[:2] == ("worktree", "list") else ""
+        if args[:2] == ("worktree", "list"):
+            self.assertIn("-z", args)
+            return self.listed
+        return ""
 
     def enter(self, body=None):
         problems = []
@@ -1555,7 +1558,7 @@ class WorktreeCleanupTest(unittest.TestCase):
 
     def test_a_failed_remove_is_recorded_and_its_entry_removed_after_deletion(self):
         self.fail_remove = {"w"}
-        self.listed = f"worktree /repository\n\nworktree {self.work / 'w'}\n\nworktree /elsewhere/w\nprunable\n"
+        self.listed = f"worktree /repository\0\0worktree {self.work / 'w'}\0\0worktree /elsewhere/w\0prunable\0\0"
         problems = self.enter()
         self.assertEqual(len(problems), 1)
         self.assertIn("git worktree remove w failed", problems[0])
@@ -1580,13 +1583,13 @@ class WorktreeCleanupTest(unittest.TestCase):
 
     def test_only_entries_under_the_work_directory_are_owned(self):
         roots = [self.work, self.work / "c", self.work.with_name("trees-other") / "c"]
-        self.listed = "".join(f"worktree {root.as_posix()}\nHEAD {'0' * 40}\n\n" for root in roots)
+        self.listed = "".join(f"worktree {root.as_posix()}\0HEAD {'0' * 40}\0\0" for root in roots)
         with mock.patch.object(etcd.scale, "git", self.git):
             self.assertEqual(etcd.registered_worktrees(Path("/repository"), self.work, {}), [roots[1].as_posix()])
 
     def test_entries_left_after_the_cleanup_are_recorded(self):
         self.keep = True
-        self.listed = f"worktree /repository\nHEAD {'0' * 40}\n\nworktree {self.work / 'c'}\nprunable\n"
+        self.listed = f"worktree /repository\0HEAD {'0' * 40}\0\0worktree {self.work / 'c'}\0prunable\0\0"
         self.assertEqual(self.enter(), ["1 worktree entries remain after the cleanup"])
 
 
@@ -1707,6 +1710,14 @@ class GoWorkspaceTest(unittest.TestCase):
             work.write_bytes(original)
         self.assertEqual(len(etcd.listed_main_modules(GO, self.work, dict(self.env, GOWORK=str(work)), 120)), 4)
 
+    def test_missing_test_import_blocks_the_whole_module_load(self):
+        module = self.work / "server"
+        (module / "missing_test.go").write_text('package server\n\nimport _ "example.test/missing/pkg"\n', encoding="utf-8")
+        env = dict(self.env, GOWORK=str(self.work / "go.work"))
+        patterns = etcd.whole_modules([".", "api", "client/v3", "server"])
+        with self.assertRaisesRegex(etcd.Blocked, "whole-module load failed offline"):
+            etcd.module_inputs(GO, self.work, env, patterns, [], 120, "missing test dependency")
+
     def test_module_inputs_pass_offline_and_block_a_missing_requirement(self):
         work = self.work / "go.work"
         overlay = etcd.checksum_overlay(self.root / "pins", self.work / "go.work.sum")
@@ -1785,6 +1796,20 @@ class WorktreeTest(unittest.TestCase):
             self.assertEqual(problems, [])
             listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
             self.assertEqual(listed.count("worktree "), 1)
+
+    @unittest.skipIf(os.name == "nt", "Windows does not permit newlines in directory names")
+    def test_cleanup_retries_the_exact_locked_path_with_a_newline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            repository, revision, env = self.repository(root)
+            problems = []
+            with etcd.worktrees(repository, revision, root / "two\nlines", ("c",), env, problems) as trees:
+                scale.git(repository, "worktree", "lock", str(trees["c"]), env=env)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("git worktree remove c failed", problems[0])
+            listed = scale.git(repository, "worktree", "list", "--porcelain", "-z", env=env)
+            self.assertEqual([field for field in listed.split("\0") if field.startswith("worktree ")],
+                             [f"worktree {repository.as_posix()}"])
 
     def test_cleanup_removes_its_own_broken_entries_and_keeps_foreign_ones(self):
         with tempfile.TemporaryDirectory() as directory:

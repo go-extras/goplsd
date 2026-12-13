@@ -1352,7 +1352,7 @@ left out. The union is then filled online for the client lane only. In
 `GOSUMDB=sum.golang.org`, `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local`,
 `GOVCS=*:off` and no `GONOSUMDB`, `GOPRIVATE` or `GONOPROXY`, the driver
 runs the gate's own `go list -m -json all` and whole-module
-`go list -deps -test -e`, so Go downloads what the gate reads and writes
+`go list -deps -test -e=false`, so Go downloads what the gate reads and writes
 neither go.mod nor go.sum. This step needs network access to
 proxy.golang.org and sum.golang.org; a failed fill blocks the run with the
 failing command. The prepared checkout must be byte-identical afterward.
@@ -1373,10 +1373,11 @@ with their `.mod` and zip sizes, the union's inventory after the fill and
 the checkout digest. `cleanup` names a union that could not be deleted.
 
 Before an oracle reads a state, `go list -m all` and a whole-module
-`go list -deps -test -e` must succeed offline for the root workspace, the
-client lane, the removed-use state and the external replacement. go.work.sum
-stays pinned by an overlay, as in the product's guard, so a missing checksum
-fails instead of being written. The external state must also pass goplsd's
+`go list -deps -test -e=false` must succeed offline for the root workspace,
+the client lane, the removed-use state and the external replacement. An
+unavailable test import blocks the run even outside the selected probes.
+An overlay pins `go.work.sum` as in the product's guard, so a missing
+checksum fails instead of being written. The external state must also pass goplsd's
 whole-module native preflight, which its hybrid attach runs. Where a state
 cannot be captured, its scenario is BLOCKED; for the prepared checkout the
 whole run is.

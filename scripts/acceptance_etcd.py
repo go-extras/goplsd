@@ -560,8 +560,8 @@ def git_environment():
 def registered_worktrees(repository, parent, env):
     """List the worktrees of repository that are registered under parent."""
     parent = parent.resolve()
-    listed = scale.git(repository, "worktree", "list", "--porcelain", env=env)
-    roots = [line.removeprefix("worktree ") for line in listed.splitlines() if line.startswith("worktree ")]
+    listed = scale.git(repository, "worktree", "list", "--porcelain", "-z", env=env)
+    roots = [field.removeprefix("worktree ") for field in listed.split("\0") if field.startswith("worktree ")]
     # Git prints forward slashes on Windows too, so compare paths rather than text.
     return [root for root in roots if Path(root) != parent and Path(root).is_relative_to(parent)]
 
@@ -707,8 +707,10 @@ def whole_modules(modules):
 def input_steps(patterns, tags, overlay=None):
     """The module-input commands: the whole module graph, then whole modules with their tests."""
     pin = [f"-overlay={overlay}"] if overlay else []
+    # go_status reads the exit code. With -e the package list can succeed
+    # even when an import used only by a test is missing.
     return (("go list -m all", ["list", "-m", "-json", "-e=false", "-mod=readonly", *pin, "all"]),
-            ("whole-module load", ["list", "-deps", "-test", "-e", "-pgo=off", "-json=ImportPath", *pin,
+            ("whole-module load", ["list", "-deps", "-test", "-e=false", "-pgo=off", "-json=ImportPath", *pin,
                                    "-tags=" + ",".join(tags), *patterns]))
 
 
