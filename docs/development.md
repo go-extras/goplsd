@@ -2083,6 +2083,77 @@ python3 scripts/acceptance_prometheus.py --prepared "$prepared" \
   --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
 ```
 
+`scripts/acceptance_hugo.py` (#250) checks Hugo's optional deployment build
+graph and the freshness of its embedded WASM assets in one owned service. Pass
+the `default` (no tags) and `deploy` (`withdeploy`) scope and oracle pairs.
+Both profiles keep `GOWORK=off` and their own anchor-package directory
+filters, which the registration carries as a per-profile setting because the
+two selections differ by the `deploy` packages. Binding, the whole-module
+offline preflight, the shared module cache, the read-only guard, the worktrees
+and the result rules are those of the Prometheus driver above. Preflight also
+requires `go list` to report exactly the four pinned embedded files of
+`internal/warpc`, with `wasm/greet.wasm` present and not selected, and
+counts the Go files of the nested `docs` module, which must be none.
+
+- `concurrent` attaches both profiles to the prepared checkout, compares first
+  and warm answers with each oracle and sends at least 100 strict alternating
+  batches. `implementations` requires `newDeployCommand` to resolve into
+  `commands/deploy_off.go` for `default` and `commands/deploy.go` for
+  `deploy`, as each oracle does.
+- `worktrees` adds a plain worktree with `default` and a deploy worktree with
+  both profiles.
+- `intentionalFailure` adds an undefined name after the imports of
+  `commands/deploy.go` in the deploy worktree, as the Prometheus driver does
+  with its slicelabels file. Only the `withdeploy` build of that worktree may
+  fail; `default` there and `deploy` on the prepared checkout keep their
+  answers. Its repair is the budgeted recovery.
+- `assetChange` inverts the last byte of `wasm/webp.wasm` in the plain
+  worktree, with all Go source unchanged. The first answer after the write
+  must come from a successor generation and match the oracle, the store
+  counters must show at least one new type check, and restoring the bytes
+  must publish another successor.
+- `assetMissing` moves `wasm/webp.wasm` out of its pattern. Private gopls
+  must report `no matching files found` first. The resident, a new indexed
+  and a hybrid client must be refused with `workspace_load_failed` without a
+  fallback, native diagnostics must report the missing file, and both
+  profiles on the prepared checkout keep their answers. Once the file is back,
+  a new client must answer the oracle and the diagnostics must clear.
+- `controlAsset` inverts a byte of the unselected `wasm/greet.wasm`. Three
+  reads must keep the context and the oracle answers, and no package may be
+  type-checked again.
+- `nestedModule` attaches with `--root docs`, a module without Go source.
+  The preregistered outcome is the contract's explicit refusal,
+  `unavailable_root`; an answer or another code fails the cell. Both profiles
+  must still answer on the prepared checkout afterwards.
+- `restart` drains the store, inverts another byte of `wasm/webp.wasm` in the
+  plain worktree, starts a second service, and requires both profiles on the
+  prepared checkout to answer from restored artifacts without a type check,
+  while the plain worktree must type-check again.
+- `sdk`, `checkouts` and `performance` are judged as in the Tailscale driver.
+  The budget covers both profiles and the `intentionalFailure` recovery. The
+  `checkouts` cell leaves out the plain worktree, which the restart changes
+  on purpose.
+
+`--calibrate` freezes the budget as the Prometheus driver does: one private
+gopls per profile on the prepared checkout, both loaded, and one resident
+private gopls for `deploy` on the deploy worktree, which must publish the
+type error and is timed from the restore to the first complete pass with the
+frozen answers.
+
+```sh
+python3 scripts/acceptance_hugo.py --calibrate --prepared "$prepared" \
+  --scope "$default_scope" --oracle "$default_oracle" \
+  --scope "$deploy_scope" --oracle "$deploy_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --output "$calibration" --budget-output "$budget"
+
+python3 scripts/acceptance_hugo.py --prepared "$prepared" \
+  --scope "$default_scope" --oracle "$default_oracle" \
+  --scope "$deploy_scope" --oracle "$deploy_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
