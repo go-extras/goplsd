@@ -1029,6 +1029,17 @@ func effectiveImport(pkg packageInput, name string) string {
 }
 
 func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (packageVersion, error) {
+	version, err := b.localVersion(pkg)
+	if err != nil {
+		return packageVersion{}, err
+	}
+	return b.keyVersion(version, dependencies)
+}
+
+// localVersion keys the inputs of pkg that do not depend on its imports. It
+// charges the input budget, so a build calls it in the order of the graph,
+// and finishes the key with keyVersion once the imports have keys.
+func (b *keyBuilder) localVersion(pkg packageInput) (packageVersion, error) {
 	start := time.Now()
 	defer b.stats.elapsed("verified-input-hashing", start)
 	config, err := b.module(pkg.Module)
@@ -1056,6 +1067,27 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 			}
 		}
 	}
+	// The artifact depends on the selected Go graph and bytes, including
+	// language version and source positions. Declaration text is verified
+	// separately and may differ between equivalent builds.
+	value := packageKeyInputs{Toolchain: b.toolchain, Namespace: b.namespace, Name: pkg.Name,
+		ImportPath: pkg.ImportPath, PackagePath: canonicalPath, ForTest: pkg.ForTest,
+		Directory: logical(b.root, pkg.Dir), DependencyOnly: pkg.DepOnly,
+		Module: config, Tags: b.tags, Files: files, ImportMap: pkg.ImportMap}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return packageVersion{}, err
+	}
+	return packageVersion{input: pkg, local: b.stats.digest(encoded), sources: sources, identity: value,
+		observed: b.observes(pkg.Dir)}, nil
+}
+
+// keyVersion completes the key of a version from localVersion with the
+// importer keys of its imports.
+func (b *keyBuilder) keyVersion(version packageVersion, dependencies map[string]string) (packageVersion, error) {
+	start := time.Now()
+	defer b.stats.elapsed("verified-input-hashing", start)
+	pkg := version.input
 	imports := make(map[string]string, len(pkg.Imports)+len(pkg.ImportMap))
 	for _, imported := range pkg.Imports {
 		imported = effectiveImport(pkg, imported)
@@ -1072,24 +1104,12 @@ func (b *keyBuilder) version(pkg packageInput, dependencies map[string]string) (
 		}
 		imports[alias] = key
 	}
-	// The artifact depends on the selected Go graph and bytes, including
-	// language version and source positions. Declaration text is verified
-	// separately and may differ between equivalent builds.
-	value := packageKeyInputs{Toolchain: b.toolchain, Namespace: b.namespace, Name: pkg.Name,
-		ImportPath: pkg.ImportPath, PackagePath: canonicalPath, ForTest: pkg.ForTest,
-		Directory: logical(b.root, pkg.Dir), DependencyOnly: pkg.DepOnly,
-		Module: config, Tags: b.tags, Files: files, ImportMap: pkg.ImportMap}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return packageVersion{}, err
-	}
-	local := b.stats.digest(encoded)
 	deps, err := json.Marshal(imports)
 	if err != nil {
 		return packageVersion{}, err
 	}
-	return packageVersion{input: pkg, key: b.stats.digest(append([]byte(local), deps...)),
-		local: local, sources: sources, identity: value, dependencies: deps, observed: b.observes(pkg.Dir)}, nil
+	version.key, version.dependencies = b.stats.digest(append([]byte(version.local), deps...)), deps
+	return version, nil
 }
 
 // importerKey identifies what a downstream checker and its facts can use:
