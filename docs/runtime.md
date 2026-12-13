@@ -439,7 +439,13 @@ change, queue overflow, watch loss, mount change, or binding change. For a
 symbolic link, the journal also watches every directory that the link passes. A
 link that leaves the checkout's read roots ends the journal. The
 journal proves only the absence of a selected change since the baseline scan;
-it never reconstructs changed content. Unsupported filesystems and every
+it never reconstructs changed content. An open without a change event is not
+a change: the request verifies each opened file's recorded content under a
+read lease, at most 64 files at a time, and verifies again any file opened
+while it works. Reading many checkout files, as a build, a search or an
+editor does, therefore costs a check of those files rather than a traversal.
+Revalidation that would exceed the number of watched files, a change event,
+a lost lease or a content difference fails closed. Unsupported filesystems and every
 coverage or validation failure fall back to a complete worktree traversal.
 Thus every request still checks its own worktree, but a supported Linux check
 need not repeat the traversal when the retained kernel proof remains current.

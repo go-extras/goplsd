@@ -134,6 +134,10 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		case !opt.embedded && (opt.backend == "" || opt.manifest == ""):
 			return fail(stderr, errors.New("serve requires --backend and --backend-manifest, or --engine"), exitUsage)
 		}
+		if !opt.embedded {
+			// With --engine the gopls core shares this heap; its target is not measured yet.
+			tuneServiceGC(os.LookupEnv)
+		}
 		limits := manager.DefaultOptions()
 		limits.MaxContexts = opt.maxContexts
 		limits.MaxInitializations = opt.maxInitializing

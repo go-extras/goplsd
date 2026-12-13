@@ -19,6 +19,12 @@ documents command examples, configuration, routing, freshness and policy limits.
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
+`serve` with a native backend sets its own garbage collection target to 50
+unless `GOGC` is set: the service keeps its indexes beside the native gopls
+processes it supervises, and the default target let its heap headroom
+dominate its memory in the etcd acceptance run. Native backends keep their
+own defaults. `serve --engine` keeps the default target, because the gopls
+core then shares the service's heap and no measurement covers that mode.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 On Windows, `go test ./internal/service -run '^TestLinkedGoSDK$'` exercises
@@ -1313,6 +1319,181 @@ python3 scripts/acceptance_ptah.py --prepared "$prepared" --scope "$scope" \
   --output "$result"
 ```
 
+`scripts/acceptance_etcd.py` (#243) checks etcd's nested roots, go.work
+membership and local replacements. It takes the prepared etcd source with the
+`committed-workspace` scope and its qualified oracle, plus the driver fixture
+`research/qualification/acceptance-etcd-workspace.json`. The fixture freezes
+seed probes on `client/v3/kv.go`, `server/etcdserver/api/v3rpc/key.go`,
+`api/etcdserverpb/rpc.pb.go` and `client/v3/config.go`, the external API
+sentinel, and the preregistered refusal codes. The seeds stay out of
+`acceptance-queries.json`: a catalog change would invalidate every prepared
+source. A seed whose anchor does not occur once at the pinned revision blocks
+the run.
+
+One Git-discovered registration has two profiles. `default` discovers each
+worktree's own go.work and carries the scope's directory filters as a profile
+setting, because filters are relative to the selected root. `client-off`
+serves `client/v3` with `GOWORK=off`. Before the daemon starts, private gopls
+answers every valid state with the same profile: the root workspace (the
+catalog subset must equal the qualified oracle), the client lane, the lane
+with its `go.etcd.io/etcd/api/v3` replacement pointed at an API copy outside
+every worktree, and the workspace without its `./api` use entry. In that last
+state the API module stays reachable through the nested modules' own
+replacements, with 13 main modules. The SDK must also fail to load the
+workspace with a hidden `tools/rw-heatmaps` module or with an empty
+go.work.sum, and must select a sibling worktree's API module through go.work.
+
+The scope's module cache holds the versions that MVS selects across the 14
+workspace modules. `client/v3` with `GOWORK=off` selects its own, often
+older, versions, so the driver prepares a module cache first. It builds a
+union in its work directory under `TMPDIR`: extracted module files and zips
+are hard links to the prepared cache, or copies where links fail, so keep
+`TMPDIR` on the prepared cache's file system. Every other file under
+`cache/download` is copied, because Go rewrites version lists, zip hashes
+and lock files in place. VCS mirrors and the checksum database cache are
+left out. The union is then filled online for the client lane only. In
+`client/v3`, with `GOWORK=off`, `GOPROXY=https://proxy.golang.org`,
+`GOSUMDB=sum.golang.org`, `GOFLAGS=-mod=readonly`, `GOTOOLCHAIN=local`,
+`GOVCS=*:off` and no `GONOSUMDB`, `GOPRIVATE` or `GONOPROXY`, the driver
+runs the gate's own `go list -m -json all` and whole-module
+`go list -deps -test -e=false`, so Go downloads what the gate reads and writes
+neither go.mod nor go.sum. This step needs network access to
+proxy.golang.org and sum.golang.org; a failed fill blocks the run with the
+failing command. The prepared checkout must be byte-identical afterward.
+Every later step uses the union as `GOMODCACHE`: the offline gate, the
+oracles, the calibration, the daemon and both registration profiles. Until
+the union is deleted at the end of the run, every prepared file must keep
+its path, size, mode, inode and modification time, and the download
+metadata its bytes; a change is BLOCKED before the daemon starts and FAIL
+after. The change time must hold too while the union is in use, so a file
+overwritten with its old modification time is noticed. Another run that
+links the same prepared cache moves it, so run one at a time. The result's
+`moduleCache` records the prepared cache's inventory before and after (file
+count, bytes, and a digest over paths, sizes and the `.mod`, `.info` and
+`.ziphash` bytes) and the union's linked, copied and
+metadata counts. Under `fill` it records the effective Go settings, each
+command with its exit code and stderr excerpt, the module versions added
+with their `.mod` and zip sizes, the union's inventory after the fill and
+the checkout digest. `cleanup` names a union that could not be deleted.
+
+Before an oracle reads a state, `go list -m all` and a whole-module
+`go list -deps -test -e=false` must succeed offline for the root workspace,
+the client lane, the removed-use state and the external replacement. An
+unavailable test import blocks the run even outside the selected probes.
+An overlay pins `go.work.sum` as in the product's guard, so a missing
+checksum fails instead of being written. The external state must also pass goplsd's
+whole-module native preflight, which its hybrid attach runs. Where a state
+cannot be captured, its scenario is BLOCKED; for the prepared checkout the
+whole run is.
+
+The daemon then runs these scenarios. The prepared checkout stays read-only
+throughout; every mutation happens in linked worktrees or in the external
+copy.
+- Root workspace: a kept session with warm rounds measures the first correct
+  answer, warm p50/p95 and steady memory, and reports 14 main modules.
+- Nested lanes: a separate client-lane session answers from its own context
+  with one main module, and its `../../api` and `../pkg` replacements resolve
+  inside the checkout. The root session answers the server probes; the driver
+  opens no separate nested server root, because the frozen filters belong to
+  the repository root.
+- External replacement: after the retarget, the existing connection follows
+  the new state before `--timeout` or fails with a retired-binding error.
+  After the first such error it is asked again for up to 10 seconds, and at
+  least once; any later answer from the previous configuration fails. A new
+  connection answers from the external root. A one-line source edit in the external copy
+  must publish a successor generation on the same connection. Hybrid
+  `go_diagnostics` must show no sentinel error, and `go_rename_symbol` on the
+  external file must be refused by goplsd with `permission_denied` and write
+  nothing. With the replacement restored and the probe still present, native
+  diagnostics report the missing sentinel and a new attach is refused with
+  `workspace_load_failed`. After the probe is removed, the lane answers as
+  before.
+- Workspace membership: removing and re-adding the `./api` use entry follows
+  the reconnect path. A hidden module gives `workspace_load_failed`, an empty
+  go.work.sum `workspace_checksum_missing`, and both recover after repair.
+- Sibling module: a go.work entry that selects the sibling worktree's API
+  module is refused with `unsupported_index_profile`.
+- Restart: with the replacement and the removed use entry still on disk, a
+  second daemon over the same runtime, registration and store must answer
+  every lane, report store hits and no store errors, and answer again after
+  the states are restored.
+
+The root and client-lane sessions on the prepared checkout are queried after
+every mutation and must keep their contexts and answers. An attach refused
+with the initialization `timeout` or `not_ready` is retried through a new
+`goplsd mcp` process until `--timeout`, and the retries are recorded. An
+attach, a read or native diagnostics that succeeds only after that deadline
+fails. Each acceptance criterion of #243 is reduced from named scenario
+verdicts; a criterion without passing evidence is BLOCKED.
+
+Input checks, oracles and worktree setup run before the daemon starts; an
+error there is BLOCKED. After that, only an explicit fixture or harness
+precondition blocks; an unexplained error, a malformed reply or a change to
+the prepared checkout is FAIL. Every outcome writes the result file. It
+replaces an earlier file only once it is complete; if the file system refuses
+it, the driver says so on standard error, exits with 1 and freezes no budget.
+`--output`, `--budget-output` and `--log-dir` must be outside the prepared
+checkout. Input digests and the host and toolchain are recorded first, and
+`worktreeCleanup` lists linked worktrees and Git entries that could not be
+removed. Entries of other worktrees stay, also when their directory is
+missing. Performance needs
+`--budget`, a JSON document with `format` 1, a time-zone-qualified
+`frozenAt` earlier than the run's `startedAt`, the broker's
+`candidateSHA256` and limits on `firstCorrectAnswerMs`,
+`warmDefinitionP95Ms`, `warmReferencesP95Ms`, `peakSampledMemoryBytes`,
+`steadySampledMemoryBytes` or `recoveryMs`. Without a valid budget, the
+performance verdict, and with it the run, is BLOCKED; `semanticStatus` still
+records the scenario verdicts. With one, a measured value over its limit
+fails even when other metrics are missing, and one recovery or one daemon
+lifetime's peak is enough. The driver starts no etcd cluster. On a host
+with umask 002, set `umask 077` before the run.
+
+The budget comes from an oracle-only calibration on the same host, run
+before any candidate timing, as #240 requires. `--calibrate` runs the same
+input checks, module cache preparation, oracles and worktree setup, then
+times only the independent private gopls over the same filled union, with
+the same profile, settings and warm rounds and with the candidate's metric
+definitions: the first correct answer from process
+start, the warm p95 of each operation, steady memory as the median
+owned-process sample during the warm rounds, and peak memory as the highest
+sample of every timed oracle process. Recovery is measured as for the
+candidate: each of the three frozen invalid edits is applied and restored,
+and the time runs from the restore to the complete correct answer of a new
+private gopls; the slowest of the three counts. The timed runs share one
+fresh build cache, as the daemon's sessions do. The daemon also starts with
+an empty store and an empty gopls cache, so the root workspace oracle and the
+recoveries after it share a fresh gopls cache instead of the one the
+preflight oracles filled. The candidate also asks for native diagnostics of
+the external probe, where its native backend loads the client lane beside
+goplsd's indexes; the calibration times the same work with a private gopls
+that starts with an empty gopls cache, opens the probe and waits for the
+`diagnosing opened files` progress and every later diagnosis to end. Its
+peak counts toward the memory budget. `--broker` is only digested and goplsd
+never starts; `--budget` and `--log-dir` are refused.
+
+The owner's rule freezes the budget automatically: time limits are twice
+the oracle's value, memory limits 1.5 times, and the recovery limit twice
+the calibrated oracle recovery, each rounded up to a whole millisecond or
+byte. `--output` receives the raw calibration record: the tool, scope,
+oracle and fixture digests, host facts, and every operation and memory
+sample. `--budget-output`, which must not exist yet, receives the budget
+with `baselineSHA256` (the SHA-256 of the raw record), `rule`, the oracle
+values under `oracle`, the limits, `candidateSHA256` and `frozenAt` in UTC.
+A calibration that cannot measure every metric is BLOCKED, exits non-zero
+and writes no budget. Calibrate first, then run the candidate with that
+budget:
+
+```sh
+python3 scripts/acceptance_etcd.py --calibrate --prepared "$etcd_prepared" \
+  --scope "$etcd_scope" --oracle "$etcd_oracle" --broker "$broker" \
+  --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
+  --output "$etcd_calibration" --budget-output "$etcd_budget"
+python3 scripts/acceptance_etcd.py --prepared "$etcd_prepared" \
+  --scope "$etcd_scope" --oracle "$etcd_oracle" --broker "$broker" \
+  --backend "$backend" --backend-manifest "$backend_manifest" --go "$go" \
+  --budget "$etcd_budget" --log-dir "$logs" --output "$result"
+```
+
 `scripts/acceptance_x_tools.py` (#245) qualifies the pinned
 `x-tools-current` source: the root `tools` module, its test-excluded
 `tools-without-tests` profile, and the nested `gopls-source` module, whose
@@ -1341,8 +1522,8 @@ must be refused at `initialize`, is started once.
 - `root` answers the catalog and fixture probes through one indexed client
   with five warm rounds, then through 1- and 16-query batches. The driver
   checks each answer between the timed requests and keeps the files it has
-  read, because goplsd scans the checkout again when more than 64 files were
-  opened since the last request. The first pass
+  read, because goplsd revalidates every checkout file opened since the last
+  request before it answers. The first pass
   waits out `not_ready` and `timeout`; the timings of a refused pass are
   recorded under `attach` and left out of the warm-round trace. The oracle
   must reach both a same-package and an external `_test` package file.

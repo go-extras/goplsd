@@ -323,52 +323,8 @@ func snapshotMountsCurrent(ctx context.Context, mountFD int) (bool, error) {
 }
 
 func revalidateSnapshotOpens[K comparable](ctx context.Context, opens map[K]int, proofs map[K]snapshotFileProof,
-	verify func(context.Context, snapshotFileProof) (*os.File, error), drain func() (map[K]int, bool, error)) (current bool, resultErr error) {
-	const maxSimultaneousLeases = 64
-	if len(opens) > maxSimultaneousLeases {
-		return false, nil
-	}
-	leases := make([]*os.File, 0, len(opens))
-	defer func() {
-		for _, file := range leases {
-			if err := file.Close(); err != nil {
-				current = false
-				resultErr = errors.Join(resultErr, err)
-			}
-		}
-	}()
-	for watch := range opens {
-		proof, ok := proofs[watch]
-		if !ok {
-			return false, nil
-		}
-		file, err := verify(ctx, proof)
-		if err != nil || file == nil {
-			return false, err
-		}
-		leases = append(leases, file)
-	}
-	// Drain self-open events while the verified descriptors still hold their
-	// read leases. A writer cannot open and coalesce with one of these events
-	// unless it releases its writable descriptor before verification.
-	selfOpens, changed, err := drain()
-	if err != nil {
-		return false, err
-	}
-	if changed || len(selfOpens) != len(opens) {
-		return false, nil
-	}
-	for watch := range opens {
-		if selfOpens[watch] != 1 {
-			return false, nil
-		}
-	}
-	for _, file := range leases {
-		if !snapshotReadLeaseCurrent(file) {
-			return false, nil
-		}
-	}
-	return true, nil
+	verify func(context.Context, snapshotFileProof) (*os.File, error), drain func() (map[K]int, bool, error)) (bool, error) {
+	return revalidateSnapshotOpenBatches(ctx, opens, proofs, verify, snapshotReadLeaseCurrent, drain)
 }
 
 // drain distinguishes definite content/topology events from IN_OPEN. Inotify

@@ -128,13 +128,14 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	var workspaceGo string
 	var vendorRoot string
 	var vendorGo string
+	var workspaceDirectory string
 	declarations := map[string]declarationProof{}
 	var auxiliaryPaths []string
 	if workspacePath != "" && workspacePath != "off" {
 		// Relative uses, the checksum file and vendor are based on the path
 		// passed to Go, even when the go.work entry itself is a symlink.
 		loaderPath := workspacePath
-		workspaceDirectory := filepath.Dir(loaderPath)
+		workspaceDirectory = filepath.Dir(loaderPath)
 		auxiliaryPaths = append(auxiliaryPaths, workspacePath+".sum")
 		workspacePath, err = project.CanonicalPath(workspacePath)
 		if err != nil {
@@ -195,11 +196,18 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	}
 	seenModules := map[string]string{}
 	hasLocalReplacements := false
-	// replacementPaths are the directories that go.mod names for local
-	// replacements, selected or not.
+	// replacementPaths are the directories that go.work and go.mod name for
+	// local replacements, selected or not.
 	var replacementPaths []string
 	for _, replacement := range workspaceReplacements {
-		hasLocalReplacements = hasLocalReplacements || replacement.New.Version == ""
+		if replacement.New.Version == "" {
+			hasLocalReplacements = true
+			path := filepath.FromSlash(replacement.New.Path)
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(workspaceDirectory, path)
+			}
+			replacementPaths = append(replacementPaths, filepath.Clean(path))
+		}
 	}
 	for _, moduleRoot := range uniquePaths(modulePaths) {
 		goMod := filepath.Join(moduleRoot, "go.mod")
@@ -418,10 +426,24 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		resolved.WorkspaceMode == "explicit" && configured.GOWORK == resolved.WorkspaceFile &&
 		resolved.WorkspaceFile == filepath.Join(root, "go.work") && resolved.VendorRoot == filepath.Join(root, "vendor") &&
 		slices.Contains(resolved.SourceRoots, resolved.VendorRoot) && len(moduleLoaderPaths) == 0 && len(resolved.ExternalRoots) == 0
+	// Without vendor, Go selects modules from go.work, the go.mod of every
+	// used module and selected local replacement, and the module cache. When
+	// this root's own go.work and every one of those directories lie inside
+	// the checkout and are reached without a link, the manager observes each
+	// declaration and a changed one stales the binding; the checksum files
+	// are observed configuration. Only an explicit read-only module mode
+	// qualifies, because an automatic one would follow a new vendor tree.
+	readOnlyWorkspace := (flags == "" || flags == "-mod=readonly") && !automaticVendor && moduleMode == "readonly" &&
+		resolved.WorkspaceMode != "off" && (mode == "" || mode == resolved.WorkspaceFile) &&
+		resolved.WorkspaceFile == filepath.Join(root, "go.work") && effective["GOWORK"] == resolved.WorkspaceFile &&
+		len(moduleLoaderPaths) == 0 && len(resolved.ExternalRoots) == 0 && !linkedReplacement(replacementPaths, localReplacements)
 	// Registration directory filters become resolved settings, but the
 	// registration digest already binds their values to the warm context.
-	if sdk != nil && (readOnlyModule || vendoredWorkspace) &&
-		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && len(configured.Settings) == 0 {
+	// A read-only workspace may also take its filters from the profile,
+	// which the same digest binds.
+	settingsBound := len(configured.Settings) == 0 || readOnlyWorkspace && onlyDirectoryFilters(configured.Settings)
+	if sdk != nil && (readOnlyModule || vendoredWorkspace || readOnlyWorkspace) &&
+		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && settingsBound {
 		resolved.evidence = &resolutionEvidence{owner: r, sdk: *sdk, backend: backendIdentity,
 			projectRoot: p.ResolvedRoot, config: configDigest(config)}
 		resolved.evidence.git = r.captureGitEvidence(ctx, p, root, checkouts)
@@ -547,6 +569,13 @@ func replacementFromModfile(value *modfile.Replace) replacement {
 
 func declarationStampFromInfo(info os.FileInfo) string {
 	return strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+}
+
+// onlyDirectoryFilters reports whether profile settings hold directory
+// filters and nothing else.
+func onlyDirectoryFilters(settings map[string]json.RawMessage) bool {
+	_, ok := settings["directoryFilters"]
+	return ok && len(settings) == 1
 }
 
 // linkedReplacement reports whether a declared path leads to a selected
