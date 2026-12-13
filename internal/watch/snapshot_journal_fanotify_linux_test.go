@@ -189,6 +189,57 @@ func TestFanotifyMarkedAgainFileMissesEventsOfItsPreviousMark(t *testing.T) {
 	}
 }
 
+// A mark that could not be removed keeps queueing events of its file for no
+// journal. A journal that later tracks the moved file must not receive the
+// events queued before it did.
+func TestFanotifyMovedFileTrackedAgainMissesEventsOfItsStrandedMark(t *testing.T) {
+	root, _ := fanotifySourceTree(t, 4)
+	other, _ := fanotifySourceTree(t, 4)
+	keep := trackFanotify(t, other)
+	first := trackFanotify(t, root)
+	group := first.platform.files.group
+	if keep.platform.files.group != group {
+		t.Fatal("the journals use separate fanotify groups")
+	}
+	destination := t.TempDir()
+	moved := filepath.Join(destination, "moved.go")
+	if err := os.Rename(filepath.Join(root, "source_03.go"), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	group.stop()
+	if file, err := os.Open(filepath.Join(other, "source_00.go")); err != nil { // #nosec G304 -- The file is in the test's own temporary directory.
+		t.Fatal(err)
+	} else if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-group.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reader did not stop")
+	}
+	// The stranded mark queues this write for no journal.
+	if err := os.WriteFile(moved, []byte("package source\n\n// moved and changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	second := trackFanotify(t, destination)
+	if second.platform.files.group != group {
+		t.Fatal("the new journal uses another group")
+	}
+	if current, err := second.Current(t.Context()); err != nil || !current {
+		t.Fatalf("the journal that tracks the moved file is current=%v err=%v", current, err)
+	}
+	group.mu.Lock()
+	stranded := len(group.stranded)
+	group.mu.Unlock()
+	if stranded != 0 {
+		t.Fatalf("a tracked file still counts as stranded (%d)", stranded)
+	}
+}
+
 // A mark whose file was renamed cannot be removed through its old path, and
 // it lasts as long as its group. A group that collects too many such marks
 // must stop taking new journals, so that it closes with its last journal.
@@ -223,7 +274,7 @@ func TestFanotifyGroupWithStrandedMarksStopsBeingShared(t *testing.T) {
 		t.Fatalf("the moved file has %d marks, want the stranded one", marks)
 	}
 	group.mu.Lock()
-	stranded := group.stranded
+	stranded := len(group.stranded)
 	group.mu.Unlock()
 	if stranded != 1 {
 		t.Fatalf("the group counts %d stranded marks, want 1", stranded)

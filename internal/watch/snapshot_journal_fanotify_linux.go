@@ -78,9 +78,11 @@ type fanotifyGroup struct {
 	// a journal that marks such a file again first reads the queue, which
 	// delivers those events to no one.
 	unmarked map[fanotifyFileKey]struct{}
-	// stranded counts marks that could not be removed because their path no
-	// longer names the marked file.
-	stranded int
+	// stranded holds the files whose marks could not be removed because
+	// their path no longer names the marked file. Such a mark keeps queueing
+	// events for no journal, so a journal that tracks the file again reads
+	// the queue first.
+	stranded map[fanotifyFileKey]struct{}
 	buffer   [64 << 10]byte
 }
 
@@ -120,7 +122,8 @@ func newFanotifyFileJournal(maximum int) *fanotifyFileJournal {
 			source:   func(buffer []byte) (int, error) { return unix.Read(fd, buffer) },
 			tracking: make(map[fanotifyFileKey]map[*fanotifyFileJournal]struct{}),
 			members:  make(map[*fanotifyFileJournal]struct{}),
-			unmarked: make(map[fanotifyFileKey]struct{})}
+			unmarked: make(map[fanotifyFileKey]struct{}),
+			stranded: make(map[fanotifyFileKey]struct{})}
 		sharedFanotify.group = group
 		go group.read(reading, raw)
 	}
@@ -161,7 +164,9 @@ func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path strin
 	proof := snapshotFileProof{path: path, info: info, fingerprint: fingerprint}
 	trackers := group.tracking[key]
 	if len(trackers) == 0 {
-		if _, ok := group.unmarked[key]; ok {
+		_, unmarked := group.unmarked[key]
+		_, stranded := group.stranded[key]
+		if unmarked || stranded {
 			// An event of the file's previous mark may still be queued; it
 			// must not reach this journal, whose scan already saw the file.
 			if err := group.pump(ctx); err != nil {
@@ -171,6 +176,7 @@ func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path strin
 		if err := unix.FanotifyMark(group.fd, unix.FAN_MARK_ADD, snapshotFanotifyMask, int(file.Fd()), ""); err != nil {
 			return false
 		}
+		delete(group.stranded, key)
 		trackers = make(map[*fanotifyFileJournal]struct{})
 		group.tracking[key] = trackers
 	} else {
@@ -451,11 +457,11 @@ func (j *fanotifyFileJournal) close() error {
 				if group.unmark(key, proof.path) {
 					group.unmarked[key] = struct{}{}
 				} else {
-					group.stranded++
+					group.stranded[key] = struct{}{}
 				}
 			}
 		}
-		if group.stranded >= fanotifyStrandedLimit && sharedFanotify.group == group {
+		if len(group.stranded) >= fanotifyStrandedLimit && sharedFanotify.group == group {
 			// Stop sharing the group; it closes with its last journal and
 			// takes the stranded marks with it.
 			sharedFanotify.group = nil
