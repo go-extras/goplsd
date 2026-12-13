@@ -955,6 +955,17 @@ class Story(tailscale.Story):
             self.result["lifetimes"]["second"] = owner.record()
 
 
+def in_story_order(bound):
+    """Order bound profiles as PROFILES does, whatever the order of --scope.
+
+    `concurrent` attaches them in this order, and each trace samples the
+    daemon with every earlier context loaded. The test-free profile comes
+    last, so the budgeted rows hold the same three implementations as the
+    calibration's three private gopls processes.
+    """
+    return {name: bound[name] for name in PROFILES if name in bound}
+
+
 def bind_profiles(args, prepared, repository, work, system):
     """Bind every supplied profile; report each pinned profile that is missing or incomplete with its remedy."""
     bound, blocked = {}, {}
@@ -971,6 +982,7 @@ def bind_profiles(args, prepared, repository, work, system):
     for name in PROFILES:
         if name not in bound:
             blocked.setdefault(name, {"reason": "not supplied or not bound", "remedy": remedy(name)})
+    bound = in_story_order(bound)
     rows = {name: {"analysisTarget": profile.spec["target"], "tags": profile.spec["tags"],
                    "indexTests": profile.spec["indexTests"],
                    "mode": "host-target analysis" if profile.spec["target"] == system["target"]

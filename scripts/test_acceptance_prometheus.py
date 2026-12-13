@@ -316,6 +316,14 @@ class PerformanceTests(unittest.TestCase):
         measured, missing = prometheus.worst_metrics(self.rows(), {})
         self.assertEqual(prometheus.performance_verdict(measured, self.budget(), "c", started, missing)[0], "BLOCKED")
 
+    def test_the_test_free_profile_attaches_after_the_budgeted_ones(self):
+        bound = {name: name for name in reversed(prometheus.PROFILES)}
+        ordered = list(prometheus.in_story_order(bound))
+        self.assertEqual(ordered[:3], list(prometheus.BUDGETED_PROFILES))
+        self.assertEqual(ordered[-1], prometheus.WITHOUT_TESTS)
+        self.assertEqual(list(prometheus.in_story_order({prometheus.WITHOUT_TESTS: 1, "dedupe-labels": 2})),
+                         ["dedupe-labels", prometheus.WITHOUT_TESTS])
+
     def test_a_calibration_that_misses_a_metric_freezes_nothing(self):
         with self.assertRaises(prometheus.Blocked):
             prometheus.calibrated_values({"navigation": self.rows(), "recovery": {}})
