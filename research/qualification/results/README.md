@@ -150,6 +150,11 @@ the raw file.
 
 ## Reproduction
 
+A record that names local directories, such as an SDK or a per-profile
+module cache, is published with one `--name-prefix DIRECTORY=NAME` per
+directory. Paths at or below it appear as `<NAME>/rest`; any other local path
+still stops the publication.
+
 First prepare the selected corpus and independent oracle as described in
 [`docs/development.md`](../../../docs/development.md). Use fresh private raw
 paths outside the repository. The placeholders below name the prepared fixture,

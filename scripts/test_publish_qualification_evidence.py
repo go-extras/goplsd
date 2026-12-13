@@ -91,6 +91,38 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(result["project"], {"available": True})
         self.assertEqual(result["publication"]["redactedFields"], ["project.resolvedRoot", "project.root"])
 
+    def test_names_local_directories_and_still_rejects_other_paths(self):
+        prefixes = {"/srv/run/go": "analysis-sdk", "/srv/run/go1275/go": "alternate-sdk", "/srv/run/work/": "work"}
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "raw.json"
+            source.write_text(json.dumps({
+                "sdk": {"path": "/srv/run/go/bin/go", "goPaths": ["/srv/run/go/bin/go"]},
+                "alternate": {"path": "/srv/run/go1275/go/bin/go"},
+                "caches": {"/srv/run/work/profile-a/modcache": "error: open /srv/run/work/profile-a/x: denied"},
+                "root": "/srv/run/go",
+                "sibling": "/srv/run/gopher/file",
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "private machine value at sibling"):
+                publication.publish(source, prefixes)
+            record = json.loads(source.read_text(encoding="utf-8"))
+            del record["sibling"]
+            source.write_text(json.dumps(record), encoding="utf-8")
+            result = publication.publish(source, prefixes)
+
+        self.assertEqual(result["sdk"], {"path": "<analysis-sdk>/bin/go", "goPaths": ["<analysis-sdk>/bin/go"]})
+        self.assertEqual(result["alternate"], {"path": "<alternate-sdk>/bin/go"})
+        self.assertEqual(result["caches"], {"<work>/profile-a/modcache": "error: open <work>/profile-a/x: denied"})
+        self.assertEqual(result["root"], "<analysis-sdk>")
+        self.assertEqual(result["publication"]["namedPrefixes"], ["alternate-sdk", "analysis-sdk", "work"])
+
+    def test_rejects_an_invalid_prefix_name(self):
+        for prefixes in ({"/srv/run": "Work Dir"}, {"/srv/run": "a/b"}, {"/": "root"}):
+            with self.subTest(prefixes=prefixes), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "raw.json"
+                source.write_text("{}", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    publication.publish(source, prefixes)
+
     def test_compresses_the_same_record_to_the_same_file(self):
         record = {"status": "PASS", "samples": [1, 2]}
         with tempfile.TemporaryDirectory() as directory:
