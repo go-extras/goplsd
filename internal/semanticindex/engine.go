@@ -167,6 +167,8 @@ type Engine struct {
 	number             uint64
 	builds             int
 	totals             Work
+	// checkHooks, when a test sets it, observes the checks of builds.
+	checkHooks *checkHooks
 }
 
 type publishRequest struct {
@@ -604,10 +606,11 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 		}
 	}
 	stats := builder.stats
+	cpu := newCPUSlots()
 	batch := packageBatch{fset: token.NewFileSet(), packages: make(map[string]*types.Package), artifacts: make(map[string]*artifact),
 		sourceImports: make(map[string]packageVersion), readSources: builder.readSources,
 		packagePaths: make(map[string]string, len(order)), stats: stats, sizes: e.sizes, layout: e.layout, goHeaders: goHeaders,
-		vendorRoot: builder.vendorRoot, checkedPending: make(map[string]*artifact), facts: newFactJobs()}
+		vendorRoot: builder.vendorRoot, checkedPending: make(map[string]*artifact), facts: newFactJobs(cpu)}
 	defer func() {
 		// The caller publishes and saves the artifacts, so their facts must be
 		// complete. A failed build waits as well: the jobs read its types.
@@ -615,18 +618,6 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 			result, checked, resultErr = nil, nil, err
 		}
 	}()
-	// The checker reports an import failure as text, so a failed export list
-	// is kept to return ErrInputsChanged or a cancellation as itself.
-	var exportErr error
-	if exports != nil {
-		batch.compilerExport = func(path string) (string, error) {
-			export, err := exports.path(ctx, stats, path)
-			if err != nil && exportErr == nil {
-				exportErr = err
-			}
-			return export, err
-		}
-	}
 	for _, input := range order {
 		path, err := packagePath(input)
 		if err != nil {
@@ -637,95 +628,31 @@ func (e *Engine) build(ctx context.Context, order []packageInput, handoffs []*sn
 	keys := make(map[string]string, len(order))
 	set := make(packageSet, len(order))
 	pending := &pendingDependencies{engine: e, builder: builder, batch: &batch, exports: exports, order: order, set: set,
-		restored: make(map[string]*artifact)}
+		cpu: cpu, considered: make([]bool, len(order)), restored: make(map[string]*artifact)}
+	checks := newDispatcher(ctx, e, order, handoffs, builder, &batch, keys, pending, cpu)
+	if exports != nil {
+		batch.compilerExport = func(path string) (string, error) {
+			export, err := exports.path(ctx, stats, path)
+			if err != nil {
+				checks.noteExportErr(err)
+			}
+			return export, err
+		}
+	}
 	batch.completePending = func() error {
-		err := pending.complete(ctx)
-		if err != nil && exportErr == nil {
-			exportErr = err
+		err := pending.complete(ctx, len(order))
+		if err != nil {
+			checks.noteExportErr(err)
 		}
 		return err
 	}
-	ahead := newParseAhead(builder, order, batch.fset)
-	defer ahead.stop()
-	for i, input := range order {
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err
-		}
-		version, err := builder.version(input, keys)
-		if err != nil {
-			return nil, nil, err
-		}
-		key := version.key
-		payload := e.artifacts[key]
-		if payload == nil {
-			payload = handoffArtifact(handoffs, input.ImportPath, key)
-		}
-		persist := e.persister != nil && e.reuse
-		// A dependency outside the checkout is loaded from its compiler
-		// export, which the store never holds, so looking it up could only miss.
-		compilerExport := input.DepOnly && (input.Export != "" || input.ExportPending) && !builder.observes(input.Dir)
-		if payload == nil && persist && !compilerExport {
-			payload = e.persister.restore(ctx, key, stats)
-			if err := pinRestored(builder, payload, version); err != nil {
-				return nil, nil, err
-			}
-		}
-		if payload == nil {
-			stats.Misses++
-			reason := "new-package"
-			if !e.reuse {
-				reason = "isolated-package"
-			} else if old := e.base[input.ImportPath].artifact; old != nil {
-				reason = "dependency"
-				if old.local != version.local {
-					reason = "local-input"
-				}
-			}
-			stats.MissReasons[reason]++
-			if compilerExport {
-				payload = &artifact{key: version.key, local: version.local, compilerExport: input.Export,
-					exportPending: input.ExportPending}
-				batch.sourceImports[input.ImportPath] = version
-			} else {
-				ahead.miss(i)
-				if parsed := ahead.take(i, stats); parsed != nil {
-					version.sources, version.files = parsed.sources, parsed.files
-				} else if err := builder.readSources(version.sources); err != nil {
-					return nil, nil, err
-				}
-				payload, err = batch.check(version)
-				if err != nil {
-					if exportErr != nil {
-						return nil, nil, exportErr
-					}
-					return nil, nil, fmt.Errorf("check %s: %w", input.ImportPath, err)
-				}
-			}
-			payload.dependency = builder.dependencySource(input)
-			api, known := batch.apiDigests[input.ImportPath]
-			payload.importerKey, err = version.importerKey(api, known, stats)
-			if err != nil {
-				return nil, nil, err
-			}
-			// A compiler export names a build cache file that may be trimmed
-			// before the next daemon starts, so only checked facts persist.
-			if persist && payload.compilerExport == "" && !payload.exportPending {
-				checked = append(checked, payload)
-			}
-		} else {
-			ahead.hit(i)
-			stats.Hits++
-			if payload.sourceExports || payload.compilerExport != "" || payload.exportPending {
-				// Facts still match. Only a checker importing this package needs its source.
-				batch.sourceImports[input.ImportPath] = version
-			}
-		}
-		keys[input.ImportPath] = payload.importerKey
-		batch.artifacts[input.ImportPath] = payload
-		set[input.ImportPath] = binding{artifact: payload, workspace: !input.DepOnly,
-			packagePath: batch.packagePaths[input.ImportPath]}
+	batch.checks = checks
+	checked, err := checks.run()
+	batch.checks = nil
+	if err != nil {
+		return nil, nil, err
 	}
-	if err := pending.complete(ctx); err != nil {
+	if err := pending.complete(ctx, len(order)); err != nil {
 		return nil, nil, err
 	}
 	// These pending dependencies were checked from source because the build
@@ -756,26 +683,33 @@ type pendingDependencies struct {
 	exports *compilerExportList
 	order   []packageInput
 	set     packageSet
-	// next is the first position in order that was not considered yet.
-	next int
+	cpu     cpuSlots
+	// considered marks the positions in order that complete has handled, and
+	// next is the first position it has not.
+	considered []bool
+	next       int
 	// restored holds, by import path, the artifacts taken from the store.
 	restored map[string]*artifact
+	// failure is the earliest pending dependency whose completion failed.
+	failure *buildFailure
 }
 
-// complete handles the packages of order that the build has keyed so far. It
-// takes the artifact of each pending dependency without an export from the
-// store or checks the dependency from source. Every one of them is needed
-// before publication, so the first checker that imports one completes them
-// all, in the order of the graph.
-func (d *pendingDependencies) complete(ctx context.Context) error {
+// complete handles the packages of order before limit that the build has
+// keyed so far. It takes the artifact of each pending dependency without an
+// export from the store or checks the dependency from source. Every one of
+// them is needed before publication, so the first checker that imports one
+// completes them all, in the order of the graph.
+func (d *pendingDependencies) complete(ctx context.Context, limit int) error {
 	var uncached []packageInput
-	for ; d.next < len(d.order); d.next++ {
-		input := d.order[d.next]
+	var positions []int
+	for i := d.next; i < limit; i++ {
+		input := d.order[i]
 		pkg, keyed := d.set[input.ImportPath]
-		if !keyed {
-			break
+		if d.considered[i] || !keyed {
+			continue
 		}
 		if pkg.artifact == nil || !pkg.artifact.exportPending {
+			d.considered[i] = true
 			continue
 		}
 		if d.exports != nil {
@@ -784,14 +718,20 @@ func (d *pendingDependencies) complete(ctx context.Context) error {
 				return err
 			}
 			if export != "" {
+				d.considered[i] = true
 				continue
 			}
 		}
 		// It has to be checked from source, which parseAhead may now prepare.
+		d.considered[i] = true
 		input.ExportPending = false
 		uncached = append(uncached, input)
+		positions = append(positions, i)
 	}
-	ahead := newParseAhead(d.builder, uncached, d.batch.fset)
+	for d.next < len(d.order) && d.considered[d.next] {
+		d.next++
+	}
+	ahead := newParseAhead(d.builder, uncached, d.batch.fset, d.cpu)
 	defer ahead.stop()
 	for i, input := range uncached {
 		if err := ctx.Err(); err != nil {
@@ -800,7 +740,7 @@ func (d *pendingDependencies) complete(ctx context.Context) error {
 		stub := d.set[input.ImportPath].artifact
 		restored, err := d.restore(ctx, input, stub)
 		if err != nil {
-			return err
+			return d.fail(positions[i], err)
 		}
 		if restored {
 			ahead.hit(i)
@@ -808,10 +748,18 @@ func (d *pendingDependencies) complete(ctx context.Context) error {
 		}
 		ahead.miss(i)
 		if err := d.batch.checkPending(stub, input.ImportPath, ahead.take(i, d.batch.stats)); err != nil {
-			return fmt.Errorf("check %s: %w", input.ImportPath, err)
+			return d.fail(positions[i], fmt.Errorf("check %s: %w", input.ImportPath, err))
 		}
 	}
 	return nil
+}
+
+// fail records the failure of the pending dependency at position and returns it.
+func (d *pendingDependencies) fail(position int, err error) error {
+	if d.failure == nil || position < d.failure.position {
+		d.failure = &buildFailure{position: position, err: err}
+	}
+	return err
 }
 
 // restore replaces stub with the checked artifact that the store holds for

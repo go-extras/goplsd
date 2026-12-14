@@ -132,7 +132,7 @@ func TestParseAheadFollowsMisses(t *testing.T) {
 	builder := &keyBuilder{ctx: t.Context(), root: root, workspace: inputs.Entries, stats: &stats}
 	fset := token.NewFileSet()
 
-	ahead := newParseAhead(builder, order, fset)
+	ahead := newParseAhead(builder, order, fset, newCPUSlots())
 	defer ahead.stop()
 	for i := range parseAheadAfter - 1 {
 		ahead.miss(i)

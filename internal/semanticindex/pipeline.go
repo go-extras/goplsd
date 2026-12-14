@@ -11,10 +11,12 @@ import (
 	"sync"
 )
 
-// A build checks packages one after another, because the key of a package
-// covers the API of its imports. Two parts of the work do not wait for that
-// order and run beside the checks: reading and parsing the packages that
-// follow, and indexing the facts of the packages already checked.
+// The key of a package covers the API of its imports, so a build checks a
+// package only after its imports. Packages that do not depend on each other
+// are checked at the same time; see dispatcher. Two other parts of the work
+// run beside the checks: indexing the facts of the packages already checked,
+// and reading and parsing the pending dependencies that the dispatcher checks
+// one at a time. All three share the CPU slots of the build.
 
 const (
 	// parseAheadAfter is the number of packages in a row that a build must
@@ -24,13 +26,38 @@ const (
 	// parseAheadBytes bounds the source bytes of packages that are parsed but
 	// not yet checked. Their syntax trees take several times as much memory.
 	parseAheadBytes = 2 << 20
-	maxPipelineJobs = 4
 )
 
-// pipelineJobs returns how many jobs may run beside the checks, or 0 when the
-// process has one CPU.
-func pipelineJobs() int {
-	return min(runtime.GOMAXPROCS(0)-1, maxPipelineJobs)
+// cpuSlots bounds the goroutines of a build that compute at once: checks,
+// parses ahead, and fact jobs each hold a slot while they run, and give it
+// back before they wait for anything. It is nil when the process has one CPU.
+// A build then checks one package at a time, indexes its facts during the
+// check, and parses nothing ahead.
+type cpuSlots chan struct{}
+
+func newCPUSlots() cpuSlots {
+	cpus := runtime.GOMAXPROCS(0)
+	if cpus < 2 {
+		return nil
+	}
+	return make(cpuSlots, cpus)
+}
+
+func (c cpuSlots) acquire() {
+	if c != nil {
+		c <- struct{}{}
+	}
+}
+
+func (c cpuSlots) release() {
+	if c != nil {
+		<-c
+	}
+}
+
+// workers returns how many packages a build checks at once.
+func (c cpuSlots) workers() int {
+	return max(cap(c), 1)
 }
 
 // parseSource parses a file as every check of a package needs it.
@@ -49,15 +76,18 @@ type parsedPackage struct {
 	stats   Work
 }
 
-// parseAhead reads and parses the packages that a build is about to check.
-// Only the goroutine of the build calls its methods.
+// parseAhead reads and parses the packages that a build is about to check one
+// at a time, in the order it gives: the pending dependencies that the
+// dispatcher checks from source. The workers of a build read and parse their
+// own packages, so the build itself does not parse ahead. Only the dispatcher
+// calls its methods.
 type parseAhead struct {
 	builder keyBuilder
 	order   []packageInput
 	fset    *token.FileSet
 	cancel  context.CancelFunc
 	jobs    sync.WaitGroup
-	slots   chan struct{}
+	cpu     cpuSlots
 	parsed  map[int]*parsedPackage
 	next    int
 	bytes   int64
@@ -66,13 +96,11 @@ type parseAhead struct {
 
 // newParseAhead returns nil when nothing can run beside the checks, or when
 // the build has no inventory that names and verifies the sources in advance.
-func newParseAhead(builder *keyBuilder, order []packageInput, fset *token.FileSet) *parseAhead {
-	workers := pipelineJobs()
-	if workers < 1 || builder.workspace == nil {
+func newParseAhead(builder *keyBuilder, order []packageInput, fset *token.FileSet, cpu cpuSlots) *parseAhead {
+	if cpu == nil || builder.workspace == nil {
 		return nil
 	}
-	a := &parseAhead{builder: *builder, order: order, fset: fset,
-		slots: make(chan struct{}, workers), parsed: make(map[int]*parsedPackage)}
+	a := &parseAhead{builder: *builder, order: order, fset: fset, cpu: cpu, parsed: make(map[int]*parsedPackage)}
 	a.builder.ctx, a.cancel = context.WithCancel(builder.ctx)
 	return a
 }
@@ -123,8 +151,8 @@ func (a *parseAhead) miss(i int) {
 		a.bytes += pkg.size
 		a.jobs.Go(func() {
 			defer close(pkg.done)
-			a.slots <- struct{}{}
-			defer func() { <-a.slots }()
+			a.cpu.acquire()
+			defer a.cpu.release()
 			builder := a.builder
 			builder.stats = &pkg.stats
 			if pkg.err = builder.readSources(pkg.sources); pkg.err != nil {
@@ -157,7 +185,10 @@ func (a *parseAhead) take(i int, stats *Work) *parsedPackage {
 // sums over the jobs, so they can exceed the elapsed time.
 func (m *Work) addJob(job Work) {
 	m.LogicalBytesRead += job.LogicalBytesRead
+	m.BytesHashed += job.BytesHashed
 	m.Parses += job.Parses
+	m.TypeChecks += job.TypeChecks
+	m.SerialBytes += job.SerialBytes
 	m.FactBytes += job.FactBytes
 	for stage, elapsed := range job.StageNanos {
 		m.StageNanos[stage] += elapsed
@@ -167,23 +198,25 @@ func (m *Work) addJob(job Work) {
 // factJobs indexes the facts of checked packages beside the checks that
 // follow. No later check reads them.
 type factJobs struct {
+	// slots bounds the jobs, and so the syntax and types they hold. A job
+	// also needs a CPU slot to run.
 	slots chan struct{}
+	cpu   cpuSlots
 	jobs  sync.WaitGroup
 	mu    sync.Mutex
 	stats Work
 	err   error
-	// loading excludes the jobs while the build decodes export data, which
-	// can add declarations to a package that a job is reading.
+	// loading excludes the jobs while the build decodes export data that can
+	// add declarations to a package a job is reading; see packageBatch.load.
 	loading sync.RWMutex
 }
 
 // newFactJobs returns nil when nothing can run beside the checks.
-func newFactJobs() *factJobs {
-	workers := pipelineJobs()
-	if workers < 1 {
+func newFactJobs(cpu cpuSlots) *factJobs {
+	if cpu == nil {
 		return nil
 	}
-	return &factJobs{slots: make(chan struct{}, workers), stats: Work{StageNanos: make(map[string]int64)}}
+	return &factJobs{slots: make(chan struct{}, cap(cpu)), cpu: cpu, stats: Work{StageNanos: make(map[string]int64)}}
 }
 
 // run calls index, at once when f is nil and otherwise in a job of its own.
@@ -193,9 +226,17 @@ func (f *factJobs) run(stats *Work, index func(*Work) error) error {
 	if f == nil {
 		return index(stats)
 	}
+	f.submit(index)
+	return nil
+}
+
+// submit starts index as a job; wait reports its failure.
+func (f *factJobs) submit(index func(*Work) error) {
 	f.slots <- struct{}{}
 	f.jobs.Go(func() {
 		defer func() { <-f.slots }()
+		f.cpu.acquire()
+		defer f.cpu.release()
 		job := Work{StageNanos: make(map[string]int64)}
 		f.loading.RLock()
 		err := index(&job)
@@ -205,7 +246,6 @@ func (f *factJobs) run(stats *Work, index func(*Work) error) error {
 		f.stats.addJob(job)
 		f.err = errors.Join(f.err, err)
 	})
-	return nil
 }
 
 // decode calls load while no job reads a package.

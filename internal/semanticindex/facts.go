@@ -322,6 +322,9 @@ type packageBatch struct {
 	// facts indexes the facts of checked packages beside later checks. A
 	// batch without it indexes them during the check.
 	facts *factJobs
+	// checks runs the checks of a build on workers; see dispatcher. A batch
+	// without it checks one package at a time.
+	checks *dispatcher
 }
 
 type importer struct {
@@ -340,6 +343,14 @@ func (i importer) Import(path string) (*types.Package, error) {
 	return pkg, err
 }
 
+// load returns the package at path for a checker. A batch keeps one package
+// for each path, so every checker that imports it gets the same types.
+//
+// The export data of a package is deep: it holds the declarations of other
+// packages that its API uses. Decoding it adds those to the packages already
+// in b.packages, which completes or extends a package that another export
+// populated in part, or creates such a part. While other checks run, see
+// prepareDecode, no decode may change a package that they can reach.
 func (b *packageBatch) load(path string) (*types.Package, error) {
 	// Loading another export can populate part of this package in the shared
 	// identity map. Complete that same package before serving it as an import.
@@ -366,8 +377,12 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		}
 		pkg, _, err := b.checkTypes(version, nil)
 		b.stats.elapsed("source-import", start)
+		if err != nil {
+			// The next import checks it again and fails the same way.
+			return nil, err
+		}
 		delete(b.sourceImports, path)
-		return pkg, err
+		return pkg, nil
 	}
 	export := dependency.compilerExport
 	if export == "" && dependency.exportPending && b.compilerExport != nil {
@@ -378,14 +393,35 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 	}
 	if export == "" && dependency.exportPending {
 		if b.completePending != nil {
-			if err := b.completePending(); err != nil {
-				return nil, err
-			}
+			// Another pending dependency can fail after this one is checked.
+			// The build reports that failure at its own position, so it does
+			// not fail the import of this one.
+			noted := b.checks.exportErr()
+			err := b.completePending()
 			if !b.artifacts[path].exportPending {
+				b.checks.resetExportErr(noted)
 				return b.load(path)
+			}
+			if err != nil {
+				return nil, err
 			}
 		}
 		return b.loadSourceFallback(path, start, errors.New("dependency has no compiler export"))
+	}
+	shared, err := b.prepareDecode(path)
+	if err != nil {
+		return nil, err
+	}
+	// A pending dependency that prepareDecode completed may have imported it.
+	if pkg := b.packages[path]; pkg != nil && pkg.Complete() {
+		return pkg, nil
+	}
+	decode := func(read func()) {
+		if shared {
+			b.facts.decode(read)
+		} else {
+			read()
+		}
 	}
 	if export != "" {
 		file, err := os.Open(export) // #nosec G304 -- go list reported this compiler export for the build's graph.
@@ -400,7 +436,7 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		decoded := maps.Clone(b.packages)
 		var pkg *types.Package
 		var readErr error
-		b.facts.decode(func() { pkg, readErr = gcexportdata.Read(reader, b.fset, decoded, path) })
+		decode(func() { pkg, readErr = gcexportdata.Read(reader, b.fset, decoded, path) })
 		loadErr := errors.Join(readErr, file.Close())
 		b.stats.CompilerExportLoads++
 		b.stats.CompilerExportBytes += counted.bytes
@@ -413,10 +449,46 @@ func (b *packageBatch) load(path string) (*types.Package, error) {
 		return pkg, nil
 	}
 	var pkg *types.Package
-	var err error
-	b.facts.decode(func() { pkg, err = readLocalExport(dependency.exports, b.fset, b.packages, path) })
+	decode(func() { pkg, err = readLocalExport(dependency.exports, b.fset, b.packages, path) })
 	b.stats.elapsed("rehydration", start)
 	return pkg, err
+}
+
+// prepareDecode readies b.packages for decoding the export data of path. It
+// reports whether the decode can change a package that already exists, in
+// which case it must exclude every reader of packages.
+//
+// Without other checks running, a decode works as in a build that checks one
+// package at a time, and only fact jobs must wait. Otherwise prepareDecode
+// first loads the dependencies of path, so that the decode finds everything
+// it refers to in complete packages and only creates the package at path. If
+// that package exists in part, or a dependency fails to load as its own
+// package, the decode waits until every other check is paused in an import.
+func (b *packageBatch) prepareDecode(path string) (bool, error) {
+	if b.checks == nil || b.checks.alone() {
+		return true, nil
+	}
+	noted := b.checks.exportErr()
+	for _, dependency := range b.checks.dependencies(path) {
+		// A canceled build loads nothing more; a decode in progress ends.
+		if err := b.checks.ctx.Err(); err != nil {
+			return true, err
+		}
+		if _, err := b.load(dependency); err != nil {
+			// The deep export of path may still serve the import, as it
+			// does in a build that checks one package at a time, so this
+			// failure is not the check's.
+			b.checks.resetExportErr(noted)
+			return true, b.checks.quiesceFor(path)
+		}
+	}
+	if err := b.checks.ctx.Err(); err != nil {
+		return true, err
+	}
+	if b.packages[path] == nil {
+		return false, nil
+	}
+	return true, b.checks.quiesceFor(path)
 }
 
 func (b *packageBatch) importSource(dependency *artifact, path string) (packageVersion, error) {
@@ -445,8 +517,12 @@ func (b *packageBatch) loadSourceFallback(path string, start time.Time, cause er
 	}
 	pkg, _, err := b.checkTypes(version, nil)
 	b.stats.elapsed("compiler-export-fallback", start)
+	if err != nil {
+		// The next import checks it again and fails the same way.
+		return nil, err
+	}
 	delete(b.sourceImports, path)
-	return pkg, err
+	return pkg, nil
 }
 
 // checkPending checks a pending dependency without a compiler export from
@@ -477,26 +553,22 @@ func (b *packageBatch) checkPending(dependency *artifact, path string, parsed *p
 	return nil
 }
 
-// digestAPI records the digest of pkg's API, which keys its importers.
+// digestAPI returns the digest of pkg's API, which keys its importers.
 // Importers depend on the package's API, not on where it is declared or on
 // how its imports were loaded: their facts name imported objects by package
 // and object path. A package checked against restored imports must give its
 // importers the same key as the same package checked against checked ones,
 // and a line added above a declaration must not rebuild every importer.
-func (b *packageBatch) digestAPI(path string, pkg *types.Package) error {
+func digestAPI(pkg *types.Package, stats *Work) ([sha256.Size]byte, error) {
 	start := time.Now()
-	defer b.stats.elapsed("api-digest", start)
+	defer stats.elapsed("api-digest", start)
 	sum := sha256.New()
 	counted := &countingWriter{writer: sum}
 	if err := writeAPI(counted, pkg); err != nil {
-		return err
+		return [sha256.Size]byte{}, err
 	}
-	b.stats.BytesHashed += counted.bytes
-	if b.apiDigests == nil {
-		b.apiDigests = make(map[string][sha256.Size]byte)
-	}
-	b.apiDigests[path] = [sha256.Size]byte(sum.Sum(nil))
-	return nil
+	stats.BytesHashed += counted.bytes
+	return [sha256.Size]byte(sum.Sum(nil)), nil
 }
 
 type countingWriter struct {
@@ -511,24 +583,74 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 }
 
 func (b *packageBatch) check(version packageVersion) (*artifact, error) {
-	result := &artifact{key: version.key, local: version.local}
-	if version.input.ImportPath == "unsafe" {
-		return result, nil
-	}
-	pkg, info, err := b.checkTypes(version, result)
+	checked, err := b.checkPackage(version, importer{b, version.input.ImportMap}, b.importsSourceExports, b.stats)
 	if err != nil {
 		return nil, err
 	}
+	b.record(version.input.ImportPath, checked)
+	if checked.index != nil {
+		if err := b.facts.run(b.stats, checked.index); err != nil {
+			return nil, err
+		}
+	}
+	return checked.artifact, nil
+}
+
+// importsSourceExports reports whether the batch imports the package at path
+// from its source.
+func (b *packageBatch) importsSourceExports(path string) bool {
+	dependency := b.artifacts[path]
+	return dependency != nil && dependency.sourceExports
+}
+
+// checkedPackage is the result of checkPackage.
+type checkedPackage struct {
+	artifact *artifact
+	// pkg serves the importers of the package. It is nil for unsafe.
+	pkg *types.Package
+	// api is the digest of the package's API when apiKnown; see digestAPI.
+	api      [sha256.Size]byte
+	apiKnown bool
+	// index fills the facts of artifact, or is nil when it keeps none. A
+	// batch runs it with facts.run.
+	index func(*Work) error
+}
+
+// record adds a package checked from source to the batch.
+func (b *packageBatch) record(path string, checked checkedPackage) {
+	if checked.pkg != nil {
+		b.packages[path] = checked.pkg
+	}
+	if checked.apiKnown {
+		if b.apiDigests == nil {
+			b.apiDigests = make(map[string][sha256.Size]byte)
+		}
+		b.apiDigests[path] = checked.api
+	}
+}
+
+// checkPackage checks version and builds its artifact without changing the
+// batch, so a worker can run it beside other checks: imports come from imp,
+// sourceExports reports which imported packages come from source, and the
+// counters go to stats.
+func (b *packageBatch) checkPackage(version packageVersion, imp types.Importer, sourceExports func(string) bool, stats *Work,
+) (checkedPackage, error) {
+	result := &artifact{key: version.key, local: version.local}
+	checked := checkedPackage{artifact: result}
+	if version.input.ImportPath == "unsafe" {
+		return checked, nil
+	}
+	pkg, info, err := b.typeCheck(version, result, imp, stats)
+	if err != nil {
+		return checkedPackage{}, err
+	}
+	checked.pkg = pkg
 	start := time.Now()
 	// A deep export can also embed declarations from a dependency. Keep the
 	// same type-checked package graph for all consumers of a source-only export.
-	for _, imported := range pkg.Imports() {
-		if dependency := b.artifacts[imported.Path()]; dependency != nil && dependency.sourceExports {
-			result.sourceExports = true
-			break
-		}
-	}
-	result.sourceExports = result.sourceExports || needsSourceExports(pkg)
+	result.sourceExports = slices.ContainsFunc(pkg.Imports(), func(imported *types.Package) bool {
+		return sourceExports(imported.Path())
+	}) || needsSourceExports(pkg)
 	if !result.sourceExports {
 		var encoded bytes.Buffer
 		err := writeLocalExport(&encoded, b.fset, pkg)
@@ -538,24 +660,25 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 			// representation exceeds our bounds, import it from source.
 			result.sourceExports = true
 		case err != nil:
-			return nil, err
+			return checkedPackage{}, err
 		default:
 			result.exports = encoded.Bytes()
-			b.stats.SerialBytes += int64(len(result.exports))
+			stats.SerialBytes += int64(len(result.exports))
 		}
 	}
-	b.stats.elapsed("export-serialization", start)
+	stats.elapsed("export-serialization", start)
 	if result.sourceExports && strings.HasPrefix(version.identity.Directory, "external:") {
 		result.pinned = pinSources(version.sources)
 	}
 	// Only an observed package's importer key uses the digest.
 	if !result.sourceExports && version.observed {
-		if err := b.digestAPI(version.input.ImportPath, pkg); err != nil {
-			return nil, err
+		if checked.api, err = digestAPI(pkg, stats); err != nil {
+			return checkedPackage{}, err
 		}
+		checked.apiKnown = true
 	}
 	if info != nil {
-		err := b.facts.run(b.stats, func(stats *Work) error {
+		checked.index = func(stats *Work) error {
 			start := time.Now()
 			plain := &plainFacts{}
 			plain.index(b.fset, version.sources, info, pkg, b.packagePaths)
@@ -573,12 +696,9 @@ func (b *packageBatch) check(version packageVersion) (*artifact, error) {
 			stats.elapsed("layout-encoding", start)
 			result.facts = dense
 			return nil
-		})
-		if err != nil {
-			return nil, err
 		}
 	}
-	return result, nil
+	return checked, nil
 }
 
 // parseSources parses the files of one package.
@@ -599,10 +719,22 @@ func parseSources(fset *token.FileSet, sources []source, stats *Work) ([]*ast.Fi
 // A cache-hit dependency only needs Go types during import. Its published
 // facts and headers were already checked against the current artifact key.
 func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*types.Package, *types.Info, error) {
+	pkg, info, err := b.typeCheck(version, result, importer{b, version.input.ImportMap}, b.stats)
+	if err != nil {
+		return nil, nil, err
+	}
+	b.packages[version.input.ImportPath] = pkg
+	return pkg, info, nil
+}
+
+// typeCheck parses and checks version with imports from imp, and adds the
+// work to stats. It changes neither the batch nor its packages.
+func (b *packageBatch) typeCheck(version packageVersion, result *artifact, imp types.Importer, stats *Work,
+) (*types.Package, *types.Info, error) {
 	files := version.files
 	if files == nil {
 		var err error
-		if files, err = parseSources(b.fset, version.sources, b.stats); err != nil {
+		if files, err = parseSources(b.fset, version.sources, stats); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -628,18 +760,17 @@ func (b *packageBatch) checkTypes(version packageVersion, result *artifact) (*ty
 	}
 	// Without facts to index, only the declarations matter. gopls leaves out
 	// the function bodies of such packages too.
-	config := types.Config{Importer: importer{b, version.input.ImportMap}, Sizes: b.sizes, IgnoreFuncBodies: b.declarationsOnly || info == nil}
+	config := types.Config{Importer: imp, Sizes: b.sizes, IgnoreFuncBodies: b.declarationsOnly || info == nil}
 	if m := version.input.Module; m != nil && m.GoVersion != "" {
 		config.GoVersion = "go" + m.GoVersion
 	}
 	start := time.Now()
-	b.stats.TypeChecks++
+	stats.TypeChecks++
 	pkg, err := config.Check(version.input.ImportPath, b.fset, files, info)
-	b.stats.elapsed("type-check", start)
+	stats.elapsed("type-check", start)
 	if err != nil {
 		return nil, nil, err
 	}
-	b.packages[version.input.ImportPath] = pkg
 	return pkg, info, nil
 }
 

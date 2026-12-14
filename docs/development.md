@@ -2428,13 +2428,32 @@ that holds its own `go.mod` reuses a cached profile. A hybrid binding checks
 its resolution before and after each native request, so a cgo profile served
 natively depends on this evidence for its warm latency.
 
-A build checks packages in dependency order, one at a time, because the key of
-a package covers the API of its imports. Up to four jobs run beside the checks.
-After four misses in a row they read and parse the packages that follow, within
-2 MiB of source, and they index the facts of packages already checked. Export
-data is decoded only while no such job runs, since decoding can add
-declarations to a package that a job reads. The stage times in `status` are sums
-over the jobs.
+A build keys a package once its imports are done, because the key covers the
+API of its imports. Each miss goes to one of `GOMAXPROCS` workers, which reads,
+parses and checks it, so packages that do not depend on each other are checked
+at the same time. One goroutine owns the state of the build: it keys the
+packages, loads every import that a worker's check asks for into one set of
+packages, and records the results. Other jobs index the facts of packages
+already checked. Checks and jobs share `GOMAXPROCS` CPU slots, and a check
+releases its slot while it waits for an import.
+
+Decoding export data can add declarations to a package that a check or a fact
+job reads. A decode that can change a package that already exists runs only
+while no fact job runs. Without other checks running, export data is decoded
+as in a build that checks one package at a time. While other checks run, the
+imports of a package are decoded before the package itself, so the decode only
+creates that package; a decode that would add to a package that exists in part
+waits until every other check waits for an import. This decodes whole
+dependency closures, one at a time on the goroutine that owns the build: 8
+packages that import different standard library packages loaded 221 compiler
+exports (6.2 MB) at `GOMAXPROCS` 8, against 8 (1.1 MB) at 1. In a graph that
+imports `net/http`, 187 loads took about as long as 4, since a deep export
+holds most of the same declarations, but the extra loads are a known cost.
+
+The keys, artifacts and failure of a build do not depend on the schedule: the
+input budget is charged in the order of the graph, and a failed build reports
+the earliest failing package in that order. The stage times in `status` are
+sums over the checks and jobs.
 
 The export listing asks only for packages whose exports the build cache
 already holds. A `go list -json=ImportPath,Stale,EmbedFiles` query over the same packages
@@ -2444,6 +2463,8 @@ as gopls checks them: only the declarations, because the index keeps no facts
 of these packages. When discovery deferred their exports, the first checker
 that imports one checks it, and every other such dependency the build has
 reached, in the order of the graph, so their sources can be parsed ahead too.
+These checks run one at a time on the goroutine that owns the build, and other
+checks wait for their imports meanwhile.
 Each becomes an artifact with its own export data, which the snapshot keeps
 and the store saves, so later builds do not read the dependency's source
 again.
