@@ -123,11 +123,16 @@ new generation.
 For disk sessions, these changes replace the cgo session and cache before a
 new result is accepted:
 
-- a checkout-owned C, C++, Objective-C, Fortran, assembly, SWIG, object, or
-  header input changes;
+- a tracked C, C++, Objective-C, Fortran, assembly, SWIG, object, or header
+  input is added, removed, or changed;
 - a Go source starts importing `"C"`;
 - the selected `CC`, `CXX`, or `FC` launcher changes;
 - a compiler command resolves to a different launcher because `PATH` changed.
+
+The cgo classifier skips file names that start with `_` or `.`, even if a
+source file includes that header. To put a checkout header under this check,
+rename it to a name without either prefix and update its `#include` directives.
+The next inventory sees the newly tracked header and replaces the session.
 
 The ordinary checkout freshness barrier still surrounds each admitted request.
 A racing source change rejects the result rather than publishing a mixed
@@ -146,8 +151,10 @@ location. The generated path can disappear when its private cache is removed.
 The current boundary is intentionally explicit:
 
 - headers outside the registered read roots, including SDK and system headers,
-  are treated as part of the compiler installation and are revalidated only
-  through the selected launcher;
+  are outside the freshness check. A header edit leaves the session and its
+  private build cache in place. Compiler revalidation checks the selected
+  launcher itself. After editing an external header, restart the embedded
+  disk session to get a fresh private build cache;
 - tools invoked indirectly by a compiler wrapper are not independently
   identified;
 - `pkg-config` runs as the Go command requests it, but its output is not part of
@@ -163,7 +170,7 @@ The current boundary is intentionally explicit:
 
 | Symptom | Meaning | Action |
 | --- | --- | --- |
-| `unsupported_index_profile` mentions `CGO_ENABLED=0` | A strict indexed client selected a cgo profile. | Use ordinary MCP, `--hybrid`, or `serve --engine`; do not weaken the profile. |
+| `unsupported_index_profile` mentions `CGO_ENABLED=0` | A strict indexed client selected a cgo profile. | Keep the cgo profile and remove `--indexed` from `mcp` or replace it with `--hybrid`. For an embedded session, also start the broker with `serve --engine`. |
 | `workspace_load_failed` reports a missing C compiler | `go env CC` selected a launcher that the effective service `PATH` cannot resolve. | Set an absolute `CC`, or fix the service `PATH` and restart it; then run `doctor` with the same profile. |
 | Package metadata reports missing headers or libraries | The selected compiler exists, but its build inputs are incomplete. | Install or select the required target inputs and keep the profile flags explicit. |
 | A C name resolves into a Go cache directory | gopls returned a generated Go location, not a C source definition. | Treat it as transient generated evidence; use a C-aware tool for C navigation. |
