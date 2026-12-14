@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -53,6 +54,98 @@ func TestIndexedCheckoutSourceProofFallback(t *testing.T) {
 	if _, err := ScanIndexedCheckout(canceled, options, got); err == nil {
 		t.Fatal("accepted canceled proof")
 	}
+}
+
+func TestCheckoutRechecksOneSavedSource(t *testing.T) {
+	c := qt.New(t)
+	_, root, before, index := smallLeafFixture(t, 128, 2)
+	options := before.reuseTree.scope
+	path := filepath.Join(root.Name(), "pkg-003", "input-0.go")
+	original := before.Entries[path]
+	write(t, path, "package leaf\nfunc changed() {}\n")
+	keepRacy(t, path)
+	want, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	got, ok, err := reuseCheckoutSnapshot(t.Context(), options, before)
+	c.Assert(err, qt.IsNil)
+	c.Assert(ok, qt.IsTrue)
+	c.Check(got.Revision, qt.Equals, want.Revision)
+	c.Check(maps.Equal(got.Entries, want.Entries), qt.IsTrue)
+	c.Check(got.Bytes, qt.Equals, want.Bytes)
+	c.Check(got.HashedBytes, qt.Equals, want.Entries[path].Size)
+	c.Check(got.ReusedBytes, qt.Equals, want.Bytes-got.HashedBytes)
+	c.Check(got.reuseTree.nodes[index].subtreeBytes, qt.Equals, got.Bytes)
+	c.Check(slices.Equal(got.reuseTree.nodes, want.reuseTree.nodes), qt.IsTrue)
+	c.Check(singleBulkTree(got.reuseTree), qt.IsTrue)
+	c.Check(before.Entries[path], qt.Equals, original)
+	c.Check(before.reuseTree.nodes[index].subtreeBytes, qt.Equals, before.Bytes)
+
+	// A second source can differ even when its size and timestamp match.
+	stamp := got.Entries[path].Modified
+	write(t, path, "package leaf\nfunc another() {}\n")
+	c.Assert(os.Chtimes(path, stamp, stamp), qt.IsNil)
+	write(t, filepath.Join(root.Name(), "pkg-120", "input-1.go"), "package p\n")
+	_, ok, err = reuseCheckoutSnapshot(t.Context(), options, got)
+	c.Assert(err, qt.IsNil)
+	c.Check(ok, qt.IsFalse)
+	want, err = Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	current, err := ScanIndexedCheckout(t.Context(), options, got)
+	c.Assert(err, qt.IsNil)
+	c.Check(current.Revision, qt.Equals, want.Revision)
+}
+
+func TestCheckoutEditRejectsDirectoryReplacement(t *testing.T) {
+	c := qt.New(t)
+	_, root, before, _ := smallLeafFixture(t, 128, 2)
+	options := before.reuseTree.scope
+	path := filepath.Join(root.Name(), "pkg-003", "input-0.go")
+	write(t, path, "package changed\n")
+	// Move both original files into a replacement directory. Every
+	// individual file still matches, but the revision includes the parent.
+	dir := filepath.Join(root.Name(), "pkg-120")
+	c.Assert(os.Rename(dir, dir+".old"), qt.IsNil)
+	c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
+	for _, file := range []string{"input-0.go", "input-1.go"} {
+		c.Assert(os.Rename(filepath.Join(dir+".old", file), filepath.Join(dir, file)), qt.IsNil)
+	}
+	c.Assert(os.Remove(dir+".old"), qt.IsNil)
+	_, ok, err := reuseCheckoutSnapshot(t.Context(), options, before)
+	c.Assert(err, qt.IsNil)
+	c.Check(ok, qt.IsFalse)
+	want, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(want.Entries[dir].DirectoryIdentity, qt.Not(qt.Equals), before.Entries[dir].DirectoryIdentity)
+	got, err := ScanIndexedCheckout(t.Context(), options, before)
+	c.Assert(err, qt.IsNil)
+	c.Check(got.Revision, qt.Equals, want.Revision)
+}
+
+func TestCheckoutEditChargesTheRestOfTheTree(t *testing.T) {
+	c := qt.New(t)
+	_, root, before, _ := smallLeafFixture(t, 128, 2)
+	options := before.reuseTree.scope
+	options.MaxBytes = before.Bytes
+	before = PrepareReuse(options, before)
+	file := filepath.Join(root.Name(), "pkg-003", "input-0.go")
+	write(t, file, "package larger\n")
+	_, ok, err := reuseCheckoutSnapshot(t.Context(), options, before)
+	c.Assert(err, qt.IsNil)
+	c.Check(ok, qt.IsFalse)
+	_, err = ScanIndexedCheckout(t.Context(), options, before)
+	assertCode(t, err, contract.CodeResourceExhausted)
+
+	// An atomic replacement that fits can still reuse the topology.
+	write(t, file+".tmp", "package p\n")
+	c.Assert(os.Rename(file+".tmp", file), qt.IsNil)
+	got, ok, err := reuseCheckoutSnapshot(t.Context(), options, before)
+	c.Assert(err, qt.IsNil)
+	c.Assert(ok, qt.IsTrue)
+	want, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Check(got.Revision, qt.Equals, want.Revision)
+	c.Check(slices.Equal(got.reuseTree.nodes, want.reuseTree.nodes), qt.IsTrue)
+	c.Check(got.HashedBytes+got.ReusedBytes, qt.Equals, want.Bytes)
 }
 
 func TestIndexedCheckoutChangedScope(t *testing.T) {

@@ -2755,6 +2755,17 @@ literal paths lets the scanner verify a fully included subtree with directory
 attributes in bulk. It still traverses the ancestors of the included paths and
 verifies each subtree's directory identity and membership. A mismatch or a
 file in the recent modification window takes the ordinary filtered traversal.
+
+On macOS, a single unfiltered indexed checkout can repair its inventory
+after a save. On the first mismatch, one worker can hash a regular Go file
+of up to 1 MiB through its checked parent, within the remaining inventory
+budget. The scanner then checks the entire proposed inventory again,
+including the original directory identities and the new file contents
+under the usual recent-file rule. Only a successful second pass can reuse
+the tree layout. Other changes, including another changed source, take
+the ordinary scan. Run `TestCheckoutRechecksOneSavedSource` and
+`TestCheckoutEdit` on APFS to exercise both paths.
+
 On macOS, the first scan of a single read root can walk sibling entries
 concurrently. After the first 32 entries, up to six readers including the
 caller share the file and byte limits. Each reader checks files through the

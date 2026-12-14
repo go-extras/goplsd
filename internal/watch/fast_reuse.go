@@ -237,7 +237,7 @@ func reuseBase(options Options, path string) string {
 // shallow roots must gain no relevant files, and Go-provider presence remains
 // part of the same revision.
 func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
-	return reuseSnapshot(ctx, options, previous, 0)
+	return reuseSnapshot(ctx, options, previous, 0, nil)
 }
 
 // Only the amount of parallel work is shared. Each observation still owns
@@ -250,7 +250,18 @@ func reuseCheckoutSnapshot(ctx context.Context, options Options, previous Snapsh
 	}
 	active := activeCheckoutWalks.Add(1)
 	defer activeCheckoutWalks.Add(-1)
-	return reuseSnapshot(ctx, options, previous, active)
+	var edit *checkoutEdit
+	tree := previous.reuseTree
+	root := tree.nodes[tree.roots[0]]
+	if len(options.Roots) == 1 && len(options.GoCandidates) == 0 &&
+		root.path == filepath.Clean(options.Roots[0]) && root.subtreeBytes == previous.Bytes {
+		edit = &checkoutEdit{bytes: previous.Bytes}
+	}
+	snapshot, ok, err := reuseSnapshot(ctx, options, previous, active, edit)
+	if ok || err != nil || edit == nil || edit.path == "" {
+		return snapshot, ok, err
+	}
+	return edit.verify(ctx, options, previous)
 }
 
 func singleBulkTree(tree *reuseManifest) bool {
@@ -290,7 +301,7 @@ func (o Options) compactGoHeaderLimit(path string, entries map[string]Fingerprin
 	return limit
 }
 
-func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, active int64) (Snapshot, bool, error) {
+func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, active int64, edit *checkoutEdit) (Snapshot, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
@@ -339,7 +350,7 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, acti
 		go func() {
 			defer group.Done()
 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
-				splitBulk: splitProofs, shared: shared}
+				splitBulk: splitProofs, shared: shared, edit: edit}
 			defer parents.close()
 			for len(partition) != 0 {
 				if changed.Load() {
@@ -449,7 +460,13 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 		}
 		return directory.Close() == nil && valid
 	}
-	return c.validateFile(ctx, parent, name, node.path, info, entry)
+	if c.validateFile(ctx, parent, name, node.path, info, entry) {
+		return true
+	}
+	if c.edit != nil {
+		c.edit.observe(ctx, c.options, parent, name, node.path, info, entry)
+	}
+	return false
 }
 
 func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, name, path string, info fs.FileInfo, entry Fingerprint) bool {
@@ -780,6 +797,7 @@ func splitBulkProofs(manifest *reuseManifest, partitions [][]int) map[string]*sh
 }
 
 type reuseParentCache struct {
+	edit        *checkoutEdit
 	splitBulk   map[string]*sharedBulkProof
 	shared      shallowProofScan
 	bulk        bulkDirectoryProof
@@ -842,6 +860,12 @@ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fing
 func (c *reuseParentCache) validateDirectory(ctx context.Context, directory *os.Root, info fs.FileInfo,
 	entries map[string]Fingerprint, index int,
 ) bool {
+	if c.manifest.subtrees {
+		identity, err := directoryIdentity(directory, info)
+		if err != nil || identity != entries[c.manifest.nodes[index].path].DirectoryIdentity {
+			return false
+		}
+	}
 	return validateReuseDirectory(ctx, directory, info, c.manifest, entries, index)
 }
 

@@ -78,7 +78,7 @@ func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snaps
 // ScanIndexedCheckout verifies saved checkout inputs. On macOS, one changed
 // Go source can be rehashed and checked against the entire existing manifest.
 func ScanIndexedCheckout(ctx context.Context, options Options, previous Snapshot) (Snapshot, error) {
-	return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
+	return scan(ctx, options, previous, nil, reuseCheckoutSnapshot)
 }
 
 // scanEquivalentCheckout builds a target inventory from a content-equivalent
