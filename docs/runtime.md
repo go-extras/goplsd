@@ -134,7 +134,8 @@ captured cwd. A subsequent shell `cd` cannot change it. Equivalent symlink roots
 canonicalize to one choice; multiple distinct roots return `ambiguous_context`
 with choices. Register a Go project before attaching. Automatic invocation from
 a non-Go directory initializes an inactive session with an empty tools list and
-does not launch gopls. An explicitly selected non-Go root is `unavailable_root`.
+does not launch gopls. An explicitly selected non-Go root is `unavailable_root`;
+a selected module that loads no packages is `workspace_load_failed`.
 Relative `--root` values are made absolute by the launcher before IPC, using its
 own cwd rather than the daemon's working directory.
 
