@@ -1,11 +1,11 @@
 {
-  "candidateRunSHA256": "8390d6ef654c5e115b586817997cbfe12018cc7b99f59e1666284ced26cc4a9c",
+  "candidateRunSHA256": "f5c7d73a71c6d781b7244e3635506c7037a5466ae3b691b4adb9a20ac30651d6",
   "checkout": {
     "afterSHA256": "c0ed1ef8c410ca86e7988e15677339600eae7ee2affaf49dfebab181d2393880",
     "beforeSHA256": "c0ed1ef8c410ca86e7988e15677339600eae7ee2affaf49dfebab181d2393880"
   },
   "driverSHA256": "6f3e9552764e53bf2c35b8dbe1195157fe9287f5be7de9cc580570308e374a8a",
-  "measurement": false,
+  "measurement": true,
   "profiles": {
     "native-cgo": {
       "nestedModules": {
@@ -79,7 +79,7 @@
   },
   "publication": {
     "redactedFields": [],
-    "sourceSHA256": "b2ba24736e6aa6164cc4602c62f994f807921793464db2db62e19221e2fb4514"
+    "sourceSHA256": "6469602f78dadbcaeab16f103bbb048b8124d6eb487708adcd5fe7595ba7b0d4"
   },
   "sourceRevision": "849a9dfaabc9875c506b10bde7d0c64a3bfa26af",
   "status": "PASS"
