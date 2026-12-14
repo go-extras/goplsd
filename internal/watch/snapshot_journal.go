@@ -77,7 +77,6 @@ func (j *SnapshotJournal) Close() error {
 }
 
 type snapshotObservationState struct {
-	reuse    snapshotReuse
 	options  Options
 	previous Snapshot
 	journal  *SnapshotJournal
@@ -90,7 +89,8 @@ type snapshotObservationState struct {
 // proof for later callers. Unsupported or invalidated journals fail closed to
 // a new complete tracked scan.
 func NewSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
-	return newSnapshotObservation(options, initial, onScan, reuseUnchangedSnapshot)
+	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
+	return newObservationWithCleanup(state.scanner(reuseUnchangedSnapshot), state.close)
 }
 
 // NewCheckoutSnapshotObservation uses the indexed checkout verifier when
@@ -99,19 +99,22 @@ func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan fu
 	if initial.HasAliases && len(initial.Entries) >= 16384 {
 		options.checkoutCursors = newCheckoutDirectoryCursors()
 	}
-	observation := newSnapshotObservation(options, initial, onScan, reuseCheckoutSnapshot)
+	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
+	observation := newObservationWithCleanup(state.scanner(reuseCheckoutSnapshot), state.close)
+	observation.pollScan = state.scanner(reusePolledCheckout)
 	observation.startDelay = checkoutProofCohortWindow
 	return observation
 }
 
-func newSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot), reuse snapshotReuse) *Observation[Snapshot] {
-	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan, reuse: reuse}
-	return newObservationWithCleanup(state.scan, state.close)
+func (s *snapshotObservationState) scanner(reuse snapshotReuse) func(context.Context) (Snapshot, error) {
+	return func(ctx context.Context) (Snapshot, error) {
+		return s.scan(ctx, reuse)
+	}
 }
 
 // Observation serializes scan calls. The state therefore needs no second
 // mutex; its cleanup runs only after Observation has joined active work.
-func (s *snapshotObservationState) scan(ctx context.Context) (Snapshot, error) {
+func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse) (Snapshot, error) {
 	if s.closed {
 		return Snapshot{}, context.Canceled
 	}
@@ -128,7 +131,7 @@ func (s *snapshotObservationState) scan(ctx context.Context) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 	}
-	snapshot, journal, err := scanTracked(ctx, s.options, s.previous, s.reuse)
+	snapshot, journal, err := scanTracked(ctx, s.options, s.previous, reuse)
 	if err != nil {
 		s.options.checkoutCursors.clear()
 		return Snapshot{}, err

@@ -24,12 +24,13 @@ func TestCheckoutWalkFrontier(t *testing.T) {
 	}{
 		{"ordinary observation", 0, 4, true},
 		{"one checkout", 1, 4, true},
+		{"two requests on six processors", 2, 6, false},
 		{"two full worker sets fit", 2, 8, true},
 		{"third walk keeps the parent", 3, 8, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
-			frontier, prefixes := reuseFrontier(tree, row.active, row.procs)
+			frontier, prefixes := reuseFrontier(tree, keepCheckoutTogether(row.active, row.procs), row.procs)
 			if row.split {
 				c.Check(prefixes, qt.DeepEquals, tree.roots)
 				c.Check(frontier, qt.HasLen, 129)
@@ -60,6 +61,39 @@ func (ctx *checkoutWalkContext) Err() error {
 		ctx.seen.Store(true)
 	}
 	return ctx.Context.Err()
+}
+
+func TestPeriodicCheckoutLeavesParallelismForRequests(t *testing.T) {
+	c := qt.New(t)
+	_, root, snap, _ := smallLeafFixture(t, 128, 2)
+	options := snap.reuseTree.scope
+	observer := NewCheckoutSnapshotObservation(options, snap, nil)
+	t.Cleanup(observer.Close)
+	ctx := &checkoutWalkContext{Context: t.Context(), peers: activeCheckoutWalks.Load()}
+	c.Assert(observer.pollScan, qt.IsNotNil)
+	unchanged, err := observer.pollScan(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Check(ctx.seen.Load(), qt.IsFalse)
+	c.Check(unchanged.Revision, qt.Equals, snap.Revision)
+	c.Check(unchanged.HashedBytes, qt.Equals, int64(0))
+	_, err = observer.scan(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Check(ctx.seen.Load(), qt.IsTrue)
+
+	file := filepath.Join(root.Name(), "pkg-120", "input-0.go")
+	keepRacy(t, file)
+	young, err := observer.ObservePoll(t.Context())
+	c.Assert(err, qt.IsNil)
+	write(t, file, "package edit\n")
+	stamp := young.Entries[file].Modified
+	c.Assert(os.Chtimes(file, stamp, stamp), qt.IsNil)
+	edited, err := observer.ObservePoll(t.Context())
+	c.Assert(err, qt.IsNil)
+	want, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Check(edited.Revision, qt.Equals, want.Revision)
+	c.Check(edited.Entries[file].Digest, qt.Not(qt.Equals), young.Entries[file].Digest)
+	c.Check(activeCheckoutWalks.Load(), qt.Equals, ctx.peers)
 }
 
 func TestOverlappingCheckoutWalksCheckEachRevision(t *testing.T) {

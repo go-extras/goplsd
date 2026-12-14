@@ -409,7 +409,15 @@ type refreshObservation struct {
 	unstable bool
 }
 
-func (s *session) observeRefresh(ctx context.Context) (refreshObservation, error) {
+type refreshTrigger uint8
+
+const (
+	requestRefresh refreshTrigger = iota
+	changeRefresh
+	periodicRefresh
+)
+
+func (s *session) observeRefresh(ctx context.Context, trigger refreshTrigger) (refreshObservation, error) {
 	if s.editorRoot != s.spec.Root && !sameRoot(s.editorRoot, s.spec.Root) {
 		return refreshObservation{}, s.failure(contract.CodeStaleGeneration, nil)
 	}
@@ -419,7 +427,7 @@ func (s *session) observeRefresh(ctx context.Context) (refreshObservation, error
 		observation.observed = s.fencedDisk
 	}
 	s.mu.Unlock()
-	snapshot, err := s.observeInputs(ctx, observation.previous)
+	snapshot, err := s.observeInputs(ctx, observation.previous, trigger)
 	if err != nil {
 		return refreshObservation{}, err
 	}
@@ -427,11 +435,14 @@ func (s *session) observeRefresh(ctx context.Context) (refreshObservation, error
 	return observation, nil
 }
 
-func (s *session) observeInputs(ctx context.Context, previous watch.Snapshot) (watch.Snapshot, error) {
+func (s *session) observeInputs(ctx context.Context, previous watch.Snapshot, trigger refreshTrigger) (watch.Snapshot, error) {
 	s.mu.Lock()
 	s.info.DiskProofs++
 	s.mu.Unlock()
 	if s.refreshInputs != nil {
+		if trigger == periodicRefresh {
+			return s.refreshInputs.ObservePoll(ctx)
+		}
 		return s.refreshInputs.Observe(ctx)
 	}
 	// Unit fixtures that bypass session startup retain the same fail-closed
@@ -448,7 +459,7 @@ func (s *session) recordInputScan(snapshot watch.Snapshot) {
 }
 
 func (s *session) refresh(ctx context.Context) error {
-	observation, err := s.observeRefresh(ctx)
+	observation, err := s.observeRefresh(ctx, requestRefresh)
 	if err != nil {
 		return err
 	}

@@ -3090,6 +3090,10 @@ four workers. When overlapping walks at that width would exceed GOMAXPROCS,
 a new eligible walk keeps its single root together. That lets it check
 more small directories from their parent's enumeration. Only the count of
 active walks is shared. Each walk checks its own checkout and explicit inputs.
+A periodic editor poll keeps an eligible tree together, leaving parallel
+workers available to requests and file events. A request joining before
+the scan starts selects the request policy for the whole batch. A later
+request waits for a new scan.
 
 The Darwin verifier uses the same descriptor for `getattrlistbulk`, relative
 child opens and the final directory check. When a worker has at least three

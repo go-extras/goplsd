@@ -237,7 +237,7 @@ func reuseBase(options Options, path string) string {
 // shallow roots must gain no relevant files, and Go-provider presence remains
 // part of the same revision.
 func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
-	return reuseSnapshot(ctx, options, previous, 0, nil)
+	return reuseSnapshot(ctx, options, previous, false, nil)
 }
 
 // Only the amount of parallel work is shared. Each observation still owns
@@ -245,11 +245,26 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 var activeCheckoutWalks atomic.Int64
 
 func reuseCheckoutSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+	return reuseCheckout(ctx, options, previous, false)
+}
+
+// A periodic editor poll can keep small directories in their parent's
+// bulk enumeration. It needs no parallel partitions and must not force a
+// concurrent user request to walk its entire checkout serially.
+func reusePolledCheckout(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+	return reuseCheckout(ctx, options, previous, true)
+}
+
+func reuseCheckout(ctx context.Context, options Options, previous Snapshot, periodic bool) (Snapshot, bool, error) {
 	if !supportsShallowBulk || len(options.ShallowRoots) != 0 || !singleBulkTree(previous.reuseTree) {
 		return reuseUnchangedSnapshot(ctx, options, previous)
 	}
-	active := activeCheckoutWalks.Add(1)
-	defer activeCheckoutWalks.Add(-1)
+	keepRoot := periodic
+	if !periodic {
+		active := activeCheckoutWalks.Add(1)
+		defer activeCheckoutWalks.Add(-1)
+		keepRoot = keepCheckoutTogether(active, runtime.GOMAXPROCS(0))
+	}
 	var edit *checkoutEdit
 	tree := previous.reuseTree
 	root := tree.nodes[tree.roots[0]]
@@ -257,7 +272,7 @@ func reuseCheckoutSnapshot(ctx context.Context, options Options, previous Snapsh
 		root.path == filepath.Clean(options.Roots[0]) && root.subtreeBytes == previous.Bytes {
 		edit = &checkoutEdit{bytes: previous.Bytes}
 	}
-	snapshot, ok, err := reuseSnapshot(ctx, options, previous, active, edit)
+	snapshot, ok, err := reuseSnapshot(ctx, options, previous, keepRoot, edit)
 	if ok || err != nil || edit == nil || edit.path == "" {
 		return snapshot, ok, err
 	}
@@ -273,11 +288,15 @@ func singleBulkTree(tree *reuseManifest) bool {
 	return root.path == root.base && root.directory >= 0 && new(bulkDirectoryProof).canMatchDeep(tree, index)
 }
 
-func reuseFrontier(tree *reuseManifest, active int64, procs int) ([]int, []int) {
+func keepCheckoutTogether(active int64, procs int) bool {
 	// Splitting a wide directory turns its small leaves into independent
 	// opens. Once concurrent walks already supply the available parallelism,
 	// keep those children in their parent's APFS enumeration instead.
-	if active > 1 && active > int64(procs/maximumParallelReuseWorkers) {
+	return active > 1 && active > int64(procs/maximumParallelReuseWorkers)
+}
+
+func reuseFrontier(tree *reuseManifest, keepRoot bool, procs int) ([]int, []int) {
+	if keepRoot {
 		return tree.roots, nil
 	}
 	return manifestFrontier(tree, min(procs, maximumParallelReuseWorkers)*4)
@@ -301,7 +320,7 @@ func (o Options) compactGoHeaderLimit(path string, entries map[string]Fingerprin
 	return limit
 }
 
-func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, active int64, edit *checkoutEdit) (Snapshot, bool, error) {
+func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, keepRoot bool, edit *checkoutEdit) (Snapshot, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
@@ -320,7 +339,7 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, acti
 		return Snapshot{}, false, nil
 	}
 	procs := runtime.GOMAXPROCS(0)
-	frontier, prefixes := reuseFrontier(manifest, active, procs)
+	frontier, prefixes := reuseFrontier(manifest, keepRoot, procs)
 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) {
 		return Snapshot{}, false, nil
 	}

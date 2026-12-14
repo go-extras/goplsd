@@ -24,6 +24,52 @@ func runObservation(b *Observation[bool], ctx context.Context) <-chan observatio
 	return out
 }
 
+func TestObservationPollYieldsToRequestsBeforeScan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var requests, polls atomic.Int32
+		b := NewObservation(func(context.Context) (bool, error) {
+			requests.Add(1)
+			return true, nil
+		})
+		defer b.Close()
+		b.startDelay = checkoutProofCohortWindow
+		b.pollScan = func(context.Context) (bool, error) {
+			polls.Add(1)
+			return false, nil
+		}
+		poll := func() <-chan observationResult {
+			out := make(chan observationResult, 1)
+			go func() {
+				current, err := b.ObservePoll(t.Context())
+				out <- observationResult{current, err}
+			}()
+			return out
+		}
+		check := func(out <-chan observationResult, want bool) {
+			t.Helper()
+			if got := <-out; got.err != nil || got.current != want {
+				t.Fatalf("batch returned %+v, want request=%t", got, want)
+			}
+		}
+		check(poll(), false)
+		first := poll()
+		synctest.Wait()
+		second := runObservation(b, t.Context())
+		check(first, true)
+		check(second, true)
+
+		first = runObservation(b, t.Context())
+		synctest.Wait()
+		second = poll()
+		check(first, true)
+		check(second, true)
+		check(poll(), false)
+		if requests.Load() != 2 || polls.Load() != 2 {
+			t.Fatalf("got %d request and %d periodic scans, want two of each", requests.Load(), polls.Load())
+		}
+	})
+}
+
 func waitForPending(t *testing.T, ctx context.Context, b *Observation[bool], count int) {
 	t.Helper()
 	for ctx.Err() == nil {
