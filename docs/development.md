@@ -2422,6 +2422,11 @@ subtrees. The scanner follows and verifies aliases through the usual rooted
 resolver. Large inventories can verify independent subtrees concurrently
 within a fixed worker limit. An unfiltered directory already covered by a
 deep read does not need a second traversal when named as an explicit input.
+Before accepting a parked APFS directory descriptor, the scanner rechecks
+the live child name against its device, inode and metadata. If that check
+fails, it drops the other idle descriptors for this checkout. This avoids
+repeated fallbacks when several directories change timestamps but keep
+the same contents. Workers finish checking any descriptors they already hold.
 
 `watch.Options.LinkRoot` names the selected checkout for symbolic links that
 leave the read roots. `internal/watch/checkout_links.go` holds the rule: every
@@ -2528,13 +2533,32 @@ that holds its own `go.mod` reuses a cached profile. A hybrid binding checks
 its resolution before and after each native request, so a cgo profile served
 natively depends on this evidence for its warm latency.
 
-A build checks packages in dependency order, one at a time, because the key of
-a package covers the API of its imports. Up to four jobs run beside the checks.
-After four misses in a row they read and parse the packages that follow, within
-2 MiB of source, and they index the facts of packages already checked. Export
-data is decoded only while no such job runs, since decoding can add
-declarations to a package that a job reads. The stage times in `status` are sums
-over the jobs.
+A build keys a package once its imports are done, because the key covers the
+API of its imports. Each miss goes to one of `GOMAXPROCS` workers, which reads,
+parses and checks it, so packages that do not depend on each other are checked
+at the same time. One goroutine owns the state of the build: it keys the
+packages, loads every import that a worker's check asks for into one set of
+packages, and records the results. Other jobs index the facts of packages
+already checked. Checks and jobs share `GOMAXPROCS` CPU slots, and a check
+releases its slot while it waits for an import.
+
+Decoding export data can add declarations to a package that a check or a fact
+job reads. A decode that can change a package that already exists runs only
+while no fact job runs. Without other checks running, export data is decoded
+as in a build that checks one package at a time. While other checks run, the
+imports of a package are decoded before the package itself, so the decode only
+creates that package; a decode that would add to a package that exists in part
+waits until every other check waits for an import. This decodes whole
+dependency closures, one at a time on the goroutine that owns the build: 8
+packages that import different standard library packages loaded 221 compiler
+exports (6.2 MB) at `GOMAXPROCS` 8, against 8 (1.1 MB) at 1. In a graph that
+imports `net/http`, 187 loads took about as long as 4, since a deep export
+holds most of the same declarations, but the extra loads are a known cost.
+
+The keys, artifacts and failure of a build do not depend on the schedule: the
+input budget is charged in the order of the graph, and a failed build reports
+the earliest failing package in that order. The stage times in `status` are
+sums over the checks and jobs.
 
 The export listing asks only for packages whose exports the build cache
 already holds. A `go list -json=ImportPath,Stale,EmbedFiles` query over the same packages
@@ -2544,6 +2568,8 @@ as gopls checks them: only the declarations, because the index keeps no facts
 of these packages. When discovery deferred their exports, the first checker
 that imports one checks it, and every other such dependency the build has
 reached, in the order of the graph, so their sources can be parsed ahead too.
+These checks run one at a time on the goroutine that owns the build, and other
+checks wait for their imports meanwhile.
 Each becomes an artifact with its own export data, which the snapshot keeps
 and the store saves, so later builds do not read the dependency's source
 again.
@@ -2609,8 +2635,12 @@ daemon restart. It records the reduced but still positive attach lead without
 claiming metadata-graph delta reuse.
 
 The scanner retains an immutable validation manifest with numeric node links,
-stable metadata, and the prior entry table. It still enumerates directories and
-checks the complete selected source set on every latest request. On Darwin,
+stable metadata, and the prior entry table. When building or restoring a
+manifest and when fixing Go header boundaries, it checks that each digest
+covers exactly the required bytes. Repeated requests in the same pinned
+scope can reuse that decision. An unresolved boundary or a saved prefix
+where a full file is required forces a fresh walk. The scanner still checks
+the complete selected source set on every latest request. On Darwin,
 related linked worktrees share one parent FSEvents stream; stream failure removes
 the dead group so a later subscription can establish a replacement. Listener
 shutdown releases the native stream without holding the group lock.
@@ -2646,6 +2676,11 @@ frozen oracle. `indexed-mcp` sends two calls per semantic pair; `indexed-batch`
 sends one batch containing the same two operations and therefore performs one
 freshness validation per user task.
 
+On the idle 18-core reference host, pass `--max-reference-load1 4.5` to
+wait for the one-minute load to settle before each observation. The driver
+records the limit and starting load. A timeout stops the run before timing
+that cell. A resumed run must keep the original limit.
+
 The follow-up [Darwin request-inventory report](request-inventory-optimization.md)
 documents the APFS bulk verifier, five paired before-and-after product runs,
 and the resulting warm p50 lead over the prior direct-control medians.
@@ -2657,11 +2692,25 @@ scopes retain provider discovery and the complete digest comparison. The
 [revision-reuse report](revision-digest-reuse.md) records the five-pair product
 result and isolated digest cost.
 
-The Darwin deep-bulk verifier uses one request-local descriptor per active
-directory. The same descriptor drives `getattrlistbulk`, relative child opens,
-and the final directory fence; nested directories are no longer opened once as
-an `os.Root` and again as a bulk stream. Any native mismatch or unsupported
-layout rejects the proof and runs the portable subtree verifier. The
+On APFS a single checkout walk normally splits a large tree across up to
+four workers. When overlapping walks at that width would exceed GOMAXPROCS,
+a new eligible walk keeps its single root together. That lets it check
+more small directories from their parent's enumeration. Only the count of
+active walks is shared. Each walk checks its own checkout and explicit inputs.
+
+The Darwin verifier uses the same descriptor for `getattrlistbulk`, relative
+child opens and the final directory check. When a worker has at least three
+adjacent siblings under one parent in an ordinary checkout, it can reuse the
+parent stream and device check. It opens each sibling without following links
+and rechecks the live name before closing it. The first unverified sibling
+goes through individual validation. A change of parent can start a new group.
+
+For a nested directory with one to six regular files, the parent enumeration
+can establish membership from the saved directory identity, generation and
+entry count. The worker checks every file relative to the parent with
+symlink traversal disabled. It checks the live directory binding and
+timestamps before and after the lookups. A missing attribute, recent edit
+or mismatch sends the directory through the ordinary walk. The
 [single-descriptor report](darwin-bulk-fd.md) records the CPU attribution,
 isolated scanner result, and five paired ten-agent product runs.
 

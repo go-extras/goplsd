@@ -39,3 +39,7 @@ func (*bulkDirectoryProof) openVerifiedDeepChild(context.Context, *os.Root, stri
 }
 
 func (*bulkDirectoryProof) canMatchDeep(*reuseManifest, int) bool { return false }
+
+func (*reuseParentCache) matchSiblings(context.Context, map[string]Fingerprint, []int) (int, bool) {
+	return 0, false
+}

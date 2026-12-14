@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 
+import acceptance_runtime
 from darwin_process_tree import DarwinProcessTree
 import scale
 import scale_indexed_mcp as benchmark
@@ -457,6 +458,7 @@ def evaluate(args):
         "contexts": args.contexts,
         "clientsPerContext": 1,
         "roundsPerContext": args.rounds,
+        "maxReferenceLoad1": getattr(args, "max_reference_load1", None),
         "operation": args.operation,
         "repetitions": args.repetitions,
         "arms": args.arms,
@@ -496,7 +498,9 @@ def evaluate(args):
                 if (repeat, arm) in completed:
                     continue
                 print(f"repeat {repeat + 1}/{args.repetitions} {arm}", flush=True)
-                load_before = os.getloadavg()
+                limit = header["maxReferenceLoad1"]
+                load_before = (os.getloadavg() if limit is None else
+                               acceptance_runtime.reference_start(limit, args.timeout, arm))
                 row = run_cell(args, arm, targets, args.prepared, seed_probes)
                 row["repeat"] = repeat
                 row["hostLoadBefore"] = load_before
@@ -532,6 +536,8 @@ def main():
     parser.add_argument("--contexts", type=int, default=10)
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--rounds", type=int, default=8)
+    parser.add_argument("--max-reference-load1", type=float,
+                        help="wait for the one-minute host load to fall to this limit before each observation")
     parser.add_argument("--operation", choices=oracle.OPERATIONS, help="send only this operation in the warm phase")
     parser.add_argument("--cold-build-cache", action="store_true", help="seed downloaded modules and start with an empty Go build cache")
     parser.add_argument("--fd-limit", type=int, default=224)
@@ -548,6 +554,8 @@ def main():
     args = parser.parse_args()
     if args.output.exists() != args.resume or min(args.repetitions, args.rounds, args.fd_limit) < 1:
         parser.error("select a new output (or --resume) and positive limits")
+    if args.max_reference_load1 is not None and not (math.isfinite(args.max_reference_load1) and args.max_reference_load1 >= 0):
+        parser.error("--max-reference-load1 must be nonnegative and finite")
     maximum = oracle.manifest()["comparison"]["initialWorktrees"]
     if not 1 <= args.contexts <= maximum:
         parser.error(f"context count must be between 1 and {maximum}")

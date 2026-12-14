@@ -184,12 +184,12 @@ func (proof *bulkDirectoryProof) walkEquivalent(ctx context.Context, directory *
 	}
 	node := manifest.nodes[index]
 	for child := node.firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
-		entry := entries[manifest.nodes[child].path]
-		if !entry.Mode.IsDir() {
+		if manifest.nodes[child].directory < 0 {
 			continue
 		}
 		childNode := manifest.nodes[child]
-		nested, childInfo, openErr := openBulkDirectory(directory, childNode.path[childNode.nameOffset:])
+		entry := entries[childNode.path]
+		nested, childInfo, openErr := openBulkDirectory(int(directory.Fd()), childNode.path[childNode.nameOffset:])
 		if openErr != nil || childInfo.Mode() != entry.Mode || !proof.sameDeepDirectory(childNode.directory, childInfo) ||
 			!proof.walkEquivalent(ctx, nested, childInfo, manifest, entries, int(child), cutoff) {
 			if nested != nil {
@@ -266,7 +266,8 @@ func (proof *bulkDirectoryProof) captureEquivalentRecord(record []byte, field in
 ) bool {
 	const commonBytes = 60
 	entry := entries[manifest.nodes[child].path]
-	if common&^unix.ATTR_CMN_ERROR != bulkFileAttributes || len(record) < field+commonBytes ||
+	if entry.Mode.IsDir() != (manifest.nodes[child].directory >= 0) ||
+		common&^unix.ATTR_CMN_ERROR != bulkFileAttributes || len(record) < field+commonBytes ||
 		binary.NativeEndian.Uint32(record[field+44:field+48])&unix.SF_FIRMLINK != 0 ||
 		binary.NativeEndian.Uint32(record[field+40:field+44])&0o7777 != bulkFileMode(entry.Mode) {
 		return false

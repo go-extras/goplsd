@@ -41,6 +41,79 @@ func parallelReuseTempDir(t *testing.T) string {
 	return root
 }
 
+func TestParallelReuseBindsRestoredGoHeaders(t *testing.T) {
+	if !parallelReuseSupported() {
+		t.Skip("parallel validation is unavailable")
+	}
+	c := qt.New(t)
+	root := parallelReuseTempDir(t)
+	old := time.Now().Add(-time.Hour)
+	for i := range minimumParallelReuseEntries {
+		path := filepath.Join(root, fmt.Sprintf("file-%03d.go", i))
+		write(t, path, "package p\nfunc Value() int { return 1 }\n")
+		c.Assert(os.Chtimes(path, old, old), qt.IsNil)
+	}
+	full, err := Pin(Options{ShallowRoots: []string{root}, MaxFiles: minimumParallelReuseEntries + 1,
+		MaxBytes: 1 << 20, MaxRegistrations: 1})
+	c.Assert(err, qt.IsNil)
+	whole, err := Scan(t.Context(), full)
+	c.Assert(err, qt.IsNil)
+	discover := full.WithUnselectedGoHeaders(nil)
+	initial, err := Scan(t.Context(), discover)
+	c.Assert(err, qt.IsNil)
+	c.Assert(initial.Revision, qt.Not(qt.Equals), whole.Revision)
+	fixed, headers := discover.FixGoHeaders(initial)
+	c.Assert(headers.reuseTree, qt.IsNotNil)
+	_, reused, err := reuseUnchangedSnapshot(t.Context(), fixed, headers)
+	c.Assert(err, qt.IsNil)
+	c.Assert(reused, qt.IsTrue)
+	_, reused, err = reuseUnchangedSnapshot(t.Context(), full, headers)
+	c.Assert(err, qt.IsNil)
+	c.Assert(reused, qt.IsFalse)
+
+	for _, tc := range []struct {
+		name           string
+		options        Options
+		previous, want Snapshot
+	}{
+		{"discovery", discover, initial, initial},
+		{"full required", full, headers, whole},
+		{"prefix required", fixed, whole, headers},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			// Restoring the plan under the requested scope alone does not
+			// establish that the saved digests cover the required bytes.
+			restored := PrepareReuse(tc.options, tc.previous)
+			c.Assert(restored.reuseTree, qt.IsNotNil)
+			c.Assert(tc.options.SamePinnedScope(restored.reuseTree.scope), qt.IsTrue)
+			_, reused, err := reuseUnchangedSnapshot(t.Context(), tc.options, restored)
+			c.Assert(err, qt.IsNil)
+			c.Check(reused, qt.IsFalse)
+			current, err := ScanReuse(t.Context(), tc.options, restored)
+			c.Assert(err, qt.IsNil)
+			c.Check(current.Revision, qt.Equals, tc.want.Revision)
+			c.Check(current.HashedBytes > 0, qt.IsTrue)
+		})
+	}
+
+	// Explicit files require full content even inside a shallow root.
+	// Fixing a restored prefix must not make it valid for this file.
+	explicit := filepath.Join(root, "file-000.go")
+	selected, err := Pin(Options{ShallowRoots: []string{root}, Files: []string{explicit},
+		MaxFiles: full.MaxFiles, MaxBytes: full.MaxBytes, MaxRegistrations: 1}.WithUnselectedGoHeaders(nil))
+	c.Assert(err, qt.IsNil)
+	selected, restored := selected.FixGoHeaders(PrepareReuse(selected, initial))
+	c.Assert(restored.reuseTree, qt.IsNotNil)
+	_, reused, err = reuseUnchangedSnapshot(t.Context(), selected, restored)
+	c.Assert(err, qt.IsNil)
+	c.Check(reused, qt.IsFalse)
+	current, err := ScanReuse(t.Context(), selected, restored)
+	c.Assert(err, qt.IsNil)
+	c.Check(current.Entries[explicit].Digest, qt.Equals, whole.Entries[explicit].Digest)
+	c.Check(current.Entries[explicit].HeaderBytes, qt.Equals, 0)
+}
+
 func TestParallelReuseHashesFilesWithoutSafeIdentity(t *testing.T) {
 	if !parallelReuseSupported() {
 		t.Skip("parallel validation is unavailable")
