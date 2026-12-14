@@ -16,6 +16,8 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
@@ -272,4 +274,26 @@ func TestEngineCgoLocationsAndDivergentWorktrees(t *testing.T) {
 	// Editor sessions keep the shared build cache, so the generated file is
 	// there; a manager session's would be in its private cache.
 	c.Assert(filepath.Base(definition[0].URI), qt.Not(qt.Equals), "shape.go")
+}
+
+// A cgo profile whose C compiler is missing is refused at attach. Without
+// the check, gopls reported the compiler only as package errors and kept
+// answering navigation from a partial analysis.
+func TestEngineRefusesACgoProfileWithoutItsCompiler(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	missing := filepath.Join(t.TempDir(), "absent", "cc")
+	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{"CC": missing}}}})
+	c.Assert(os.MkdirAll(filepath.Join(f.root, "wrap"), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(f.root, "wrap", "wrap.go"), []byte("package wrap\n\n// #define N 1\nimport \"C\"\n\n// N comes from C.\nconst N = C.N\n"), 0o600), qt.IsNil)
+
+	session, err := connectNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root})
+	if err == nil {
+		defer func() { c.Check(session.Close(), qt.IsNil) }()
+		_, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "go_search", Arguments: map[string]any{"query": "Marker"}})
+	}
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(failureCode(err), qt.Equals, string(contract.CodeWorkspaceLoadFailed), qt.Commentf("%v", err))
 }
