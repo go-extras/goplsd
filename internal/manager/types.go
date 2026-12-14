@@ -48,6 +48,7 @@ type Spec struct {
 	Environment        []string       `json:"-"`
 	LaunchEnvironment  []string       `json:"-"`
 	GoExecutable       string         `json:"-"`
+	GoVersion          string         `json:"-"`
 	Configuration      map[string]any `json:"-"`
 }
 

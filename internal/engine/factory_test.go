@@ -198,6 +198,30 @@ func TestFactoryRunsTheProfileGoCommand(t *testing.T) {
 	c.Assert(string(data), qt.Contains, "-compiled=")
 }
 
+func TestCanProbeMainModule(t *testing.T) {
+	c := qt.New(t)
+	env := map[string]string{"GOENV": "off", "GOTOOLCHAIN": "local", "GOWORK": "off",
+		"CGO_ENABLED": "0", "GOFLAGS": "-mod=readonly"}
+	spec := manager.Spec{GoVersion: "go1.27.5", Configuration: map[string]any{"buildFlags": []string{"-mod=readonly"}}}
+	c.Assert(canProbeMainModule(spec, env), qt.IsTrue)
+	for key, value := range map[string]string{"GOWORK": "auto", "GOFLAGS": "-mod=vendor", "GOTOOLCHAIN": "auto",
+		"GOENV": "", "CGO_ENABLED": "1", "GO111MODULE": "off", "GOEXPERIMENT": "simd"} {
+		before := env[key]
+		env[key] = value
+		c.Check(canProbeMainModule(spec, env), qt.IsFalse, qt.Commentf("%s=%s", key, value))
+		env[key] = before
+	}
+	spec.GoVersion = "go1.26.11"
+	c.Check(canProbeMainModule(spec, env), qt.IsFalse)
+	spec.GoVersion = "go1.27.4"
+	spec.Configuration["buildFlags"] = []any{"-mod=readonly"}
+	c.Check(canProbeMainModule(spec, env), qt.IsTrue)
+	for _, flags := range []any{nil, []any{"-mod=vendor"}, []string{"-mod=readonly", "-tags=custom"}} {
+		spec.Configuration["buildFlags"] = flags
+		c.Check(canProbeMainModule(spec, env), qt.IsFalse)
+	}
+}
+
 // The first preflight can finish before the engine sees a missing import.
 // The actual package load must decide whether that early result is usable.
 func TestSharedKeeperPreflight(t *testing.T) {
@@ -217,11 +241,15 @@ func TestSharedKeeperPreflight(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "go.log")
 	wrapper := buildGoWrapper(t, log)
 	for _, test := range []struct {
-		name   string
-		broken bool
-		reply  string
+		name      string
+		broken    bool
+		readonly  bool
+		malformed bool
+		reply     string
 	}{
 		{name: "clean"},
+		{name: "read-only module", readonly: true},
+		{name: "work omits a malformed constraint", readonly: true, malformed: true},
 		{name: "load loses dependency", broken: true, reply: `{"ImportPath":"example.com/shared/api"}`},
 		{name: "early check fails", reply: `{"ImportPath":"example.com/shared/api","Incomplete":true}`},
 	} {
@@ -229,13 +257,26 @@ func TestSharedKeeperPreflight(t *testing.T) {
 			c := qt.New(t)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
+			if test.readonly {
+				if runtime.Version() != "go1.27.4" && runtime.Version() != "go1.27.5" {
+					t.Skip("work probe requires a qualified Go 1.27 SDK")
+				}
+				t.Setenv("GOFLAGS", "-mod=readonly")
+			}
 			c.Assert(os.WriteFile(log, nil, 0o600), qt.IsNil)
 			files := uniqueModule(sharedModule)
+			if test.malformed {
+				files["broken/bad.go"] = "//go:build invalid &&\n\npackage broken\n"
+			}
 			if test.broken {
 				files["api/bad.go"] = "package api\nimport _ \"example.com/shared/missing\"\n"
 			}
 			root := writeWorktree(t, files)
 			spec := factorySpec(t, root)
+			if test.readonly {
+				spec.GoVersion = runtime.Version()
+				spec.Configuration = map[string]any{"buildFlags": []any{"-mod=readonly"}}
+			}
 			spec.GoExecutable = wrapper
 			spec.WorkspaceDisabled = true
 			spec.Environment = withPath(spec.Environment, filepath.Dir(wrapper))
@@ -260,7 +301,19 @@ func TestSharedKeeperPreflight(t *testing.T) {
 				want++
 			}
 			c.Assert(checks(), qt.Equals, want)
+			if test.readonly && supported {
+				data, err := os.ReadFile(log) // #nosec G304 -- this test owns the wrapper log.
+				c.Assert(err, qt.IsNil)
+				c.Assert(string(data), qt.Contains, "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles -mod=readonly work\n")
+			}
 			err = opened.Barrier(ctx)
+			if test.malformed {
+				typed, ok := errors.AsType[*contract.Error](err)
+				c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
+				c.Assert(typed.Data().Code, qt.Equals, contract.CodeWorkspaceLoadFailed)
+				c.Assert(checks(), qt.Equals, want+1)
+				return
+			}
 			if test.broken {
 				typed, ok := errors.AsType[*contract.Error](err)
 				c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))

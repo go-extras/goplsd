@@ -124,7 +124,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	}
 	s := &engineSession{engine: engine, keeper: client, spec: spec, runtimeDir: f.runtimeDir,
 		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo}
-	s.sessionID, err = s.initialize(ctx, f.options.Sharing && subscriptions != nil)
+	s.sessionID, err = s.initialize(ctx, f.options.Sharing && subscriptions != nil, environment)
 	if err != nil {
 		client.Abort()
 		stop()
@@ -209,7 +209,7 @@ type initialLoadChecker interface {
 // load for a single watched pure-Go module. The manager still compares
 // checkout revisions before publishing the session. Join on every exit so
 // no command outlives Open or uses the runtime directory during cleanup.
-func (s *engineSession) initialize(ctx context.Context, sharedWatch bool) (string, error) {
+func (s *engineSession) initialize(ctx context.Context, sharedWatch bool, environment map[string]string) (string, error) {
 	checker, ok := any(s.engine.core).(initialLoadChecker)
 	if !ok || !sharedWatch || s.cgo != nil || !s.spec.WorkspaceDisabled ||
 		len(s.spec.ModuleRoots) != 1 || s.spec.ModuleRoots[0] != s.spec.Root {
@@ -217,16 +217,41 @@ func (s *engineSession) initialize(ctx context.Context, sharedWatch bool) (strin
 	}
 	probe, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- s.diagnose(probe, s.identity) }()
+	done := make(chan bool, 1)
+	go func() {
+		if canProbeMainModule(s.spec, environment) {
+			done <- supervisor.ProbeMainModule(probe, s.spec.GoExecutable, s.spec.Root, s.spec.Environment)
+			return
+		}
+		done <- s.diagnose(probe, s.identity) == nil
+	}()
 	id, err := s.keeper.InitializeInProcess(ctx)
 	if err != nil {
 		cancel()
 	}
-	if checkErr := <-done; checkErr == nil && err == nil {
+	if passed := <-done; passed && err == nil {
 		s.early = checker
 	}
 	return id, err
+}
+
+// Restrict work to the qualified source loader and a single explicit
+// read-only profile. In particular, work also selects dependencies in
+// vendor mode. Barrier still requires the core's clean initial load.
+func canProbeMainModule(spec manager.Spec, env map[string]string) bool {
+	if (spec.GoVersion != "go1.27.4" && spec.GoVersion != "go1.27.5") ||
+		env["GOENV"] != "off" || env["GOTOOLCHAIN"] != "local" || env["GOWORK"] != "off" ||
+		env["CGO_ENABLED"] != "0" || env["GO111MODULE"] == "off" || env["GOFLAGS"] != "-mod=readonly" ||
+		env["GOEXPERIMENT"] != "" || strings.Contains(spec.Root, "...") {
+		return false
+	}
+	switch flags := spec.Configuration["buildFlags"].(type) {
+	case []string:
+		return len(flags) == 1 && flags[0] == "-mod=readonly"
+	case []any: // The manager copies settings through JSON.
+		return len(flags) == 1 && flags[0] == "-mod=readonly"
+	}
+	return false
 }
 
 func (s *engineSession) diagnose(ctx context.Context, identity contract.Identity) error {

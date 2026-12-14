@@ -263,7 +263,7 @@ func contextSpec(resolved workspace.Context) (manager.Spec, error) {
 		ExcludedRoots: resolved.ExcludedRoots, ConfigurationFiles: resolved.ConfigurationFiles, DeclarationFiles: declarationFiles,
 		Filters: filters, WorkspaceDisabled: resolved.WorkspaceMode == "off" && resolved.WorkspaceFile == "", ProfileKey: resolved.Profile.Fingerprint, ShardKey: resolved.Profile.ShardKey,
 		Environment: resolved.Profile.Environment, LaunchEnvironment: resolved.Profile.LaunchEnvironment,
-		GoExecutable: resolved.Profile.GoPath, Configuration: settings}, nil
+		GoExecutable: resolved.Profile.GoPath, GoVersion: resolved.Profile.GoVersion, Configuration: settings}, nil
 }
 
 type resolutionTarget struct {

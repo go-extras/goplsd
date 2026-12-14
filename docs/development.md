@@ -98,7 +98,7 @@ hold it identically, and reads that package's analyzer results instead of
 running the analyzers again; the measurements are in the
 [architecture page](shared-engine-architecture.md#shared-analysis).
 
-The shared engine can run the keeper's independent `go list ./...`
+The shared engine can run the keeper's independent package
 check during initialization for a watched pure-Go module with `GOWORK=off`.
 This requires a core that confirms a complete, error-free source list for
 the same module on its original snapshot. The broker still waits for the
@@ -106,6 +106,17 @@ initial load. If the concurrent check failed, the load needed compiler
 inputs, or the core lacks that confirmation, the broker runs the check
 after initialization. Later barriers always run a new check. The manager
 compares checkout revisions before publishing the session in either case.
+
+On Go 1.27.4 and 1.27.5, an explicit `-mod=readonly` profile with the
+local toolchain can use `go list work` for that concurrent check. With
+`GOWORK=off` this selects the main module. The experimental shared loader
+can also use `work` for the whole-module and `builtin` query without
+overlays. This avoids a second serial import of each directory. The Go
+command can omit a directory whose only source has a malformed build
+constraint. The loader checks uncovered source directories with the
+original filesystem patterns and `go list -find`. An error or an extra
+package discards the shortcut and repeats the original load. A successful
+probe alone never admits a session. Later barriers use `go list ./...`.
 
 `engine.Factory` implements `manager.Factory` on the engine: each session is
 a keeper on an in-process `net.Pipe`, initialized without a backend
