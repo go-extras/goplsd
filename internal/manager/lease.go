@@ -244,7 +244,15 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 			return err
 		}
 		if current {
-			if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
+			// Preserve the subscription fence after the backend-current check, but
+			// take it through the context's retained observation. Polling the same
+			// scope independently would walk a large native checkout once per call.
+			observed, err := m.scan(ctx, e)
+			if err != nil {
+				m.markDegraded(e, err)
+				return err
+			}
+			if err := subscriptions.PollSnapshot(ctx, observed, session.NotifyChanges); err != nil {
 				m.countWatchFailure()
 				m.markDegraded(e, err)
 				return err

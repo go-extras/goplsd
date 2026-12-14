@@ -2385,7 +2385,9 @@ Request admission and result delivery still take their separate checkout
 freshness fences, but an authoritative unchanged journal lets both fences reuse
 the last complete snapshot instead of walking the checkout again. An unsupported
 or invalidated journal still falls back to a complete tracked scan. The native
-backend's negotiated file-watch subscription remains a separate input fence.
+backend's negotiated file-watch subscription remains a separate input fence;
+its post-backend-current poll diffs the same retained observation instead of
+walking the identical scope independently.
 
 The Linux file journals share a fanotify group. Journals that track at
 least one common file take turns revalidating pending opens so they can

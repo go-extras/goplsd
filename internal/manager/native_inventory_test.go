@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-extras/goplsd/internal/watch"
@@ -38,6 +39,28 @@ func TestNativeInventoryObservationRoutesScansAndCloses(t *testing.T) {
 	}
 	if _, err := observation.Observe(t.Context()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("retired observation returned %v, want context cancellation", err)
+	}
+}
+
+func TestNativeRefreshUsesRetainedObservationForSubscriptionFence(t *testing.T) {
+	m := newTestManager(t, &fakeFactory{register: true}, nil)
+	lease := acquire(t, m, fixture(t, "native-subscription-inventory"), "client")
+	e := lease.entry
+	e.nativeInventory.Close()
+	var scans atomic.Int32
+	m.mu.Lock()
+	snapshot := e.inventory
+	m.mu.Unlock()
+	e.nativeInventory = watch.NewObservation(func(context.Context) (watch.Snapshot, error) {
+		scans.Add(1)
+		return snapshot, nil
+	})
+
+	if err := m.refresh(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+	if got := scans.Load(); got != 2 {
+		t.Fatalf("inventory observations = %d, want admission and subscription fences", got)
 	}
 }
 

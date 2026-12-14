@@ -206,6 +206,34 @@ func TestSubscriptionsRegisterRetryDeliveryAndUnregister(t *testing.T) {
 	c.Assert(calls, qt.Equals, 0)
 }
 
+func TestSubscriptionPollSnapshotUsesSuppliedObservation(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	first := filepath.Join(root, "first.go")
+	second := filepath.Join(root, "second.go")
+	write(t, first, "package before\n")
+	write(t, second, "package before\n")
+	options := testOptions(root)
+	set, err := New(options)
+	c.Assert(err, qt.IsNil)
+	defer set.Close()
+	c.Assert(set.Register("go", json.RawMessage(`{"watchers":[{"globPattern":"**/*.go","kind":7}]}`)), qt.IsNil)
+	write(t, first, "package after\n")
+	now, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+
+	// A fresh scan would exceed this bound. PollSnapshot must only diff and
+	// deliver the complete observation supplied by its owner.
+	set.options.MaxFiles = 1
+	var events []Event
+	err = set.PollSnapshot(t.Context(), now, func(_ context.Context, got []Event) error {
+		events = got
+		return nil
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(events, qt.DeepEquals, []Event{{PathURI(first), Changed}})
+}
+
 // A registration replaced from inside a notification keeps its own baseline,
 // and the poll that delivered advances only the registrations it observed.
 func TestReplacedRegistrationKeepsItsOwnBaseline(t *testing.T) {
