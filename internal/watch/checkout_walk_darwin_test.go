@@ -65,6 +65,37 @@ func TestCheckoutBranchWorkers(t *testing.T) {
 		c.Assert(os.Remove(added), qt.IsNil)
 		check(true)
 	}
+
+	// A mismatched record only identifies a file to read. A second edit
+	// must still prevent acceptance of the single-source successor.
+	path := filepath.Join(root, "branch-2", "pkg-002", "file-00.go")
+	write(t, path, "package changed\n")
+	keepRacy(t, path)
+	edit := &checkoutEdit{bytes: snap.Bytes}
+	_, current, err := reuseSnapshot(t.Context(), options, snap, 4, edit)
+	c.Assert(err, qt.IsNil)
+	c.Assert(current, qt.IsFalse)
+	c.Assert(edit.missed.Load(), qt.Not(qt.Equals), int32(0))
+	c.Assert(tree.nodes[edit.missed.Load()].path, qt.Equals, path)
+	c.Assert(edit.path, qt.Equals, path)
+	updated, ok, err := edit.verify(t.Context(), options, snap)
+	c.Assert(err, qt.IsNil)
+	c.Assert(ok, qt.IsTrue)
+	want, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Check(updated.Revision, qt.Equals, want.Revision)
+	c.Check(checkoutRootWorkers(updated.reuseTree, 6), qt.Equals, 0)
+	c.Check(checkoutRootWorkers(want.reuseTree, 6), qt.Equals, 0)
+	c.Check(checkoutRootWorkers(tree, 6), qt.Equals, 6)
+	stamp := updated.Entries[path].Modified
+	write(t, path, "package another\n")
+	c.Assert(os.Chtimes(path, stamp, stamp), qt.IsNil)
+	again, ok, err := reuseCheckoutSnapshot(t.Context(), options, updated)
+	c.Assert(err, qt.IsNil)
+	c.Assert(ok, qt.IsTrue)
+	c.Check(again.Entries[path].Digest, qt.Not(qt.Equals), updated.Entries[path].Digest)
+	write(t, filepath.Join(root, "branch-1", "pkg-001", "file-00.go"), "package extra\n")
+	check(false)
 }
 
 func TestCheckoutWalkFrontier(t *testing.T) {

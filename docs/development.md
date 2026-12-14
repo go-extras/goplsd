@@ -3114,6 +3114,13 @@ until those workers finish, then rechecks its identity and timestamps.
 This keeps small leaves in their parent's enumeration and avoids separate
 opens at partition boundaries.
 
+If a bulk record for a Go file differs, a worker can flag that file for
+the single-edit check. After joining the workers, the caller reopens the
+file through its pinned parent. The failed walk supplies no proof. A new
+revision still requires a complete check of the successor. While any
+recorded file is inside the two-second reread window, a parallel request
+uses the original partitions so a byte check stays local to one partition.
+
 The scheduler budgets one parallel walk per four processors, with a
 minimum of one walk. Each branching walk uses its share of GOMAXPROCS
 up to six workers including the caller. Additional overlapping walks and

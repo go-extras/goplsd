@@ -18,6 +18,7 @@ const maxCheckoutEditBytes = 1 << 20
 // checked parent. Only the winner writes the candidate, and the caller
 // reads it after joining every partition. The failed walk proves nothing.
 type checkoutEdit struct {
+	missed  atomic.Int32 // First mismatched leaf in a root walk. Zero is reserved for the root.
 	claimed atomic.Bool
 	bytes   int64
 	path    string
@@ -47,6 +48,9 @@ func (e *checkoutEdit) verify(ctx context.Context, options Options, previous Sna
 		return Snapshot{}, false, nil
 	}
 	tree := *previous.reuseTree
+	if e.file.Modified.After(tree.newestFile) {
+		tree.newestFile = e.file.Modified
+	}
 	next := previous
 	next.Entries = maps.Clone(previous.Entries)
 	next.Entries[e.path] = e.file

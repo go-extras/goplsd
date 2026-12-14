@@ -40,6 +40,7 @@ type reuseManifest struct {
 	shallow      []reuseShallowRoot
 	hashedBytes  int64
 	reusedBytes  int64
+	newestFile   time.Time // Upper bound on file mtimes, used only to schedule the walk.
 }
 
 type reuseManifestNode struct {
@@ -115,6 +116,9 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		if !entry.Mode.IsDir() {
 			if !entry.Mode.IsRegular() {
 				return nil
+			}
+			if entry.Modified.After(manifest.newestFile) {
+				manifest.newestFile = entry.Modified
 			}
 			if manifest.headersReady && (options.goHeaders != nil || entry.HeaderBytes != 0) {
 				limit := options.compactGoHeaderLimit(path, snapshot.Entries)
@@ -301,9 +305,10 @@ func keepCheckoutTogether(active int64, procs int) bool {
 
 // Zero selects the ordinary frontier partitions. On a large, branching
 // checkout, split work below the open root so the parent enumeration can
-// still prove small leaves. Flat trees need the outer partitions instead.
+// still prove small leaves. A recent file needs a byte check, so keep
+// the scalar fallback local to its partition until that window passes.
 func checkoutRootWorkers(tree *reuseManifest, procs int) int {
-	if tree.directories < minimumParallelReuseEntries {
+	if tree.directories < minimumParallelReuseEntries || tree.newestFile.After(time.Now().Add(-sourceModTimeCutoff)) {
 		return 0
 	}
 	branches := 0
@@ -399,7 +404,7 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, root
 				splitBulk: splitProofs, shared: shared, edit: edit}
 			defer parents.close()
 			if rootWorkers > 1 {
-				parents.bulk.startWorkers(rootWorkers)
+				parents.bulk.startWorkers(rootWorkers, edit)
 			}
 			for len(partition) != 0 {
 				if changed.Load() {
@@ -553,6 +558,15 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 	}
 	if c.bulk.canMatchDeep(c.manifest, index) && c.validateBulkOpened(ctx, root, info, entries, index) {
 		return true
+	}
+	// All workers have joined. Reopen a mismatched source through its
+	// pinned parent to nominate an edit without repeating the whole walk.
+	// A hint can only reject this proof. Acceptance of an edit requires
+	// checkoutEdit.verify to check the entire successor separately.
+	if c.edit != nil {
+		if missed := c.edit.missed.Load(); missed > 0 && !c.validate(ctx, entries, int(missed)) {
+			return false
+		}
 	}
 	if !c.validateDirectory(ctx, root, info, entries, index) {
 		return false

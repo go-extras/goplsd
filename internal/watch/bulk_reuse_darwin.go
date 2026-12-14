@@ -48,6 +48,7 @@ type bulkDirectoryProof struct {
 	device         int32
 	verifiedDevice bool
 	workers        chan *bulkDirectoryProof
+	edit           *checkoutEdit
 	cursors        *checkoutDirectoryCursors
 	// equivalentIndex is attach-only evidence from a narrow Git index reader.
 	// Ordinary freshness verification leaves both fields empty.
@@ -68,17 +69,18 @@ func (proof *bulkDirectoryProof) enableSubtreeWorkers() {
 	if workers > 16 {
 		workers = 32
 	}
-	proof.startWorkers(workers)
+	proof.startWorkers(workers, nil)
 }
 
-func (proof *bulkDirectoryProof) startWorkers(workers int) {
+func (proof *bulkDirectoryProof) startWorkers(workers int, edit *checkoutEdit) {
 	count := workers - 1
 	if count <= 0 {
 		return
 	}
+	proof.edit = edit
 	proof.workers = make(chan *bulkDirectoryProof, count)
 	for range count {
-		proof.workers <- &bulkDirectoryProof{workers: proof.workers, cursors: proof.cursors}
+		proof.workers <- &bulkDirectoryProof{workers: proof.workers, cursors: proof.cursors, edit: edit}
 	}
 }
 
@@ -725,6 +727,10 @@ func (proof *bulkDirectoryProof) readDeep(ctx context.Context, fd int, manifest 
 			entry := entries[node.path]
 			if entry.Mode.IsDir() != (node.directory >= 0) ||
 				!layout.matches(record, field, common, entry, cutoff) {
+				if proof.edit != nil && entry.Mode.IsRegular() && filepath.Ext(node.path) == ".go" {
+					// #nosec G115 -- child is a manifest index bounded by MaxInt32.
+					proof.edit.missed.CompareAndSwap(0, int32(child))
+				}
 				return false
 			}
 			if entry.Mode.IsDir() {
