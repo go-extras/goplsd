@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || linux
 
 package workspace
 
@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +20,9 @@ import (
 // unchanged. These tests verify the resolver, not that lookup.
 func primeSystemGit(t *testing.T) {
 	t.Helper()
+	if runtime.GOOS != "darwin" {
+		return
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	start := time.Now()

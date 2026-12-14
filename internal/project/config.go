@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/safefs"
 )
 
 // Validate normalizes a detached configuration before any durable mutation.
@@ -213,6 +214,9 @@ func canonicalPath(path string, remainingLinks int) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
+	}
+	if safefs.IsDirectPath(abs) {
+		return abs, nil
 	}
 	var suffix []string
 	current := abs

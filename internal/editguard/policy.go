@@ -106,6 +106,9 @@ func canonical(path string) (string, error) {
 		return "", contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	path = filepath.Clean(path)
+	if safefs.IsDirectPath(path) {
+		return path, nil
+	}
 	var tail []string
 	for {
 		resolved, err := filepath.EvalSymlinks(path)

@@ -2612,10 +2612,15 @@ related linked worktrees share one parent FSEvents stream; stream failure remove
 the dead group so a later subscription can establish a replacement. Listener
 shutdown releases the native stream without holding the group lock.
 
-Warm Darwin routing validates the retained Git binding through the built-in Go
-reader. The supported linked-worktree path starts no system Git subprocess on a
-warm request. Unfamiliar layouts fail closed or use the ordinary discovery
-fallback during attach; they do not silently inherit another checkout's binding.
+On macOS and Linux, warm routing can validate an ordinary Git checkout
+without starting a subprocess. Linux requires the system Git installation
+at `/usr/bin/git` with its commands in `/usr/lib/git-core` or
+`/usr/libexec/git-core`. A changed executable selection, configuration,
+worktree registry or reciprocal link sends the request back through Git.
+On Linux, saved navigation can also resolve a clean absolute path in one
+kernel lookup when no component is a symlink. Aliases, missing paths and
+unsupported kernels use the portable resolver. Read and edit permissions
+are checked in either case.
 
 The qualified ten-agent comparison and its raw observations are in the
 [agent worktree report](agent-worktree-results.md). Reproduce the Darwin run with
