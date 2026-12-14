@@ -217,7 +217,8 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             self.assertEqual(timed_out["verifiedOperations"], 16)
             self.assertEqual(len(timed_out["steady"]), 5)
 
-    def test_resume_rejects_a_different_operation_and_accepts_older_batch(self):
+    @contextlib.contextmanager
+    def comparison(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             fixture = {"corpus": "small", "manifestSHA256": "fixture"}
@@ -241,19 +242,41 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 mock.patch.object(agent_scale, "worktree_targets", side_effect=lambda *a: contextlib.nullcontext(([], None))),
                 mock.patch.object(agent_scale, "run_cell", return_value=row) as run,
             ):
+                yield args, run
+
+    def test_resume_rejects_a_different_operation_and_accepts_older_batch(self):
+        with self.comparison() as (args, run):
+            agent_scale.evaluate(args)
+            args.resume = True
+            args.operation = None
+            with self.assertRaisesRegex(ValueError, "resume output does not match"):
                 agent_scale.evaluate(args)
-                args.resume = True
-                args.operation = None
+            batch = json.loads(args.output.read_text())
+            del batch["operation"], batch["maxReferenceLoad1"]
+            args.output.write_text(json.dumps(batch))
+            agent_scale.evaluate(args)
+            args.operation = "references"
+            with self.assertRaisesRegex(ValueError, "resume output does not match"):
+                agent_scale.evaluate(args)
+            run.assert_called_once()
+
+    def test_reference_load_checked_before_each_cell_and_bound_on_resume(self):
+        with self.comparison() as (args, run):
+            args.max_reference_load1 = 4.5
+            args.timeout = 0
+            args.repetitions = 2
+            before, busy = (4.5, 5, 6), (4.6, 5, 6)
+            with mock.patch.object(agent_scale.os, "getloadavg", side_effect=[before, busy, busy]):
+                with self.assertRaisesRegex(ValueError, "exceeds the frozen limit"):
+                    agent_scale.evaluate(args)
+            record = json.loads(args.output.read_text())
+            self.assertEqual(len(record["observations"]), 1)
+            self.assertEqual(record["observations"][0]["hostLoadBefore"], list(before))
+            args.resume = True
+            for args.max_reference_load1 in (None, 5):
                 with self.assertRaisesRegex(ValueError, "resume output does not match"):
                     agent_scale.evaluate(args)
-                batch = json.loads(args.output.read_text())
-                del batch["operation"]
-                args.output.write_text(json.dumps(batch))
-                agent_scale.evaluate(args)
-                args.operation = "references"
-                with self.assertRaisesRegex(ValueError, "resume output does not match"):
-                    agent_scale.evaluate(args)
-                run.assert_called_once()
+            run.assert_called_once()
 
     def test_paired_footprint_requires_a_valid_observation_for_every_arm_and_round(self):
         shared, engine = agent_scale.benchmark.SHARED, agent_scale.benchmark.ENGINE

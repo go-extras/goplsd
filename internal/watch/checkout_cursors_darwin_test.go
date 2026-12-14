@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 	"unsafe"
@@ -31,7 +32,7 @@ func TestCheckoutCursorKeepsTheObservedInodeAlive(t *testing.T) {
 		t.Skip("retained checkout cursors unavailable within the descriptor limit")
 	}
 	t.Cleanup(cursors.clear)
-	file, opened, err := openBulkDirectory(parent, "child")
+	file, opened, err := openBulkDirectory(int(parent.Fd()), "child")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +63,47 @@ func TestCheckoutCursorKeepsTheObservedInodeAlive(t *testing.T) {
 	if returned != file || os.SameFile(info, replacement) {
 		t.Fatal("a replacement rebound the retained cursor")
 	}
-	if opened, _, err := openBulkDirectory(parent, "child"); err == nil {
+	if opened, _, err := openBulkDirectory(int(parent.Fd()), "child"); err == nil {
 		t.Fatalf("the current directory entry was resolved through its symlink: %v", opened.Close())
+	}
+}
+
+func TestCheckoutCursorBindingRequiresDeviceAndInode(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "child")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := os.Open(root) // #nosec G304 -- open a test-owned directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := parent.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	opened, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameCheckoutCursorBinding(int(parent.Fd()), "child", opened) {
+		t.Fatal("the current directory did not match its own binding")
+	}
+	// Change only the recorded identity. A real replacement can also
+	// change timestamps, masking a missing device or inode comparison.
+	stat, ok := opened.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("unexpected directory metadata type %T", opened.Sys())
+	}
+	stat.Dev ^= 1
+	if sameCheckoutCursorBinding(int(parent.Fd()), "child", opened) {
+		t.Fatal("accepted the same inode on a different device")
+	}
+	stat.Dev ^= 1
+	stat.Ino ^= 1
+	if sameCheckoutCursorBinding(int(parent.Fd()), "child", opened) {
+		t.Fatal("accepted a different inode on the same device")
 	}
 }
 

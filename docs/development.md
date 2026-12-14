@@ -2322,6 +2322,11 @@ subtrees. The scanner follows and verifies aliases through the usual rooted
 resolver. Large inventories can verify independent subtrees concurrently
 within a fixed worker limit. An unfiltered directory already covered by a
 deep read does not need a second traversal when named as an explicit input.
+Before accepting a parked APFS directory descriptor, the scanner rechecks
+the live child name against its device, inode and metadata. If that check
+fails, it drops the other idle descriptors for this checkout. This avoids
+repeated fallbacks when several directories change timestamps but keep
+the same contents. Workers finish checking any descriptors they already hold.
 
 `watch.Options.LinkRoot` names the selected checkout for symbolic links that
 leave the read roots. `internal/watch/checkout_links.go` holds the rule: every
@@ -2530,8 +2535,12 @@ daemon restart. It records the reduced but still positive attach lead without
 claiming metadata-graph delta reuse.
 
 The scanner retains an immutable validation manifest with numeric node links,
-stable metadata, and the prior entry table. It still enumerates directories and
-checks the complete selected source set on every latest request. On Darwin,
+stable metadata, and the prior entry table. When building or restoring a
+manifest and when fixing Go header boundaries, it checks that each digest
+covers exactly the required bytes. Repeated requests in the same pinned
+scope can reuse that decision. An unresolved boundary or a saved prefix
+where a full file is required forces a fresh walk. The scanner still checks
+the complete selected source set on every latest request. On Darwin,
 related linked worktrees share one parent FSEvents stream; stream failure removes
 the dead group so a later subscription can establish a replacement. Listener
 shutdown releases the native stream without holding the group lock.
@@ -2562,6 +2571,11 @@ frozen oracle. `indexed-mcp` sends two calls per semantic pair; `indexed-batch`
 sends one batch containing the same two operations and therefore performs one
 freshness validation per user task.
 
+On the idle 18-core reference host, pass `--max-reference-load1 4.5` to
+wait for the one-minute load to settle before each observation. The driver
+records the limit and starting load. A timeout stops the run before timing
+that cell. A resumed run must keep the original limit.
+
 The follow-up [Darwin request-inventory report](request-inventory-optimization.md)
 documents the APFS bulk verifier, five paired before-and-after product runs,
 and the resulting warm p50 lead over the prior direct-control medians.
@@ -2573,11 +2587,25 @@ scopes retain provider discovery and the complete digest comparison. The
 [revision-reuse report](revision-digest-reuse.md) records the five-pair product
 result and isolated digest cost.
 
-The Darwin deep-bulk verifier uses one request-local descriptor per active
-directory. The same descriptor drives `getattrlistbulk`, relative child opens,
-and the final directory fence; nested directories are no longer opened once as
-an `os.Root` and again as a bulk stream. Any native mismatch or unsupported
-layout rejects the proof and runs the portable subtree verifier. The
+On APFS a single checkout walk normally splits a large tree across up to
+four workers. When overlapping walks at that width would exceed GOMAXPROCS,
+a new eligible walk keeps its single root together. That lets it check
+more small directories from their parent's enumeration. Only the count of
+active walks is shared. Each walk checks its own checkout and explicit inputs.
+
+The Darwin verifier uses the same descriptor for `getattrlistbulk`, relative
+child opens and the final directory check. When a worker has at least three
+adjacent siblings under one parent in an ordinary checkout, it can reuse the
+parent stream and device check. It opens each sibling without following links
+and rechecks the live name before closing it. The first unverified sibling
+goes through individual validation. A change of parent can start a new group.
+
+For a nested directory with one to six regular files, the parent enumeration
+can establish membership from the saved directory identity, generation and
+entry count. The worker checks every file relative to the parent with
+symlink traversal disabled. It checks the live directory binding and
+timestamps before and after the lookups. A missing attribute, recent edit
+or mismatch sends the directory through the ordinary walk. The
 [single-descriptor report](darwin-bulk-fd.md) records the CPU attribution,
 isolated scanner result, and five paired ten-agent product runs.
 

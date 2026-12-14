@@ -1,11 +1,17 @@
 package watch
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"syscall"
 	"testing"
 	"time"
+
+	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/safefs"
 )
@@ -13,7 +19,7 @@ import (
 func TestDeepBulkProofExercisesStableProductionInventory(t *testing.T) {
 	root := parallelReuseTempDir(t)
 	old := time.Now().Add(-3 * time.Second)
-	const filesPerDirectory = 16
+	const filesPerDirectory = bulkSubtreeWork
 	for index := range minimumParallelReuseEntries / filesPerDirectory {
 		if err := os.Mkdir(filepath.Join(root, fmt.Sprintf("package-%02d", index)), 0o700); err != nil {
 			t.Fatal(err)
@@ -71,6 +77,49 @@ func TestDeepBulkProofExercisesStableProductionInventory(t *testing.T) {
 			t.Fatal("deep bulk proof rejected a stable APFS inventory")
 		}
 	}
+	t.Run("directory slots agree with the inventory", func(t *testing.T) {
+		c := qt.New(t)
+		tree := *baseline.reuseTree
+		tree.nodes = slices.Clone(tree.nodes)
+		entries := maps.Clone(baseline.Entries)
+		check := func(want bool) {
+			t.Helper()
+			cutoff := time.Now().Add(-sourceModTimeCutoff)
+			for _, parallel := range []bool{false, true} {
+				var walk bulkDirectoryProof
+				if parallel {
+					walk.enableSubtreeWorkers()
+				}
+				c.Assert(walk.matchesDeepTree(t.Context(), directory, opened, &tree, entries,
+					rootIndex, cutoff), qt.Equals, want)
+			}
+			clone := bulkDirectoryProof{page: make([]byte, 64<<10)}
+			c.Assert(clone.cloneEquivalentTree(t.Context(), directory, opened, &tree, maps.Clone(entries),
+				rootIndex, cutoff), qt.Equals, want)
+		}
+		check(true)
+		pkg := filepath.Join(root, "package-00")
+		file := filepath.Join(pkg, "file-000.go")
+		for _, path := range []string{file, pkg} {
+			index := slices.IndexFunc(tree.nodes, func(node reuseManifestNode) bool {
+				return node.path == path
+			})
+			c.Assert(index, qt.Not(qt.Equals), -1)
+			if entries[path].Mode.IsDir() {
+				tree.nodes[index].directory = -1
+			} else {
+				tree.nodes[index].directory = 0
+			}
+			check(false)
+			tree.nodes[index] = baseline.reuseTree.nodes[index]
+		}
+		// With the original slots restored, every walk must still descend
+		// into package-00 and check the file itself.
+		entry := entries[file]
+		entry.Size++
+		entries[file] = entry
+		check(false)
+	})
 	t.Run("parked cursor verifies the live child name", func(t *testing.T) {
 		if proof.cursors == nil {
 			t.Skip("retained checkout cursors unavailable within the descriptor limit")
@@ -103,7 +152,7 @@ func TestDeepBulkProofExercisesStableProductionInventory(t *testing.T) {
 			}
 		})
 		clear(proof.seen)
-		if proof.walkDeepChild(t.Context(), liveParent, baseline.reuseTree, baseline.Entries,
+		if proof.walkDeepChild(t.Context(), int(liveParent.Fd()), baseline.reuseTree, baseline.Entries,
 			index, time.Now().Add(-sourceModTimeCutoff), proof) {
 			t.Fatal("accepted a parked descriptor that did not match the live child")
 		}
@@ -111,30 +160,37 @@ func TestDeepBulkProofExercisesStableProductionInventory(t *testing.T) {
 			t.Fatal("could not observe the original directory through a fresh descriptor")
 		}
 	})
-	t.Run("parked cursor checks changes since it was opened", func(t *testing.T) {
+	checkSiblings := func(t *testing.T) {
 		if proof.cursors == nil {
 			t.Skip("retained checkout cursors unavailable within the descriptor limit")
 		}
-		path := filepath.Join(root, "package-00")
-		before, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		transient := filepath.Join(path, "transient")
-		write(t, transient, "transient")
-		if err := os.Remove(transient); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
-			t.Fatal(err)
+		for i := range 3 {
+			path := filepath.Join(root, fmt.Sprintf("package-%02d", i))
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			transient := filepath.Join(path, "transient")
+			write(t, transient, "transient")
+			if err := os.Remove(transient); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if prove() {
 			t.Fatal("a parked cursor accepted changed directory metadata")
 		}
 		if !prove() {
-			t.Fatal("a freshly opened cursor rejected the original directory contents")
+			t.Fatal("stale sibling cursors forced a second fallback on an unchanged tree")
 		}
-	})
+	}
+	t.Run("one fallback after changes to several parked siblings", checkSiblings)
+	proof.enableSubtreeWorkers()
+	if proof.workers != nil {
+		t.Run("one fallback with parallel child proofs", checkSiblings)
+	}
 	if closeErr := directory.Close(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
@@ -245,4 +301,136 @@ func testDeepBulkChildBinding(t *testing.T, root string, snapshot Snapshot) {
 	if cache.validateChildBinding(parent, name, opened) {
 		t.Fatal("accepted a different inode with the verified directory's metadata")
 	}
+}
+
+// Exercise the nested open after a parent enumeration. A symlink to the
+// very same directory would pass both identity checks if openat followed it.
+func TestTransientBulkChildChecksTheParentRecord(t *testing.T) {
+	root := parallelReuseTempDir(t)
+	path := filepath.Join(root, "child")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := os.Open(root) // #nosec G304 -- open a test-owned directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := parent.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := bulkDirectoryProof{page: make([]byte, 64<<10), dirDev: make([]uint32, 1), dirIno: make([]uint64, 1)}
+	if !proof.verifyDeepFilesystem(parent, info) {
+		t.Skip("temporary directory is not on APFS")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Dev < 0 {
+		t.Fatal("invalid APFS directory metadata")
+	}
+	// #nosec G115 -- The signed device number was checked for negativity above.
+	proof.dirDev[0], proof.dirIno[0] = uint32(stat.Dev), stat.Ino
+	manifest := &reuseManifest{nodes: []reuseManifestNode{{path: "child", firstChild: -1}}}
+	entries := map[string]Fingerprint{"child": {Mode: info.Mode()}}
+	check := func(want bool, change string) {
+		t.Helper()
+		if got := proof.walkDeepChild(t.Context(), int(parent.Fd()), manifest, entries, 0, time.Now(), &proof); got != want {
+			t.Fatalf("%s: matched=%v, want %v", change, got, want)
+		}
+	}
+	check(true, "stable empty directory")
+	proof.dirDev[0] ^= 1
+	check(false, "device changed")
+	proof.dirDev[0] ^= 1
+	proof.dirIno[0] ^= 1
+	check(false, "inode changed")
+	proof.dirIno[0] ^= 1
+	entries["child"] = Fingerprint{Mode: info.Mode() ^ 0o100}
+	check(false, "mode changed")
+	entries["child"] = Fingerprint{Mode: info.Mode()}
+	write(t, filepath.Join(path, "added.go"), "package p\n")
+	check(false, "added file")
+	if err := os.Remove(filepath.Join(path, "added.go")); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "empty again")
+	if err := os.Rename(path, path+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("child-moved", path); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "link to same inode")
+}
+
+func TestTransientBulkChildFencesAfterDescendants(t *testing.T) {
+	c := qt.New(t)
+	tmp := parallelReuseTempDir(t)
+	root := filepath.Join(tmp, "checkout")
+	nested := filepath.Join(root, "child", "grandchild")
+	leaf := filepath.Join(nested, "leaf")
+	c.Assert(os.MkdirAll(leaf, 0o700), qt.IsNil)
+	dir, err := safefs.OpenRoot(root)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Assert(dir.Close(), qt.IsNil) })
+	if !shallowDirectoryFilesystem(dir) {
+		t.Skip("temporary directory is not on APFS")
+	}
+
+	old := time.Now().Add(-time.Hour)
+	source := filepath.Join(nested, "source.go")
+	write(t, source, "package p\n")
+	c.Assert(os.Chtimes(source, old, old), qt.IsNil)
+	for i := range minimumParallelReuseEntries {
+		path := filepath.Join(leaf, fmt.Sprintf("file-%03d.go", i))
+		write(t, path, "package p\n")
+		c.Assert(os.Chtimes(path, old, old), qt.IsNil)
+	}
+	c.Assert(os.Chtimes(nested, old, old), qt.IsNil)
+	const updated = "package replacement\n"
+	replacement := filepath.Join(tmp, "replacement.go")
+	write(t, replacement, updated)
+	options, err := Pin(Options{Roots: []string{root}, MaxFiles: 512, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	c.Assert(err, qt.IsNil)
+	first, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	tree := first.reuseTree
+	c.Assert(tree, qt.IsNotNil)
+	c.Assert(tree.subtrees, qt.IsFalse)
+	c.Assert(tree.roots, qt.HasLen, 1)
+	marker := filepath.Join(leaf, "file-000.go")
+	index := slices.IndexFunc(tree.nodes, func(node reuseManifestNode) bool { return node.path == marker })
+	c.Assert(index, qt.Not(qt.Equals), -1)
+	opened, err := dir.Stat(".")
+	c.Assert(err, qt.IsNil)
+	cutoff := time.Now().Add(-sourceModTimeCutoff)
+	var proof bulkDirectoryProof
+	c.Assert(proof.matchesDeepTree(t.Context(), dir, opened, tree, first.Entries, tree.roots[0], cutoff), qt.IsTrue)
+
+	// With no workers or parked cursors, seeing the marker means the
+	// transient walk has finished listing grandchild and is inside leaf.
+	// Replace source.go now and leave only grandchild's ctime changed.
+	clear(proof.seen)
+	replaced := false
+	ctx := &hookContext{Context: t.Context(), remaining: 1}
+	ctx.hook = func() {
+		if !proof.deepSeen(index) {
+			ctx.remaining = 1
+			return
+		}
+		c.Assert(os.Rename(replacement, source), qt.IsNil)
+		c.Assert(os.Chtimes(nested, old, old), qt.IsNil)
+		replaced = true
+	}
+	matched := proof.matchesDeepTree(ctx, dir, opened, tree, first.Entries, tree.roots[0], cutoff)
+	c.Assert(replaced, qt.IsTrue)
+	c.Assert(matched, qt.IsFalse)
+	current, err := ScanReuse(t.Context(), options, first)
+	c.Assert(err, qt.IsNil)
+	c.Assert(current.Revision, qt.Not(qt.Equals), first.Revision)
+	c.Assert(current.Entries[source].Digest, qt.Equals, sha256.Sum256([]byte(updated)))
 }

@@ -12,14 +12,15 @@ JSON text.
 
 The JSON records pin the broker, backend, Go executable, harness, oracle,
 manifest, corpus revision, cache policy, workload, and platform identities.
-Filesystem caches and host load are explicitly uncontrolled. A summary is not
-a substitute for its raw input; incomplete and failed observations remain in
-the raw file.
+Filesystem caches are uncontrolled. The idle macOS batch retest enforces
+a starting load limit before each observation. Other workloads may run
+without a load limit. Raw files retain incomplete and failed observations.
 
 ## Evidence map
 
 | Workload | Platform | Raw observations | Validated reducer output |
 | --- | --- | --- | --- |
+| Ptah, ten diverged worktrees, idle host retest of #228 | macOS arm64 | [JSON](ptah-batch-bbf181ce-darwin-arm64.json.gz), [oracle](ptah-batch-bbf181ce-darwin-arm64-oracle.json.gz), [backend](ptah-batch-bbf181ce-darwin-arm64-backend.json) | [Paired results](../../../docs/indexed-vendor-results.md#warm-batch-retest-on-the-idle-macos-host), [calculation](#reproduce-the-idle-macos-batch-result) |
 | Ptah, ten clean worktrees, indexed batch versus shared and independent gopls | macOS arm64 | [JSON](ptah-direct-darwin-arm64.json) | [JSON](ptah-direct-darwin-arm64-summary.json), [SVG](ptah-direct-darwin-arm64.svg) |
 | Ptah, ten clean worktrees, indexed batch versus shared gopls | Linux arm64 | [JSON](ptah-main-linux-arm64.json) | [JSON](ptah-main-linux-arm64-summary.json) |
 | `golang/tools`, ten clean worktrees, full-traversal overlayfs | Linux amd64 | [JSON](x-tools-main-overlay-linux-amd64.json) | [JSON](x-tools-main-overlay-linux-amd64-summary.json) |
@@ -150,6 +151,76 @@ the raw file.
 | Tailscale A08 (#248), platform and feature-profile isolation through one daemon: Linux, Darwin and Windows profiles on amd64 and arm64 and a `ts_omit_ssh` profile on the same checkout and on worktrees, an alternate SDK, feature levels, an unsupported target, a profile change, a platform edit, an intentional type error and an artifact-store restart | Linux amd64 | [budget](tailscale-profiles-budget-linux-amd64.json), [calibration](tailscale-profiles-calibration-linux-amd64.json), [run 1, gzip](tailscale-profiles-linux-amd64-run1.json.gz), [run 2, gzip](tailscale-profiles-linux-amd64-run2.json.gz), [run 3, gzip](tailscale-profiles-linux-amd64-run3.json.gz) | self-validating raw: one oracle-only calibration froze the budget, then three PASS records under that budget. The candidate was built with Go 1.27.5 and `scripts/release.py` from 3327d5b: this PR's product commits on 7ba8246, the head of #388 before its squash merge. Its archive is 3dbadb20, and the budget's `candidateSHA256` names the goplsd binary in it (903a47cf); the backend is ddb19e95. The driver came from ccf80e0. Both were later rebased onto master, which adds #387, and the build stamps the revision into the binary, so a build of this checkout has another digest: it needs a fresh calibration and cannot reuse this budget. The SDK and module cache directories are published as `<analysis-sdk>`, `<alternate-sdk>` and `<work>`. |
 
 ## Reproduction
+
+### Reproduce the idle macOS batch result
+
+To check [#228](https://github.com/go-extras/goplsd/issues/228) from the
+public records, run the following at the repository root with Python 3.12.
+The gate uses the 40th and 76th sorted warm timings out of 80 per arm.
+The raw driver's `warmP50Ms` averages the two middle samples. Compute both
+ranks from the individual queries before taking the five paired ratios.
+
+```sh
+PYTHONPATH=scripts python3 - <<'PY'
+from pathlib import Path
+import gzip, json, statistics
+from scale import semantic_digest
+from scale_agent_worktrees_report import load
+
+base = Path("research/qualification/results")
+name = "ptah-batch-bbf181ce-darwin-arm64"
+path = base / (name + ".json.gz")
+raw = json.loads(gzip.decompress(path.read_bytes()))
+oracle = json.loads(gzip.decompress((base / (name + "-oracle.json.gz")).read_bytes()))
+_, arms, rows = load([path], 224)
+assert arms == ["indexed-batch", "shared-gopls"] and raw["worktreeState"] == "diverged"
+assert raw["roundsPerContext"] == 8 and raw["maxReferenceLoad1"] == 4.5
+answers = [semantic_digest({k: a[k] for k in ("definition", "references")})
+           for a in oracle["variants"]["identical"]["answers"]]
+ratios = []
+for r in range(5):
+    cells = {}
+    for mode, row in zip(arms[::(-1)**r], rows[2*r:2*r+2], strict=True):
+        assert (row["repeat"], row["mode"]) == (r, mode) and "failure" not in row
+        assert row["hostLoadBefore"][0] <= 4.5
+        for first, warm in zip(row["initial"], row["warm"], strict=True):
+            assert [x["answerSHA256"] for x in first["queries"]] == answers
+            assert [x["answerSHA256"] for x in warm] == answers * 4
+        cells[mode] = sorted(x["ms"] for client in row["warm"] for x in client)
+    ratios.append([cells[arms[0]][i] / cells[arms[1]][i] for i in (39, 75)])
+for q, values in zip(("p50", "p95"), zip(*ratios)):
+    print(q, "%.2f%%" % (100 * statistics.median(values)))
+    assert statistics.median(values) <= 1.10
+PY
+```
+
+To repeat the workload, use the idle 18-core macOS arm64 host with Go
+1.27.5. The measured checkout was `bbf181ceeca963dc7eeb20beb6c55b7684801e07`.
+The four modified files and one new file per worktree are specified by
+`diverged_worktrees`. The two arms use the prepared build and module caches,
+a fresh gopls cache each time and no artifact store. The original run used
+an offline mirror of the pinned Ptah source and dependencies. For a fresh
+capture, prepare the same revision and dependencies, then capture the oracle
+with the same backend that will serve the control. Use private temporary
+paths outside the clean checkout.
+
+```sh
+set -eu
+work=$(mktemp -d)
+export GOTOOLCHAIN=local GOENV=off GOWORK=off
+export GOPLSD_QUALIFICATION_MANIFEST="$PWD/research/qualification/shared-engine-ptah.json"
+sdk_go=$(command -v go)
+test "$("$sdk_go" env GOVERSION)" = go1.27.5
+CGO_ENABLED=0 "$sdk_go" build -mod=readonly -trimpath -buildvcs=true -o "$work/goplsd" ./cmd/goplsd
+python3 scripts/build-backend.py --output "$work/gopls"
+python3 scripts/shared_index_oracle.py prepare ptah --go "$sdk_go" --prepared "$work/fixture"
+python3 scripts/shared_index_oracle.py oracle ptah --go "$sdk_go" --prepared "$work/fixture" \
+  --backend "$work/gopls" --backend-manifest "$work/gopls.manifest.json" --output "$work/oracle.json"
+python3 scripts/scale_agent_worktrees_darwin.py ptah --go "$sdk_go" --prepared "$work/fixture" \
+  --broker "$work/goplsd" --backend "$work/gopls" --manifest "$work/gopls.manifest.json" \
+  --oracle "$work/oracle.json" --arms indexed-batch shared-gopls --worktree-state diverged \
+  --contexts 10 --rounds 8 --repetitions 5 --max-reference-load1 4.5 --output "$work/raw.json"
+```
 
 ### Rebuild the measured Tailscale broker
 
