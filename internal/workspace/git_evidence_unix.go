@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || linux
 
 package workspace
 
@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +38,8 @@ type gitEvidence struct {
 	config         []gitFileProof
 	absent         []string
 	xcodeSelection gitLinkProof
+	gitPath        string
+	systemGit      os.FileInfo
 	mu             sync.RWMutex
 	bindings       map[string]*gitBindingProof
 }
@@ -158,6 +161,14 @@ func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Pro
 	if !ownedDirectory(repositoryRoot) || !ownedDirectory(common) {
 		return nil
 	}
+	var systemGit os.FileInfo
+	if runtime.GOOS == "linux" {
+		info, err := os.Lstat(git)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		systemGit = info
+	}
 	gitEnv := environmentList(environment)
 	before, err := r.command(ctx, git, repositoryRoot, gitEnv, []string{"config", "-z", "--show-origin", "--show-scope", "--list"})
 	if err != nil {
@@ -176,15 +187,21 @@ func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Pro
 		return nil
 	}
 
-	proof := &gitEvidence{projectID: p.ID, repositoryRoot: repositoryRoot, common: common,
+	// Only use Linux installations whose system config locations are covered below.
+	if runtime.GOOS == "linux" && execPath != "/usr/lib/git-core" && execPath != "/usr/libexec/git-core" {
+		return nil
+	}
+	proof := &gitEvidence{gitPath: environment["PATH"], systemGit: systemGit, projectID: p.ID, repositoryRoot: repositoryRoot, common: common,
 		bindings: make(map[string]*gitBindingProof)}
 	proof.config, proof.absent, ok = captureGitConfigProofs(ctx, environment["HOME"], common, execPath, origins)
 	if !ok {
 		return nil
 	}
-	proof.xcodeSelection, ok = captureGitLink("/var/db/xcode_select_link")
-	if !ok {
-		return nil
+	if runtime.GOOS == "darwin" {
+		proof.xcodeSelection, ok = captureGitLink("/var/db/xcode_select_link")
+		if !ok {
+			return nil
+		}
 	}
 	first, ok := proof.project(ctx, p, target)
 	if !ok || !sameRoutingCheckouts(first, expected) {
@@ -505,7 +522,17 @@ func (p gitLinkProof) matches(now time.Time) bool {
 
 func (e *gitEvidence) configMatches(ctx context.Context) bool {
 	now := time.Now()
-	if !e.xcodeSelection.matches(now) {
+	if runtime.GOOS == "linux" {
+		path, err := executablePath("git", map[string]string{"PATH": e.gitPath})
+		if err != nil || path != "/usr/bin/git" {
+			return false
+		}
+		info, err := os.Lstat(path)
+		if err != nil || e.systemGit == nil || !os.SameFile(info, e.systemGit) ||
+			info.Mode() != e.systemGit.Mode() || info.Size() != e.systemGit.Size() || !info.ModTime().Equal(e.systemGit.ModTime()) {
+			return false
+		}
+	} else if !e.xcodeSelection.matches(now) {
 		return false
 	}
 	for _, path := range e.absent {
@@ -564,12 +591,15 @@ func (e *gitEvidence) project(ctx context.Context, p project.Project, target str
 
 	all := []Checkout{{Root: root, OriginalRoot: root, GitDirectory: common}}
 	registry := filepath.Join(common, "worktrees")
-	// #nosec G304 -- registry is derived from the owner-verified common Git directory.
-	directory, err := os.Open(registry)
-	if errors.Is(err, os.ErrNotExist) {
+	if gitPathAbsent(registry) {
 		return e.finishProjection(ctx, p, target, primary, nil, all)
 	}
-	if err != nil || !ownedDirectory(registry) {
+	if !ownedDirectory(registry) {
+		return nil, false
+	}
+	// #nosec G304 -- registry is derived from the owner-verified common Git directory.
+	directory, err := os.Open(registry)
+	if err != nil {
 		return nil, false
 	}
 	opened, statErr := directory.Stat()

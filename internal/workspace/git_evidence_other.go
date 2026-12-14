@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin && !linux
 
 package workspace
 
@@ -8,7 +8,7 @@ import (
 	"github.com/go-extras/goplsd/internal/project"
 )
 
-// gitEvidence is deliberately unavailable off Darwin until each platform has
+// gitEvidence is deliberately unavailable on other systems until each platform has
 // an equivalent ownership and configuration proof.
 type gitEvidence struct{}
 

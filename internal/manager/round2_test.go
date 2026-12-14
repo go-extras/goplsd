@@ -97,6 +97,8 @@ func TestMaintenanceDoesNotJoinUnfinishedIdleRetirement(t *testing.T) {
 		m.now = func() time.Time { return clock }
 		idle := acquire(t, m, stalled, "idle")
 		active := acquire(t, m, healthy, "active")
+		freezeNativeInventory(t, m, idle)
+		freezeNativeInventory(t, m, active)
 		old := f.snapshot().sessions[0]
 		t.Cleanup(old.completeClose)
 		f.mu.Lock()

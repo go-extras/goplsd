@@ -201,6 +201,7 @@ func TestRetirementContinuesAfterTimeoutAndRepeatedRemoveJoins(t *testing.T) {
 			o.CloseTimeout = time.Second
 		})
 		lease := acquire(t, m, spec, "client")
+		freezeNativeInventory(t, m, lease)
 		started, allow := make(chan struct{}), make(chan struct{})
 		var once sync.Once
 		unblock := func() { once.Do(func() { close(allow) }) }
@@ -254,7 +255,8 @@ func TestRetirementWaitsForSessionCompletionAfterCloseTimeout(t *testing.T) {
 		spec := fixture(t, "one")
 		f := &fakeFactory{}
 		m := newTestManager(t, f, nil)
-		_ = acquire(t, m, spec, "client")
+		lease := acquire(t, m, spec, "client")
+		freezeNativeInventory(t, m, lease)
 		old := f.snapshot().sessions[0]
 		t.Cleanup(old.completeClose)
 		f.mu.Lock()

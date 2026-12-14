@@ -537,8 +537,12 @@ that same refusal for both definition and references. The report lists the
 refusals separately. Native-workspace LSP uses its test-inclusive graph, so
 its cell is explicitly inapplicable to this profile.
 
-The go-ethereum profiles select the root module. The nested `cmd/keeper`
-modules have separate Go declarations. The pure-Go and native cgo profiles
+The go-ethereum profiles select the root module. Each profile separately
+records the module path and declaration digest of `cmd/keeper`,
+`cmd/keeper/mocks/bloomfilter` and `cmd/keeper/mocks/fastssz`. The driver
+checks the pinned Git tree's module list and rejects any root selection
+that includes Go files from those nested modules. Their own builds are
+outside this comparison. The pure-Go and native cgo profiles
 pin the definition files for `Ecrecover`, `SigToPub`, and `VerifySignature`.
 The cgo profiles also verify navigation into `crypto/secp256k1/secp256.go`.
 The host-native `ckzg` profile selects `kzg4844_ckzg_cgo.go`, and the default
@@ -2159,6 +2163,102 @@ python3 scripts/acceptance_hugo.py --prepared "$prepared" \
   --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
 ```
 
+`scripts/acceptance_go_ethereum.py` (#249) checks go-ethereum's cgo native
+routing and pure-Go isolation in one owned service. Pass the `pure-go`,
+`native-cgo` and `native-cgo-ckzg` scope and oracle pairs, prepared with
+`--native-preflight` on the measured host, because both cgo profiles analyze
+the native host with the C compiler and flags pinned in their scope.
+`pure-go` attaches through strict indexed mode; the cgo profiles, which the
+index refuses, attach through hybrid native routing. Each cgo view answers
+every selected probe but `crypto-ecdsa-dependency`, whose definition lies in
+the module cache and which hybrid navigation must refuse with
+`permission_denied`. The anchor-package closure of the probes includes the
+root package, so preparation selects the whole root module (`./...`) with no
+directory filters, and binding requires exactly that. The registration carries
+the cgo profiles' `cgo: "1"` and the pinned `CC` and `CGO_*` settings. Binding, the shared module cache, the read-only guard,
+the worktrees and the result rules are those of the Hugo driver above.
+Preflight also reads the cgo preamble of `crypto/secp256k1/secp256.go`, which
+must include `ext.h` from the package directory, and records gopls check
+results for the clean wrapper files, the wrapper type error and the header
+error.
+
+- `concurrent` attaches every profile to the prepared checkout through its
+  primary frontend, compares first and warm answers with each oracle, and
+  alternates at least 100 query sets: strict batches for `pure-go`, one call
+  per query for the hybrid views.
+- `pureGo` asks `pure-go` through strict indexed mode, hybrid navigation and
+  `goplsd lsp`. Every route must match the oracle and resolve `Ecrecover`,
+  `SigToPub` and `VerifySignature` into `crypto/recover_nocgo.go`; the MCP
+  routes must report the engine that `acceptance_suite.expected_probes`
+  derives from the recipe.
+- `nativeCgo` requires both cgo profiles to resolve the same probes into
+  `crypto/recover_cgo.go`, the wrapper probe into
+  `crypto/secp256k1/secp256.go`, and to report the `native-gopls` engine with
+  `native-workspace` coverage and cgo enabled. The dependency probe must be
+  refused with `permission_denied` and no fallback, and native diagnostics
+  must report no error in the clean wrapper files, as gopls check does.
+- `indexedRefusal` requires strict indexed mode to refuse both cgo profiles
+  with `unsupported_index_profile`, never with an answer, and only the
+  `pure-go` hybrid catalog to offer `goplsd_index_batch`.
+- `ckzg` asks `pure-go` and `native-cgo-ckzg` for the KZG wrapper at the same
+  time for ten rounds. Every round must resolve
+  `crypto/kzg4844/kzg4844_ckzg_nocgo.go` and
+  `crypto/kzg4844/kzg4844_ckzg_cgo.go` respectively, as each oracle does.
+- `worktrees` adds a wrapper worktree with `native-cgo` and `pure-go`, a
+  header worktree with `native-cgo` and a plain worktree with
+  `native-cgo-ckzg`.
+- `wrapperEdit` adds an undefined name after the imports of
+  `crypto/recover_cgo.go` in the wrapper worktree. The first native answer
+  after the write must come from a successor generation with the shifted
+  oracle answers. `pure-go` there and `native-cgo` on the prepared checkout
+  keep their answers, strict indexed mode still refuses with
+  `unsupported_index_profile`, and only the edited build's native diagnostics
+  may report the name. Its repair is the budgeted recovery.
+- `headerChange` appends an `#error` line to `crypto/secp256k1/ext.h` in the
+  header worktree. The native contract promises no refresh for a header, so
+  the diagnostics and answers before any reload are recorded only. The frozen
+  explicit reload is `goplsd context close` for that context followed by a new
+  client: after it the native diagnostics must report the error, and after
+  the restore a second reload must clear it and answer the oracle. Any later
+  claim of stronger C-input freshness needs a contract change first.
+- `missingCompiler` registers `native-cgo` once more as
+  `native-cgo-missing-cc`, with `CC` set to a path that does not exist. The
+  registration, the hybrid attach or each probe must be refused with
+  `invalid_configuration` or `workspace_load_failed`; any answer is a partial
+  analysis and fails the cell. The prediction in the record describes the
+  original shakedown before #402. In the retained run, the missing compiler
+  produced `workspace_load_failed`. The driver restores the registration
+  and checks that the original profile still answers.
+- `restart` drains the store, starts a second service, and requires `pure-go`
+  to answer from restored artifacts without a type check and both cgo
+  profiles to answer their oracles natively.
+- `profiles`, `sdk`, `checkouts` and `performance` are judged as in the
+  Tailscale driver. A missing cgo profile blocks `profiles` with its exact
+  preparation error. The budget covers all three profiles and the
+  `wrapperEdit` recovery.
+
+`--calibrate` freezes the budget as the Hugo driver does: one private gopls
+per profile on the prepared checkout, all loaded, and one resident private
+gopls for `native-cgo` on the wrapper worktree, which must publish the type
+error and is timed from the restore to the first complete pass with the
+frozen answers.
+
+```sh
+python3 scripts/acceptance_go_ethereum.py --calibrate --prepared "$prepared" \
+  --scope "$pure_scope" --oracle "$pure_oracle" \
+  --scope "$cgo_scope" --oracle "$cgo_oracle" \
+  --scope "$ckzg_scope" --oracle "$ckzg_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --output "$calibration" --budget-output "$budget"
+
+python3 scripts/acceptance_go_ethereum.py --prepared "$prepared" \
+  --scope "$pure_scope" --oracle "$pure_oracle" \
+  --scope "$cgo_scope" --oracle "$cgo_oracle" \
+  --scope "$ckzg_scope" --oracle "$ckzg_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
@@ -2279,6 +2379,15 @@ up the next name there. `Snapshot.GoAliases` reports a link that can decide
 which packages the Go command finds. Only such a link, and not one like
 `README.md`, keeps the index from reusing a package graph without a new
 listing.
+
+A native context retains one snapshot observation after its initial load.
+Request admission and result delivery still take their separate checkout
+freshness fences, but an authoritative unchanged journal lets both fences reuse
+the last complete snapshot instead of walking the checkout again. An unsupported
+or invalidated journal still falls back to a complete tracked scan. The native
+backend's negotiated file-watch subscription remains a separate input fence;
+its post-backend-current poll diffs the same retained observation instead of
+walking the identical scope independently.
 
 The Linux file journals share a fanotify group. Journals that track at
 least one common file take turns revalidating pending opens so they can
@@ -2545,10 +2654,15 @@ related linked worktrees share one parent FSEvents stream; stream failure remove
 the dead group so a later subscription can establish a replacement. Listener
 shutdown releases the native stream without holding the group lock.
 
-Warm Darwin routing validates the retained Git binding through the built-in Go
-reader. The supported linked-worktree path starts no system Git subprocess on a
-warm request. Unfamiliar layouts fail closed or use the ordinary discovery
-fallback during attach; they do not silently inherit another checkout's binding.
+On macOS and Linux, warm routing can validate an ordinary Git checkout
+without starting a subprocess. Linux requires the system Git installation
+at `/usr/bin/git` with its commands in `/usr/lib/git-core` or
+`/usr/libexec/git-core`. A changed executable selection, configuration,
+worktree registry or reciprocal link sends the request back through Git.
+On Linux, saved navigation can also resolve a clean absolute path in one
+kernel lookup when no component is a symlink. Aliases, missing paths and
+unsupported kernels use the portable resolver. Read and edit permissions
+are checked in either case.
 
 The qualified ten-agent comparison and its raw observations are in the
 [agent worktree report](agent-worktree-results.md). Reproduce the Darwin run with

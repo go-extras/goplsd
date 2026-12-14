@@ -207,6 +207,29 @@ func acquire(t *testing.T, m *Manager, s Spec, id string) *Lease {
 	return l
 }
 
+func nativeInventorySnapshot(m *Manager, lease *Lease) watch.Snapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return lease.entry.inventory
+}
+
+func replaceNativeInventory(t *testing.T, lease *Lease, observe func(context.Context) (watch.Snapshot, error)) {
+	t.Helper()
+	if lease.entry.nativeInventory == nil {
+		t.Fatal("native context has no retained inventory observation")
+	}
+	lease.entry.nativeInventory.Close()
+	lease.entry.nativeInventory = watch.NewObservation(observe)
+}
+
+func freezeNativeInventory(t *testing.T, m *Manager, lease *Lease) {
+	t.Helper()
+	snapshot := nativeInventorySnapshot(m, lease)
+	replaceNativeInventory(t, lease, func(context.Context) (watch.Snapshot, error) {
+		return snapshot, nil
+	})
+}
+
 func TestAcquireInitializationUsesInitializationBudget(t *testing.T) {
 	c := qt.New(t)
 	allow := make(chan struct{})
@@ -601,6 +624,10 @@ func TestDrainWaitsForDispatchedWorkAndInvalidatesOldLeases(t *testing.T) {
 		spec := fixture(t, "one")
 		m := newTestManager(t, f, nil)
 		l := acquire(t, m, spec, "client")
+		// This test owns the synctest bubble and proves only dispatch/drain
+		// ordering. Keep the production snapshot semantics without starting a
+		// long-lived kernel journal reader inside that bubble.
+		freezeNativeInventory(t, m, l)
 		started, allow := make(chan struct{}), make(chan struct{})
 		f.onCall = func(ctx context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
 			close(started)
@@ -674,6 +701,10 @@ func TestOldPreservedMtimeAndSizeChangeIsOutsideOwnerContract(t *testing.T) {
 	oldTime := time.Now().Add(-time.Hour)
 	c.Assert(os.Chtimes(path, oldTime, oldTime), qt.IsNil)
 	lease := acquire(t, m, spec, "client")
+	baseline := nativeInventorySnapshot(m, lease)
+	replaceNativeInventory(t, lease, func(ctx context.Context) (watch.Snapshot, error) {
+		return watch.ScanReuse(ctx, lease.entry.watchOptions, baseline)
+	})
 	before := lease.Metadata()
 	c.Assert(os.WriteFile(path, []byte("changed"), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(path, oldTime, oldTime), qt.IsNil)
@@ -734,6 +765,12 @@ func TestDeliveryPinBlocksRefreshAndIgnoresHandlerReturnCancellation(t *testing.
 		spec := fixture(t, "one")
 		m := newTestManager(t, f, nil)
 		lease := acquire(t, m, spec, "client")
+		// This test owns the synctest bubble and proves delivery ordering. A
+		// retained kernel journal reader would keep that bubble permanently
+		// active, while an ordinary scan still reports the change under test.
+		replaceNativeInventory(t, lease, func(ctx context.Context) (watch.Snapshot, error) {
+			return watch.Scan(ctx, lease.entry.watchOptions)
+		})
 		_, metadata, err := search(t, lease)
 		c.Assert(err, qt.IsNil)
 		handler, cancelHandler := context.WithCancel(t.Context())
@@ -818,6 +855,7 @@ func TestDeliveryDeadlineCancelsWriteWithoutPrematurePinRelease(t *testing.T) {
 		spec := fixture(t, "one")
 		m := newTestManager(t, &fakeFactory{}, nil)
 		lease := acquire(t, m, spec, "client")
+		freezeNativeInventory(t, m, lease)
 		_, metadata, err := search(t, lease)
 		c.Assert(err, qt.IsNil)
 		parent, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -840,6 +878,7 @@ func TestDrainJoinsRetiringDeliveryAfterRemovalCallerCancels(t *testing.T) {
 		spec := fixture(t, "one")
 		m := newTestManager(t, f, nil)
 		lease := acquire(t, m, spec, "client")
+		freezeNativeInventory(t, m, lease)
 		_, metadata, err := search(t, lease)
 		c.Assert(err, qt.IsNil)
 		delivery, release, err := lease.PinDelivery(t.Context(), metadata)

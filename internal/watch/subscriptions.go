@@ -199,6 +199,17 @@ func (s *Set) Unregister(id string) error {
 // Poll advances observations only after the owner successfully delivers all
 // notifications. Failure preserves the old baseline for reconciliation.
 func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) error) error {
+	return s.poll(ctx, nil, notify)
+}
+
+// PollSnapshot delivers changes from a complete snapshot of the set's pinned
+// scope. The caller owns the freshness proof; the set still advances each
+// registration only after all matching notifications are delivered.
+func (s *Set) PollSnapshot(ctx context.Context, snapshot Snapshot, notify func(context.Context, []Event) error) error {
+	return s.poll(ctx, &snapshot, notify)
+}
+
+func (s *Set) poll(ctx context.Context, supplied *Snapshot, notify func(context.Context, []Event) error) error {
 	s.pollMu.Lock()
 	defer s.pollMu.Unlock()
 	s.mu.Lock()
@@ -216,10 +227,16 @@ func (s *Set) Poll(ctx context.Context, notify func(context.Context, []Event) er
 	if len(registrations) == 0 {
 		return nil
 	}
-	now, err := ScanReuse(ctx, s.options, newestBaseline(registrations))
-	if err != nil {
-		s.MarkDegraded()
-		return err
+	var now Snapshot
+	if supplied == nil {
+		var err error
+		now, err = ScanReuse(ctx, s.options, newestBaseline(registrations))
+		if err != nil {
+			s.MarkDegraded()
+			return err
+		}
+	} else {
+		now = *supplied
 	}
 	unique := make(map[Event]struct{})
 	for _, registration := range registrations {

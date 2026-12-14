@@ -40,6 +40,7 @@ type entry struct {
 	sequence         uint64
 	state            string
 	watchOptions     watch.Options
+	nativeInventory  *watch.Observation[watch.Snapshot]
 	indexedInventory *watch.Observation[watch.Snapshot]
 	indexedReaders   sync.WaitGroup
 	indexedScans     uint64
@@ -356,10 +357,13 @@ func (m *Manager) watchOptions(spec Spec) watch.Options {
 
 func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {
 	m.mu.Lock()
-	options, previous, indexed := e.watchOptions, e.inventory, e.spec.Indexed
+	options, previous, indexed, nativeInventory := e.watchOptions, e.inventory, e.spec.Indexed, e.nativeInventory
 	m.mu.Unlock()
 	if indexed {
 		return watch.ScanIndexedCheckout(ctx, options, previous)
+	}
+	if nativeInventory != nil {
+		return nativeInventory.Observe(ctx)
 	}
 	return watch.ScanReuse(ctx, options, previous)
 }
@@ -396,6 +400,11 @@ func (m *Manager) initialize(startup context.Context, e *entry) {
 				e.indexedScans++
 				m.mu.Unlock()
 			})
+		} else if err == nil {
+			m.mu.Lock()
+			inventory := e.inventory
+			m.mu.Unlock()
+			e.nativeInventory = watch.NewSnapshotObservation(e.watchOptions, inventory, nil)
 		}
 		if _, ok := e.session.(SnapshotReconciler); err == nil && e.spec.Indexed && ok {
 			m.startCheckoutHints(e, e.inventory)
@@ -734,6 +743,9 @@ func (m *Manager) retire(e *entry) {
 	}
 	if e.hintsDone != nil {
 		<-e.hintsDone
+	}
+	if e.nativeInventory != nil {
+		e.nativeInventory.Close()
 	}
 	if e.indexedInventory != nil {
 		e.indexedInventory.Close()
