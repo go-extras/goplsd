@@ -29,6 +29,7 @@ const (
 	maxNotifications        = 64
 	maxBytes                = 8 << 20
 	indexedCallCohortWindow = 5 * time.Millisecond
+	hybridCallCohortWindow  = time.Millisecond
 	ticketHeader            = "X-Goplsd-Notification"
 	receivedHeader          = "X-Goplsd-Received"
 	callHeader              = "X-Goplsd-Call"

@@ -2807,8 +2807,14 @@ go test ./internal/service -run SourceLinks
 and references with gopls and skips without `GOPLSD_TEST_PRIVATE_GOPLS`.
 
 Requests using the same project registry wait in a local queue before
-acquiring the interprocess file lock. Each request still reloads the
+acquiring the interprocess file lock. Each binding check reloads the
 registration under that lock. The transaction deadline covers both waits.
+
+A burst of indexed reads on one indexed or hybrid MCP connection can share
+one binding check. Serial calls can skip enrollment. Each read still has its
+own deadline, admission, and result validation. Native fallback verifies
+its own binding. `TestHybridBridgeSharesOnlyTheCurrentIndexCheck` covers the
+boundary between bursts and independent `go_*` calls.
 
 The registration digest binds project directory filters to retained routing
 evidence. An explicitly configured vendored workspace can also reuse routing

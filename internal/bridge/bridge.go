@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,17 @@ type Selection struct {
 	Indexed       bool     `json:"indexed,omitempty"`
 	Hybrid        bool     `json:"hybrid,omitempty"`
 	Roots         []string `json:"-"`
+}
+
+// Hybrid connections also carry go_* tools. Only the broker's own tools can
+// use the shared index. Direct calls bypass the wait, and a native fallback
+// still checks its own binding in the service.
+func (s Selection) enrollCall(request mcp.Request) bool {
+	if !s.Hybrid {
+		return s.Indexed
+	}
+	params, ok := request.GetParams().(*mcp.CallToolParamsRaw)
+	return ok && params != nil && strings.HasPrefix(params.Name, "goplsd_")
 }
 
 type Binding interface {
@@ -112,6 +124,8 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 	defer cancel()
 	if selection.Indexed {
 		wire.enableCallCohorts(indexedCallCohortWindow)
+	} else if selection.Hybrid {
+		wire.enableCallCohorts(hybridCallCohortWindow)
 	}
 	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
@@ -139,7 +153,7 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 			defer stop()
 			stopLifetime := context.AfterFunc(lifetime, stop)
 			defer stopLifetime()
-			if selection.Indexed && method == "tools/call" {
+			if method == "tools/call" && selection.enrollCall(request) {
 				var err error
 				if callCtx, err = wire.waitCallCohort(callCtx, request); err != nil {
 					return nil, rpcError(err)

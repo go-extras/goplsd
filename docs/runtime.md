@@ -672,11 +672,13 @@ immutable lookup while retaining its pending-request and byte budgets. This lets
 simultaneous queries for the same worktree reach the shared observation instead
 of serializing behind the global execution limit. Snapshot reads retain their
 active slot through the lookup. The per-client limit still bounds one agent to
-eight pending calls. When peers are queued for the same worktree, a reader waits
-at most 100 ms for their immutable lookups; a slow peer cannot block it
-indefinitely. The first indexed checkout proof then uses a 5 ms scheduler
-cushion so the released cohort shares one complete observation. Callers that
-arrive during an active proof share the already queued successor.
+eight pending calls. The MCP transport groups bursts for up to 5 ms of quiet
+in indexed mode and 1 ms in hybrid mode. A full group can start immediately.
+Indexed queries in the same group share a binding check. Direct hybrid
+`go_*` calls skip the wait and perform their own checks. When peers are
+queued for the same worktree, a reader waits at most 100 ms for their
+immutable lookups. A ready group can start its checkout proof immediately.
+Callers that arrive during an active proof share the next observation.
 
 Tune explicit startup limits, for example:
 
