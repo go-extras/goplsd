@@ -1,0 +1,6048 @@
+{
+  "cacheStates": {
+    "goBuild": "empty at the start, shared by every oracle process",
+    "module": "prepared, shared by every profile"
+  },
+  "candidateSHA256": "8ad7fd95a76d7e5702e8c3599d8317f07e2c37aa4b5ade5ef53543339e609cd2",
+  "checkouts": {
+    "repository": {
+      "afterSHA256": "c0ed1ef8c410ca86e7988e15677339600eae7ee2affaf49dfebab181d2393880",
+      "beforeSHA256": "c0ed1ef8c410ca86e7988e15677339600eae7ee2affaf49dfebab181d2393880"
+    }
+  },
+  "corpus": "go-ethereum",
+  "inputs": {
+    "backend": "ddb19e954eec111d895c970d6db6fff1d33635dc3b26776a3f145b08da3f079b",
+    "backendManifest": "2822d4ebc82dac23eb18c605c8fc5d5cd0f2e489b65d418f89da5e08c7dcbb38",
+    "broker": "8ad7fd95a76d7e5702e8c3599d8317f07e2c37aa4b5ade5ef53543339e609cd2",
+    "budget": null,
+    "oracles": [
+      "2598d7c79bf8d29f4b294601f55339bde897fe29909b089cc8eec454c7aa7baa",
+      "0aa5d14dca8f1ef8268899bba56d5d3b3fde906b8ba0539a33086a6331fb682a",
+      "da8ef5fa5698defb9ff7860127f258f80b920b431183c21376a9b0d0c5a33657"
+    ],
+    "scopes": [
+      "bbb09175e617306f3408762d9c8f6b19ca179177f854447bba2c9aa7916b7bf2",
+      "17ceb933bb2ebcfd19af076e6b2788cc5c23f050e9286dd5f37fcaa4642f9752",
+      "a50965446529c8405933a5413a1009e288dca0fc38e6c8321686f1e4287700cf"
+    ],
+    "source": "02dfa0c10aba0b79906b931a131754db308f7a17d2772b61ec1a62e18f3b0231"
+  },
+  "loadAfter": [
+    2.88818359375,
+    1.78759765625,
+    1.6865234375
+  ],
+  "loadBefore": [
+    1.31396484375,
+    1.216796875,
+    1.505859375
+  ],
+  "measured": {
+    "firstCorrectAnswerMs": 22006.64468,
+    "peakSampledMemoryBytes": 4456522752,
+    "recoveryMs": 1850.742742,
+    "warmDefinitionP95Ms": 31.811465,
+    "warmReferencesP95Ms": 94.232309
+  },
+  "mode": "calibration",
+  "moduleCache": {
+    "files": 27704,
+    "profiles": {
+      "native-cgo": {
+        "nativePreflight": {
+          "moduleGraph": "not listed: no local replacement",
+          "packages": 209,
+          "status": "PASS"
+        },
+        "ownModuleCache": "<fixture>/profile-native-cgo/modcache"
+      },
+      "native-cgo-ckzg": {
+        "nativePreflight": {
+          "moduleGraph": "not listed: no local replacement",
+          "packages": 209,
+          "status": "PASS"
+        },
+        "ownModuleCache": "<fixture>/profile-native-cgo-ckzg/modcache"
+      },
+      "pure-go": {
+        "nativePreflight": {
+          "moduleGraph": "not listed: no local replacement",
+          "packages": 209,
+          "status": "PASS"
+        },
+        "ownModuleCache": "<fixture>/profile-pure-go/modcache"
+      }
+    }
+  },
+  "oracle": {
+    "backendManifestSHA256": "2822d4ebc82dac23eb18c605c8fc5d5cd0f2e489b65d418f89da5e08c7dcbb38",
+    "backendSHA256": "ddb19e954eec111d895c970d6db6fff1d33635dc3b26776a3f145b08da3f079b",
+    "command": "gopls serve",
+    "engine": "independent private gopls",
+    "goVersion": "go version go1.27.4 linux/amd64",
+    "sdkSHA256": "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050"
+  },
+  "profileCatalogSHA256": "0a7da4704ea5423cdae01910a37b0a8b18ca80744aed667800553adedccc4495",
+  "profiles": {
+    "blocked": {},
+    "profiles": {
+      "native-cgo": {
+        "analysisTarget": "linux/amd64",
+        "cgo": true,
+        "compiler": {
+          "flags": {
+            "CGO_CFLAGS": "-O2 -g",
+            "CGO_CPPFLAGS": "",
+            "CGO_CXXFLAGS": "-O2 -g",
+            "CGO_LDFLAGS": "-O2 -g"
+          },
+          "sha256": "1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26",
+          "version": "x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+        },
+        "execution": "none",
+        "frontend": "hybrid",
+        "goVersion": "go1.27.4",
+        "mode": "host-target analysis",
+        "nativePreflight": {
+          "moduleGraph": "not listed: no local replacement",
+          "packages": 209,
+          "status": "PASS"
+        },
+        "oracleSHA256": "0aa5d14dca8f1ef8268899bba56d5d3b3fde906b8ba0539a33086a6331fb682a",
+        "packages": 1599,
+        "refusals": [
+          "crypto-ecdsa-dependency"
+        ],
+        "scopeSHA256": "17ceb933bb2ebcfd19af076e6b2788cc5c23f050e9286dd5f37fcaa4642f9752",
+        "selectedGoFiles": 10890,
+        "tags": []
+      },
+      "native-cgo-ckzg": {
+        "analysisTarget": "linux/amd64",
+        "cgo": true,
+        "compiler": {
+          "flags": {
+            "CGO_CFLAGS": "-O2 -g",
+            "CGO_CPPFLAGS": "",
+            "CGO_CXXFLAGS": "-O2 -g",
+            "CGO_LDFLAGS": "-O2 -g"
+          },
+          "sha256": "1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26",
+          "version": "x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+        },
+        "execution": "none",
+        "frontend": "hybrid",
+        "goVersion": "go1.27.4",
+        "mode": "host-target analysis",
+        "nativePreflight": {
+          "moduleGraph": "not listed: no local replacement",
+          "packages": 209,
+          "status": "PASS"
+        },
+        "oracleSHA256": "da8ef5fa5698defb9ff7860127f258f80b920b431183c21376a9b0d0c5a33657",
+        "packages": 1600,
+        "refusals": [
+          "crypto-ecdsa-dependency"
+        ],
+        "scopeSHA256": "a50965446529c8405933a5413a1009e288dca0fc38e6c8321686f1e4287700cf",
+        "selectedGoFiles": 10892,
+        "tags": [
+          "ckzg"
+        ]
+      },
+      "pure-go": {
+        "analysisTarget": "linux/amd64",
+        "cgo": false,
+        "compiler": null,
+        "execution": "none",
+        "frontend": "indexed",
+        "goVersion": "go1.27.4",
+        "mode": "host-target analysis",
+        "nativePreflight": {
+          "moduleGraph": "not listed: no local replacement",
+          "packages": 209,
+          "status": "PASS"
+        },
+        "oracleSHA256": "2598d7c79bf8d29f4b294601f55339bde897fe29909b089cc8eec454c7aa7baa",
+        "packages": 1599,
+        "refusals": [],
+        "scopeSHA256": "bbb09175e617306f3408762d9c8f6b19ca179177f854447bba2c9aa7916b7bf2",
+        "selectedGoFiles": 10919,
+        "tags": []
+      }
+    }
+  },
+  "publication": {
+    "namedPrefixes": [
+      "fixture",
+      "run",
+      "work"
+    ],
+    "redactedFields": [],
+    "sourceSHA256": "b86d9e8c545e5e86fe7e8830539010fdf088d10112934b98e58c32a84c0e149a"
+  },
+  "queryCatalogSHA256": "8c688ef45dc61834dc3aa4d70a88c17225e86b3ea89e1a68d19257999dc72de4",
+  "recordedAt": "2026-12-14T00:29:31.381599+00:00",
+  "recoveryMethod": {
+    "note": "one resident private gopls serves native-cgo on the wrapper worktree while every profile's private gopls stays loaded on the prepared checkout; it returns the frozen answers, is told about the type error in crypto/recover_cgo.go through workspace/didChangeWatchedFiles and must publish it, the sampled processes get the candidate's bounded quiet wait, and it is told about the restore the same way; the time runs from the restore to the end of the first complete pass with every frozen answer",
+    "pollSeconds": 0.2,
+    "resident": "native-cgo"
+  },
+  "samples": {
+    "navigation": {
+      "native-cgo": {
+        "cgo": true,
+        "metrics": {
+          "firstCorrectAnswerMs": 22006.64468,
+          "peakSampledMemoryBytes": 3179831296,
+          "sampledCPUSeconds": 127.08,
+          "steadySampledMemoryBytes": 2711658496.0,
+          "warmDefinitionP50Ms": 12.3647665,
+          "warmDefinitionP95Ms": 29.268331,
+          "warmReferencesP50Ms": 33.6547985,
+          "warmReferencesP95Ms": 84.780395
+        },
+        "runningOracles": 2,
+        "runtime": {
+          "inventoryLimitBytes": null,
+          "logicalCPUs": 6,
+          "memoryKind": "pssBytes",
+          "operations": [
+            {
+              "elapsedMs": 21964.829691,
+              "operation": "initialize",
+              "probe": null,
+              "round": 0,
+              "startMs": 0.847726,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 40.619417,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 0,
+              "startMs": 21966.025263,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 21.457705,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 0,
+              "startMs": 22007.18213,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.685816,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 0,
+              "startMs": 22029.142267,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.034118,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 0,
+              "startMs": 22042.291256,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.512634,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 0,
+              "startMs": 22048.937034,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.640701,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 22056.214134,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 24.583386,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 22062.180517,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.672931,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 22088.907582,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 18.675668,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 22093.960215,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.086913,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 22554.012196,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 36.221876,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 22567.34986,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.567852,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 22742.563411,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 38.335918,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 22755.394782,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.443893,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 0,
+              "startMs": 22797.274538,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.533741,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 22810.236751,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.760002,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 22816.165479,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.28008,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 22895.056219,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 18.904858,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 22902.707425,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 22.16279,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 22971.057335,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 42.444845,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 22993.68733,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 18.468574,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 23042.71752,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 52.151107,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 23061.65484,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 50.391347,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 23139.34418,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 80.761393,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 23190.070461,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 28.748135,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 23309.667303,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 90.889693,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 23338.756696,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.223634,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 1,
+              "startMs": 23495.390097,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.970037,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 1,
+              "startMs": 23510.09522,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.914823,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 1,
+              "startMs": 23517.580028,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.622182,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 1,
+              "startMs": 23523.996839,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.752861,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 1,
+              "startMs": 23529.086807,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.97107,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 1,
+              "startMs": 23534.279857,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.848,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 1,
+              "startMs": 23539.494416,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.583193,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 1,
+              "startMs": 23552.930398,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 21.469454,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 1,
+              "startMs": 23557.762322,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.687274,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 1,
+              "startMs": 23945.1725,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 35.63447,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 1,
+              "startMs": 23958.126855,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.727631,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 1,
+              "startMs": 24136.509116,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 33.025485,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 1,
+              "startMs": 24149.489361,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.51728,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 1,
+              "startMs": 24186.205451,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.283795,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 1,
+              "startMs": 24199.186303,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.875106,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 1,
+              "startMs": 24204.769969,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 9.313538,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 1,
+              "startMs": 24285.683789,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.872769,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 1,
+              "startMs": 24295.337475,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.54862,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 1,
+              "startMs": 24369.67606,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 28.56313,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 1,
+              "startMs": 24386.493067,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.528271,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 1,
+              "startMs": 24419.50112,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 79.755622,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 1,
+              "startMs": 24435.408667,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 28.227064,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 1,
+              "startMs": 24531.162165,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 90.146069,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 1,
+              "startMs": 24559.769337,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 35.921445,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 1,
+              "startMs": 24715.65605,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 50.450497,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 1,
+              "startMs": 24751.8741,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.222573,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 2,
+              "startMs": 24862.445527,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.328266,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 2,
+              "startMs": 24876.144894,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.505507,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 2,
+              "startMs": 24883.116883,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.36834,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 2,
+              "startMs": 24889.074588,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.205083,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 2,
+              "startMs": 24893.892516,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.035749,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 2,
+              "startMs": 24899.565631,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.560541,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 2,
+              "startMs": 24904.83648,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.449987,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 2,
+              "startMs": 24917.95098,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.220188,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 2,
+              "startMs": 24923.683436,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.240235,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 2,
+              "startMs": 25335.65105,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 35.664532,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 2,
+              "startMs": 25348.156354,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.385513,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 2,
+              "startMs": 25514.667877,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 60.462442,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 2,
+              "startMs": 25528.30788,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 40.412952,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 2,
+              "startMs": 25597.189255,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 8.397008,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 2,
+              "startMs": 25638.106351,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 18.557831,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 2,
+              "startMs": 25646.925627,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.346509,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 2,
+              "startMs": 25718.260928,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.707308,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 2,
+              "startMs": 25725.88293,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.827387,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 2,
+              "startMs": 25797.872019,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 33.375642,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 2,
+              "startMs": 25813.02369,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.490586,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 2,
+              "startMs": 25850.275924,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 43.72885,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 2,
+              "startMs": 25865.124487,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 27.09218,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 2,
+              "startMs": 25926.946356,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 73.793793,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 2,
+              "startMs": 25954.308215,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 29.268331,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 2,
+              "startMs": 26070.977406,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 42.636904,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 2,
+              "startMs": 26100.496851,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.529953,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 3,
+              "startMs": 26211.528696,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.313885,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 3,
+              "startMs": 26224.54915,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.848003,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 3,
+              "startMs": 26231.295435,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.389975,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 3,
+              "startMs": 26237.782679,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 10.060508,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 3,
+              "startMs": 26242.6546,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 18.425514,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 3,
+              "startMs": 26253.198648,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 39.935521,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 3,
+              "startMs": 26271.896302,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 8.371242,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 3,
+              "startMs": 26313.822394,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 24.443604,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 3,
+              "startMs": 26322.457601,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.290015,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 3,
+              "startMs": 26707.293174,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 35.126232,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 3,
+              "startMs": 26720.856542,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.406141,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 3,
+              "startMs": 26897.918772,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 37.77738,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 3,
+              "startMs": 26914.608801,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.326243,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 3,
+              "startMs": 26956.371973,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.405332,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 3,
+              "startMs": 26970.179065,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.774771,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 3,
+              "startMs": 26976.848616,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.022874,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 3,
+              "startMs": 27042.537317,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 18.818369,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 3,
+              "startMs": 27049.806763,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.280887,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 3,
+              "startMs": 27122.526892,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 33.202833,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 3,
+              "startMs": 27138.235816,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.000324,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 3,
+              "startMs": 27174.949201,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 41.629298,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 3,
+              "startMs": 27189.201482,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.797451,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 3,
+              "startMs": 27246.623243,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 112.392056,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 3,
+              "startMs": 27273.745448,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 25.860779,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 3,
+              "startMs": 27437.981676,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 42.008137,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 3,
+              "startMs": 27464.101082,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.757086,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 4,
+              "startMs": 27562.731587,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.840419,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 4,
+              "startMs": 27575.974271,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.504253,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 4,
+              "startMs": 27582.241084,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.581682,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 4,
+              "startMs": 27588.281605,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.018806,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 4,
+              "startMs": 27593.309263,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.88149,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 4,
+              "startMs": 27598.846278,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.719878,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 4,
+              "startMs": 27603.963594,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.861526,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 4,
+              "startMs": 27617.230834,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 20.002449,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 4,
+              "startMs": 27622.339703,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.507809,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 4,
+              "startMs": 28015.702031,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 36.596468,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 4,
+              "startMs": 28029.45668,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.034433,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 4,
+              "startMs": 28189.170835,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 32.825294,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 4,
+              "startMs": 28202.456713,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.489298,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 4,
+              "startMs": 28238.985947,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.951866,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 4,
+              "startMs": 28252.171429,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.682043,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 4,
+              "startMs": 28260.373482,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.54513,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 4,
+              "startMs": 28335.329167,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.689499,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 4,
+              "startMs": 28343.106114,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.448143,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 4,
+              "startMs": 28411.052196,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 31.376298,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 4,
+              "startMs": 28426.960426,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.478438,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 4,
+              "startMs": 28462.70043,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 84.780395,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 4,
+              "startMs": 28477.431183,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 30.043539,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 4,
+              "startMs": 28595.452636,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 71.726597,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 4,
+              "startMs": 28625.782959,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 27.720439,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 4,
+              "startMs": 28738.88003,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 44.15916,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 4,
+              "startMs": 28766.881027,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.800793,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 5,
+              "startMs": 28866.669004,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.346717,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 5,
+              "startMs": 28880.272688,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.594124,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 5,
+              "startMs": 28887.097346,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.544871,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 5,
+              "startMs": 28894.16009,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.052052,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 5,
+              "startMs": 28900.135512,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.940095,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 5,
+              "startMs": 28905.711867,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.899517,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 5,
+              "startMs": 28911.00094,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.074691,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 5,
+              "startMs": 28924.746695,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 21.872373,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 5,
+              "startMs": 28931.073855,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.166834,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 5,
+              "startMs": 29303.787326,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 41.203162,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 5,
+              "startMs": 29318.319163,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.362109,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 5,
+              "startMs": 29510.380298,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 35.926599,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 5,
+              "startMs": 29523.97604,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.986478,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 5,
+              "startMs": 29563.731607,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.785317,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 5,
+              "startMs": 29577.833593,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.017759,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 5,
+              "startMs": 29585.979714,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.422419,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 5,
+              "startMs": 29695.09404,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 17.519308,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 5,
+              "startMs": 29702.791246,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.643346,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 5,
+              "startMs": 29784.874246,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 33.933955,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 5,
+              "startMs": 29800.832347,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.340273,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 5,
+              "startMs": 29839.309711,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 40.668864,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 5,
+              "startMs": 29854.916293,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.672725,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 5,
+              "startMs": 29911.374525,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 69.416363,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 5,
+              "startMs": 29938.393894,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 37.51792,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 5,
+              "startMs": 30056.093396,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 74.433662,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 5,
+              "startMs": 30093.944735,
+              "status": "returned"
+            }
+          ],
+          "ownedProcessSamples": [
+            {
+              "cpuSeconds": 29.95,
+              "pssBytes": 1612877824,
+              "startMs": 250.184274
+            },
+            {
+              "cpuSeconds": 31.23,
+              "pssBytes": 1699942400,
+              "startMs": 525.580207
+            },
+            {
+              "cpuSeconds": 32.67,
+              "pssBytes": null,
+              "startMs": 820.575994
+            },
+            {
+              "cpuSeconds": 35.28,
+              "pssBytes": null,
+              "startMs": 1149.596555
+            },
+            {
+              "cpuSeconds": 36.95,
+              "pssBytes": 1909364736,
+              "startMs": 1610.600702
+            },
+            {
+              "cpuSeconds": 38.85,
+              "pssBytes": 1981993984,
+              "startMs": 1947.77801
+            },
+            {
+              "cpuSeconds": 40.61,
+              "pssBytes": 2048919552,
+              "startMs": 2251.577655
+            },
+            {
+              "cpuSeconds": 42.58,
+              "pssBytes": 2062914560,
+              "startMs": 2579.866435
+            },
+            {
+              "cpuSeconds": 44.01,
+              "pssBytes": null,
+              "startMs": 2892.906896
+            },
+            {
+              "cpuSeconds": 45.9,
+              "pssBytes": 2074977280,
+              "startMs": 3229.81723
+            },
+            {
+              "cpuSeconds": 47.74,
+              "pssBytes": 2129027072,
+              "startMs": 3537.583354
+            },
+            {
+              "cpuSeconds": 49.65,
+              "pssBytes": 2166258688,
+              "startMs": 3881.86821
+            },
+            {
+              "cpuSeconds": 51.55,
+              "pssBytes": 2208899072,
+              "startMs": 4215.706864
+            },
+            {
+              "cpuSeconds": 53.49,
+              "pssBytes": null,
+              "startMs": 4548.580901
+            },
+            {
+              "cpuSeconds": 55.4,
+              "pssBytes": 2195453952,
+              "startMs": 4884.584157
+            },
+            {
+              "cpuSeconds": 57.35,
+              "pssBytes": null,
+              "startMs": 5224.862608
+            },
+            {
+              "cpuSeconds": 59.27,
+              "pssBytes": 2239742976,
+              "startMs": 5557.585646
+            },
+            {
+              "cpuSeconds": 61.19,
+              "pssBytes": 2296857600,
+              "startMs": 5897.837078
+            },
+            {
+              "cpuSeconds": 63.15,
+              "pssBytes": 2047581184,
+              "startMs": 6236.07136
+            },
+            {
+              "cpuSeconds": 65.05,
+              "pssBytes": 2029387776,
+              "startMs": 6570.84662
+            },
+            {
+              "cpuSeconds": 66.94,
+              "pssBytes": 2135400448,
+              "startMs": 6900.158168
+            },
+            {
+              "cpuSeconds": 68.83,
+              "pssBytes": 2155065344,
+              "startMs": 7235.055345
+            },
+            {
+              "cpuSeconds": 71.24,
+              "pssBytes": 2171510784,
+              "startMs": 7577.435333
+            },
+            {
+              "cpuSeconds": 72.84,
+              "pssBytes": 2063174656,
+              "startMs": 7978.44479
+            },
+            {
+              "cpuSeconds": 74.33,
+              "pssBytes": 2197549056,
+              "startMs": 8277.578337
+            },
+            {
+              "cpuSeconds": 75.97,
+              "pssBytes": 2295799808,
+              "startMs": 8579.096646
+            },
+            {
+              "cpuSeconds": 77.53,
+              "pssBytes": 2407819264,
+              "startMs": 8888.680118
+            },
+            {
+              "cpuSeconds": 79.08,
+              "pssBytes": 2246427648,
+              "startMs": 9198.596143
+            },
+            {
+              "cpuSeconds": 80.53,
+              "pssBytes": 2329021440,
+              "startMs": 9489.577864
+            },
+            {
+              "cpuSeconds": 82.06,
+              "pssBytes": 2420979712,
+              "startMs": 9801.305609
+            },
+            {
+              "cpuSeconds": 83.52,
+              "pssBytes": 2482165760,
+              "startMs": 10100.95263
+            },
+            {
+              "cpuSeconds": 85.01,
+              "pssBytes": 2561230848,
+              "startMs": 10396.580765
+            },
+            {
+              "cpuSeconds": 86.48,
+              "pssBytes": 2626574336,
+              "startMs": 10697.201319
+            },
+            {
+              "cpuSeconds": 88.14,
+              "pssBytes": 2313319424,
+              "startMs": 11035.489467
+            },
+            {
+              "cpuSeconds": 89.61,
+              "pssBytes": 2303496192,
+              "startMs": 11329.814932
+            },
+            {
+              "cpuSeconds": 90.84,
+              "pssBytes": 2372866048,
+              "startMs": 11618.753685
+            },
+            {
+              "cpuSeconds": 92.01,
+              "pssBytes": 2453934080,
+              "startMs": 11907.764817
+            },
+            {
+              "cpuSeconds": 93.15,
+              "pssBytes": 2257537024,
+              "startMs": 12197.132911
+            },
+            {
+              "cpuSeconds": 94.38,
+              "pssBytes": 2351308800,
+              "startMs": 12495.148643
+            },
+            {
+              "cpuSeconds": 95.52,
+              "pssBytes": 2222363648,
+              "startMs": 12785.84419
+            },
+            {
+              "cpuSeconds": 96.69,
+              "pssBytes": 2283835392,
+              "startMs": 13084.981804
+            },
+            {
+              "cpuSeconds": 97.53,
+              "pssBytes": 2202854400,
+              "startMs": 13372.000845
+            },
+            {
+              "cpuSeconds": 98.11,
+              "pssBytes": 2058203136,
+              "startMs": 13669.222968
+            },
+            {
+              "cpuSeconds": 98.67,
+              "pssBytes": 2126983168,
+              "startMs": 13951.286765
+            },
+            {
+              "cpuSeconds": 99.38,
+              "pssBytes": 1882766336,
+              "startMs": 14235.373784
+            },
+            {
+              "cpuSeconds": 99.8,
+              "pssBytes": 1917139968,
+              "startMs": 14531.584769
+            },
+            {
+              "cpuSeconds": 100.07,
+              "pssBytes": 1976024064,
+              "startMs": 14812.831864
+            },
+            {
+              "cpuSeconds": 100.36,
+              "pssBytes": 1989307392,
+              "startMs": 15092.301659
+            },
+            {
+              "cpuSeconds": 100.64,
+              "pssBytes": 1997757440,
+              "startMs": 15372.958705
+            },
+            {
+              "cpuSeconds": 100.91,
+              "pssBytes": 2008525824,
+              "startMs": 15653.706082
+            },
+            {
+              "cpuSeconds": 101.2,
+              "pssBytes": 2033224704,
+              "startMs": 15935.57225
+            },
+            {
+              "cpuSeconds": 101.48,
+              "pssBytes": 2042539008,
+              "startMs": 16215.612643
+            },
+            {
+              "cpuSeconds": 101.86,
+              "pssBytes": 1769862144,
+              "startMs": 16510.532223
+            },
+            {
+              "cpuSeconds": 102.13,
+              "pssBytes": 1831142400,
+              "startMs": 16787.930024
+            },
+            {
+              "cpuSeconds": 102.41,
+              "pssBytes": 1879221248,
+              "startMs": 17065.642495
+            },
+            {
+              "cpuSeconds": 102.69,
+              "pssBytes": 1911538688,
+              "startMs": 17343.294561
+            },
+            {
+              "cpuSeconds": 103.06,
+              "pssBytes": 1967154176,
+              "startMs": 17621.145306
+            },
+            {
+              "cpuSeconds": 103.66,
+              "pssBytes": 1985401856,
+              "startMs": 17901.819962
+            },
+            {
+              "cpuSeconds": 103.93,
+              "pssBytes": 1993704448,
+              "startMs": 18180.17747
+            },
+            {
+              "cpuSeconds": 104.21,
+              "pssBytes": 2004558848,
+              "startMs": 18463.511852
+            },
+            {
+              "cpuSeconds": 104.5,
+              "pssBytes": 2029433856,
+              "startMs": 18742.531909
+            },
+            {
+              "cpuSeconds": 104.78,
+              "pssBytes": 2037949440,
+              "startMs": 19027.588205
+            },
+            {
+              "cpuSeconds": 105.06,
+              "pssBytes": 1766608896,
+              "startMs": 19313.040019
+            },
+            {
+              "cpuSeconds": 105.38,
+              "pssBytes": 1626923008,
+              "startMs": 19594.581997
+            },
+            {
+              "cpuSeconds": 106.82,
+              "pssBytes": 1711456256,
+              "startMs": 19879.579509
+            },
+            {
+              "cpuSeconds": 108.42,
+              "pssBytes": 1915559936,
+              "startMs": 20167.582137
+            },
+            {
+              "cpuSeconds": 109.86,
+              "pssBytes": 2176906240,
+              "startMs": 20451.579256
+            },
+            {
+              "cpuSeconds": 111.3,
+              "pssBytes": 2452278272,
+              "startMs": 20735.480264
+            },
+            {
+              "cpuSeconds": 112.77,
+              "pssBytes": 2818374656,
+              "startMs": 21019.579754
+            },
+            {
+              "cpuSeconds": 114.35,
+              "pssBytes": 2905467904,
+              "startMs": 21309.585909
+            },
+            {
+              "cpuSeconds": 115.9,
+              "pssBytes": 3156474880,
+              "startMs": 21599.579113
+            },
+            {
+              "cpuSeconds": 117.41,
+              "pssBytes": 3173596160,
+              "startMs": 21892.581132
+            },
+            {
+              "cpuSeconds": 118.31,
+              "pssBytes": 3177545728,
+              "startMs": 22190.835233
+            },
+            {
+              "cpuSeconds": 118.31,
+              "pssBytes": 3177529344,
+              "startMs": 22500.204237
+            },
+            {
+              "cpuSeconds": 118.53,
+              "pssBytes": 3177635840,
+              "startMs": 22813.108798
+            },
+            {
+              "cpuSeconds": 118.86,
+              "pssBytes": 3177820160,
+              "startMs": 23115.424163
+            },
+            {
+              "cpuSeconds": 119.65,
+              "pssBytes": 3179831296,
+              "startMs": 23432.594021
+            },
+            {
+              "cpuSeconds": 119.85,
+              "pssBytes": 3089661952,
+              "startMs": 23739.055247
+            },
+            {
+              "cpuSeconds": 119.95,
+              "pssBytes": 3056623616,
+              "startMs": 24048.510169
+            },
+            {
+              "cpuSeconds": 120.17,
+              "pssBytes": 3056697344,
+              "startMs": 24356.933093
+            },
+            {
+              "cpuSeconds": 120.93,
+              "pssBytes": 3022086144,
+              "startMs": 24657.834
+            },
+            {
+              "cpuSeconds": 121.27,
+              "pssBytes": 2938589184,
+              "startMs": 24959.26879
+            },
+            {
+              "cpuSeconds": 121.29,
+              "pssBytes": 2822733824,
+              "startMs": 25264.301323
+            },
+            {
+              "cpuSeconds": 121.59,
+              "pssBytes": 2738335744,
+              "startMs": 25571.020039
+            },
+            {
+              "cpuSeconds": 122.13,
+              "pssBytes": 2711212032,
+              "startMs": 25866.12402
+            },
+            {
+              "cpuSeconds": 122.55,
+              "pssBytes": 2711314432,
+              "startMs": 26152.158006
+            },
+            {
+              "cpuSeconds": 123.08,
+              "pssBytes": 2711359488,
+              "startMs": 26455.196095
+            },
+            {
+              "cpuSeconds": 123.18,
+              "pssBytes": 2711371776,
+              "startMs": 26760.138412
+            },
+            {
+              "cpuSeconds": 123.41,
+              "pssBytes": 2711412736,
+              "startMs": 27061.519764
+            },
+            {
+              "cpuSeconds": 123.97,
+              "pssBytes": 2711515136,
+              "startMs": 27352.601092
+            },
+            {
+              "cpuSeconds": 124.47,
+              "pssBytes": 2711572480,
+              "startMs": 27667.957473
+            },
+            {
+              "cpuSeconds": 124.47,
+              "pssBytes": 2711572480,
+              "startMs": 27970.494814
+            },
+            {
+              "cpuSeconds": 124.75,
+              "pssBytes": 2711617536,
+              "startMs": 28273.096386
+            },
+            {
+              "cpuSeconds": 125.35,
+              "pssBytes": 2711699456,
+              "startMs": 28575.678984
+            },
+            {
+              "cpuSeconds": 125.73,
+              "pssBytes": 2711773184,
+              "startMs": 28877.147995
+            },
+            {
+              "cpuSeconds": 125.9,
+              "pssBytes": 2711785472,
+              "startMs": 29164.804629
+            },
+            {
+              "cpuSeconds": 126.01,
+              "pssBytes": 2711801856,
+              "startMs": 29468.309021
+            },
+            {
+              "cpuSeconds": 126.62,
+              "pssBytes": 2687066112,
+              "startMs": 29774.458963
+            },
+            {
+              "cpuSeconds": 127.08,
+              "pssBytes": 2675105792,
+              "startMs": 30072.163238
+            }
+          ],
+          "resourceSampleLimitReached": false,
+          "sampleIntervalSeconds": 0.25
+        },
+        "tags": []
+      },
+      "native-cgo-ckzg": {
+        "cgo": true,
+        "metrics": {
+          "firstCorrectAnswerMs": 5520.501233,
+          "peakSampledMemoryBytes": 4456522752,
+          "sampledCPUSeconds": 156.57,
+          "steadySampledMemoryBytes": 3916737536.0,
+          "warmDefinitionP50Ms": 12.488521,
+          "warmDefinitionP95Ms": 31.811465,
+          "warmReferencesP50Ms": 37.5267355,
+          "warmReferencesP95Ms": 92.748464
+        },
+        "runningOracles": 3,
+        "runtime": {
+          "inventoryLimitBytes": null,
+          "logicalCPUs": 6,
+          "memoryKind": "pssBytes",
+          "operations": [
+            {
+              "elapsedMs": 5500.87334,
+              "operation": "initialize",
+              "probe": null,
+              "round": 0,
+              "startMs": 4.88014,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.561444,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 0,
+              "startMs": 5506.939789,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.461433,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 0,
+              "startMs": 5521.034736,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.398274,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 0,
+              "startMs": 5528.958652,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.850601,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 0,
+              "startMs": 5535.855342,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.103164,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 0,
+              "startMs": 5541.228485,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.586063,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 5546.882952,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 22.788857,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 5551.828875,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.004536,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 5576.662968,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 20.072106,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 5581.996361,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.232213,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 5990.016477,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 38.160758,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 6003.726491,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.271389,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 6193.263667,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 32.936568,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 6206.785274,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.643535,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 0,
+              "startMs": 6243.206601,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.324305,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 6256.374713,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.125726,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 6263.033963,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 8.665156,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 6336.079353,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.386727,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 6344.983963,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 28.177387,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 6416.343576,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 57.871226,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 6444.765048,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.281154,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 6506.249732,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 42.303691,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 6521.931632,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 27.301537,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 6581.041504,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 70.957185,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 6608.657939,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 25.94173,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 6721.88603,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 47.68906,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 6748.079745,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.977759,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 1,
+              "startMs": 6856.075818,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.181411,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 1,
+              "startMs": 6870.512275,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.721856,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 1,
+              "startMs": 6876.125241,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.497839,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 1,
+              "startMs": 6883.303729,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.895956,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 1,
+              "startMs": 6889.262628,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.399589,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 1,
+              "startMs": 6895.630166,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.228555,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 1,
+              "startMs": 6901.256636,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.026545,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 1,
+              "startMs": 6918.703636,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 47.518365,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 1,
+              "startMs": 6925.991626,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.982121,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 1,
+              "startMs": 7397.027479,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 43.81255,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 1,
+              "startMs": 7411.271326,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.91364,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 1,
+              "startMs": 7580.479586,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 41.919125,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 1,
+              "startMs": 7594.7013,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.107186,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 1,
+              "startMs": 7641.140661,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.168275,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 1,
+              "startMs": 7657.045683,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.314575,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 1,
+              "startMs": 7663.478727,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.947331,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 1,
+              "startMs": 7769.114384,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 17.317523,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 1,
+              "startMs": 7776.47848,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.656534,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 1,
+              "startMs": 7857.976359,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 30.150274,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 1,
+              "startMs": 7872.887718,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.070278,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 1,
+              "startMs": 7908.11052,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 40.708739,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 1,
+              "startMs": 7923.436914,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 25.982536,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 1,
+              "startMs": 7979.014199,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 116.37286,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 1,
+              "startMs": 8005.262099,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 27.452673,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 1,
+              "startMs": 8167.850573,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 43.937311,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 1,
+              "startMs": 8195.760382,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.266535,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 2,
+              "startMs": 8302.462785,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.141794,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 2,
+              "startMs": 8316.411894,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.64285,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 2,
+              "startMs": 8323.311218,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.722086,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 2,
+              "startMs": 8329.391265,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.958697,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 2,
+              "startMs": 8334.656491,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.182086,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 2,
+              "startMs": 8340.054728,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.079365,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 2,
+              "startMs": 8345.635394,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.528767,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 2,
+              "startMs": 8358.287703,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 19.127623,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 2,
+              "startMs": 8363.048582,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.168155,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 2,
+              "startMs": 8766.949844,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 35.814456,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 2,
+              "startMs": 8780.387139,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.433219,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 2,
+              "startMs": 8956.733655,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 34.482226,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 2,
+              "startMs": 8970.417514,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.584023,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 2,
+              "startMs": 9008.406789,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.906194,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 2,
+              "startMs": 9021.469188,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.83358,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 2,
+              "startMs": 9027.667016,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.953818,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 2,
+              "startMs": 9111.630508,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.899369,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 2,
+              "startMs": 9118.824053,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.171529,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 2,
+              "startMs": 9185.956504,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 58.241735,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 2,
+              "startMs": 9202.384167,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 31.811465,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 2,
+              "startMs": 9265.534483,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 47.267851,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 2,
+              "startMs": 9297.733403,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 39.7331,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 2,
+              "startMs": 9363.53885,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 89.15985,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 2,
+              "startMs": 9404.046497,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 27.615493,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 2,
+              "startMs": 9536.031948,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 44.265302,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 2,
+              "startMs": 9563.905678,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.791609,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 3,
+              "startMs": 9663.095372,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.742611,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 3,
+              "startMs": 9676.618796,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.806774,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 3,
+              "startMs": 9682.842116,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.90776,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 3,
+              "startMs": 9689.101243,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.042264,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 3,
+              "startMs": 9694.482629,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.960035,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 3,
+              "startMs": 9700.653418,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.3172,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 3,
+              "startMs": 9705.943022,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.084041,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 3,
+              "startMs": 9721.883005,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 19.765185,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 3,
+              "startMs": 9727.274497,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.376799,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 3,
+              "startMs": 10124.636528,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 37.693628,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 3,
+              "startMs": 10137.276648,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.721304,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 3,
+              "startMs": 10310.313906,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 92.748464,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 3,
+              "startMs": 10324.283324,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.4072,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 3,
+              "startMs": 10420.866954,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.341412,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 3,
+              "startMs": 10436.779634,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.966583,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 3,
+              "startMs": 10443.362012,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 10.643484,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 3,
+              "startMs": 10512.67956,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 23.313116,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 3,
+              "startMs": 10523.585915,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.833188,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 3,
+              "startMs": 10601.072002,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 31.153303,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 3,
+              "startMs": 10615.162141,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.984548,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 3,
+              "startMs": 10649.740426,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 40.763884,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 3,
+              "startMs": 10663.97715,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 28.999237,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 3,
+              "startMs": 10721.147316,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 71.200409,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 3,
+              "startMs": 10750.540643,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.773224,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 3,
+              "startMs": 10865.453369,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 43.922094,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 3,
+              "startMs": 10892.494965,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.98093,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 4,
+              "startMs": 10992.494858,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.230536,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 4,
+              "startMs": 11007.199531,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.403826,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 4,
+              "startMs": 11015.201074,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.508546,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 4,
+              "startMs": 11022.080499,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.081371,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 4,
+              "startMs": 11028.74458,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.173919,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 4,
+              "startMs": 11034.277527,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 37.359843,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 4,
+              "startMs": 11045.830972,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 18.697366,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 4,
+              "startMs": 11084.866466,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 28.121018,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 4,
+              "startMs": 11103.82388,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.378781,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 4,
+              "startMs": 11503.606973,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 38.690709,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 4,
+              "startMs": 11518.353225,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.105755,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 4,
+              "startMs": 11712.077695,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 34.481463,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 4,
+              "startMs": 11725.581604,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.273471,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 4,
+              "startMs": 11763.597768,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.23624,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 4,
+              "startMs": 11777.545453,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.326703,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 4,
+              "startMs": 11785.023376,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 8.950717,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 4,
+              "startMs": 11852.656914,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.89875,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 4,
+              "startMs": 11861.841905,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.338063,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 4,
+              "startMs": 11928.266915,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 30.087786,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 4,
+              "startMs": 11944.860268,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 19.438972,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 4,
+              "startMs": 11980.09728,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 50.962134,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 4,
+              "startMs": 11999.830153,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 28.028909,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 4,
+              "startMs": 12069.532667,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 70.394398,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 4,
+              "startMs": 12097.82586,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 69.824203,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 4,
+              "startMs": 12211.80426,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 61.140306,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 4,
+              "startMs": 12281.971444,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.142317,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 5,
+              "startMs": 12401.619775,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.4199,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 5,
+              "startMs": 12415.232104,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.40467,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 5,
+              "startMs": 12421.087297,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.660106,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 5,
+              "startMs": 12426.947652,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.992384,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 5,
+              "startMs": 12432.047115,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.40718,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 5,
+              "startMs": 12437.523268,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 10.88784,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 5,
+              "startMs": 12443.167058,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.660604,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 5,
+              "startMs": 12455.667671,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 19.262612,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 5,
+              "startMs": 12460.60619,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.283313,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 5,
+              "startMs": 12861.660286,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 39.548793,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 5,
+              "startMs": 12875.204693,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 20.379312,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 5,
+              "startMs": 13145.031806,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 50.811046,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 5,
+              "startMs": 13165.834923,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 20.633485,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 5,
+              "startMs": 13223.329615,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 8.396713,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 5,
+              "startMs": 13244.737011,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 21.628883,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 5,
+              "startMs": 13253.521184,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.393019,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 5,
+              "startMs": 13389.995075,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.536336,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 5,
+              "startMs": 13402.787391,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 17.377496,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 5,
+              "startMs": 13516.137434,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 48.362067,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 5,
+              "startMs": 13533.848761,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 23.530567,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 5,
+              "startMs": 13588.82973,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 85.05816,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 5,
+              "startMs": 13612.755782,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 46.152422,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 5,
+              "startMs": 13740.448283,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 153.329852,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 5,
+              "startMs": 13787.008186,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 44.275864,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 5,
+              "startMs": 14046.891683,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 62.789393,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 5,
+              "startMs": 14091.423266,
+              "status": "returned"
+            }
+          ],
+          "ownedProcessSamples": [
+            {
+              "cpuSeconds": 128.65,
+              "pssBytes": 2829579264,
+              "startMs": 250.621194
+            },
+            {
+              "cpuSeconds": 130.05,
+              "pssBytes": 2913760256,
+              "startMs": 550.163898
+            },
+            {
+              "cpuSeconds": 131.61,
+              "pssBytes": 3025252352,
+              "startMs": 859.094135
+            },
+            {
+              "cpuSeconds": 132.79,
+              "pssBytes": 3095107584,
+              "startMs": 1174.66019
+            },
+            {
+              "cpuSeconds": 133.09,
+              "pssBytes": 3105445888,
+              "startMs": 1470.647028
+            },
+            {
+              "cpuSeconds": 133.39,
+              "pssBytes": 3081988096,
+              "startMs": 1765.818425
+            },
+            {
+              "cpuSeconds": 133.69,
+              "pssBytes": 3100944384,
+              "startMs": 2072.619084
+            },
+            {
+              "cpuSeconds": 133.98,
+              "pssBytes": 3110885376,
+              "startMs": 2367.727553
+            },
+            {
+              "cpuSeconds": 134.32,
+              "pssBytes": 3086689280,
+              "startMs": 2665.532831
+            },
+            {
+              "cpuSeconds": 134.61,
+              "pssBytes": 3095716864,
+              "startMs": 2961.469794
+            },
+            {
+              "cpuSeconds": 135.44,
+              "pssBytes": 2912289792,
+              "startMs": 3257.503272
+            },
+            {
+              "cpuSeconds": 136.98,
+              "pssBytes": 3099956224,
+              "startMs": 3562.376408
+            },
+            {
+              "cpuSeconds": 138.51,
+              "pssBytes": 3376387072,
+              "startMs": 3865.186014
+            },
+            {
+              "cpuSeconds": 140.05,
+              "pssBytes": 3704075264,
+              "startMs": 4163.506401
+            },
+            {
+              "cpuSeconds": 141.7,
+              "pssBytes": 3857823744,
+              "startMs": 4481.500184
+            },
+            {
+              "cpuSeconds": 143.47,
+              "pssBytes": 4245608448,
+              "startMs": 4795.501263
+            },
+            {
+              "cpuSeconds": 145.07,
+              "pssBytes": 4356413440,
+              "startMs": 5109.425438
+            },
+            {
+              "cpuSeconds": 146.69,
+              "pssBytes": 4454901760,
+              "startMs": 5418.504078
+            },
+            {
+              "cpuSeconds": 147.28,
+              "pssBytes": 4455416832,
+              "startMs": 5774.633722
+            },
+            {
+              "cpuSeconds": 147.38,
+              "pssBytes": 4455498752,
+              "startMs": 6107.252121
+            },
+            {
+              "cpuSeconds": 147.69,
+              "pssBytes": 4456522752,
+              "startMs": 6437.429733
+            },
+            {
+              "cpuSeconds": 148.37,
+              "pssBytes": 4394738688,
+              "startMs": 6750.760724
+            },
+            {
+              "cpuSeconds": 149.0,
+              "pssBytes": 4306355200,
+              "startMs": 7069.503067
+            },
+            {
+              "cpuSeconds": 149.06,
+              "pssBytes": 4202370048,
+              "startMs": 7413.821349
+            },
+            {
+              "cpuSeconds": 149.37,
+              "pssBytes": 4094620672,
+              "startMs": 7719.438431
+            },
+            {
+              "cpuSeconds": 149.89,
+              "pssBytes": 4004320256,
+              "startMs": 8064.504195
+            },
+            {
+              "cpuSeconds": 150.48,
+              "pssBytes": 4000138240,
+              "startMs": 8398.865646
+            },
+            {
+              "cpuSeconds": 150.48,
+              "pssBytes": 4000138240,
+              "startMs": 8731.403394
+            },
+            {
+              "cpuSeconds": 150.75,
+              "pssBytes": 4000203776,
+              "startMs": 9051.531857
+            },
+            {
+              "cpuSeconds": 151.39,
+              "pssBytes": 3981222912,
+              "startMs": 9377.360236
+            },
+            {
+              "cpuSeconds": 151.81,
+              "pssBytes": 3914150912,
+              "startMs": 9699.901424
+            },
+            {
+              "cpuSeconds": 151.92,
+              "pssBytes": 3914163200,
+              "startMs": 10020.566914
+            },
+            {
+              "cpuSeconds": 152.16,
+              "pssBytes": 3914195968,
+              "startMs": 10346.251402
+            },
+            {
+              "cpuSeconds": 152.78,
+              "pssBytes": 3914273792,
+              "startMs": 10682.152582
+            },
+            {
+              "cpuSeconds": 153.17,
+              "pssBytes": 3916440576,
+              "startMs": 10987.793359
+            },
+            {
+              "cpuSeconds": 153.69,
+              "pssBytes": 3916497920,
+              "startMs": 11296.926753
+            },
+            {
+              "cpuSeconds": 153.8,
+              "pssBytes": 3916518400,
+              "startMs": 11630.0189
+            },
+            {
+              "cpuSeconds": 154.11,
+              "pssBytes": 3916583936,
+              "startMs": 11964.447797
+            },
+            {
+              "cpuSeconds": 154.8,
+              "pssBytes": 3916653568,
+              "startMs": 12277.499301
+            },
+            {
+              "cpuSeconds": 155.14,
+              "pssBytes": 3916706816,
+              "startMs": 12585.320986
+            },
+            {
+              "cpuSeconds": 155.24,
+              "pssBytes": 3916723200,
+              "startMs": 12912.187229
+            },
+            {
+              "cpuSeconds": 155.47,
+              "pssBytes": 3916751872,
+              "startMs": 13256.87521
+            },
+            {
+              "cpuSeconds": 155.7,
+              "pssBytes": 3916788736,
+              "startMs": 13592.820918
+            },
+            {
+              "cpuSeconds": 156.57,
+              "pssBytes": 3916858368,
+              "startMs": 13902.297723
+            }
+          ],
+          "resourceSampleLimitReached": false,
+          "sampleIntervalSeconds": 0.25
+        },
+        "tags": [
+          "ckzg"
+        ]
+      },
+      "pure-go": {
+        "cgo": false,
+        "metrics": {
+          "firstCorrectAnswerMs": 3950.144785,
+          "peakSampledMemoryBytes": 1944934400,
+          "sampledCPUSeconds": 28.9,
+          "steadySampledMemoryBytes": 1427640320.0,
+          "warmDefinitionP50Ms": 12.813164,
+          "warmDefinitionP95Ms": 30.904087,
+          "warmReferencesP50Ms": 38.999742,
+          "warmReferencesP95Ms": 94.232309
+        },
+        "runningOracles": 1,
+        "runtime": {
+          "inventoryLimitBytes": null,
+          "logicalCPUs": 6,
+          "memoryKind": "pssBytes",
+          "operations": [
+            {
+              "elapsedMs": 3908.141594,
+              "operation": "initialize",
+              "probe": null,
+              "round": 0,
+              "startMs": 0.796883,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 36.781362,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 0,
+              "startMs": 3913.363423,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 8.025834,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 0,
+              "startMs": 3950.918446,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.560991,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 0,
+              "startMs": 3959.452721,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.44929,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 0,
+              "startMs": 3966.524469,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.484385,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 3972.54899,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 25.378168,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 3978.494986,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.71143,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-dependency",
+              "round": 0,
+              "startMs": 4006.892455,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.190293,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 4013.259253,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 20.717071,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 4018.786616,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.207639,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 4419.245067,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 37.27783,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 4433.717252,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.729579,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 4608.66657,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 50.302804,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 4621.653711,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.536816,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 0,
+              "startMs": 4675.464421,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.608532,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 4688.566036,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.393502,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 4694.409705,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.533696,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 4773.098599,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 17.388335,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 4780.862272,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.798481,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 4855.605551,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 29.315654,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 4870.690111,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.233039,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 4904.435619,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 39.675358,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 4920.083587,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 27.266328,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 4976.008889,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 74.422328,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 5003.634481,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 28.439078,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 5162.503564,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 45.081367,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 5191.242277,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.678799,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 1,
+              "startMs": 5291.667834,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.13315,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 1,
+              "startMs": 5306.811459,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.981987,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 1,
+              "startMs": 5313.421651,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.740327,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 1,
+              "startMs": 5319.85022,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.48775,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 1,
+              "startMs": 5325.277509,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.319197,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 1,
+              "startMs": 5331.008676,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.693077,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-dependency",
+              "round": 1,
+              "startMs": 5343.938996,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.018549,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 1,
+              "startMs": 5350.139609,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 20.167118,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 1,
+              "startMs": 5355.477965,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.440357,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 1,
+              "startMs": 5753.420814,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 38.38751,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 1,
+              "startMs": 5767.18404,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.813933,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 1,
+              "startMs": 5938.581274,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 37.955887,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 1,
+              "startMs": 5952.653468,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 19.378721,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 1,
+              "startMs": 5994.352468,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 8.355046,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 1,
+              "startMs": 6014.417349,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.227412,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 1,
+              "startMs": 6023.140725,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.264422,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 1,
+              "startMs": 6094.461397,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 17.758864,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 1,
+              "startMs": 6102.10375,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 34.733818,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 1,
+              "startMs": 6170.354233,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 55.884684,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 1,
+              "startMs": 6205.478934,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.364959,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 1,
+              "startMs": 6266.485928,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 46.881325,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 1,
+              "startMs": 6282.159324,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 29.07057,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 1,
+              "startMs": 6343.336161,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 74.939732,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 1,
+              "startMs": 6372.691775,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 25.641828,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 1,
+              "startMs": 6486.243386,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 50.522189,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 1,
+              "startMs": 6512.250501,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.256164,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 2,
+              "startMs": 6627.883726,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.63097,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 2,
+              "startMs": 6642.591915,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.265084,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 2,
+              "startMs": 6649.665725,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.367113,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 2,
+              "startMs": 6656.39418,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.688168,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 2,
+              "startMs": 6661.247495,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.85388,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 2,
+              "startMs": 6666.182206,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.611413,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-dependency",
+              "round": 2,
+              "startMs": 6680.535843,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.122025,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 2,
+              "startMs": 6687.633802,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 37.807606,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 2,
+              "startMs": 6692.97748,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.500686,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 2,
+              "startMs": 7129.47683,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 40.356631,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 2,
+              "startMs": 7144.299642,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.608559,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 2,
+              "startMs": 7330.2329,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 40.820535,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 2,
+              "startMs": 7344.150974,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.979036,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 2,
+              "startMs": 7388.477126,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.274007,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 2,
+              "startMs": 7402.927789,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 17.469563,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 2,
+              "startMs": 7409.439266,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.222959,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 2,
+              "startMs": 7487.499936,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.284793,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 2,
+              "startMs": 7494.959894,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 24.198396,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 2,
+              "startMs": 7582.674179,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 47.147977,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 2,
+              "startMs": 7607.460321,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 23.353402,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 2,
+              "startMs": 7661.133362,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 62.095525,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 2,
+              "startMs": 7684.869057,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 43.637282,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 2,
+              "startMs": 7773.849893,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 165.531226,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 2,
+              "startMs": 7817.921666,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 42.420714,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 2,
+              "startMs": 8059.698993,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 94.232309,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 2,
+              "startMs": 8102.487748,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 21.300302,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 3,
+              "startMs": 8301.081221,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 9.07133,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 3,
+              "startMs": 8323.140274,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 8.857642,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 3,
+              "startMs": 8332.876149,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.940705,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 3,
+              "startMs": 8342.499576,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.665347,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 3,
+              "startMs": 8350.173674,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.472517,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 3,
+              "startMs": 8358.216303,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.50979,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-dependency",
+              "round": 3,
+              "startMs": 8377.522415,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.501189,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 3,
+              "startMs": 8385.890078,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 30.764156,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 3,
+              "startMs": 8393.74706,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.279286,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 3,
+              "startMs": 8905.495373,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 39.611974,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 3,
+              "startMs": 8920.158316,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.116096,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 3,
+              "startMs": 9091.845545,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 35.562588,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 3,
+              "startMs": 9106.268449,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.845988,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 3,
+              "startMs": 9145.293919,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.767838,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 3,
+              "startMs": 9158.612371,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.317872,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 3,
+              "startMs": 9164.618123,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.941194,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 3,
+              "startMs": 9227.509242,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.155573,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 3,
+              "startMs": 9234.677418,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.57192,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 3,
+              "startMs": 9311.082265,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 46.213003,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 3,
+              "startMs": 9327.00506,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 30.904087,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 3,
+              "startMs": 9385.568649,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 42.897764,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 3,
+              "startMs": 9416.765243,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 25.758992,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 3,
+              "startMs": 9474.555993,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 71.372669,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 3,
+              "startMs": 9500.574733,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 34.52557,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 3,
+              "startMs": 9613.217029,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 45.260805,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 3,
+              "startMs": 9648.203944,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.78034,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 4,
+              "startMs": 9753.039828,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.261547,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 4,
+              "startMs": 9766.309486,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.470649,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 4,
+              "startMs": 9774.010711,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.961377,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 4,
+              "startMs": 9779.917225,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.754614,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 4,
+              "startMs": 9785.522392,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.678414,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 4,
+              "startMs": 9791.628973,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.880325,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-dependency",
+              "round": 4,
+              "startMs": 9804.925719,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.507618,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 4,
+              "startMs": 9810.599823,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 20.663796,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 4,
+              "startMs": 9816.418227,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.910845,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 4,
+              "startMs": 10214.198676,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 44.434416,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 4,
+              "startMs": 10228.382515,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.409607,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 4,
+              "startMs": 10406.638689,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 76.761776,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 4,
+              "startMs": 10422.335334,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.291298,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 4,
+              "startMs": 10505.649864,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.997014,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 4,
+              "startMs": 10520.464312,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.235409,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 4,
+              "startMs": 10526.704781,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.81431,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 4,
+              "startMs": 10595.235777,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 17.498559,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 4,
+              "startMs": 10602.289571,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.688781,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 4,
+              "startMs": 10674.326313,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 30.546155,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 4,
+              "startMs": 10689.294069,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.240687,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 4,
+              "startMs": 10723.413161,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 41.168642,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 4,
+              "startMs": 10740.122092,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.501329,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 4,
+              "startMs": 10795.291316,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 83.803512,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 4,
+              "startMs": 10822.100381,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.52461,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 4,
+              "startMs": 10953.806763,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 43.449145,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 4,
+              "startMs": 10980.60707,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.61699,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 5,
+              "startMs": 11084.735107,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.565112,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 5,
+              "startMs": 11098.148448,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.494079,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 5,
+              "startMs": 11104.161117,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.095853,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 5,
+              "startMs": 11110.12706,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.080996,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 5,
+              "startMs": 11114.651701,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 40.21673,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 5,
+              "startMs": 11119.967192,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.220389,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-dependency",
+              "round": 5,
+              "startMs": 11162.870019,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.058365,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 5,
+              "startMs": 11179.658654,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 29.192576,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 5,
+              "startMs": 11193.976857,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.951077,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 5,
+              "startMs": 11592.525222,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 48.01348,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 5,
+              "startMs": 11605.739861,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.827024,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 5,
+              "startMs": 11809.94327,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 33.450347,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 5,
+              "startMs": 11824.05022,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.069644,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 5,
+              "startMs": 11861.058482,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.414981,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 5,
+              "startMs": 11874.588508,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.920838,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 5,
+              "startMs": 11882.396867,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 11.579395,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 5,
+              "startMs": 11959.432834,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 24.064729,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 5,
+              "startMs": 11971.378411,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.38024,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 5,
+              "startMs": 12050.113586,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 29.060867,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 5,
+              "startMs": 12064.725632,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 20.44991,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 5,
+              "startMs": 12097.197595,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 48.533634,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 5,
+              "startMs": 12118.064414,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 27.432914,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 5,
+              "startMs": 12180.635626,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 103.186792,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 5,
+              "startMs": 12208.344673,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.363432,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 5,
+              "startMs": 12366.061711,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 41.859969,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 5,
+              "startMs": 12392.676825,
+              "status": "returned"
+            }
+          ],
+          "ownedProcessSamples": [
+            {
+              "cpuSeconds": 0.86,
+              "pssBytes": 374798336,
+              "startMs": 250.363524
+            },
+            {
+              "cpuSeconds": 2.03,
+              "pssBytes": 415496192,
+              "startMs": 509.57091
+            },
+            {
+              "cpuSeconds": 3.31,
+              "pssBytes": 485713920,
+              "startMs": 770.02239
+            },
+            {
+              "cpuSeconds": 4.56,
+              "pssBytes": 461256704,
+              "startMs": 1029.335789
+            },
+            {
+              "cpuSeconds": 5.74,
+              "pssBytes": 506456064,
+              "startMs": 1295.884824
+            },
+            {
+              "cpuSeconds": 6.78,
+              "pssBytes": null,
+              "startMs": 1556.815296
+            },
+            {
+              "cpuSeconds": 7.74,
+              "pssBytes": 493471744,
+              "startMs": 1816.054186
+            },
+            {
+              "cpuSeconds": 9.31,
+              "pssBytes": 653359104,
+              "startMs": 2086.239933
+            },
+            {
+              "cpuSeconds": 10.68,
+              "pssBytes": 920606720,
+              "startMs": 2351.885953
+            },
+            {
+              "cpuSeconds": 12.08,
+              "pssBytes": 1163548672,
+              "startMs": 2616.027185
+            },
+            {
+              "cpuSeconds": 13.57,
+              "pssBytes": 1541072896,
+              "startMs": 2880.32697
+            },
+            {
+              "cpuSeconds": 15.03,
+              "pssBytes": 1614780416,
+              "startMs": 3151.027347
+            },
+            {
+              "cpuSeconds": 16.67,
+              "pssBytes": 1906968576,
+              "startMs": 3433.655048
+            },
+            {
+              "cpuSeconds": 18.04,
+              "pssBytes": 1916106752,
+              "startMs": 3710.506574
+            },
+            {
+              "cpuSeconds": 19.42,
+              "pssBytes": 1941886976,
+              "startMs": 3986.297832
+            },
+            {
+              "cpuSeconds": 19.51,
+              "pssBytes": 1941977088,
+              "startMs": 4259.052253
+            },
+            {
+              "cpuSeconds": 19.62,
+              "pssBytes": 1942001664,
+              "startMs": 4538.776501
+            },
+            {
+              "cpuSeconds": 19.87,
+              "pssBytes": 1942165504,
+              "startMs": 4817.478153
+            },
+            {
+              "cpuSeconds": 20.33,
+              "pssBytes": 1944934400,
+              "startMs": 5098.069648
+            },
+            {
+              "cpuSeconds": 20.91,
+              "pssBytes": 1871644672,
+              "startMs": 5398.488102
+            },
+            {
+              "cpuSeconds": 20.92,
+              "pssBytes": 1828497408,
+              "startMs": 5676.949025
+            },
+            {
+              "cpuSeconds": 21.06,
+              "pssBytes": 1828558848,
+              "startMs": 5958.668578
+            },
+            {
+              "cpuSeconds": 21.64,
+              "pssBytes": 1828722688,
+              "startMs": 6236.025906
+            },
+            {
+              "cpuSeconds": 22.09,
+              "pssBytes": 1753729024,
+              "startMs": 6507.952283
+            },
+            {
+              "cpuSeconds": 22.71,
+              "pssBytes": 1698150400,
+              "startMs": 6779.039118
+            },
+            {
+              "cpuSeconds": 22.73,
+              "pssBytes": 1583785984,
+              "startMs": 7058.167483
+            },
+            {
+              "cpuSeconds": 22.88,
+              "pssBytes": 1492584448,
+              "startMs": 7336.186355
+            },
+            {
+              "cpuSeconds": 23.17,
+              "pssBytes": 1426786304,
+              "startMs": 7605.629849
+            },
+            {
+              "cpuSeconds": 23.64,
+              "pssBytes": 1426855936,
+              "startMs": 7877.03074
+            },
+            {
+              "cpuSeconds": 24.38,
+              "pssBytes": 1426896896,
+              "startMs": 8173.897406
+            },
+            {
+              "cpuSeconds": 24.66,
+              "pssBytes": 1426929664,
+              "startMs": 8443.958235
+            },
+            {
+              "cpuSeconds": 24.66,
+              "pssBytes": 1426929664,
+              "startMs": 8730.75065
+            },
+            {
+              "cpuSeconds": 24.78,
+              "pssBytes": 1426954240,
+              "startMs": 9008.478554
+            },
+            {
+              "cpuSeconds": 25.0,
+              "pssBytes": 1426999296,
+              "startMs": 9285.93545
+            },
+            {
+              "cpuSeconds": 25.71,
+              "pssBytes": 1427142656,
+              "startMs": 9564.76254
+            },
+            {
+              "cpuSeconds": 26.02,
+              "pssBytes": 1427216384,
+              "startMs": 9837.176773
+            },
+            {
+              "cpuSeconds": 26.02,
+              "pssBytes": 1427216384,
+              "startMs": 10111.103373
+            },
+            {
+              "cpuSeconds": 26.15,
+              "pssBytes": 1427228672,
+              "startMs": 10385.693171
+            },
+            {
+              "cpuSeconds": 26.74,
+              "pssBytes": 1427515392,
+              "startMs": 10661.018787
+            },
+            {
+              "cpuSeconds": 27.15,
+              "pssBytes": 1427613696,
+              "startMs": 10934.895884
+            },
+            {
+              "cpuSeconds": 27.79,
+              "pssBytes": 1427666944,
+              "startMs": 11209.032827
+            },
+            {
+              "cpuSeconds": 27.81,
+              "pssBytes": 1427666944,
+              "startMs": 11487.719961
+            },
+            {
+              "cpuSeconds": 27.91,
+              "pssBytes": 1427679232,
+              "startMs": 11767.089824
+            },
+            {
+              "cpuSeconds": 28.18,
+              "pssBytes": 1427728384,
+              "startMs": 12060.170803
+            },
+            {
+              "cpuSeconds": 28.9,
+              "pssBytes": 1427810304,
+              "startMs": 12330.371601
+            }
+          ],
+          "resourceSampleLimitReached": false,
+          "sampleIntervalSeconds": 0.25
+        },
+        "tags": []
+      }
+    },
+    "recovery": {
+      "wrapperEdit": {
+        "answeredAtMs": 9348.957864,
+        "edited": {
+          "answers": "differ from the frozen answers",
+          "beforeRestore": {
+            "quiet": true,
+            "waitedMs": 2018.8386254012585
+          },
+          "independentCheck": {
+            "excerpt": "<work>/trees/wrapper/crypto/recover_cgo.go:27:9-28: undefined: goplsdGethUndefined\n",
+            "exitCode": 0,
+            "file": "crypto/recover_cgo.go",
+            "marker": true,
+            "outputSHA256": "d005bee024836297adabdcbc55ecf1b381d98be6ea3b3cf77a27356277a69e17"
+          },
+          "published": {
+            "message": "undefined: goplsdGethUndefined",
+            "range": {
+              "end": {
+                "character": 27,
+                "line": 26
+              },
+              "start": {
+                "character": 8,
+                "line": 26
+              }
+            },
+            "severity": 1
+          },
+          "rejectedPasses": {}
+        },
+        "recoveryMs": 1850.742742,
+        "rejectedPasses": {},
+        "restoredAtMs": 7498.215122,
+        "runningOracles": 4,
+        "runtime": {
+          "inventoryLimitBytes": null,
+          "logicalCPUs": 6,
+          "memoryKind": "pssBytes",
+          "operations": [
+            {
+              "elapsedMs": 14.974771,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 0,
+              "startMs": 0.379288,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.878032,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 0,
+              "startMs": 15.944949,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.844918,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 0,
+              "startMs": 23.422934,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.141662,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 0,
+              "startMs": 30.917758,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.27856,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 0,
+              "startMs": 36.511477,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.900598,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 42.258493,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 24.5949,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 48.465958,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.722865,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 74.995076,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.084272,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 80.150777,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 12.805912,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 475.364333,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 41.285501,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 488.417378,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.556372,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 692.11164,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 50.471126,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 706.906445,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.142028,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 0,
+              "startMs": 763.157416,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.499331,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 777.915297,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 18.405213,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 784.635474,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 8.727242,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 858.178089,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 18.802118,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 867.120344,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.600106,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 929.776572,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 32.648225,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 946.614521,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 20.887769,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 982.547431,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 82.187176,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 1003.81341,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 29.63713,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 1108.962879,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 74.691966,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 1138.873106,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.112444,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 1249.299856,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 47.492815,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 1275.662819,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.260862,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 0,
+              "startMs": 2028.36027,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.923035,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 0,
+              "startMs": 2044.131425,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.742922,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 0,
+              "startMs": 2050.473725,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.56235,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 0,
+              "startMs": 2056.601335,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.912879,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 0,
+              "startMs": 2061.583663,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.636489,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 2066.965376,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 23.566335,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 2071.880836,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.748723,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 2097.21733,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 55.028272,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 2102.265449,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.539461,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 2500.26602,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 41.923821,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 2517.198877,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.716277,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 2696.767049,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 40.375202,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 2710.84357,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.421467,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 0,
+              "startMs": 2758.545589,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 6.911811,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 2772.398243,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.95349,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 2779.53817,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 9.587944,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 2855.898273,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 19.794642,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 2865.924461,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.89361,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 2933.947729,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 28.515561,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 2949.153951,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.009934,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 2981.004235,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 80.362807,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 2995.24629,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 30.722107,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 3091.298181,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 86.158163,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 3122.266598,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 29.354251,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 3248.576392,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 45.317374,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 3278.16748,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 30.04992,
+              "operation": "definition",
+              "probe": "crypto-ecrecover",
+              "round": 0,
+              "startMs": 7498.699038,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 19.850753,
+              "operation": "definition",
+              "probe": "crypto-public-key-recovery",
+              "round": 0,
+              "startMs": 7529.386364,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 9.89941,
+              "operation": "definition",
+              "probe": "crypto-verify-signature",
+              "round": 0,
+              "startMs": 7549.861496,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 218.641957,
+              "operation": "definition",
+              "probe": "kzg-commitment-wrapper",
+              "round": 0,
+              "startMs": 7560.445797,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 5.330744,
+              "operation": "definition",
+              "probe": "secp256k1-cgo-wrapper",
+              "round": 0,
+              "startMs": 7779.546061,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 4.471339,
+              "operation": "definition",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 7785.355523,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 166.183938,
+              "operation": "references",
+              "probe": "crypto-ecdsa-conversion",
+              "round": 0,
+              "startMs": 7790.060345,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 9.19534,
+              "operation": "definition",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 7963.258649,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 57.258667,
+              "operation": "references",
+              "probe": "crypto-address-type",
+              "round": 0,
+              "startMs": 7972.805838,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.02949,
+              "operation": "definition",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 8519.521054,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 41.147121,
+              "operation": "references",
+              "probe": "block-header",
+              "round": 0,
+              "startMs": 8533.840317,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.690877,
+              "operation": "definition",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 8710.981197,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 44.517576,
+              "operation": "references",
+              "probe": "block-constructor",
+              "round": 0,
+              "startMs": 8724.95406,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 13.458266,
+              "operation": "definition",
+              "probe": "transaction-crypto-platform",
+              "round": 0,
+              "startMs": 8772.731881,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.19108,
+              "operation": "definition",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 8786.66997,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 14.162184,
+              "operation": "references",
+              "probe": "hash-conversion",
+              "round": 0,
+              "startMs": 8794.087542,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 7.343262,
+              "operation": "definition",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 8852.67229,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 16.36015,
+              "operation": "references",
+              "probe": "hash-conversion-test",
+              "round": 0,
+              "startMs": 8860.312501,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 15.351883,
+              "operation": "definition",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 8923.231892,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 29.621445,
+              "operation": "references",
+              "probe": "eth-client-constructor",
+              "round": 0,
+              "startMs": 8938.858892,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 17.999837,
+              "operation": "definition",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 8971.533419,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 83.492059,
+              "operation": "references",
+              "probe": "eth-client-rpc-type",
+              "round": 0,
+              "startMs": 8989.827121,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 31.285382,
+              "operation": "definition",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 9089.308857,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 74.995138,
+              "operation": "references",
+              "probe": "evm-runtime-type",
+              "round": 0,
+              "startMs": 9121.047834,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 26.707197,
+              "operation": "definition",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 9230.381467,
+              "status": "returned"
+            },
+            {
+              "elapsedMs": 45.346477,
+              "operation": "references",
+              "probe": "evm-chain-config",
+              "round": 0,
+              "startMs": 9257.32828,
+              "status": "returned"
+            }
+          ],
+          "ownedProcessSamples": [
+            {
+              "cpuSeconds": 188.2,
+              "pssBytes": 5046811648,
+              "startMs": 250.388476
+            },
+            {
+              "cpuSeconds": 188.31,
+              "pssBytes": 5047012352,
+              "startMs": 612.895933
+            },
+            {
+              "cpuSeconds": 188.65,
+              "pssBytes": 5053692928,
+              "startMs": 969.934225
+            },
+            {
+              "cpuSeconds": 189.38,
+              "pssBytes": 5114498048,
+              "startMs": 1296.301914
+            },
+            {
+              "cpuSeconds": 190.93,
+              "pssBytes": 5101089792,
+              "startMs": 1632.443204
+            },
+            {
+              "cpuSeconds": 192.77,
+              "pssBytes": 5101419520,
+              "startMs": 1978.692246
+            },
+            {
+              "cpuSeconds": 193.45,
+              "pssBytes": 5105802240,
+              "startMs": 2304.329815
+            },
+            {
+              "cpuSeconds": 193.58,
+              "pssBytes": 5103467520,
+              "startMs": 2660.824413
+            },
+            {
+              "cpuSeconds": 193.95,
+              "pssBytes": 5103688704,
+              "startMs": 3007.555697
+            },
+            {
+              "cpuSeconds": 194.66,
+              "pssBytes": 4937579520,
+              "startMs": 3350.354539
+            },
+            {
+              "cpuSeconds": 194.68,
+              "pssBytes": 4830567424,
+              "startMs": 3692.559082
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4820999168,
+              "startMs": 4009.337833
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4821003264,
+              "startMs": 4331.333524
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4821007360,
+              "startMs": 4648.364458
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4821007360,
+              "startMs": 4969.689699
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4821007360,
+              "startMs": 5289.687629
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4827225088,
+              "startMs": 5611.549547
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4827225088,
+              "startMs": 5930.04336
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4827225088,
+              "startMs": 6250.60566
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4827225088,
+              "startMs": 6573.483584
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4827225088,
+              "startMs": 6891.2182
+            },
+            {
+              "cpuSeconds": 194.69,
+              "pssBytes": 4827225088,
+              "startMs": 7205.359853
+            },
+            {
+              "cpuSeconds": 194.8,
+              "pssBytes": 4849789952,
+              "startMs": 7525.5219
+            },
+            {
+              "cpuSeconds": 196.8,
+              "pssBytes": 4867877888,
+              "startMs": 7894.615545
+            },
+            {
+              "cpuSeconds": 197.41,
+              "pssBytes": 4898049024,
+              "startMs": 8227.581359
+            },
+            {
+              "cpuSeconds": 197.53,
+              "pssBytes": 4852853760,
+              "startMs": 8656.444022
+            },
+            {
+              "cpuSeconds": 197.92,
+              "pssBytes": 4762242048,
+              "startMs": 8999.377643
+            }
+          ],
+          "resourceSampleLimitReached": false,
+          "sampleIntervalSeconds": 0.25
+        }
+      }
+    },
+    "recoveryResident": {
+      "loaded": [
+        "native-cgo",
+        "native-cgo on the wrapper worktree",
+        "native-cgo-ckzg",
+        "pure-go"
+      ],
+      "runtime": {
+        "inventoryLimitBytes": null,
+        "logicalCPUs": 6,
+        "memoryKind": "pssBytes",
+        "operations": [
+          {
+            "elapsedMs": 13321.743692,
+            "operation": "initialize",
+            "probe": null,
+            "round": 0,
+            "startMs": 0.838978,
+            "status": "returned"
+          }
+        ],
+        "ownedProcessSamples": [
+          {
+            "cpuSeconds": 157.27,
+            "pssBytes": 3991586816,
+            "startMs": 250.606951
+          },
+          {
+            "cpuSeconds": 158.72,
+            "pssBytes": 4108647424,
+            "startMs": 577.252677
+          },
+          {
+            "cpuSeconds": 159.51,
+            "pssBytes": 4239452160,
+            "startMs": 984.921061
+          },
+          {
+            "cpuSeconds": 160.16,
+            "pssBytes": 4354893824,
+            "startMs": 1303.67151
+          },
+          {
+            "cpuSeconds": 160.79,
+            "pssBytes": 4428294144,
+            "startMs": 1618.230242
+          },
+          {
+            "cpuSeconds": 161.46,
+            "pssBytes": 4325025792,
+            "startMs": 1952.85995
+          },
+          {
+            "cpuSeconds": 162.07,
+            "pssBytes": 4248221696,
+            "startMs": 2268.563961
+          },
+          {
+            "cpuSeconds": 162.71,
+            "pssBytes": 4364806144,
+            "startMs": 2582.087674
+          },
+          {
+            "cpuSeconds": 163.32,
+            "pssBytes": 4449122304,
+            "startMs": 2895.297942
+          },
+          {
+            "cpuSeconds": 163.96,
+            "pssBytes": 4554551296,
+            "startMs": 3213.949461
+          },
+          {
+            "cpuSeconds": 164.61,
+            "pssBytes": 4573833216,
+            "startMs": 3533.634756
+          },
+          {
+            "cpuSeconds": 165.24,
+            "pssBytes": 4593866752,
+            "startMs": 3851.281645
+          },
+          {
+            "cpuSeconds": 165.88,
+            "pssBytes": 4613195776,
+            "startMs": 4173.830274
+          },
+          {
+            "cpuSeconds": 166.53,
+            "pssBytes": 4664403968,
+            "startMs": 4494.082592
+          },
+          {
+            "cpuSeconds": 167.18,
+            "pssBytes": 4157929472,
+            "startMs": 4824.861461
+          },
+          {
+            "cpuSeconds": 167.84,
+            "pssBytes": 4269996032,
+            "startMs": 5143.405437
+          },
+          {
+            "cpuSeconds": 168.49,
+            "pssBytes": 4379596800,
+            "startMs": 5472.056001
+          },
+          {
+            "cpuSeconds": 169.12,
+            "pssBytes": 4475504640,
+            "startMs": 5786.96363
+          },
+          {
+            "cpuSeconds": 169.76,
+            "pssBytes": 4357273600,
+            "startMs": 6104.996409
+          },
+          {
+            "cpuSeconds": 170.41,
+            "pssBytes": 4279871488,
+            "startMs": 6437.780172
+          },
+          {
+            "cpuSeconds": 171.08,
+            "pssBytes": 4381386752,
+            "startMs": 6771.376539
+          },
+          {
+            "cpuSeconds": 171.72,
+            "pssBytes": 4474820608,
+            "startMs": 7090.327058
+          },
+          {
+            "cpuSeconds": 172.35,
+            "pssBytes": 4564137984,
+            "startMs": 7407.575535
+          },
+          {
+            "cpuSeconds": 172.98,
+            "pssBytes": 4581926912,
+            "startMs": 7724.705567
+          },
+          {
+            "cpuSeconds": 173.63,
+            "pssBytes": 4601706496,
+            "startMs": 8042.240557
+          },
+          {
+            "cpuSeconds": 174.27,
+            "pssBytes": 4637435904,
+            "startMs": 8361.021808
+          },
+          {
+            "cpuSeconds": 174.93,
+            "pssBytes": 4397200384,
+            "startMs": 8694.669875
+          },
+          {
+            "cpuSeconds": 175.88,
+            "pssBytes": 4172977152,
+            "startMs": 9012.051957
+          },
+          {
+            "cpuSeconds": 176.5,
+            "pssBytes": 4301046784,
+            "startMs": 9399.908246
+          },
+          {
+            "cpuSeconds": 177.13,
+            "pssBytes": 4387087360,
+            "startMs": 9715.035346
+          },
+          {
+            "cpuSeconds": 177.76,
+            "pssBytes": 4480812032,
+            "startMs": 10029.475992
+          },
+          {
+            "cpuSeconds": 178.39,
+            "pssBytes": 4552836096,
+            "startMs": 10346.130585
+          },
+          {
+            "cpuSeconds": 179.02,
+            "pssBytes": 4569412608,
+            "startMs": 10661.971562
+          },
+          {
+            "cpuSeconds": 179.68,
+            "pssBytes": 4591731712,
+            "startMs": 10995.233923
+          },
+          {
+            "cpuSeconds": 180.31,
+            "pssBytes": 4627055616,
+            "startMs": 11311.450887
+          },
+          {
+            "cpuSeconds": 180.94,
+            "pssBytes": 4396849152,
+            "startMs": 11628.392399
+          },
+          {
+            "cpuSeconds": 181.61,
+            "pssBytes": 4100573184,
+            "startMs": 11940.212339
+          },
+          {
+            "cpuSeconds": 182.57,
+            "pssBytes": 4135682048,
+            "startMs": 12252.05411
+          },
+          {
+            "cpuSeconds": 184.2,
+            "pssBytes": 4454440960,
+            "startMs": 12581.652649
+          },
+          {
+            "cpuSeconds": 185.93,
+            "pssBytes": 4724035584,
+            "startMs": 12902.05665
+          },
+          {
+            "cpuSeconds": null,
+            "pssBytes": null,
+            "startMs": 13237.076279
+          }
+        ],
+        "resourceSampleLimitReached": false,
+        "sampleIntervalSeconds": 0.25
+      }
+    }
+  },
+  "scope": "independent private gopls calibration",
+  "sourceRevision": "849a9dfaabc9875c506b10bde7d0c64a3bfa26af",
+  "stage": "complete",
+  "startedAt": "2026-12-14T00:27:36.094106+00:00",
+  "status": "PASS",
+  "system": {
+    "fileDescriptorLimit": {
+      "hard": 16384,
+      "soft": 16384
+    },
+    "filesystem": "ext4",
+    "goVersion": "go version go1.27.4 linux/amd64",
+    "logicalCPUs": 6,
+    "memoryBytes": 16156483584,
+    "processor": "Intel(R) Xeon(R) E-2276G CPU @ 3.80GHz",
+    "target": "linux/amd64"
+  },
+  "tool": {
+    "driverSHA256": "24aa0db44a5ff404c704d47296c4f0c839c32491c686d8159802c82a1f07f184",
+    "mode": "calibrate",
+    "name": "acceptance_go_ethereum.py"
+  },
+  "warmRepeats": 5,
+  "worktreeCleanup": []
+}

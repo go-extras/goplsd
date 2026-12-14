@@ -148,8 +148,51 @@ the raw file.
 | golang/tools A05 (#245), the root module with and without tests, the nested gopls module with its parent replaced, a generated workspace of both, UTF-8/CRLF and `//line` patches, parent edits and an artifact-store restart | Linux amd64 | [JSON, gzip](x-tools-nested-linux-amd64.json.gz) | self-validating raw: PASS record from `scripts/acceptance_x_tools.py`; the [budget](x-tools-nested-linux-amd64-budget.json) was frozen from this [calibration](x-tools-nested-linux-amd64-calibration.json.gz) before the run. This run did not compare the module cache of the profile without tests |
 | Kubernetes A02 (#242), 36 staging modules with workspace vendoring, with and without tests, one narrowed module, a broken vendor manifest, live edits and an artifact-store restart | Linux amd64 | [JSON, gzip](kubernetes-staging-linux-amd64.json.gz) | self-validating raw: PASS record from `scripts/acceptance_kubernetes.py`; the [recovery plan](kubernetes-staging-linux-amd64-recovery-plan.json) was frozen from this [calibration](kubernetes-staging-linux-amd64-recovery-baseline.json.gz) before the run. In this run `moduleCacheUnchanged` compared entry names only |
 | Tailscale A08 (#248), platform and feature-profile isolation through one daemon: Linux, Darwin and Windows profiles on amd64 and arm64 and a `ts_omit_ssh` profile on the same checkout and on worktrees, an alternate SDK, feature levels, an unsupported target, a profile change, a platform edit, an intentional type error and an artifact-store restart | Linux amd64 | [budget](tailscale-profiles-budget-linux-amd64.json), [calibration](tailscale-profiles-calibration-linux-amd64.json), [run 1, gzip](tailscale-profiles-linux-amd64-run1.json.gz), [run 2, gzip](tailscale-profiles-linux-amd64-run2.json.gz), [run 3, gzip](tailscale-profiles-linux-amd64-run3.json.gz) | self-validating raw: one oracle-only calibration froze the budget, then three PASS records under that budget. The candidate was built with Go 1.27.5 and `scripts/release.py` from 3327d5b: this PR's product commits on 7ba8246, the head of #388 before its squash merge. Its archive is 3dbadb20, and the budget's `candidateSHA256` names the goplsd binary in it (903a47cf); the backend is ddb19e95. The driver came from ccf80e0. Both were later rebased onto master, which adds #387, and the build stamps the revision into the binary, so a build of this checkout has another digest: it needs a fresh calibration and cannot reuse this budget. The SDK and module cache directories are published as `<analysis-sdk>`, `<alternate-sdk>` and `<work>`. |
+| go-ethereum A09 (#249), pure Go, native cgo and ckzg, including wrapper repair, header reload, compiler refusal and restart | Linux amd64 | [budget](go-ethereum-cgo-budget-linux-amd64.json), [calibration](go-ethereum-cgo-calibration-linux-amd64.json), [run, gzip](go-ethereum-cgo-result-linux-amd64.json.gz), [module boundaries](go-ethereum-cgo-boundaries-linux-amd64.json) | [14 cells and 9 criteria passed](#go-ethereum-cgo) on 7df24044 |
 
 ## Reproduction
+
+### Go-ethereum cgo
+
+One oracle-only calibration and one run used go-ethereum
+`849a9dfaabc9875c506b10bde7d0c64a3bfa26af`. The broker and timed driver
+came from `7df2404450046bb717a8cc216171fe15a780de06` on top of #404 and
+master at `d8a6d99b`. This predates the #403 and #411 merges. The earlier
+attempts on `76b4b43f` and `c66c626a` failed the performance criterion.
+The results below use the original factors of 2 for time and 1.5 for peak
+memory. The oracle and the limits are separate columns because passing
+allows some overhead.
+
+| Worst measurement | Private gopls | Limit | Candidate |
+| --- | ---: | ---: | ---: |
+| First correct answer (ms) | 22,006.6 | 44,014 | 24,302.5 |
+| Warm definition p95 (ms) | 31.8 | 64 | 60.1 |
+| Warm references p95 (ms) | 94.2 | 189 | 145.9 |
+| Wrapper repair (ms) | 1,850.7 | 3,702 | 3,167.4 |
+| Peak process tree (bytes) | 4,456,522,752 | 6,684,784,128 | 2,452,249,600 |
+
+To repeat the build, check out the measured commit with Go 1.27.5 on
+Linux amd64. Place the matching manifest and upstream license next to the
+private gopls and run the following command with a prepared module cache.
+
+```sh
+python3 scripts/release.py build --version v0.0.0-acc.7df24044 \
+  --backend "$backend" --output "$dist"
+```
+
+The archive SHA-256 was `ac55550a70999084fb7f4bf068a22af6f1ee9ac53ef6c9935cd614abcdeb4d04`.
+The broker and backend digests are in the run's `inputs`. Use the
+[driver commands](../../../docs/development.md) with the three prepared
+scopes, their independent oracles and the analysis SDK Go 1.27.4. The
+calibration recorded the tool digest and finished before the run began.
+
+A separate untimed preflight with the module check added to the driver
+rebound the same checkout, SDK, scopes and oracles. It matched the selected
+file and package counts and found zero selected checkout files under each
+of the three nested module roots in all profiles. The boundary record
+names the updated driver digest and the original run digest. Each retained
+record includes its source digest. The public copies replace local SDK,
+fixture, scratch and missing compiler paths with logical names.
 
 ### Rebuild the measured Tailscale broker
 

@@ -1,0 +1,86 @@
+{
+  "candidateRunSHA256": "8390d6ef654c5e115b586817997cbfe12018cc7b99f59e1666284ced26cc4a9c",
+  "checkout": {
+    "afterSHA256": "c0ed1ef8c410ca86e7988e15677339600eae7ee2affaf49dfebab181d2393880",
+    "beforeSHA256": "c0ed1ef8c410ca86e7988e15677339600eae7ee2affaf49dfebab181d2393880"
+  },
+  "driverSHA256": "6f3e9552764e53bf2c35b8dbe1195157fe9287f5be7de9cc580570308e374a8a",
+  "measurement": false,
+  "profiles": {
+    "native-cgo": {
+      "nestedModules": {
+        "cmd/keeper": {
+          "goModSHA256": "980f8e90a91df6e5a2628f2412a5f776e77780f28b0dafac2f1d0e546b7f2691",
+          "module": "github.com/ethereum/go-ethereum/cmd/keeper",
+          "selectedGoFiles": 0
+        },
+        "cmd/keeper/mocks/bloomfilter": {
+          "goModSHA256": "8af75448e6a95f09ffa7f636e3b650f6ef336b20a7baf54c5e30ca13e603e081",
+          "module": "github.com/holiman/bloomfilter/v2",
+          "selectedGoFiles": 0
+        },
+        "cmd/keeper/mocks/fastssz": {
+          "goModSHA256": "839c5fd36e2631cb3b20541d4214686f2aafbfd4f6d90e141936b4195786a261",
+          "module": "github.com/ferranbt/fastssz",
+          "selectedGoFiles": 0
+        }
+      },
+      "oracleSHA256": "0aa5d14dca8f1ef8268899bba56d5d3b3fde906b8ba0539a33086a6331fb682a",
+      "packages": 1599,
+      "scopeSHA256": "17ceb933bb2ebcfd19af076e6b2788cc5c23f050e9286dd5f37fcaa4642f9752",
+      "selectedGoFiles": 10890
+    },
+    "native-cgo-ckzg": {
+      "nestedModules": {
+        "cmd/keeper": {
+          "goModSHA256": "980f8e90a91df6e5a2628f2412a5f776e77780f28b0dafac2f1d0e546b7f2691",
+          "module": "github.com/ethereum/go-ethereum/cmd/keeper",
+          "selectedGoFiles": 0
+        },
+        "cmd/keeper/mocks/bloomfilter": {
+          "goModSHA256": "8af75448e6a95f09ffa7f636e3b650f6ef336b20a7baf54c5e30ca13e603e081",
+          "module": "github.com/holiman/bloomfilter/v2",
+          "selectedGoFiles": 0
+        },
+        "cmd/keeper/mocks/fastssz": {
+          "goModSHA256": "839c5fd36e2631cb3b20541d4214686f2aafbfd4f6d90e141936b4195786a261",
+          "module": "github.com/ferranbt/fastssz",
+          "selectedGoFiles": 0
+        }
+      },
+      "oracleSHA256": "da8ef5fa5698defb9ff7860127f258f80b920b431183c21376a9b0d0c5a33657",
+      "packages": 1600,
+      "scopeSHA256": "a50965446529c8405933a5413a1009e288dca0fc38e6c8321686f1e4287700cf",
+      "selectedGoFiles": 10892
+    },
+    "pure-go": {
+      "nestedModules": {
+        "cmd/keeper": {
+          "goModSHA256": "980f8e90a91df6e5a2628f2412a5f776e77780f28b0dafac2f1d0e546b7f2691",
+          "module": "github.com/ethereum/go-ethereum/cmd/keeper",
+          "selectedGoFiles": 0
+        },
+        "cmd/keeper/mocks/bloomfilter": {
+          "goModSHA256": "8af75448e6a95f09ffa7f636e3b650f6ef336b20a7baf54c5e30ca13e603e081",
+          "module": "github.com/holiman/bloomfilter/v2",
+          "selectedGoFiles": 0
+        },
+        "cmd/keeper/mocks/fastssz": {
+          "goModSHA256": "839c5fd36e2631cb3b20541d4214686f2aafbfd4f6d90e141936b4195786a261",
+          "module": "github.com/ferranbt/fastssz",
+          "selectedGoFiles": 0
+        }
+      },
+      "oracleSHA256": "2598d7c79bf8d29f4b294601f55339bde897fe29909b089cc8eec454c7aa7baa",
+      "packages": 1599,
+      "scopeSHA256": "bbb09175e617306f3408762d9c8f6b19ca179177f854447bba2c9aa7916b7bf2",
+      "selectedGoFiles": 10919
+    }
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "b2ba24736e6aa6164cc4602c62f994f807921793464db2db62e19221e2fb4514"
+  },
+  "sourceRevision": "849a9dfaabc9875c506b10bde7d0c64a3bfa26af",
+  "status": "PASS"
+}
