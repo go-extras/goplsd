@@ -2,20 +2,77 @@ package watch
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 )
+
+func TestCheckoutBranchWorkers(t *testing.T) {
+	c := qt.New(t)
+	root := parallelReuseTempDir(t)
+	old := time.Now().Add(-time.Hour)
+	for i := range minimumParallelReuseEntries {
+		dir := filepath.Join(root, fmt.Sprintf("branch-%d", i%4), fmt.Sprintf("pkg-%03d", i))
+		c.Assert(os.MkdirAll(dir, 0o700), qt.IsNil)
+		// Exercise both sides of the leaf limit inside delegated subtrees.
+		files := 1
+		if i < 4 {
+			files = maxLeafFiles + i%2
+		}
+		for n := range files {
+			path := filepath.Join(dir, fmt.Sprintf("file-%02d.go", n))
+			write(t, path, "package leaf\n")
+			c.Assert(os.Chtimes(path, old, old), qt.IsNil)
+		}
+	}
+	options, err := Pin(Options{Roots: []string{root}, MaxFiles: 2048, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	c.Assert(err, qt.IsNil)
+	snap, err := ScanIndexedCheckout(t.Context(), options, Snapshot{})
+	c.Assert(err, qt.IsNil)
+	tree := snap.reuseTree
+	c.Assert(singleBulkTree(tree), qt.IsTrue)
+	for procs, want := range map[int]int{1: 1, 4: 4, 6: 6, 8: 4, 10: 5, 16: 4} {
+		c.Check(checkoutRootWorkers(tree, procs), qt.Equals, want)
+	}
+	check := func(want bool) {
+		t.Helper()
+		observed, reused, err := reuseCheckoutSnapshot(t.Context(), options, snap)
+		c.Assert(err, qt.IsNil)
+		c.Assert(reused, qt.Equals, want)
+		if want {
+			c.Check(observed.Revision, qt.Equals, snap.Revision)
+			c.Check(observed.HashedBytes, qt.Equals, int64(0))
+		}
+	}
+	check(true)
+	for i := range 4 {
+		dir := filepath.Join(root, fmt.Sprintf("branch-%d", i), fmt.Sprintf("pkg-%03d", i))
+		file := filepath.Join(dir, fmt.Sprintf("file-%02d.go", maxLeafFiles+i%2-1))
+		mode := snap.Entries[file].Mode.Perm()
+		c.Assert(os.Chmod(file, mode^0o100), qt.IsNil)
+		check(false)
+		c.Assert(os.Chmod(file, mode), qt.IsNil)
+		check(true)
+		added := filepath.Join(dir, "extra.go")
+		write(t, added, "package leaf\n")
+		check(false)
+		c.Assert(os.Remove(added), qt.IsNil)
+		check(true)
+	}
+}
 
 func TestCheckoutWalkFrontier(t *testing.T) {
 	c := qt.New(t)
 	_, _, snap, _ := smallLeafFixture(t, 128, 2)
 	tree := snap.reuseTree
 	c.Assert(singleBulkTree(tree), qt.IsTrue)
+	c.Check(checkoutRootWorkers(tree, 6), qt.Equals, 0)
 	for _, row := range []struct {
 		name   string
 		active int64

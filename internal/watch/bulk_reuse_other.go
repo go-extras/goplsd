@@ -21,6 +21,7 @@ func (*bulkDirectoryProof) setDirectoryCursors(*checkoutDirectoryCursors) {}
 const supportsShallowBulk = false
 
 func (*bulkDirectoryProof) enableSubtreeWorkers() {}
+func (*bulkDirectoryProof) startWorkers(int)      {}
 
 func (*scanner) walkBulkRoot(*os.Root, fs.FileInfo, string, string, []fs.FileInfo, bool) (bool, error) {
 	return false, nil

@@ -23,6 +23,7 @@ import (
 const (
 	minimumParallelReuseEntries = 256
 	maximumParallelReuseWorkers = 4
+	checkoutSubtreeWork         = 16
 	maximumCachedReuseRoots     = 32
 	sourceModTimeCutoff         = 2 * time.Second
 )
@@ -237,7 +238,7 @@ func reuseBase(options Options, path string) string {
 // shallow roots must gain no relevant files, and Go-provider presence remains
 // part of the same revision.
 func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
-	return reuseSnapshot(ctx, options, previous, false, nil)
+	return reuseSnapshot(ctx, options, previous, 0, nil)
 }
 
 // Only the amount of parallel work is shared. Each observation still owns
@@ -259,20 +260,23 @@ func reuseCheckout(ctx context.Context, options Options, previous Snapshot, peri
 	if !supportsShallowBulk || len(options.ShallowRoots) != 0 || !singleBulkTree(previous.reuseTree) {
 		return reuseUnchangedSnapshot(ctx, options, previous)
 	}
-	keepRoot := periodic
+	tree := previous.reuseTree
+	rootWorkers := 1
 	if !periodic {
 		active := activeCheckoutWalks.Add(1)
 		defer activeCheckoutWalks.Add(-1)
-		keepRoot = keepCheckoutTogether(active, runtime.GOMAXPROCS(0))
+		procs := runtime.GOMAXPROCS(0)
+		if !keepCheckoutTogether(active, procs) {
+			rootWorkers = checkoutRootWorkers(tree, procs)
+		}
 	}
 	var edit *checkoutEdit
-	tree := previous.reuseTree
 	root := tree.nodes[tree.roots[0]]
 	if len(options.Roots) == 1 && len(options.GoCandidates) == 0 &&
 		root.path == filepath.Clean(options.Roots[0]) && root.subtreeBytes == previous.Bytes {
 		edit = &checkoutEdit{bytes: previous.Bytes}
 	}
-	snapshot, ok, err := reuseSnapshot(ctx, options, previous, keepRoot, edit)
+	snapshot, ok, err := reuseSnapshot(ctx, options, previous, rootWorkers, edit)
 	if ok || err != nil || edit == nil || edit.path == "" {
 		return snapshot, ok, err
 	}
@@ -293,6 +297,29 @@ func keepCheckoutTogether(active int64, procs int) bool {
 	// opens. Once concurrent walks already supply the available parallelism,
 	// keep those children in their parent's APFS enumeration instead.
 	return active > 1 && active > int64(procs/maximumParallelReuseWorkers)
+}
+
+// Zero selects the ordinary frontier partitions. On a large, branching
+// checkout, split work below the open root so the parent enumeration can
+// still prove small leaves. Flat trees need the outer partitions instead.
+func checkoutRootWorkers(tree *reuseManifest, procs int) int {
+	if tree.directories < minimumParallelReuseEntries {
+		return 0
+	}
+	branches := 0
+	for i := tree.nodes[tree.roots[0]].firstChild; i >= 0; i = tree.nodes[i].nextSibling {
+		node := &tree.nodes[i]
+		if node.subtreeSize >= checkoutSubtreeWork && node.subtreeSize > 1+node.childCount {
+			branches++
+			if branches == 2 {
+				// Divide the available processors among the full walks
+				// admitted by keepCheckoutTogether, including the caller.
+				walks := max(1, procs/maximumParallelReuseWorkers)
+				return min(6, procs/walks)
+			}
+		}
+	}
+	return 0
 }
 
 func reuseFrontier(tree *reuseManifest, keepRoot bool, procs int) ([]int, []int) {
@@ -320,7 +347,7 @@ func (o Options) compactGoHeaderLimit(path string, entries map[string]Fingerprin
 	return limit
 }
 
-func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, keepRoot bool, edit *checkoutEdit) (Snapshot, bool, error) {
+func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, rootWorkers int, edit *checkoutEdit) (Snapshot, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
@@ -339,7 +366,7 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, keep
 		return Snapshot{}, false, nil
 	}
 	procs := runtime.GOMAXPROCS(0)
-	frontier, prefixes := reuseFrontier(manifest, keepRoot, procs)
+	frontier, prefixes := reuseFrontier(manifest, rootWorkers > 0, procs)
 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) {
 		return Snapshot{}, false, nil
 	}
@@ -371,6 +398,9 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, keep
 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
 				splitBulk: splitProofs, shared: shared, edit: edit}
 			defer parents.close()
+			if rootWorkers > 1 {
+				parents.bulk.startWorkers(rootWorkers)
+			}
 			for len(partition) != 0 {
 				if changed.Load() {
 					return

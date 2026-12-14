@@ -3091,16 +3091,6 @@ scopes retain provider discovery and the complete digest comparison. The
 [revision-reuse report](revision-digest-reuse.md) records the five-pair product
 result and isolated digest cost.
 
-On APFS a single checkout walk normally splits a large tree across up to
-four workers. When overlapping walks at that width would exceed GOMAXPROCS,
-a new eligible walk keeps its single root together. That lets it check
-more small directories from their parent's enumeration. Only the count of
-active walks is shared. Each walk checks its own checkout and explicit inputs.
-A periodic editor poll keeps an eligible tree together, leaving parallel
-workers available to requests and file events. A request joining before
-the scan starts selects the request policy for the whole batch. A later
-request waits for a new scan.
-
 The Darwin verifier uses the same descriptor for `getattrlistbulk`, relative
 child opens and the final directory check. When a worker has at least three
 adjacent siblings under one parent in an ordinary checkout, it can reuse the
@@ -3108,12 +3098,37 @@ parent stream and device check. It opens each sibling without following links
 and rechecks the live name before closing it. The first unverified sibling
 goes through individual validation. A change of parent can start a new group.
 
-For a nested directory with one to six regular files, the parent enumeration
+For a nested directory with one to sixteen regular files, the parent enumeration
 can establish membership from the saved directory identity, generation and
 entry count. The worker checks every file relative to the parent with
 symlink traversal disabled. It checks the live directory binding and
 timestamps before and after the lookups. A missing attribute, recent edit
-or mismatch sends the directory through the ordinary walk. The
+or mismatch sends the directory through the ordinary walk.
+
+The ordinary checkout walk divides the tree into up to four partitions.
+An APFS checkout with at least 256 directories can start from one open
+root if two or more of its direct children each contain at least one
+subdirectory and 16 entries including the child itself. Workers take
+subtrees of at least 16 entries. The parent keeps its directory open
+until those workers finish, then rechecks its identity and timestamps.
+This keeps small leaves in their parent's enumeration and avoids separate
+opens at partition boundaries.
+
+The scheduler budgets one parallel walk per four processors, with a
+minimum of one walk. Each branching walk uses its share of GOMAXPROCS
+up to six workers including the caller. Additional overlapping walks and
+periodic editor polls verify an eligible single-root checkout serially.
+If a request joins the poll before its scan starts, the batch uses the
+request policy. Later callers still wait for a fresh observation.
+Only the active walk count is shared. Each observation verifies its own
+root, descendants and explicit inputs, including the fallback checks for
+recent edits.
+The worker keeps no extra descriptor between requests.
+The worker checks the device and inode against the parent enumeration,
+opens directories without following symlinks, and checks mode, size,
+modification time and change time before returning. Parked cursors still
+require a live name check. Any native mismatch or unsupported layout
+rejects the proof and runs the portable subtree verifier. The
 [single-descriptor report](darwin-bulk-fd.md) records the CPU attribution,
 isolated scanner result, and five paired ten-agent product runs.
 

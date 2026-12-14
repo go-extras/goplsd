@@ -68,6 +68,10 @@ func (proof *bulkDirectoryProof) enableSubtreeWorkers() {
 	if workers > 16 {
 		workers = 32
 	}
+	proof.startWorkers(workers)
+}
+
+func (proof *bulkDirectoryProof) startWorkers(workers int) {
 	count := workers - 1
 	if count <= 0 {
 		return
@@ -526,7 +530,11 @@ func (proof *bulkDirectoryProof) walkContents(ctx context.Context, parent int,
 	}
 	// readDeep checked every child's kind against the directory index.
 	// Only directories need another lookup of the full path.
-	if proof.workers == nil || manifest.nodes[index].subtreeSize < 2*bulkSubtreeWork {
+	minWork := int32(bulkSubtreeWork)
+	if !manifest.subtrees && proof.cursors == nil {
+		minWork = checkoutSubtreeWork
+	}
+	if proof.workers == nil || manifest.nodes[index].subtreeSize < 2*minWork {
 		for child := manifest.nodes[index].firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
 			if dir := manifest.nodes[child].directory; dir >= 0 && !proof.provedLeaf[dir] &&
 				!proof.walkDeepChild(ctx, parent, manifest, entries, int(child), cutoff, proof) {
@@ -541,7 +549,7 @@ func (proof *bulkDirectoryProof) walkContents(ctx context.Context, parent int,
 		if dir := manifest.nodes[child].directory; dir < 0 || proof.provedLeaf[dir] {
 			continue
 		}
-		if manifest.nodes[child].subtreeSize >= bulkSubtreeWork {
+		if manifest.nodes[child].subtreeSize >= minWork {
 			select {
 			case worker := <-proof.workers:
 				index := int(child)
