@@ -28,6 +28,7 @@ const (
 // under an interprocess lock; optimistic revisions reject conflicting updates.
 type Registry struct {
 	directory string
+	local     chan struct{}
 	replace   func(*os.Root, string) error
 	sync      func(*os.Root) error
 }
@@ -63,7 +64,7 @@ func Open(directory string) (*Registry, error) {
 	if err := ensureDirectory(abs); err != nil {
 		return nil, registryError(contract.CodePermissionDenied, err)
 	}
-	r := &Registry{directory: abs, replace: replaceState, sync: syncDirectory}
+	r := &Registry{directory: abs, local: make(chan struct{}, 1), replace: replaceState, sync: syncDirectory}
 	return r, nil
 }
 
@@ -199,6 +200,15 @@ func (r *Registry) transaction(parent context.Context, update func(*diskState) (
 	}()
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
+	// Hand off directly between callers of this registry. Otherwise a burst of
+	// lookups can pay the file lock's polling delay once per caller. Other
+	// handles and processes still synchronize through the exclusive lock below.
+	select {
+	case r.local <- struct{}{}:
+		defer func() { <-r.local }()
+	case <-ctx.Done():
+		return registryContextError(ctx.Err())
+	}
 	if err := ensureDirectory(r.directory); err != nil {
 		return registryError(contract.CodePermissionDenied, err)
 	}

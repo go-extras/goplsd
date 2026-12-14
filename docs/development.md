@@ -2806,6 +2806,10 @@ go test ./internal/service -run SourceLinks
 `TestIndexedMCPSourceLinksMatchNative` in the last command compares definitions
 and references with gopls and skips without `GOPLSD_TEST_PRIVATE_GOPLS`.
 
+Requests using the same project registry wait in a local queue before
+acquiring the interprocess file lock. Each request still reloads the
+registration under that lock. The transaction deadline covers both waits.
+
 The registration digest binds project directory filters to retained routing
 evidence. An explicitly configured vendored workspace can also reuse routing
 evidence when its declarations, module roots, and vendor directory belong to
