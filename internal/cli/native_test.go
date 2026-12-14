@@ -121,7 +121,7 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 		var stdout, stderr strings.Builder
 		args = append(args, "--runtime-dir", runtimeDir, "--json")
 		code := runNativeCLI(ctx, args, strings.NewReader(""), &stdout, &stderr, version.Info{})
-		c.Assert(code, qt.Equals, 0, qt.Commentf("CLI: %s", stderr.String()))
+		c.Assert(code, qt.Equals, 0, qt.Commentf("CLI %s: stdout=%s stderr=%s", args[0], stdout.String(), stderr.String()))
 		c.Assert(json.Valid([]byte(stdout.String())), qt.IsTrue)
 		return stdout.String()
 	}
