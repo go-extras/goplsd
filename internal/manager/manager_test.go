@@ -601,6 +601,16 @@ func TestDrainWaitsForDispatchedWorkAndInvalidatesOldLeases(t *testing.T) {
 		spec := fixture(t, "one")
 		m := newTestManager(t, f, nil)
 		l := acquire(t, m, spec, "client")
+		// This test owns the synctest bubble and proves only dispatch/drain
+		// ordering. Keep the production snapshot semantics without starting a
+		// long-lived kernel journal reader inside that bubble.
+		l.entry.nativeInventory.Close()
+		m.mu.Lock()
+		inventory := l.entry.inventory
+		m.mu.Unlock()
+		l.entry.nativeInventory = watch.NewObservation(func(context.Context) (watch.Snapshot, error) {
+			return inventory, nil
+		})
 		started, allow := make(chan struct{}), make(chan struct{})
 		f.onCall = func(ctx context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
 			close(started)
