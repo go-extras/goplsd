@@ -56,6 +56,11 @@ import shared_index_oracle as oracle
 
 CORPUS = "go-ethereum"
 REVISION = "849a9dfaabc9875c506b10bde7d0c64a3bfa26af"
+NESTED_MODULES = {
+    "cmd/keeper": "github.com/ethereum/go-ethereum/cmd/keeper",
+    "cmd/keeper/mocks/bloomfilter": "github.com/holiman/bloomfilter/v2",
+    "cmd/keeper/mocks/fastssz": "github.com/ferranbt/fastssz",
+}
 # The catalog default; pure-go names no target of its own. The cgo profiles analyze the native host.
 TARGET = "linux/amd64"
 INDEXED, CGO, CKZG = "pure-go", "native-cgo", "native-cgo-ckzg"
@@ -178,6 +183,27 @@ def whole_module(spec):
     (acceptance_profiles.py, the selected == ["."] case) selects ./... without filters.
     """
     return spec.get("directoryFilters") == [] and spec["original"].get("patterns") == ["./..."]
+
+
+def nested_module_evidence(repository, files):
+    """Check that ./... stops at every nested module of the pinned checkout."""
+    tracked = scale.git(repository, "ls-tree", "-r", "-z", "--name-only", REVISION, env=git_environment())
+    declared = {path for path in tracked.split("\0") if path == "go.mod" or path.endswith("/go.mod")}
+    if declared != {"go.mod", *(f"{root}/go.mod" for root in NESTED_MODULES)}:
+        raise Blocked("the set of go-ethereum module declarations differs from the fixture")
+    rows = {}
+    for root, module in NESTED_MODULES.items():
+        path = repository / root / "go.mod"
+        if path.resolve(strict=True) != path or not path.is_file():
+            raise Blocked(f"{root} has no direct module declaration")
+        names = re.findall(r"^module[ \t]+(\S+)", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        if names != [module]:
+            raise Blocked(f"{root} declares a different module")
+        count = sum(owner == "checkout" and relative.startswith(root + "/") for owner, relative in files)
+        if count:
+            raise Blocked(f"the root module selection crosses the {root} boundary")
+        rows[root] = {"module": module, "goModSHA256": scale.digest(path), "selectedGoFiles": count}
+    return rows
 
 
 def expected_recipe(name):
@@ -611,6 +637,7 @@ def bind_profile(args, prepared, repository, scope_path, oracle_path, work, host
                            expected={key: value for key, value in record["answers"].items() if key not in refused},
                            routes=expected_routes(recipe, [query["id"] for query in selected]),
                            frontend=primary_frontend(spec), env=env, fixed=fixed, patterns=patterns, files=files,
+                           nestedModules=nested_module_evidence(repository, files),
                            version=version, cache=cache, ownCache=cache, aliases=dict(scope.selected_aliases),
                            preflight=preflight, packages=len(packages), scopePath=scope_path, oraclePath=oracle_path,
                            work=work, profile=navigation_profile(spec))
@@ -640,6 +667,7 @@ def bind_profiles(args, prepared, repository, work, system):
                    "frontend": profile.frontend, "compiler": profile.spec.get("compiler"),
                    "mode": "host-target analysis" if profile.spec["target"] == system["target"]
                    else "cross-target analysis", "execution": "none", "nativePreflight": profile.preflight,
+                   "nestedModules": profile.nestedModules,
                    "packages": profile.packages, "selectedGoFiles": len(profile.files), "goVersion": profile.version,
                    "refusals": sorted(query["id"] for query in profile.refusals),
                    "scopeSHA256": scale.digest(profile.scopePath), "oracleSHA256": scale.digest(profile.oraclePath)}

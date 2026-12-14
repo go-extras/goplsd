@@ -10,6 +10,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import acceptance_go_ethereum as geth
 
@@ -68,6 +69,49 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(geth.whole_module({"directoryFilters": [], "original": {"patterns": ["./..."]}}))
         self.assertFalse(geth.whole_module({"directoryFilters": ["-", "+crypto"], "original": {"patterns": ["./crypto/..."]}}))
         self.assertFalse(geth.whole_module({"directoryFilters": [], "original": {"patterns": ["./crypto/..."]}}))
+
+
+class ModuleBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.git("init", "-q")
+        (self.root / "go.mod").write_text("module example.test/root\n")
+        for root, module in geth.NESTED_MODULES.items():
+            directory = self.root / root
+            directory.mkdir(parents=True)
+            (directory / "go.mod").write_text(f"module {module}\n")
+        self.git("add", ".")
+        revision = patch.object(geth, "REVISION", self.git("write-tree"))
+        revision.start()
+        self.addCleanup(revision.stop)
+
+    def git(self, *args):
+        return geth.scale.git(self.root, *args, env=geth.git_environment())
+
+    def test_only_checkout_files_inside_module_boundaries_are_excluded(self):
+        files = {("checkout", "cmd/keeper2/source.go"), ("modcache", "cmd/keeper/source.go")}
+        rows = geth.nested_module_evidence(self.root, files)
+        self.assertEqual(len(rows), 3)
+        for root, module in geth.NESTED_MODULES.items():
+            self.assertEqual(rows[root]["module"], module)
+            self.assertEqual(rows[root]["selectedGoFiles"], 0)
+            with self.subTest(root=root), self.assertRaisesRegex(geth.Blocked, "crosses"):
+                geth.nested_module_evidence(self.root, files | {("checkout", root + "/source.go")})
+
+    def test_mismatched_declaration_is_blocked(self):
+        (self.root / "cmd/keeper/go.mod").write_text("module example.test/other\n")
+        with self.assertRaisesRegex(geth.Blocked, "different module"):
+            geth.nested_module_evidence(self.root, set())
+
+    def test_unaccounted_module_is_blocked(self):
+        (self.root / "extra").mkdir()
+        (self.root / "extra/go.mod").write_text("module example.test/extra\n")
+        self.git("add", "extra/go.mod")
+        with patch.object(geth, "REVISION", self.git("write-tree")), self.assertRaisesRegex(geth.Blocked, "set of"):
+            geth.nested_module_evidence(self.root, set())
+
 
 class CatalogTests(unittest.TestCase):
     def test_the_pinned_catalogs_hold_every_profile(self):

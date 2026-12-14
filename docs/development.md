@@ -537,8 +537,12 @@ that same refusal for both definition and references. The report lists the
 refusals separately. Native-workspace LSP uses its test-inclusive graph, so
 its cell is explicitly inapplicable to this profile.
 
-The go-ethereum profiles select the root module. The nested `cmd/keeper`
-modules have separate Go declarations. The pure-Go and native cgo profiles
+The go-ethereum profiles select the root module. Each profile separately
+records the module path and declaration digest of `cmd/keeper`,
+`cmd/keeper/mocks/bloomfilter` and `cmd/keeper/mocks/fastssz`. The driver
+checks the pinned Git tree's module list and rejects any root selection
+that includes Go files from those nested modules. Their own builds are
+outside this comparison. The pure-Go and native cgo profiles
 pin the definition files for `Ecrecover`, `SigToPub`, and `VerifySignature`.
 The cgo profiles also verify navigation into `crypto/secp256k1/secp256.go`.
 The host-native `ckzg` profile selects `kzg4844_ckzg_cgo.go`, and the default
@@ -2221,11 +2225,10 @@ error.
   `native-cgo-missing-cc`, with `CC` set to a path that does not exist. The
   registration, the hybrid attach or each probe must be refused with
   `invalid_configuration` or `workspace_load_failed`; any answer is a partial
-  analysis and fails the cell. The source predicts an admitted profile,
-  because nothing resolves `CC` before an attach and the barrier lists
-  packages without running cgo, so this cell is expected to fail until the
-  product checks the compiler. The result records the prediction next to the
-  observation. The registration is restored afterwards.
+  analysis and fails the cell. The prediction in the record describes the
+  original shakedown before #402. In the retained run, the missing compiler
+  produced `workspace_load_failed`. The driver restores the registration
+  and checks that the original profile still answers.
 - `restart` drains the store, starts a second service, and requires `pure-go`
   to answer from restored artifacts without a type check and both cgo
   profiles to answer their oracles natively.
