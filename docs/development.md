@@ -97,6 +97,16 @@ package that another session already type-checked when both worktrees
 hold it identically, and reads that package's analyzer results instead of
 running the analyzers again; the measurements are in the
 [architecture page](shared-engine-architecture.md#shared-analysis).
+
+The shared engine can run the keeper's independent `go list ./...`
+check during initialization for a watched pure-Go module with `GOWORK=off`.
+This requires a core that confirms a complete, error-free source list for
+the same module on its original snapshot. The broker still waits for the
+initial load. If the concurrent check failed, the load needed compiler
+inputs, or the core lacks that confirmation, the broker runs the check
+after initialization. Later barriers always run a new check. The manager
+compares checkout revisions before publishing the session in either case.
+
 `engine.Factory` implements `manager.Factory` on the engine: each session is
 a keeper on an in-process `net.Pipe`, initialized without a backend
 adapter, and its native MCP tools come from the core's MCP server over an

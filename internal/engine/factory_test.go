@@ -120,6 +120,12 @@ func main() {
 	}
 	_, _ = f.WriteString(strings.Join(os.Args[1:], " ") + "\n")
 	_ = f.Close()
+	if path := os.Getenv("GOPLSD_TEST_FIRST_PREFLIGHT"); path != "" && len(os.Args) > 3 && os.Args[3] == "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles" {
+		if reply, err := os.ReadFile(path); err == nil && os.Remove(path) == nil {
+			_, _ = os.Stdout.Write(reply)
+			return
+		}
+	}
 	cmd := exec.Command(`+"`"+goCommand+"`"+`, os.Args[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -190,6 +196,102 @@ func TestFactoryRunsTheProfileGoCommand(t *testing.T) {
 	data, err := os.ReadFile(log) // #nosec G304 -- the test reads the log its wrapper wrote.
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(data), qt.Contains, "-compiled=")
+}
+
+// The first preflight can finish before the engine sees a missing import.
+// The actual package load must decide whether that early result is usable.
+func TestSharedKeeperPreflight(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("GOPLSCACHE", fileCache(t))
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOEXPERIMENT", "")
+	t.Setenv("CGO_ENABLED", "0")
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOPACKAGESDRIVER", "off")
+	factory, err := NewFactory(Options{Log: io.Discard, Sharing: true}, t.TempDir(), 1)
+	c.Assert(err, qt.IsNil)
+	checker, supported := any(factory.engine.core).(initialLoadChecker)
+	log := filepath.Join(t.TempDir(), "go.log")
+	wrapper := buildGoWrapper(t, log)
+	for _, test := range []struct {
+		name   string
+		broken bool
+		reply  string
+	}{
+		{name: "clean"},
+		{name: "load loses dependency", broken: true, reply: `{"ImportPath":"example.com/shared/api"}`},
+		{name: "early check fails", reply: `{"ImportPath":"example.com/shared/api","Incomplete":true}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			c.Assert(os.WriteFile(log, nil, 0o600), qt.IsNil)
+			files := uniqueModule(sharedModule)
+			if test.broken {
+				files["api/bad.go"] = "package api\nimport _ \"example.com/shared/missing\"\n"
+			}
+			root := writeWorktree(t, files)
+			spec := factorySpec(t, root)
+			spec.GoExecutable = wrapper
+			spec.WorkspaceDisabled = true
+			spec.Environment = withPath(spec.Environment, filepath.Dir(wrapper))
+			if supported && test.reply != "" {
+				path := filepath.Join(t.TempDir(), "reply")
+				c.Assert(os.WriteFile(path, []byte(test.reply), 0o600), qt.IsNil)
+				spec.Environment = append(spec.Environment, "GOPLSD_TEST_FIRST_PREFLIGHT="+path)
+			}
+			set, err := watch.New(watch.Options{Roots: []string{root}, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8})
+			c.Assert(err, qt.IsNil)
+			defer set.Close()
+			opened, err := factory.Open(ctx, spec, 1, set)
+			c.Assert(err, qt.IsNil)
+			defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
+			checks := func() int {
+				data, err := os.ReadFile(log) // #nosec G304 -- the wrapper log belongs to this test.
+				c.Assert(err, qt.IsNil)
+				return strings.Count(string(data), "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles")
+			}
+			want := 0
+			if supported {
+				want++
+			}
+			c.Assert(checks(), qt.Equals, want)
+			err = opened.Barrier(ctx)
+			if test.broken {
+				typed, ok := errors.AsType[*contract.Error](err)
+				c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
+				c.Check(typed.Data().Code, qt.Equals, contract.CodeModuleInputsUnavailable)
+			} else {
+				c.Assert(err, qt.IsNil)
+			}
+			if !supported || test.reply != "" {
+				want++
+			}
+			c.Assert(checks(), qt.Equals, want)
+			if !test.broken {
+				c.Assert(opened.Barrier(ctx), qt.IsNil)
+				c.Assert(checks(), qt.Equals, want+1)
+			}
+			if supported && test.reply == "" {
+				s, ok := opened.(*engineSession)
+				c.Assert(ok, qt.IsTrue)
+				c.Assert(checker.CleanInitialLoad(s.sessionID, root), qt.IsTrue)
+				c.Assert(checker.CleanInitialLoad(s.sessionID, filepath.Dir(root)), qt.IsFalse)
+				c.Assert(checker.CleanInitialLoad("missing", root), qt.IsFalse)
+				path := filepath.Join(root, "api", "api.go")
+				c.Assert(os.WriteFile(path, []byte(files["api/api.go"]+"\n// Changed on disk.\n"), 0o600), qt.IsNil)
+				c.Assert(opened.NotifyChanges(ctx, []watch.Event{{URI: keeper.FileURI(path), Type: watch.Changed}}), qt.IsNil)
+				// Synchronize with the notification before inspecting the live view.
+				var state json.RawMessage
+				c.Assert(s.keeper.Call(ctx, "gopls/sessions", nil, &state), qt.IsNil)
+				c.Assert(checker.CleanInitialLoad(s.sessionID, root), qt.IsFalse)
+			}
+		})
+	}
 }
 
 // A profile whose Go executable is not the go command that the session's

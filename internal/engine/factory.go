@@ -122,7 +122,9 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		stop()
 		return nil, errors.Join(err, server.Close(), cgo.release())
 	}
-	sessionID, err := client.InitializeInProcess(ctx)
+	s := &engineSession{engine: engine, keeper: client, spec: spec, runtimeDir: f.runtimeDir,
+		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo}
+	s.sessionID, err = s.initialize(ctx, f.options.Sharing && subscriptions != nil)
 	if err != nil {
 		client.Abort()
 		stop()
@@ -132,8 +134,6 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		_ = ended
 		return nil, errors.Join(err, cgo.release())
 	}
-	s := &engineSession{engine: engine, keeper: client, sessionID: sessionID, spec: spec, runtimeDir: f.runtimeDir,
-		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo}
 	f.opened.Add(1)
 	return s, nil
 }
@@ -152,6 +152,7 @@ type engineSession struct {
 
 	mu       sync.Mutex
 	identity contract.Identity
+	early    initialLoadChecker
 
 	closeOnce sync.Once
 	closed    chan struct{}
@@ -198,10 +199,49 @@ func (s *engineSession) SnapshotCurrent(ctx context.Context) (bool, error) {
 	return s.cgo.current(ctx)
 }
 
-// Barrier waits for the initial load and then checks the workspace with the
-// go command, as the supervisor does for a backend session.
+// Only cores that can attest to the actual initial module load can
+// use an earlier workspace check. Older cores use the ordinary barrier.
+type initialLoadChecker interface {
+	CleanInitialLoad(sessionID, root string) bool
+}
+
+// initialize overlaps the independent go list with the keeper's initial
+// load for a single watched pure-Go module. The manager still compares
+// checkout revisions before publishing the session. Join on every exit so
+// no command outlives Open or uses the runtime directory during cleanup.
+func (s *engineSession) initialize(ctx context.Context, sharedWatch bool) (string, error) {
+	checker, ok := any(s.engine.core).(initialLoadChecker)
+	if !ok || !sharedWatch || s.cgo != nil || !s.spec.WorkspaceDisabled ||
+		len(s.spec.ModuleRoots) != 1 || s.spec.ModuleRoots[0] != s.spec.Root {
+		return s.keeper.InitializeInProcess(ctx)
+	}
+	probe, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.diagnose(probe, s.identity) }()
+	id, err := s.keeper.InitializeInProcess(ctx)
+	if err != nil {
+		cancel()
+	}
+	if checkErr := <-done; checkErr == nil && err == nil {
+		s.early = checker
+	}
+	return id, err
+}
+
+func (s *engineSession) diagnose(ctx context.Context, identity contract.Identity) error {
+	return supervisor.DiagnoseWorkspace(ctx, s.runtimeDir, supervisor.SessionSpec{Identity: identity, Root: s.spec.Root,
+		Roots: []string{s.spec.Root}, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment,
+		GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
+}
+
+// Barrier always waits for initial load completion. Only a clean load
+// of the original snapshot can use a successful concurrent check once.
 func (s *engineSession) Barrier(ctx context.Context) error {
-	identity := s.Identity()
+	s.mu.Lock()
+	identity, early := s.identity, s.early
+	s.early = nil
+	s.mu.Unlock()
 	if err := s.keeper.AwaitInitialLoad(ctx); err != nil {
 		code := contract.CodeWorkspaceLoadFailed
 		if errors.Is(err, keeper.ErrInitialLoadInterrupted) {
@@ -209,9 +249,10 @@ func (s *engineSession) Barrier(ctx context.Context) error {
 		}
 		return contract.NewError(code, identity, err)
 	}
-	err := supervisor.DiagnoseWorkspace(ctx, s.runtimeDir, supervisor.SessionSpec{Identity: identity, Root: s.spec.Root,
-		Roots: []string{s.spec.Root}, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment,
-		GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
+	err := ctx.Err()
+	if err == nil && (early == nil || !early.CleanInitialLoad(s.sessionID, s.spec.Root)) {
+		err = s.diagnose(ctx, identity)
+	}
 	if err != nil {
 		code := contract.CodeWorkspaceLoadFailed
 		if typed, ok := errors.AsType[*contract.Error](err); ok {
