@@ -486,7 +486,8 @@ func TestParallelBuildReportsTheEarliestFailure(t *testing.T) {
 // time, and use imports s itself. Decoding s adds to that part, which hold
 // can reach through p, so use must not get s while hold runs.
 func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	previous := runtime.GOMAXPROCS(4)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
 	const module = "example.test/partial"
 	write := func(root, edit string) {
 		writeDeclarationFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26.11\n")
@@ -500,7 +501,7 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 	_, engine := declarationTestIndex(t)
 	engine.layout, engine.maxBytes, engine.maxFiles = "postings", 128<<20, 20000
 	attach := func(ctx context.Context, checkout, root string) error {
-		inputs, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 200, MaxBytes: 1 << 20, MaxRegistrations: 1})
+		inputs, err := watch.Scan(ctx, watch.Options{Roots: []string{root}, MaxFiles: 200, MaxBytes: 1 << 20, MaxRegistrations: 1})
 		if err != nil {
 			return err
 		}
@@ -525,7 +526,7 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 	holdStarted, useStarted, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	waiting := make(chan struct{})
 	var releaseOnce, waitingOnce sync.Once
-	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	ctx, cancel := context.WithCancel(t.Context())
 	checked := make(map[string]*types.Package)
 	engine.checkHooks = &checkHooks{
 		started: func(path string) {
@@ -534,8 +535,11 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 				close(holdStarted)
 				<-release
 			case module + "/use":
-				<-holdStarted
-				close(useStarted)
+				select {
+				case <-holdStarted:
+					close(useStarted)
+				case <-ctx.Done():
+				}
 			}
 		},
 		checked: func(path string, pkg *types.Package, err error) {
@@ -557,8 +561,18 @@ func TestDecodeIntoAPartialPackageWaitsForOtherChecks(t *testing.T) {
 			}
 		},
 	}
-	done := make(chan error, 1)
-	go func() { done <- attach(t.Context(), "second", second) }()
+	done, exited := make(chan error, 1), make(chan struct{})
+	go func() {
+		defer close(exited)
+		done <- attach(ctx, "second", second)
+	}()
+	// Join even if a timeout fires before either checker starts. The
+	// result may already have been consumed by a failing assertion.
+	t.Cleanup(func() {
+		cancel()
+		releaseOnce.Do(func() { close(release) })
+		<-exited
+	})
 	select {
 	case <-useStarted:
 	case err := <-done:
@@ -752,6 +766,23 @@ func TestCanceledBuildStartsNoDecode(t *testing.T) {
 	d := &dispatcher{ctx: ctx, inflight: 2, blocked: 2}
 	if err := d.quiesceFor("example.test/p"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("quiesceFor returned %v, want %v", err, context.Canceled)
+	}
+}
+
+// The final event and cancellation can both be ready when the dispatcher
+// enters select. Either outcome must stop the decode.
+func TestCancelAtLastDecodeEvent(t *testing.T) {
+	for range 64 {
+		ctx, cancel := context.WithCancel(t.Context())
+		d := &dispatcher{ctx: ctx, inflight: 1, events: make(chan checkEvent, 1),
+			hooks: &checkHooks{quiescing: func(string) { cancel() }},
+		}
+		d.events <- checkEvent{}
+		err := d.quiesceFor("example.test/p")
+		cancel()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("quiesceFor returned %v after cancellation with %d checks in flight", err, d.inflight)
+		}
 	}
 }
 

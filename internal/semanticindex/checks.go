@@ -365,7 +365,9 @@ func (d *dispatcher) quiesceFor(path string) error {
 			return d.ctx.Err()
 		}
 	}
-	return nil
+	// The last worker event can win the select together with cancellation.
+	// Recheck before granting the caller permission to decode.
+	return d.ctx.Err()
 }
 
 // dependencies returns the import paths of the package at path in the order.
