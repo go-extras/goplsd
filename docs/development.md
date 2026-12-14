@@ -2304,22 +2304,24 @@ is part of the result, and every replay removes the directory again.
   `pkg/infra/log/log.go`. The first answers after each save must come from a
   successor generation of every context that selects the file, with the
   shifted oracle answers and the new reference, while the logger context
-  keeps its context for the root edit. Native diagnostics of both files must
-  report neither declaration, as gopls check does. Both edits are restored one
-  at a time with the same checks. The first save's answer time is the
-  budgeted recovery.
+  keeps its context for the root edit. File-scoped LSP diagnostics from
+  private gopls and the native editor must report no errors on the edited
+  files. Both edits are restored one at a time with the same navigation
+  checks. The first save's answer time is the budgeted recovery.
 - `generatedFile` replaces `pkg/server/wire_gen.go` atomically with a valid
   variant that adds a reference to `InitializeCloudRoutesLoader`, which must
   publish a successor generation, then restores it. Moving the file away and
   deleting it must each be refused with `workspace_load_failed` by the
   resident, a new and a hybrid client, report the undefined name in
-  `pkg/server/routes_loader.go` natively, and recover after the restore.
+  `pkg/server/routes_loader.go` through native LSP diagnostics, and recover
+  after the restore.
 - `excludedFixture` adds a Go package under
   `public/app/features/goplsdacceptance` that calls `log.New`. On the scope
   worktree the filtered profile keeps its answers while the committed profile
   must report the new references. A selected package that imports the
   fixture must be refused under the filter with `workspace_load_failed` and
-  recover once removed. A profile update with
+  recover once removed. Native LSP diagnostics for that importer must match
+  private gopls under the filtered profile. A profile update with
   `+public/app/features/goplsdacceptance` after the exclusion must retire the
   filtered connections and change its profile key, and the reconnected
   profile must answer as private gopls with those filters does. The

@@ -480,15 +480,16 @@ def noise_verdict(before, after):
 
 
 def edit_diagnostics_verdict(observed, oracle_states):
-    """After the valid edits native diagnostics may name neither new declaration, as gopls check does not."""
-    if not isinstance(oracle_states, dict) or not all(row.get("clean") is True for row in oracle_states.values()):
+    """The edited files must have no errors in either private gopls or the native editor."""
+    if not isinstance(oracle_states, dict) or any(
+            (oracle_states.get(key) or {}).get("clean") is not True for key in ("committed", "logger")):
         return "BLOCKED", "private gopls did not check the frozen edits clean"
-    for key, name in (("root", ROOT_NAME), ("log", LOG_NAME)):
+    for key in ("root", "log"):
         row = observed.get(key)
-        if not isinstance(row, dict) or type(row.get("marker")) is not bool:
+        if not isinstance(row, dict) or type(row.get("clean")) is not bool:
             return "BLOCKED", f"no native diagnostics were recorded for the {key} edit"
-        if row["marker"]:
-            return "FAIL", f"native diagnostics report an error naming {name} after a valid edit"
+        if not row["clean"]:
+            return "FAIL", f"native diagnostics report an error after the valid {key} edit"
     return "PASS", None
 
 
@@ -855,21 +856,24 @@ def frontend_directory(repository):
 # Pre-agent oracle evidence.
 
 
-def gopls_check(args, root, env, relatives, marker):
-    """Run private gopls check on files; record whether its output holds marker and whether it is clean."""
-    checked = subprocess.run([str(args.backend), "check", "-severity=error", *relatives], cwd=root, env=env,
-                             capture_output=True, text=True, timeout=args.timeout, check=False)
-    output = checked.stdout + checked.stderr
-    if checked.returncode != 0:
-        # It exits with 0 when it reports diagnostics too, so any other status says nothing about them.
-        raise Blocked(f"gopls check ended with status {checked.returncode} for {', '.join(relatives)}")
-    # Diagnostics start with the file's absolute path; a load log line names no checked file.
-    named = [line for line in output.splitlines()
-             if any(f"{os.sep}{Path(relative)}:" in line for relative in relatives)]
-    return {"files": list(relatives), "exitCode": checked.returncode, "marker": marker in output,
-            "clean": not named, "diagnostics": len(named),
-            "outputSHA256": hashlib.sha256(output.encode()).hexdigest(),
-            "excerpt": output.replace(str(root), "<root>")[:600]}
+def document_diagnostics(peer, root, relative, marker):
+    """Record errors from one complete LSP document diagnostic report."""
+    method = "textDocument/diagnostic"
+    report = peer.call(method, {"textDocument": {"uri": (root / relative).as_uri()}})
+    # The qualified private gopls sends an empty kind in its full report.
+    if (not isinstance(report, dict) or report.get("kind") not in ("full", "")
+            or not isinstance(report.get("items"), list)):
+        raise ValueError(f"{method} returned no full report for {relative}")
+    errors = []
+    for item in report["items"]:
+        if not isinstance(item, dict) or not isinstance(item.get("message"), str):
+            raise ValueError(f"{method} returned a malformed diagnostic for {relative}")
+        if item.get("severity", 1) == 1:
+            errors.append(item["message"].replace(str(root), "<root>"))
+    output = "\n".join(sorted(errors))
+    return {"file": relative, "method": method, "marker": any(marker in error for error in errors),
+            "clean": not errors, "diagnostics": len(errors),
+            "outputSHA256": hashlib.sha256(output.encode()).hexdigest(), "excerpt": output[:600]}
 
 
 def checkout_env(profile, root):
@@ -878,17 +882,28 @@ def checkout_env(profile, root):
     return prometheus.workspace_env(env, root) if profile.name in WORKSPACE_PROFILES else env
 
 
+def oracle_diagnostics(args, profile, checkout, files):
+    """Ask the independent gopls for file diagnostics in the selected build profile."""
+    root = module_root(profile, checkout)
+    options = {"buildFlags": ["-tags=" + ",".join(profile.spec["tags"])],
+               "directoryFilters": list(profile.spec["directoryFilters"])}
+    with tailscale.private_gopls(args, checkout_env(profile, checkout), root, None) as (_, peer):
+        peer.initialize(root, options=options)
+        rows = [document_diagnostics(peer, root, relative, marker) for relative, marker in files]
+    return {"clean": all(row["clean"] for row in rows), "files": rows}
+
+
 def edits_oracle(args, bound, root, plan):
-    """gopls check must find both frozen edits clean, in the workspace and in the logger module alone."""
+    """Private gopls must find the frozen edits clean in the workspace and the logger module."""
     baseline = guard.snapshot_checkout(root)["sha256"]
     originals = {relative: (root / relative).read_bytes() for relative in (SETTINGS_FILE, LOG_FILE)}
     try:
         (root / SETTINGS_FILE).write_bytes(plan.root)
         (root / LOG_FILE).write_bytes(plan.log)
-        states = {"committed": gopls_check(args, root, checkout_env(bound[COMMITTED], root),
-                                           [SETTINGS_FILE, LOG_FILE], ROOT_NAME),
-                  "logger": gopls_check(args, root / LOGGER_ROOT, checkout_env(bound[LOGGER], root),
-                                        [Path(LOG_FILE).relative_to(LOGGER_ROOT).as_posix()], LOG_NAME)}
+        states = {"committed": oracle_diagnostics(args, bound[COMMITTED], root,
+                                                  [(SETTINGS_FILE, ROOT_NAME), (LOG_FILE, LOG_NAME)]),
+                  "logger": oracle_diagnostics(args, bound[LOGGER], root,
+                                               [(Path(LOG_FILE).relative_to(LOGGER_ROOT).as_posix(), LOG_NAME)])}
     finally:
         for relative, data in originals.items():
             (root / relative).write_bytes(data)
@@ -900,16 +915,16 @@ def edits_oracle(args, bound, root, plan):
 
 
 def generated_oracle(args, profile, root):
-    """gopls check reports the missing generated declaration in routes_loader.go, and not once it is back."""
+    """Private gopls reports the missing declaration in routes_loader.go until it is restored."""
     baseline = guard.snapshot_checkout(root)["sha256"]
     path = root / GENERATED_FILE
-    env = checkout_env(profile, root)
+    files = [(ROUTES_FILE, MISSING_GENERATED)]
     os.replace(path, path.with_name(path.name + MOVED_SUFFIX))
     try:
-        states = {"missing": gopls_check(args, root, env, [ROUTES_FILE], MISSING_GENERATED)}
+        states = {"missing": oracle_diagnostics(args, profile, root, files)["files"][0]}
     finally:
         os.replace(path.with_name(path.name + MOVED_SUFFIX), path)
-    states["restored"] = gopls_check(args, root, env, [ROUTES_FILE], MISSING_GENERATED)
+    states["restored"] = oracle_diagnostics(args, profile, root, files)["files"][0]
     if guard.snapshot_checkout(root)["sha256"] != baseline:
         raise Blocked("the generated-file oracle did not restore the edits worktree")
     if not states["missing"]["marker"] or states["restored"]["marker"]:
@@ -938,7 +953,7 @@ def oracle_client(args, profile, repository, checkout, build, trace, filters=Non
 
 
 def fixture_oracle(args, profile, repository, root):
-    """Private gopls with the fixture directory included again must see the fixture's references, as predicted."""
+    """Capture native diagnostics for the importer and navigation with the fixture included again."""
     baseline = guard.snapshot_checkout(root)["sha256"]
     fixture = root / FIXTURE_FILE
     files = set(profile.files) | {("checkout", FIXTURE_FILE)}
@@ -949,6 +964,14 @@ def fixture_oracle(args, profile, repository, root):
         with runtime.Trace() as trace, oracle_client(args, profile, repository, root, profile.work / "fixture-build",
                                                      trace, filters=REINCLUDED, files=files) as client:
             answers = client.ask(trace)
+        consumer = root / CONSUMER_FILE
+        consumer.parent.mkdir()
+        try:
+            consumer.write_bytes(CONSUMER_SOURCE)
+            diagnostics = oracle_diagnostics(args, profile, root, [(CONSUMER_FILE, FIXTURE_PACKAGE)])["files"][0]
+        finally:
+            consumer.unlink(missing_ok=True)
+            consumer.parent.rmdir()
     finally:
         if fixture.exists():
             fixture.unlink()
@@ -959,7 +982,7 @@ def fixture_oracle(args, profile, repository, root):
         raise Blocked("private gopls with the fixture directory included again does not answer as the fixture "
                       "predicts")
     return {"answers": answers, "filters": REINCLUDED, "fixtureSHA256": hashlib.sha256(fixture_source(2)).hexdigest(),
-            "spans": fixture_spans(2)}
+            "spans": fixture_spans(2), "consumerDiagnostics": diagnostics}
 
 
 def pre_agent(args, bound, repository, trees):
@@ -1045,49 +1068,20 @@ class Story(prometheus.Story):
             self.reconnect(view)
         return self.await_answers(view, view.expected)["context"]["identity"]
 
-    def diagnose(self, checkout, registered, relative, marker, frontend="hybrid"):
-        """Ask a hybrid or native MCP client at the profile's root for native diagnostics of one file.
-
-        relative is relative to that root. The result records whether marker
-        appears in the text.
-        """
+    def diagnose(self, checkout, registered, relative, marker):
+        """Ask the native editor for diagnostics of one saved file in the registered profile."""
         root = self.client_root(checkout, registered)
-        deadline, retries = time.monotonic() + self.args.timeout, []
-        selection = ["--root", root, *(["--hybrid"] if frontend == "hybrid" else []), "--profile", registered]
-        while True:
-            agent = overlays.Agent(self.args, self.directory, self.env, root, selection)
-            try:
-                refused = agent.open()
-            except BaseException:
-                agent.close()
-                raise
-            if refused is None:
-                break
-            agent.close()
-            if refused not in tailscale.ATTACH_RETRY or time.monotonic() >= deadline:
-                raise navigation.CandidateFailure(
-                    f"the {checkout}/{registered} {frontend} attach was refused: {refused}")
-            retries.append(refused)
-            time.sleep(.5)
+        command = [str(self.args.broker), "lsp", "--root", str(root), "--profile", registered,
+                   "--runtime-dir", str(self.directory)]
         try:
-            while True:
-                (kind, code, result), closed = agent.tool("go_diagnostics", {"files": [str(root / relative)]})
-                if kind == "ok":
-                    tailscale.in_time(deadline, f"native diagnostics for {checkout}/{registered} arrived")
-                    break
-                if closed or code != "not_ready" or time.monotonic() >= deadline:
-                    raise navigation.CandidateFailure(
-                        f"native diagnostics for {checkout}/{registered} ended with {kind} {code!r}")
-                retries.append(code)
-                time.sleep(.5)
-        finally:
-            agent.close()
-        text = tailscale.diagnostic_text(result)
-        if not text:
-            raise navigation.CandidateFailure(f"native diagnostics for {checkout}/{registered} returned no text")
-        return {"file": relative, "profile": registered, "checkout": checkout, "frontend": frontend,
-                "marker": marker in text, "retries": retries, "textSHA256": hashlib.sha256(text.encode()).hexdigest(),
-                "excerpt": text.replace(str(root), "<root>")[:600]}
+            with scale.process(command, self.env, root, "lsp-launcher", None) as proc:
+                peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), self.args.timeout)
+                peer.initialize(root)
+                row = document_diagnostics(peer, root, relative, marker)
+                peer.close()
+        except (EOFError, OSError, RuntimeError, ValueError) as error:
+            raise navigation.CandidateFailure(f"native diagnostics for {checkout}/{registered}: {error}") from error
+        return dict(row, profile=registered, checkout=checkout, frontend="lsp")
 
     def doctor_row(self, registered, expected=None):
         try:
@@ -1496,11 +1490,12 @@ class Story(prometheus.Story):
             refusals = {"resident": self.settled(lambda: self.refusal(filtered, query)),
                         "new": self.settled(lambda: self.attach_refusal(filtered, query)),
                         "hybrid": self.settled(lambda: self.hybrid_refusal(filtered, query))}
+            diagnostics = self.diagnose(SCOPE, FILTERED, CONSUMER_FILE, marker=FIXTURE_PACKAGE)
             steps["consumer"] = {
                 "refusals": refusals, "committed": self.await_answers(committed, committed.expected),
-                # gopls check reads no directory filters, so no oracle has the filtered scope; recorded only.
-                "diagnostics": self.diagnose(SCOPE, FILTERED, CONSUMER_FILE, marker=FIXTURE_PACKAGE,
-                                             frontend="native")}
+                "diagnostics": diagnostics}
+            if diagnostics["outputSHA256"] != fixture_oracle_row["consumerDiagnostics"]["outputSHA256"]:
+                raise navigation.CandidateFailure("native diagnostics for the filtered importer differ from the oracle")
             consumer.unlink()
             consumer.parent.rmdir()
             removed_at = time.monotonic()
@@ -1715,7 +1710,7 @@ def probe_counts(cells, concurrent):
     return {"acceptedByProfile": {name: row["probes"]["accepted"] for name, row in concurrent.items()},
             "refused": sum(1 for row in refusals if isinstance(row, dict) and row.get("outcome") == "REFUSED"),
             "fallbacks": sum(1 for row in refusals if isinstance(row, dict) and row.get("fallback")),
-            "navigation": "indexed; hybrid clients are used for refusals and native diagnostics"}
+            "navigation": "indexed; hybrid refusals and native LSP file diagnostics"}
 
 
 def reduce_story(args, result, bound, recipes, sdk):

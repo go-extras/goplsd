@@ -10,6 +10,7 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 import acceptance_grafana as grafana
 
@@ -280,13 +281,38 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(grafana.settle_verdict(detached, dict(idle, backends=3))[0], "FAIL")
         self.assertEqual(grafana.settle_verdict(detached, dict(idle, pending=None, backends=0))[0], "BLOCKED")
 
-    def test_valid_edits_may_not_report_their_declarations(self):
+    def test_valid_edits_must_have_clean_document_diagnostics(self):
         clean = {"committed": {"clean": True}, "logger": {"clean": True}}
-        observed = {"root": {"marker": False}, "log": {"marker": False}}
+        observed = {"root": {"clean": True}, "log": {"clean": True}}
         self.assertEqual(grafana.edit_diagnostics_verdict(observed, clean), ("PASS", None))
-        self.assertEqual(grafana.edit_diagnostics_verdict(dict(observed, log={"marker": True}), clean)[0], "FAIL")
-        self.assertEqual(grafana.edit_diagnostics_verdict({"root": {"marker": False}}, clean)[0], "BLOCKED")
+        self.assertEqual(grafana.edit_diagnostics_verdict(dict(observed, log={"clean": False}), clean)[0], "FAIL")
+        self.assertEqual(grafana.edit_diagnostics_verdict({"root": {"clean": True}}, clean)[0], "BLOCKED")
         self.assertEqual(grafana.edit_diagnostics_verdict(observed, {"committed": {"clean": False}})[0], "BLOCKED")
+        self.assertEqual(grafana.edit_diagnostics_verdict(observed, {})[0], "BLOCKED")
+
+    def test_document_diagnostics_require_full_report_and_record_error_marker(self):
+        root = Path.cwd()
+        cases = [
+            ({"kind": "full", "items": []}, (True, False)),
+            ({"kind": "", "items": []}, (True, False)),
+            ({"kind": "full", "items": [{"severity": 1, "message": "undefined: missing"}]}, (False, True)),
+            ({"kind": "full", "items": [{"severity": 2, "message": "missing"}]}, (True, False)),
+            ({"kind": "full"}, None),
+            ({"kind": "unchanged", "items": []}, None),
+            ({"kind": "full", "items": [{}]}, None),
+        ]
+        for report, expected in cases:
+            with self.subTest(report=report):
+                peer = mock.Mock()
+                peer.call.return_value = report
+                if expected is None:
+                    with self.assertRaises(ValueError):
+                        grafana.document_diagnostics(peer, root, "probe.go", "missing")
+                else:
+                    row = grafana.document_diagnostics(peer, root, "probe.go", "missing")
+                    self.assertEqual((row["clean"], row["marker"]), expected)
+                peer.call.assert_called_once_with("textDocument/diagnostic",
+                                                  {"textDocument": {"uri": (root / "probe.go").as_uri()}})
 
     def test_each_removal_reports_the_missing_declaration_until_restored(self):
         states = {"missing": {"marker": True}, "restored": {"marker": False}}
