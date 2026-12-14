@@ -93,7 +93,7 @@ func (c *checkoutDirectoryCursors) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for path, cursor := range c.files {
-		_ = cursor.file.Close() //nolint:errcheck // The drained observation cannot reuse a closed cursor.
+		_ = cursor.file.Close() //nolint:errcheck // Discard the parked cursor even if close fails.
 		delete(c.files, path)
 		retainedCheckoutCursors.Add(-1)
 	}

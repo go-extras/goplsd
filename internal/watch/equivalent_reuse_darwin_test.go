@@ -38,7 +38,7 @@ func TestValidateEquivalentContentRejectsTransformedBytes(t *testing.T) {
 	entries := map[string]Fingerprint{path: {
 		Digest: sha256.Sum256([]byte("package source\n")), Size: info.Size(), Mode: info.Mode(), Modified: info.ModTime(),
 	}}
-	manifest := &reuseManifest{nodes: []reuseManifestNode{{path: path}}}
+	manifest := &reuseManifest{nodes: []reuseManifestNode{{path: path, directory: -1}}}
 	if validateEquivalentContent(t.Context(), root, rootPath, manifest, entries) {
 		t.Fatal("different same-size working-tree bytes were accepted")
 	}

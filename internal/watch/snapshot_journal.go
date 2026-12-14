@@ -99,7 +99,7 @@ func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan fu
 	if initial.HasAliases && len(initial.Entries) >= 16384 {
 		options.checkoutCursors = newCheckoutDirectoryCursors()
 	}
-	observation := newSnapshotObservation(options, initial, onScan, reuseUnchangedSnapshot)
+	observation := newSnapshotObservation(options, initial, onScan, reuseCheckoutSnapshot)
 	observation.startDelay = checkoutProofCohortWindow
 	return observation
 }

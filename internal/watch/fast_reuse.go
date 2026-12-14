@@ -28,16 +28,17 @@ const (
 )
 
 type reuseManifest struct {
-	scope       Options // Pin owns the maps and slices for this immutable observation.
-	subtrees    bool
-	nodes       []reuseManifestNode
-	directories int
-	children    []int32
-	roots       []int
-	bulkShallow map[string]int
-	shallow     []reuseShallowRoot
-	hashedBytes int64
-	reusedBytes int64
+	scope        Options // Pin owns the maps and slices for this immutable observation.
+	subtrees     bool
+	headersReady bool // Every file digest covers exactly the bytes required by scope.
+	nodes        []reuseManifestNode
+	directories  int
+	children     []int32
+	roots        []int
+	bulkShallow  map[string]int
+	shallow      []reuseShallowRoot
+	hashedBytes  int64
+	reusedBytes  int64
 }
 
 type reuseManifestNode struct {
@@ -45,7 +46,7 @@ type reuseManifestNode struct {
 	base         string
 	alias        bool
 	nameOffset   int32
-	directory    int32
+	directory    int32 // Dense directory index, or -1 for a regular file.
 	childStart   int32
 	firstChild   int32
 	nextSibling  int32
@@ -89,7 +90,8 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		len(paths) < minimumParallelReuseEntries || len(paths) > math.MaxInt32 {
 		return nil
 	}
-	manifest := &reuseManifest{scope: options, subtrees: !parallelReuseLayout(options, snapshot), nodes: make([]reuseManifestNode, len(paths))}
+	manifest := &reuseManifest{scope: options, subtrees: !parallelReuseLayout(options, snapshot),
+		headersReady: true, nodes: make([]reuseManifestNode, len(paths))}
 	indexByPath := make(map[string]int, len(paths))
 	lastChild := make([]int32, len(paths))
 	for index := range lastChild {
@@ -102,7 +104,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 			return nil
 		}
 		name := filepath.Base(path)
-		manifest.nodes[index] = reuseManifestNode{path: path, base: base, alias: snapshot.fileAliases.target(path) != "",
+		manifest.nodes[index] = reuseManifestNode{path: path, base: base, directory: -1, alias: snapshot.fileAliases.target(path) != "",
 			nameOffset: int32(len(path) - len(name)), childStart: -1, firstChild: -1, nextSibling: -1} // #nosec G115 -- path length is bounded by the platform.
 		indexByPath[path] = index
 		if entry.Mode.IsDir() {
@@ -112,6 +114,10 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		if !entry.Mode.IsDir() {
 			if !entry.Mode.IsRegular() {
 				return nil
+			}
+			if manifest.headersReady && (options.goHeaders != nil || entry.HeaderBytes != 0) {
+				limit := options.compactGoHeaderLimit(path, snapshot.Entries)
+				manifest.headersReady = limit >= 0 && limit == entry.HeaderBytes
 			}
 			validated := entry.Size
 			if entry.HeaderBytes > 0 {
@@ -231,10 +237,39 @@ func reuseBase(options Options, path string) string {
 // shallow roots must gain no relevant files, and Go-provider presence remains
 // part of the same revision.
 func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return Snapshot{}, false, failure(contextCode(err), err)
+	return reuseSnapshot(ctx, options, previous, 0)
+}
+
+// Only the amount of parallel work is shared. Each observation still owns
+// its descriptors, inventory and complete freshness check.
+var activeCheckoutWalks atomic.Int64
+
+func reuseCheckoutSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+	if !supportsShallowBulk || len(options.ShallowRoots) != 0 || !singleBulkTree(previous.reuseTree) {
+		return reuseUnchangedSnapshot(ctx, options, previous)
 	}
-	return reuseSnapshot(ctx, options, previous)
+	active := activeCheckoutWalks.Add(1)
+	defer activeCheckoutWalks.Add(-1)
+	return reuseSnapshot(ctx, options, previous, active)
+}
+
+func singleBulkTree(tree *reuseManifest) bool {
+	if tree == nil || tree.subtrees || len(tree.roots) != 1 || tree.directories < 2 {
+		return false
+	}
+	index := tree.roots[0]
+	root := tree.nodes[index]
+	return root.path == root.base && root.directory >= 0 && new(bulkDirectoryProof).canMatchDeep(tree, index)
+}
+
+func reuseFrontier(tree *reuseManifest, active int64, procs int) ([]int, []int) {
+	// Splitting a wide directory turns its small leaves into independent
+	// opens. Once concurrent walks already supply the available parallelism,
+	// keep those children in their parent's APFS enumeration instead.
+	if active > 1 && active > int64(procs/maximumParallelReuseWorkers) {
+		return tree.roots, nil
+	}
+	return manifestFrontier(tree, min(procs, maximumParallelReuseWorkers)*4)
 }
 
 // The serial walk visits deep and explicit inputs before shallow roots.
@@ -255,7 +290,10 @@ func (o Options) compactGoHeaderLimit(path string, entries map[string]Fingerprin
 	return limit
 }
 
-func reuseSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, active int64) (Snapshot, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, false, failure(contextCode(err), err)
+	}
 	manifest := previous.reuseTree
 	if !parallelReuseLayout(options, previous) || manifest == nil || len(manifest.nodes) != len(previous.Entries) || previous.Revision == "" {
 		return Snapshot{}, false, nil
@@ -265,15 +303,13 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot) (Sna
 	if len(previous.Entries) > options.MaxFiles || previous.Bytes > options.MaxBytes {
 		return Snapshot{}, false, nil
 	}
-	for path, entry := range previous.Entries {
-		if !entry.Mode.IsDir() {
-			if limit := options.compactGoHeaderLimit(path, previous.Entries); limit < 0 || limit != entry.HeaderBytes {
-				return Snapshot{}, false, nil
-			}
-		}
+	// Both the plan and the fingerprints are immutable. Recheck their
+	// compatibility only when building a manifest or fixing its boundaries.
+	if !manifest.headersReady || !sameGoHeaders(options.goHeaders, manifest.scope.goHeaders) {
+		return Snapshot{}, false, nil
 	}
-	workerLimit := min(runtime.GOMAXPROCS(0), maximumParallelReuseWorkers)
-	frontier, prefixes := manifestFrontier(manifest, workerLimit*4)
+	procs := runtime.GOMAXPROCS(0)
+	frontier, prefixes := reuseFrontier(manifest, active, procs)
 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) {
 		return Snapshot{}, false, nil
 	}
@@ -287,7 +323,7 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot) (Sna
 		}
 		return Snapshot{}, false, nil
 	}
-	workers := min(workerLimit, len(frontier))
+	workers := min(procs, maximumParallelReuseWorkers, len(frontier))
 	partitions := manifestPartitions(manifest, frontier, workers)
 	splitProofs := splitBulkProofs(manifest, partitions)
 	var shared shallowProofScan
@@ -305,14 +341,16 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot) (Sna
 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
 				splitBulk: splitProofs, shared: shared}
 			defer parents.close()
-			for _, index := range partition {
+			for len(partition) != 0 {
 				if changed.Load() {
 					return
 				}
-				if !parents.validate(ctx, previous.Entries, index) {
+				n := parents.validateNext(ctx, previous.Entries, partition)
+				if n == 0 {
 					changed.Store(true)
 					return
 				}
+				partition = partition[n:]
 			}
 		}()
 	}
@@ -752,6 +790,21 @@ type reuseParentCache struct {
 	opened      map[string]*os.Root
 	cutoff      time.Time
 	buffer      [32 << 10]byte
+}
+
+// validateNext returns the number of verified nodes to consume from a
+// nonempty partition. Zero means the snapshot cannot be reused.
+func (c *reuseParentCache) validateNext(ctx context.Context, entries map[string]Fingerprint, partition []int) int {
+	n, missed := c.matchSiblings(ctx, entries, partition)
+	if n != 0 && !missed {
+		return n
+	}
+	// A new parent can start a new group. A failed proof for a sibling
+	// must go straight to individual validation instead of retrying it.
+	if !c.validate(ctx, entries, partition[n]) {
+		return 0
+	}
+	return n + 1
 }
 
 func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fingerprint, index int) bool {

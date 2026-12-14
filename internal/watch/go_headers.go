@@ -67,18 +67,24 @@ func (o Options) FixGoHeaders(snapshot Snapshot) (Options, Snapshot) {
 	if o.goHeaders == nil {
 		return o, snapshot
 	}
-	plan := &goHeaderPlan{prefix: make(map[string]int)}
-	for path, entry := range snapshot.Entries {
-		if entry.HeaderBytes > 0 && entry.HeaderBytes <= goHeaderProbeSize {
-			plan.prefix[path] = entry.HeaderBytes
-		}
-	}
 	manifest := snapshot.reuseTree
 	sameScope := manifest != nil && o.SamePinnedScope(manifest.scope)
-	o.goHeaders = plan
+	o.goHeaders = &goHeaderPlan{prefix: make(map[string]int)}
+	ready := sameScope
+	for path, entry := range snapshot.Entries {
+		if entry.HeaderBytes > 0 && entry.HeaderBytes <= goHeaderProbeSize {
+			o.goHeaders.prefix[path] = entry.HeaderBytes
+		}
+		// A fixed plan defaults to full content. Each nonzero boundary
+		// must belong to a shallow Go file, even on a restored snapshot.
+		if ready && entry.HeaderBytes != 0 && !entry.Mode.IsDir() {
+			ready = o.compactGoHeaderLimit(path, snapshot.Entries) == entry.HeaderBytes
+		}
+	}
 	if sameScope {
 		updated := *manifest
 		updated.scope = o
+		updated.headersReady = ready
 		snapshot.reuseTree = &updated
 	}
 	return o, snapshot
