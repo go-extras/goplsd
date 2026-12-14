@@ -406,66 +406,16 @@ Engine-specific:
 No setting needs migration: the engine is the gopls core, so it interprets
 every forwarded setting as the backend does, and the contract records each
 one as shared ([shared engine contract](shared-engine-contract.md)). cgo
-inputs are handled as described in [cgo inputs](#cgo-inputs).
+inputs are handled as described in the [cgo execution and freshness guide](cgo.md).
 
 ## cgo inputs
 
-The go command keys the Go files that cgo generates on the package
-directory, the reported compiler version and the flags. A warm build cache
-therefore keeps stale generated files after an edit to a header outside the
-package directory, after a header is deleted, or after the compiler is
-replaced at the same path ([cgo study](indexed-cgo-feasibility.md)). The
-core type-checks those generated files, so the engine would answer with
-stale types, as a backend process does.
-
-An engine disk session whose profile enables cgo (`go env CGO_ENABLED`) uses
-a private build cache when the read roots contain C-family inputs or Go
-sources that import `"C"`. The cache lives under the runtime directory and is
-removed when the session closes. A bounded inspection of Go import headers
-selects the private cache when it cannot rule out cgo. Filtered scopes also
-use it without inspecting Go sources outside the filters.
-
-Adding the first possible cgo input to a running session replaces the session
-and switches caches before publishing the new generation. A C-family file
-change or compiler launcher change replaces an existing private cache within
-the same request. The regression `TestEngineInlineCgoRevalidatesTheCompiler`
-covers an inline C preamble at first attach and introduced into a live session.
-
-The disk session resolves the first argument of Go's CC, CXX, and FC
-commands on the profile's PATH. It repeats lookup to detect a newly
-available earlier executable and checks the selected file's identity,
-size, mode, and modification time. A replacement with a different file
-identity invalidates the private cache even with the same metadata.
-
-`TestEngineCgoInputsInvalidateGeneratedFiles` checks a header outside the
-package directory, a header inside it, a compiler wrapper replaced at the
-same path, and a deleted header. Without the private cache the first change
-already returns the stale length. Scope and limits:
-
-- Headers outside the read roots, such as SDK and system headers, count as
-  part of the compiler installation and are revalidated only with the
-  compiler launcher.
-- The launcher check observes the executable selected by PATH. Compilers
-  and tools invoked indirectly by the launcher are outside this check.
-- A new session regenerates every cgo package of the context with a cold
-  cache, which took a few seconds per change in the study.
-- Editor sessions keep the shared cache and see C-family changes only on
-  their next restart, as with a backend.
-- `pkg-config` runs as the go command runs it; its output is not part of
-  the identity.
-- cgo packages are not shared between worktrees, because their compiled
-  files lie outside the checkout.
-
-`TestEngineCgoLocationsAndDivergentWorktrees` covers locations and worktrees
-with sharing on. Two worktrees of one cgo module whose header defines a
-different array length each report their own length, and an edit in one
-leaves the other unchanged. References to a Go declaration in a cgo file
-return the original file and lines, as the generated files' line
-directives map them. A definition of a C name, such as `C.EXT_N`, returns a
-location in a generated file in a Go build cache, outside every root; gopls
-has no C source location to give, and goplsd passes the location through
-as a backend does. A client must not treat it as a source location, and it
-dangles once the cache that holds it is removed.
+The embedded disk session detects possible cgo inputs, uses a private build
+cache, and replaces that session when checkout-owned C-family inputs or the
+selected compiler launcher change. Cgo packages are not shared between
+worktrees. The [canonical cgo guide](cgo.md) defines compiler admission,
+freshness, source locations, mode routing, and the limits for external headers,
+compiler wrappers, `pkg-config`, and editor sessions.
 
 ## Counters and retention
 

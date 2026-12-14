@@ -156,6 +156,10 @@ itself require another backend process. Status exposes the reason for the shard
 decision and configured/effective toolchain and target values; arbitrary environment,
 flag and setting values are redacted.
 
+The [cgo guide](cgo.md) describes how this profile identity selects the saved-file
+index, qualified private gopls, or embedded engine; how compiler launchers are
+resolved; and which C-family changes invalidate a live disk context.
+
 The pinned managed backend requires `fileWatcher: "off"`; other explicit values
 are rejected. Client-owned bounded polling implements watches and freshness while
 the backend's watcher shutdown behavior is qualified separately.
