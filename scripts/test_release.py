@@ -19,6 +19,7 @@ import warnings
 import zipfile
 
 import acceptance_smoke
+import engine_cli_smoke
 import previous_release
 import release
 import release_provenance
@@ -152,6 +153,27 @@ class ReleaseTests(unittest.TestCase):
         }}
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
+
+    def test_standalone_cli_needs_one_passing_test_from_the_cli_package(self):
+        log = self.root / "engine-cli.json"
+        event = {"Package": "github.com/go-extras/goplsd/internal/cli", "Test": "TestEngineCLIStdio", "Action": "pass"}
+        isolated = dict(event, Test="TestEngineCLIStdio/isolated")
+        shared = dict(event, Test="TestEngineCLIStdio/shared")
+        complete = [isolated, shared, event]
+        for rows, passed in [
+            (complete, True),
+            ([], False),
+            ([isolated, event], False),
+            ([shared, event], False),
+            ([isolated, dict(shared, Action="skip"), event], False),
+            ([isolated, shared, dict(event, Package="other")], False),
+            ([isolated, shared, dict(event, Test="TestNativeCLIStdio")], False),
+            ([*complete, shared], False),
+            ([*complete, dict(event, Test="TestOther", Action="fail")], False),
+        ]:
+            with self.subTest(rows=rows):
+                log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+                self.assertIs(engine_cli_smoke.passed(log), passed)
 
     def test_engine_bundle_requires_explicit_selection(self):
         for target in sorted(release.TARGETS):

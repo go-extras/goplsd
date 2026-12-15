@@ -406,61 +406,16 @@ Engine-specific:
 No setting needs migration: the engine is the gopls core, so it interprets
 every forwarded setting as the backend does, and the contract records each
 one as shared ([shared engine contract](shared-engine-contract.md)). cgo
-inputs are handled as described in [cgo inputs](#cgo-inputs).
+inputs are handled as described in the [cgo execution and freshness guide](cgo.md).
 
 ## cgo inputs
 
-The go command keys the Go files that cgo generates on the package
-directory, the reported compiler version and the flags. A warm build cache
-therefore keeps stale generated files after an edit to a header outside the
-package directory, after a header is deleted, or after the compiler is
-replaced at the same path ([cgo study](indexed-cgo-feasibility.md)). The
-core type-checks those generated files, so the engine would answer with
-stale types, as a backend process does.
-
 Embedded disk and editor sessions use a private build cache when the selected
-Go command enables cgo. A dependency can import `"C"` even when the checkout
-contains only Go files. The cache and its observations live under the runtime
-directory for the life of the session. The broker replaces the cache when its
-inputs change. For editors, it refreshes the affected views while keeping the
-connection and unsaved buffers.
-
-- The broker reads the effective compiler commands and cgo flags from the
-  selected Go command. It rechecks launcher lookup on the profile's PATH,
-  launcher contents, named flag inputs and the SDK executables used to
-  generate Go and object files.
-- The compiler adapter records the generated preamble and actual flags for
-  cgo's macro and type probes and for C and C++ compilation. Replaying
-  dependency lookup checks transitive headers, changes in include order, and
-  earlier paths that were absent. This includes headers outside the checkout.
-  GCC and Clang driver plans also identify the tools selected indirectly.
-- On native Linux with GNU ld and on native macOS with Apple ld, the link
-  checks observed libraries and search candidates, including the members of
-  GNU thin archives. A successful link requires evidence of the selected
-  inputs. GNU Fortran and assembly use compiler output and selected input
-  checks suited to those languages. Toolchains that the adapter cannot
-  observe are outside the qualified scope.
-- The broker observes `pkg-config` separately. It replays Go's arguments,
-  environment and working directory and compares output and exit status.
-  The compiler and linker checks cover the actual headers and libraries
-  selected through those flags, even when the flags stay the same.
-
-A launcher that hides its compiler or linker from the driver plan limits
-which indirect tools can be verified. Generated cgo packages retain absolute
-paths and are scoped to their worktree. The regression suite checks
-same-mtime edits, appearance and removal of earlier candidates, launcher
-replacement, dependencies, and unsaved cgo editor overlays.
-
-`TestEngineCgoLocationsAndDivergentWorktrees` covers locations and worktrees
-with sharing on. Two worktrees of one cgo module whose header defines a
-different array length each report their own length, and an edit in one
-leaves the other unchanged. References to a Go declaration in a cgo file
-return the original file and lines, as the generated files' line
-directives map them. A definition of a C name, such as `C.EXT_N`, returns a
-location in a generated file in a Go build cache, outside every root; gopls
-has no C source location to give, and goplsd passes the location through
-as a backend does. A client must not treat it as a source location, and it
-dangles once the cache that holds it is removed.
+Go command enables cgo. They bind the observed C inputs to the cache generation.
+Editors keep their connection and unsaved buffers when the broker replaces the
+cache. Generated packages retain absolute paths and are scoped to their
+worktree. The [cgo guide](cgo.md) describes the input proofs, toolchain scope,
+and source-location behavior.
 
 ## Counters and retention
 

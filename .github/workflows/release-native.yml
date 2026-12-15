@@ -124,6 +124,9 @@ jobs:
           PY
       - name: Download pinned test dependencies
         run: go mod download
+      - name: Exercise the standalone engine archive without private gopls
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: python scripts/engine_cli_smoke.py
       - name: Build and qualify the pinned private backend
         run: python scripts/build-backend.py --output ".artifacts/backend-first/gopls$(go env GOEXE)"
       - name: Independently rebuild the private backend

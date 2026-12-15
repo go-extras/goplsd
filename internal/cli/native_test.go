@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +42,14 @@ func TestNativeCLIStdio(t *testing.T) {
 // serve --engine runs the same workflow with the embedded core and no
 // backend executable.
 func TestEngineCLIStdio(t *testing.T) {
-	t.Setenv("PATH", os.Getenv("PATH")) // serve --engine changes the process PATH
-	runCLIStdio(t, []string{"--engine"})
+	t.Run("isolated", func(t *testing.T) {
+		t.Setenv("PATH", os.Getenv("PATH")) // serve --engine changes the process PATH
+		runCLIStdio(t, []string{"--engine"})
+	})
+	t.Run("shared", func(t *testing.T) {
+		t.Setenv("PATH", os.Getenv("PATH"))
+		runCLIStdio(t, []string{"--engine", "--share-packages"})
+	})
 }
 
 func runCLIStdio(t *testing.T, backendArgs []string) {
@@ -114,7 +121,7 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 		var stdout, stderr strings.Builder
 		args = append(args, "--runtime-dir", runtimeDir, "--json")
 		code := runNativeCLI(ctx, args, strings.NewReader(""), &stdout, &stderr, version.Info{})
-		c.Assert(code, qt.Equals, 0, qt.Commentf("CLI: %s", stderr.String()))
+		c.Assert(code, qt.Equals, 0, qt.Commentf("CLI %s: stdout=%s stderr=%s", args[0], stdout.String(), stderr.String()))
 		c.Assert(json.Valid([]byte(stdout.String())), qt.IsTrue)
 		return stdout.String()
 	}
@@ -155,6 +162,21 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 	// including stdio forwarding and session-only shutdown. Direct broker LSP
 	// tests cannot detect a broken shipped launcher or stdout contamination.
 	exerciseNativeEditorCLI(t, ctx, runtimeDir, root)
+	if slices.Contains(backendArgs, "--engine") {
+		var status struct {
+			Result struct {
+				BackendProcesses struct {
+					Engine   string           `json:"engine"`
+					Sessions map[string]int64 `json:"sessions"`
+				} `json:"backendProcesses"`
+			} `json:"result"`
+		}
+		c.Assert(json.Unmarshal([]byte(invoke("status")), &status), qt.IsNil)
+		backend := status.Result.BackendProcesses
+		c.Assert(backend.Engine, qt.Equals, "embedded")
+		c.Assert(backend.Sessions["opened"] > 0, qt.IsTrue)
+		c.Assert(backend.Sessions["editors"] > 0, qt.IsTrue)
+	}
 	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "go_search", Arguments: map[string]any{"query": "Sentinel"}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.IsError, qt.IsFalse)

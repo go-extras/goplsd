@@ -84,6 +84,15 @@ python3 scripts/release.py extract --engine --archive "$archive" --sha256 "$expe
   --destination /absolute/path/to/a/new/directory
 ```
 
+To check the standalone package on a clean checkout, run `go mod download`
+and then `python3 scripts/engine_cli_smoke.py`. The Linux and macOS package jobs
+run this check offline before building the private backend. The check extracts
+the reproduced archive into a temporary directory, runs the CLI's MCP and
+editor test against that executable, and verifies that the embedded core
+opened both kinds of sessions. It requires a pass with `serve --engine` and
+with `serve --engine --share-packages`. The job log records the archive digest
+and source revision before removing the temporary package.
+
 Engine candidates require explicit selection at every step. The native
 record, collection, signing and publication paths still require a format 1
 archive with its private backend and provenance. Engine qualification
