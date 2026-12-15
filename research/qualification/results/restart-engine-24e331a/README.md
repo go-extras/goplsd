@@ -90,6 +90,14 @@ first verified attach was 6.631 s with the default store and 13.251 s with
 the store disabled. The enabled arm restored 3198 artifacts with zero
 type checks in every pair. Its median external inventory took 713 ms.
 
+An additional [x/tools recovery run](restart-engine-x-tools-darwin-arm64-01cbcf2.json.gz)
+on the same archive passed intact store, damaged artifacts, a stale graph,
+and offline dependency removal and repair. The
+[first attempt](restart-engine-x-tools-darwin-arm64-01cbcf2-blocked-driver.json.gz)
+could not inject a stale graph because its driver expected a bare gzip
+payload. The corrected driver kept the seed and updated the record checksum
+after changing the graph. The packaged broker was identical in both runs.
+
 See the [restart procedure](../../../../docs/development.md) to reproduce
 the cases. The Linux diagnostic measurements ran with 4 CPUs of cgroup
 quota, a 10 GiB memory limit, and a 384 PID limit.

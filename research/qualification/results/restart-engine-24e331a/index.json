@@ -83,6 +83,34 @@
     "sourceSHA256": "79a098af31e6462d06e3281ef7129070a7b5f4f03e2a08298084c34cb69b7ea5",
     "status": "PASS"
   },
+  "restart-engine-x-tools-darwin-arm64-01cbcf2-blocked-driver.json.gz": {
+    "archiveSHA256": "59ae5e2f5d4b00043aec2668a0487b44e7f416a8671dc42055be3d8dd3e307b7",
+    "backendSHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
+    "candidateRevision": "01cbcf24829d09758be0814398b285858ea58370",
+    "candidateSHA256": "7503af32d4a4c7dc3671d63ce5767ca8f99e7e0899161ca9f7f9bfddc68af044",
+    "corpus": "x-tools-current",
+    "host": "darwin/arm64",
+    "oracleSHA256": "f5074a347087d1eb8a74abd3d3e3b70022161d6df6bd74b9d0f99c9a8da19d61",
+    "scopeSHA256": "7b446fd6f7272095e1a21c813b83edd47e3461e25126b97a8b610c9907498a20",
+    "sdkSHA256": "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972",
+    "sourceRevision": "7ff140017c985bb4843c2abb90a801dc8d7c3098",
+    "sourceSHA256": "73b22f1771ed26d42abfa875a0005d533c34b1c5e1b63fdab4fe865582043f1d",
+    "status": "BLOCKED"
+  },
+  "restart-engine-x-tools-darwin-arm64-01cbcf2.json.gz": {
+    "archiveSHA256": "59ae5e2f5d4b00043aec2668a0487b44e7f416a8671dc42055be3d8dd3e307b7",
+    "backendSHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
+    "candidateRevision": "01cbcf24829d09758be0814398b285858ea58370",
+    "candidateSHA256": "7503af32d4a4c7dc3671d63ce5767ca8f99e7e0899161ca9f7f9bfddc68af044",
+    "corpus": "x-tools-current",
+    "host": "darwin/arm64",
+    "oracleSHA256": "f5074a347087d1eb8a74abd3d3e3b70022161d6df6bd74b9d0f99c9a8da19d61",
+    "scopeSHA256": "7b446fd6f7272095e1a21c813b83edd47e3461e25126b97a8b610c9907498a20",
+    "sdkSHA256": "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972",
+    "sourceRevision": "7ff140017c985bb4843c2abb90a801dc8d7c3098",
+    "sourceSHA256": "fd9b420dca33fdea7a0137bd06385c41d21724481181b2e6902f1496c9dd78d2",
+    "status": "PASS"
+  },
   "restart-engine-x-tools-linux-arm64.json.gz": {
     "archiveSHA256": "ffe206163a493a8192dc4ed01e73a69e052eca3df01afeead0db24ad344a9007",
     "backendSHA256": "b25c95e8530f53f190f5386618ca6e2d0ac4e80ddf5aecfa04afd4b16ee420da",
