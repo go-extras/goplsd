@@ -1221,7 +1221,9 @@ func TestEngineRefusesACgoProfileWithoutItsCompiler(t *testing.T) {
 		c := qt.New(t)
 		c.Assert(os.MkdirAll(filepath.Dir(missing), 0o700), qt.IsNil)
 		c.Assert(os.Symlink(cc, missing), qt.IsNil)
-		recovered, closeClient := nativeClient(t, ctx, f.runtimeDir, f.root)
+		// The cold replacement can ask the client to retry while it
+		// establishes its compiler observations.
+		recovered, closeClient := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root})
 		defer closeClient()
 		source := filepath.Join(f.root, "wrap", "wrap.go")
 		c.Assert(nativeText(t, ctx, recovered, "go_diagnostics", map[string]any{"files": []string{source}}), qt.Contains, "No diagnostics.")
