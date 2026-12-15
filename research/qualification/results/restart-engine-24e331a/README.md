@@ -35,6 +35,17 @@ steady whole-tree memory at most 110% of the disabled arm.
 | Ptah | Linux arm64 VM | 5 | 48.0% | 75.0% | 36.3% PSS | [BLOCKED](restart-pairs-engine-ptah-linux-arm64-diagnostic.json.gz), no frozen reference load limit |
 | x/tools | Linux arm64 VM | 5 | 32.0% | 69.8% | 49.8% PSS | [BLOCKED](restart-pairs-engine-x-tools-linux-arm64-diagnostic.json.gz), no frozen reference load limit |
 | Ptah | macOS arm64 | 4 | | | | [BLOCKED](restart-pairs-engine-ptah-darwin-arm64-blocked-load.json.gz), pair 5 load 5.34 exceeded 1.5 before timing |
+| x/tools | macOS arm64 | 5 | 15.4% | 61.1% | 46.7% physical footprint | [FAIL](restart-pairs-engine-x-tools-darwin-arm64.json.gz), wall saving below 30% |
+
+On macOS x/tools, all ten arms matched the frozen oracle and started with
+one-minute load at or below 1.5. The median time to the first verified
+attach was 1.519 s with the default store and 1.799 s with the store disabled.
+Default-store restarts restored 529 artifacts from one stored graph and ran
+zero type checks. Disabled restarts ran 528 type checks. The default arm's
+median external inventory, stored graph confirmation, and artifact-restore
+stages recorded 416 ms, 485 ms, and 29 ms, respectively. Within graph
+confirmation, the median Go graph listing was 261 ms and the cache
+freshness query was 171 ms. Stage counters can nest.
 
 See the [restart procedure](../../../../docs/development.md) to reproduce
 the cases. The Linux diagnostic measurements ran with 4 CPUs of cgroup
