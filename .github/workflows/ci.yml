@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
-      minimum: ${{ steps.versions.outputs.minimum }}
       current: ${{ steps.versions.outputs.current }}
+      test_matrix: ${{ steps.versions.outputs.test_matrix }}
       backends: ${{ steps.versions.outputs.backends }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -48,7 +48,8 @@ jobs:
 
           module = Path("go.mod").read_text(encoding="utf-8")
           minimum = re.search(r"^go (\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
-          current = re.search(r"^toolchain go(\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
+          preferred = re.search(r"^toolchain go(\d+\.\d+\.\d+)$", module, re.MULTILINE)
+          current = preferred.group(1) if preferred else minimum
           backends = []
           for path in sorted(Path("internal/backend/testdata/releases").glob("*.json")):
               version = json.loads(path.read_text(encoding="utf-8"))["release"]["version"]
@@ -57,8 +58,16 @@ jobs:
               backends.append(version)
           if not backends or len(backends) != len(set(backends)):
               raise ValueError("The backend compatibility matrix must be nonempty and unique")
+          test_matrix = [
+              {"os": "ubuntu-24.04", "go": current, "python": "python3"},
+              {"os": "macos-15", "go": current, "python": "python3"},
+              {"os": "windows-2025", "go": current, "python": "python"},
+          ]
+          if minimum != current:
+              test_matrix.insert(0, {"os": "ubuntu-24.04", "go": minimum, "python": "python3"})
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"minimum={minimum}\ncurrent={current}\n")
+              output.write(f"current={current}\n")
+              output.write(f"test_matrix={json.dumps(test_matrix)}\n")
               output.write(f"backends={json.dumps(backends)}\n")
           PY
 
@@ -92,19 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            go: ${{ needs.policy.outputs.minimum }}
-            python: python3
-          - os: ubuntu-24.04
-            go: ${{ needs.policy.outputs.current }}
-            python: python3
-          - os: macos-15
-            go: ${{ needs.policy.outputs.current }}
-            python: python3
-          - os: windows-2025
-            go: ${{ needs.policy.outputs.current }}
-            python: python
+        include: ${{ fromJSON(needs.policy.outputs.test_matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
