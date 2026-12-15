@@ -243,7 +243,10 @@ For one connection that can also use native tools, select
 It offers `goplsd_definition`, `goplsd_references`, and the audited native
 tool catalog. Single navigation calls use the shared index when it supports
 the selection. Eligible refusals borrow a native saved-file keeper for the
-request, with the same build profile and read scope. An index-eligible hybrid
+request, with the same build profile and read scope. A timed-out request
+can also time out while closing its borrowed client. The bridge reports
+that cleanup failure at shutdown and keeps the connection usable.
+An index-eligible hybrid
 connection also advertises `goplsd_index_batch` for strict indexed batches
 and historical snapshot reads. See the [unified MCP contract](unified-mcp-contract.md)
 for the response schema, fallback limits, and keeper lifetime.

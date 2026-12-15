@@ -295,6 +295,75 @@ func TestOnlyQualifiedProtocolNegotiated(t *testing.T) {
 
 type recordingObserver struct{ err error }
 
+type timedOutLease struct {
+	Binding
+	releaseErr error
+	releases   int
+}
+
+func (l *timedOutLease) Release() error {
+	l.releases++
+	return l.releaseErr
+}
+
+type borrowedCallBinding struct {
+	Binding
+	lease *timedOutLease
+	calls int
+}
+
+func (b *borrowedCallBinding) CallScopedTool(context.Context, *mcp.CallToolParams, uint64) (*mcp.CallToolResult, manager.Metadata, Binding, error) {
+	b.calls++
+	if b.calls == 1 {
+		return nil, manager.Metadata{}, b.lease, context.DeadlineExceeded
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "fresh"}}}, manager.Metadata{}, nil, nil
+}
+
+func TestBorrowedTimeoutLeavesTheConnectionUsable(t *testing.T) {
+	c := qt.New(t)
+	router := &testRouter{}
+	owner, err := router.Attach(t.Context(), Selection{}, "client")
+	c.Assert(err, qt.IsNil)
+	timeout := contract.NewError(contract.CodeTimeout, contract.Identity{}, errors.New("close timed out"))
+	lease := &timedOutLease{releaseErr: errors.Join(timeout, io.ErrClosedPipe)}
+	b := &borrowedCallBinding{Binding: owner, lease: lease}
+	ready := make(chan struct{})
+	close(ready)
+	conn := &connection{binding: b, ready: ready}
+	call := func() *mcp.CallToolResult {
+		t.Helper()
+		req := &mcp.ServerRequest[*mcp.CallToolParamsRaw]{Params: &mcp.CallToolParamsRaw{Name: "go_search"}}
+		r, err := conn.tools(t.Context(), "tools/call", req)
+		c.Assert(err, qt.IsNil)
+		res, ok := r.(*mcp.CallToolResult)
+		c.Assert(ok, qt.IsTrue)
+		return res
+	}
+	first := call()
+	c.Assert(first.IsError, qt.IsTrue)
+	c.Assert(first.Meta[contract.ErrorMetadataKey], qt.DeepEquals, timeout.Data())
+	c.Assert(lease.releases, qt.Equals, 1)
+	c.Assert(call().IsError, qt.IsFalse)
+	c.Assert(b.calls, qt.Equals, 2)
+	c.Assert(router.released.Load(), qt.Equals, int32(0))
+	c.Assert(errors.Is(conn.release(), timeout), qt.IsTrue)
+	c.Assert(router.released.Load(), qt.Equals, int32(1))
+	c.Assert(lease.releases, qt.Equals, 1)
+}
+
+func TestTemporaryLeaseFailureStillInvalidatesBinding(t *testing.T) {
+	c := qt.New(t)
+	ready := make(chan struct{})
+	close(ready)
+	conn := &connection{ready: ready}
+	err := errors.New("could not release lease")
+	conn.releaseTemporary(&timedOutLease{releaseErr: err})
+	conn.releaseTemporary(&timedOutLease{releaseErr: contract.NewError(contract.CodeTimeout, contract.Identity{}, nil)})
+	_, got := conn.get(t.Context())
+	c.Assert(errors.Is(got, err), qt.IsTrue)
+}
+
 func (o *recordingObserver) Request(_, _, _ string, _ manager.Metadata, _ time.Duration, err error) {
 	o.err = err
 }

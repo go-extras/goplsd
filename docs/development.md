@@ -210,6 +210,9 @@ serves every entry that the contract marks missing.
 
 The opt-in `mcp --hybrid` route shares the indexed navigation implementation
 and borrows a native keeper only for an eligible fallback or native tool call.
+If closing the request's client times out, the bridge retains the first
+cleanup timeout for shutdown. Later calls can still use the connection
+and acquire their own leases. Other release failures remain terminal.
 Run the [unified MCP](unified-mcp-contract.md) integration tests with
 `GOPLSD_TEST_PRIVATE_GOPLS` set to the qualified backend and
 `go test ./internal/service -run '^TestNative(Hybrid|SavedNavigation)'`.

@@ -105,6 +105,9 @@ type connection struct {
 	deferred  bool
 	changed   bool
 	wire      *Transport
+
+	// Report the first temporary lease cleanup timeout on shutdown.
+	leaseTimeout error
 }
 
 // Run serves exactly one downstream MCP connection. The pinned backend exposes
@@ -316,12 +319,33 @@ func (c *connection) release() error {
 	c.mu.Lock()
 	c.changed = true
 	binding := c.binding
+	timeout := c.leaseTimeout
 	c.binding = nil
 	c.mu.Unlock()
 	if binding != nil {
-		return binding.Release()
+		return errors.Join(timeout, binding.Release())
 	}
-	return nil
+	return timeout
+}
+
+// releaseTemporary only owns this call's lease. An unresponsive tool can
+// time out in the embedded client's bounded Close after the handler has
+// already returned a timeout. That client is detached even on timeout,
+// and the next request gets a new lease. Keep other failures terminal.
+func (c *connection) releaseTemporary(b Binding) {
+	err := b.Release()
+	if err == nil {
+		return
+	}
+	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeTimeout {
+		c.mu.Lock()
+		if c.leaseTimeout == nil {
+			c.leaseTimeout = err
+		}
+		c.mu.Unlock()
+		return
+	}
+	c.setFailure(err)
 }
 
 func (c *connection) setFailure(err error) {
@@ -350,9 +374,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 	var temporary Binding
 	defer func() {
 		if temporary != nil {
-			if releaseErr := temporary.Release(); releaseErr != nil {
-				c.setFailure(releaseErr)
-			}
+			c.releaseTemporary(temporary)
 		}
 	}()
 	defer func() {
@@ -438,9 +460,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			release()
 			stopDelivery()
 			if leased != nil {
-				if releaseErr := leased.Release(); releaseErr != nil {
-					c.setFailure(releaseErr)
-				}
+				c.releaseTemporary(leased)
 			}
 		}
 		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
