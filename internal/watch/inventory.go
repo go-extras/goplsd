@@ -269,8 +269,8 @@ type Snapshot struct {
 	// HasAliases reports that the scan followed a symbolic link.
 	HasAliases bool
 	// GoAliases reports that a followed link can decide which packages the Go
-	// command finds or what it reads for them. It is unset when every link
-	// names a regular file that go list never looks at, such as a Makefile.
+	// command finds or what it reads for them. Linked data files and linked
+	// testdata directories without Go inputs do not set it.
 	GoAliases   bool
 	fileAliases *observedFileAliases
 	reuseTree   *reuseManifest

@@ -19,7 +19,7 @@ type retainedInputs struct {
 func newRetainedInputs(order []packageInput) *retainedInputs {
 	inputs := &retainedInputs{}
 	for _, pkg := range order {
-		if len(pkg.EmbedPatterns) != 0 {
+		if len(pkg.EmbedPatterns) != 0 || len(pkg.EmbedFiles) != 0 {
 			inputs.embedRoots = append(inputs.embedRoots, pkg.Dir)
 		}
 	}
@@ -40,7 +40,6 @@ func (p *retainedInputs) changedSources(before, after watch.Snapshot) (map[strin
 		}
 	}
 	var changed map[string]struct{}
-	linked := before.HasAliases || after.HasAliases
 	for path, old := range before.Entries {
 		current, present := after.Entries[path]
 		if present && old.SameObservation(current) {
@@ -54,12 +53,12 @@ func (p *retainedInputs) changedSources(before, after watch.Snapshot) (map[strin
 			changed[path] = struct{}{}
 			continue
 		}
-		if linked || !p.ignorable(path, old, current, present) {
+		if !p.ignorable(path, old, current, present) {
 			return nil, false
 		}
 	}
 	for path, current := range after.Entries {
-		if _, present := before.Entries[path]; !present && (linked || !p.ignorable(path, current, watch.Fingerprint{}, false)) {
+		if _, present := before.Entries[path]; !present && !p.ignorable(path, current, watch.Fingerprint{}, false) {
 			return nil, false
 		}
 	}

@@ -342,6 +342,7 @@ func TestGoAliasesNamesOnlyLinksThatGoFollows(t *testing.T) {
 	for _, test := range []struct {
 		link      string
 		directory bool
+		child     string
 		want      bool
 	}{
 		{link: ".stignore"},
@@ -355,6 +356,9 @@ func TestGoAliasesNamesOnlyLinksThatGoFollows(t *testing.T) {
 		{link: "go.work", want: true},
 		{link: "modules.txt", want: true},
 		{link: "linked", directory: true, want: true},
+		{link: "testdata/linked-data", directory: true, child: "data.json"},
+		{link: "testdata/linked-go", directory: true, child: "file.go", want: true},
+		{link: "testdata/linked-module", directory: true, child: "go.mod", want: true},
 	} {
 		t.Run(test.link, func(t *testing.T) {
 			c := qt.New(t)
@@ -363,10 +367,17 @@ func TestGoAliasesNamesOnlyLinksThatGoFollows(t *testing.T) {
 			target := filepath.Join(root, "target")
 			if test.directory {
 				c.Assert(os.Mkdir(target, 0o700), qt.IsNil)
+				if test.child != "" {
+					write(t, filepath.Join(target, test.child), "fixture data\n")
+				}
 			} else {
 				write(t, target, "package target\n")
 			}
-			symlink(t, "target", filepath.Join(root, test.link))
+			link := filepath.Join(root, test.link)
+			c.Assert(os.MkdirAll(filepath.Dir(link), 0o700), qt.IsNil)
+			relative, err := filepath.Rel(filepath.Dir(link), target)
+			c.Assert(err, qt.IsNil)
+			symlink(t, relative, link)
 			snapshot, err := Scan(t.Context(), testOptions(root))
 			c.Assert(err, qt.IsNil)
 			c.Check(snapshot.HasAliases, qt.IsTrue)

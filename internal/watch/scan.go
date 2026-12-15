@@ -672,6 +672,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		s.traversed[logical] = forced
 		return nil
 	}
+	if links != 0 && goInputName(filepath.Base(logical)) {
+		s.result.GoAliases = true
+	}
 	return s.walkFile(parent, name, logical, physical, info, shallow)
 }
 
