@@ -58,6 +58,7 @@ func TestCompilerAssemblyReplaysBinaryIncludes(t *testing.T) {
 				t.Fatalf("compile: selected = %t, status = %d, diagnostics = %s", selected, code, diagnostics.String())
 			}
 			if current, err := CompilerCurrent(t.Context(), journal, command); !current || err != nil {
+				logAssemblyReplay(t, journal, work, command)
 				t.Fatalf("untouched assembly: current = %t, err = %v", current, err)
 			}
 			stamp, err := os.Stat(include)
@@ -75,4 +76,39 @@ func TestCompilerAssemblyReplaysBinaryIncludes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func logAssemblyReplay(t *testing.T, journal, work string, compiler []string) {
+	t.Helper()
+	version, versionErr := exec.CommandContext(t.Context(), compiler[0], "--version").CombinedOutput()
+	t.Logf("compiler version: %s (%v)", version, versionErr)
+	names, err := filepath.Glob(filepath.Join(journal, "*.json"))
+	if err != nil || len(names) != 1 {
+		t.Logf("compiler journal contains %d observations: %v", len(names), err)
+		return
+	}
+	data, err := os.ReadFile(names[0])
+	if err != nil {
+		t.Logf("read compiler observation: %v", err)
+		return
+	}
+	var call compilerCall
+	if err := json.Unmarshal(data, &call); err != nil || call.Assembly == nil {
+		t.Logf("decode compiler observation: %v", err)
+		return
+	}
+	t.Logf("compiler journal confirmed=%t, driver=%v, driver tools current=%t",
+		call.Confirmed, call.verifyDriverPlan(t.Context(), compiler, call.source()), call.driverToolsCurrent(t.Context()))
+	output := assemblyOutput(call.Args, work)
+	if output < 0 {
+		output = call.inlineOutput(work)
+	}
+	if output < 0 {
+		t.Log("compiler journal has no replayable assembly output")
+		return
+	}
+	got, diagnostics, err := call.assemble(t.Context(), compiler, work, call.Args, output, nil, true)
+	t.Logf("compiler replay error=%v, diagnostics=%q, status matches=%t, object matches=%t, diagnostic digest matches=%t",
+		err, diagnostics, got.Status == call.Assembly.Status, got.Object == call.Assembly.Object,
+		got.Diagnostic == call.Assembly.Diagnostic)
 }
