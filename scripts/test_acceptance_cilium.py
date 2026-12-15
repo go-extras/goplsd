@@ -144,6 +144,13 @@ class EditTests(unittest.TestCase):
         self.assertEqual(moved["k8s-endpoint-id"], answers()["k8s-endpoint-id"])
         self.assertEqual(moved[cilium.API_QUERY], answers()[cilium.API_QUERY])
 
+    def test_the_offline_edit_has_not_been_served_in_the_first_lifetime(self):
+        body, _ = cilium.inserted(ENDPOINTS_SOURCE, cilium.BODY_EDIT, "endpoints.go")
+        restart, lines = cilium.inserted(ENDPOINTS_SOURCE, cilium.RESTART_EDIT, "endpoints.go")
+        self.assertNotEqual(restart, body)
+        self.assertEqual(lines, [RETURN_LINE, RETURN_LINE + 1])
+        self.assertIn("restart", cilium.EDITS)
+
     def test_the_api_edit_counts_the_second_line_after_the_first(self):
         data, lines = cilium.inserted(ENDPOINTS_SOURCE, cilium.API_EDIT, "endpoints.go")
         self.assertEqual(lines, [5, BACKENDS_LINE + 2])

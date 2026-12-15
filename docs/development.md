@@ -2325,10 +2325,11 @@ blocks only its cell.
   client must answer the oracle, and the resident must follow the repaired
   graph, keep the load failure or retire. The module cache must not change.
   The restore is the budgeted recovery.
-- `restart` drains the store, writes the body edit into the edit worktree,
-  starts a second service, and requires the prepared checkout to answer from
-  restored artifacts without a type check, while the edit worktree must answer
-  the body edit's oracle and type-check again.
+- `restart` drains the store and writes a new body edit to the edit worktree
+  while the service is down. Its bytes differ from the earlier body edit,
+  whose artifacts can already be in the store. The second service must answer
+  the prepared checkout from restored artifacts without a type check, while the
+  edit worktree must match the new state's oracle and type-check again.
 - `profiles`, `sdk`, `checkouts` and `performance` are judged as in the
   Tailscale driver. The budget covers `linux-vendor` and the `vendorFailure`
   recovery. The `checkouts` cell leaves out the edit worktree, which the

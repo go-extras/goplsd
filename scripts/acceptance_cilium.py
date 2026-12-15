@@ -91,6 +91,9 @@ BODY_EDIT = ((b"func ParseEndpointSliceID(es endpointSlice) EndpointSliceID {\n"
               b'\t_ = "goplsd acceptance body edit"\n'),)
 API_EDIT = ((b'\t"net"\n', b'\t"net/netip"\n'),
             (b"\tBackends map[cmtypes.AddrCluster]*Backend\n", b"\tGoplsdAcceptancePrefix netip.Prefix\n"))
+# This source state must be new to the store when the second daemon starts.
+RESTART_EDIT = (*BODY_EDIT, (BODY_EDIT[0][1], b'\t_ = "goplsd acceptance offline edit"\n'))
+SOURCE_EDITS = {"body": BODY_EDIT, "api": API_EDIT, "restart": RESTART_EDIT}
 # The generated declaration and its deterministic variant. The variant keeps the declaration line, inserts
 # line 1 with a reference to Endpoints at UTF-16 columns 8 to 17, and rewrites old line 4.
 VARIANT_BEFORE = (b"func (in *Backend) DeepCopy() *Backend {\n\tif in == nil {\n\t\treturn nil\n\t}\n"
@@ -99,7 +102,7 @@ VARIANT_AFTER = (b"func (in *Backend) DeepCopy() *Backend {\n\tvar _ *Endpoints\
                  b"\tif in == nil {\n\t\treturn nil\n\t}\n"
                  b"\tout := &Backend{}\n\tin.DeepCopyInto(out)\n\treturn out\n}\n")
 VARIANT_INSERTED, VARIANT_REWRITTEN, VARIANT_COLUMNS = 1, 4, (8, 17)
-EDITS = ("body", "api", "generated")
+EDITS = (*SOURCE_EDITS, "generated")
 # Product diagnostics are asked for the edited file and for this many consumer files.
 CONSUMER_DIAGNOSTICS = 3
 
@@ -359,7 +362,7 @@ def edited_state(name, root, expected):
         return path, original, data, predicted_variant(expected, line)
     path = Path(root) / ENDPOINTS
     original = path.read_bytes()
-    data, lines = inserted(original, BODY_EDIT if name == "body" else API_EDIT, path.name)
+    data, lines = inserted(original, SOURCE_EDITS[name], path.name)
     return path, original, data, predicted_insertions(expected, ENDPOINTS, lines)
 
 
@@ -1091,7 +1094,7 @@ class Story(hugo.Story):
         rows[view.label], before = observed, after
         if "betweenLifetimes" not in self.result:
             raise Blocked("no oracle answers for the source change between lifetimes")
-        edited = self.expecting(self.view(EDIT, PROFILE), self.oracle_state("body")["answers"])
+        edited = self.expecting(self.view(EDIT, PROFILE), self.oracle_state("restart")["answers"])
         observed = self.reconnect(edited)
         after = self.counters()
         observed["store"] = {key: after[key] - before[key] for key in tailscale.STORE_COUNTERS}
@@ -1099,7 +1102,7 @@ class Story(hugo.Story):
         if observed["store"]["storeErrors"]:
             raise navigation.CandidateFailure(f"the edited worktree reported store errors: {observed['store']}")
         status, reason = ("PASS", None) if observed["store"]["typeChecks"] > 0 else (
-            "FAIL", "the worktree whose source changed between lifetimes restored its old artifacts")
+            "FAIL", "the worktree did not type-check the new source state after restart")
         problem = isolation_problem(self.contexts)
         if problem:
             raise navigation.CandidateFailure(problem)
@@ -1128,11 +1131,12 @@ class Story(hugo.Story):
             self.result["lifetimes"] = {"first": owner.record()}
             if self.cells.get("restart", {}).get("status") == "BLOCKED":
                 return
-            if self.extras.get("bodyOracle") is not None:
-                # The body edit again, while no service runs; the worktree is disposable and is not restored.
-                path, _, data, _ = edited_state("body", self.trees[EDIT], self.bound[PROFILE].expected)
+            if self.extras.get("restartOracle") is not None:
+                # This distinct edit has never been served, so the store has no artifact for it.
+                path, _, data, _ = edited_state("restart", self.trees[EDIT], self.bound[PROFILE].expected)
                 path.write_bytes(data)
-                self.result["betweenLifetimes"] = {"changedFile": ENDPOINTS, "state": "body"}
+                self.result["betweenLifetimes"] = {"changedFile": ENDPOINTS, "state": "restart",
+                                                   "editedSHA256": hashlib.sha256(data).hexdigest()}
             with self.service(2) as owner:
                 self.phase("restart", lambda: self.restart(saved))
             self.result["lifetimes"]["second"] = owner.record()
