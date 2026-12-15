@@ -100,7 +100,7 @@ func (c compilerCall) runObservedLink(ctx context.Context, config compilerConfig
 	var trace *limitedOutput
 	if format == linkGNU {
 		cmd.Args = append(cmd.Args, "-Xlinker", "--verbose")
-		cmd.Env = append(slices.Clone(cmd.Env), "LC_ALL=C")
+		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 		trace = &limitedOutput{cancel: cancel, limit: 1 << 20}
 		cmd.Stdout = trace
 	}

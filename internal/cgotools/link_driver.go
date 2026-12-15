@@ -114,7 +114,7 @@ func (c compilerCall) collect2Linker(ctx context.Context, compiler, dryRun []str
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cmd := c.command(ctx, compiler, flags)
-	cmd.Env = append(slices.Clone(cmd.Env), "LC_ALL=C")
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 	trace := &limitedOutput{cancel: cancel, limit: maxDependencies}
 	cmd.Stdout, cmd.Stderr = io.Discard, trace
 	runErr := cmd.Run()
