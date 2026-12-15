@@ -78,11 +78,17 @@ The Go package listing and its final input checks still run.
 | Corpus | Host | Pairs | Wall saving | CPU saving | Steady memory, enabled / disabled | Reference verdict |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | x/tools | macOS arm64 | 5 | 45.4% | 69.7% | 44.5% physical footprint | [PASS](restart-pairs-engine-x-tools-darwin-arm64-01cbcf2.json.gz) |
+| Ptah | macOS arm64 | 5 | 49.8% | 81.6% | 40.8% physical footprint | [PASS](restart-pairs-engine-ptah-darwin-arm64-01cbcf2.json.gz) |
 
 All ten x/tools arms matched the same fixed oracle. The median time to the
 first verified attach was 0.982 s with the default store and 1.833 s with
 the store disabled. The enabled arm restored 529 artifacts and performed
 zero type checks in every pair. Its median external inventory took 105 ms.
+
+All ten Ptah arms matched the independent oracle. The median time to the
+first verified attach was 6.631 s with the default store and 13.251 s with
+the store disabled. The enabled arm restored 3198 artifacts with zero
+type checks in every pair. Its median external inventory took 713 ms.
 
 See the [restart procedure](../../../../docs/development.md) to reproduce
 the cases. The Linux diagnostic measurements ran with 4 CPUs of cgroup

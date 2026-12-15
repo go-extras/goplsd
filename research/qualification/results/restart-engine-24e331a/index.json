@@ -97,6 +97,20 @@
     "sourceSHA256": "b1bc422839af79a3a0a156eb54b51966e475a74dff4528612cfb1c5ac78a1414",
     "status": "PASS"
   },
+  "restart-pairs-engine-ptah-darwin-arm64-01cbcf2.json.gz": {
+    "archiveSHA256": "59ae5e2f5d4b00043aec2668a0487b44e7f416a8671dc42055be3d8dd3e307b7",
+    "backendSHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
+    "candidateRevision": "01cbcf24829d09758be0814398b285858ea58370",
+    "candidateSHA256": "7503af32d4a4c7dc3671d63ce5767ca8f99e7e0899161ca9f7f9bfddc68af044",
+    "corpus": "ptah-current",
+    "host": "darwin/arm64",
+    "oracleSHA256": "270fcd975e82616bd67eb1db3e18e1208939c31380c23e596d2ff112143ffb99",
+    "scopeSHA256": "5693b2cbc82a8eb05b0fa62285b00e13cd468a7fb6bd8c018a43b35accdb25de",
+    "sdkSHA256": "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972",
+    "sourceRevision": "50a41e40367f8b878350cbbd9951ff2a823edf1c",
+    "sourceSHA256": "5f4094f63a0072222261f4ae526abbc41c5d2334f4dde79ba13989cc45785e28",
+    "status": "PASS"
+  },
   "restart-pairs-engine-ptah-darwin-arm64-blocked-load.json.gz": {
     "archiveSHA256": "e24c753dd288cf6176b7fdcd65d605367b273448818ee489f3a12b00cd51605c",
     "backendSHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
