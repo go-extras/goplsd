@@ -1,3 +1,4 @@
+import hashlib
 """Regressions for the persistent index end-to-end verdict."""
 
 import argparse
@@ -237,6 +238,37 @@ class StoreStateTests(unittest.TestCase):
         self.assertEqual(after, before)
         packages[1]["Export"] += ".stale"
         self.assertEqual(stale, packages)
+
+    def test_a_stale_source_graph_omits_one_selected_go_file(self):
+        packages = [
+            {"ImportPath": "fixture/dep", "Dir": "/work/fixture/dep", "DepOnly": True,
+             "GoFiles": ["first.go", "second.go"]},
+            {"ImportPath": "fixture", "Dir": "/work/fixture", "GoFiles": ["main.go"]},
+        ]
+        graph = gzip.compress(b"".join(json.dumps(package).encode() + b"\n" for package in packages))
+        stale = [json.loads(line) for line in gzip.decompress(store.stale_graph(graph)).splitlines()]
+        packages[0]["GoFiles"].pop()
+        self.assertEqual(stale, packages)
+
+    def test_a_stale_graph_with_restart_digests_keeps_the_seed_and_checksum(self):
+        packages = [{"ImportPath": "fixture/dep", "Dir": "/work/fixture/dep", "DepOnly": True,
+                     "GoFiles": ["first.go", "second.go"]}]
+        graph = gzip.compress((json.dumps(packages[0]) + "\n").encode())
+        seed = b"compressed external input digest evidence"
+        prefix = store.RESTART_DIGESTS_MAGIC + b"\x01" * 32 + (1).to_bytes(4, "big")
+        body = prefix + len(graph).to_bytes(4, "big") + graph + seed
+        payload = body + hashlib.sha256(body).digest()
+        updated = store.stale_graph(payload)
+        final, checksum = updated[:-32], updated[-32:]
+        self.assertEqual(hashlib.sha256(final).digest(), checksum)
+        self.assertEqual(final[:len(prefix)], prefix)
+        start = store.RESTART_DIGESTS_FIXED
+        end = start + int.from_bytes(final[start-4:start], "big")
+        self.assertEqual(final[end:], seed)
+        packages[0]["GoFiles"].pop()
+        self.assertEqual([json.loads(line) for line in gzip.decompress(final[start:end]).splitlines()], packages)
+        with self.assertRaisesRegex(RuntimeError, "fail their checksum"):
+            store.stale_graph(payload[:-1] + bytes([payload[-1] ^ 1]))
 
     def test_a_stale_graph_needs_a_stored_graph(self):
         with tempfile.TemporaryDirectory() as directory, self.assertRaises(RuntimeError):

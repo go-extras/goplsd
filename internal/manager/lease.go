@@ -430,6 +430,18 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 		m.markDegraded(e, err)
 		return err
 	}
+	// The standalone recovery qualification holds this exact boundary after
+	// the successor has passed validation and before its identity is published.
+	if err := waitSuccessorPublication(e.ctx, identity); err != nil {
+		m.markDegraded(e, err)
+		return err
+	}
+	// The acceptance hold outlives this operation's deadline. A released
+	// operation must still obey its original publication budget.
+	if err := ctx.Err(); err != nil {
+		m.markDegraded(e, err)
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e.identity = identity

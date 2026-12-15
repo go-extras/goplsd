@@ -30,8 +30,7 @@ def control(args, runtime, env, *words):
                                 timeout=args.timeout))["result"]
 
 
-@contextmanager
-def serve(args, runtime, env, log, *, inventory_bytes=None):
+def serve_command(args, runtime, *, inventory_bytes=None):
     command = [args.broker, "serve", "--runtime-dir", runtime, "--config-dir", runtime / "config"]
     if getattr(args, "engine", False):
         # The shared engine candidate of #341 runs in the broker process.
@@ -46,8 +45,16 @@ def serve(args, runtime, env, log, *, inventory_bytes=None):
         command.extend(("--idle-ttl", f"{idle}s"))
     if store := getattr(args, "artifact_store", None):
         command.extend(("--experimental-artifact-store", store))
-    if args.extended:
+    if getattr(args, "no_artifact_store", False):
+        command.append("--no-artifact-store")
+    if getattr(args, "extended", False):
         command.extend(("--max-contexts", "24", "--max-initializing", "6"))
+    return command
+
+
+@contextmanager
+def serve(args, runtime, env, log, *, inventory_bytes=None):
+    command = serve_command(args, runtime, inventory_bytes=inventory_bytes)
     if args.mode == "syscalls":
         command = ["strace", "-f", "-ttt", "-qq", "-e", "trace=execve", "-o", runtime / "exec.log", "--", *command]
     service = subprocess.Popen(command, env=env, cwd=runtime, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

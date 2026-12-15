@@ -23,6 +23,18 @@ import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_linux_processor_keeps_the_guest_cpu_ids(self):
+        arm = ("processor\t: 0\nCPU implementer\t: 0x61\nCPU architecture: 8\n"
+               "CPU variant: 0x0\nCPU part: 0x42\nCPU revision: 1\n")
+        guest = arm + "\n" + arm.replace("0x42", "0x43") + "\n" + arm
+        expected = ("CPU implementer 0x61, CPU architecture 8, CPU variant 0x0, "
+                    "CPU part 0x42, CPU revision 1")
+        self.assertEqual(scale.linux_processor(guest, "aarch64", ""),
+                         expected + " / " + expected.replace("0x42", "0x43"))
+        self.assertEqual(scale.linux_processor(arm + "model name: reported model\n", "arm64", ""), "reported model")
+        self.assertEqual(scale.linux_processor("processor: 0\n", "aarch64", ""), "")
+        self.assertEqual(scale.linux_processor("processor: 0\n", "x86_64", "x86 fallback"), "x86 fallback")
+
     def test_resolve_go_uses_the_native_sdk_executable(self):
         for system, executable in (("Windows", "go.exe"), ("Linux", "go")):
             with self.subTest(system=system), TemporaryDirectory() as directory:

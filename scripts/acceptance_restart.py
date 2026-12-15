@@ -9,14 +9,18 @@ docs/semantic-artifact-store.md for the startup policy under test.
 """
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, ExitStack
 from datetime import datetime, timezone
 import errno
+from functools import partial
+import hashlib
+from itertools import chain
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -24,11 +28,15 @@ import tempfile
 import threading
 import time
 from types import SimpleNamespace
+import zipfile
 
 import acceptance_edits as edits
 import acceptance_guard as guard
 import acceptance_navigation as navigation
+import acceptance_profiles as profiles
+import acceptance_restart_pairs as pairs
 import acceptance_runtime as runtime
+import acceptance_suite
 import oracle_test_scope
 import scale
 import scale_index_restart_store as stores
@@ -41,10 +49,10 @@ FULL, EVICTED, CORRUPT, UNRELATED, STALE_GRAPH = stores.STORE_STATES
 CRASHES = ("crash-active-read", "crash-successor-publication", "crash-queued-save", "crash-shutdown")
 # Appended after every declaration, so no frozen answer moves.
 SUCCESSOR_EDIT = b"\n// goplsd restart probe\n"
-KEY_CHANGES = ("key-change-tags", "key-change-embedded")
+KEY_CHANGES = ("key-change-tags", "key-change-api", "key-change-workspace", "key-change-sdk", "key-change-embedded")
 SCENARIOS = ("store-full", "store-evicted", "store-corrupt", "store-unrelated", "store-stale-graph",
              "default-store-unavailable", "explicit-store-invalid", "explicit-store-owned",
-             "offline-missing-module", *CRASHES, *KEY_CHANGES, "store-full-filesystem")
+             "offline-missing-module", "crash-stale-snapshot", *CRASHES, *KEY_CHANGES, "store-full-filesystem")
 # No source selects this tag, so adding it changes every package key and no answer.
 PROBE_TAG = "goplsdrestartprobe"
 # A file system the scenario fills must be dedicated and small enough to fill quickly.
@@ -62,6 +70,10 @@ SHUTDOWN_SECONDS = 10
 LOAD_FAILURE = "workspace_load_failed"
 HIDDEN = ".hidden-by-acceptance"
 COUNTERS = ("storeHits", "storeMisses", "storeErrors", "storedGraphs", "storedGraphMisses")
+API_QUERY = "restart-added-api"
+API_NAME = "GoplsdRestartProbe"
+API_USE = "var goplsdRestartProbeUse = " + API_NAME
+WORKSPACE_FIXTURE = oracle.ACCEPTANCE_SOURCES.with_name("acceptance-etcd-workspace.json")
 
 
 class Blocked(ValueError):
@@ -127,16 +139,16 @@ def startup_refusal(returncode, bound, stderr):
     return "PASS", None
 
 
-def module_root(answers):
-    """Return the module-cache directory of the first dependency an oracle answer resolves to."""
-    for operations in answers.values():
-        for spans in operations.values():
-            for root, path, *_ in spans:
-                parts = Path(path).parts
-                if root == "modcache" and parts and parts[0] != "cache":
-                    for index, part in enumerate(parts):
-                        if "@" in part:
-                            return Path(*parts[:index + 1])
+def module_root(answers, selected_sources=()):
+    """Prefer a dependency named by an answer, then use the resolved source graph."""
+    answer_files = ((root, path) for operations in answers.values() for spans in operations.values()
+                    for root, path, *_ in spans)
+    for root, path in chain(answer_files, sorted(selected_sources)):
+        parts = Path(path).parts
+        if root == "modcache" and parts and parts[0] != "cache":
+            for index, part in enumerate(parts):
+                if "@" in part:
+                    return Path(*parts[:index + 1])
     return None
 
 
@@ -210,9 +222,20 @@ def crash_point(name, status, reading=False):
     """
     if name == "crash-active-read":
         return reading and status.get("manager", {}).get("active", 0) > 0
-    if name == "crash-successor-publication":
-        return any(not entry.get("fresh", True) for entry in status.get("manager", {}).get("contexts") or [])
     return ((status.get("index") or {}).get("artifactStore") or {}).get("pending", 0) > 0
+
+
+def successor_publication_point(status, predecessor, marker):
+    """Require the reconciler's barrier and the still-unpublished predecessor."""
+    if not marker.is_file():
+        return False
+    parts = marker.read_text(encoding="utf-8").split()
+    if (len(parts) != 3 or parts[0] != predecessor["contextId"]
+            or int(parts[1]) <= predecessor["generation"] or int(parts[2]) != predecessor["backendEpoch"]):
+        raise Blocked("the successor publication barrier did not identify the expected generation")
+    return any(entry.get("indexed") and entry.get("state") == "loading"
+               and entry.get("fresh") is False and entry.get("identity") == predecessor
+               for entry in status.get("manager", {}).get("contexts") or [])
 
 
 def interrupted(error):
@@ -223,6 +246,24 @@ def interrupted(error):
     """
     message = str(error)
     return "did not become ready" in message or "exceeded the scenario deadline" in message
+
+
+def plan_successor_edit(root, name):
+    """Freeze the before and after digests without a checkout walk after the edit."""
+    manifest = guard.snapshot_checkout(root)
+    entry = manifest["entries"].get(name, {})
+    if entry.get("type") != "file":
+        raise Blocked("the successor edit needs a regular source file")
+    original = (root / name).read_bytes()
+    if hashlib.sha256(original).hexdigest() != entry["sha256"]:
+        raise Blocked("the source changed while planning the successor edit")
+    changed = original + SUCCESSOR_EDIT
+    entries = manifest["entries"] | {name: dict(entry, sha256=hashlib.sha256(changed).hexdigest())}
+    return manifest["sha256"], guard.manifest_digest(entries), changed
+
+
+def interrupted_client(background):
+    return {key: background[key] for key in ("error", "wrong") if key in background} | {"completed": "answers" in background}
 
 
 def epochs(status):
@@ -295,10 +336,23 @@ def kill_owned(owned):
                 pass
 
 
-def crash_verdict(name, background, orphans, restarted, before, project):
+def crash_verdict(name, background, orphans, restarted, before, project, crash_evidence=None):
     """Judge one crash from the interrupted client, owned children, and the next lifetime."""
     if background.get("wrong"):
         return "FAIL", "the interrupted client returned a wrong answer: " + background["wrong"]
+    crash_evidence = crash_evidence or {}
+    if name == "crash-active-read":
+        if "answers" in background:
+            return "BLOCKED", "the read completed, so SIGKILL did not interrupt it"
+        signal_at = crash_evidence.get("signalAt")
+        finished_at = background.get("finishedAt")
+        if (not crash_evidence.get("readOutstandingAtKill") or signal_at is None or finished_at is None
+                or finished_at <= signal_at):
+            return "BLOCKED", "the read was not proven outstanding when SIGKILL interrupted the daemon"
+    if name == "crash-queued-save" and (
+        not crash_evidence.get("writerHeld") or crash_evidence.get("pendingAtKill", 0) <= 0
+    ):
+        return "BLOCKED", "the store writer and queued saves were not both held at SIGKILL"
     if orphans:
         return "FAIL", f"owned children survived the killed daemon: {len(orphans)}"
     if restarted["index"].get("artifactStoreUnavailable"):
@@ -311,6 +365,42 @@ def crash_verdict(name, background, orphans, restarted, before, project):
     if restarted["project"] != project:
         return "FAIL", "the project registration did not survive the crash"
     return "PASS", None
+
+
+def kill_daemon(daemon):
+    """Return the daemon's exit code, whether SIGKILL ended it, and signal time."""
+    alive = daemon.poll() is None
+    signal_at = None
+    if alive:
+        try:
+            os.kill(daemon.pid, signal.SIGKILL)
+            signal_at = time.monotonic()
+        except ProcessLookupError:
+            alive = False
+    code = daemon.wait(timeout=30)
+    return code, alive and code == -signal.SIGKILL, signal_at
+
+
+def snapshot_request(root, query, token=None):
+    """Use a frozen probe's canonical URI and byte offset for a snapshot call."""
+    operation = query["operations"][0]
+    offset, _ = oracle.query_point(root, query)
+    item = {"operation": operation, "uri": (root / query["file"]).as_uri(), "byteOffset": offset}
+    if operation == "references":
+        item["includeDeclaration"] = query["includeDeclaration"]
+    arguments = {"queries": [item]}
+    if token is not None:
+        arguments["snapshot"] = token
+    return {"name": "goplsd_index_batch", "arguments": arguments}
+
+
+def stale_snapshot_refusal(result):
+    meta = result.get("_meta") or {}
+    code = (meta.get(indexed_scale.ERROR_META) or {}).get("code")
+    content = result.get("structuredContent") or {}
+    if result.get("isError") is not True or code != "stale_generation" or content.get("results"):
+        raise navigation.CandidateFailure("the restarted daemon did not refuse the old snapshot as stale_generation")
+    return code
 
 
 def key_change_verdict(baseline, changed, reverted, *, every_key):
@@ -330,7 +420,12 @@ def key_change_verdict(baseline, changed, reverted, *, every_key):
             return "FAIL", "the restart restored artifacts stored under the previous build tags"
         if not changed.get("storeMisses", 0):
             return "BLOCKED", "the restart looked up no stored artifact"
-        floor = 1
+        if baseline is not None:
+            if not baseline.get("storeHits", 0):
+                return "BLOCKED", "the unchanged restart restored no artifact"
+            floor = baseline["storeHits"]
+        else:
+            floor = 1
     else:
         if not baseline.get("storeHits", 0):
             return "BLOCKED", "the unchanged restart restored no artifact"
@@ -350,6 +445,62 @@ def embedded_asset(record):
         for name in sorted(files):
             return Path(files[name]["path"])
     return None
+
+
+def api_probe(name, original):
+    """Append a previously absent declaration and a use in a selected Go file."""
+    if API_NAME.encode() in original or b"goplsdRestartProbeUse" in original:
+        raise Blocked("the probe names already occur in the selected source")
+    addition = f"\nconst {API_NAME} = 1\n{API_USE}\n".encode()
+    query = {"id": API_QUERY, "file": name, "anchor": API_USE, "token": API_NAME,
+             "operations": ["definition", "references"], "includeDeclaration": True}
+    return original + addition, query
+
+
+def check_api_oracle(baseline, changed, name):
+    """Require the added declaration and use as well as all original answers."""
+    probe = changed.get(API_QUERY, {})
+    definition, references = probe.get("definition", []), probe.get("references", [])
+    original = {key: value for key, value in changed.items() if key != API_QUERY}
+    if (original != baseline or len(definition) != 1 or len(references) != 2 or definition[0] not in references
+            or {tuple(span[:2]) for span in references} != {("checkout", name)}):
+        raise Blocked("the independent API oracle did not see exactly the added declaration and use")
+    return probe
+
+
+def sdk_identity(go, env, timeout):
+    """Bind the physical Go SDK selected under the offline environment."""
+    settings = json.loads(scale.run(go, "env", "-json", "GOVERSION", "GOROOT", "GOHOSTOS", "GOHOSTARCH",
+                                    env=env, timeout=timeout))
+    root = Path(settings["GOROOT"]).resolve(strict=True)
+    name = "go.exe" if settings["GOHOSTOS"] == "windows" else "go"
+    if (root / "bin" / name).resolve(strict=True) != go.resolve(strict=True):
+        raise Blocked("pass the actual SDK executable, not a toolchain launcher")
+    return root, {"version": settings["GOVERSION"], "sha256": scale.digest(go),
+                  "host": settings["GOHOSTOS"] + "/" + settings["GOHOSTARCH"]}
+
+
+def selected_alternate_sdk(go, env, timeout):
+    """Use the verified physical SDK for both direct calls and PATH lookup."""
+    root, identity = sdk_identity(go, env, timeout)
+    physical = go.resolve(strict=True)
+    selected = dict(env, PATH=os.pathsep.join((str(physical.parent), env["PATH"])))
+    return root, identity, physical, selected
+
+
+def workspace_removal(original, patterns, modules, change):
+    """Remove exactly one pinned use entry and its directly listed package patterns."""
+    module = Path(change["module"])
+    line = change["before"].encode()
+    if (module.is_absolute() or ".." in module.parts or module.as_posix() != change["module"]
+            or module == Path(".") or change["module"] not in modules
+            or line != b"\t./" + module.as_posix().encode() + b"\n" or original.count(line) != 1):
+        raise Blocked("the workspace lacks the pinned use entry to remove")
+    remaining = [pattern for pattern in patterns
+                 if not Path(pattern.removeprefix("./").removesuffix("/...")).is_relative_to(module)]
+    if not remaining or remaining == patterns:
+        raise Blocked("the removed workspace module has no directly listed packages")
+    return original.replace(line, b"", 1), remaining, [name for name in modules if name != change["module"]]
 
 
 def given_artifacts(counts):
@@ -466,10 +617,36 @@ def store_bytes(store):
     return sum(entry.stat().st_size for entry in store.rglob("*") if entry.is_file())
 
 
+@contextmanager
+def hold_store_writer(store):
+    """Keep the disposable SQLite writer queued without changing the database."""
+    databases = [path for path in store.iterdir() if stores.STORE_DATABASE.fullmatch(path.name)]
+    if len(databases) != 1 or not databases[0].is_file() or databases[0].is_symlink():
+        raise Blocked("shutdown needs one existing, owned artifact database")
+    uri = databases[0].as_uri() + "?mode=rw"
+    try:
+        connection = sqlite3.connect(uri, timeout=1, uri=True)
+    except sqlite3.Error as error:
+        raise Blocked("could not open the owned database to hold its writer") from error
+    with closing(connection):
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as error:
+            raise Blocked("could not hold the owned database writer") from error
+        try:
+            yield
+        finally:
+            connection.rollback()
+
+
 def life_evidence(life, store=None):
     """Keep one lifetime's restore counters, timing, store size, and raw process samples."""
     answers = life["answers"]
-    return {"counters": {key: answers["counters"].get(key, 0) for key in (*COUNTERS, "typeChecks")},
+    observed = answers["counters"]
+    counters = {key: observed.get(key, 0) for key in (*COUNTERS, "typeChecks")}
+    counters.update({key: observed[key] for key in ("compilerExportLoads", "compilerExportBytes", "stageNanos")
+                     if key in observed})
+    return {"counters": counters,
             "firstCorrectAtMs": answers["firstCorrectAtMs"], "elapsedMs": answers["elapsedMs"],
             "retries": answers["retries"], "saved": life.get("saved"), "storeBytes": store_bytes(store),
             "runtime": life.get("runtime")}
@@ -526,47 +703,98 @@ def await_rebind(path, stale, daemon, timeout):
 
 
 @contextmanager
-def service(args, spec, env, root, trace, directory, store=None, before_attach=None):
+def service(args, spec, env, root, trace, directory, store=None, before_attach=None, *, crash=False, registered=None):
     """Run one daemon lifetime and one indexed MCP client in an owned runtime.
 
     before_attach runs after the daemon has opened its store and registered
     the project, and before a client makes it analyze and save packages.
+    A restart with registered set must load the previous registry unchanged.
 
     This follows navigation.product_session, but the caller keeps the runtime
     directory across lifetimes and may prepare it, as a restarted daemon would.
     """
-    config = directory / "project.json"
-    profile = {"goos": env["GOOS"], "goarch": env["GOARCH"], "cgo": env["CGO_ENABLED"], "gowork": env["GOWORK"],
-               "indexTests": spec["indexTests"], "tags": spec["tags"], "buildFlags": [env["GOFLAGS"]],
-               "env": spec.get("compilerEnvironment", {})}
-    scale.dump(config, {"root": str(root), "discovery": "git", "directoryFilters": spec.get("directoryFilters", []),
-                        "profiles": {"default": profile}})
     options = SimpleNamespace(**vars(args), artifact_store=store)
     # A killed daemon leaves its socket; serve() would take it for the new one.
     stale = socket_identity(directory / "broker.sock")
     with (tempfile.TemporaryFile() as log,
           scale_request_path.serve(options, directory, env, log, inventory_bytes=spec.get("maxInventoryBytes")) as daemon,
           trace.own(daemon.pid, "broker")):
+        engine = getattr(args, "engine", False)
+        if engine:
+            navigation.require_engine_command(daemon.args)
         if stale is not None:
             await_rebind(directory / "broker.sock", stale, daemon, args.timeout)
-        project = scale_request_path.control(options, directory, env, "project", "add", "--config", config)["id"]
+        if registered is None:
+            config = directory / "project.json"
+            profile = {"goos": env["GOOS"], "goarch": env["GOARCH"], "cgo": env["CGO_ENABLED"], "gowork": env["GOWORK"],
+                       "indexTests": spec["indexTests"], "tags": spec["tags"], "buildFlags": [env["GOFLAGS"]],
+                       "env": spec.get("compilerEnvironment", {})}
+            scale.dump(config, {"root": str(root), "discovery": "git", "directoryFilters": spec.get("directoryFilters", []),
+                                "profiles": {"default": profile}})
+            project = scale_request_path.control(options, directory, env, "project", "add", "--config", config)
+        else:
+            project = saved_project(options, directory, env, registered)
         if before_attach is not None:
             before_attach()
         command = [args.broker, "mcp", "--root", root, "--runtime-dir", directory, "--indexed"]
         with scale.process(command, env, root, "restart-indexed", trace.tree) as proc:
             peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=False)
-            trace.call("initialize", peer.initialize, root)
+
+            def check_engine(admission):
+                status = scale_request_path.control(options, directory, env, "status")
+                tree = navigation.process_tree(daemon.pid)
+                try:
+                    observed = navigation.verify_engine_session(status, tree)
+                    if observed["candidateSHA256"] != args.candidate_sha256:
+                        raise ValueError("the running engine differs from the standalone archive")
+                except ValueError as error:
+                    raise navigation.CandidateFailure(str(error)) from error
+                trace.engine_check = dict(observed, admission=admission)
+
+            initialized = False
             try:
+                trace.call("initialize", peer.initialize, root)
+                initialized = True
+                # Check before a deliberate kill. On a normal restart keep
+                # process inspection outside the first-answer interval.
+                if engine and crash:
+                    check_engine("accepted")
                 yield peer, daemon, project
             finally:
-                peer.close()
+                # Preserve a scenario failure when teardown also fails after
+                # the candidate exits. A successful body still needs its
+                # final engine identity check.
+                body_failed = sys.exc_info()[0] is not None
+                try:
+                    peer.close()
+                except Exception:
+                    if not body_failed:
+                        raise
+                if engine and not (crash and initialized):
+                    try:
+                        check_engine("accepted" if initialized else "refused")
+                    except Exception:
+                        if not body_failed:
+                            raise
+
+
+def saved_project(args, directory, env, registered):
+    """Verify persisted registration through a management read before attaching."""
+    try:
+        project = scale_request_path.control(args, directory, env, "project", "get", "--id", registered["id"])
+    except subprocess.CalledProcessError as error:
+        raise navigation.CandidateFailure("the previous project is unavailable after restart") from error
+    if project != registered or not project.get("available"):
+        raise navigation.CandidateFailure("the stored project registration changed after restart")
+    return project
 
 
 def refused_start(args, directory, env, store):
     """Start a service that must refuse store; return its verdict and stderr tail."""
-    command = [args.broker, "serve", "--runtime-dir", directory, "--config-dir", directory / "config",
-               "--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go,
-               "--experimental-artifact-store", store]
+    command = scale_request_path.serve_command(args, directory)
+    command.extend(("--experimental-artifact-store", store))
+    if getattr(args, "engine", False):
+        navigation.require_engine_command(command)
     with tempfile.TemporaryFile() as log:
         proc = subprocess.Popen(command, env=env, cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=log, start_new_session=True)
@@ -593,27 +821,74 @@ class Scenarios:
         self.expected, self.modules, self.work, self.layout = expected, modules, work, layout
         self.queries = expected["queries"]
 
-    def answers(self, peer, trace, directory, env=None, *, spec=None, tree=None, expected=None, previous=None):
+    def answers(self, peer, trace, directory, env=None, *, spec=None, tree=None, expected=None, previous=None,
+                measure_startup=False):
         """Answer every frozen query; with previous, only from a successor of that context identity."""
         root, environment, scope, files = tree or self.tree
         spec = spec or self.spec
+        expected = expected or self.expected
         maximum = edits.batch_limit(peer, spec, trace)
         return edits.read_index(self.args, peer, trace, (root, env or environment, scope, files), directory, spec,
-                                self.queries, expected or self.expected, self.modules, maximum, previous)
+                                expected["queries"], expected, expected.get("mainModules", self.modules), maximum, previous,
+                                measure_startup=measure_startup)
 
-    def life(self, directory, store=None, env=None, saves=False, *, spec=None, tree=None, expected=None):
+    def life(self, directory, store=None, env=None, saves=False, *, spec=None, tree=None, expected=None, registered=None,
+             measure_startup=False):
         """Answer every frozen query in one lifetime; with saves, stop only after the store drains."""
         tree = tree or self.tree
         env = env or tree[1]
         with runtime.Trace() as trace, \
-                service(self.args, spec or self.spec, env, tree[0], trace, directory, store) as (peer, _, project):
-            observed = self.answers(peer, trace, directory, env, spec=spec, tree=tree, expected=expected)
+                service(self.args, spec or self.spec, env, tree[0], trace, directory, store,
+                        registered=registered) as (peer, _, project):
+            observed = self.answers(peer, trace, directory, env, spec=spec, tree=tree, expected=expected,
+                                    measure_startup=measure_startup)
+            memory = stores.steady_memory(trace.tree) if measure_startup else None
             saved = indexed_scale.wait_for_saves(self.args, directory, env) if saves else None
             state = scale_request_path.control(self.args, directory, env, "status")
-        return {"answers": observed, "saved": saved, "index": state.get("index") or {}, "project": project,
-                "runtime": trace.record()}
+        result = {"answers": observed, "saved": saved, "index": state.get("index") or {}, "project": project,
+                  "runtime": trace.record()}
+        if memory is not None:
+            result["steadyMemorySamples"], result["steadyMemoryBytes"] = memory
+        return result
 
-    def store_states(self):
+    def paired_restart(self, mode):
+        """Prime Go and daemon caches symmetrically, then restart in the same owned runtime."""
+        enabled = mode == pairs.DEFAULT
+        arm_args = SimpleNamespace(**(vars(self.args) | {"no_artifact_store": not enabled}))
+        with owned_runtime() as directory:
+            caches = directory / "caches"
+            home = caches / "home"
+            home.mkdir(parents=True, mode=0o700)
+            env = dict(self.env, HOME=str(home), XDG_CACHE_HOME=str(caches / "xdg"),
+                       GOCACHE=str(caches / "go-build"), GOPLSCACHE=str(caches / "gopls"))
+            env.pop("GOPLSD_ARTIFACT_STORE", None)
+            arm = Scenarios(arm_args, self.spec, env, self.tree, self.expected, self.modules, self.work, self.layout)
+            path = directory / "artifacts"
+            with indexed_scale.StoreFiles(path) as warm_files:
+                filled = arm.life(directory, env=env, saves=enabled)
+            saved = filled["saved"] or {}
+            if enabled and (not saved.get("saved") or saved.get("failed") or saved.get("dropped")):
+                raise navigation.CandidateFailure("the default store did not leave a drained and saved first lifetime")
+            if not enabled and (path.exists() or filled["index"].get("artifactStore") is not None):
+                raise navigation.CandidateFailure("the explicitly disabled arm opened the artifact store")
+            load_before = runtime.reference_start(self.args.max_reference_load1, self.args.reference_wait_seconds, mode)
+            with indexed_scale.StoreFiles(path) as measured_files:
+                restarted = arm.life(directory, env=env, registered=filled["project"], measure_startup=True)
+            index = restarted["answers"]["counters"]
+            if enabled and (index.get("storeErrors") or not index.get("storeHits") or restarted["index"].get("artifactStoreUnavailable")):
+                raise navigation.CandidateFailure("restart did not restore intact artifacts from the default store")
+            if not enabled and (path.exists() or restarted["index"].get("artifactStore") is not None
+                                or any(index.get(key) for key in COUNTERS)):
+                raise navigation.CandidateFailure("restart used persistence in the explicitly disabled arm")
+            return {"status": "PASS", "mode": mode, "startup": restarted["answers"]["startup"],
+                    "firstCorrectAtMs": restarted["answers"]["firstCorrectAtMs"],
+                    "steadyMemorySamples": restarted["steadyMemorySamples"],
+                    "steadyMemoryBytes": restarted["steadyMemoryBytes"],
+                    "hostLoadAverage": {"before": load_before, "after": os.getloadavg()},
+                    "priming": life_evidence(filled), "restart": life_evidence(restarted, path),
+                    "primingStoreFiles": warm_files.report(), "restartStoreFiles": measured_files.report()}
+
+    def store_states(self, states=stores.STORE_STATES):
         """Fill an explicit store, then restart over each damaged copy of it."""
         results = {}
         store = self.work / "store"
@@ -625,7 +900,7 @@ class Scenarios:
             raise Blocked("the first lifetime did not leave a drained artifact store")
         full = self.work / "store-full"
         shutil.copytree(store, full)
-        for state in stores.STORE_STATES:
+        for state in states:
             name = "store-" + state
             if state == STALE_GRAPH and (skipped := stale_graph_precondition(saved, self.spec)):
                 results[name] = {"status": skipped[0], "reason": skipped[1], "filled": life_evidence(filled, full)}
@@ -659,7 +934,7 @@ class Scenarios:
             if not reason:
                 return {"status": "FAIL", "reason": "a non-private default store was not reported as unavailable"}
             default.chmod(0o700)
-            recovered = self.life(directory, env=env, saves=True)
+            recovered = self.life(directory, env=env, saves=True, registered=degraded["project"])
         if recovered["index"].get("artifactStoreUnavailable") or not (recovered["saved"] or {}).get("saved"):
             return {"status": "FAIL", "reason": "the next start did not retry and use the repaired default store"}
         if recovered["project"] != degraded["project"]:
@@ -703,7 +978,7 @@ class Scenarios:
 
     def offline_missing_module(self):
         """A missing dependency fails offline without a download; external repair restores service."""
-        module = module_root(self.expected["answers"])
+        module = module_root(self.expected["answers"], self.tree[3])
         if module is None:
             return {"status": "NOT APPLICABLE", "reason": "the profile resolves no module-cache dependency"}
         cache = self.work / "modcache"
@@ -731,6 +1006,63 @@ class Scenarios:
         with owned_runtime() as directory:
             self.life(directory, tree=tree)
         return {"status": "PASS", "reason": None, "module": module.as_posix(), "refusal": code}
+
+    def checked_snapshot(self, peer, trace, query, token=None):
+        """Require one correct indexed reply and bind the returned capability to its epoch."""
+        root, _, scope, files = self.tree
+        client = indexed_scale.IndexedMCP(peer, root, indexed_scale.INDEXED_SNAPSHOT, self.spec["target"])
+        client.snapshot = token
+        arguments = snapshot_request(root, query, token)
+        result = trace.call("snapshot-probe", peer.call, "tools/call", arguments, probe=query["id"])
+        try:
+            payload = client.decode_call(result)
+            hits, = payload["results"]
+            answer = [list(span) for span in navigation.normalized_locations(scope, files, hits["locations"])]
+        except (KeyError, ValueError, TypeError) as error:
+            raise navigation.CandidateFailure("the broker did not return a valid indexed snapshot answer") from error
+        operation = query["operations"][0]
+        if answer != self.expected["answers"][query["id"]][operation]:
+            raise navigation.CandidateFailure("the indexed snapshot answer differs from the frozen oracle")
+        return client.identity, client.snapshot
+
+    def stale_snapshot_after_crash(self):
+        """Replay a real snapshot capability after killing and restarting its publisher."""
+        if os.name == "nt":
+            return {"status": "NOT APPLICABLE", "reason": "the scenario uses POSIX process signals"}
+        root = self.tree[0]
+        query = self.queries[0]
+        store = self.work / "snapshot-store"
+        store.mkdir(mode=0o700)
+        with owned_runtime() as directory:
+            with runtime.Trace() as trace, \
+                    service(self.args, self.spec, self.env, root, trace, directory, store, crash=True) as (peer, daemon, project):
+                original = self.answers(peer, trace, directory)
+                before, token = self.checked_snapshot(peer, trace, query)
+                bound, _ = self.checked_snapshot(peer, trace, query, token)
+                if original["identity"] != before or bound != before:
+                    raise navigation.CandidateFailure("the captured snapshot does not replay in its own generation")
+                saves = indexed_scale.wait_for_saves(self.args, directory, self.env)
+                if not saves.get("saved") or saves.get("failed") or saves.get("dropped"):
+                    raise Blocked("the first lifetime did not leave a drained artifact store")
+                owned = owned_processes(daemon.pid)
+                os.kill(daemon.pid, signal.SIGKILL)
+                daemon.wait(timeout=30)
+                orphans = survivors(owned, ORPHAN_SECONDS)
+                kill_owned(orphans)
+            with runtime.Trace() as trace, \
+                    service(self.args, self.spec, self.env, root, trace, directory, store, registered=project) as (peer, _, saved):
+                current = self.answers(peer, trace, directory)
+                response = trace.call("old-snapshot", peer.call, "tools/call", snapshot_request(root, query, token))
+                refusal = stale_snapshot_refusal(response)
+                after, fresh_token = self.checked_snapshot(peer, trace, query)
+                state = scale_request_path.control(self.args, directory, self.env, "status")
+        if after != current["identity"] or fresh_token == token or not current["counters"].get("storeHits"):
+            raise navigation.CandidateFailure("the restart did not serve a new snapshot from the reopened store")
+        lifetime = {"answers": current, "index": state.get("index") or {}, "project": saved, "runtime": trace.record()}
+        verdict, reason = crash_verdict("crash-stale-snapshot", {}, orphans, lifetime, {before["backendEpoch"]}, project)
+        return {"status": verdict, "reason": reason, "oldSnapshotRefusal": refusal, "initialSnapshotReplay": "verified",
+                "freshAfterRefusal": True, "ownedChildren": len(owned), "orphans": len(orphans),
+                "identities": {"beforeCrash": before, "restarted": after}, "restart": life_evidence(lifetime, store)}
 
     def begin_shutdown(self, directory, daemon, seconds=SHUTDOWN_SECONDS):
         """Request shutdown; record whether the daemon withdrew its listener and still runs.
@@ -762,25 +1094,46 @@ class Scenarios:
         if successor:
             # The edit stays for the restart; it must not reach the prepared fixture.
             tree = self.disposable_tree(name + "-checkout")
-            expected = dict(expected, checkoutSHA256=guard.snapshot_checkout(tree[0])["sha256"])
+            file = self.queries[0]["file"]
+            original, changed, edit = plan_successor_edit(tree[0], file)
+            expected = dict(expected, checkoutSHA256=original)
         background = {}
         with owned_runtime() as directory:
-            with runtime.Trace() as trace, \
-                    service(self.args, self.spec, tree[1], tree[0], trace, directory, store) as (peer, daemon, project):
+            with runtime.Trace() as trace, ExitStack() as lifetime, ExitStack() as faults:
+                # The store is open before attachment and may drain faster than
+                # the crash point. Hold its writer through the kill, and
+                # release it before the restarted lifetime tries to open it.
+                before_attach = None
+                writer_held = name in ("crash-shutdown", "crash-queued-save")
+                if writer_held:
+                    before_attach = partial(faults.enter_context, hold_store_writer(store))
+                service_env = tree[1]
+                barrier = None
                 if successor:
-                    self.answers(peer, trace, directory, tree=tree, expected=expected)
-                    edited = tree[0] / self.queries[0]["file"]
-                    edited.write_bytes(edited.read_bytes() + SUCCESSOR_EDIT)
-                    expected = dict(expected, checkoutSHA256=guard.snapshot_checkout(tree[0])["sha256"])
+                    barrier = directory / "successor-publication"
+                    barrier.mkdir(mode=0o700)
+                    service_env = dict(service_env, GOPLSD_TEST_SUCCESSOR_PUBLICATION_BARRIER=str(barrier))
+                peer, daemon, project = lifetime.enter_context(service(
+                    self.args, self.spec, service_env, tree[0], trace, directory, store, before_attach, crash=True))
+                predecessor = None
+                if successor:
+                    prior = self.answers(peer, trace, directory, tree=tree, expected=expected)
+                    predecessor = prior["identity"]
+                    expected = dict(expected, checkoutSHA256=changed)
 
                 def read():
                     try:
-                        background["answers"] = self.answers(peer, trace, directory, tree=tree, expected=expected)["answers"]
+                        background["answers"] = self.answers(peer, trace, directory, tree=tree, expected=expected,
+                                                             previous=predecessor)["answers"]
                     except navigation.CandidateFailure as error:
                         background["error" if interrupted(error) else "wrong"] = str(error)
                     except Exception as error:  # The killed daemon may break the client in any way.
                         background["error"] = f"{type(error).__name__}: {error}"
+                    finally:
+                        background["finishedAt"] = time.monotonic()
                 worker = threading.Thread(target=read, daemon=True)
+                if successor:
+                    edits.write_files(tree[0], {file: edit}, atomic=True)
                 worker.start()
                 status = outstanding = shutdown = None
                 deadline = time.monotonic() + self.args.timeout
@@ -790,44 +1143,77 @@ class Scenarios:
                     current = scale_request_path.control(self.args, directory, tree[1], "status")
                     # A read still running after the sample was outstanding throughout it.
                     outstanding = worker.is_alive()
-                    if crash_point(name, current, outstanding):
+                    reached = (successor_publication_point(current, predecessor, barrier / "reached") if successor
+                               else crash_point(name, current, outstanding))
+                    if reached:
                         status = current
                         break
-                    if finished:
+                    if finished and (not successor or "wrong" in background):
                         break
-                    time.sleep(.05)
+                    time.sleep(.005 if successor else .05)
                 if status is None:
                     worker.join(self.args.timeout)
-                    return {"status": "BLOCKED", "reason": "the daemon never reached the crash point"}
+                    verdict = "FAIL" if "wrong" in background else "BLOCKED"
+                    reason = background.get("wrong", "the daemon never reached an observed crash point")
+                    return {"status": verdict, "reason": reason, "interruptedClient": interrupted_client(background)}
+                barrier_identity = (barrier / "reached").read_text(encoding="utf-8").strip() if successor else None
                 owned = owned_processes(daemon.pid)
                 if name == "crash-shutdown":
                     shutdown = self.begin_shutdown(directory, daemon)
+                    shutdown["writerHeld"] = writer_held
                     if not shutdown["began"]:
                         worker.join(self.args.timeout)
                         return {"status": "BLOCKED", "shutdown": shutdown,
                                 "reason": "shutdown did not withdraw the listener while the daemon still ran"}
-                os.kill(daemon.pid, signal.SIGKILL)
-                daemon.wait(timeout=30)
+                pending_at_kill = None
+                if name == "crash-queued-save":
+                    status = scale_request_path.control(self.args, directory, tree[1], "status")
+                    pending_at_kill = ((status.get("index") or {}).get("artifactStore") or {}).get("pending", 0)
+                    if pending_at_kill <= 0:
+                        worker.join(self.args.timeout)
+                        return {"status": "BLOCKED", "reason": "the held store had no queued save before SIGKILL"}
+                if successor and not (barrier / "reached").is_file():
+                    worker.join(self.args.timeout)
+                    return {"status": "BLOCKED", "reason": "the publication barrier was released before SIGKILL"}
+                read_outstanding_at_kill = worker.is_alive() if name == "crash-active-read" else None
+                daemon_exit_code, killed, signal_at = kill_daemon(daemon)
                 worker.join(self.args.timeout)
                 orphans = survivors(owned, ORPHAN_SECONDS)
                 kill_owned(orphans)
+                if not killed:
+                    return {"status": "BLOCKED", "reason": "SIGKILL did not terminate the live daemon",
+                            "daemonExitCode": daemon_exit_code}
             try:
-                restarted = self.life(directory, store, saves=True, tree=tree, expected=expected)
-            except (RuntimeError, TimeoutError, subprocess.SubprocessError) as error:
+                restarted = self.life(directory, store, saves=True, tree=tree, expected=expected, registered=project)
+            except (navigation.CandidateFailure, RuntimeError, TimeoutError, subprocess.SubprocessError) as error:
                 # Stale locks, sockets or children left by the kill must not stop the next start.
                 return {"status": "FAIL", "reason": f"the service did not restart after the crash: {error}",
                         "ownedChildren": len(owned), "orphans": len(orphans)}
-        verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status), project)
+        crash_evidence = {"readOutstandingAtKill": read_outstanding_at_kill, "signalAt": signal_at,
+                          "writerHeld": writer_held, "pendingAtKill": pending_at_kill}
+        verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status), project, crash_evidence)
         result = {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
-                  "interruptedClient": {key: background[key] for key in ("error", "wrong") if key in background}
-                                       | {"completed": "answers" in background},
+                  "interruptedClient": interrupted_client(background),
+                  "daemonExitCode": daemon_exit_code,
                   "crashStatus": {"manager": {key: status["manager"].get(key) for key in ("pending", "active", "queued")},
                                   "artifactStore": (status.get("index") or {}).get("artifactStore"),
-                                  "readOutstanding": outstanding},
+                                  "indexBusySlots": (status.get("index") or {}).get("busySlots"),
+                                  "readOutstanding": outstanding,
+                                  "readOutstandingAtKill": read_outstanding_at_kill,
+                                  "writerHeld": writer_held,
+                                  "pendingAtKill": pending_at_kill},
                   # The identities the epoch check compares, so a reused one can be read from the result.
                   "identities": {"beforeCrash": [entry.get("identity") for entry in status["manager"].get("contexts") or []],
                                  "restarted": restarted["answers"]["identity"]},
                   "restart": life_evidence(restarted, store)}
+        if successor:
+            result["crashStatus"]["successorPredecessor"] = predecessor
+            result["crashStatus"]["publicationBarrier"] = {
+                "phase": "validated-successor-before-manager-publication",
+                "identity": barrier_identity,
+            }
+        if getattr(self.args, "engine", False):
+            result["crashStatus"]["engineCheck"] = trace.engine_check
         if shutdown is not None:
             result["shutdown"] = shutdown
         return result
@@ -851,6 +1237,105 @@ class Scenarios:
             with owned_runtime() as directory:
                 lives[life] = self.life(directory, store, saves=saves, spec=spec)
         return self.key_change(lives, store, every_key=True)
+
+    def key_change_workspace(self):
+        """Restart across the pinned etcd membership edit without re-registering the project."""
+        fixture = json.loads(WORKSPACE_FIXTURE.read_text(encoding="utf-8"))
+        source = self.layout.source
+        if source["corpus"] != fixture["corpus"] or self.spec["profileID"] != fixture["workspaceProfile"]:
+            return {"status": "NOT APPLICABLE", "reason": "the profile has no pinned workspace mutation"}
+        if source["revision"] != fixture["revision"] or self.modules != fixture["workspace"]["mainModules"]:
+            raise Blocked("the workspace mutation fixture differs from the prepared profile")
+        _, modules, _ = profiles.load_recipe(source, self.spec["profileID"])
+        tree = self.disposable_tree("workspace-membership")
+        root, env, scope, _ = tree
+        workspace = root / "go.work"
+        if Path(env["GOWORK"]) != workspace:
+            raise Blocked("the workspace mutation requires the checkout's committed go.work")
+        original = workspace.read_bytes()
+        change = fixture["workspaceChanges"]["removeUse"]
+        changed, patterns, remaining = workspace_removal(original, self.layout.patterns, modules, change)
+        store = self.work / "workspace-store"
+        store.mkdir(mode=0o700)
+        with owned_runtime() as directory:
+            filled = self.life(directory, store, saves=True, tree=tree)
+            registered = filled["project"]
+            baseline = self.life(directory, store, tree=tree, registered=registered)
+            try:
+                edits.write_files(root, {"go.work": changed}, atomic=True)
+                expected, updated_files, observed = self.removed_workspace_oracle(tree, patterns, remaining)
+                updated_tree = root, env, scope, updated_files
+                edited = self.life(directory, store, saves=True, tree=updated_tree, expected=expected, registered=registered)
+            finally:
+                edits.write_files(root, {"go.work": original}, atomic=True)
+            reverted = self.life(directory, store, tree=tree, registered=registered)
+        lives = {"filled": filled, "baseline": baseline, "changed": edited, "reverted": reverted}
+        result = self.key_change(lives, store, every_key=False)
+        result["workspaceChange"] = {
+            "fixtureSHA256": scale.digest(WORKSPACE_FIXTURE), "removedModule": change["module"], "path": "go.work",
+            "beforeSHA256": hashlib.sha256(original).hexdigest(), "afterSHA256": hashlib.sha256(changed).hexdigest(),
+            "mainModules": {name: life["answers"]["mainModules"] for name, life in lives.items()},
+            "oracleMainModules": observed, "oracleAnswers": expected["answers"],
+            "checkoutSHA256": expected["checkoutSHA256"], "projectRegistrationRetained": True,
+        }
+        return result
+
+    def removed_workspace_oracle(self, tree, patterns, modules):
+        """Bind the edited checkout to independently selected packages and answers."""
+        root, env, scope, _ = tree
+        with owned_runtime() as directory, guard.read_only_checkout(root) as checkout, runtime.Trace() as trace:
+            oracle_env = dict(env, GOCACHE=str(directory / "go-build"), GOPLSCACHE=str(directory / "gopls-cache"))
+            observed = profiles.main_modules(self.args.go, root, root, oracle_env, modules, self.args.timeout)
+            packages = oracle_test_scope.graph(self.args.go, root, oracle_env, patterns, self.spec["tags"],
+                                               self.args.timeout, tests=self.spec["indexTests"])
+            files = scope.selected_sources(packages, self.spec["indexTests"])
+            answers = edits.oracle_answers(self.args, oracle_env, root, scope, files, trace, self.queries, self.spec, directory)
+        if answers != self.expected["answers"]:
+            raise Blocked("the remaining workspace probes no longer match their pinned answers")
+        expected = dict(self.expected, answers=answers, checkoutSHA256=checkout["afterSHA256"], mainModules=len(observed))
+        return expected, files, observed
+
+    def key_change_sdk(self):
+        """Restart with the same store and checkout under a different supported SDK."""
+        alternate = getattr(self.args, "alternate_go", None)
+        if alternate is None:
+            status = "BLOCKED" if getattr(self.args, "scenario", None) else "NOT APPLICABLE"
+            return {"status": status, "reason": "no alternate analysis SDK was supplied"}
+        root, env, _, _ = self.tree
+        _, primary = sdk_identity(self.args.go, env, self.args.timeout)
+        alt_root, secondary, physical_alternate, alt_env = selected_alternate_sdk(alternate, env, self.args.timeout)
+        if secondary["sha256"] == primary["sha256"] or secondary["version"] == primary["version"]:
+            raise Blocked("the alternate analysis SDK must be a different Go release")
+        if secondary["host"] != primary["host"]:
+            raise Blocked("the alternate analysis SDK must run on the same host target")
+        scope = oracle_test_scope.Scope(self.layout.roots, self.layout.fixed | {"sdk": alt_root})
+        alt_args = SimpleNamespace(**(vars(self.args) | {"go": physical_alternate}))
+        with owned_runtime() as directory, guard.read_only_checkout(root) as checkout, runtime.Trace() as trace:
+            oracle_env = dict(alt_env, GOCACHE=str(directory / "go-build"), GOPLSCACHE=str(directory / "gopls-cache"))
+            packages = oracle_test_scope.graph(physical_alternate, root, oracle_env, self.layout.patterns, self.spec["tags"],
+                                               self.args.timeout, tests=self.spec["indexTests"])
+            files = scope.selected_sources(packages, self.spec["indexTests"])
+            answers = edits.oracle_answers(alt_args, oracle_env, root, scope, files, trace, self.queries, self.spec, directory)
+        expected = dict(self.expected, answers=answers, checkoutSHA256=checkout["afterSHA256"])
+        alt_tree = root, alt_env, scope, files
+        alt = Scenarios(alt_args, self.spec, alt_env, alt_tree, expected, self.modules, self.work, self.layout)
+        store = self.work / "sdk-store"
+        store.mkdir(mode=0o700)
+        with owned_runtime() as directory:
+            filled = self.life(directory, store, saves=True)
+            registered = filled["project"]
+            baseline = self.life(directory, store, registered=registered)
+            changed = alt.life(directory, store, saves=True, registered=registered)
+            reverted = self.life(directory, store, registered=registered)
+        if sdk_identity(physical_alternate, alt_env, self.args.timeout)[1] != secondary:
+            raise Blocked("the alternate analysis SDK changed during the scenario")
+        lives = {"filled": filled, "baseline": baseline, "changed": changed, "reverted": reverted}
+        result = self.key_change(lives, store, every_key=True)
+        if changed["answers"]["counters"].get("storedGraphs", 0):
+            result.update(status="FAIL", reason="the alternate SDK restored a graph recorded under the primary SDK")
+        result["sdkChange"] = {"primary": primary, "alternate": secondary, "oracleAnswers": answers,
+                               "checkoutSHA256": checkout["afterSHA256"], "projectRegistrationRetained": True}
+        return result
 
     def disposable_tree(self, name):
         """Clone the prepared checkout into the work tree, so a scenario may edit it."""
@@ -968,25 +1453,62 @@ class Scenarios:
         if asset is None:
             return {"status": "NOT APPLICABLE", "reason": "the profile selects no embedded input"}
         tree = self.disposable_tree("embedded")
-        path = tree[0] / asset
-        original = path.read_bytes()
-        unchanged = dict(self.expected, checkoutSHA256=guard.snapshot_checkout(tree[0])["sha256"])
-        store = self.work / "key-embedded"
+        original = (tree[0] / asset).read_bytes()
+        return dict(self.key_change_file(tree, asset.as_posix(), original, original + b"\n", "key-embedded"),
+                    asset=asset.as_posix())
+
+    def key_change_api(self):
+        """Restart after a package gains an exported declaration, then revert it."""
+        name = next((query["file"] for query in self.queries if query["file"].endswith(".go")
+                     and not query["file"].endswith("_test.go") and not guard.protected(query["file"])), None)
+        if name is None or any(query["id"] == API_QUERY for query in self.queries):
+            raise Blocked("the profile needs a production Go probe and a free API probe identifier")
+        tree = self.disposable_tree("api")
+        original = (tree[0] / name).read_bytes()
+        changed, query = api_probe(name, original)
+        return self.key_change_file(tree, name, original, changed, "key-api", query=query)
+
+    def key_change_file(self, tree, name, original, changed_bytes, store_name, *, query=None):
+        """Fill, restart, edit one owned file, restart, and repeat after the revert."""
+        root, env, scope, files = tree
+        before = guard.snapshot_checkout(root)
+        entry = before["entries"].get(name, {})
+        original_digest = hashlib.sha256(original).hexdigest()
+        if entry.get("type") != "file" or entry.get("sha256") != original_digest:
+            raise Blocked("the mutation needs a stable regular file in the checkout")
+        after = hashlib.sha256(changed_bytes).hexdigest()
+        mutated_entries = before["entries"] | {name: dict(entry, sha256=after)}
+        unchanged = dict(self.expected, checkoutSHA256=before["sha256"])
+        changed = dict(self.expected, checkoutSHA256=guard.manifest_digest(mutated_entries))
+        store = self.work / store_name
         store.mkdir(mode=0o700)
         lives = {}
+        api = None
         for life in ("filled", "baseline"):
             with owned_runtime() as directory:
                 lives[life] = self.life(directory, store, saves=True, tree=tree, expected=unchanged)
         try:
-            path.write_bytes(original + b"\n")
-            changed = dict(self.expected, checkoutSHA256=guard.snapshot_checkout(tree[0])["sha256"])
+            edits.write_files(root, {name: changed_bytes}, atomic=True)
+            if query is not None:
+                queries = [*self.queries, query]
+                with owned_runtime() as directory, runtime.Trace() as trace:
+                    oracle_env = dict(env, GOCACHE=str(directory / "go-build"), GOPLSCACHE=str(directory / "gopls-cache"))
+                    edits.native_diagnostics(self.args, oracle_env, root, {"files": [name]})
+                    answers = edits.oracle_answers(self.args, oracle_env, root, scope, files, trace,
+                                                   queries, self.spec, directory)
+                api = check_api_oracle(self.expected["answers"], answers, name)
+                changed.update(queries=queries, answers=answers)
             with owned_runtime() as directory:
                 lives["changed"] = self.life(directory, store, saves=True, tree=tree, expected=changed)
         finally:
-            path.write_bytes(original)
+            edits.write_files(root, {name: original}, atomic=True)
         with owned_runtime() as directory:
             lives["reverted"] = self.life(directory, store, tree=tree, expected=unchanged)
-        return dict(self.key_change(lives, store, every_key=False), asset=asset.as_posix())
+        result = self.key_change(lives, store, every_key=False)
+        result["mutation"] = {"path": name, "beforeSHA256": original_digest, "afterSHA256": after}
+        if api is not None:
+            result["apiOracle"] = {"query": query, "answer": api}
+        return result
 
 
 def verify_inputs(args, expected, prepared, spec_path):
@@ -1030,7 +1552,7 @@ def bound_profile(args, work):
             query["file"] = Path(query["file"]).relative_to(prefix).as_posix()
         expected = {"answers": oracle_record["answers"], "queries": queries,
                     "checkoutSHA256": guard.snapshot_checkout(root)["sha256"]}
-        layout = SimpleNamespace(repository=repository, revision=source["revision"], roots=roots, fixed=fixed,
+        layout = SimpleNamespace(repository=repository, source=source, revision=source["revision"], roots=roots, fixed=fixed,
                                  patterns=patterns, checkoutSHA256=observed["beforeSHA256"], oracle=oracle_record)
         yield SimpleNamespace(spec=spec, env=env, tree=(root, env, scope, files), expected=expected, layout=layout,
                               source=source, observed=observed, repository=repository)
@@ -1040,12 +1562,18 @@ def run(args, work, result):
     with bound_profile(args, work) as bound:
         spec, env, source, observed, repository = bound.spec, bound.env, bound.source, bound.observed, bound.repository
         scenarios = Scenarios(args, spec, env, bound.tree, bound.expected, args.main_modules, work, bound.layout)
+        result.update(checkout=observed, corpus=source["corpus"], sourceRevision=source["revision"],
+                      scopeSHA256=scale.digest(args.scope), oracleSHA256=scale.digest(args.oracle),
+                      system=runtime.observed_system(args.go, repository))
+        if args.store_pairs:
+            pairs.measure(args, scenarios, result)
+            return
         selected = args.scenario or SCENARIOS
         wanted = [name for name in selected if name.startswith("store-") and name != "store-full-filesystem"]
         if wanted:
             result["stage"] = "store states"
             try:
-                states = scenarios.store_states()
+                states = scenarios.store_states([name.removeprefix("store-") for name in wanted])
             except navigation.CandidateFailure as error:
                 states = dict.fromkeys(wanted, {"status": "FAIL", "reason": str(error)})
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -1054,7 +1582,8 @@ def run(args, work, result):
         for name, method in (("default-store-unavailable", scenarios.default_store_unavailable),
                              ("explicit-store-invalid", scenarios.explicit_store_invalid),
                              ("explicit-store-owned", scenarios.explicit_store_owned),
-                             ("offline-missing-module", scenarios.offline_missing_module)):
+                             ("offline-missing-module", scenarios.offline_missing_module),
+                             ("crash-stale-snapshot", scenarios.stale_snapshot_after_crash)):
             if name not in selected:
                 continue
             result["stage"] = name
@@ -1065,7 +1594,9 @@ def run(args, work, result):
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 result["scenarios"][name] = {"status": "BLOCKED", "reason": str(error)}
         methods = {name: (lambda name=name: scenarios.crash(name)) for name in CRASHES}
-        methods.update({"key-change-tags": scenarios.key_change_tags, "key-change-embedded": scenarios.key_change_embedded,
+        methods.update({"key-change-tags": scenarios.key_change_tags, "key-change-api": scenarios.key_change_api,
+                        "key-change-workspace": scenarios.key_change_workspace, "key-change-sdk": scenarios.key_change_sdk,
+                        "key-change-embedded": scenarios.key_change_embedded,
                         "store-full-filesystem": scenarios.store_full_filesystem})
         for name, method in methods.items():
             if name not in selected:
@@ -1077,37 +1608,96 @@ def run(args, work, result):
                 result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 result["scenarios"][name] = {"status": "BLOCKED", "reason": str(error)}
-    result.update(checkout=observed, corpus=source["corpus"], sourceRevision=source["revision"],
-                  scopeSHA256=scale.digest(args.scope), oracleSHA256=scale.digest(args.oracle),
-                  candidateSHA256=scale.digest(args.broker), system=runtime.observed_system(args.go, repository))
+
+
+def add_candidate_options(parser):
+    """Use one candidate contract for prepared-profile scenarios."""
+    parser.add_argument("--broker", type=scale.absolute_program)
+    parser.add_argument("--backend", type=scale.absolute_program)
+    parser.add_argument("--backend-manifest", dest="manifest", type=Path)
+    acceptance_suite.add_engine_options(parser)
+    parser.add_argument("--archive", type=Path, help="standalone broker archive for --engine")
+    parser.add_argument("--sha256", help="expected SHA-256 of the standalone archive")
+
+
+def validate_candidate_options(parser, args):
+    acceptance_suite.validate_engine_options(parser, args)
+    native = (args.broker, args.backend, args.manifest)
+    if args.engine:
+        if any(native) or not args.archive or not args.sha256:
+            parser.error("--engine requires --archive and --sha256 and forbids --broker, --backend and --backend-manifest")
+    else:
+        if not all(native) or args.archive is not None or args.sha256 is not None:
+            parser.error("native runs require --broker, --backend and --backend-manifest and take no archive")
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+        args.manifest = args.manifest.resolve(strict=True)
+
+
+def bind_candidate(args, work, result):
+    if args.engine:
+        result["arm"] = navigation.ENGINE_ARM
+        revision, args.go, _, identity = acceptance_suite.unpack_candidate(args, work)
+        args.manifest = args.backend_manifest  # Only for the independent oracle in verify_inputs.
+        args.candidate_sha256 = identity["candidateSHA256"]
+        result.update(identity, candidateRevision=revision)
+    else:
+        result["candidateSHA256"] = scale.digest(args.broker)
+        result["backendSHA256"] = scale.digest(args.backend)
+    result["backendManifestSHA256"] = scale.digest(args.manifest)
+
+
+def verify_candidate(args, result):
+    """Refuse a change to any bound executable before reporting or freezing results."""
+    inputs = [("candidateSHA256", args.broker), ("backendSHA256", args.backend),
+              ("backendManifestSHA256", args.manifest)]
+    if args.engine:
+        inputs.append(("sdkSHA256", args.go))
+    for key, path in inputs:
+        if result[key] != scale.digest(path):
+            raise Blocked(f"the scenario input changed during the run ({key})")
 
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("prepared", "scope", "oracle", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    add_candidate_options(parser)
     parser.add_argument("--main-modules", type=int, required=True, help="main modules the prepared profile selects")
     parser.add_argument("--scenario", choices=SCENARIOS, action="append")
+    parser.add_argument("--store-pairs", action="store_true", help="compare five default-store and explicitly disabled restarts")
+    parser.add_argument("--max-reference-load1", type=float, help="frozen starting host load limit for a reference comparison")
+    parser.add_argument("--reference-wait-seconds", type=int,
+                        help="maximum idle wait before each timed restart (defaults to --timeout)")
     parser.add_argument("--small-filesystem", type=Path,
                         help="an empty, dedicated mount of at most 256 MiB that store-full-filesystem may fill")
     parser.add_argument("--go", default="go")
+    parser.add_argument("--alternate-go", type=scale.absolute_program,
+                        help="physical executable of a second supported SDK for key-change-sdk")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     if args.timeout <= 0 or args.main_modules <= 0 or args.scenario and len(args.scenario) != len(set(args.scenario)):
         parser.error("--timeout and --main-modules must be positive and each scenario must be unique")
-    args.go = scale.resolve_go(scale.absolute_program(args.go))
-    args.manifest = args.manifest.resolve(strict=True)
+    validate_candidate_options(parser, args)
+    if args.store_pairs and (not args.engine or args.scenario or args.small_filesystem or args.alternate_go or args.output.exists()):
+        parser.error("--store-pairs requires --engine, a new output path and no other recovery lanes")
+    if args.max_reference_load1 is not None and (not args.store_pairs or not pairs.nonnegative(args.max_reference_load1)):
+        parser.error("--max-reference-load1 needs --store-pairs and a finite nonnegative limit")
+    if args.reference_wait_seconds is not None and (args.max_reference_load1 is None or args.reference_wait_seconds <= 0):
+        parser.error("--reference-wait-seconds needs --max-reference-load1 and a positive wait")
+    args.reference_wait_seconds = args.reference_wait_seconds or args.timeout
     args.frontend, args.extended, args.mode = "indexed", False, "wall"
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(), "scenarios": {}}
     try:
         with tempfile.TemporaryDirectory(prefix="si-restart-") as directory:
-            run(args, Path(directory).resolve(), result)
-        result.update(status=reduce(result["scenarios"]), stage="complete")
-    except (Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        result["reason"] = str(error)
+            work = Path(directory).resolve()
+            bind_candidate(args, work, result)
+            run(args, work, result)
+            verify_candidate(args, result)
+        if not args.store_pairs:
+            result.update(status=reduce(result["scenarios"]), stage="complete")
+    except (Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, zipfile.BadZipFile,
+            subprocess.SubprocessError) as error:
+        result.update(status="BLOCKED", reason=str(error))
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if result["status"] == "PASS" else 1
 

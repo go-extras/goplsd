@@ -55,6 +55,10 @@ MEMORY_SETTLE_SECONDS, MEMORY_SAMPLES = 3, 5
 FULL, EVICTED, CORRUPT, UNRELATED, STALE_GRAPH = "full", "evicted", "corrupt", "unrelated", "stale-graph"
 STORE_STATES = (FULL, EVICTED, CORRUPT, UNRELATED, STALE_GRAPH)
 GRAPH_PREFIX = "package-graph:"
+# The APFS restart seed wraps the same gzip graph. Keep its header format
+# aligned with internal/semanticindex/stored_external_digests.go.
+RESTART_DIGESTS_MAGIC = b"goplsd graph and restart digests 1\x00"
+RESTART_DIGESTS_FIXED = len(RESTART_DIGESTS_MAGIC) + hashlib.sha256().digest_size + 8
 DAMAGED_FRACTION = 0.5
 STORE_DATABASE = re.compile(r"^artifacts-[0-9a-f]{16}\.db$")
 
@@ -83,13 +87,37 @@ def damaged(key, fraction=DAMAGED_FRACTION):
 
 
 def stale_graph(payload):
-    """Rename the export file of the stored graph's first dependency that has one."""
-    packages = [json.loads(line) for line in gzip.decompress(payload).splitlines() if line.strip()]
+    """Make stored metadata disagree with the current package selection."""
+    graph = payload
+    framed = payload.startswith(RESTART_DIGESTS_MAGIC)
+    if framed:
+        checksum_size = hashlib.sha256().digest_size
+        body, checksum = payload[:-checksum_size], payload[-checksum_size:]
+        if len(body) <= RESTART_DIGESTS_FIXED or hashlib.sha256(body).digest() != checksum:
+            raise RuntimeError("the stored package graph and restart digests fail their checksum")
+        length = int.from_bytes(body[RESTART_DIGESTS_FIXED-4:RESTART_DIGESTS_FIXED], "big")
+        end = RESTART_DIGESTS_FIXED + length
+        if not length or end >= len(body):
+            raise RuntimeError("the stored package graph and restart digest sizes are inconsistent")
+        graph = body[RESTART_DIGESTS_FIXED:end]
+        seed = body[end:]
+    packages = [json.loads(line) for line in gzip.decompress(graph).splitlines() if line.strip()]
     dependency = next((package for package in packages if package.get("DepOnly") and package.get("Export")), None)
-    if dependency is None:
-        raise RuntimeError("the stored package graph names no compiler export")
-    dependency["Export"] += ".stale"
-    return gzip.compress(b"".join(json.dumps(package).encode() + b"\n" for package in packages))
+    if dependency is not None:
+        dependency["Export"] += ".stale"
+    else:
+        # A graph built from source has no compiler export to replace.
+        # Keeping at least one selected file makes this a stale selection
+        # that Go's fresh package listing can check.
+        package = next((item for item in packages if len(item.get("GoFiles") or ()) > 1), None)
+        if package is None:
+            raise RuntimeError("the stored package graph names neither a compiler export nor a package with multiple Go files")
+        package["GoFiles"].pop()
+    graph = gzip.compress(b"".join(json.dumps(package).encode() + b"\n" for package in packages), mtime=0)
+    if not framed:
+        return graph
+    changed = body[:RESTART_DIGESTS_FIXED-4] + len(graph).to_bytes(4, "big") + graph + seed
+    return changed + hashlib.sha256(changed).digest()
 
 
 def prepare_store(path, state):

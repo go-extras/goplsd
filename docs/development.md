@@ -771,6 +771,8 @@ store's database and WAL bytes, and owned process samples:
   under unrelated keys, or with a stale package graph. Every restart must
   return the oracle's answers, and its `storeHits`, `storeMisses`,
   `storeErrors`, and stored-graph counters must show that it saw that state.
+  A stale graph names an obsolete compiler export or omits a Go file from
+  a source-only package. The current package listing must reject that graph.
   The service keeps a package graph only for a profile without settings, so
   a profile with `directoryFilters` reports the stale graph as not
   applicable.
@@ -779,31 +781,52 @@ store's database and WAL bytes, and owned process samples:
 - An explicit store that is not private, or that another service owns,
   stops startup before the socket exists. The owning service keeps
   answering.
-- A dependency hidden in a copy of the module cache fails offline with
+- A dependency from the resolved package graph is hidden in a copy of the
+  module cache. The missing dependency fails offline with
   `workspace_load_failed` and leaves the cache unchanged. After the external
   repair, the same profile answers again. A profile without a module-cache
   dependency reports this scenario as not applicable.
 
-- On macOS and Linux, the daemon is killed with SIGKILL at a point observed
-  through `goplsd status`: while the driver's read is outstanding and a
-  request is active, while a successor generation publishes after an edit
-  in a disposable clone, while the store has queued saves, or after
+- On macOS and Linux, the daemon is killed with SIGKILL while the driver's
+  read is outstanding and a request is active, while a successor generation
+  is validated but held before manager publication, while the store has
+  queued saves held by a write transaction on the disposable artifact
+  database, or after
   shutdown has withdrawn the listener of the still running daemon while
-  queued saves drain. The interrupted client may give up but must not
+  queued saves drain. The queued-save and shutdown scenarios keep that
+  transaction through SIGKILL and release it before restarting. The
+  active-read result is blocked if the read completed before the signal;
+  the queued-save result is blocked unless saves were pending immediately
+  before it.
+  The driver computes the edited checkout's digest
+  before writing the edit. The successor crash enables a one-shot barrier
+  only in that daemon's private runtime. Its marker identifies the validated
+  new generation while `goplsd status` still reports the loading predecessor;
+  the driver kills the daemon before releasing the barrier. A busy build slot
+  alone does not prove that publication was interrupted. Each crash records
+  the daemon's own exit code and requires SIGKILL termination.
+  The interrupted client may give up but must not
   return a wrong answer. The daemon's own child processes must exit within
   30 seconds; cleanup kills only a process whose start time still matches
   the one recorded before the kill. A new daemon over the same runtime
   directory and store must open the store, restore no damaged payload,
   return the oracle's answers, and report a new backend epoch. A point that
-  the run never reaches is blocked. The restart must also keep the project
-  registration.
+  the run never reaches is blocked. Before attaching, the restart reads
+  the original project registration and configuration through
+  `goplsd project get`.
+- The snapshot replay scenario first exercises a published snapshot token in
+  its original generation. It then kills the publisher after its store drains,
+  restarts with the saved registration and replays the old token. The broker
+  must return `stale_generation` and still answer a fresh request from the
+  restarted epoch.
 - Between lifetimes, an added build tag that no source selects re-keys
-  every package, so the restart must restore nothing. A one-byte change to
-  an embedded file, made in a disposable clone of the checkout, must make
-  its packages miss where the unchanged restart hit. In both cases the
-  answers stay the oracle's, and a restart after the revert restores the
-  original artifacts. A profile without an embedded input reports the
-  second case as not applicable.
+  every package, so the restart must restore nothing. Adding an exported
+  declaration or changing one embedded file in a disposable checkout makes
+  affected packages miss where the unchanged restart hit. For the API edit,
+  independent private gopls must see the added declaration and use as well as
+  every original answer. A restart after the revert restores the original
+  artifacts. A profile without an embedded input reports the asset case as
+  not applicable.
 
 - An explicit store on a full, dedicated small file system must leave
   memory-only analysis with an `artifactStoreUnavailable` reason. When the
@@ -824,14 +847,52 @@ store's database and WAL bytes, and owned process samples:
   `--small-filesystem`, such as a container tmpfs; without one the scenario
   is blocked.
 
-Source, API, workspace, and SDK changes between lifetimes need an oracle
-for the changed tree and are not covered yet.
+The pinned etcd workspace case removes `./api` from `go.work`. The independent
+oracle verifies the remaining main modules and all saved navigation probes
+with the removed module reachable as a replacement. The broker restarts over
+the filled store with the saved registration and must report the reduced
+workspace and the oracle's answers. Reverting the edit restores the original
+workspace and artifact hits. With `--alternate-go`, a second supported
+analysis SDK selects its own offline graph and supplies a fresh independent
+oracle. The broker restarts with that SDK over the same store and registered
+project. The alternate SDK must restore no primary-SDK package or graph,
+and returning to the primary SDK must restore its original entries.
 
 ```sh
 python3 scripts/acceptance_restart.py --prepared "$prepared" --scope "$scope" \
   --oracle "$oracle" --main-modules 1 --broker "$broker" --backend "$backend" \
   --backend-manifest "$backend_manifest" --go "$go" --output "$result"
 ```
+
+To compare restart costs, use the same prepared scope and independent oracle
+with a verified standalone archive:
+
+```sh
+python3 scripts/acceptance_restart.py --engine --archive "$archive" --sha256 "$archive_sha256" \
+  --oracle-backend "$backend" --oracle-backend-manifest "$backend_manifest" \
+  --prepared "$prepared" --scope "$scope" --oracle "$oracle" --main-modules 1 \
+  --go "$go" --store-pairs --max-reference-load1 "$frozen_limit" --output "$paired_result"
+```
+
+Each of the five pairs alternates the order of the default store and
+`--no-artifact-store`. Each arm starts from a separate empty build cache,
+primes it in an unmeasured lifetime, and restarts in the same runtime with
+the saved project. The timing covers startup through the validated first
+attach and all its frozen queries. The report also records time to the first
+correct batch, steady physical memory, peak DB and WAL sizes, and the index
+restore and type-check counters. It applies the original 30% wall and CPU
+savings and 110% steady-memory limit. Omitting `--max-reference-load1`
+records diagnostic pairs with an explicit blocked reference verdict.
+Use `--reference-wait-seconds` to allow more time for the fixed load gate
+before each arm without changing its request timeout or timing window.
+The [standalone restart evidence](../research/qualification/results/restart-engine-24e331a/README.md)
+retains the recorded results and their input digests.
+
+For a standalone-engine restart, replace `--broker`, `--backend`, and
+`--backend-manifest` with `--engine --archive "$archive" --sha256 "$archive_sha256"`
+plus `--oracle-backend` and `--oracle-backend-manifest` for the independent oracle. The driver
+checks the running executable for each service lifetime and for an expected
+startup refusal.
 
 `scripts/acceptance_capacity.py` (#255) checks bounded overload with one
 owned daemon. A prepared profile, bound to its oracle in the same way,
@@ -2820,6 +2881,16 @@ to inventory external inputs before running the authoritative listing. If
 the graph still matches, the engine can keep that inventory and replace any
 changed export paths. A different package or file selection requires a new
 inventory and listing.
+On macOS, the store can keep external shallow-file digests with the graph.
+The next lifetime repeats the directory walk and requires the same boot and
+local APFS mounts before checking the saved digests. An unchanged, nonzero
+write generation proves the contents of the same file. The scan also checks
+the live name, metadata, read access, and header selection. It reads a file
+when the proof is unavailable or changed. A writable mapping reports no
+valid generation and therefore requires a content read. The new Go listing
+and the post-listing input checks still run.
+[Darwin file generation documentation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2#L636-L654)
+
 The stored graph is used only if every directory and module file it names
 outside the checkout lies, with symbolic links resolved, in the profile's
 `GOROOT` or `GOMODCACHE`, a workspace module, or a local replacement that the

@@ -1,11 +1,13 @@
 """Regressions for the restart and artifact-store fault scenarios."""
 
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext, redirect_stderr
 import errno
+import io
 import os
 from pathlib import Path
 import signal
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -53,6 +55,33 @@ class StoreStateVerdictTests(unittest.TestCase):
                 self.assertEqual(self.verdict(state, counters(hits=4), changed=0), "BLOCKED")
 
 
+class StaleSnapshotTests(unittest.TestCase):
+    def test_only_a_structured_stale_generation_refusal_passes(self):
+        meta = {restart.indexed_scale.ERROR_META: {"code": "stale_generation"}}
+        result = {"isError": True, "_meta": meta}
+        self.assertEqual(restart.stale_snapshot_refusal(result), "stale_generation")
+        for changed in (
+                dict(result, isError=False), dict(result, _meta={}),
+                dict(result, structuredContent={"results": [{"locations": []}]}),
+                dict(result, _meta={restart.indexed_scale.ERROR_META: {"code": "not_ready"}})):
+            with self.subTest(changed=changed), self.assertRaisesRegex(restart.navigation.CandidateFailure, "stale_generation"):
+                restart.stale_snapshot_refusal(changed)
+
+    def test_a_pinned_request_uses_the_frozen_probe_byte_offset(self):
+        query = {"file": "probe.go", "anchor": "var Value", "token": "Value",
+                 "operations": ["references"], "includeDeclaration": True}
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work).resolve() / "probe.go"
+            for newline, offset in ((b"\n", 18), (b"\r\n", 19)):
+                with self.subTest(newline=newline):
+                    path.write_bytes(newline.join((b"package probe", b"var Value = 1", b"")))
+                    request = restart.snapshot_request(path.parent, query, "old-token")
+                    self.assertEqual(request["arguments"]["snapshot"], "old-token")
+                    self.assertEqual(request["arguments"]["queries"], [{
+                        "operation": "references", "uri": path.as_uri(), "byteOffset": offset, "includeDeclaration": True,
+                    }])
+
+
 class StaleGraphPreconditionTests(unittest.TestCase):
     def test_only_a_saved_graph_can_be_made_stale(self):
         filtered = {"directoryFilters": ["-", "+pkg"]}
@@ -84,6 +113,20 @@ class StaleGraphPreconditionTests(unittest.TestCase):
         self.assertIn("directoryFilters", results["store-stale-graph"]["reason"])
         self.assertEqual(results["store-full"]["status"], "PASS")
 
+    def test_only_the_requested_store_state_starts_a_measured_lifetime(self):
+        with tempfile.TemporaryDirectory() as work:
+            scenarios = restart.Scenarios.__new__(restart.Scenarios)
+            scenarios.work, scenarios.spec = Path(work), {}
+            reply = {"answers": {"counters": counters(hits=3), "firstCorrectAtMs": 1, "elapsedMs": 1, "retries": []},
+                     "saved": {"saved": 3}}
+            with mock.patch.object(scenarios, "life", return_value=reply) as life, \
+                    mock.patch.object(restart.stores, "prepare_store", return_value={"state": restart.FULL}) as prepare:
+                result = scenarios.store_states([restart.FULL])
+            self.assertEqual(list(result), ["store-full"])
+            self.assertEqual(result["store-full"]["status"], "PASS")
+            self.assertEqual(life.call_count, 2)
+            prepare.assert_called_once_with(Path(work) / "store", restart.FULL)
+
 
 class StartupRefusalTests(unittest.TestCase):
     def test_only_an_early_named_refusal_passes(self):
@@ -104,14 +147,14 @@ class RefusedStartTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def broker(self, body):
+    def broker(self, body, *, engine=False):
         program = self.root / "broker.py"
         program.write_text(textwrap.dedent(f"""\
             import pathlib, sys, time
             runtime = pathlib.Path(sys.argv[sys.argv.index("--runtime-dir") + 1])
             {body}
             """))
-        args = SimpleNamespace(broker=program, backend=program, manifest=program, go=program, timeout=2)
+        args = SimpleNamespace(broker=program, backend=program, manifest=program, go=program, timeout=2, engine=engine)
         directory = self.root / "runtime"
         directory.mkdir(mode=0o700)
         popen = subprocess.Popen
@@ -123,6 +166,57 @@ class RefusedStartTests(unittest.TestCase):
         result = self.broker('sys.stderr.write("open the artifact store: the artifact store is owned by another process\\n"); sys.exit(1)')
         self.assertEqual((result["status"], result["exitCode"]), ("PASS", 1))
         self.assertIn("owned by another process", result["stderrTail"])
+
+    def test_engine_refusal_cannot_come_from_a_native_start(self):
+        result = self.broker('assert {"--engine", "--share-packages"} <= set(sys.argv) and '
+                             'not {"--backend", "--backend-manifest"}.intersection(sys.argv); '
+                             'sys.stderr.write("open the artifact store: owned"); sys.exit(1)', engine=True)
+        self.assertEqual(result["status"], "PASS", result)
+
+    def test_a_replaced_program_blocks_scenario_evidence(self):
+        names = {"broker": "candidateSHA256", "backend": "backendSHA256",
+                 "manifest": "backendManifestSHA256", "go": "sdkSHA256"}
+        args = SimpleNamespace(engine=True)
+        result = {}
+        for name, key in names.items():
+            path = self.root / name
+            setattr(args, name, path)
+            path.write_text(name)
+            result[key] = restart.scale.digest(path)
+        restart.verify_candidate(args, result)
+        for name, key in names.items():
+            with self.subTest(program=name):
+                path = getattr(args, name)
+                path.write_text("changed")
+                with self.assertRaisesRegex(restart.Blocked, key):
+                    restart.verify_candidate(args, result)
+                path.write_text(name)
+
+    def test_candidate_inputs_are_exclusive(self):
+        common = ["--prepared", ".", "--scope", "scope", "--oracle", "oracle", "--main-modules", "1",
+                  "--output", str(self.root / "result")]
+        native = ["--broker", sys.executable, "--backend", sys.executable, "--backend-manifest", __file__]
+        engine = ["--engine", "--oracle-backend", sys.executable, "--oracle-backend-manifest", __file__]
+        archive = ["--archive", "engine.zip", "--sha256", "0" * 64]
+        for extra in ([], native + archive, engine, engine + archive + native[:2],
+                      engine + archive + native[2:], ["--engine", *archive]):
+            with self.subTest(extra=extra), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                restart.main(common + extra)
+            self.assertEqual(caught.exception.code, 2)
+        self.assertFalse((self.root / "result").exists())
+
+    def test_bad_archive_still_writes_a_blocked_result(self):
+        archive = self.root / "invalid.zip"
+        archive.write_bytes(b"not a ZIP archive")
+        output = self.root / "invalid-result.json"
+        options = ["--prepared", ".", "--scope", "scope", "--oracle", "oracle", "--main-modules", "1",
+                   "--output", str(output), "--engine", "--archive", str(archive),
+                   "--sha256", restart.scale.digest(archive), "--oracle-backend", sys.executable,
+                   "--oracle-backend-manifest", __file__]
+        self.assertEqual(restart.main(options), 1)
+        report = restart.json.loads(output.read_text())
+        self.assertEqual(report["status"], "BLOCKED")
+        self.assertEqual(report["stage"], "preflight")
 
     def test_a_bound_socket_fails(self):
         result = self.broker('(runtime / "broker.sock").touch(); time.sleep(30)')
@@ -172,6 +266,11 @@ class ModuleCacheTests(unittest.TestCase):
         self.assertEqual(restart.module_root(answers), self.module)
         self.assertIsNone(restart.module_root({"q": {"references": [["checkout", "a.go", 1, 1, 1, 2]]}}))
 
+    def test_module_root_uses_the_graph_when_answers_stay_in_the_checkout(self):
+        answers = {"q": {"definition": [["checkout", "a.go", 1, 1, 1, 2]]}}
+        selected = {("sdk", "src/go/ast/ast.go"), ("modcache", (self.module / "klog.go").as_posix())}
+        self.assertEqual(restart.module_root(answers, selected), self.module)
+
     def test_hiding_removes_the_tree_and_zip_until_restored(self):
         rename = Path.rename
 
@@ -215,6 +314,41 @@ class ModuleCacheTests(unittest.TestCase):
 
 
 class CrashTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "requires SIGKILL")
+    def test_kill_records_the_daemon_exit_instead_of_the_shutdown_command(self):
+        daemon = self.sleeper()
+        before = time.monotonic()
+        exit_code, killed, signal_at = restart.kill_daemon(daemon)
+        self.assertEqual((exit_code, killed), (-signal.SIGKILL, True))
+        self.assertLessEqual(before, signal_at)
+        self.assertLessEqual(signal_at, time.monotonic())
+        finished = subprocess.Popen([sys.executable, "-c", "pass"])
+        finished.wait()
+        self.assertEqual(restart.kill_daemon(finished), (0, False, None))
+
+    def test_candidate_failure_survives_failed_engine_teardown(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as pipe:
+            runtime = Path(work)
+            args = SimpleNamespace(broker=Path("goplsd"), engine=True, timeout=1)
+            daemon = SimpleNamespace(pid=1234, args=["goplsd", "serve", "--engine", "--share-packages"])
+            process = SimpleNamespace(stdout=pipe, stdin=pipe)
+            peer = SimpleNamespace(initialize=lambda _: None, close=lambda: None)
+            trace = SimpleNamespace(tree=[], own=lambda *_: nullcontext(),
+                                    call=lambda _, action, *values: action(*values))
+            with mock.patch.object(restart.scale_request_path, "serve", return_value=nullcontext(daemon)), \
+                    mock.patch.object(restart.scale, "process", return_value=nullcontext(process)), \
+                    mock.patch.object(restart.scale, "Peer", return_value=peer), \
+                    mock.patch.object(restart, "saved_project", return_value={"id": "project"}), \
+                    mock.patch.object(restart.navigation, "require_engine_command"), \
+                    mock.patch.object(restart.scale_request_path, "control", side_effect=OSError("status unavailable")):
+                invoke = lambda: restart.service(args, {}, {}, runtime, trace, runtime, registered={"id": "project"})
+                with self.assertRaisesRegex(restart.navigation.CandidateFailure, "wrong answer"):
+                    with invoke():
+                        raise restart.navigation.CandidateFailure("wrong answer")
+                with self.assertRaisesRegex(OSError, "status unavailable"):
+                    with invoke():
+                        pass
+
     def test_each_crash_point_reads_its_own_status(self):
         busy = {"manager": {"pending": 1, "active": 1}, "index": {"artifactStore": {"pending": 0}}}
         saving = {"manager": {"pending": 0}, "index": {"artifactStore": {"pending": 2}}}
@@ -225,10 +359,40 @@ class CrashTests(unittest.TestCase):
                 self.assertTrue(restart.crash_point(name, saving))
                 self.assertFalse(restart.crash_point(name, busy))
         self.assertFalse(restart.crash_point("crash-queued-save", {"manager": {}, "index": None}))
-        publishing = {"manager": {"contexts": [{"fresh": True}, {"fresh": False}]}}
-        self.assertTrue(restart.crash_point("crash-successor-publication", publishing))
-        self.assertFalse(restart.crash_point("crash-successor-publication", busy | {"manager": {"contexts": [{"fresh": True}]}}))
-        self.assertFalse(restart.crash_point("crash-successor-publication", {"manager": {}}))
+
+    def test_successor_crash_requires_a_validated_unpublished_generation(self):
+        prior = {"contextId": "c1", "generation": 1, "backendEpoch": 2}
+        loading = {"identity": prior, "indexed": True, "state": "loading", "fresh": False}
+        with tempfile.TemporaryDirectory() as work:
+            marker = Path(work) / "reached"
+            status = {"manager": {"contexts": [loading]}, "index": {"busySlots": 0}}
+            self.assertFalse(restart.successor_publication_point(status, prior, marker))
+            marker.write_text("c1 2 2\n")
+            self.assertTrue(restart.successor_publication_point(status, prior, marker))
+            for entry in (dict(loading, state="ready"), dict(loading, fresh=True), dict(loading, indexed=False),
+                          dict(loading, identity=dict(prior, generation=2))):
+                with self.subTest(entry=entry):
+                    self.assertFalse(restart.successor_publication_point(
+                        {"manager": {"contexts": [entry]}}, prior, marker))
+            for invalid in ("c2 2 2\n", "c1 1 2\n", "c1 2 3\n", ""):
+                with self.subTest(marker=invalid), self.assertRaises(restart.Blocked):
+                    marker.write_text(invalid)
+                    restart.successor_publication_point(status, prior, marker)
+
+    def test_successor_edit_matches_the_manifest_with_only_that_file_changed(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            path = root / "probe.go"
+            original = b"package probe\n"
+            path.write_bytes(original)
+            (root / "other.go").write_bytes(b"package probe\n")
+            before, after, data = restart.plan_successor_edit(root, path.name)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(before, restart.guard.snapshot_checkout(root)["sha256"])
+            restart.edits.write_files(root, {path.name: data}, atomic=True)
+            self.assertEqual(after, restart.guard.snapshot_checkout(root)["sha256"])
+            (root / "other.go").write_bytes(b"package probe\nconst changed = 1\n")
+            self.assertNotEqual(after, restart.guard.snapshot_checkout(root)["sha256"])
 
     def test_an_active_read_needs_an_active_request_and_the_outstanding_read(self):
         queued = {"manager": {"pending": 1, "active": 0, "queued": 1}}
@@ -248,6 +412,20 @@ class CrashTests(unittest.TestCase):
         status = {"manager": {"contexts": [{"identity": {"backendEpoch": 7}}, {"state": "initializing"},
                                            {"identity": {"generation": 1}}]}}
         self.assertEqual(restart.epochs(status), {7})
+
+    def test_restart_reads_the_original_registration_without_creating_it(self):
+        project = {"id": "p-1", "available": True, "revision": 2, "profiles": {"default": {"goarch": "arm64"}}}
+        args, directory, env = SimpleNamespace(), Path("runtime"), {}
+        with mock.patch.object(restart.scale_request_path, "control", return_value=project) as control:
+            self.assertEqual(restart.saved_project(args, directory, env, project), project)
+            control.assert_called_once_with(args, directory, env, "project", "get", "--id", project["id"])
+        for observed in (dict(project, revision=1), dict(project, available=False), dict(project, profiles={})):
+            with self.subTest(observed=observed), mock.patch.object(restart.scale_request_path, "control", return_value=observed):
+                with self.assertRaisesRegex(restart.navigation.CandidateFailure, "registration changed"):
+                    restart.saved_project(args, directory, env, project)
+        with mock.patch.object(restart.scale_request_path, "control", side_effect=subprocess.CalledProcessError(1, ["project", "get"])):
+            with self.assertRaisesRegex(restart.navigation.CandidateFailure, "project is unavailable"):
+                restart.saved_project(args, directory, env, project)
 
     def test_descendants_follow_the_whole_tree(self):
         children = restart.process_tree(" 10  1\n 11 10\n 12 11\n 13 10\n 20  1\nPID PPID\n")
@@ -288,8 +466,8 @@ class CrashTests(unittest.TestCase):
         def life(errors=0, unavailable=None, epoch=9, project="p-1"):
             return {"index": {"artifactStoreUnavailable": unavailable} if unavailable else {}, "project": project,
                     "answers": {"counters": counters(hits=3, errors=errors), "identity": {"backendEpoch": epoch}}}
-        def verdict(background, orphans, restarted):
-            return restart.crash_verdict("c", background, orphans, restarted, {7}, "p-1")[0]
+        def verdict(background, orphans, restarted, name="c", evidence=None):
+            return restart.crash_verdict(name, background, orphans, restarted, {7}, "p-1", evidence)[0]
         self.assertEqual(verdict({"error": "EOFError"}, [], life()), "PASS")
         self.assertEqual(verdict({"wrong": "differs"}, [], life()), "FAIL")
         self.assertEqual(verdict({}, [123], life()), "FAIL")
@@ -297,6 +475,21 @@ class CrashTests(unittest.TestCase):
         self.assertEqual(verdict({}, [], life(errors=1)), "FAIL")
         self.assertEqual(verdict({}, [], life(epoch=7)), "FAIL")
         self.assertEqual(verdict({}, [], life(project="p-2")), "FAIL")
+        read = {"readOutstandingAtKill": True, "signalAt": 2.0}
+        self.assertEqual(verdict({"answers": {}, "finishedAt": 3.0}, [], life(),
+                                 "crash-active-read", read), "BLOCKED")
+        self.assertEqual(verdict({"error": "EOF", "finishedAt": 1.0}, [], life(),
+                                 "crash-active-read", read), "BLOCKED")
+        self.assertEqual(verdict({"error": "EOF", "finishedAt": 3.0}, [], life(),
+                                 "crash-active-read", read), "PASS")
+        self.assertEqual(verdict({"error": "EOF", "finishedAt": 3.0}, [], life(),
+                                 "crash-active-read", {"readOutstandingAtKill": False, "signalAt": 2.0}), "BLOCKED")
+        for evidence in (None, {"writerHeld": False, "pendingAtKill": 2},
+                         {"writerHeld": True, "pendingAtKill": 0}):
+            with self.subTest(evidence=evidence):
+                self.assertEqual(verdict({"error": "EOF"}, [], life(), "crash-queued-save", evidence), "BLOCKED")
+        self.assertEqual(verdict({"error": "EOF"}, [], life(), "crash-queued-save",
+                                 {"writerHeld": True, "pendingAtKill": 2}), "PASS")
 
 
 @unittest.skipUnless(os.name == "posix", "uses a POSIX Unix socket that can be unlinked while bound")
@@ -343,6 +536,20 @@ class BeginShutdownTests(unittest.TestCase):
         self.daemon.wait()
         self.assertFalse(self.begin('(runtime / "broker.sock").unlink()')["began"])
 
+    def test_artifact_writer_stays_blocked_until_the_fault_is_released(self):
+        database = self.directory / "artifacts-0123456789abcdef.db"
+        with closing(sqlite3.connect(database, timeout=0)) as writer:
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("CREATE TABLE payload (data TEXT)")
+            with self.assertRaisesRegex(RuntimeError, "release the lock"), restart.hold_store_writer(self.directory):
+                self.assertEqual(writer.execute("SELECT COUNT(*) FROM payload").fetchone(), (0,))
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    writer.execute("INSERT INTO payload VALUES ('before')")
+                raise RuntimeError("release the lock")
+            with writer:
+                writer.execute("INSERT INTO payload VALUES ('after')")
+            self.assertEqual(writer.execute("SELECT data FROM payload").fetchall(), [("after",)])
+
 
 class OfflineMissingModuleTests(unittest.TestCase):
     """The copied module cache is the module-cache root of both lifetimes."""
@@ -363,7 +570,7 @@ class OfflineMissingModuleTests(unittest.TestCase):
         files = {("checkout", "main.go"), ("modcache", (self.module / "dep.go").as_posix())}
         env = {"GOMODCACHE": str(cache)}
         spec = {"moduleCache": str(cache), "tags": [], "indexTests": False}
-        expected = {"queries": [], "answers": {"q": {"definition": [["modcache", (self.module / "dep.go").as_posix(), 0, 0, 0, 3]]}}}
+        expected = {"queries": [], "answers": {"q": {"definition": [["checkout", "main.go", 0, 0, 0, 3]]}}}
         layout = SimpleNamespace(roots=roots, fixed=fixed, patterns=["./..."])
         tree = (checkout, env, restart.oracle_test_scope.Scope(roots, fixed), files)
         self.scenarios = restart.Scenarios(SimpleNamespace(go="go", timeout=5), spec, env, tree, expected, 1, work, layout)
@@ -444,6 +651,56 @@ class StaleSocketTests(unittest.TestCase):
 
 
 class KeyChangeTests(unittest.TestCase):
+    def test_sdk_identity_binds_the_sdk_binary_and_refuses_a_launcher(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            executable = root / "bin/go"
+            executable.parent.mkdir()
+            executable.write_bytes(b"physical Go executable")
+            launcher = root / "go-wrapper"
+            launcher.write_bytes(b"toolchain launcher")
+            settings = restart.json.dumps({"GOVERSION": "go1.27.4", "GOROOT": str(root),
+                                           "GOHOSTOS": "linux", "GOHOSTARCH": "arm64"})
+            with mock.patch.object(restart.scale, "run", return_value=settings):
+                path, identity = restart.sdk_identity(executable, {}, 5)
+                self.assertEqual(path, root)
+                self.assertEqual(identity, {"version": "go1.27.4", "host": "linux/arm64",
+                                            "sha256": restart.scale.digest(executable)})
+                with self.assertRaisesRegex(restart.Blocked, "not a toolchain launcher"):
+                    restart.sdk_identity(launcher, {}, 5)
+
+    @unittest.skipUnless(os.name == "posix", "requires executable symlinks")
+    def test_alternate_sdk_path_selects_the_physical_go(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve() / "sdk"
+            physical = root / "bin" / "go"
+            physical.parent.mkdir(parents=True)
+            physical.write_bytes(b"physical Go executable")
+            alias = Path(work) / "go-alt"
+            alias.symlink_to(physical)
+            settings = restart.json.dumps({"GOVERSION": "go1.27.5", "GOROOT": str(root),
+                                           "GOHOSTOS": "linux", "GOHOSTARCH": "amd64"})
+            with mock.patch.object(restart.scale, "run", return_value=settings):
+                selected_root, _, executable, environment = restart.selected_alternate_sdk(
+                    alias, {"PATH": "fallback"}, 5)
+            self.assertEqual(selected_root, root)
+            self.assertEqual(executable, physical)
+            self.assertEqual(environment["PATH"].split(os.pathsep), [str(root / "bin"), "fallback"])
+
+    def test_workspace_removal_drops_its_direct_patterns_and_one_exact_use(self):
+        source = b"go 1.27.0\nuse (\n\t.\n\t./api\n\t./api-client\n)\n"
+        patterns = ["./...", "./api/rpc/...", "./api-client/..."]
+        modules = [".", "api", "api-client"]
+        change = {"module": "api", "before": "\t./api\n"}
+        after, selected, members = restart.workspace_removal(source, patterns, modules, change)
+        self.assertEqual(after, source.replace(b"\t./api\n", b""))
+        self.assertEqual(selected, ["./...", "./api-client/..."])
+        self.assertEqual(members, [".", "api-client"])
+        with self.assertRaisesRegex(restart.Blocked, "pinned use entry"):
+            restart.workspace_removal(source + b"\t./api\n", patterns, modules, change)
+        with self.assertRaisesRegex(restart.Blocked, "no directly listed packages"):
+            restart.workspace_removal(source, ["./..."], modules, change)
+
     def test_a_change_to_every_key_must_restore_nothing(self):
         def verdict(changed, reverted=counters(hits=5)):
             return restart.key_change_verdict(None, changed, reverted, every_key=True)[0]
@@ -452,6 +709,14 @@ class KeyChangeTests(unittest.TestCase):
         self.assertEqual(verdict(counters()), "BLOCKED")
         self.assertEqual(verdict(counters(misses=5), counters(misses=5)), "FAIL")
         self.assertEqual(verdict(counters(misses=4, errors=1)), "FAIL")
+
+    def test_sdk_revert_must_recover_at_least_the_unchanged_baseline(self):
+        baseline = counters(hits=5, misses=1)
+        def verdict(base, reverted):
+            return restart.key_change_verdict(base, counters(misses=6), reverted, every_key=True)[0]
+        self.assertEqual(verdict(baseline, counters(hits=5)), "PASS")
+        self.assertEqual(verdict(baseline, counters(hits=4)), "FAIL")
+        self.assertEqual(verdict(counters(misses=6), counters(hits=5)), "BLOCKED")
 
     def test_a_partial_change_must_miss_where_the_baseline_hit(self):
         baseline = counters(hits=5, misses=1)
@@ -470,6 +735,31 @@ class KeyChangeTests(unittest.TestCase):
         self.assertEqual(restart.embedded_asset(record), Path("a/y.tmpl"))
         self.assertIsNone(restart.embedded_asset({"embeddedInputs": {}}))
         self.assertIsNone(restart.embedded_asset({}))
+
+    def test_api_edit_adds_a_unique_probe_after_the_original_source(self):
+        source = b"package probe\n\nfunc Original() {}\n"
+        changed, query = restart.api_probe("probe.go", source)
+        self.assertTrue(changed.startswith(source))
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "probe.go").write_bytes(changed)
+            offset, _ = restart.oracle.query_point(root, query)
+            self.assertGreater(offset, len(source))
+            self.assertTrue(changed[offset:].startswith(restart.API_NAME.encode()))
+        with self.assertRaisesRegex(restart.Blocked, "probe names already occur"):
+            restart.api_probe("probe.go", changed)
+
+    def test_the_changed_oracle_must_find_the_added_declaration_and_use(self):
+        declaration = ["checkout", "probe.go", 4, 6, 4, 23]
+        use = ["checkout", "probe.go", 5, 28, 5, 45]
+        baseline = {"existing": {"definition": [["checkout", "probe.go", 2, 5, 2, 13]]}}
+        api = {"definition": [declaration], "references": [declaration, use]}
+        changed = dict(baseline, **{restart.API_QUERY: api})
+        self.assertEqual(restart.check_api_oracle(baseline, changed, "probe.go"), api)
+        for result in (baseline, dict(changed, existing={}),
+                       dict(baseline, **{restart.API_QUERY: dict(api, references=[declaration])})):
+            with self.subTest(result=result), self.assertRaisesRegex(restart.Blocked, "independent API oracle"):
+                restart.check_api_oracle(baseline, result, "probe.go")
 
 
 class FullFileSystemTests(unittest.TestCase):
@@ -723,12 +1013,15 @@ class EvidenceTests(unittest.TestCase):
             (store / "namespace").mkdir()
             (store / "namespace" / "db").write_bytes(b"x" * 10)
             (store / "namespace" / "db-wal").write_bytes(b"y" * 5)
-            life = {"answers": {"counters": counters(hits=2) | {"typeChecks": 4}, "firstCorrectAtMs": 12.5,
+            life = {"answers": {"counters": counters(hits=2) | {"typeChecks": 4, "compilerExportLoads": 1,
+                                                             "stageNanos": {"source-import": 17}}, "firstCorrectAtMs": 12.5,
                                 "elapsedMs": 30.0, "retries": []}, "saved": {"saved": 3}, "runtime": {"operations": []}}
             evidence = restart.life_evidence(life, store)
         self.assertEqual(evidence["storeBytes"], 15)
         self.assertEqual(evidence["counters"]["typeChecks"], 4)
         self.assertEqual(evidence["counters"]["storeHits"], 2)
+        self.assertEqual(evidence["counters"]["compilerExportLoads"], 1)
+        self.assertEqual(evidence["counters"]["stageNanos"]["source-import"], 17)
         self.assertEqual((evidence["firstCorrectAtMs"], evidence["saved"]), (12.5, {"saved": 3}))
         self.assertIsNone(restart.store_bytes(None))
 
