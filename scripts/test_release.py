@@ -148,8 +148,8 @@ class ReleaseTests(unittest.TestCase):
         del manifest["backend"], manifest["protocols"]["privateBackend"], manifest["reproducible"]["backend"]
         manifest["format"] = 2
         manifest["engine"] = {"kind": "embedded", "modules": {
-            "github.com/go-extras/golang-tools": "v0.51.1-goplsd.15",
-            "github.com/go-extras/golang-tools/gopls": "v0.24.0-goplsd.15",
+            "github.com/go-extras/golang-tools": "v0.51.1-goplsd.14",
+            "github.com/go-extras/golang-tools/gopls": "v0.24.0-goplsd.14",
         }}
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
