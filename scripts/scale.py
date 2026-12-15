@@ -673,18 +673,37 @@ def cache_home(home):
     return home / ("Library/Caches" if platform.system() == "Darwin" else ".cache")
 
 
+def linux_processor(cpuinfo, architecture, fallback):
+    models = [value.strip() for line in cpuinfo.splitlines()
+              for key, _, value in (line.partition(":"),)
+              if key.strip() == "model name" and value.strip()]
+    if models:
+        return models[0]
+    if architecture.lower() not in ("aarch64", "arm64"):
+        return fallback
+    names = ("CPU implementer", "CPU architecture", "CPU variant", "CPU part", "CPU revision")
+    identities = set()
+    for block in cpuinfo.split("\n\n"):
+        fields = {key.strip(): value.strip() for line in block.splitlines()
+                  for key, _, value in (line.partition(":"),) if key.strip() in names}
+        if all(fields.get(name) for name in names):
+            identities.add(", ".join(f"{name} {fields[name]}" for name in names))
+    return " / ".join(sorted(identities)) if identities else fallback
+
+
 def host_info():
-    mem = None
-    if platform.system() == "Linux":
-        mem = int(Path("/proc/meminfo").read_text().splitlines()[0].split()[1]) * 1024
-    elif platform.system() == "Darwin":
-        mem = int(run("/usr/sbin/sysctl", "-n", "hw.memsize"))
+    system = platform.system()
+    architecture = platform.machine()
     cpu_model = platform.processor()
-    if platform.system() == "Linux":
-        cpu_model = next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines() if line.startswith("model name")), cpu_model)
-    elif platform.system() == "Darwin":
+    mem = None
+    if system == "Linux":
+        mem = int(Path("/proc/meminfo").read_text().splitlines()[0].split()[1]) * 1024
+        cpu_model = linux_processor(Path("/proc/cpuinfo").read_text(), architecture, cpu_model)
+    elif system == "Darwin":
+        mem = int(run("/usr/sbin/sysctl", "-n", "hw.memsize"))
         cpu_model = run("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string")
-    return {"system": platform.system(), "release": platform.release(), "architecture": platform.machine(), "processor": cpu_model, "logicalCPUs": os.cpu_count(), "memoryBytes": mem}
+    return {"system": system, "release": platform.release(), "architecture": architecture, "processor": cpu_model,
+            "logicalCPUs": os.cpu_count(), "memoryBytes": mem}
 
 
 def stats(values):
