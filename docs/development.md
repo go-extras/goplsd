@@ -2654,7 +2654,10 @@ embed rules and retains the build inventory as its source map. Requests with
 `lineDirectives: true` use exact inventories for both lookup and preview,
 because a mapped target may sit outside the Go graph. Changes to Go
 files, build declarations, or uncertain inputs still require the regular
-freshness path. When that check fails transiently, an engine can keep up to
+freshness path. If an enumerated child disappears before the scan can stat
+or read it, the scan refuses the observation with `not_ready`. The configured
+root still has to resolve to its pinned incarnation. When a freshness check
+fails transiently, an engine can keep up to
 8 MiB of checked artifacts from the rejected build for its next attempt
 on the same checkout and generation. The next build verifies their package
 keys again. Only a published build can save them to the artifact store.

@@ -150,7 +150,7 @@ without a load limit. Raw files retain incomplete and failed observations.
 | Kubernetes A02 (#242), 36 staging modules with workspace vendoring, with and without tests, one narrowed module, a broken vendor manifest, live edits and an artifact-store restart | Linux amd64 | [JSON, gzip](kubernetes-staging-linux-amd64.json.gz) | self-validating raw: PASS record from `scripts/acceptance_kubernetes.py`; the [recovery plan](kubernetes-staging-linux-amd64-recovery-plan.json) was frozen from this [calibration](kubernetes-staging-linux-amd64-recovery-baseline.json.gz) before the run. In this run `moduleCacheUnchanged` compared entry names only |
 | Tailscale A08 (#248), platform and feature-profile isolation through one daemon: Linux, Darwin and Windows profiles on amd64 and arm64 and a `ts_omit_ssh` profile on the same checkout and on worktrees, an alternate SDK, feature levels, an unsupported target, a profile change, a platform edit, an intentional type error and an artifact-store restart | Linux amd64 | [budget](tailscale-profiles-budget-linux-amd64.json), [calibration](tailscale-profiles-calibration-linux-amd64.json), [run 1, gzip](tailscale-profiles-linux-amd64-run1.json.gz), [run 2, gzip](tailscale-profiles-linux-amd64-run2.json.gz), [run 3, gzip](tailscale-profiles-linux-amd64-run3.json.gz) | self-validating raw: one oracle-only calibration froze the budget, then three PASS records under that budget. The candidate was built with Go 1.27.5 and `scripts/release.py` from 3327d5b: this PR's product commits on 7ba8246, the head of #388 before its squash merge. Its archive is 3dbadb20, and the budget's `candidateSHA256` names the goplsd binary in it (903a47cf); the backend is ddb19e95. The driver came from ccf80e0. Both were later rebased onto master, which adds #387, and the build stamps the revision into the binary, so a build of this checkout has another digest: it needs a fresh calibration and cannot reuse this budget. The SDK and module cache directories are published as `<analysis-sdk>`, `<alternate-sdk>` and `<work>`. |
 | go-ethereum A09 (#249), pure Go, native cgo and ckzg, including wrapper repair, header reload, compiler refusal and restart | Linux amd64 | [budget](go-ethereum-cgo-budget-linux-amd64.json), [calibration](go-ethereum-cgo-calibration-linux-amd64.json), [run, gzip](go-ethereum-cgo-result-linux-amd64.json.gz), [module boundaries](go-ethereum-cgo-boundaries-linux-amd64.json) | [14 cells and 9 criteria passed](#go-ethereum-cgo) on f02a6156 |
-| Grafana A04 (#244), 44 modules, frontend watcher noise, generated-file recovery and filtered worktrees | Linux amd64 | [overlayfs budget](grafana-initial-budget-linux-amd64.json), [overlayfs calibration](grafana-initial-calibration-linux-amd64.json.gz), [initial run](grafana-initial-linux-amd64.json.gz), [file diagnostics run](grafana-lsp-linux-amd64.json.gz), [Btrfs calibration](grafana-btrfs-calibration-linux-amd64.json.gz), [Btrfs budget](grafana-btrfs-initial-budget-linux-amd64.json), [first Btrfs run](grafana-btrfs-initial-linux-amd64.json.gz), [original driver budget](grafana-btrfs-final-budget-linux-amd64.json), [original driver verdict](grafana-btrfs-final-linux-amd64.json.gz), [review calibration](grafana-review-calibration-linux-amd64.json.gz), [review budget](grafana-review-budget-linux-amd64.json), [qualified verdict](grafana-review-verdict-linux-amd64.json.gz) | [Grafana watcher-noise results](#grafana-watcher-noise) |
+| Grafana A04 (#244), 44 modules, frontend watcher noise, generated-file recovery and filtered worktrees | Linux amd64 | [overlayfs budget](grafana-initial-budget-linux-amd64.json), [overlayfs calibration](grafana-initial-calibration-linux-amd64.json.gz), [initial run](grafana-initial-linux-amd64.json.gz), [file diagnostics run](grafana-lsp-linux-amd64.json.gz), [Btrfs calibration](grafana-btrfs-calibration-linux-amd64.json.gz), [Btrfs budget](grafana-btrfs-initial-budget-linux-amd64.json), [first Btrfs run](grafana-btrfs-initial-linux-amd64.json.gz), [original driver budget](grafana-btrfs-final-budget-linux-amd64.json), [original driver verdict](grafana-btrfs-final-linux-amd64.json.gz), [review calibration](grafana-review-calibration-linux-amd64.json.gz), [review budget](grafana-review-budget-linux-amd64.json), [first strict verdict](grafana-review-verdict-linux-amd64.json.gz), [final budget](grafana-checkout-budget-linux-amd64.json), [final verdict](grafana-checkout-verdict-linux-amd64.json.gz) | [Grafana watcher-noise results](#grafana-watcher-noise) |
 
 ## Reproduction
 
@@ -289,10 +289,33 @@ first complete correct pass. Cold and warm navigation use single requests.
 | Warm definition p95 | 128.65 ms | 5.69 ms | 258 ms |
 | Warm references p95 | 354.73 ms | 9.46 ms | 710 ms |
 
+After review tightened validation for `lineDirectives`, the
+[confirmation on `3ef6f421`](grafana-review-vanished-entry-linux-amd64.json.gz)
+exposed a scan race: an enumerated frontend file vanished before its stat or
+read, and the request returned `unavailable_root`. The final broker reports
+`not_ready` for that incomplete observation and keeps the configured root
+checks. The regression reproduces the old refusal and passes after the fix.
+
+The [final verdict](grafana-checkout-verdict-linux-amd64.json.gz) passed all
+13 cells and all eight criteria on `d8014256cff7ab4f19ca5e0cdab650e41634d614`.
+The archive SHA-256 was
+`f6eb4ff9e4ca079fa67e08dac0fe0947cedd92b942f830a13d9bc550cf9a8283`
+and the broker SHA-256 was
+`d8ca92137f52aa3a8924ae337239b213db4f0ea046258ab4ec943c5d60ba52d5`.
+The [final budget](grafana-checkout-budget-linux-amd64.json) binds the
+same calibration, workload, and numerical limits to this broker. The
+verdict again recorded three default and 84 filtered in-burst passes with
+zero type checks. Committed-workspace root and logger recovery took 3,377
+and 2,845 ms respectively, with both profile answers inside each window.
+First answer took 20,251 ms, peak sampled process-tree memory was 3,150 MB,
+and warm definition and references p95 were 5.62 and 8.92 ms.
+
 Use the [Grafana driver commands](../../../docs/development.md) to prepare
-the three pinned profile scopes and their independent oracles. In the broker
-checkout, build with Go 1.27.5 and
-`scripts/release.py build --version v0.0.0-acc.993eb460 --backend "$backend" --output "$dist"`.
+the three pinned profile scopes and their independent oracles. In the final
+broker checkout, build with Go 1.27.5 and
+`scripts/release.py build --version v0.0.0-acc.d8014256 --backend "$backend" --output "$dist"`.
+Use source `993eb460` and version `v0.0.0-acc.993eb460` for the first
+strict verdict.
 Set `$backend` to the private gopls executable with SHA-256
 `ddb19e954eec111d895c970d6db6fff1d33635dc3b26776a3f145b08da3f079b`.
 Keep its matching provenance file at `$backend.manifest.json`. Build the
