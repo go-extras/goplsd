@@ -280,9 +280,16 @@ func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, build
 }
 
 func verifyChangedGoHeaders(order []packageInput, prior *snapshot, changed map[string]struct{}, builder *keyBuilder) bool {
+	if len(changed) == 0 {
+		return true
+	}
+	directories := make(map[string]bool, len(changed))
+	for path := range changed {
+		directories[filepath.Dir(path)] = true
+	}
 	verified := make(map[string][]byte, len(changed))
 	for _, pkg := range order {
-		if !builder.observes(pkg.Dir) {
+		if !directories[pkg.Dir] || !builder.observes(pkg.Dir) {
 			continue
 		}
 		for _, name := range pkg.GoFiles {

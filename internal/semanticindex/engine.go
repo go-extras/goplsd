@@ -483,8 +483,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
 	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, workspaceDeclaration: p.selection.Declaration,
-		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot, sourceRoots: p.selection.SourceRoots,
-		maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
+		moduleRoots: outsideCheckout(p.Root, p.selection.ModuleRoots), vendorRoot: p.selection.VendorRoot,
+		sourceRoots: outsideCheckout(p.Root, p.selection.SourceRoots),
+		maxBytes:    e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, checkoutInput: p.checkoutInput}
 	if p.validate != nil && retry != nil && retry.checkout == p.Checkout && retry.generation == p.Generation {
 		builder.retry = retry.payloads
@@ -592,6 +593,18 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	externalRetained = true
 	e.addMetrics(stats)
 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
+}
+
+// outsideCheckout keeps only roots that are not already covered by the
+// checkout. Package keying may check these roots for every dependency file.
+func outsideCheckout(checkout string, roots []string) []string {
+	var outside []string
+	for _, root := range roots {
+		if !watch.Within(checkout, root) {
+			outside = append(outside, root)
+		}
+	}
+	return outside
 }
 
 // build returns the package set and the artifacts it type-checked that a

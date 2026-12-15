@@ -7,11 +7,22 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
+
+func TestOutsideCheckoutKeepsSiblingAndReplacementRoots(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	replacement := filepath.Join(base, "repo-replacement")
+	roots := []string{root, filepath.Join(root, "nested"), replacement}
+	if got := outsideCheckout(root, roots); !slices.Equal(got, []string{replacement}) {
+		t.Fatalf("outside roots = %v, want %s", got, replacement)
+	}
+}
 
 func TestRetainedMetadataRoundTrip(t *testing.T) {
 	input := []packageInput{{Name: "fixture", ImportPath: "example.test/fixture", Dir: "/fixture", GoFiles: []string{"fixture.go"}}}
