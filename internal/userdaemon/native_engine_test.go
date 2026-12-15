@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/localipc"
+	"github.com/go-extras/goplsd/internal/project"
 )
 
 func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
@@ -20,17 +22,7 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 		t.Skip("native user-service lifecycle qualification not requested")
 	}
 	c := qt.New(t)
-	binary := os.Getenv("GOPLSD_TEST_GOPLSD")
-	if binary == "" {
-		binary = os.Getenv("GOPLSD_TEST_BINARY")
-	}
-	c.Assert(filepath.IsAbs(binary), qt.IsTrue)
-	goPath := os.Getenv("GO")
-	if goPath == "" {
-		var err error
-		goPath, err = exec.LookPath("go")
-		c.Assert(err, qt.IsNil)
-	}
+	binary, goPath := nativeEngineLifecycleInputs(c)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 
@@ -105,4 +97,115 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 	rolledBack := daemon("rollback")
 	c.Assert(rolledBack.Executable, qt.Equals, first.Executable)
 	checkEngine(rolledBack, false)
+}
+
+// TestNativePreviousReleaseEngineUpgrade exercises the installed service
+// across the native-to-embedded transition and its rollback to the same
+// immutable predecessor. The package verifier supplies both executables.
+func TestNativePreviousReleaseEngineUpgrade(t *testing.T) {
+	if os.Getenv("GOPLSD_TEST_PLATFORM_LIFECYCLE") != "1" || os.Getenv("GOPLSD_TEST_ENGINE_UPGRADE") != "1" {
+		t.Skip("standalone previous-release upgrade not requested")
+	}
+	c := qt.New(t)
+	binary, goPath := nativeEngineLifecycleInputs(c)
+	previous, previousBackend := previousReleaseInputs(t, c)
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	defer cancel()
+	candidateDigest, err := digestFile(ctx, binary)
+	c.Assert(err, qt.IsNil)
+
+	n := newNativeInstallation(t, ctx, goPath, map[string]project.Profile{"default": {}}, binary, previous)
+	old := n.install(previous, previousBackend)
+	if expected := os.Getenv("GOPLSD_TEST_PREVIOUS_VERSION"); expected != "" {
+		c.Assert(strings.HasPrefix(old.Version, "goplsd "+expected+" "), qt.IsTrue, qt.Commentf("previous release reports %q", old.Version))
+	}
+	previousIdentity := n.running(previous, previousBackend)
+	n.answers(previous, false)
+	n.registered(previous)
+	registry := n.registry()
+
+	n.run(binary, "daemon", "update", "--engine", "--share-packages", "--install-dir", n.installDir,
+		"--executable", binary, "--go", goPath, "--json")
+	upgraded := n.status(binary)
+	c.Assert(upgraded.Executable, qt.Not(qt.Equals), old.Executable)
+	c.Assert(upgraded.Previous, qt.Equals, old.Version)
+	// #nosec G304 G703 -- Inspects the immutable generation below this test's installation.
+	files, err := os.ReadDir(filepath.Dir(upgraded.Executable))
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	c.Assert(files[0].Name(), qt.Equals, filepath.Base(upgraded.Executable))
+	installedDigest, err := digestFile(ctx, upgraded.Executable)
+	c.Assert(err, qt.IsNil)
+	c.Assert(installedDigest, qt.Equals, candidateDigest)
+	verifyNativeInstalledAuthentication(t, ctx, upgraded.Executable)
+
+	checkEngine := func() {
+		t.Helper()
+		status := n.status(binary)
+		c.Assert(status.Ready, qt.IsTrue, qt.Commentf("recovery status: %s", status.Recovery))
+		c.Assert(status.Engine, qt.IsTrue)
+		c.Assert(status.SharePackages, qt.IsTrue)
+		c.Assert(status.Executable, qt.Equals, upgraded.Executable)
+		c.Assert(status.Go, qt.Equals, goPath)
+		n.answers(binary, false)
+		n.registered(binary)
+		c.Assert(n.registry(), qt.DeepEquals, registry)
+		var reply struct {
+			Result struct {
+				InstanceID string `json:"instanceId"`
+				Backend    string `json:"backend"`
+				Processes  struct {
+					Engine   string `json:"engine"`
+					Sessions struct {
+						Opened int `json:"opened"`
+					} `json:"sessions"`
+				} `json:"backendProcesses"`
+			} `json:"result"`
+		}
+		c.Assert(json.Unmarshal(n.run(binary, "status", "--runtime-dir", n.runtimeDir, "--json"), &reply), qt.IsNil)
+		c.Assert(reply.Result.InstanceID, qt.Equals, n.label)
+		c.Assert(strings.HasPrefix(reply.Result.Backend, "embedded:"), qt.IsTrue)
+		c.Assert(strings.HasSuffix(reply.Result.Backend, ":sha256:"+candidateDigest), qt.IsTrue)
+		c.Assert(reply.Result.Processes.Engine, qt.Equals, "embedded")
+		c.Assert(reply.Result.Processes.Sessions.Opened > 0, qt.IsTrue)
+	}
+	checkEngine()
+	n.run(binary, "daemon", "stop", "--install-dir", n.installDir, "--json")
+	c.Assert(stoppedLocks(n.runtimeDir), qt.IsNil)
+	n.run(binary, "daemon", "start", "--install-dir", n.installDir, "--json")
+	checkEngine()
+
+	n.run(binary, "daemon", "rollback", "--install-dir", n.installDir, "--json")
+	restored := n.status(previous)
+	c.Assert(restored.Ready, qt.IsTrue)
+	c.Assert(restored.Executable, qt.Equals, old.Executable)
+	c.Assert(restored.Version, qt.Equals, old.Version)
+	c.Assert(restored.Previous, qt.Equals, upgraded.Version)
+	c.Assert(restored.Go, qt.Equals, goPath)
+	c.Assert(n.running(previous, previousBackend), qt.Equals, previousIdentity)
+	n.answers(previous, false)
+	n.registered(previous)
+	c.Assert(n.registry(), qt.DeepEquals, registry)
+
+	n.run(previous, "daemon", "uninstall", "--install-dir", n.installDir, "--json")
+	n.installed = false
+	c.Assert(stoppedLocks(n.runtimeDir), qt.IsNil)
+	_, err = os.Stat(old.Definition)
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+	c.Assert(n.registry(), qt.DeepEquals, registry)
+}
+
+func nativeEngineLifecycleInputs(c *qt.C) (string, string) {
+	binary := os.Getenv("GOPLSD_TEST_GOPLSD")
+	if binary == "" {
+		binary = os.Getenv("GOPLSD_TEST_BINARY")
+	}
+	c.Assert(filepath.IsAbs(binary), qt.IsTrue)
+	goPath := os.Getenv("GO")
+	if goPath == "" {
+		var err error
+		goPath, err = exec.LookPath("go")
+		c.Assert(err, qt.IsNil)
+	}
+	return binary, goPath
 }

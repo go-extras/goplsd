@@ -27,19 +27,8 @@ import (
 // from the pinned record; a target without one reports why the cell did not run.
 func TestNativePreviousReleaseUpgrade(t *testing.T) {
 	binary, backend, goPath := nativeLifecycleInputs(t)
-	if reason := os.Getenv("GOPLSD_TEST_PREVIOUS_UNAVAILABLE"); reason != "" {
-		t.Skipf("previous-release upgrade cell not run: %s", reason)
-	}
-	previous := os.Getenv("GOPLSD_TEST_PREVIOUS_GOPLSD")
-	previousBackend := os.Getenv("GOPLSD_TEST_PREVIOUS_PRIVATE_GOPLS")
 	c := qt.New(t)
-	if previous == "" && previousBackend == "" {
-		// Qualification always passes a package or the reason for its absence;
-		// receiving neither means the selection was lost, not that it is absent.
-		c.Assert(os.Getenv("GOPLSD_TEST_PREVIOUS_REQUIRED"), qt.Equals, "", qt.Commentf("the previous-release selection did not reach the test"))
-		t.Skip("previous-release upgrade not requested: set GOPLSD_TEST_PREVIOUS_GOPLSD and GOPLSD_TEST_PREVIOUS_PRIVATE_GOPLS to an extracted previous package")
-	}
-	c.Assert(filepath.IsAbs(previous) && filepath.IsAbs(previousBackend), qt.IsTrue, qt.Commentf("both packaged binaries of the previous release must be selected"))
+	previous, previousBackend := previousReleaseInputs(t, c)
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
 	previousDigest, err := digestFile(ctx, previous)
@@ -130,6 +119,23 @@ func TestNativePreviousReleaseUpgrade(t *testing.T) {
 	_, err = os.Stat(old.Definition)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	c.Assert(n.registry(), qt.DeepEquals, registry)
+}
+
+func previousReleaseInputs(t *testing.T, c *qt.C) (string, string) {
+	t.Helper()
+	if reason := os.Getenv("GOPLSD_TEST_PREVIOUS_UNAVAILABLE"); reason != "" {
+		t.Skipf("previous-release upgrade cell not run: %s", reason)
+	}
+	previous := os.Getenv("GOPLSD_TEST_PREVIOUS_GOPLSD")
+	previousBackend := os.Getenv("GOPLSD_TEST_PREVIOUS_PRIVATE_GOPLS")
+	if previous == "" && previousBackend == "" {
+		// Qualification always passes a package or the reason for its absence;
+		// receiving neither means the selection was lost, not that it is absent.
+		c.Assert(os.Getenv("GOPLSD_TEST_PREVIOUS_REQUIRED"), qt.Equals, "", qt.Commentf("the previous-release selection did not reach the test"))
+		t.Skip("previous-release upgrade not requested: set GOPLSD_TEST_PREVIOUS_GOPLSD and GOPLSD_TEST_PREVIOUS_PRIVATE_GOPLS to an extracted previous package")
+	}
+	c.Assert(filepath.IsAbs(previous) && filepath.IsAbs(previousBackend), qt.IsTrue, qt.Commentf("both packaged binaries of the previous release must be selected"))
+	return previous, previousBackend
 }
 
 // registered requires exactly the fixture registration, with the registered
