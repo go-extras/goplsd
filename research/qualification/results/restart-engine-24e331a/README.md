@@ -59,6 +59,15 @@ stages recorded 416 ms, 485 ms, and 29 ms, respectively. Within graph
 confirmation, the median Go graph listing was 261 ms and the cache
 freshness query was 171 ms. Stage counters can nest.
 
+A separate five-pair experiment on goplsd commit `de04a21` skipped compiler
+cache discovery when the stored graph described source inputs only. It
+kept the same fixture, analysis SDK, oracle, and load gate. It saved
+24.0% wall time and 67.5% CPU, with 47.9% of the disabled arm's physical
+footprint. [The result remains FAIL](restart-pairs-engine-x-tools-darwin-arm64-de04a21.json.gz)
+under the original wall-time rule. Graph confirmation fell to 302 ms
+and the external inventory remained at 415 ms. The median wall-time gap
+to the threshold was 106 ms.
+
 See the [restart procedure](../../../../docs/development.md) to reproduce
 the cases. The Linux diagnostic measurements ran with 4 CPUs of cgroup
 quota, a 10 GiB memory limit, and a 384 PID limit.

@@ -139,6 +139,20 @@
     "sourceSHA256": "3573f8437433abeda866c8d93287c4f6d4399563d6ac78966d3badb86aefaa9e",
     "status": "BLOCKED"
   },
+  "restart-pairs-engine-x-tools-darwin-arm64-de04a21.json.gz": {
+    "archiveSHA256": "56786c03d3977eb512abc9d398638284bbe7998acfc0dbfc4a16e4776bbf80e3",
+    "backendSHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
+    "candidateRevision": "de04a217b7e9855c6d33de825df0964bf5e8c3c9",
+    "candidateSHA256": "8a191a3fd831c37067beb091c113491d9e27d7292dd094f0b35b3ecdb670ae5a",
+    "corpus": "x-tools-current",
+    "host": "darwin/arm64",
+    "oracleSHA256": "f5074a347087d1eb8a74abd3d3e3b70022161d6df6bd74b9d0f99c9a8da19d61",
+    "scopeSHA256": "7b446fd6f7272095e1a21c813b83edd47e3461e25126b97a8b610c9907498a20",
+    "sdkSHA256": "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972",
+    "sourceRevision": "7ff140017c985bb4843c2abb90a801dc8d7c3098",
+    "sourceSHA256": "a1622214c59c000e5eb9aaacee073216e3a90b5666dabc737b942aca4c57db96",
+    "status": "FAIL"
+  },
   "restart-pairs-engine-x-tools-darwin-arm64.json.gz": {
     "archiveSHA256": "e24c753dd288cf6176b7fdcd65d605367b273448818ee489f3a12b00cd51605c",
     "backendSHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
