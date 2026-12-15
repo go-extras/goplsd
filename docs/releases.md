@@ -107,6 +107,11 @@ The runner records the archive and broker digests, revision, target, and
 test outcomes in `dist/engine-lifecycle-<target>.json`. Engine qualification
 uses an independent oracle outside the candidate installation.
 
+The [eleven-worktree comparison](shared-engine-qualification.md#arms) can
+use the same extracted broker. Keep the ZIP and its expected digest for
+the report. The reproducible build omits Go's VCS stamp, so the verified
+archive supplies the revision.
+
 ### Standalone macOS publisher checks
 
 The standalone archive contains one executable. A signing job must pass

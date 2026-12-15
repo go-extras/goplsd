@@ -104,6 +104,20 @@ class EngineArmTests(unittest.TestCase):
         self.assertNotIn("--backend", command)
         self.assertEqual(command[command.index("--go") + 1], str(args.go))
 
+    def test_engine_state_requires_the_running_broker_digest(self):
+        digest = "a" * 64
+        prefix = "embedded:github.com/go-extras/golang-tools/gopls@v0.25.0-goplsd.2:go1.27.5"
+        engine = {"engine": "embedded", "sessions": {"editors": 11, "opened": 0}}
+        with mock.patch.object(benchmark.scale_request_path, "control") as control:
+            control.return_value = {"backend": f"{prefix}:sha256:{digest}", "backendProcesses": engine}
+            result = benchmark.engine_state(None, None, None, 11, broker_sha256=digest)
+            self.assertEqual(result, dict(engine, brokerSHA256=digest))
+            for identity in (None, f"{prefix}:process:unreadable", f"{prefix}:sha256:{'b' * 64}"):
+                with self.subTest(identity=identity):
+                    control.return_value["backend"] = identity
+                    with self.assertRaisesRegex(ValueError, "running engine differs"):
+                        benchmark.engine_state(None, None, None, 11, broker_sha256=digest)
+
     def test_product_registers_the_shared_gopls_profile(self):
         registered = {}
 

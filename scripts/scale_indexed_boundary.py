@@ -36,7 +36,7 @@ class Tree:
 
             self.tree = darwin.ProductTree(backend)
         else:
-            self.tree = shared.ProductTree()
+            self.tree = shared.ProductTree(resources=True)
 
     def __enter__(self):
         if not self.darwin:
@@ -226,6 +226,8 @@ def execute_cell(args, arm, scenario, initial, added):
                     result["failure"] = "invalid process-tree CPU measurement"
                 if guard is not None:
                     result["descriptorGuard"] = guard
+                elif not tree.darwin:
+                    result["sampledResources"] = tree.tree.resources
                 if complete and guard is not None and arm in benchmark.INDEXED_ARMS and args.experimental_artifact_store:
                     try:
                         result["artifactStoreFinal"] = benchmark.wait_for_saves(args, runtime, env)
@@ -239,7 +241,7 @@ def service_state(args, runtime, env, arm, expected_sessions):
     if arm in benchmark.INDEXED_ARMS:
         return benchmark.service_state(args, runtime, env)
     if arm == benchmark.ENGINE:
-        return benchmark.engine_state(args, runtime, env, expected_sessions)
+        return benchmark.engine_state(args, runtime, env, expected_sessions, broker_sha256=args.broker_sha256)
     return None
 
 
@@ -317,6 +319,11 @@ def summarize(rows, repeats=None):
     return result
 
 
+def arm_order(arms, repeat):
+    start = repeat % len(arms)
+    return arms[start:] + arms[:start]
+
+
 def evaluate(args):
     analysis_target = getattr(args, "analysis_target", None)
     prepared = oracle.verify_prepared(args.prepared, args.corpus, analysis_target, go=args.go)
@@ -371,6 +378,12 @@ def evaluate(args):
     }
     engine_run = benchmark.ENGINE in args.arms
     if engine_run:
+        # Format 2 binds both service observations to the executable selected before timing.
+        header["format"] = 2
+        args.broker_sha256 = header["broker"]["sha256"]
+        samplers = (("darwin_process_tree.py", "scale_agent_worktrees_darwin.py")
+                    if platform.system() == "Darwin" else ("scale_shared_index.py",))
+        header["resourceSamplerSHA256"] = {name: scale.digest(Path(__file__).with_name(name)) for name in samplers}
         profile = dict(protocol["profile"]["environment"])
         if analysis_target:
             profile["GOOS"], profile["GOARCH"] = analysis_target.split("/")
@@ -390,7 +403,7 @@ def evaluate(args):
     result = header
     if args.resume:
         result = json.loads(args.output.read_text(encoding="utf-8"))
-        if {key: result[key] for key in header if key != "observations"} != {
+        if {key: result.get(key) for key in header if key != "observations"} != {
             key: value for key, value in header.items() if key != "observations"
         }:
             raise ValueError("resume requires the same tools and workload")
@@ -400,9 +413,7 @@ def evaluate(args):
         if row.get("complete")
     }
     for repeat in range(args.repeats):
-        arm_start = repeat % len(args.arms)
-        arms = args.arms[arm_start:] + args.arms[:arm_start]
-        for arm in arms:
+        for arm in arm_order(args.arms, repeat):
             for scenario in args.scenarios:
                 key = repeat, arm, scenario
                 if key in completed:

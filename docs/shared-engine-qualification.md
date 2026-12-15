@@ -59,9 +59,33 @@ python3 scripts/scale_indexed_boundary_report.py "$result" --candidate "$commit"
   --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$report"
 ```
 
-The report verifies the frozen schedule, build revision, oracle, and backend
-manifest. It checks every completed observation's returned answer hashes
-against the oracle in query order. Each scenario reports a paired verdict for
+For a [standalone engine archive](releases.md#standalone-engine-candidates),
+set `broker` to the extracted `bin/goplsd` and add
+`--archive "$archive" --sha256 "$expected"` to the report command.
+The expected ZIP digest comes from the build. The report verifies the
+archive's clean source revision, target, Go version and broker digest,
+and records the archive digest and fork versions. The driver checks the
+running broker's digest and editor count on both sides of each measured
+admission. Historical reports from Git builds retain their original
+revision and clean-tree checks.
+
+For x/tools, generate the manifest in a new file before preparing the
+fixture. It combines the x/tools source revision, queries and edits from
+`open-corpus.json` with the same Go and private gopls pins as Ptah.
+
+```sh
+python3 scripts/scale_steady_mix.py manifest x-tools --output "$work/x-tools.json"
+export GOPLSD_QUALIFICATION_MANIFEST="$work/x-tools.json"
+```
+
+Repeat the commands starting at `export GOTOOLCHAIN` with `x-tools` in
+place of `ptah` and separate fixture, oracle, result and report paths.
+
+The report reconstructs the plan from the recorded corpus independently of
+the environment. It verifies the revision, manifest digest, query and
+operation counts, alternating arm order, oracle and backend manifest.
+It checks every completed observation's returned answer hashes against the
+oracle in query order. Each scenario reports a paired verdict for
 incremental CPU and for time to the eleventh worktree's first correct answer,
 retaining all five pairs, including invalid or missing denominators.
 
@@ -692,3 +716,19 @@ including queueing and freshness proofs. Bind each result to the candidate
 SHA, fork tag, baseline backend, SDK and compiler, profile, corpus
 revision, host and load, and cache state, and report PASS, FAIL or BLOCKED
 per cell under the #240 evidence contract.
+
+The navigation and 10-to-11 drivers collect disk activity on the existing
+background sampling schedule, outside the request and CPU measurement code.
+On Linux, `sampledResources` reports peak PSS, descriptor count and the
+highest sampled tree sums of [procfs I/O counters](https://man7.org/linux/man-pages/man5/proc_pid_io.5.html).
+The counters include waited-for children, so adding successive samples would
+count the same work more than once. A missing counter or an unstable process
+identity discards the disk sample. Check `validDiskSamples` separately from
+`validProductSamples`.
+
+On macOS, `descriptorGuard` records the sum of the last observed
+`RUSAGE_INFO_V2` disk counters for each distinct process in a stable sample.
+The sampler distinguishes processes by PID and start time and publishes only
+aggregates. Both platforms can miss activity between samples, particularly
+from short-lived tools. Missing disk measurements remain null. These
+per-cell observations have no effect on CPU and latency verdicts.

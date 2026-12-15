@@ -2,7 +2,7 @@
 """Validate and reduce a paced 10-to-11 indexed boundary observation."""
 
 import argparse
-import json
+import hashlib
 from pathlib import Path
 import re
 import statistics
@@ -72,12 +72,17 @@ def verify_broker(raw, candidate_revision, archive, sha256):
     return {"archiveSHA256": sha256, "forkModules": package["engine"]["modules"]}
 
 
-def verify_answers(rows, answers, protocol):
-    digests = {case: [scale.semantic_digest(answer) for answer in answers["variants"][case]["answers"]]
-               for case in ENGINE_CPU_LIMITS}
+def verify_answers(rows, answers, protocol, queries):
+    digests = {}
+    for case in ENGINE_CPU_LIMITS:
+        results = answers["variants"][case]["answers"]
+        if len(results) != len(queries) or any(
+            not isinstance(answer, dict) or set(answer) != set(query["operations"])
+            for query, answer in zip(queries, results, strict=True)
+        ):
+            raise ValueError("the oracle must cover every frozen query and operation")
+        digests[case] = [scale.semantic_digest(answer) for answer in results]
     initial = digests["identical"]
-    if not all(digests.values()):
-        raise ValueError("the oracle must provide answers for each Ptah scenario")
 
     def verify(samples, expected):
         if [sample.get("answerSHA256") for sample in samples] != expected:
@@ -88,7 +93,9 @@ def verify_answers(rows, answers, protocol):
             continue
         if len(row["initial"]) != protocol["initialWorktrees"] or len(row["warm"]) != protocol["initialWorktrees"]:
             raise ValueError("a completed observation must preserve every initial and warmed worktree")
-        for observed in row["initial"]:
+        for index, observed in enumerate(row["initial"]):
+            if observed.get("scheduledOffsetMs") != index * protocol["scheduledInitialAdmissionSpacingSeconds"] * 1000:
+                raise ValueError("the initial admission spacing must match the frozen schedule")
             verify(observed["pairs"], initial)
         warm = [initial[index % len(initial)] for index in range(protocol["warmRoundsPerWorktree"])]
         for observed in row["warm"]:
@@ -128,30 +135,46 @@ def summarize(raw):
         "repeats": raw["repeats"],
         "summary": summary,
     }
-    for key in ("host", "profile", "indexTests", "workspace", "oracleSmoke", "cacheState", "routingHarnessSHA256"):
+    for key in ("host", "profile", "indexTests", "workspace", "oracleSmoke", "cacheState",
+                "routingHarnessSHA256", "resourceSamplerSHA256"):
         if key in raw:
             result[key] = raw[key]
     return result
 
 
-def qualify_ptah(raw, oracle_path, backend_manifest, candidate_revision):
-    """Reduce only the frozen Ptah workload, preserving every paired result."""
-    plan_path = boundary.oracle.BASE_MANIFEST.parents[1] / "qualification/shared-engine-ptah.json"
-    pin = json.loads(plan_path.read_text(encoding="utf-8"))
-    base_path = boundary.oracle.BASE_MANIFEST
-    plan = json.loads(base_path.read_text(encoding="utf-8"))
+def verify_sessions(raw, rows, initial):
+    for row in rows:
+        if not row["complete"] or row["arm"] != boundary.benchmark.ENGINE:
+            continue
+        after = initial + int(row["scenario"] != "ten-only")
+        for field, count in (("serviceBefore", initial), ("serviceAfter", after)):
+            state = boundary.benchmark.validate_engine_state(row.get(field), count)
+            if raw["format"] == 2 and state.get("brokerSHA256") != raw["broker"]["sha256"]:
+                raise ValueError("the engine observation must identify the measured broker")
+
+
+def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=None, sha256=None):
+    """Reconstruct the frozen workload independently of the caller's environment."""
+    fixture = raw["fixture"]
+    corpus = fixture["corpus"]
+    if corpus not in ("ptah", "x-tools"):
+        raise ValueError("boundary qualification requires ptah or x-tools")
+    pin = boundary.oracle.engine_manifest(corpus)
+    manifests = {hashlib.sha256(boundary.oracle.engine_manifest_bytes(pin)).hexdigest()}
+    if corpus == "ptah":
+        # The original Ptah cohorts used the checked-in JSON's field order.
+        manifests.add(scale.digest(boundary.oracle.ENGINE_MANIFEST))
+    plan = boundary.oracle.qualification_protocol(pin)
+    source = plan["corpora"][corpus]
     protocol = plan["comparison"]
     profile = plan["profile"]
-    fixture = raw["fixture"]
-    answers = json.loads(oracle_path.read_text(encoding="utf-8"))
-    backend = json.loads(backend_manifest.read_text(encoding="utf-8"))
+    answers = scale.read_manifest(oracle_path)
+    backend = scale.read_manifest(backend_manifest)
     expected_arms = {boundary.benchmark.ENGINE, boundary.benchmark.SHARED}
     tools = raw["tools"]
     if (
-        pin["baseManifestSHA256"] != scale.digest(base_path)
-        or fixture["manifestSHA256"] != scale.digest(plan_path)
-        or fixture["corpus"] != pin["frozenCorpus"]
-        or fixture["revision"] != plan["corpora"][fixture["corpus"]]["revision"]
+        fixture["manifestSHA256"] not in manifests
+        or fixture["revision"] != source["revision"]
         or raw["oracleSHA256"] != scale.digest(oracle_path)
         or answers["manifestSHA256"] != fixture["manifestSHA256"]
         or answers["corpus"] != fixture["corpus"]
@@ -165,20 +188,17 @@ def qualify_ptah(raw, oracle_path, backend_manifest, candidate_revision):
         or backend["goVersion"].split()[2:3] != [tools["goVersion"]]
         or any(backend.get(key) != value for key, value in pin["qualification"]["backendManifest"].items())
         or answers.get("analysisTarget") != fixture.get("analysisTarget")
+        or answers.get("layoutProbeSHA256")
         or answers.get("smoke") is not False
         or raw.get("oracleSmoke") is not False
         or raw["indexTests"] != profile["tests"]
         or answers["indexTests"] != profile["tests"]
         or raw["profile"] != profile["environment"]
     ):
-        raise ValueError("fixture, oracle, profile, and tools must match the frozen Ptah plan")
-    build = raw["broker"]["build"].splitlines()
-    if (
-        re.fullmatch(r"[a-f0-9]{40}", candidate_revision) is None
-        or f"\tbuild\tvcs.revision={candidate_revision}" not in build
-        or "\tbuild\tvcs.modified=false" not in build
-    ):
-        raise ValueError("the broker must be built from the specified clean revision")
+        raise ValueError(f"fixture, oracle, profile, and tools must match the frozen {corpus} plan")
+    if raw["format"] not in (1, 2) or (archive is not None and raw["format"] != 2):
+        raise ValueError("standalone qualification requires observations with running broker digests")
+    package = verify_broker(raw, candidate_revision, archive, sha256)
     if (
         len(raw["arms"]) != len(expected_arms) or set(raw["arms"]) != expected_arms
         or tuple(raw["scenarios"]) != boundary.SCENARIOS
@@ -191,20 +211,26 @@ def qualify_ptah(raw, oracle_path, backend_manifest, candidate_revision):
         or raw["cacheState"] != "per-cell copy of prepared Go caches; fresh gopls analysis cache"
         or not raw["host"]
     ):
-        raise ValueError("the measured schedule must match the frozen Ptah plan")
+        raise ValueError(f"the measured schedule must match the frozen {corpus} plan")
 
     rows = raw["observations"]
     repeats = range(raw["repeats"])
-    expected_cells = {(repeat, arm, case) for repeat in repeats for arm in expected_arms for case in boundary.SCENARIOS}
-    keys = {(row["repeat"], row["arm"], row["scenario"]) for row in rows}
-    if len(keys) != len(rows) or not keys <= expected_cells:
-        raise ValueError("the run contains duplicate or unexpected cells")
+    expected_cells = [(repeat, arm, case) for repeat in repeats
+                      for arm in boundary.arm_order(raw["arms"], repeat) for case in boundary.SCENARIOS]
+    keys = [(row["repeat"], row["arm"], row["scenario"]) for row in rows]
+    present = set(keys)
+    if keys != [cell for cell in expected_cells if cell in present]:
+        raise ValueError("the run contains duplicate, unexpected, or out-of-order cells")
 
-    verify_answers(rows, answers, protocol)
+    if any(type(row.get("complete")) is not bool for row in rows):
+        raise ValueError("each observation must report a boolean completion status")
+    verify_sessions(raw, rows, protocol["initialWorktrees"])
+    verify_answers(rows, answers, protocol, source["queries"])
     completed = sum(row.get("complete", False) for row in rows)
-    return {
+    result = {
         "format": 1,
         "candidateRevision": candidate_revision,
+        **package,
         "observationSHA256": None,
         "fixture": fixture,
         "host": raw["host"],
@@ -224,20 +250,30 @@ def qualify_ptah(raw, oracle_path, backend_manifest, candidate_revision):
             for scenario in ENGINE_CPU_LIMITS
         },
     }
+    if "resourceSamplerSHA256" in raw:
+        result["resourceSamplerSHA256"] = raw["resourceSamplerSHA256"]
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--candidate", help="produce a frozen Ptah qualification report for this Git SHA")
-    parser.add_argument("--oracle", type=Path, help="independent answers used in the Ptah qualification")
+    parser.add_argument("--candidate", help="qualify a frozen Ptah or x/tools run for this Git SHA")
+    parser.add_argument("--oracle", type=Path, help="independent answers used in the qualification")
     parser.add_argument("--backend-manifest", type=Path, help="build manifest of the private gopls used in the qualification")
+    parser.add_argument("--archive", type=Path, help="standalone engine ZIP used for the measured broker")
+    parser.add_argument("--sha256", help="expected SHA-256 of the standalone ZIP")
     args = parser.parse_args()
+    if (args.archive is not None or args.sha256 is not None) and not (args.archive and args.sha256 and args.candidate):
+        parser.error("--archive and --sha256 must be supplied together with --candidate")
     if any((args.candidate, args.oracle, args.backend_manifest)) and not all((args.candidate, args.oracle, args.backend_manifest)):
         parser.error("--candidate, --oracle, and --backend-manifest must be supplied together")
-    raw = json.loads(args.input.read_text(encoding="utf-8"))
-    result = qualify_ptah(raw, args.oracle, args.backend_manifest, args.candidate) if args.candidate else summarize(raw)
+    raw = scale.read_manifest(args.input)
+    if args.candidate:
+        result = qualify(raw, args.oracle, args.backend_manifest, args.candidate, archive=args.archive, sha256=args.sha256)
+    else:
+        result = summarize(raw)
     result["observationSHA256"] = scale.digest(args.input)
     scale.dump(args.output, result)
 

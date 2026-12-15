@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 
+import acceptance_navigation
 import scale
 import scale_request_path
 import scale_shared_index as shared
@@ -396,9 +397,18 @@ def cpu_change(before, after):
     return after - before if before is not None and after is not None and after >= before else None
 
 
-def engine_state(args, runtime, env, expected_sessions):
+def engine_state(args, runtime, env, expected_sessions, *, broker_sha256=None):
     status = scale_request_path.control(args, runtime, env, "status")
-    engine = status.get("backendProcesses")
+    engine = validate_engine_state(status.get("backendProcesses"), expected_sessions)
+    if broker_sha256 is not None:
+        digest = acceptance_navigation.embedded_binary(status.get("backend"))
+        if digest != broker_sha256:
+            raise ValueError("the running engine differs from the measured broker")
+        return dict(engine, brokerSHA256=digest)
+    return engine
+
+
+def validate_engine_state(engine, expected_sessions):
     if not isinstance(engine, dict) or engine.get("engine") != "embedded":
         raise ValueError("the candidate did not use the embedded engine")
     sessions = engine.get("sessions")
@@ -538,7 +548,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
         # Same runtime directory, environment, and caches: the index profile
         # covers them, and a restarted daemon keeps them.
         row["previousLife"] = previous_life(args, env, runtime, arm, targets, registration_root)
-    with shared.ProductTree(pss_by_role=args.pss_by_role) as tree:
+    with shared.ProductTree(pss_by_role=args.pss_by_role, resources=True) as tree:
         try:
             started = time.monotonic_ns()
             with product(args, env, runtime, arm, tree, registration_root):
@@ -652,6 +662,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
             memory = [sample["pssBytes"] for sample in row.get("steady", [])]
             peaks = [value for value in (tree.peak, *memory) if value is not None]
             row["peakPSSBytes"] = max(peaks) if peaks else None
+            row["sampledResources"] = tree.resources
 
 
 def target_probes(args, expected, fixture, count):
@@ -724,9 +735,9 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
         header["afterRestart"] = True
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
+    header["samples"]["samplerSHA256"] = scale.digest(Path(shared.__file__))
     if args.pss_by_role:
         header["samples"]["pssByRole"] = True
-        header["samples"]["samplerSHA256"] = scale.digest(Path(shared.__file__))
     if args.save_body or args.save_variant:
         header["saveVariant"] = args.save_variant or "body"
     if args.reconnect_module:

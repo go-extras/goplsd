@@ -2730,6 +2730,12 @@ python3 scripts/scale_indexed_churn_report.py "$churn_raw" \
   --output "$churn_summary"
 ```
 
+For [shared-engine qualification](shared-engine-qualification.md), the
+boundary report binds the frozen Ptah or x/tools workload to the verified
+standalone archive and checks the running broker's digest before and after
+admission. The driver records sampled process-tree memory, descriptors, and
+disk reads and writes alongside the admission timings.
+
 Add `--experimental-artifact-store` to the churn command to enable SQLite in
 the owned runtime directory. The driver samples database and WAL file sizes
 every 50 ms and records sizes and writer counters at each workload phase. The

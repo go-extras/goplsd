@@ -103,7 +103,7 @@ def descriptor_headroom():
     return int(maximum) - int(used)
 
 
-def guard_product(tree, stop, record, start_free, backend):
+def guard_product(tree, stop, record, start_free, backend, disk):
     reader = DarwinProcessTree(backend)
     while not stop.is_set():
         free = descriptor_headroom()
@@ -124,7 +124,7 @@ def guard_product(tree, stop, record, start_free, backend):
             if count is not None and count > record["peakPerProcessFDs"]:
                 record["peakPerProcessFDs"] = count
                 record["peakPerProcessFDRole"] = role
-        row = reader.sample(roots, memory=True)
+        row = reader.sample(roots, memory=True, disk=disk)
         if not row:
             if stop.wait(0.25):
                 return
@@ -155,13 +155,17 @@ def product_guard(tree, backend, *, start_floor=50000, stop_floor=40000, maximum
         "peakPerProcessFDRole": "",
         "peakSampledProductFootprintBytes": 0,
         "validProductSamples": 0,
+        "observedProcesses": 0,
+        "observedDiskReadBytes": None,
+        "observedDiskWrittenBytes": None,
         "startFloor": start_floor,
         "stopFloor": stop_floor,
         "maximumDrop": maximum_drop,
         "productFootprintLimitBytes": footprint_gib * 2**30,
     }
     stop = threading.Event()
-    guardian = threading.Thread(target=guard_product, args=(tree, stop, record, start_free, backend), daemon=True)
+    disk = {}
+    guardian = threading.Thread(target=guard_product, args=(tree, stop, record, start_free, backend, disk), daemon=True)
     try:
         try:
             # Start only after the caller has entered the context. The first
@@ -171,6 +175,10 @@ def product_guard(tree, backend, *, start_floor=50000, stop_floor=40000, maximum
             stop.set()
             if guardian.ident is not None:
                 guardian.join()
+            if disk:
+                record["observedProcesses"] = len(disk)
+                record["observedDiskReadBytes"] = sum(pair[0] for pair in disk.values())
+                record["observedDiskWrittenBytes"] = sum(pair[1] for pair in disk.values())
     except KeyboardInterrupt:
         if "stopReason" not in record:
             raise
