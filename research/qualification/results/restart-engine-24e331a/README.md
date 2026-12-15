@@ -27,8 +27,8 @@ Both modes used the same broker executable and frozen answers. Enabled
 arms used the default store and disabled arms passed
 `--no-artifact-store`. Each arm primed its own Go build cache before the
 timed restart. The original decision rule requires five alternating
-pairs, at least 30% savings in median wall time and owned-tree CPU, and
-steady whole-tree memory at most 110% of the disabled arm.
+pairs, median paired savings of at least 30% for wall time and owned-tree
+CPU, and steady whole-tree memory at most 110% of the disabled arm.
 
 | Corpus | Host | Pairs | Wall saving | CPU saving | Steady memory, enabled / disabled | Reference verdict |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
@@ -67,6 +67,22 @@ footprint. [The result remains FAIL](restart-pairs-engine-x-tools-darwin-arm64-d
 under the original wall-time rule. Graph confirmation fell to 302 ms
 and the external inventory remained at 415 ms. The median wall-time gap
 to the threshold was 106 ms.
+
+## Store-on/off comparisons with verified APFS digests
+
+Candidate `01cbcf2` checks saved shallow-file digests against the current
+APFS write generation, file identity, and boot and volume identities.
+Directory membership and files without a valid proof are checked live.
+The Go package listing and its final input checks still run.
+
+| Corpus | Host | Pairs | Wall saving | CPU saving | Steady memory, enabled / disabled | Reference verdict |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| x/tools | macOS arm64 | 5 | 45.4% | 69.7% | 44.5% physical footprint | [PASS](restart-pairs-engine-x-tools-darwin-arm64-01cbcf2.json.gz) |
+
+All ten x/tools arms matched the same fixed oracle. The median time to the
+first verified attach was 0.982 s with the default store and 1.833 s with
+the store disabled. The enabled arm restored 529 artifacts and performed
+zero type checks in every pair. Its median external inventory took 105 ms.
 
 See the [restart procedure](../../../../docs/development.md) to reproduce
 the cases. The Linux diagnostic measurements ran with 4 CPUs of cgroup
