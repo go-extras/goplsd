@@ -150,7 +150,7 @@ without a load limit. Raw files retain incomplete and failed observations.
 | Kubernetes A02 (#242), 36 staging modules with workspace vendoring, with and without tests, one narrowed module, a broken vendor manifest, live edits and an artifact-store restart | Linux amd64 | [JSON, gzip](kubernetes-staging-linux-amd64.json.gz) | self-validating raw: PASS record from `scripts/acceptance_kubernetes.py`; the [recovery plan](kubernetes-staging-linux-amd64-recovery-plan.json) was frozen from this [calibration](kubernetes-staging-linux-amd64-recovery-baseline.json.gz) before the run. In this run `moduleCacheUnchanged` compared entry names only |
 | Tailscale A08 (#248), platform and feature-profile isolation through one daemon: Linux, Darwin and Windows profiles on amd64 and arm64 and a `ts_omit_ssh` profile on the same checkout and on worktrees, an alternate SDK, feature levels, an unsupported target, a profile change, a platform edit, an intentional type error and an artifact-store restart | Linux amd64 | [budget](tailscale-profiles-budget-linux-amd64.json), [calibration](tailscale-profiles-calibration-linux-amd64.json), [run 1, gzip](tailscale-profiles-linux-amd64-run1.json.gz), [run 2, gzip](tailscale-profiles-linux-amd64-run2.json.gz), [run 3, gzip](tailscale-profiles-linux-amd64-run3.json.gz) | self-validating raw: one oracle-only calibration froze the budget, then three PASS records under that budget. The candidate was built with Go 1.27.5 and `scripts/release.py` from 3327d5b: this PR's product commits on 7ba8246, the head of #388 before its squash merge. Its archive is 3dbadb20, and the budget's `candidateSHA256` names the goplsd binary in it (903a47cf); the backend is ddb19e95. The driver came from ccf80e0. Both were later rebased onto master, which adds #387, and the build stamps the revision into the binary, so a build of this checkout has another digest: it needs a fresh calibration and cannot reuse this budget. The SDK and module cache directories are published as `<analysis-sdk>`, `<alternate-sdk>` and `<work>`. |
 | go-ethereum A09 (#249), pure Go, native cgo and ckzg, including wrapper repair, header reload, compiler refusal and restart | Linux amd64 | [budget](go-ethereum-cgo-budget-linux-amd64.json), [calibration](go-ethereum-cgo-calibration-linux-amd64.json), [run, gzip](go-ethereum-cgo-result-linux-amd64.json.gz), [module boundaries](go-ethereum-cgo-boundaries-linux-amd64.json) | [14 cells and 9 criteria passed](#go-ethereum-cgo) on f02a6156 |
-| Grafana A04 (#244), 44 modules, frontend watcher noise, generated-file recovery and filtered worktrees | Linux amd64 | [overlayfs budget](grafana-initial-budget-linux-amd64.json), [overlayfs calibration](grafana-initial-calibration-linux-amd64.json.gz), [initial run](grafana-initial-linux-amd64.json.gz), [file diagnostics run](grafana-lsp-linux-amd64.json.gz), [Btrfs calibration](grafana-btrfs-calibration-linux-amd64.json.gz), [Btrfs budget](grafana-btrfs-initial-budget-linux-amd64.json), [first Btrfs run](grafana-btrfs-initial-linux-amd64.json.gz), [final budget](grafana-btrfs-final-budget-linux-amd64.json), [passing verdict](grafana-btrfs-final-linux-amd64.json.gz) | [Grafana watcher-noise results](#grafana-watcher-noise) |
+| Grafana A04 (#244), 44 modules, frontend watcher noise, generated-file recovery and filtered worktrees | Linux amd64 | [overlayfs budget](grafana-initial-budget-linux-amd64.json), [overlayfs calibration](grafana-initial-calibration-linux-amd64.json.gz), [initial run](grafana-initial-linux-amd64.json.gz), [file diagnostics run](grafana-lsp-linux-amd64.json.gz), [Btrfs calibration](grafana-btrfs-calibration-linux-amd64.json.gz), [Btrfs budget](grafana-btrfs-initial-budget-linux-amd64.json), [first Btrfs run](grafana-btrfs-initial-linux-amd64.json.gz), [original driver budget](grafana-btrfs-final-budget-linux-amd64.json), [original driver verdict](grafana-btrfs-final-linux-amd64.json.gz), [review calibration](grafana-review-calibration-linux-amd64.json.gz), [review budget](grafana-review-budget-linux-amd64.json), [qualified verdict](grafana-review-verdict-linux-amd64.json.gz) | [Grafana watcher-noise results](#grafana-watcher-noise) |
 
 ## Reproduction
 
@@ -250,15 +250,56 @@ broker to the original Btrfs calibration and identical limits before timing.
 | Warm definition p95 | 132.34 ms | 5.57 ms | 265 ms |
 | Warm references p95 | 366.32 ms | 9.26 ms | 733 ms |
 
+Review added an exact in-burst window to the driver. These Linux amd64
+Btrfs diagnostics used the same 1,000 operations and edit positions with a
+50 ms interval. Each ran only the cells needed to isolate the current failure.
+
+| Diagnostic | Broker source | Result |
+| --- | --- | --- |
+| [Strict driver baseline](grafana-review-baseline-linux-amd64.json.gz) | `91f74999` | 21 `not_ready` refusals and zero complete passes during default noise. The filtered lane passed. Both saved-state checks missed their burst windows. |
+| [Go input equivalence](grafana-review-semantic-linux-amd64.json.gz) | `993eb460` | Three complete default-noise passes, no refusals, and zero type checks. Both logger answers landed during the burst. The root pass ended at 15.46 s, after the next hold began. |
+| [Saved-state batches](grafana-review-batches-linux-amd64.json.gz) | `993eb460` | The same root and logger query sets passed during the burst at 3.42 s and 2.78 s in the committed workspace. These are diagnostic timings. |
+
+The [qualified verdict](grafana-review-verdict-linux-amd64.json.gz) passed
+all 13 cells and all eight criteria. The default and filtered profiles
+completed three and 84 matching single-request passes during the burst,
+respectively, without type-checking unchanged packages. Root and logger
+saves returned correct answers in both views before their burst windows
+closed. The native diagnostic, generated-file, filtered-worktree, idle,
+and artifact-store restart checks passed.
+
+The broker source was `993eb460a6fa095ea50d23778cc2d6f02c5bc214`, the
+archive SHA-256 was
+`4494ffa6ae4562fc280e7e17e8c222254fa494f620d4923feace1b1b335f6fd9`,
+and the broker SHA-256 was
+`d746178f5832be089421bee891199461a4bf5b7c173474fa7bc70dfd86469f05`.
+The driver came from `f27dc1f93e77d6ccd36c3cde3f5a098bb8f233ed`.
+The [calibration](grafana-review-calibration-linux-amd64.json.gz) and
+[budget](grafana-review-budget-linux-amd64.json) bind that broker to the
+same 1,000 operations at 50 ms intervals. The candidate uses two indexed
+batches for the 24 root-workspace save queries. Private gopls answers the
+same queries through LSP. Both arms time from the atomic save until the
+first complete correct pass. Cold and warm navigation use single requests.
+
+| Metric | Private gopls oracle | goplsd | Frozen limit |
+| --- | ---: | ---: | ---: |
+| First correct answer | 16,294 ms | 20,150 ms | 32,588 ms |
+| Peak sampled process-tree memory | 9,826 MB | 3,126 MB | 14,740 MB |
+| First correct pass after the root save | 6,187 ms | 3,374 ms | 12,374 ms |
+| Warm definition p95 | 128.65 ms | 5.69 ms | 258 ms |
+| Warm references p95 | 354.73 ms | 9.46 ms | 710 ms |
+
 Use the [Grafana driver commands](../../../docs/development.md) to prepare
-the three pinned profile scopes and their independent oracles. To reconstruct
-the measured archive, check out the measured revision and build with
-`scripts/release.py build --version v0.0.0-acc.d6c77557 --backend "$backend" --output "$dist"`
-with Go 1.27.5. Set `$backend` to the private gopls executable with SHA-256
+the three pinned profile scopes and their independent oracles. In the broker
+checkout, build with Go 1.27.5 and
+`scripts/release.py build --version v0.0.0-acc.993eb460 --backend "$backend" --output "$dist"`.
+Set `$backend` to the private gopls executable with SHA-256
 `ddb19e954eec111d895c970d6db6fff1d33635dc3b26776a3f145b08da3f079b`.
-Keep its matching provenance file at `$backend.manifest.json`.
-Use Btrfs scratch worktrees for both calibration and verdict, with Go 1.27.4
-for source analysis.
+Keep its matching provenance file at `$backend.manifest.json`. Build the
+older diagnostic archive with source `d6c77557` and version
+`v0.0.0-acc.d6c77557`. For the qualified verdict, run the driver revision
+above with `--noise-interval-ms 50`, Btrfs scratch worktrees in both arms,
+and Go 1.27.4 for source analysis.
 
 ### Reproduce the idle macOS batch result
 

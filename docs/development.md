@@ -2647,7 +2647,12 @@ The retained graph can also survive changes to frontend data outside its
 Go and embed inputs. Data-only links below `testdata` do not disqualify graph
 reuse. Links to Go inputs and uncertain embed changes still require fresh
 discovery. Publishing a successor still requires a complete current checkout
-observation. When that check fails transiently, an engine can keep up to
+observation. With qualified header proofs, two complete observations can
+prove the same indexed generation when their differences leave every Go and
+embed input unchanged. The final successor check uses the successor's own
+embed rules and retains the build inventory as its source map. Changes to Go
+files, build declarations, or uncertain inputs still require the regular
+freshness path. When that check fails transiently, an engine can keep up to
 8 MiB of checked artifacts from the rejected build for its next attempt
 on the same checkout and generation. The next build verifies their package
 keys again. Only a published build can save them to the artifact store.
