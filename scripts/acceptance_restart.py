@@ -1138,6 +1138,7 @@ class Scenarios:
                     verdict = "FAIL" if "wrong" in background else "BLOCKED"
                     reason = background.get("wrong", "the daemon never reached an observed crash point")
                     return {"status": verdict, "reason": reason, "interruptedClient": interrupted_client(background)}
+                barrier_identity = (barrier / "reached").read_text(encoding="utf-8").strip() if successor else None
                 owned = owned_processes(daemon.pid)
                 if name == "crash-shutdown":
                     shutdown = self.begin_shutdown(directory, daemon)
@@ -1175,7 +1176,7 @@ class Scenarios:
             result["crashStatus"]["successorPredecessor"] = predecessor
             result["crashStatus"]["publicationBarrier"] = {
                 "phase": "validated-successor-before-manager-publication",
-                "identity": (barrier / "reached").read_text(encoding="utf-8").strip(),
+                "identity": barrier_identity,
             }
         if getattr(self.args, "engine", False):
             result["crashStatus"]["engineCheck"] = trace.engine_check
