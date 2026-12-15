@@ -411,6 +411,12 @@ def service_state(args, runtime, env):
     status = scale_request_path.control(args, runtime, env, "status")
     contexts = (status["manager"].get("contexts") or [])
     backends = status.get("backendProcesses") or []
+    if getattr(args, "engine", False):
+        if not isinstance(backends, dict) or backends.get("engine") != "embedded":
+            raise ValueError("the indexed campaign expected the embedded engine")
+        backends = []
+    elif not isinstance(backends, list):
+        raise ValueError("the native campaign expected a backend process list")
     state = {"indexedContexts": sum(item.get("indexed", False) for item in contexts),
              "mcpClients": sum(item["clients"] for item in contexts), "editorSessions": len(status.get("editors") or []),
              "nativeBackends": len(backends), "nativeSessions": sum(item["sessions"] for item in backends),

@@ -83,12 +83,19 @@ def damaged(key, fraction=DAMAGED_FRACTION):
 
 
 def stale_graph(payload):
-    """Rename the export file of the stored graph's first dependency that has one."""
+    """Make stored metadata disagree with the current package selection."""
     packages = [json.loads(line) for line in gzip.decompress(payload).splitlines() if line.strip()]
     dependency = next((package for package in packages if package.get("DepOnly") and package.get("Export")), None)
-    if dependency is None:
-        raise RuntimeError("the stored package graph names no compiler export")
-    dependency["Export"] += ".stale"
+    if dependency is not None:
+        dependency["Export"] += ".stale"
+    else:
+        # A graph built from source has no compiler export to replace.
+        # Keeping at least one selected file makes this a stale selection
+        # that Go's fresh package listing can check.
+        package = next((item for item in packages if len(item.get("GoFiles") or ()) > 1), None)
+        if package is None:
+            raise RuntimeError("the stored package graph names neither a compiler export nor a package with multiple Go files")
+        package["GoFiles"].pop()
     return gzip.compress(b"".join(json.dumps(package).encode() + b"\n" for package in packages))
 
 

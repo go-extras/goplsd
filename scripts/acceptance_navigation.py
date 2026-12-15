@@ -4,15 +4,89 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 
 import acceptance_guard
+import check_gopls_fork as fork
 import scale
 import shared_index_oracle as oracle
 
 
 class CandidateFailure(ValueError):
     """The selected candidate failed after source and oracle preflight."""
+
+
+ENGINE_ARM = "shared-engine"
+BACKEND_NAMES = frozenset({"gopls", "gopls.exe"})
+
+
+def require_engine_command(command):
+    """Refuse a shared-engine service that was given a backend executable."""
+    flags = [str(word).split("=", 1)[0].lstrip("-") for word in command[2:] if str(word).startswith("-")]
+    if (len(command) < 2 or command[1] != "serve" or {"backend", "backend-manifest"}.intersection(flags)
+            or any(flag not in command or flags.count(flag[2:]) != 1 for flag in ("--engine", "--share-packages"))):
+        raise ValueError("the shared-engine candidate must start with --engine --share-packages and without --backend")
+
+
+
+def process_tree(root):
+    """Return (pid, name) for every live descendant of root, root excluded.
+
+    Linux reads /proc; other hosts ask ps, which covers macOS.
+    """
+    children = {}
+    names = {}
+    if Path("/proc/self/stat").exists():
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+                names[int(entry.name)] = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue  # The process exited while it was being read.
+            # The command name in stat may contain spaces and parentheses.
+            fields = stat[stat.rindex(")") + 2:].split()
+            children.setdefault(int(fields[1]), []).append(int(entry.name))
+    else:
+        listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,comm="], check=True, capture_output=True,
+                                 text=True, timeout=30).stdout
+        for line in listing.splitlines():
+            pid, parent, name = line.split(None, 2)
+            names[int(pid)] = Path(name.strip()).name
+            children.setdefault(int(parent), []).append(int(pid))
+    found, pending = [], list(children.get(root, []))
+    while pending:
+        pid = pending.pop()
+        found.append((pid, names.get(pid, "")))
+        pending.extend(children.get(pid, []))
+    return sorted(found)
+
+
+
+def embedded_binary(identity):
+    """Read the running executable's digest, excluding process-local cache keys."""
+    if not isinstance(identity, str):
+        return None
+    match = re.fullmatch(r"embedded:" + re.escape(fork.FORK) +
+                         r"@v[0-9]+\.[0-9]+\.[0-9]+-goplsd\.[0-9]+:go[0-9]+\.[0-9]+\.[0-9]+:sha256:([a-f0-9]{64})", identity)
+    return match[1] if match else None
+
+
+
+def verify_engine_session(status, descendants):
+    """Require the embedded engine and no backend process below the broker."""
+    processes = status.get("backendProcesses")
+    digest = embedded_binary(status.get("backend"))
+    if not isinstance(processes, dict) or processes.get("engine") != "embedded" or not digest:
+        raise ValueError("the shared-engine candidate did not report its embedded engine")
+    native = sorted({name for _, name in descendants if name in BACKEND_NAMES})
+    if native:
+        raise ValueError(f"the shared-engine candidate started a backend process: {', '.join(native)}")
+    return {"engine": processes["engine"], "backendProcesses": native, "candidateSHA256": digest}
+
 
 
 def native_tools(go, backend, path):

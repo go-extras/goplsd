@@ -75,6 +75,7 @@ class Trace:
         self.resource_peaks = {}
         self.resource_samples = 0
         self.inventory_limit_bytes = None
+        self.engine_check = None
         self.memory_kind = {"Linux": "pssBytes", "Darwin": "physicalFootprintBytes"}.get(platform.system())
 
     def __enter__(self):
@@ -149,6 +150,8 @@ class Trace:
         result = {"operations": self.operations, "ownedProcessSamples": self.resources, "memoryKind": self.memory_kind,
                   "sampleIntervalSeconds": SAMPLE_INTERVAL, "resourceSampleLimitReached": clipped,
                   "logicalCPUs": os.cpu_count(), "inventoryLimitBytes": self.inventory_limit_bytes}
+        if self.engine_check is not None:
+            result["engineCheck"] = self.engine_check
         if clipped:
             # Keep the peak rows from the entire trace without treating the
             # clipped time series as complete for steady-state statistics.

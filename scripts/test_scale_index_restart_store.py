@@ -238,6 +238,17 @@ class StoreStateTests(unittest.TestCase):
         packages[1]["Export"] += ".stale"
         self.assertEqual(stale, packages)
 
+    def test_a_stale_source_graph_omits_one_selected_go_file(self):
+        packages = [
+            {"ImportPath": "fixture/dep", "Dir": "/work/fixture/dep", "DepOnly": True,
+             "GoFiles": ["first.go", "second.go"]},
+            {"ImportPath": "fixture", "Dir": "/work/fixture", "GoFiles": ["main.go"]},
+        ]
+        graph = gzip.compress(b"".join(json.dumps(package).encode() + b"\n" for package in packages))
+        stale = [json.loads(line) for line in gzip.decompress(store.stale_graph(graph)).splitlines()]
+        packages[0]["GoFiles"].pop()
+        self.assertEqual(stale, packages)
+
     def test_a_stale_graph_needs_a_stored_graph(self):
         with tempfile.TemporaryDirectory() as directory, self.assertRaises(RuntimeError):
             self.filled(directory)

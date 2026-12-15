@@ -1,0 +1,41 @@
+# Standalone restart and recovery
+
+The candidate is the standalone package built from
+[goplsd 24e331a](https://github.com/go-extras/goplsd/commit/24e331a7b78fe591995e9a927a8725708c7e5d5c).
+The broker ran with its embedded engine. A separate private gopls provided
+the oracle. The [evidence index](index.json) binds each report to the broker
+archive, executable, SDK, oracle, and frozen corpus and profile. Each
+compressed report retains the original raw record's SHA-256.
+
+| Scenario | Corpus | Host | Verdict | Evidence |
+| --- | --- | --- | --- | --- |
+| Store states, startup policy, offline repair, and four timed crash points | Ptah | Linux arm64 | PASS | [record](restart-engine-ptah-linux-arm64.json.gz) |
+| The same recovery suite | etcd | Linux arm64 | PASS | [record](restart-engine-etcd-linux-arm64.json.gz) |
+| The same recovery suite | x/tools | Linux arm64 | PASS | [record](restart-engine-x-tools-linux-arm64.json.gz) |
+| API declaration edit and a separate embedded-asset-only edit, each with a fresh oracle | Hugo | Linux arm64 | PASS | [record](restart-engine-hugo-mutations-linux-arm64.json.gz) |
+| Remove and restore an etcd workspace member | etcd | Linux arm64 | PASS | [record](restart-engine-etcd-workspace-linux-arm64.json.gz) |
+| Restart with a second analysis SDK, then return to the original SDK | Ptah | Linux arm64 | PASS | [record](restart-engine-ptah-sdk-linux-arm64.json.gz) |
+| SIGKILL and replay an earlier snapshot token | Ptah | macOS arm64 | PASS | [record](restart-engine-ptah-stale-snapshot-darwin-arm64.json.gz) |
+
+The old snapshot replay returned the structured error `stale_generation`.
+The fresh answer matched the independent oracle and carried a new token and
+backend epoch. No owned child remained after bounded cleanup.
+
+## Store-on/off comparisons
+
+Both modes used the same broker executable and frozen answers. Enabled
+arms used the default store and disabled arms passed
+`--no-artifact-store`. Each arm primed its own Go build cache before the
+timed restart. The original decision rule requires five alternating
+pairs, at least 30% savings in median wall time and owned-tree CPU, and
+steady whole-tree memory at most 110% of the disabled arm.
+
+| Corpus | Host | Pairs | Wall saving | CPU saving | Steady memory, enabled / disabled | Reference verdict |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Ptah | Linux arm64 VM | 5 | 48.0% | 75.0% | 36.3% PSS | [BLOCKED](restart-pairs-engine-ptah-linux-arm64-diagnostic.json.gz), no frozen reference load limit |
+| x/tools | Linux arm64 VM | 5 | 32.0% | 69.8% | 49.8% PSS | [BLOCKED](restart-pairs-engine-x-tools-linux-arm64-diagnostic.json.gz), no frozen reference load limit |
+| Ptah | macOS arm64 | 4 | | | | [BLOCKED](restart-pairs-engine-ptah-darwin-arm64-blocked-load.json.gz), pair 5 load 5.34 exceeded 1.5 before timing |
+
+See the [restart procedure](../../../../docs/development.md) to reproduce
+the cases. The Linux diagnostic measurements ran with 4 CPUs of cgroup
+quota, a 10 GiB memory limit, and a 384 PID limit.

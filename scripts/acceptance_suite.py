@@ -24,6 +24,7 @@ import shared_index_oracle as oracle
 
 
 FRONTENDS = {"indexed": "shared-index", "hybrid": "shared-index", "lsp": "native-gopls", "native": "native-gopls"}
+ENGINE_ARM = acceptance_navigation.ENGINE_ARM
 CAMPAIGN_HOSTS = ("linux/amd64", "darwin/arm64")
 ERRORS = (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError)
 
@@ -169,23 +170,43 @@ def run_controls(args, go, work, profiles):
     return results
 
 
+def isolate_broker(broker, directory):
+    """Copy the broker into a directory of its own, so no backend sits beside it."""
+    directory.mkdir(mode=0o700)
+    isolated = directory / broker.name
+    shutil.copy2(broker, isolated)
+    if sorted(path.name for path in directory.iterdir()) != [broker.name] or scale.digest(isolated) != scale.digest(broker):
+        raise ValueError("the shared-engine broker could not be isolated from the package")
+    return isolated
+
+
 def unpack_candidate(args, work):
-    manifest = release.verify_archive(args.archive, args.sha256)
+    engine = getattr(args, "engine", False)
+    manifest = release.verify_archive(args.archive, args.sha256, engine=engine)
     if manifest["dirty"]:
         raise ValueError("a campaign needs an archive from an exact clean revision")
     go = scale.resolve_go(scale.absolute_program(args.go))
     unpack = work / "package"
-    release.extract_archive(args.archive, args.sha256, unpack)
+    release.extract_archive(args.archive, args.sha256, unpack, engine=engine)
     host = manifest["goos"] + "/" + manifest["goarch"]
     system = acceptance_runtime.observed_system(go, work)
     if system["target"] != host:
         raise ValueError("the archive is not native to the campaign host")
     suffix = ".exe" if manifest["goos"] == "windows" else ""
     args.broker = unpack / "bin" / ("goplsd" + suffix)
-    args.backend = unpack / "bin" / ("gopls" + suffix)
-    args.backend_manifest = args.backend.with_name(args.backend.name + ".manifest.json")
+    if engine:
+        if manifest["files"].get("bin/goplsd" + suffix, {}).get("sha256") != scale.digest(args.broker):
+            raise ValueError("the package broker differs from its manifest")
+        args.broker = isolate_broker(args.broker, work / "engine")
+        # backendSHA256 then names the oracle's private gopls, never the candidate's.
+        args.backend, args.backend_manifest = args.oracle_backend, args.oracle_backend_manifest
+    else:
+        args.backend = unpack / "bin" / ("gopls" + suffix)
+        args.backend_manifest = args.backend.with_name(args.backend.name + ".manifest.json")
     archive = {"host": host, "archiveSHA256": args.sha256, "candidateSHA256": scale.digest(args.broker),
                "backendSHA256": scale.digest(args.backend), "sdkSHA256": scale.digest(go)}
+    if engine:
+        archive["arm"] = ENGINE_ARM
     return manifest["revision"], go, system, archive
 
 
@@ -482,6 +503,25 @@ def run_performance(args, work, calibration, retained):
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
     return dict(result, **bindings, status=status, recoveryControls=recovery_results, scope="frozen performance plan",
                 host=archive["host"], archiveSHA256=args.sha256)
+
+
+def add_engine_options(parser):
+    parser.add_argument("--engine", action="store_true",
+                        help="run the candidate broker with its embedded shared engine and no backend (#341)")
+    parser.add_argument("--oracle-backend", type=scale.absolute_program,
+                        help="with --engine, the private gopls of the independent oracle")
+    parser.add_argument("--oracle-backend-manifest", type=Path, help="with --engine, the oracle backend's manifest")
+
+
+def validate_engine_options(parser, args):
+    oracle_backend = args.oracle_backend is not None or args.oracle_backend_manifest is not None
+    if args.engine != oracle_backend or args.engine and not (args.oracle_backend and args.oracle_backend_manifest):
+        parser.error("--engine needs --oracle-backend and --oracle-backend-manifest, and only it takes them")
+    if args.engine:
+        try:
+            args.oracle_backend_manifest = args.oracle_backend_manifest.resolve(strict=True)
+        except OSError as error:
+            parser.error(f"the oracle backend manifest is unavailable: {error}")
 
 
 def main(argv):

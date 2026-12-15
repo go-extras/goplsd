@@ -94,6 +94,8 @@ def queries_for(control, positives):
 def oracle_answers(args, environment, root, scope, files, trace, queries, spec, work, *, warm_repeats=0):
     with guard.read_only_checkout(root), scale.lsp(args, environment, root, "independent", work, trace.tree, profile_env={}) as peer:
         settings = {"buildFlags": ["-tags=" + ",".join(spec["tags"])] if spec["tags"] else []}
+        if spec.get("directoryFilters"):
+            settings["directoryFilters"] = spec["directoryFilters"]
         trace.call("initialize", peer.initialize, root, options=settings)
 
         def query_all():
@@ -169,7 +171,7 @@ def await_successor(args, service, environment, previous, deadline):
     return False
 
 
-def read_index(args, peer, trace, tree, service, spec, queries, expected, modules, maximum, previous=None):
+def read_index(args, peer, trace, tree, service, spec, queries, expected, modules, maximum, previous=None, *, measure_startup=False):
     root, environment, scope, files = tree
     started = time.monotonic_ns()
     deadline = started / 1e9 + args.timeout
@@ -188,21 +190,29 @@ def read_index(args, peer, trace, tree, service, spec, queries, expected, module
             if previous is not None and not await_successor(args, service, environment, previous, deadline):
                 break
             continue
-        elapsed = (time.monotonic_ns() - started) / 1e6
+        finished = time.monotonic_ns()
+        elapsed = (finished - started) / 1e6
         identity = context["identity"]
         if elapsed > args.timeout * 1000:
             raise navigation.CandidateFailure("saved navigation exceeded the scenario deadline")
         if (answers != expected["answers"] or context["scope"]["mainModules"] != modules
                 or previous and (identity["contextId"] != previous["contextId"] or identity["generation"] <= previous["generation"])):
             raise navigation.CandidateFailure("saved navigation differs from the frozen oracle or failed to publish a generation")
+        startup = None
+        if measure_startup:
+            # At the verified answer boundary, before post-run checkout reads.
+            startup = {"wallMs": trace.millis(finished), "cpuSeconds": trace.tree.cpu_seconds()}
         actual = guard.snapshot_checkout(root)["sha256"]
         if actual != expected["checkoutSHA256"]:
             raise navigation.CandidateFailure("indexed navigation changed the frozen checkout")
         counters = indexed_scale.service_state(args, service, environment)
         first = trace.operations[first_op]
-        return {"answers": answers, "checkoutSHA256": actual, "identity": identity, "mainModules": modules,
-                "elapsedMs": elapsed, "firstCorrectAtMs": first["startMs"] + first["elapsedMs"],
-                "retries": retries, "counters": counters}
+        result = {"answers": answers, "checkoutSHA256": actual, "identity": identity, "mainModules": modules,
+                  "elapsedMs": elapsed, "firstCorrectAtMs": first["startMs"] + first["elapsedMs"],
+                  "retries": retries, "counters": counters}
+        if startup is not None:
+            result["startup"] = startup
+        return result
     raise navigation.CandidateFailure(f"saved navigation did not become ready: {retries}")
 
 
