@@ -12,6 +12,7 @@ import unittest
 SCRIPT = Path(__file__).with_name("check-go.sh")
 
 
+@unittest.skipIf(os.name == "nt", "the fixture exercises the Unix cgo lane")
 class ServiceGroups(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
