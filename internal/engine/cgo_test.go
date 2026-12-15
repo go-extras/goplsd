@@ -151,7 +151,7 @@ func TestObserveCgoCreatesAndReleasesAPrivateCache(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(inputs, qt.IsNotNil)
 	c.Assert(filepath.Dir(inputs.cache), qt.Equals, filepath.Join(runtimeDir, "engine-gocache"))
-	environment, err := inputs.environment([]string{"GOCACHEPROG=external-cache"})
+	environment, err := inputs.environment([]string{"GOCACHEPROG=external-cache"}, "")
 	c.Assert(err, qt.IsNil)
 	effective := (&exec.Cmd{Env: environment}).Environ()
 	c.Assert(effective, qt.Contains, "GOCACHEPROG=")

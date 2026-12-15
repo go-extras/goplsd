@@ -152,6 +152,7 @@ jobs:
         env:
           GOPROXY: "off"
           GOSUMDB: "off"
+          GOPLSD_TEST_CGO_ADAPTER: ${{ github.workspace }}/bin/goplsd
         run: bash scripts/check-go.sh race
 
   feasibility:

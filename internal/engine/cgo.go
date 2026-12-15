@@ -161,7 +161,7 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 	return inputs, nil
 }
 
-func (c *cgoInputs) environment(base []string) ([]string, error) {
+func (c *cgoInputs) environment(base []string, adapter string) ([]string, error) {
 	if c == nil {
 		return base, nil
 	}
@@ -175,7 +175,7 @@ func (c *cgoInputs) environment(base []string) ([]string, error) {
 		compiler := &c.compilers[i]
 		compiler.journal = filepath.Join(c.cache, "compiler-"+compiler.variable)
 		var err error
-		environment, err = cgotools.ConfigureCompiler(environment, compiler.journal, compiler.variable, compiler.command)
+		environment, err = cgotools.ConfigureCompiler(environment, compiler.journal, compiler.variable, compiler.command, adapter)
 		if err != nil {
 			return nil, err
 		}
@@ -184,7 +184,7 @@ func (c *cgoInputs) environment(base []string) ([]string, error) {
 		return environment, nil
 	}
 	c.pkgConfigJournal = filepath.Join(c.cache, "pkg-config")
-	return cgotools.ConfigurePkgConfig(environment, c.pkgConfigJournal, c.pkgConfigLauncher)
+	return cgotools.ConfigurePkgConfig(environment, c.pkgConfigJournal, c.pkgConfigLauncher, adapter)
 }
 
 func (c *cgoInputs) current(ctx context.Context) (bool, error) {

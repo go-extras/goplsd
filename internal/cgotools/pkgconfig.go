@@ -27,10 +27,11 @@ const (
 	probeTimeout = 10 * time.Second
 )
 
-// ConfigurePkgConfig routes Go's pkg-config calls through the current executable.
+// ConfigurePkgConfig routes Go's pkg-config calls through the adapter. An
+// empty adapter selects the current executable.
 // The caller owns directory and retains the original launcher's identity.
-func ConfigurePkgConfig(environment []string, directory, launcher string) ([]string, error) {
-	self, err := quotedExecutable()
+func ConfigurePkgConfig(environment []string, directory, launcher, adapter string) ([]string, error) {
+	self, err := quotedExecutable(adapter)
 	if err != nil {
 		return nil, err
 	}
@@ -47,10 +48,13 @@ func ConfigurePkgConfig(environment []string, directory, launcher string) ([]str
 		originalKey+"="+original, "PKG_CONFIG="+self), nil
 }
 
-func quotedExecutable() (string, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return "", err
+func quotedExecutable(self string) (string, error) {
+	if self == "" {
+		var err error
+		self, err = os.Executable()
+		if err != nil {
+			return "", err
+		}
 	}
 	quote := "'"
 	if strings.Contains(self, quote) {

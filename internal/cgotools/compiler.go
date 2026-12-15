@@ -41,10 +41,10 @@ type compilerConfig struct {
 }
 
 // ConfigureCompiler interposes on CC or CXX while retaining the selected
-// launcher and options. Go's private work directory bounds the generated
-// files that a dependency replay may restore.
-func ConfigureCompiler(environment []string, directory, variable string, command []string) ([]string, error) {
-	self, err := quotedExecutable()
+// launcher and options. An empty adapter selects the current executable.
+// Go's private work directory bounds the files a dependency replay may restore.
+func ConfigureCompiler(environment []string, directory, variable string, command []string, adapter string) ([]string, error) {
+	self, err := quotedExecutable(adapter)
 	if err != nil {
 		return nil, err
 	}

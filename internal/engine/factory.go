@@ -41,7 +41,8 @@ type Factory struct {
 // private directory for workspace checks, and epoch the first backend epoch
 // its sessions report.
 func NewFactory(options Options, runtimeDir string, epoch uint64) (*Factory, error) {
-	if !filepath.IsAbs(runtimeDir) || epoch == 0 {
+	if !filepath.IsAbs(runtimeDir) || epoch == 0 ||
+		options.CgoToolAdapter != "" && !filepath.IsAbs(options.CgoToolAdapter) {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	return &Factory{options: options, runtimeDir: runtimeDir, engine: New(options), epoch: epoch}, nil
@@ -96,7 +97,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	if err != nil {
 		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, err)
 	}
-	spec.Environment, err = cgo.environment(spec.Environment)
+	spec.Environment, err = cgo.environment(spec.Environment, f.options.CgoToolAdapter)
 	if err != nil {
 		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, errors.Join(err, cgo.release()))
 	}

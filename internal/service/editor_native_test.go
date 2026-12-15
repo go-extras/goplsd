@@ -136,7 +136,15 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		}
 		t.Setenv("PATH", path)
 		t.Cleanup(func() { engine.New(engine.Options{Log: io.Discard}) }) // restore the process default
-		factory, err := engine.NewFactory(engine.Options{Log: io.Discard, Sharing: setup.sharing}, runtimeDir, 1)
+		// The packaged or locally built broker runs the cgo adapters. A
+		// race-instrumented test binary adds startup work to each compiler
+		// invocation, even with its race exit delay disabled.
+		adapter := os.Getenv("GOPLSD_TEST_CGO_ADAPTER")
+		if adapter == "" {
+			adapter = os.Getenv("GOPLSD_TEST_BINARY")
+		}
+		factory, err := engine.NewFactory(engine.Options{Log: io.Discard, Sharing: setup.sharing,
+			CgoToolAdapter: adapter}, runtimeDir, 1)
 		c.Assert(err, qt.IsNil)
 		identity := factory.Identity()
 		if setup.previousEngine {

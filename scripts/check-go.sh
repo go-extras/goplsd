@@ -14,9 +14,18 @@ build() {
 # A cgo engine scenario rebuilds from an empty private Go cache after
 # each observed input change. Run the two disjoint sets with the same
 # packages and flags so neither a new test nor a race pass can be lost.
-test_groups() {
+test_groups() (
   local timeout=$1 cgo_timeout=$2 exclude=$3
   shift 3
+  if [[ " $* " == *' -race '* && -z "${GOPLSD_TEST_BINARY:-}" && -z "${GOPLSD_TEST_CGO_ADAPTER:-}" ]]; then
+    # Keep the engine under -race and use the normal broker for its compiler children.
+    local adapter_dir
+    adapter_dir=$(mktemp -d)
+    trap 'rm -rf "$adapter_dir"' EXIT
+    GOPLSD_TEST_CGO_ADAPTER="$adapter_dir/goplsd$("$go_command" env GOEXE)"
+    "$go_command" build -trimpath -o "$GOPLSD_TEST_CGO_ADAPTER" ./cmd/goplsd
+    export GOPLSD_TEST_CGO_ADAPTER
+  fi
   local cgo='^TestEngine(Inline)?Cgo'
   local skip="$cgo"
   if [[ -n "$exclude" ]]; then
@@ -24,7 +33,7 @@ test_groups() {
   fi
   "$go_command" test -timeout="$timeout" -skip="$skip" "$@"
   "$go_command" test -timeout="$cgo_timeout" -run="$cgo" "$@"
-}
+)
 
 case "${1:-}" in
   build)

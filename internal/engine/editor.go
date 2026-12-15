@@ -38,7 +38,8 @@ func (f *Factory) OpenEditor(ctx context.Context, spec supervisor.SessionSpec) (
 	server, conn := net.Pipe()
 	u := &editorUpstream{engine: engine, identity: identity, conn: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader),
 		stop: stop, done: make(chan struct{}), cacheRoot: filepath.Join(f.runtimeDir, "editor-cgo", rand.Text()),
-		spec: manager.Spec{Root: spec.Root, Environment: spec.Environment, GoExecutable: spec.GoExecutable}}
+		spec:           manager.Spec{Root: spec.Root, Environment: spec.Environment, GoExecutable: spec.GoExecutable},
+		cgoToolAdapter: f.options.CgoToolAdapter}
 	if err := u.RenewBuildInputs(ctx); err != nil {
 		stop()
 		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, errors.Join(err, conn.Close(), server.Close(), os.RemoveAll(u.cacheRoot)))
@@ -70,13 +71,14 @@ type editorUpstream struct {
 	done      chan struct{}
 	servedErr error
 
-	spec         manager.Spec
-	cacheRoot    string
-	inputsMu     sync.Mutex
-	inputs       *cgoInputs
-	previous     *cgoInputs
-	environment  []string
-	inputsClosed bool
+	spec           manager.Spec
+	cacheRoot      string
+	cgoToolAdapter string
+	inputsMu       sync.Mutex
+	inputs         *cgoInputs
+	previous       *cgoInputs
+	environment    []string
+	inputsClosed   bool
 
 	closeOnce sync.Once
 	closeErr  error
@@ -172,7 +174,7 @@ func (u *editorUpstream) RenewBuildInputs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	environment, err := inputs.environment(u.spec.Environment)
+	environment, err := inputs.environment(u.spec.Environment, u.cgoToolAdapter)
 	if err != nil {
 		return errors.Join(err, inputs.release())
 	}

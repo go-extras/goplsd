@@ -30,10 +30,10 @@ func TestAdaptersMarkUseBeforeCallingTheTool(t *testing.T) {
 			var env, args []string
 			var err error
 			if tool == "pkg-config" {
-				env, err = ConfigurePkgConfig(nil, journal, launcher)
+				env, err = ConfigurePkgConfig(nil, journal, launcher, "")
 				args = []string{"--cflags", "--", "fixture"}
 			} else {
-				env, err = ConfigureCompiler(nil, journal, tool, []string{launcher})
+				env, err = ConfigureCompiler(nil, journal, tool, []string{launcher}, "")
 				args = []string{compilerAdapter, tool, "--version"}
 			}
 			if err != nil {
