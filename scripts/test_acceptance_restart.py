@@ -205,6 +205,19 @@ class RefusedStartTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 2)
         self.assertFalse((self.root / "result").exists())
 
+    def test_bad_archive_still_writes_a_blocked_result(self):
+        archive = self.root / "invalid.zip"
+        archive.write_bytes(b"not a ZIP archive")
+        output = self.root / "invalid-result.json"
+        options = ["--prepared", ".", "--scope", "scope", "--oracle", "oracle", "--main-modules", "1",
+                   "--output", str(output), "--engine", "--archive", str(archive),
+                   "--sha256", restart.scale.digest(archive), "--oracle-backend", sys.executable,
+                   "--oracle-backend-manifest", __file__]
+        self.assertEqual(restart.main(options), 1)
+        report = restart.json.loads(output.read_text())
+        self.assertEqual(report["status"], "BLOCKED")
+        self.assertEqual(report["stage"], "preflight")
+
     def test_a_bound_socket_fails(self):
         result = self.broker('(runtime / "broker.sock").touch(); time.sleep(30)')
         self.assertEqual(result["status"], "FAIL")
@@ -301,6 +314,37 @@ class ModuleCacheTests(unittest.TestCase):
 
 
 class CrashTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "requires SIGKILL")
+    def test_kill_records_the_daemon_exit_instead_of_the_shutdown_command(self):
+        daemon = self.sleeper()
+        self.assertEqual(restart.kill_daemon(daemon), (-signal.SIGKILL, True))
+        finished = subprocess.Popen([sys.executable, "-c", "pass"])
+        finished.wait()
+        self.assertEqual(restart.kill_daemon(finished), (0, False))
+
+    def test_candidate_failure_survives_failed_engine_teardown(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as pipe:
+            runtime = Path(work)
+            args = SimpleNamespace(broker=Path("goplsd"), engine=True, timeout=1)
+            daemon = SimpleNamespace(pid=1234, args=["goplsd", "serve", "--engine", "--share-packages"])
+            process = SimpleNamespace(stdout=pipe, stdin=pipe)
+            peer = SimpleNamespace(initialize=lambda _: None, close=lambda: None)
+            trace = SimpleNamespace(tree=[], own=lambda *_: nullcontext(),
+                                    call=lambda _, action, *values: action(*values))
+            with mock.patch.object(restart.scale_request_path, "serve", return_value=nullcontext(daemon)), \
+                    mock.patch.object(restart.scale, "process", return_value=nullcontext(process)), \
+                    mock.patch.object(restart.scale, "Peer", return_value=peer), \
+                    mock.patch.object(restart, "saved_project", return_value={"id": "project"}), \
+                    mock.patch.object(restart.navigation, "require_engine_command"), \
+                    mock.patch.object(restart.scale_request_path, "control", side_effect=OSError("status unavailable")):
+                invoke = lambda: restart.service(args, {}, {}, runtime, trace, runtime, registered={"id": "project"})
+                with self.assertRaisesRegex(restart.navigation.CandidateFailure, "wrong answer"):
+                    with invoke():
+                        raise restart.navigation.CandidateFailure("wrong answer")
+                with self.assertRaisesRegex(OSError, "status unavailable"):
+                    with invoke():
+                        pass
+
     def test_each_crash_point_reads_its_own_status(self):
         busy = {"manager": {"pending": 1, "active": 1}, "index": {"artifactStore": {"pending": 0}}}
         saving = {"manager": {"pending": 0}, "index": {"artifactStore": {"pending": 2}}}
@@ -312,20 +356,24 @@ class CrashTests(unittest.TestCase):
                 self.assertFalse(restart.crash_point(name, busy))
         self.assertFalse(restart.crash_point("crash-queued-save", {"manager": {}, "index": None}))
 
-    def test_successor_crash_requires_the_predecessors_occupied_build_slot(self):
+    def test_successor_crash_requires_a_validated_unpublished_generation(self):
         prior = {"contextId": "c1", "generation": 1, "backendEpoch": 2}
         loading = {"identity": prior, "indexed": True, "state": "loading", "fresh": False}
-        for entry, slots, predecessor, want in (
-                (loading, 1, prior, True),
-                (dict(loading, state="degraded"), 1, prior, False),
-                (dict(loading, fresh=True), 1, prior, False),
-                (dict(loading, indexed=False), 1, prior, False),
-                (loading, 0, prior, False),
-                (loading, 1, dict(prior, contextId="c2"), False),
-                (loading, 1, None, False)):
-            with self.subTest(entry=entry, slots=slots, predecessor=predecessor):
-                status = {"manager": {"contexts": [entry]}, "index": {"busySlots": slots}}
-                self.assertEqual(restart.crash_point("crash-successor-publication", status, predecessor=predecessor), want)
+        with tempfile.TemporaryDirectory() as work:
+            marker = Path(work) / "reached"
+            status = {"manager": {"contexts": [loading]}, "index": {"busySlots": 0}}
+            self.assertFalse(restart.successor_publication_point(status, prior, marker))
+            marker.write_text("c1 2 2\n")
+            self.assertTrue(restart.successor_publication_point(status, prior, marker))
+            for entry in (dict(loading, state="ready"), dict(loading, fresh=True), dict(loading, indexed=False),
+                          dict(loading, identity=dict(prior, generation=2))):
+                with self.subTest(entry=entry):
+                    self.assertFalse(restart.successor_publication_point(
+                        {"manager": {"contexts": [entry]}}, prior, marker))
+            for invalid in ("c2 2 2\n", "c1 1 2\n", "c1 2 3\n", ""):
+                with self.subTest(marker=invalid), self.assertRaises(restart.Blocked):
+                    marker.write_text(invalid)
+                    restart.successor_publication_point(status, prior, marker)
 
     def test_successor_edit_matches_the_manifest_with_only_that_file_changed(self):
         with tempfile.TemporaryDirectory() as work:
@@ -602,6 +650,24 @@ class KeyChangeTests(unittest.TestCase):
                 with self.assertRaisesRegex(restart.Blocked, "not a toolchain launcher"):
                     restart.sdk_identity(launcher, {}, 5)
 
+    @unittest.skipUnless(os.name == "posix", "requires executable symlinks")
+    def test_alternate_sdk_path_selects_the_physical_go(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve() / "sdk"
+            physical = root / "bin" / "go"
+            physical.parent.mkdir(parents=True)
+            physical.write_bytes(b"physical Go executable")
+            alias = Path(work) / "go-alt"
+            alias.symlink_to(physical)
+            settings = restart.json.dumps({"GOVERSION": "go1.27.5", "GOROOT": str(root),
+                                           "GOHOSTOS": "linux", "GOHOSTARCH": "amd64"})
+            with mock.patch.object(restart.scale, "run", return_value=settings):
+                selected_root, _, executable, environment = restart.selected_alternate_sdk(
+                    alias, {"PATH": "fallback"}, 5)
+            self.assertEqual(selected_root, root)
+            self.assertEqual(executable, physical)
+            self.assertEqual(environment["PATH"].split(os.pathsep), [str(root / "bin"), "fallback"])
+
     def test_workspace_removal_drops_its_direct_patterns_and_one_exact_use(self):
         source = b"go 1.27.0\nuse (\n\t.\n\t./api\n\t./api-client\n)\n"
         patterns = ["./...", "./api/rpc/...", "./api-client/..."]
@@ -624,6 +690,14 @@ class KeyChangeTests(unittest.TestCase):
         self.assertEqual(verdict(counters()), "BLOCKED")
         self.assertEqual(verdict(counters(misses=5), counters(misses=5)), "FAIL")
         self.assertEqual(verdict(counters(misses=4, errors=1)), "FAIL")
+
+    def test_sdk_revert_must_recover_at_least_the_unchanged_baseline(self):
+        baseline = counters(hits=5, misses=1)
+        def verdict(base, reverted):
+            return restart.key_change_verdict(base, counters(misses=6), reverted, every_key=True)[0]
+        self.assertEqual(verdict(baseline, counters(hits=5)), "PASS")
+        self.assertEqual(verdict(baseline, counters(hits=4)), "FAIL")
+        self.assertEqual(verdict(counters(misses=6), counters(hits=5)), "BLOCKED")
 
     def test_a_partial_change_must_miss_where_the_baseline_hit(self):
         baseline = counters(hits=5, misses=1)

@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 from types import SimpleNamespace
+import zipfile
 
 import acceptance_edits as edits
 import acceptance_guard as guard
@@ -212,7 +213,7 @@ def cache_manifest(cache):
     return sorted(entry.relative_to(cache).as_posix() for entry in cache.rglob("*"))
 
 
-def crash_point(name, status, reading=False, predecessor=None):
+def crash_point(name, status, reading=False):
     """Whether a daemon status shows the state a crash scenario kills in.
 
     reading says whether the scenario's own read was still outstanding
@@ -221,15 +222,20 @@ def crash_point(name, status, reading=False, predecessor=None):
     """
     if name == "crash-active-read":
         return reading and status.get("manager", {}).get("active", 0) > 0
-    if name == "crash-successor-publication":
-        if not predecessor or not (status.get("index") or {}).get("busySlots"):
-            return False
-        # This daemon owns only the scenario's indexed context. Its build slot
-        # is occupied while the previously ready context is loading a successor.
-        return any(entry.get("indexed") and entry.get("state") == "loading"
-                   and entry.get("fresh") is False and entry.get("identity") == predecessor
-                   for entry in status.get("manager", {}).get("contexts") or [])
     return ((status.get("index") or {}).get("artifactStore") or {}).get("pending", 0) > 0
+
+
+def successor_publication_point(status, predecessor, marker):
+    """Require the reconciler's barrier and the still-unpublished predecessor."""
+    if not marker.is_file():
+        return False
+    parts = marker.read_text(encoding="utf-8").split()
+    if (len(parts) != 3 or parts[0] != predecessor["contextId"]
+            or int(parts[1]) <= predecessor["generation"] or int(parts[2]) != predecessor["backendEpoch"]):
+        raise Blocked("the successor publication barrier did not identify the expected generation")
+    return any(entry.get("indexed") and entry.get("state") == "loading"
+               and entry.get("fresh") is False and entry.get("identity") == predecessor
+               for entry in status.get("manager", {}).get("contexts") or [])
 
 
 def interrupted(error):
@@ -348,6 +354,18 @@ def crash_verdict(name, background, orphans, restarted, before, project):
     return "PASS", None
 
 
+def kill_daemon(daemon):
+    """Return the daemon's own exit code and whether our SIGKILL ended it."""
+    alive = daemon.poll() is None
+    if alive:
+        try:
+            os.kill(daemon.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            alive = False
+    code = daemon.wait(timeout=30)
+    return code, alive and code == -signal.SIGKILL
+
+
 def snapshot_request(root, query, token=None):
     """Use a frozen probe's canonical URI and byte offset for a snapshot call."""
     operation = query["operations"][0]
@@ -387,7 +405,12 @@ def key_change_verdict(baseline, changed, reverted, *, every_key):
             return "FAIL", "the restart restored artifacts stored under the previous build tags"
         if not changed.get("storeMisses", 0):
             return "BLOCKED", "the restart looked up no stored artifact"
-        floor = 1
+        if baseline is not None:
+            if not baseline.get("storeHits", 0):
+                return "BLOCKED", "the unchanged restart restored no artifact"
+            floor = baseline["storeHits"]
+        else:
+            floor = 1
     else:
         if not baseline.get("storeHits", 0):
             return "BLOCKED", "the unchanged restart restored no artifact"
@@ -440,6 +463,14 @@ def sdk_identity(go, env, timeout):
         raise Blocked("pass the actual SDK executable, not a toolchain launcher")
     return root, {"version": settings["GOVERSION"], "sha256": scale.digest(go),
                   "host": settings["GOHOSTOS"] + "/" + settings["GOHOSTARCH"]}
+
+
+def selected_alternate_sdk(go, env, timeout):
+    """Use the verified physical SDK for both direct calls and PATH lookup."""
+    root, identity = sdk_identity(go, env, timeout)
+    physical = go.resolve(strict=True)
+    selected = dict(env, PATH=os.pathsep.join((str(physical.parent), env["PATH"])))
+    return root, identity, physical, selected
 
 
 def workspace_removal(original, patterns, modules, change):
@@ -715,9 +746,21 @@ def service(args, spec, env, root, trace, directory, store=None, before_attach=N
                     check_engine("accepted")
                 yield peer, daemon, project
             finally:
-                peer.close()
+                # Preserve a scenario failure when teardown also fails after
+                # the candidate exits. A successful body still needs its
+                # final engine identity check.
+                body_failed = sys.exc_info()[0] is not None
+                try:
+                    peer.close()
+                except Exception:
+                    if not body_failed:
+                        raise
                 if engine and not (crash and initialized):
-                    check_engine("accepted" if initialized else "refused")
+                    try:
+                        check_engine("accepted" if initialized else "refused")
+                    except Exception:
+                        if not body_failed:
+                            raise
 
 
 def saved_project(args, directory, env, registered):
@@ -1048,8 +1091,14 @@ class Scenarios:
                 before_attach = None
                 if name == "crash-shutdown":
                     before_attach = partial(faults.enter_context, hold_store_writer(store))
+                service_env = tree[1]
+                barrier = None
+                if successor:
+                    barrier = directory / "successor-publication"
+                    barrier.mkdir(mode=0o700)
+                    service_env = dict(service_env, GOPLSD_TEST_SUCCESSOR_PUBLICATION_BARRIER=str(barrier))
                 peer, daemon, project = lifetime.enter_context(service(
-                    self.args, self.spec, tree[1], tree[0], trace, directory, store, before_attach, crash=True))
+                    self.args, self.spec, service_env, tree[0], trace, directory, store, before_attach, crash=True))
                 predecessor = None
                 if successor:
                     prior = self.answers(peer, trace, directory, tree=tree, expected=expected)
@@ -1076,10 +1125,12 @@ class Scenarios:
                     current = scale_request_path.control(self.args, directory, tree[1], "status")
                     # A read still running after the sample was outstanding throughout it.
                     outstanding = worker.is_alive()
-                    if crash_point(name, current, outstanding, predecessor):
+                    reached = (successor_publication_point(current, predecessor, barrier / "reached") if successor
+                               else crash_point(name, current, outstanding))
+                    if reached:
                         status = current
                         break
-                    if finished:
+                    if finished and (not successor or "wrong" in background):
                         break
                     time.sleep(.005 if successor else .05)
                 if status is None:
@@ -1095,11 +1146,13 @@ class Scenarios:
                         worker.join(self.args.timeout)
                         return {"status": "BLOCKED", "shutdown": shutdown,
                                 "reason": "shutdown did not withdraw the listener while the daemon still ran"}
-                os.kill(daemon.pid, signal.SIGKILL)
-                daemon.wait(timeout=30)
+                daemon_exit_code, killed = kill_daemon(daemon)
                 worker.join(self.args.timeout)
                 orphans = survivors(owned, ORPHAN_SECONDS)
                 kill_owned(orphans)
+                if not killed:
+                    return {"status": "BLOCKED", "reason": "SIGKILL did not terminate the live daemon",
+                            "daemonExitCode": daemon_exit_code}
             try:
                 restarted = self.life(directory, store, saves=True, tree=tree, expected=expected, registered=project)
             except (navigation.CandidateFailure, RuntimeError, TimeoutError, subprocess.SubprocessError) as error:
@@ -1109,6 +1162,7 @@ class Scenarios:
         verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status), project)
         result = {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
                   "interruptedClient": interrupted_client(background),
+                  "daemonExitCode": daemon_exit_code,
                   "crashStatus": {"manager": {key: status["manager"].get(key) for key in ("pending", "active", "queued")},
                                   "artifactStore": (status.get("index") or {}).get("artifactStore"),
                                   "indexBusySlots": (status.get("index") or {}).get("busySlots"),
@@ -1119,6 +1173,10 @@ class Scenarios:
                   "restart": life_evidence(restarted, store)}
         if successor:
             result["crashStatus"]["successorPredecessor"] = predecessor
+            result["crashStatus"]["publicationBarrier"] = {
+                "phase": "validated-successor-before-manager-publication",
+                "identity": (barrier / "reached").read_text(encoding="utf-8").strip(),
+            }
         if getattr(self.args, "engine", False):
             result["crashStatus"]["engineCheck"] = trace.engine_check
         if shutdown is not None:
@@ -1210,17 +1268,16 @@ class Scenarios:
             return {"status": status, "reason": "no alternate analysis SDK was supplied"}
         root, env, _, _ = self.tree
         _, primary = sdk_identity(self.args.go, env, self.args.timeout)
-        alt_env = dict(env, PATH=os.pathsep.join((str(alternate.parent), env["PATH"])))
-        alt_root, secondary = sdk_identity(alternate, alt_env, self.args.timeout)
+        alt_root, secondary, physical_alternate, alt_env = selected_alternate_sdk(alternate, env, self.args.timeout)
         if secondary["sha256"] == primary["sha256"] or secondary["version"] == primary["version"]:
             raise Blocked("the alternate analysis SDK must be a different Go release")
         if secondary["host"] != primary["host"]:
             raise Blocked("the alternate analysis SDK must run on the same host target")
         scope = oracle_test_scope.Scope(self.layout.roots, self.layout.fixed | {"sdk": alt_root})
-        alt_args = SimpleNamespace(**(vars(self.args) | {"go": alternate}))
+        alt_args = SimpleNamespace(**(vars(self.args) | {"go": physical_alternate}))
         with owned_runtime() as directory, guard.read_only_checkout(root) as checkout, runtime.Trace() as trace:
             oracle_env = dict(alt_env, GOCACHE=str(directory / "go-build"), GOPLSCACHE=str(directory / "gopls-cache"))
-            packages = oracle_test_scope.graph(alternate, root, oracle_env, self.layout.patterns, self.spec["tags"],
+            packages = oracle_test_scope.graph(physical_alternate, root, oracle_env, self.layout.patterns, self.spec["tags"],
                                                self.args.timeout, tests=self.spec["indexTests"])
             files = scope.selected_sources(packages, self.spec["indexTests"])
             answers = edits.oracle_answers(alt_args, oracle_env, root, scope, files, trace, self.queries, self.spec, directory)
@@ -1235,7 +1292,7 @@ class Scenarios:
             baseline = self.life(directory, store, registered=registered)
             changed = alt.life(directory, store, saves=True, registered=registered)
             reverted = self.life(directory, store, registered=registered)
-        if sdk_identity(alternate, alt_env, self.args.timeout)[1] != secondary:
+        if sdk_identity(physical_alternate, alt_env, self.args.timeout)[1] != secondary:
             raise Blocked("the alternate analysis SDK changed during the scenario")
         lives = {"filled": filled, "baseline": baseline, "changed": changed, "reverted": reverted}
         result = self.key_change(lives, store, every_key=True)
@@ -1603,7 +1660,8 @@ def main(argv):
             verify_candidate(args, result)
         if not args.store_pairs:
             result.update(status=reduce(result["scenarios"]), stage="complete")
-    except (Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+    except (Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, zipfile.BadZipFile,
+            subprocess.SubprocessError) as error:
         result.update(status="BLOCKED", reason=str(error))
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if result["status"] == "PASS" else 1

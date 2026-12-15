@@ -106,6 +106,62 @@ func TestCheckoutHintPublicationHasItsOwnDeadline(t *testing.T) {
 	}
 }
 
+func TestSuccessorPublicationBarrierHoldsValidatedGeneration(t *testing.T) {
+	barrier := t.TempDir()
+	t.Setenv(successorPublicationBarrier, barrier)
+	m := newTestManager(t, &fakeFactory{}, func(options *Options) {
+		options.InitializationTimeout = 5 * time.Second
+		options.PollInterval = time.Hour
+	})
+	spec := fixture(t, "successor-publication-barrier")
+	lease := acquire(t, m, spec, "client")
+	before := lease.Metadata()
+	e := lease.entry
+	m.mu.Lock()
+	fake := e.session.(*fakeSession)
+	e.session = &deadlineHintSession{fakeSession: fake}
+	m.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("new generation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.refreshChangedCheckout(checkoutWake{spec.Key, e.ready}, m.scan)
+	}()
+	release := func() {
+		if err := os.WriteFile(filepath.Join(barrier, "release"), nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	defer release()
+	deadline := time.After(4 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(barrier, "reached")); err == nil {
+			break
+		}
+		select {
+		case <-done:
+			t.Fatal("successor returned before the publication barrier")
+		case <-deadline:
+			t.Fatal("successor never reached the publication barrier")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if held := lease.Metadata(); held.Identity != before.Identity || held.Fresh {
+		t.Fatalf("successor was published while held: before %+v, held %+v", before, held)
+	}
+	release()
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("successor did not finish after release")
+	}
+	if after := lease.Metadata(); !after.Fresh || after.Identity.Generation <= before.Identity.Generation {
+		t.Fatalf("successor was not published after release: before %+v, after %+v", before, after)
+	}
+}
+
 // A foreground deadline leaves a verified source change for the idle worker.
 func TestTimedOutIndexedReconcileLeavesCheckoutHintPending(t *testing.T) {
 	m := newTestManager(t, &fakeFactory{}, func(options *Options) { options.PollInterval = time.Hour })

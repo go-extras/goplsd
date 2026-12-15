@@ -787,17 +787,21 @@ store's database and WAL bytes, and owned process samples:
   repair, the same profile answers again. A profile without a module-cache
   dependency reports this scenario as not applicable.
 
-- On macOS and Linux, the daemon is killed with SIGKILL at a point observed
-  through `goplsd status`: while the driver's read is outstanding and a
-  request is active, while a successor generation publishes after an edit
-  in a disposable clone, while the store has queued saves, or after
+- On macOS and Linux, the daemon is killed with SIGKILL while the driver's
+  read is outstanding and a request is active, while a successor generation
+  is validated but held before manager publication, while the store has
+  queued saves, or after
   shutdown has withdrawn the listener of the still running daemon while
   queued saves drain. The shutdown scenario holds a write transaction on
   the disposable artifact database so saves cannot finish ahead of the
   shutdown request. It releases the transaction before restarting.
   The driver computes the edited checkout's digest
-  before writing the edit. The successor crash requires the original
-  indexed context to be loading with an occupied build slot.
+  before writing the edit. The successor crash enables a one-shot barrier
+  only in that daemon's private runtime. Its marker identifies the validated
+  new generation while `goplsd status` still reports the loading predecessor;
+  the driver kills the daemon before releasing the barrier. A busy build slot
+  alone does not prove that publication was interrupted. Each crash records
+  the daemon's own exit code and requires SIGKILL termination.
   The interrupted client may give up but must not
   return a wrong answer. The daemon's own child processes must exit within
   30 seconds; cleanup kills only a process whose start time still matches

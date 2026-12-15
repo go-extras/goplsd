@@ -64,7 +64,10 @@ class EngineSessionTests(unittest.TestCase):
             # The child starts a grandchild and reports when it runs.
             script = (f"import pathlib, subprocess, time\n"
                       f"child = subprocess.Popen(['sleep', '30'])\n"
-                      f"pathlib.Path({str(ready)!r}).write_text(str(child.pid))\n"
+                      f"ready = pathlib.Path({str(ready)!r})\n"
+                      f"pending = ready.with_name(ready.name + '.pending')\n"
+                      f"pending.write_text(str(child.pid))\n"
+                      f"pending.replace(ready)\n"
                       f"child.wait()\n")
             parent = subprocess.Popen([sys.executable, "-c", script])
             try:
