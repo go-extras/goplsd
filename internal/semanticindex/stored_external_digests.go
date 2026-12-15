@@ -59,16 +59,20 @@ func splitStoredGraphDigests(data []byte) ([]byte, storedExternalDigests) {
 	if !bytes.Equal(sum[:], data[len(payload):]) {
 		return nil, saved
 	}
+	// #nosec G602 -- The length guard requires a complete header before the checksum.
 	files := binary.BigEndian.Uint32(payload[storedExternalDigestsHeader-8:])
+	// #nosec G602 -- The length guard requires a complete header before the checksum.
 	graphLen := binary.BigEndian.Uint32(payload[storedExternalDigestsHeader-4:])
 	if files == 0 || files > math.MaxInt32 || graphLen == 0 || graphLen > maxRetainedGraph ||
 		len(payload)-storedExternalDigestsHeader <= int(graphLen) ||
 		len(payload)-storedExternalDigestsHeader-int(graphLen) > maxRetainedExternalInputs {
 		return nil, saved
 	}
+	// #nosec G602 -- The checked header contains the prefix and scope digest.
 	copy(saved.scope[:], payload[len(storedExternalDigestsPrefix):])
 	saved.files = int(files)
 	graphEnd := storedExternalDigestsHeader + int(graphLen)
 	saved.data = payload[graphEnd:]
+	// #nosec G602 -- The validated graph length fits in the payload after the header.
 	return payload[storedExternalDigestsHeader:graphEnd], saved
 }

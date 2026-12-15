@@ -45,11 +45,16 @@ func TestRestartShallowDigestProof(t *testing.T) {
 		t.Fatalf("another mount scope reused data: %+v %v", unseeded, err)
 	}
 
+	// #nosec G304 -- The test created path inside its temporary fixture.
 	mappedFile, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer mappedFile.Close()
+	t.Cleanup(func() {
+		if err := mappedFile.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	mapping, err := unix.Mmap(int(mappedFile.Fd()), 0, len("package p\n"), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
 	if err != nil {
 		t.Fatal(err)
