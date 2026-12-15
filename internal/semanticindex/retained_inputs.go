@@ -1,6 +1,7 @@
 package semanticindex
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,20 +12,39 @@ import (
 
 // retainedInputs identifies changes that do not alter Go package discovery.
 // Publication still verifies the complete checkout, including these inputs.
-// Files below a package that embeds data require fresh discovery.
+// Paths that could match an embed rule require fresh discovery.
 type retainedInputs struct {
-	embedRoots []string
+	embeds []retainedEmbedPath
+}
+
+type retainedEmbedPath struct {
+	root, literal string
 }
 
 func newRetainedInputs(order []packageInput) *retainedInputs {
 	inputs := &retainedInputs{}
+	seen := make(map[retainedEmbedPath]bool)
 	for _, pkg := range order {
-		if len(pkg.EmbedPatterns) != 0 || len(pkg.EmbedFiles) != 0 {
-			inputs.embedRoots = append(inputs.embedRoots, pkg.Dir)
+		root := strings.ToLower(pkg.Dir)
+		if len(pkg.EmbedPatterns) == 0 && len(pkg.EmbedFiles) != 0 {
+			seen[retainedEmbedPath{root: root}] = true
+		}
+		for _, raw := range pkg.EmbedPatterns {
+			pattern, _ := strings.CutPrefix(raw, "all:")
+			scope := retainedEmbedPath{root: root}
+			// A wildcard or non-ASCII spelling keeps the whole package
+			// directory conservative. A valid literal can name a directory
+			// or a file, and can match on case-insensitive filesystems.
+			if fs.ValidPath(pattern) && !strings.ContainsAny(pattern, "*?[]\\") &&
+				strings.IndexFunc(pattern, func(r rune) bool { return r > 127 }) == -1 {
+				scope.literal = filepath.Join(root, filepath.FromSlash(strings.ToLower(pattern)))
+			}
+			seen[scope] = true
 		}
 	}
-	slices.Sort(inputs.embedRoots)
-	inputs.embedRoots = slices.Compact(inputs.embedRoots)
+	for scope := range seen {
+		inputs.embeds = append(inputs.embeds, scope)
+	}
 	return inputs
 }
 
@@ -84,7 +104,8 @@ func (p *retainedInputs) ignorable(path string, old, next watch.Fingerprint, pre
 	// Match case-insensitively as well so this proof remains conservative on
 	// a case-insensitive volume with differently spelled loader paths.
 	path = strings.ToLower(path)
-	return !slices.ContainsFunc(p.embedRoots, func(root string) bool {
-		return watch.Within(strings.ToLower(root), path)
+	return !slices.ContainsFunc(p.embeds, func(scope retainedEmbedPath) bool {
+		return watch.Within(scope.root, path) && (scope.literal == "" ||
+			watch.Within(scope.literal, path) || watch.Within(path, scope.literal))
 	})
 }

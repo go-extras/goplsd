@@ -672,9 +672,6 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		s.traversed[logical] = forced
 		return nil
 	}
-	if links != 0 && goInputName(filepath.Base(logical)) {
-		s.result.GoAliases = true
-	}
 	return s.walkFile(parent, name, logical, physical, info, shallow)
 }
 
@@ -702,6 +699,7 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 	// A link resolved below any root returns through the non-shallow walk.
 	if logical != physical && !shallow {
 		s.recordFileAlias(logical, physical)
+		s.result.GoAliases = s.result.GoAliases || goInputName(filepath.Base(logical))
 	}
 	if previous, ok := s.reuse(logical, physical, info, shallow); ok {
 		after, err := parent.Lstat(name)

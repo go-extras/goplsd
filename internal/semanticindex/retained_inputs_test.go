@@ -12,7 +12,11 @@ import (
 func TestRetainedDiscoveryRejectsNewPackageAndEmbedInputs(t *testing.T) {
 	root := t.TempDir()
 	path := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
-	policy := newRetainedInputs([]packageInput{{Dir: path("assets"), EmbedPatterns: []string{"page.md"}}})
+	policy := newRetainedInputs([]packageInput{
+		{Dir: root, EmbedPatterns: []string{"cue.mod/module.cue"}},
+		{Dir: path("assets"), EmbedPatterns: []string{"page.md"}},
+		{Dir: path("wildcard"), EmbedPatterns: []string{"*.tsx"}},
+	})
 	dir := watch.Fingerprint{Mode: fs.ModeDir | 0o700}
 	file := watch.Fingerprint{Mode: 0o600}
 	before := watch.Snapshot{Entries: map[string]watch.Fingerprint{
@@ -29,7 +33,10 @@ func TestRetainedDiscoveryRejectsNewPackageAndEmbedInputs(t *testing.T) {
 		{"frontend/vendor", dir, false},
 		{"frontend/go.mod", file, false},
 		{"assets/page.md", file, false},
-		{"assets/templates", dir, false},
+		{"assets/templates", dir, true},
+		{"assets/PAGE.md", file, false},
+		{"cue.mod", dir, false},
+		{"wildcard/panel.tsx", file, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			after := watch.Snapshot{Entries: maps.Clone(before.Entries)}
