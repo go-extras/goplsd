@@ -127,7 +127,7 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 	}
 	replaceSameStat("tag.go", strings.Replace(ignored, "freebsd", "linux  ", 1))
 	checkCurrent(false)
-	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
+	pub, err = engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, ExternalObservation{}, nil, func(ctx context.Context, _ watch.SnapshotInputProof) error { return ctx.Err() })
 	// The new selected file changes the external scope, which must be
 	// observed before the authoritative export listing. The uncached
 	// replacement and its importer are then checked from source.
@@ -137,7 +137,7 @@ func TestExternalGoHeadersSkipBodiesButObserveSelectionAndLoaderErrors(t *testin
 	checkCurrent(true)
 	replaceSameStat("dep_test.go", strings.Replace(test, "package dep", "package bad", 1)+"// Smaller body.\n}\n")
 	checkCurrent(false)
-	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() }); err == nil {
+	if _, err := engine.Reconcile(ctx, pub.Checkout, pub.Generation, watch.Snapshot{}, inputs, ExternalObservation{}, nil, func(ctx context.Context, _ watch.SnapshotInputProof) error { return ctx.Err() }); err == nil {
 		t.Fatal("malformed test package was accepted")
 	}
 }
@@ -217,7 +217,7 @@ func TestObservedBuildConfirmsOnlyChangedExternalInputsOrMetadata(t *testing.T) 
 	restoreModTime(t, name, info.ModTime())
 	update := func(base Publication, wantJobs, wantMatches int) Publication {
 		t.Helper()
-		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, watch.Snapshot{}, observe(), ExternalObservation{}, nil, func(ctx context.Context) error { return ctx.Err() })
+		next, err := engine.Reconcile(ctx, base.Checkout, base.Generation, watch.Snapshot{}, observe(), ExternalObservation{}, nil, func(ctx context.Context, _ watch.SnapshotInputProof) error { return ctx.Err() })
 		if err != nil || next.Work.MetadataJobs != wantJobs || next.Work.MetadataMatches != wantMatches {
 			t.Fatalf("reconcile got work %+v and error %v", next.Work, err)
 		}
@@ -276,7 +276,7 @@ func TestReconcileReusesOnlyMatchingObservedExternalInputs(t *testing.T) {
 	priorExternal := observe(published)
 	writeDeclarationFixture(t, root, "fixture.go", strings.Replace(source, "dep.Value()", "dep.Value() + 1", 1))
 	edited := checkoutInputs()
-	validate := func(ctx context.Context) error {
+	validate := func(ctx context.Context, _ watch.SnapshotInputProof) error {
 		latest, err := watch.Scan(ctx, options)
 		if err != nil {
 			return err

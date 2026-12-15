@@ -1231,15 +1231,19 @@ class Story:
         self.contexts[view.label] = {"profile": view.registered, "profileKey": context["profileKey"],
                                      "contextId": context["identity"]["contextId"]}
 
-    def await_answers(self, view, expected, *, successor=None, same_context=None):
+    def await_answers(self, view, expected, *, successor=None, same_context=None, deadline=None, since=None,
+                      read=None):
         """Retry transient refusals until the deadline; a wrong success or a missing successor generation fails."""
         started, retries = time.monotonic(), []
-        deadline = started + self.args.timeout
+        deadline = started + self.args.timeout if deadline is None else deadline
+        read = self.read if read is None else read
         with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
             while True:
                 try:
-                    answers, context = self.read(view, trace)
-                    in_time(deadline, f"{view.label} became ready")
+                    answers, context = read(view, trace)
+                    answered = time.monotonic()
+                    if answered >= deadline:
+                        raise navigation.CandidateFailure(f"{view.label} became ready only after the deadline")
                     break
                 except (scale.RPCError, ValueError) as error:
                     code = failure_code(error)
@@ -1257,7 +1261,8 @@ class Story:
             raise navigation.CandidateFailure(f"{view.label} did not publish a successor generation")
         if same_context is not None and identity["contextId"] != same_context["contextId"]:
             raise navigation.CandidateFailure(f"{view.label} moved to another context")
-        return {"status": "PASS", "context": context, "elapsedMs": (time.monotonic() - started) * 1000,
+        elapsed = time.monotonic() - started if since is None else answered - since
+        return {"status": "PASS", "context": context, "elapsedMs": elapsed * 1000,
                 "retries": retries, "runtime": trace.record()}
 
     def attach_answers(self, view, since=None, tolerated=TRANSIENT, keep=True):
@@ -1560,6 +1565,13 @@ class Story:
         return {"goVersions": sorted(set(doctor_values(report, "goVersion"))), "expected": expected,
                 "goPaths": sorted({str(Path(path).resolve()) for path in doctor_values(report, "goPath")})}
 
+    def batch_answers(self, view, trace):
+        peer = self.clients[view.label].peer
+        if view.label not in self.batch_limits:
+            self.batch_limits[view.label] = edits.batch_limit(peer, view.profile, trace)
+        return navigation.indexed_batches(peer, view.profile, view.scope, view.files, view.root,
+                                          view.queries, trace, self.batch_limits[view.label])
+
     def alternate_batches(self, labels):
         """Send each open client's complete query set in batches, rotating the profile order each round."""
         order = []
@@ -1568,11 +1580,7 @@ class Story:
                 shift = number % len(labels)
                 for label in labels[shift:] + labels[:shift]:
                     view = self.views[label]
-                    peer = self.clients[label].peer
-                    if label not in self.batch_limits:
-                        self.batch_limits[label] = edits.batch_limit(peer, view.profile, trace)
-                    answers, context = navigation.indexed_batches(peer, view.profile, view.scope, view.files, view.root,
-                                                                  view.queries, trace, self.batch_limits[label])
+                    answers, context = self.batch_answers(view, trace)
                     if answers != view.expected:
                         raise navigation.CandidateFailure(
                             f"{label} answered another identity's result in round {number}")

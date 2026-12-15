@@ -2259,6 +2259,119 @@ python3 scripts/acceptance_go_ethereum.py --prepared "$prepared" \
   --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
 ```
 
+`scripts/acceptance_grafana.py` (#244) checks Grafana's 44-module committed
+workspace under frontend watcher noise in one owned service. Pass the
+`committed-workspace`, `filtered-workspace` and `logger-module` scope and
+oracle pairs. Binding requires each scope to be the pinned profile over the
+prepared checkout: the committed `go.work` and all 44 module patterns for the
+two workspace profiles, which differ only in the `-public/app/features`
+directory filter and both declare a 768 MiB inventory budget, and
+`pkg/infra/log` alone with `GOWORK=off` for the logger profile. The filtered
+oracle must answer like the committed one and may select fewer files only
+below `public/app/features`; at the pinned revision that directory holds
+TypeScript and no Go file, which binding checks. Preflight lists every
+workspace module offline, so a missing module or checksum blocks `profiles`
+with its preparation error instead of a smaller corpus. Nothing installs
+`node_modules` or builds the frontend. The service runs with the inventory
+budget and the driver's `--idle-ttl` (300 seconds by default), and its status
+must report both. Before the service starts, private gopls checks the frozen
+Go edits, the generated file moved away and restored, and the excluded fixture
+included again; a failure there blocks only the cell that needs it. The
+shared module cache, the read-only guard, the worktrees and the result rules
+are those of the Hugo driver above.
+
+The noise is one frozen plan of exactly 1,000 create, write, rename and delete
+events on `.tsx`, `.ts`, `.scss`, `.json` and `.md` files in a new
+`public/app/features/goplsd-noise` directory, at most 48 files at once,
+applied one event per `--noise-interval-ms` (50 by default). The frozen budget
+binds the plan, edit positions, and interval. Every replay removes the
+directory again.
+
+- `concurrent` attaches every profile to the prepared checkout, compares
+  first and warm answers with each oracle, records the index work behind the
+  first answer, and alternates at least 100 query sets.
+- `worktrees` attaches `committed-workspace` and `logger-module` to an edits
+  worktree and `filtered-workspace` to a scope worktree. No unfiltered
+  context watches the scope worktree until `excludedFixture`.
+- `noiseDefault` and `noiseFiltered` replay the probes before and during the
+  burst, in the edits worktree under the default scope and in the scope
+  worktree under the filter. At least one complete oracle-correct pass must
+  start and finish during the burst. After the last event, one deadline
+  covers draining and the first correct pass. Noise alone may not type-check
+  any package or report a store error. Planned filesystem changes, coalesced
+  checkout watcher wakeups, updates published after wakeups, inventory scans,
+  package loads (`metadataJobs`) and request latency are recorded separately.
+- `noiseEdits` runs the burst in the edits worktree and holds it before
+  events 300 and 600 while it saves, atomically, a new reference to
+  `NewCfg` in `pkg/setting/setting.go` and then one to `New` in
+  `pkg/infra/log/log.go`. The first answers after each save must come from a
+  successor generation of every context that selects the file, with the
+  shifted oracle answers and the new reference, while the logger context
+  keeps its context for the root edit. Both views must answer during the burst
+  after each save. Root-edit answers must arrive before the second hold.
+  The candidate uses the advertised indexed batch tool for the saved-state
+  queries. Private gopls answers the same logical requests through LSP. Both
+  noise-only cells and the warm latency measurement still use single requests.
+  File-scoped LSP diagnostics from
+  private gopls and the native editor must report no errors on the edited
+  files. Both edits are restored one at a time with the same navigation
+  checks. Both calibration and verdict time root recovery from the atomic
+  save to the end of the first matching committed-workspace pass.
+- `generatedFile` replaces `pkg/server/wire_gen.go` atomically with a valid
+  variant that adds a reference to `InitializeCloudRoutesLoader`, which must
+  publish a successor generation, then restores it. Moving the file away and
+  deleting it must each be refused with `workspace_load_failed` by the
+  resident, a new and a hybrid client, report the undefined name in
+  `pkg/server/routes_loader.go` through native LSP diagnostics, and recover
+  after the restore.
+- `excludedFixture` adds a Go package under
+  `public/app/features/goplsdacceptance` that calls `log.New`. On the scope
+  worktree the filtered profile keeps its answers while the committed profile
+  must report the new references. A selected package that imports the
+  fixture must be refused under the filter with `workspace_load_failed` and
+  recover once removed. Native LSP diagnostics for that importer must match
+  private gopls under the filtered profile. A profile update with
+  `+public/app/features/goplsdacceptance` after the exclusion must retire the
+  filtered connections and change its profile key, and the reconnected
+  profile must answer as private gopls with those filters does. The
+  registration is restored afterwards.
+- `settle` closes every client and samples status every 30 seconds for the
+  idle TTL plus 120 seconds. Afterwards no context, client, editor or
+  request may remain, and backend processes may not have grown.
+- `restart` drains the store, starts a second service, and requires every
+  profile to answer from restored artifacts without a type check.
+- `profiles`, `sdk`, `checkouts` and `performance` are judged as in the
+  Tailscale driver. The budget covers all three profiles and the
+  `noiseEdits` recovery. `--warm-repeats` defaults to 20 because the logger
+  profile has a single references probe.
+
+`--calibrate` freezes the budget as the Hugo driver does: one private gopls
+per profile on the prepared checkout, all loaded, and one resident private
+gopls for `committed-workspace` on an edits worktree. The same burst holds
+before event 300 while the root edit is saved; the time runs from the save to
+the first complete pass with the edited answers. Raise the open file limit
+first, as for the Grafana profile above. For Linux qualification with
+checkout journals, place the prepared checkout and `TMPDIR` on a supported
+filesystem for both calibration and verdict. An overlayfs scratch directory
+uses the portable checkout verifier and requires its own measurements.
+
+```sh
+ulimit -n 16384
+python3 scripts/acceptance_grafana.py --calibrate --prepared "$prepared" \
+  --scope "$committed_scope" --oracle "$committed_oracle" \
+  --scope "$filtered_scope" --oracle "$filtered_oracle" \
+  --scope "$logger_scope" --oracle "$logger_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --output "$calibration" --budget-output "$budget"
+
+python3 scripts/acceptance_grafana.py --prepared "$prepared" \
+  --scope "$committed_scope" --oracle "$committed_oracle" \
+  --scope "$filtered_scope" --oracle "$filtered_oracle" \
+  --scope "$logger_scope" --oracle "$logger_oracle" \
+  --broker "$broker" --backend "$backend" --backend-manifest "$backend_manifest" \
+  --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
+```
+
 The 10-to-11 driver runs five order-balanced rounds for the ten-only control and
 the identical, function-body, and API-edit variants. The sustained driver opens
 ten indexed agents and one editor, closes and reopens every agent, then applies
@@ -2529,6 +2642,25 @@ package clause and the imports of a file reuses the retained graph and runs no
 Go command. This needs `CGO_ENABLED=0` and a direct Go command of a version
 that `internal/service` accepts for Go header proofs. It does not depend on
 the target, directory filters, or the `go.work` file.
+
+The retained graph can also survive changes to frontend data outside its
+Go and embed inputs. Data-only links below `testdata` do not disqualify graph
+reuse. Links to Go inputs and uncertain embed changes still require fresh
+discovery. Publishing a successor still requires a complete current checkout
+observation. With qualified header proofs, two complete observations can
+prove the same indexed generation when their differences leave every Go and
+embed input unchanged. The final successor check uses the successor's own
+embed rules and retains the build inventory as its source map. Requests with
+`lineDirectives: true` use exact inventories for both lookup and preview,
+because a mapped target may sit outside the Go graph. Changes to Go
+files, build declarations, or uncertain inputs still require the regular
+freshness path. If an enumerated child disappears before the scan can stat
+or read it, the scan refuses the observation with `not_ready`. The configured
+root still has to resolve to its pinned incarnation. When a freshness check
+fails transiently, an engine can keep up to
+8 MiB of checked artifacts from the rejected build for its next attempt
+on the same checkout and generation. The next build verifies their package
+keys again. Only a published build can save them to the artifact store.
 
 A binding to a single module keeps its resolution evidence when every local
 replacement lies in the same checkout and is declared without a link. Its

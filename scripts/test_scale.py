@@ -120,6 +120,36 @@ class ScaleTests(unittest.TestCase):
                 pass
         control.assert_called_once_with(args, Path("/runtime"), {}, "shutdown")
 
+    def test_service_passes_an_idle_ttl_only_when_one_is_asked(self):
+        class Process:
+            pid, returncode = 42, 0
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        commands = []
+
+        def popen(command, **_kwargs):
+            commands.append([str(word) for word in command])
+            return Process()
+
+        for idle in (None, 90):
+            args = SimpleNamespace(
+                broker=Path("/broker"), backend=Path("/backend"), manifest=Path("/manifest"),
+                go=Path("/go"), extended=False, mode="control", timeout=1,
+                service_request_timeout=None, service_idle_ttl=idle,
+            )
+            with patch.object(scale_request_path.subprocess, "Popen", side_effect=popen), patch.object(
+                scale_request_path.scale, "wait_for_socket"
+            ):
+                with scale_request_path.serve(args, Path("/runtime"), {}, object()):
+                    pass
+        self.assertNotIn("--idle-ttl", commands[0])
+        self.assertEqual(commands[1][commands[1].index("--idle-ttl") + 1], "90s")
+
     def test_service_cleanup_reaps_when_control_shutdown_is_interrupted(self):
         class Process:
             pid = 42

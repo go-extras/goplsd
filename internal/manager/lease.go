@@ -212,10 +212,10 @@ func (m *Manager) refresh(ctx context.Context, e *entry) error {
 		m.markDegraded(e, err)
 		return err
 	}
-	return m.refreshObserved(ctx, e, snapshot, nil, nil)
+	return m.refreshObserved(ctx, e, snapshot, nil, nil, false)
 }
 
-func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.Snapshot, observed SnapshotReconcile, inspect func(context.Context, SnapshotLookup)) error {
+func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.Snapshot, observed SnapshotReconcile, inspect func(context.Context, SnapshotLookup), exact bool) error {
 	if !declarationsMatch(e, snapshot) {
 		err := requestError(ctx, m.entryIdentity(e), contract.CodeStaleGeneration, nil)
 		m.markDegraded(e, err)
@@ -237,7 +237,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		default:
 		}
 	}
-	if inspect == nil && healthy && snapshot.Revision == previous {
+	if inspect == nil && healthy && (snapshot.Revision == previous || sameIndexedInputs(session, options, previousInputs, snapshot)) {
 		current, err := snapshotCurrent(ctx, session)
 		if err != nil {
 			m.markDegraded(e, err)
@@ -294,7 +294,14 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	if session != nil && subscriptions != nil {
 		// Deliver negotiated watch events even though the conservative freshness
 		// policy reconstructs the keeper rather than inventing a flush RPC.
-		if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
+		var err error
+		if e.spec.Indexed {
+			// The before-snapshot already covers the pinned indexed scope.
+			err = subscriptions.PollSnapshot(ctx, snapshot, session.NotifyChanges)
+		} else {
+			err = subscriptions.Poll(ctx, session.NotifyChanges)
+		}
+		if err != nil {
 			m.countWatchFailure()
 			healthy = false
 		}
@@ -307,7 +314,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	}
 	if healthy && sourceOnly && len(failures) == 0 {
 		if observed != nil {
-			if err := m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect); !errors.Is(err, ErrReplaceSession) {
+			if err := m.reconcileSnapshot(ctx, e, session, observed, snapshot, inspect, exact); !errors.Is(err, ErrReplaceSession) {
 				return err
 			}
 		}
@@ -321,7 +328,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 					reconcile = observed
 				}
 			}
-			if err := m.reconcileSnapshot(ctx, e, session, reconcile, snapshot, inspect); !errors.Is(err, ErrReplaceSession) {
+			if err := m.reconcileSnapshot(ctx, e, session, reconcile, snapshot, inspect, exact); !errors.Is(err, ErrReplaceSession) {
 				return err
 			}
 		}
@@ -366,7 +373,13 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	return nil
 }
 
-func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Session, reconcile SnapshotReconcile, before watch.Snapshot, inspect func(context.Context, SnapshotLookup)) error {
+func sameIndexedInputs(session Session, options watch.Options, before, after watch.Snapshot) bool {
+	proof, ok := session.(SnapshotInputEquivalence)
+	// GoCandidates contribute provider state to the revision outside Entries.
+	return ok && len(options.GoCandidates) == 0 && proof.SameSnapshotInputs(before, after)
+}
+
+func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Session, reconcile SnapshotReconcile, before watch.Snapshot, inspect func(context.Context, SnapshotLookup), exact bool) error {
 	select {
 	case m.initializing <- struct{}{}:
 		defer func() { <-m.initializing }()
@@ -380,9 +393,15 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	generation := m.nextGeneration
 	m.mu.Unlock()
 	var after watch.Snapshot
-	validate := func(ctx context.Context) error {
+	validate := func(ctx context.Context, sameInputs watch.SnapshotInputProof) error {
 		var err error
-		after, err = watch.ScanReuse(ctx, e.watchOptions, before)
+		if e.indexedInventory != nil {
+			// Enroll after the private build so an earlier proof cannot be
+			// used for publication. The journal can prove an unchanged scope.
+			after, err = e.indexedInventory.Observe(ctx)
+		} else {
+			after, err = watch.ScanReuse(ctx, e.watchOptions, before)
+		}
 		if err != nil {
 			return err
 		}
@@ -390,7 +409,12 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 			return requestError(ctx, previous, contract.CodeStaleGeneration, nil)
 		}
 		if before.Revision != after.Revision {
-			return requestError(ctx, previous, contract.CodeNotReady, nil)
+			if exact || sameInputs == nil || len(e.watchOptions.GoCandidates) != 0 || !sameInputs(before, after) {
+				return requestError(ctx, previous, contract.CodeNotReady, nil)
+			}
+			// The index and its source maps are bound to the build inventory.
+			// The second scan proved its Go inputs are still current.
+			after = before
 		}
 		return nil
 	}
@@ -442,6 +466,9 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 }
 
 type indexedRetry struct {
+	policy    IndexedInputPolicy
+	params    *mcp.CallToolParams
+	exact     bool
 	possible  bool
 	changed   watch.Snapshot
 	reconcile SnapshotReconcile
@@ -460,6 +487,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	}
 	m.mu.Lock()
 	session := e.session
+	before, options := e.inventory, e.watchOptions
 	err = l.checkObservationLocked(ctx, session, metadata, retry)
 	m.mu.Unlock()
 	if err != nil {
@@ -493,6 +521,13 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 			current, err = snapshotCurrent(ctx, session)
 		}
 	}
+	matches := snapshot.Revision == metadata.Revision
+	if !matches && retry != nil && err == nil {
+		retry.exact = retry.policy != nil && retry.policy.NeedsExactInputs(retry.params)
+		if !retry.exact && current && before.Revision == metadata.Revision {
+			matches = sameIndexedInputs(session, options, before, snapshot)
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if checkErr := l.checkObservationLocked(ctx, session, metadata, retry); checkErr != nil {
@@ -506,7 +541,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	if err := l.checkSessionAliveLocked(ctx); err != nil {
 		return err
 	}
-	if snapshot.Revision != metadata.Revision || !current {
+	if !matches || !current {
 		m.freshnessFailures++
 		e.fresh = false
 		e.state = "degraded"
@@ -744,7 +779,10 @@ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadat
 	// Index tools only read an immutable generation. Fence both successful and
 	// failed lookups against disk before making the result visible to the peer.
 	result, err := client.CallTool(ctx, params)
-	var retry indexedRetry
+	retry := indexedRetry{params: params}
+	if policy, ok := client.(IndexedInputPolicy); ok {
+		retry.policy = policy
+	}
 	if checkErr := l.acceptObserved(ctx, metadata, result, &retry, joinCohort); checkErr != nil {
 		if !retry.possible || ctx.Err() != nil {
 			return nil, metadata, checkErr
@@ -763,7 +801,7 @@ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadat
 			return replay.result, metadata, replay.err
 		}
 		result, err = client.CallTool(ctx, params)
-		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{}, joinCohort); checkErr != nil {
+		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{policy: retry.policy, params: params}, joinCohort); checkErr != nil {
 			return nil, metadata, checkErr
 		}
 	}
@@ -821,7 +859,7 @@ func (l *Lease) retryIndexed(ctx context.Context, previous Metadata, rejected in
 		return nil, previous, requestError(ctx, previous.Identity, contract.CodeStaleGeneration, ctx.Err())
 	}
 	if rejected.changed.Revision != "" && sameGeneration {
-		if err := m.refreshObserved(ctx, e, rejected.changed, rejected.reconcile, replay.inspect); err != nil {
+		if err := m.refreshObserved(ctx, e, rejected.changed, rejected.reconcile, replay.inspect, rejected.exact); err != nil {
 			if ctx.Err() == context.DeadlineExceeded {
 				// The rejected inventory proved a saved change. Let maintenance
 				// retry it when this request releases the lane.

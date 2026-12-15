@@ -604,8 +604,15 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	}
 	info, err := parent.Lstat(name)
 	if err != nil {
-		if missingRoot && errors.Is(err, os.ErrNotExist) {
-			return nil
+		if errors.Is(err, os.ErrNotExist) {
+			if missingRoot {
+				return nil
+			}
+			if len(ancestors) != 0 {
+				// An enumerated child disappeared before its stat. A fresh
+				// walk may observe a complete snapshot of the same root.
+				return failure(contract.CodeNotReady, err)
+			}
 		}
 		return failure(contract.CodeUnavailableRoot, err)
 	}
@@ -627,6 +634,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		}
 		directory, opened, err := safefs.OpenDirectory(parent, name)
 		if err != nil {
+			if len(ancestors) != 0 && errors.Is(err, os.ErrNotExist) {
+				return failure(contract.CodeNotReady, err)
+			}
 			return failure(contract.CodeUnavailableRoot, err)
 		}
 		defer func() { resultErr = errors.Join(resultErr, directory.Close()) }()
@@ -699,6 +709,7 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 	// A link resolved below any root returns through the non-shallow walk.
 	if logical != physical && !shallow {
 		s.recordFileAlias(logical, physical)
+		s.result.GoAliases = s.result.GoAliases || goInputName(filepath.Base(logical))
 	}
 	if previous, ok := s.reuse(logical, physical, info, shallow); ok {
 		after, err := parent.Lstat(name)
@@ -750,7 +761,7 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 			code = contract.CodeResourceExhausted
 		case errors.Is(err, safefs.ErrNotRegular):
 			code = contract.CodePermissionDenied
-		case errors.Is(err, safefs.ErrChanged):
+		case errors.Is(err, safefs.ErrChanged), errors.Is(err, os.ErrNotExist):
 			code = contract.CodeNotReady
 		case s.ctx.Err() != nil:
 			code = contextCode(s.ctx.Err())

@@ -1,0 +1,48 @@
+{
+  "baselineSHA256": "21cfc351928dbe0ca06af61b868671c2921e8e2f276756c1342fe090aaeb0782",
+  "candidateSHA256": "d746178f5832be089421bee891199461a4bf5b7c173474fa7bc70dfd86469f05",
+  "format": 1,
+  "frozenAt": "2026-12-15T03:35:54.098392+00:00",
+  "max": {
+    "firstCorrectAnswerMs": 32588,
+    "peakSampledMemoryBytes": 14739677184,
+    "recoveryMs": 12374,
+    "warmDefinitionP95Ms": 258,
+    "warmReferencesP95Ms": 710
+  },
+  "noisePlan": {
+    "directory": "public/app/features/goplsd-noise",
+    "editReplay": "indexed batches against private-gopls LSP answers",
+    "events": 1000,
+    "holds": {
+      "logEdit": 600,
+      "rootEdit": 300
+    },
+    "intervalMs": 50,
+    "kinds": {
+      "create": 245,
+      "delete": 245,
+      "rename": 176,
+      "write": 334
+    },
+    "maxFiles": 48,
+    "seed": 244,
+    "sha256": "58c906ae8faaf749e394c1e3f8ff0960bf1b7d38e24f4c178356fbfc39b855ea"
+  },
+  "oracle": {
+    "firstCorrectAnswerMs": 16293.605588,
+    "peakSampledMemoryBytes": 9826451456,
+    "recoveryMs": 6186.603776,
+    "warmDefinitionP95Ms": 128.648015,
+    "warmReferencesP95Ms": 354.734486
+  },
+  "publication": {
+    "redactedFields": [],
+    "sourceSHA256": "5194b66f05fbbae86a9d1c1b5e0924f3b60e2a1a3789a8fbc5500446a12e5b98"
+  },
+  "rule": {
+    "memoryFactor": 1.5,
+    "recoveryFactor": 2.0,
+    "timeFactor": 2.0
+  }
+}

@@ -121,6 +121,7 @@ type snapshot struct {
 	workspace     [sha256.Size]byte
 	goHeaders     bool
 	metadata      []byte
+	inputsPolicy  *retainedInputs
 	inputRevision string
 	// checkoutLinks holds the link rules of the checkout inventory.
 	checkoutLinks watch.Options
@@ -158,6 +159,7 @@ type Engine struct {
 	artifacts   map[string]*artifact
 	checkouts   map[string]*checkout
 	handoffs    map[*snapshot]struct{}
+	retry       *reconcileRetry // Protected by buildSlot.
 
 	dependencyNavigation *dependencyNavigator
 	// The sole publication holding buildSlot may borrow this witness after
@@ -182,7 +184,7 @@ type publishRequest struct {
 	inputAliases  bool // A link can decide which packages the Go command finds.
 	checkoutInput watch.Snapshot
 	previous      watch.Snapshot
-	validate      func(context.Context) error
+	validate      watch.SnapshotValidation
 	inspect       func(context.Context, SnapshotLookup)
 	observed      ExternalObservation
 	goHeaders     bool
@@ -352,7 +354,7 @@ func (e *Engine) Update(ctx context.Context, checkout string, generation uint64,
 // requests that still name it. The optional inspector runs before validation;
 // its lookup and result must remain private until both proofs succeed. The
 // callback must complete its lookups before returning.
-func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, previous, inputs watch.Snapshot, observed ExternalObservation, inspect func(context.Context, SnapshotLookup), validate func(context.Context) error) (Publication, error) {
+func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, previous, inputs watch.Snapshot, observed ExternalObservation, inspect func(context.Context, SnapshotLookup), validate watch.SnapshotValidation) (Publication, error) {
 	if inputs.Entries == nil || validate == nil {
 		return Publication{}, errors.New("replacement requires checkout validation")
 	}
@@ -406,6 +408,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, err
 	}
 	defer func() { <-e.buildSlot }()
+	retry := e.retry
+	e.retry = nil
 	var content [sha256.Size]byte
 	var contentKnown bool
 	if !update && p.inputs != nil && !p.inputAliases {
@@ -479,9 +483,14 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
 	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, workspaceDeclaration: p.selection.Declaration,
-		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot, sourceRoots: p.selection.SourceRoots,
-		maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
+		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot,
+		externalModuleRoots: outsideCheckout(p.Root, p.selection.ModuleRoots),
+		sourceRoots:         outsideCheckout(p.Root, p.selection.SourceRoots),
+		maxBytes:            e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, checkoutInput: p.checkoutInput}
+	if p.validate != nil && retry != nil && retry.checkout == p.Checkout && retry.generation == p.Generation {
+		builder.retry = retry.payloads
+	}
 	if !e.reuse {
 		builder.namespace = p.Checkout
 	}
@@ -533,17 +542,22 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,
 		checkoutLinks: p.checkoutInput.LinkOptions(),
 		imports:       newImportGraph(discovery.order), exports: exports, dependencyNavigation: e.dependencyNavigation}
+	if p.goHeaders && len(discovery.metadata) != 0 && !p.inputAliases {
+		next.inputsPolicy = newRetainedInputs(discovery.order)
+	}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}
 	if p.validate != nil {
+		validate := func(ctx context.Context) error { return p.validate(ctx, next.inputsPolicy.sameInputs) }
 		var err error
 		if p.observed.speculative {
-			err = p.validate(ctx)
+			err = validate(ctx)
 		} else {
-			err = verifySuccessor(ctx, next.external, p.validate)
+			err = verifySuccessor(ctx, next.external, validate)
 		}
 		if err != nil {
+			e.retry = retainReconcileRetry(ctx, p, err, checked)
 			return Publication{}, err
 		}
 	}
@@ -581,6 +595,18 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	externalRetained = true
 	e.addMetrics(stats)
 	return Publication{Checkout: p.Checkout, Generation: e.number, Tags: slices.Clone(p.Tags), Work: stats}, nil
+}
+
+// outsideCheckout keeps only roots that are not already covered by the
+// checkout. Package keying may check these roots for every dependency file.
+func outsideCheckout(checkout string, roots []string) []string {
+	var outside []string
+	for _, root := range roots {
+		if !watch.Within(checkout, root) {
+			outside = append(outside, root)
+		}
+	}
+	return outside
 }
 
 // build returns the package set and the artifacts it type-checked that a
@@ -866,6 +892,14 @@ func (e *Engine) find(p Query) (*snapshot, error) {
 	return snapshot, nil
 }
 
+// SameCheckoutInputs proves equivalence against the currently published
+// generation's exact source inventory and embed rules.
+func (e *Engine) SameCheckoutInputs(checkout string, generation uint64, before, after watch.Snapshot) bool {
+	snapshot, err := e.find(Query{Checkout: checkout, Generation: generation})
+	return err == nil && before.Revision != "" && before.Revision == snapshot.inputRevision &&
+		snapshot.inputsPolicy.sameInputs(before, after)
+}
+
 // Lookup finds a definition or exact references in the selected snapshot.
 func (e *Engine) Lookup(ctx context.Context, p Query, references bool) (Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -1057,6 +1091,9 @@ func (e *Engine) Release(ctx context.Context, checkoutID string, generation uint
 		return err
 	}
 	defer func() { <-e.buildSlot }()
+	if e.retry != nil && e.retry.checkout == checkoutID && e.retry.generation == generation {
+		e.retry = nil
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	live := e.checkouts[checkoutID]

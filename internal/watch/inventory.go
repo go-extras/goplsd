@@ -57,6 +57,13 @@ type Options struct {
 	IgnoreAncestorGoWork bool
 }
 
+// SnapshotValidation checks a successor inventory. A non-nil sameInputs proof
+// may establish that two complete observations have the same Go inputs.
+type SnapshotValidation func(context.Context, SnapshotInputProof) error
+
+// SnapshotInputProof compares Go inputs in two complete observations.
+type SnapshotInputProof func(Snapshot, Snapshot) bool
+
 // WithSharedShallowProofs lets overlapping observations of the supplied
 // external scope share exact native file checks. Scope and freshness fences
 // are still evaluated independently for each observation.
@@ -269,8 +276,8 @@ type Snapshot struct {
 	// HasAliases reports that the scan followed a symbolic link.
 	HasAliases bool
 	// GoAliases reports that a followed link can decide which packages the Go
-	// command finds or what it reads for them. It is unset when every link
-	// names a regular file that go list never looks at, such as a Makefile.
+	// command finds or what it reads for them. Linked data files and linked
+	// testdata directories without Go inputs do not set it.
 	GoAliases   bool
 	fileAliases *observedFileAliases
 	reuseTree   *reuseManifest
@@ -461,7 +468,7 @@ func Diff(before, after Snapshot) []Event {
 		old, exists := before.Entries[path]
 		if !exists {
 			events = append(events, Event{URI: PathURI(path), Type: Created})
-		} else if !equalObservedFingerprint(old, now) {
+		} else if !old.SameObservation(now) {
 			events = append(events, Event{URI: PathURI(path), Type: Changed})
 		}
 	}
@@ -474,13 +481,14 @@ func Diff(before, after Snapshot) []Event {
 	return events
 }
 
-func equalObservedFingerprint(left, right Fingerprint) bool {
+// SameObservation compares the inputs represented by two independently
+// verified fingerprints.
+func (f Fingerprint) SameObservation(other Fingerprint) bool {
 	// ReuseIdentity is a private validation accelerator, not observable file
 	// state. In particular, a child change advances its parent directory's
 	// change identity without changing that directory's semantic fingerprint.
-	left.ReuseIdentity = [reuseIdentitySize]byte{}
-	right.ReuseIdentity = [reuseIdentitySize]byte{}
-	return left == right
+	other.ReuseIdentity = f.ReuseIdentity
+	return f == other
 }
 
 func failure(code contract.Code, cause error) error {

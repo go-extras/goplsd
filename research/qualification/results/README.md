@@ -150,6 +150,7 @@ without a load limit. Raw files retain incomplete and failed observations.
 | Kubernetes A02 (#242), 36 staging modules with workspace vendoring, with and without tests, one narrowed module, a broken vendor manifest, live edits and an artifact-store restart | Linux amd64 | [JSON, gzip](kubernetes-staging-linux-amd64.json.gz) | self-validating raw: PASS record from `scripts/acceptance_kubernetes.py`; the [recovery plan](kubernetes-staging-linux-amd64-recovery-plan.json) was frozen from this [calibration](kubernetes-staging-linux-amd64-recovery-baseline.json.gz) before the run. In this run `moduleCacheUnchanged` compared entry names only |
 | Tailscale A08 (#248), platform and feature-profile isolation through one daemon: Linux, Darwin and Windows profiles on amd64 and arm64 and a `ts_omit_ssh` profile on the same checkout and on worktrees, an alternate SDK, feature levels, an unsupported target, a profile change, a platform edit, an intentional type error and an artifact-store restart | Linux amd64 | [budget](tailscale-profiles-budget-linux-amd64.json), [calibration](tailscale-profiles-calibration-linux-amd64.json), [run 1, gzip](tailscale-profiles-linux-amd64-run1.json.gz), [run 2, gzip](tailscale-profiles-linux-amd64-run2.json.gz), [run 3, gzip](tailscale-profiles-linux-amd64-run3.json.gz) | self-validating raw: one oracle-only calibration froze the budget, then three PASS records under that budget. The candidate was built with Go 1.27.5 and `scripts/release.py` from 3327d5b: this PR's product commits on 7ba8246, the head of #388 before its squash merge. Its archive is 3dbadb20, and the budget's `candidateSHA256` names the goplsd binary in it (903a47cf); the backend is ddb19e95. The driver came from ccf80e0. Both were later rebased onto master, which adds #387, and the build stamps the revision into the binary, so a build of this checkout has another digest: it needs a fresh calibration and cannot reuse this budget. The SDK and module cache directories are published as `<analysis-sdk>`, `<alternate-sdk>` and `<work>`. |
 | go-ethereum A09 (#249), pure Go, native cgo and ckzg, including wrapper repair, header reload, compiler refusal and restart | Linux amd64 | [budget](go-ethereum-cgo-budget-linux-amd64.json), [calibration](go-ethereum-cgo-calibration-linux-amd64.json), [run, gzip](go-ethereum-cgo-result-linux-amd64.json.gz), [module boundaries](go-ethereum-cgo-boundaries-linux-amd64.json) | [14 cells and 9 criteria passed](#go-ethereum-cgo) on f02a6156 |
+| Grafana A04 (#244), 44 modules, frontend watcher noise, generated-file recovery and filtered worktrees | Linux amd64 | [overlayfs budget](grafana-initial-budget-linux-amd64.json), [overlayfs calibration](grafana-initial-calibration-linux-amd64.json.gz), [initial run](grafana-initial-linux-amd64.json.gz), [file diagnostics run](grafana-lsp-linux-amd64.json.gz), [Btrfs calibration](grafana-btrfs-calibration-linux-amd64.json.gz), [Btrfs budget](grafana-btrfs-initial-budget-linux-amd64.json), [first Btrfs run](grafana-btrfs-initial-linux-amd64.json.gz), [original driver budget](grafana-btrfs-final-budget-linux-amd64.json), [original driver verdict](grafana-btrfs-final-linux-amd64.json.gz), [review calibration](grafana-review-calibration-linux-amd64.json.gz), [review budget](grafana-review-budget-linux-amd64.json), [first strict verdict](grafana-review-verdict-linux-amd64.json.gz), [final budget](grafana-checkout-budget-linux-amd64.json), [final verdict](grafana-checkout-verdict-linux-amd64.json.gz) | [Grafana watcher-noise results](#grafana-watcher-noise) |
 
 ## Reproduction
 
@@ -195,6 +196,133 @@ roots in all profiles. The boundary record summarizes that same run and
 names its raw digest and driver digest. Each retained record includes its
 raw source digest. The public copies replace local SDK, fixture, scratch and
 missing compiler paths with logical names.
+
+### Grafana watcher-noise
+
+The fixture is Grafana `560afb4f431b1979ec4d804a0e1be2ed48cc4090`.
+The committed and filtered profiles select all 44 workspace modules. A third
+profile selects the logger module alone. The runs used Linux amd64 under
+emulation with six CPUs, 20 GiB of memory, and a 16,384-file descriptor limit.
+Go 1.27.4 was the analysis SDK and Go 1.27.5 built the broker. The initial
+calibration and both verdicts used overlayfs scratch worktrees and the
+prepared checkout on Btrfs.
+
+The initial broker came from `c3d889e601b4dfab7109a879795727498e932d70`.
+Its archive digest was
+`a3c538e95a402d55994f73d027ad825d0bd3dea12344d263c8b886c13a162869`.
+The first verdict failed when workspace-wide native MCP diagnostics reached
+the 30-second request deadline. The edit oracle was also blocked by a
+nonzero exit from `gopls check`.
+
+The second verdict used the same broker, oracle calibration, and frozen
+budget with the file-scoped LSP diagnostics driver at
+`0e45a4582c06adfee4efbab6750653a864f026d7`. It passed 12 of 13 cells.
+The performance cell failed because the root edit took 40,767 ms to
+recover against an 11,920 ms limit. The other four measured metrics
+were within budget. The diagnostics, both filtering states, the idle
+settle, and the artifact-store restart passed.
+
+The first Btrfs verdict used broker `fde51c8d49738d4b27d6387fc4d9744f51dacdbb`,
+archive `27043ebbaeb2aef9f5be4510a31738b63c5c94cf12e3ac84b1bd9ee2185a7942`,
+and placed both the oracle and candidate scratch worktrees on Btrfs. It
+passed the same 12 cells. The root edit recovered in 11,834 ms against a
+limit of 11,726 ms. First answer was 22,542 ms, warm definition and references
+p95 were 5.60 and 9.33 ms, and peak process-tree memory was 3,161,196,544
+bytes. These four measurements were inside their limits.
+
+The [next Btrfs verdict](grafana-btrfs-final-linux-amd64.json.gz) reported
+13 passing cells under the original driver. Review found that the default
+noise replay and both logger-save answers completed only after the burst.
+This record preserves the measured performance and does not qualify the
+stricter in-burst checks. The broker was built from
+`d6c7755737d25c40040951101d20ad99ecbb8704` and its SHA-256 was
+`37ee2a3dbd6b7a301eb1ee56cc3fb0998bc4b8ee875d9f40c9651a3c198bde8a`.
+The archive SHA-256 was
+`ce91b234a86abb17300c8a61de22e8c0bf1d665779b134024174e30e67f67bbf`.
+The [budget](grafana-btrfs-final-budget-linux-amd64.json) binds that
+broker to the original Btrfs calibration and identical limits before timing.
+
+| Metric | Private gopls oracle | goplsd | Frozen limit |
+| --- | ---: | ---: | ---: |
+| First correct answer | 16,453 ms | 20,859 ms | 32,907 ms |
+| Peak sampled process-tree memory | 9,423 MB | 3,113 MB | 14,135 MB |
+| First correct answer after the root save | 5,863 ms | 10,571 ms | 11,726 ms |
+| Warm definition p95 | 132.34 ms | 5.57 ms | 265 ms |
+| Warm references p95 | 366.32 ms | 9.26 ms | 733 ms |
+
+Review added an exact in-burst window to the driver. These Linux amd64
+Btrfs diagnostics used the same 1,000 operations and edit positions with a
+50 ms interval. Each ran only the cells needed to isolate the current failure.
+
+| Diagnostic | Broker source | Result |
+| --- | --- | --- |
+| [Strict driver baseline](grafana-review-baseline-linux-amd64.json.gz) | `91f74999` | 21 `not_ready` refusals and zero complete passes during default noise. The filtered lane passed. Both saved-state checks missed their burst windows. |
+| [Go input equivalence](grafana-review-semantic-linux-amd64.json.gz) | `993eb460` | Three complete default-noise passes, no refusals, and zero type checks. Both logger answers landed during the burst. The root pass ended at 15.46 s, after the next hold began. |
+| [Saved-state batches](grafana-review-batches-linux-amd64.json.gz) | `993eb460` | The same root and logger query sets passed during the burst at 3.42 s and 2.78 s in the committed workspace. These are diagnostic timings. |
+
+The [qualified verdict](grafana-review-verdict-linux-amd64.json.gz) passed
+all 13 cells and all eight criteria. The default and filtered profiles
+completed three and 84 matching single-request passes during the burst,
+respectively, without type-checking unchanged packages. Root and logger
+saves returned correct answers in both views before their burst windows
+closed. The native diagnostic, generated-file, filtered-worktree, idle,
+and artifact-store restart checks passed.
+
+The broker source was `993eb460a6fa095ea50d23778cc2d6f02c5bc214`, the
+archive SHA-256 was
+`4494ffa6ae4562fc280e7e17e8c222254fa494f620d4923feace1b1b335f6fd9`,
+and the broker SHA-256 was
+`d746178f5832be089421bee891199461a4bf5b7c173474fa7bc70dfd86469f05`.
+The driver came from `f27dc1f93e77d6ccd36c3cde3f5a098bb8f233ed`.
+The [calibration](grafana-review-calibration-linux-amd64.json.gz) and
+[budget](grafana-review-budget-linux-amd64.json) bind that broker to the
+same 1,000 operations at 50 ms intervals. The candidate uses two indexed
+batches for the 24 root-workspace save queries. Private gopls answers the
+same queries through LSP. Both arms time from the atomic save until the
+first complete correct pass. Cold and warm navigation use single requests.
+
+| Metric | Private gopls oracle | goplsd | Frozen limit |
+| --- | ---: | ---: | ---: |
+| First correct answer | 16,294 ms | 20,150 ms | 32,588 ms |
+| Peak sampled process-tree memory | 9,826 MB | 3,126 MB | 14,740 MB |
+| First correct pass after the root save | 6,187 ms | 3,374 ms | 12,374 ms |
+| Warm definition p95 | 128.65 ms | 5.69 ms | 258 ms |
+| Warm references p95 | 354.73 ms | 9.46 ms | 710 ms |
+
+After review tightened validation for `lineDirectives`, the
+[confirmation on `3ef6f421`](grafana-review-vanished-entry-linux-amd64.json.gz)
+exposed a scan race: an enumerated frontend file vanished before its stat or
+read, and the request returned `unavailable_root`. The final broker reports
+`not_ready` for that incomplete observation and keeps the configured root
+checks. The regression reproduces the old refusal and passes after the fix.
+
+The [final verdict](grafana-checkout-verdict-linux-amd64.json.gz) passed all
+13 cells and all eight criteria on `d8014256cff7ab4f19ca5e0cdab650e41634d614`.
+The archive SHA-256 was
+`f6eb4ff9e4ca079fa67e08dac0fe0947cedd92b942f830a13d9bc550cf9a8283`
+and the broker SHA-256 was
+`d8ca92137f52aa3a8924ae337239b213db4f0ea046258ab4ec943c5d60ba52d5`.
+The [final budget](grafana-checkout-budget-linux-amd64.json) binds the
+same calibration, workload, and numerical limits to this broker. The
+verdict again recorded three default and 84 filtered in-burst passes with
+zero type checks. Committed-workspace root and logger recovery took 3,377
+and 2,845 ms respectively, with both profile answers inside each window.
+First answer took 20,251 ms, peak sampled process-tree memory was 3,150 MB,
+and warm definition and references p95 were 5.62 and 8.92 ms.
+
+Use the [Grafana driver commands](../../../docs/development.md) to prepare
+the three pinned profile scopes and their independent oracles. In the final
+broker checkout, build with Go 1.27.5 and
+`scripts/release.py build --version v0.0.0-acc.d8014256 --backend "$backend" --output "$dist"`.
+Use source `993eb460` and version `v0.0.0-acc.993eb460` for the first
+strict verdict.
+Set `$backend` to the private gopls executable with SHA-256
+`ddb19e954eec111d895c970d6db6fff1d33635dc3b26776a3f145b08da3f079b`.
+Keep its matching provenance file at `$backend.manifest.json`. Build the
+older diagnostic archive with source `d6c77557` and version
+`v0.0.0-acc.d6c77557`. For the qualified verdict, run the driver revision
+above with `--noise-interval-ms 50`, Btrfs scratch worktrees in both arms,
+and Go 1.27.4 for source analysis.
 
 ### Reproduce the idle macOS batch result
 

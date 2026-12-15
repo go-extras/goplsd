@@ -31,6 +31,26 @@ func assertCode(t *testing.T, err error, code contract.Code) {
 	c.Assert(failure.Data().Code, qt.Equals, code)
 }
 
+func TestVanishedDirectoryEntryCanBeObservedAgain(t *testing.T) {
+	c := qt.New(t)
+	path := t.TempDir()
+	root, err := os.OpenRoot(path)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(root.Close(), qt.IsNil) })
+	name := "preview.ts"
+	file := filepath.Join(path, name)
+	write(t, file, "old")
+	entry, err := root.Lstat(name)
+	c.Assert(err, qt.IsNil)
+	parent, err := root.Stat(".")
+	c.Assert(err, qt.IsNil)
+	scan := scanner{ctx: t.Context(), options: testOptions(path)}
+	c.Assert(root.Remove(name), qt.IsNil)
+	assertCode(t, scan.walk(root, name, file, file, []os.FileInfo{parent}, false, 0), contract.CodeNotReady)
+	assertCode(t, scan.walkFile(root, name, file, file, entry, false), contract.CodeNotReady)
+	assertCode(t, scan.walk(root, name, file, file, nil, false, 0), contract.CodeUnavailableRoot)
+}
+
 func TestInventoryTracksIgnoredEmbedAtomicAndExternalChanges(t *testing.T) {
 	c := qt.New(t)
 	root, replacement := t.TempDir(), t.TempDir()

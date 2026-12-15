@@ -13,7 +13,7 @@ import (
 
 type blockedHintSession struct{ Session }
 
-func (blockedHintSession) ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error {
+func (blockedHintSession) ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), watch.SnapshotValidation) error {
 	panic("an unverified hint attempted to publish")
 }
 
@@ -119,7 +119,7 @@ func TestTimedOutIndexedReconcileLeavesCheckoutHintPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rejected := indexedRetry{changed: next, reconcile: func(ctx context.Context, _ uint64, _, _ watch.Snapshot, _ func(context.Context, SnapshotLookup), _ func(context.Context) error) error {
+	rejected := indexedRetry{changed: next, reconcile: func(ctx context.Context, _ uint64, _, _ watch.Snapshot, _ func(context.Context, SnapshotLookup), _ watch.SnapshotValidation) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}}
@@ -142,11 +142,11 @@ type deadlineHintSession struct {
 	remaining time.Duration
 }
 
-func (s *deadlineHintSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, _ func(context.Context, SnapshotLookup), validate func(context.Context) error) error {
+func (s *deadlineHintSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, _ func(context.Context, SnapshotLookup), validate watch.SnapshotValidation) error {
 	if deadline, ok := ctx.Deadline(); ok {
 		s.remaining = time.Until(deadline)
 	}
-	if err := validate(ctx); err != nil {
+	if err := validate(ctx, nil); err != nil {
 		return err
 	}
 	s.identity.Generation = generation

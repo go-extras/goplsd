@@ -88,6 +88,41 @@ func TestCachedFacadePreservesInterfaceMethodOwner(t *testing.T) {
 	}
 }
 
+func TestSourceBackedDependencyDoesNotInvalidateUnchangedAPI(t *testing.T) {
+	root, engine := declarationTestIndex(t)
+	const module = "example.test/sourceapi"
+	writeDeclarationFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26.11\n")
+	write := func(name, text string) {
+		t.Helper()
+		writeDeclarationFixture(t, root, name, text)
+	}
+	write("library/library.go", "package library\nvar Seal interface { seal() }\n")
+	write("facade/facade.go", "package facade\nimport \""+module+"/library\"\nvar Seal = library.Seal\n")
+	const api = "package api\nimport \"" + module + "/facade\"\nvar _ = facade.Seal\nfunc Value() int { return 1 }\n"
+	write("api/api.go", api)
+	write("client/client.go", "package client\nimport \""+module+"/api\"\nvar Value int = api.Value()\n")
+	ctx := t.Context()
+	first, err := engine.Attach(ctx, "work", root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg := engine.base[module+"/api"].artifact; pkg == nil || !pkg.sourceExports {
+		t.Fatal("fixture did not exercise source-only exports inherited from a dependency")
+	}
+	write("api/api.go", strings.Replace(api, "return 1", "return 2", 1))
+	body, err := engine.Update(ctx, "work", first.Generation, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body.Work.Misses != 1 {
+		t.Fatalf("the body edit changed the importer key: %+v", body.Work)
+	}
+	write("api/api.go", strings.Replace(api, "Value() int { return 1 }", "Value() string { return \"\" }", 1))
+	if _, err := engine.Update(ctx, "work", body.Generation, nil); err == nil {
+		t.Fatal("an incompatible exported signature was accepted by an existing importer")
+	}
+}
+
 func TestDeepExportsRetainRepresentableForeignTypes(t *testing.T) {
 	batch := &packageBatch{
 		fset: token.NewFileSet(), packages: make(map[string]*types.Package),

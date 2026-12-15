@@ -55,9 +55,22 @@ func TestIndexedMCPReusesRetainedGraphForBodyEdit(t *testing.T) {
 	c.Assert(initial.RetainedExternalSets > 0, qt.IsTrue, qt.Commentf("index status: %+v", initial))
 	c.Assert(initial.RetainedExternalFiles > 0, qt.IsTrue, qt.Commentf("index status: %+v", initial))
 	c.Assert(initial.RetainedExternalBytes > 0, qt.IsTrue, qt.Commentf("index status: %+v", initial))
+	contexts := s.manager.Status().Contexts
+	c.Assert(contexts, qt.HasLen, 1)
+	identity := contexts[0].Identity
+	frontend := filepath.Join(root, "frontend")
+	c.Assert(os.Mkdir(frontend, 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(frontend, "view.ts"), []byte("export const n = 1"), 0o600), qt.IsNil)
+	c.Assert(definition(source), qt.Equals, indexPoint{Line: 3, Character: 5})
+	contexts = s.manager.Status().Contexts
+	c.Assert(contexts, qt.HasLen, 1)
+	c.Assert(contexts[0].Identity, qt.Equals, identity)
 
 	changed := strings.Replace(source, "func A() { _", "func A() {\n _", 1)
-	c.Assert(os.WriteFile(name, []byte(changed), 0o600), qt.IsNil)
+	temporary := filepath.Join(root, "fixture.go.tmp")
+	c.Assert(os.WriteFile(temporary, []byte(changed), 0o600), qt.IsNil)
+	c.Assert(os.Rename(temporary, name), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(frontend, "view.ts"), []byte("export const n = 2"), 0o600), qt.IsNil)
 	c.Assert(definition(changed), qt.Equals, indexPoint{Line: 4, Character: 5})
 	reused := s.index.status()
 	c.Assert(reused.MetadataJobs, qt.Equals, initial.MetadataJobs)
