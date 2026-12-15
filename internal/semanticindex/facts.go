@@ -648,9 +648,11 @@ func (b *packageBatch) checkPackage(version packageVersion, imp types.Importer, 
 	start := time.Now()
 	// A deep export can also embed declarations from a dependency. Keep the
 	// same type-checked package graph for all consumers of a source-only export.
-	result.sourceExports = slices.ContainsFunc(pkg.Imports(), func(imported *types.Package) bool {
+	inheritedSourceExports := slices.ContainsFunc(pkg.Imports(), func(imported *types.Package) bool {
 		return sourceExports(imported.Path())
-	}) || needsSourceExports(pkg)
+	})
+	ownSourceExports := needsSourceExports(pkg)
+	result.sourceExports = inheritedSourceExports || ownSourceExports
 	if !result.sourceExports {
 		var encoded bytes.Buffer
 		err := writeLocalExport(&encoded, b.fset, pkg)
@@ -659,6 +661,7 @@ func (b *packageBatch) checkPackage(version packageVersion, imp types.Importer, 
 			// The package still has checked facts. If a future Go
 			// representation exceeds our bounds, import it from source.
 			result.sourceExports = true
+			ownSourceExports = true
 		case err != nil:
 			return checkedPackage{}, err
 		default:
@@ -670,8 +673,9 @@ func (b *packageBatch) checkPackage(version packageVersion, imp types.Importer, 
 	if result.sourceExports && strings.HasPrefix(version.identity.Directory, "external:") {
 		result.pinned = pinSources(version.sources)
 	}
-	// Only an observed package's importer key uses the digest.
-	if !result.sourceExports && version.observed {
+	// A source-only dependency affects how its importer loads types. Its
+	// complete dependency key still protects the digest of the importer's API.
+	if !ownSourceExports && version.observed {
 		if checked.api, err = digestAPI(pkg, stats); err != nil {
 			return checkedPackage{}, err
 		}

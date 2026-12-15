@@ -240,8 +240,8 @@ func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, build
 	}
 	start := time.Now()
 	defer builder.stats.elapsed("retained-metadata-proof", start)
-	changed, ok := changedGoSources(p.previous.Entries, p.inputs)
-	if !ok || len(changed) == 0 {
+	changed, ok := prior.inputsPolicy.changedSources(p.previous, p.checkoutInput)
+	if !ok {
 		return discoveredInputs{}, false
 	}
 	reader, err := gzip.NewReader(bytes.NewReader(prior.metadata))
@@ -277,28 +277,6 @@ func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, build
 		}
 	}
 	return discovery, err == nil
-}
-
-func changedGoSources(previous, observed map[string]watch.Fingerprint) (map[string]struct{}, bool) {
-	if len(previous) != len(observed) {
-		return nil, false
-	}
-	changed := make(map[string]struct{})
-	for path, old := range previous {
-		current, present := observed[path]
-		if !present {
-			return nil, false
-		}
-		if old == current {
-			continue
-		}
-		if !old.Mode.IsRegular() || old.Mode != current.Mode || !strings.HasSuffix(path, ".go") ||
-			old.HeaderBytes != 0 || current.HeaderBytes != 0 {
-			return nil, false
-		}
-		changed[path] = struct{}{}
-	}
-	return changed, true
 }
 
 func verifyChangedGoHeaders(order []packageInput, prior *snapshot, changed map[string]struct{}, builder *keyBuilder) bool {

@@ -461,7 +461,7 @@ func Diff(before, after Snapshot) []Event {
 		old, exists := before.Entries[path]
 		if !exists {
 			events = append(events, Event{URI: PathURI(path), Type: Created})
-		} else if !equalObservedFingerprint(old, now) {
+		} else if !old.SameObservation(now) {
 			events = append(events, Event{URI: PathURI(path), Type: Changed})
 		}
 	}
@@ -474,7 +474,9 @@ func Diff(before, after Snapshot) []Event {
 	return events
 }
 
-func equalObservedFingerprint(left, right Fingerprint) bool {
+// SameObservation compares the inputs represented by two independently
+// verified fingerprints.
+func (left Fingerprint) SameObservation(right Fingerprint) bool {
 	// ReuseIdentity is a private validation accelerator, not observable file
 	// state. In particular, a child change advances its parent directory's
 	// change identity without changing that directory's semantic fingerprint.

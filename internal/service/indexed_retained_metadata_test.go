@@ -57,7 +57,11 @@ func TestIndexedMCPReusesRetainedGraphForBodyEdit(t *testing.T) {
 	c.Assert(initial.RetainedExternalBytes > 0, qt.IsTrue, qt.Commentf("index status: %+v", initial))
 
 	changed := strings.Replace(source, "func A() { _", "func A() {\n _", 1)
-	c.Assert(os.WriteFile(name, []byte(changed), 0o600), qt.IsNil)
+	temporary := filepath.Join(root, "fixture.go.tmp")
+	c.Assert(os.WriteFile(temporary, []byte(changed), 0o600), qt.IsNil)
+	c.Assert(os.Rename(temporary, name), qt.IsNil)
+	c.Assert(os.Mkdir(filepath.Join(root, "frontend"), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "frontend", "view.ts"), []byte("export const n = 1"), 0o600), qt.IsNil)
 	c.Assert(definition(changed), qt.Equals, indexPoint{Line: 4, Character: 5})
 	reused := s.index.status()
 	c.Assert(reused.MetadataJobs, qt.Equals, initial.MetadataJobs)

@@ -121,6 +121,7 @@ type snapshot struct {
 	workspace     [sha256.Size]byte
 	goHeaders     bool
 	metadata      []byte
+	inputsPolicy  *retainedInputs
 	inputRevision string
 	// checkoutLinks holds the link rules of the checkout inventory.
 	checkoutLinks watch.Options
@@ -533,6 +534,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,
 		checkoutLinks: p.checkoutInput.LinkOptions(),
 		imports:       newImportGraph(discovery.order), exports: exports, dependencyNavigation: e.dependencyNavigation}
+	if p.goHeaders && len(discovery.metadata) != 0 && !p.inputAliases {
+		next.inputsPolicy = newRetainedInputs(discovery.order)
+	}
 	if p.inspect != nil {
 		p.inspect(ctx, next.lookup)
 	}
