@@ -2874,6 +2874,16 @@ to inventory external inputs before running the authoritative listing. If
 the graph still matches, the engine can keep that inventory and replace any
 changed export paths. A different package or file selection requires a new
 inventory and listing.
+On macOS, the store can keep external shallow-file digests with the graph.
+The next lifetime repeats the directory walk and requires the same boot and
+local APFS mounts before checking the saved digests. An unchanged, nonzero
+write generation proves the contents of the same file. The scan also checks
+the live name, metadata, read access, and header selection. It reads a file
+when the proof is unavailable or changed. A writable mapping reports no
+valid generation and therefore requires a content read. The new Go listing
+and the post-listing input checks still run.
+[Darwin file generation documentation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/getattrlist.2#L636-L654)
+
 The stored graph is used only if every directory and module file it names
 outside the checkout lies, with symbolic links resolved, in the profile's
 `GOROOT` or `GOMODCACHE`, a workspace module, or a local replacement that the

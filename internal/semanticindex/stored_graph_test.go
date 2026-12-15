@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -235,6 +236,49 @@ func TestFirstDiscoveryAndRestartGoCommands(t *testing.T) {
 	graphs, stale, exports = goCommands(t, log)
 	if restarted.MetadataJobs != 1 || restarted.StoredGraphs != 1 || graphs != 1 || stale != 1 || exports != 1 {
 		t.Fatalf("restart %+v ran %d graph listings, %d build cache queries, and %d export listings", restarted, graphs, stale, exports)
+	}
+}
+
+func TestStoredSourceGraphKeepsItsSourceInputs(t *testing.T) {
+	root, dependency := graphFixture(t)
+	t.Setenv("GOCACHE", t.TempDir())
+	wrapper, log := recordingGo(t)
+	t.Setenv("PATH", filepath.Dir(wrapper)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	store := newMemoryStore()
+	first, _, want := graphLifetime(t, store, root)
+	if first.CompilerExportLoads != 0 || first.TypeChecks == 0 {
+		t.Fatalf("the first graph was not built from source: %+v", first)
+	}
+	keys := storedGraphKeys(store)
+	if len(keys) != 1 {
+		t.Fatalf("stored graphs %v, want one", keys)
+	}
+	order, err := decodeStoredGraph(store.payloads[keys[0]], 0)
+	if err != nil || len(order) == 0 || slices.ContainsFunc(order, func(pkg packageInput) bool {
+		return pkg.Export != "" || pkg.ExportPending
+	}) {
+		t.Fatalf("the stored graph does not describe complete source inputs: %v", err)
+	}
+
+	// Compiler exports can appear between lifetimes. The saved source keys
+	// are still valid when the fresh listing and dependency proof agree.
+	buildDependencies(t, restartEnvironment(), root)
+	goCommands(t, log)
+	restarted, _, got := graphLifetime(t, store, root)
+	graphs, stale, exports := goCommands(t, log)
+	if graphs != 1 || stale != 0 || exports != 0 {
+		t.Fatalf("source-only restart listed %d graphs, %d cache queries and %d exports", graphs, stale, exports)
+	}
+	if restarted.StoredGraphs != 1 || restarted.TypeChecks != 0 || restarted.StoreHits == 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("source-only restart %+v returned %+v, want %+v", restarted, got, want)
+	}
+
+	// A changed dependency must miss its old artifact even with the same
+	// package and file list. Select the new signature against the live input.
+	writeGraphSources(t, root, dependency, "Value(n, m int)", "Value(1, 2)")
+	changed, _, got := graphLifetime(t, store, root)
+	if changed.StoreMisses == 0 || changed.TypeChecks == 0 || len(got) != 1 || !strings.HasSuffix(got[0].File, "provider.go") {
+		t.Fatalf("after the source edit work was %+v and the answer was %+v", changed, got)
 	}
 }
 

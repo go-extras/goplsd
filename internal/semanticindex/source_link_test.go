@@ -46,7 +46,7 @@ func TestLocalDependencySourceLinks(t *testing.T) {
 		if dir != dependency {
 			selected = []packageInput{{Dir: dir, ImportPath: "example.test/foreign", DepOnly: true, GoFiles: []string{"foreign.go"}}}
 		}
-		witness, inputs, err := externalInputs(t.Context(), func(path string) bool { return watch.Within(root, path) }, selection, selected, 100, 1<<20, true, moduleInputScope{}, true, nil)
+		witness, inputs, err := externalInputs(t.Context(), func(path string) bool { return watch.Within(root, path) }, selection, selected, 100, 1<<20, true, moduleInputScope{}, true, nil, nil)
 		if err != nil {
 			return nil, nil, err
 		}
