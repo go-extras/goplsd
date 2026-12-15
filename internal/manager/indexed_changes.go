@@ -133,7 +133,7 @@ func (m *Manager) refreshChangedCheckout(wake checkoutWake, scan func(context.Co
 	// toward the same bounded initialization slots as a new snapshot.
 	publication, finish := context.WithTimeout(e.ctx, m.options.InitializationTimeout)
 	defer finish()
-	if m.refreshObserved(publication, e, next, reconcile, nil) == nil {
+	if m.refreshObserved(publication, e, next, reconcile, nil, false) == nil {
 		m.mu.Lock()
 		e.observedUpdates++
 		m.mu.Unlock()

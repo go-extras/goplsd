@@ -2650,7 +2650,9 @@ discovery. Publishing a successor still requires a complete current checkout
 observation. With qualified header proofs, two complete observations can
 prove the same indexed generation when their differences leave every Go and
 embed input unchanged. The final successor check uses the successor's own
-embed rules and retains the build inventory as its source map. Changes to Go
+embed rules and retains the build inventory as its source map. Requests with
+`lineDirectives: true` use exact inventories for both lookup and preview,
+because a mapped target may sit outside the Go graph. Changes to Go
 files, build declarations, or uncertain inputs still require the regular
 freshness path. When that check fails transiently, an engine can keep up to
 8 MiB of checked artifacts from the rejected build for its next attempt

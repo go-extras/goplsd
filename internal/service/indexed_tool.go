@@ -168,6 +168,22 @@ func (c *indexedClient) CallTool(ctx context.Context, params *mcp.CallToolParams
 	})
 }
 
+func (c *indexedClient) NeedsExactInputs(params *mcp.CallToolParams) bool {
+	// //line targets can be frontend files with no Go or embed dependency.
+	payload, err := json.Marshal(params.Arguments)
+	if err != nil {
+		return true
+	}
+	if params.Name == indexBatch {
+		var args indexBatchArguments
+		return decodeIndexArguments(payload, &args) != nil || slices.ContainsFunc(args.Queries, func(query indexBatchQuery) bool {
+			return query.LineDirectives
+		})
+	}
+	var args indexArguments
+	return decodeIndexArguments(payload, &args) != nil || args.LineDirectives
+}
+
 func (s *indexedSession) lookupIndexedTool(ctx context.Context, identity contract.Identity, inputs *lineDirectiveInputs, params *mcp.CallToolParams, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
 	if params.Name != indexDefinition && params.Name != indexReferences && params.Name != indexBatch {
 		return nil, contract.NewError(contract.CodeIndexQuery, identity, nil)
@@ -225,11 +241,13 @@ func indexedSnapshotArgument(arguments any) (string, error) {
 	return token, nil
 }
 
+type indexBatchArguments struct {
+	Queries  []indexBatchQuery `json:"queries"`
+	Snapshot string            `json:"snapshot,omitempty"`
+}
+
 func (s *indexedSession) lookupIndexedBatch(ctx context.Context, identity contract.Identity, inputs *lineDirectiveInputs, payload []byte, lookup semanticindex.SnapshotLookup) (*mcp.CallToolResult, error) {
-	var args struct {
-		Queries  []indexBatchQuery `json:"queries"`
-		Snapshot string            `json:"snapshot,omitempty"`
-	}
+	var args indexBatchArguments
 	if err := decodeIndexArguments(payload, &args); err != nil || len(args.Queries) == 0 || len(args.Queries) > maxIndexBatchQueries {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, identity, err)
 	}

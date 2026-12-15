@@ -30,7 +30,7 @@ func lineDirectiveSource(prefix, foreign string) string {
 		"//line plain.go:3:6\nfunc Restored() int { return Shifted() }\n\n" +
 		"//line " + foreign + ":1\nfunc Foreign() int { return Restored() }\n\n" +
 		"//line is not a directive without a line number\nfunc Invalid() int { return Foreign() }\n\n" +
-		"//line utf.tmpl:1:5\nvar Wide = \"\U0001F600é\"; var Target = Wide + \"é\" + Wide\n"
+		"//line utf.ts:1:5\nvar Wide = \"\U0001F600é\"; var Target = Wide + \"é\" + Wide\n"
 }
 
 var lineDirectiveProbes = []differentialProbe{

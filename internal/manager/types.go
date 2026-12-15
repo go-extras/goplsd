@@ -111,6 +111,11 @@ type SnapshotInputEquivalence interface {
 	SameSnapshotInputs(before, after watch.Snapshot) bool
 }
 
+// IndexedInputPolicy identifies requests that read inputs outside the Go graph.
+type IndexedInputPolicy interface {
+	NeedsExactInputs(*mcp.CallToolParams) bool
+}
+
 // ErrReplaceSession is returned by a reconciler whose session cannot absorb
 // the change, for example because inputs outside its go command's view
 // changed. The manager then closes the session and opens a new one within
