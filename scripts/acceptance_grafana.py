@@ -86,6 +86,7 @@ WORKTREE_CONTEXTS = ((EDITS, COMMITTED), (EDITS, LOGGER), (SCOPE, FILTERED))
 # The frozen burst.
 NOISE_DIRECTORY = f"{EXCLUDED}/goplsd-noise"
 NOISE_EVENTS, NOISE_SEED, NOISE_FILES = 1000, 244, 48
+NOISE_INTERVAL_MS = 50
 NOISE_KINDS = ("create", "write", "rename", "delete")
 NOISE_SUFFIXES = (".tsx", ".ts", ".scss", ".json", ".md")
 # Complete probe passes timed before a burst, as its quiet latency baseline.
@@ -123,7 +124,7 @@ REFUSAL_QUERY = ROOT_QUERY
 IDLE_MARGIN_SECONDS = 120
 SETTLE_SAMPLE_SECONDS = 30
 SETTLED_FIELDS = ("contexts", "clients", "editors", "pending", "active", "queued", "closing")
-CONTEXT_COUNTERS = ("observedUpdates", "indexedInventoryScans", "indexedProofAttempts", "physicalWatches",
+CONTEXT_COUNTERS = ("checkoutWakeups", "observedUpdates", "indexedInventoryScans", "indexedProofAttempts", "physicalWatches",
                     "inventoryFiles", "inventoryBytes")
 MANAGER_COUNTERS = ("deliveries", "freshnessFailures", "watcherFailures", "indexedInventoryScans",
                     "indexedInventorySeeds", "indexedProofAttempts", "restarts")
@@ -286,9 +287,9 @@ class Burst:
     def __init__(self, directory, plan, interval, holds=(), timeout=600):
         self.directory, self.plan, self.interval, self.timeout = directory, plan, interval, timeout
         self.holds = {index: (threading.Event(), threading.Event()) for index in holds}
-        self.stop, self.done = threading.Event(), threading.Event()
+        self.stop, self.done, self.ready = threading.Event(), threading.Event(), threading.Event()
         self.applied, self.error, self.started, self.ended, self.paused = 0, None, None, None, 0.0
-        self.held = {}
+        self.held, self.held_at = {}, {}
         self.thread = threading.Thread(target=self.run, name="grafana-noise", daemon=True)
 
     def __enter__(self):
@@ -296,6 +297,8 @@ class Burst:
             raise Blocked(f"the noise directory {self.directory.name} exists already or has no parent")
         self.directory.mkdir()
         self.thread.start()
+        if 0 not in self.holds:
+            self.ready.wait()
         return self
 
     def __exit__(self, kind, value, traceback):
@@ -316,8 +319,9 @@ class Burst:
                     break
                 if index in self.holds:
                     reached, resumed = self.holds[index]
-                    reached.set()
                     held = time.monotonic()
+                    self.held_at[index] = held
+                    reached.set()
                     if not resumed.wait(self.timeout):
                         self.error = f"the burst was not resumed before event {index}"
                         break
@@ -327,6 +331,8 @@ class Burst:
                         break
                 apply_noise(self.directory, event)
                 self.applied = index + 1
+                if index == 0:
+                    self.ready.set()
                 delay = self.started + self.paused + (index + 1) * self.interval - time.monotonic()
                 if delay > 0:
                     self.stop.wait(delay)
@@ -334,6 +340,7 @@ class Burst:
             self.error = f"{type(error).__name__}: {error}"
         finally:
             self.ended = time.monotonic()
+            self.ready.set()
             for reached, _ in self.holds.values():
                 reached.set()
             self.done.set()
@@ -544,10 +551,12 @@ def worst_metrics(navigation_rows, recovery):
     return measured, missing
 
 
-def performance_verdict(measured, budget, candidate, started, missing_rows=()):
+def performance_verdict(measured, budget, candidate, started, missing_rows=(), plan=None):
     if budget is None:
         return "BLOCKED", ("no frozen Grafana performance budget; freeze one from an oracle-only calibration before "
                            "candidate timing and pass it with --budget")
+    if plan is not None and budget.get("noisePlan") != plan:
+        return "BLOCKED", "the frozen budget was calibrated for a different noise plan or interval"
     return prometheus.performance_verdict(measured, budget, candidate, started, missing_rows)
 
 
@@ -589,11 +598,12 @@ def flat_index(index):
 
 
 def overhead_difference(before, after):
-    """What the burst cost, recorded separately: watcher events, inventory scans and package loads."""
+    """Record coalesced checkout watcher wakeups, publication, scans, and loads separately."""
     context = difference(before["context"], after["context"])
     manager = difference(before["manager"], after["manager"])
     index = difference(before["index"], after["index"])
-    return {"watcherEvents": context.get("observedUpdates", 0),
+    return {"watcherWakeups": context.get("checkoutWakeups", 0),
+            "publishedUpdatesAfterWakeup": context.get("observedUpdates", 0),
             "inventoryScans": {"context": context.get("indexedInventoryScans", 0),
                                "service": manager.get("indexedInventoryScans", 0)},
             "packageLoads": index.get("metadataJobs", 0), "metadataReuses": index.get("metadataReuses", 0),
@@ -1175,7 +1185,7 @@ class Story(prometheus.Story):
 
     # Probe replay.
 
-    def replay(self, view, until, expected=None):
+    def replay(self, view, until, expected=None, *, burst=None):
         """Ask the view's queries pass after pass until until(passes) holds; every answer must be the expected one.
 
         A transient refusal is retried and counted; it never counts as a pass.
@@ -1183,13 +1193,15 @@ class Story(prometheus.Story):
         operations.
         """
         expected = view.expected if expected is None else expected
-        passes, retries, identity = 0, Counter(), None
+        passes, retries, identity, windows = 0, Counter(), None, []
         deadline = time.monotonic() + self.args.timeout
         with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
-            while passes == 0 or not until(passes):
+            while not until(passes) or (passes == 0 and burst is None):
                 mark = len(trace.operations)
+                started = time.monotonic()
                 try:
                     answers, context = self.read(view, trace)
+                    answered = time.monotonic()
                 except (scale.RPCError, ValueError) as error:
                     code = tailscale.failure_code(error)
                     if code not in TRANSIENT:
@@ -1204,40 +1216,49 @@ class Story(prometheus.Story):
                     raise navigation.CandidateFailure(f"{view.label} answered differently from its oracle during the "
                                                       "replay")
                 passes += 1
+                if burst is not None:
+                    windows.append({"startedMs": (started - burst.started) * 1000,
+                                    "answeredMs": (answered - burst.started) * 1000,
+                                    "duringBurst": burst.started <= started and (
+                                        burst.ended is None or answered <= burst.ended)})
                 trace.round += 1
                 identity = context["identity"]
                 deadline = time.monotonic() + self.args.timeout
         recorded = trace.record()
-        return {"passes": passes, "retries": dict(retries), "latency": latency(recorded), "identity": identity,
-                "runtime": recorded}
+        row = {"passes": passes, "retries": dict(retries), "latency": latency(recorded), "identity": identity,
+               "runtime": recorded}
+        if burst is not None:
+            row.update(passWindows=windows, inBurstPasses=sum(window["duringBurst"] for window in windows))
+        return row
 
     def post_burst(self, view, burst):
         """Time from the last event until no request is pending or active and the probes answer again."""
-        deadline, polls = time.monotonic() + self.args.timeout, 0
+        deadline, polls = burst.ended + self.args.timeout, 0
         while True:
             manager = self.control("status").get("manager") or {}
             polls += 1
+            tailscale.in_time(deadline, "the pending request check completed")
             if not any(manager.get(key) for key in ("pending", "active", "queued")):
                 break
-            if time.monotonic() >= deadline:
-                held = {key: manager.get(key) for key in ("pending", "active", "queued")}
-                raise navigation.CandidateFailure(f"requests were still held {self.args.timeout} s after the burst: "
-                                                  f"{held}")
-            time.sleep(tailscale.POLL_SECONDS)
+            time.sleep(max(0, min(tailscale.POLL_SECONDS, deadline - time.monotonic())))
         drained = time.monotonic()
-        answer = self.await_answers(view, view.expected)
-        return {"drainedMs": (drained - burst.ended) * 1000, "answeredMs": (time.monotonic() - burst.ended) * 1000,
+        answer = self.await_answers(view, view.expected, deadline=deadline, since=burst.ended)
+        return {"drainedMs": (drained - burst.ended) * 1000, "answeredMs": answer["elapsedMs"],
                 "statusPolls": polls, "answerRetries": answer["retries"], "context": answer["context"]}
 
-    def saved_step(self, burst, expectations, identities):
+    def saved_step(self, burst, expectations, identities, *, saved=None, next_hold=None):
         """Read each view right after a save; generation is "successor", "same" (context) or None."""
         rows = {}
         for view, expected, generation in expectations:
             previous = identities[view.label]
             row = self.await_answers(view, expected, successor=previous if generation == "successor" else None,
-                                     same_context=previous if generation == "same" else None)
+                                     same_context=previous if generation == "same" else None, since=saved)
             identities[view.label] = row["context"]["identity"]
-            rows[view.label] = dict(row, duringBurst=burst is not None and not burst.done.is_set())
+            if burst is not None:
+                answered = saved + row["elapsedMs"] / 1000
+                end = burst.held_at.get(next_hold, burst.ended)
+                row = dict(row, duringBurst=end is None or answered <= end)
+            rows[view.label] = row
         return rows
 
     # Cells.
@@ -1298,7 +1319,7 @@ class Story(prometheus.Story):
         """Replay the probes while the frozen burst runs in the excluded directory of one worktree.
 
         Nothing but non-Go files changes, so no package may be type-checked
-        again. Watcher events, inventory scans, package loads and request
+        again. Watcher wakeups, inventory scans, package loads and request
         latency are recorded separately; the requests must drain after the
         burst and the probes answer again.
         """
@@ -1311,7 +1332,7 @@ class Story(prometheus.Story):
         quiet = self.replay(view, lambda passes: passes >= QUIET_PASSES)
         status_before = self.overhead(identity)
         with Burst(root / NOISE_DIRECTORY, self.plan, self.interval, timeout=self.args.timeout) as burst:
-            during = self.replay(view, lambda passes: burst.done.is_set())
+            during = self.replay(view, lambda passes: burst.done.is_set(), burst=burst)
         if burst.error:
             raise Blocked(f"the burst could not be applied: {burst.error}")
         settled = self.post_burst(view, burst)
@@ -1320,6 +1341,8 @@ class Story(prometheus.Story):
         status_after = self.overhead(identity)
         self.unchanged(checkout, baseline, "the burst")
         status, reason = noise_verdict(before, after)
+        if status == "PASS" and not during["inBurstPasses"]:
+            status, reason = "FAIL", "no complete oracle-correct navigation pass during the burst"
         return {"status": status, "reason": reason,
                 "evidence": {"profile": registered, "checkout": checkout, "burst": burst.record(),
                              "planSHA256": self.result["noisePlan"]["sha256"], "quiet": quiet, "duringBurst": during,
@@ -1354,14 +1377,18 @@ class Story(prometheus.Story):
                        timeout=self.args.timeout) as burst:
                 burst.hold(ROOT_EVENT)
                 atomic_write(root / SETTINGS_FILE, plan.root)
+                root_saved = time.monotonic()
                 burst.resume(ROOT_EVENT)
                 steps["root"] = self.saved_step(burst, ((workspace, plan.committedRoot, "successor"),
-                                                        (logger, logger.expected, "same")), identities)
+                                                        (logger, logger.expected, "same")), identities,
+                                                saved=root_saved, next_hold=LOG_EVENT)
                 burst.hold(LOG_EVENT)
                 atomic_write(root / LOG_FILE, plan.log)
+                log_saved = time.monotonic()
                 burst.resume(LOG_EVENT)
                 steps["log"] = self.saved_step(burst, ((workspace, plan.committedBoth, "successor"),
-                                                       (logger, plan.loggerLog, "successor")), identities)
+                                                       (logger, plan.loggerLog, "successor")), identities,
+                                               saved=log_saved)
                 diagnostics["root"] = self.diagnose(EDITS, COMMITTED, SETTINGS_FILE, marker=ROOT_NAME)
                 diagnostics["log"] = self.diagnose(EDITS, LOGGER, logger_file, marker=LOG_NAME)
                 diagnostics["duringBurst"] = not burst.done.is_set()
@@ -1379,6 +1406,10 @@ class Story(prometheus.Story):
                     atomic_write(root / relative, data)
         self.unchanged(EDITS, baseline, "the Go edits")
         status, reason = edit_diagnostics_verdict(diagnostics, states)
+        late = [f"{name} / {label}" for name in ("root", "log") for label, row in steps[name].items()
+                if not row["duringBurst"]]
+        if status == "PASS" and late:
+            status, reason = "FAIL", "no in-burst saved-generation answer for " + ", ".join(late)
         return {"status": status, "reason": reason,
                 "evidence": {"edits": plan.record, "burst": burst.record(), "steps": steps,
                              "diagnostics": diagnostics, "oracle": states,
@@ -1727,7 +1758,7 @@ def reduce_story(args, result, bound, recipes, sdk):
     recoveries = {cell: (cells.get(cell) or {}).get("evidence") for cell in RECOVERY_CASES}
     worst, missing = worst_metrics(concurrent, recoveries)
     status, reason = performance_verdict(worst, args.budget, scale.digest(args.broker),
-                                         datetime.fromisoformat(result["startedAt"]), missing)
+                                         datetime.fromisoformat(result["startedAt"]), missing, result["noisePlan"])
     cells["performance"] = {"status": status, "reason": reason,
                             "evidence": {"measured": worst, "budget": args.budget} if worst else {}}
     result["probes"] = probe_counts(cells, concurrent)
@@ -1874,7 +1905,6 @@ def calibration_main(args):
         if args.budget_output.exists() or not args.budget_output.parent.is_dir():
             raise Blocked("--budget-output must name a new file in an existing directory; "
                           "a frozen budget is never replaced")
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
         args.manifest = args.manifest.resolve(strict=True)
         with tempfile.TemporaryDirectory(prefix="si-grafana-calibration-", ignore_cleanup_errors=True) as directory:
             calibrate(args, Path(directory).resolve(), result)
@@ -1894,8 +1924,9 @@ def calibration_main(args):
     if not tailscale.save_result(args.output, result) or result["status"] != "PASS":
         return 1
     try:
-        tailscale.write_budget(args.budget_output, tailscale.freeze_budget(
-            result["measured"], scale.digest(args.output), result["candidateSHA256"], datetime.now(timezone.utc)))
+        budget = tailscale.freeze_budget(result["measured"], scale.digest(args.output), result["candidateSHA256"],
+                                        datetime.now(timezone.utc))
+        tailscale.write_budget(args.budget_output, dict(budget, noisePlan=result["noisePlan"]))
     except OSError as error:
         print(f"no budget was published: {error}", file=sys.stderr)
         return 1
@@ -1922,7 +1953,7 @@ def parse_args(argv):
     # The logger module has one references probe, so a warm p95 needs twenty rounds.
     parser.add_argument("--warm-repeats", type=int, default=20)
     parser.add_argument("--idle-ttl", type=int, default=300, help="the service's --idle-ttl in seconds")
-    parser.add_argument("--noise-interval-ms", type=int, default=20,
+    parser.add_argument("--noise-interval-ms", type=int, default=NOISE_INTERVAL_MS,
                         help="the pause between two events of the frozen burst")
     parser.add_argument("--output", type=Path, required=True,
                         help="the result file; with --calibrate, the raw calibration")
@@ -1943,6 +1974,7 @@ def parse_args(argv):
     elif args.budget_output or args.log_dir is None:
         parser.error("--budget-output needs --calibrate, and a candidate run needs --log-dir")
     overwritten = prometheus.overwritten_inputs(args)
+    overwritten.extend(sdk_destinations(args, scale.absolute_program(args.go)))
     if overwritten:
         parser.error(", ".join("--" + name.replace("_", "-") for name in overwritten) + " must not name an input file")
     repository = (args.prepared / "repository").resolve()
@@ -1953,17 +1985,33 @@ def parse_args(argv):
     return args
 
 
+def sdk_destinations(args, executable):
+    return [name for name in ("output", "budget_output") if getattr(args, name) is not None
+            and getattr(args, name).resolve() == executable.resolve()]
+
+
 def main(argv):
     args = parse_args(argv)
+    try:
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"cannot resolve the analysis SDK: {error}", file=sys.stderr)
+        return 2
+    overwritten = sdk_destinations(args, args.go)
+    if overwritten:
+        print(", ".join("--" + name.replace("_", "-") for name in overwritten) +
+              " must not name the analysis SDK executable", file=sys.stderr)
+        return 2
     if args.calibrate:
         return calibration_main(args)
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               "cells": {}}
     try:
         result["inputs"] = tailscale.input_digests(args)
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
         args.manifest = args.manifest.resolve(strict=True)
         args.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
+        if args.budget is not None and args.budget.get("noisePlan") != plan_summary(noise_plan(), args.noise_interval_ms):
+            raise Blocked("the frozen budget was calibrated for a different noise plan or interval")
         args.log_dir.mkdir(parents=True)
         args.frontend, args.extended, args.mode = "indexed", True, "wall"
         with tempfile.TemporaryDirectory(prefix="si-grafana-", ignore_cleanup_errors=True) as directory:

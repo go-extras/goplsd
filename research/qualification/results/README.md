@@ -230,13 +230,16 @@ limit of 11,726 ms. First answer was 22,542 ms, warm definition and references
 p95 were 5.60 and 9.33 ms, and peak process-tree memory was 3,161,196,544
 bytes. These four measurements were inside their limits.
 
-The [final Btrfs verdict](grafana-btrfs-final-linux-amd64.json.gz) passed all
-13 cells and all eight acceptance criteria. The broker was built from
+The [next Btrfs verdict](grafana-btrfs-final-linux-amd64.json.gz) reported
+13 passing cells under the original driver. Review found that the default
+noise replay and both logger-save answers completed only after the burst.
+This record preserves the measured performance and does not qualify the
+stricter in-burst checks. The broker was built from
 `d6c7755737d25c40040951101d20ad99ecbb8704` and its SHA-256 was
 `37ee2a3dbd6b7a301eb1ee56cc3fb0998bc4b8ee875d9f40c9651a3c198bde8a`.
 The archive SHA-256 was
 `ce91b234a86abb17300c8a61de22e8c0bf1d665779b134024174e30e67f67bbf`.
-The [final budget](grafana-btrfs-final-budget-linux-amd64.json) binds that
+The [budget](grafana-btrfs-final-budget-linux-amd64.json) binds that
 broker to the original Btrfs calibration and identical limits before timing.
 
 | Metric | Private gopls oracle | goplsd | Frozen limit |
@@ -250,9 +253,10 @@ broker to the original Btrfs calibration and identical limits before timing.
 Use the [Grafana driver commands](../../../docs/development.md) to prepare
 the three pinned profile scopes and their independent oracles. To reconstruct
 the measured archive, check out the measured revision and build with
-`scripts/release.py build --version v0.0.0-acc.d6c77557`, Go 1.27.5, and the
-private gopls backend with SHA-256
+`scripts/release.py build --version v0.0.0-acc.d6c77557 --backend "$backend" --output "$dist"`
+with Go 1.27.5. Set `$backend` to the private gopls executable with SHA-256
 `ddb19e954eec111d895c970d6db6fff1d33635dc3b26776a3f145b08da3f079b`.
+Keep its matching provenance file at `$backend.manifest.json`.
 Use Btrfs scratch worktrees for both calibration and verdict, with Go 1.27.4
 for source analysis.
 

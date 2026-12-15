@@ -2283,8 +2283,9 @@ are those of the Hugo driver above.
 The noise is one frozen plan of exactly 1,000 create, write, rename and delete
 events on `.tsx`, `.ts`, `.scss`, `.json` and `.md` files in a new
 `public/app/features/goplsd-noise` directory, at most 48 files at once,
-applied one event per `--noise-interval-ms` (20 by default). The plan digest
-is part of the result, and every replay removes the directory again.
+applied one event per `--noise-interval-ms` (50 by default). The frozen budget
+binds the plan, edit positions, and interval. Every replay removes the
+directory again.
 
 - `concurrent` attaches every profile to the prepared checkout, compares
   first and warm answers with each oracle, records the index work behind the
@@ -2294,20 +2295,25 @@ is part of the result, and every replay removes the directory again.
   context watches the scope worktree until `excludedFixture`.
 - `noiseDefault` and `noiseFiltered` replay the probes before and during the
   burst, in the edits worktree under the default scope and in the scope
-  worktree under the filter. Every answer must match the oracle, requests
-  must drain after the burst, and the noise alone may not type-check any
-  package or report a store error. Watcher events, inventory scans, package
-  loads (`metadataJobs`) and request latency are recorded separately.
+  worktree under the filter. At least one complete oracle-correct pass must
+  start and finish during the burst. After the last event, one deadline
+  covers draining and the first correct pass. Noise alone may not type-check
+  any package or report a store error. Planned filesystem changes, coalesced
+  checkout watcher wakeups, updates published after wakeups, inventory scans,
+  package loads (`metadataJobs`) and request latency are recorded separately.
 - `noiseEdits` runs the burst in the edits worktree and holds it before
   events 300 and 600 while it saves, atomically, a new reference to
   `NewCfg` in `pkg/setting/setting.go` and then one to `New` in
   `pkg/infra/log/log.go`. The first answers after each save must come from a
   successor generation of every context that selects the file, with the
   shifted oracle answers and the new reference, while the logger context
-  keeps its context for the root edit. File-scoped LSP diagnostics from
+  keeps its context for the root edit. Both views must answer during the burst
+  after each save. Root-edit answers must arrive before the second hold.
+  File-scoped LSP diagnostics from
   private gopls and the native editor must report no errors on the edited
   files. Both edits are restored one at a time with the same navigation
-  checks. The first save's answer time is the budgeted recovery.
+  checks. Both calibration and verdict time root recovery from the atomic
+  save to the end of the first matching committed-workspace pass.
 - `generatedFile` replaces `pkg/server/wire_gen.go` atomically with a valid
   variant that adds a reference to `InitializeCloudRoutesLoader`, which must
   publish a successor generation, then restores it. Moving the file away and

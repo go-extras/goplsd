@@ -267,11 +267,12 @@ class VerdictTests(unittest.TestCase):
     def test_the_overhead_is_recorded_per_counter(self):
         before = {"context": {"observedUpdates": 2, "indexedInventoryScans": 1}, "manager": {"watcherFailures": 0},
                   "index": {"metadataJobs": 5, "typeChecks": 9}}
-        after = {"context": {"observedUpdates": 1002, "indexedInventoryScans": 4}, "manager": {"watcherFailures": 0},
+        after = {"context": {"observedUpdates": 3, "checkoutWakeups": 1000, "indexedInventoryScans": 4},
+                 "manager": {"watcherFailures": 0},
                  "index": {"metadataJobs": 6, "typeChecks": 9}}
         row = grafana.overhead_difference(before, after)
-        self.assertEqual((row["watcherEvents"], row["inventoryScans"]["context"], row["packageLoads"],
-                          row["typeChecks"]), (1000, 3, 1, 0))
+        self.assertEqual((row["watcherWakeups"], row["publishedUpdatesAfterWakeup"], row["inventoryScans"]["context"],
+                          row["packageLoads"], row["typeChecks"]), (1000, 1, 3, 1, 0))
 
     def test_settling_needs_every_context_and_request_gone(self):
         idle = {key: 0 for key in grafana.SETTLED_FIELDS}
@@ -387,6 +388,13 @@ class PerformanceTests(unittest.TestCase):
                   "frozenAt": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
                   "max": {key: value * 2 for key, value in values.items()}}
         self.assertEqual(grafana.performance_verdict(values, budget, "c", datetime.now(timezone.utc)), ("PASS", None))
+        plan = grafana.plan_summary(grafana.noise_plan(), 50)
+        bound = dict(budget, noisePlan=plan)
+        self.assertEqual(grafana.performance_verdict(values, bound, "c", datetime.now(timezone.utc), plan=plan)[0],
+                         "PASS")
+        for mismatch in (dict(plan, intervalMs=20), dict(plan, sha256="different")):
+            self.assertEqual(grafana.performance_verdict(values, bound, "c", datetime.now(timezone.utc),
+                                                         plan=mismatch)[0], "BLOCKED")
         self.assertEqual(grafana.performance_verdict(values, None, "c", datetime.now(timezone.utc))[0], "BLOCKED")
         with self.assertRaises(grafana.Blocked):
             grafana.calibrated_values({"navigation": {grafana.COMMITTED: rows[grafana.COMMITTED]}})
@@ -432,7 +440,7 @@ class ParsingTests(unittest.TestCase):
             grafana.parse_args(self.common)
         args = grafana.parse_args([*self.common, "--log-dir", "/logs"])
         self.assertEqual(args.log_dir, Path("/logs"))
-        self.assertEqual((args.warm_repeats, args.idle_ttl, args.noise_interval_ms), (20, 300, 20))
+        self.assertEqual((args.warm_repeats, args.idle_ttl, args.noise_interval_ms), (20, 300, 50))
 
     def test_a_calibration_takes_no_budget_and_a_new_budget_file(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -445,8 +453,65 @@ class ParsingTests(unittest.TestCase):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 grafana.parse_args([*self.common, "--log-dir", "/logs", *extra])
 
+    def test_analysis_sdk_cannot_be_a_result_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory) / "go"
+            sdk.write_bytes(b"executable")
+            base = [*self.common[:-2], "--output", str(sdk)]
+            for mode in (["--log-dir", "/logs"], ["--calibrate", "--budget-output", "/budget"]):
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    grafana.parse_args([*base, *mode, "--go", str(sdk)])
+                with mock.patch.object(grafana.scale, "resolve_go", return_value=sdk), redirect_stderr(io.StringIO()):
+                    self.assertEqual(grafana.main([*base, *mode, "--go", sys.executable]), 2)
+                self.assertEqual(sdk.read_bytes(), b"executable")
+
 
 class ThreadTests(unittest.TestCase):
+    def test_a_replay_answer_after_the_burst_cannot_count_as_in_burst(self):
+        story = grafana.Story.__new__(grafana.Story)
+        story.args, story.daemon = SimpleNamespace(timeout=10), SimpleNamespace(pid=1)
+        view = SimpleNamespace(label="view", expected={})
+        for answered, expected in ((2, 1), (4, 0)):
+            burst = SimpleNamespace(started=0, ended=None, done=threading.Event())
+
+            def read(view, trace):
+                burst.ended = 3
+                burst.done.set()
+                return {}, {"identity": {}}
+
+            story.read = read
+            trace = mock.MagicMock(operations=[], round=0)
+            trace.__enter__.return_value = trace
+            trace.record.return_value = {"operations": []}
+            with mock.patch.object(grafana.time, "monotonic", side_effect=[0, 1, answered, answered]), \
+                    mock.patch.object(grafana.runtime, "Trace", return_value=trace):
+                row = story.replay(view, lambda passes: burst.done.is_set(), burst=burst)
+            self.assertEqual((row["passes"], row["inBurstPasses"]), (1, expected))
+
+    def test_post_burst_uses_the_burst_end_for_both_checks(self):
+        story = grafana.Story.__new__(grafana.Story)
+        story.args = SimpleNamespace(timeout=10)
+        story.control = mock.Mock(return_value={"manager": {"active": 0}})
+        story.await_answers = mock.Mock(return_value={"elapsedMs": 9500, "retries": [], "context": {}})
+        view, burst = SimpleNamespace(expected={}), SimpleNamespace(ended=5)
+        with mock.patch.object(grafana.time, "monotonic", side_effect=[14, 14]):
+            row = story.post_burst(view, burst)
+        self.assertEqual((row["drainedMs"], row["answeredMs"]), (9000, 9500))
+        story.await_answers.assert_called_once_with(view, {}, deadline=15, since=5)
+        with mock.patch.object(grafana.time, "monotonic", return_value=15), \
+                self.assertRaises(grafana.navigation.CandidateFailure):
+            story.post_burst(view, burst)
+
+    def test_saved_step_times_the_answer_from_the_save_and_before_the_next_hold(self):
+        story = grafana.Story.__new__(grafana.Story)
+        first = {"contextId": "context", "generation": 1}
+        second = dict(first, generation=2)
+        story.await_answers = mock.Mock(return_value={"elapsedMs": 3100, "context": {"identity": second}})
+        view, burst = SimpleNamespace(label="view"), SimpleNamespace(held_at={600: 13}, ended=20)
+        row = story.saved_step(burst, [(view, {}, "successor")], {"view": first}, saved=10, next_hold=600)
+        self.assertFalse(row["view"]["duringBurst"])
+        story.await_answers.assert_called_once_with(view, {}, successor=first, same_context=None, since=10)
+
     def test_a_burst_thread_never_outlives_its_block(self):
         with tempfile.TemporaryDirectory() as directory:
             before = threading.active_count()

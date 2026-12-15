@@ -43,6 +43,7 @@ func (m *Manager) startCheckoutHints(e *entry, initial watch.Snapshot) {
 		}()
 		source.Run(e.ctx, func() {
 			m.mu.Lock()
+			e.checkoutWakeups++
 			e.hintPending = true
 			m.queueCheckoutHintLocked(e)
 			m.mu.Unlock()

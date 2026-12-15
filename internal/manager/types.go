@@ -192,6 +192,7 @@ type Metadata struct {
 
 type ContextStatus struct {
 	WatchingCheckout      bool              `json:"watchingCheckout,omitempty"`
+	CheckoutWakeups       uint64            `json:"checkoutWakeups,omitempty"`
 	ObservedUpdates       uint64            `json:"observedUpdates,omitempty"`
 	Indexed               bool              `json:"indexed,omitempty"`
 	IndexedInventoryScans uint64            `json:"indexedInventoryScans,omitempty"`

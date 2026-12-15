@@ -1231,15 +1231,17 @@ class Story:
         self.contexts[view.label] = {"profile": view.registered, "profileKey": context["profileKey"],
                                      "contextId": context["identity"]["contextId"]}
 
-    def await_answers(self, view, expected, *, successor=None, same_context=None):
+    def await_answers(self, view, expected, *, successor=None, same_context=None, deadline=None, since=None):
         """Retry transient refusals until the deadline; a wrong success or a missing successor generation fails."""
         started, retries = time.monotonic(), []
-        deadline = started + self.args.timeout
+        deadline = started + self.args.timeout if deadline is None else deadline
         with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
             while True:
                 try:
                     answers, context = self.read(view, trace)
-                    in_time(deadline, f"{view.label} became ready")
+                    answered = time.monotonic()
+                    if answered >= deadline:
+                        raise navigation.CandidateFailure(f"{view.label} became ready only after the deadline")
                     break
                 except (scale.RPCError, ValueError) as error:
                     code = failure_code(error)
@@ -1257,7 +1259,8 @@ class Story:
             raise navigation.CandidateFailure(f"{view.label} did not publish a successor generation")
         if same_context is not None and identity["contextId"] != same_context["contextId"]:
             raise navigation.CandidateFailure(f"{view.label} moved to another context")
-        return {"status": "PASS", "context": context, "elapsedMs": (time.monotonic() - started) * 1000,
+        elapsed = time.monotonic() - started if since is None else answered - since
+        return {"status": "PASS", "context": context, "elapsedMs": elapsed * 1000,
                 "retries": retries, "runtime": trace.record()}
 
     def attach_answers(self, view, since=None, tolerated=TRANSIENT, keep=True):
