@@ -286,8 +286,19 @@ func TestNativeIndexedVendorMatchesNative(t *testing.T) {
 			root, err := filepath.EvalSymlinks(fixture.root)
 			c.Assert(err, qt.IsNil)
 			const vendored = "vendor/example.test/dep/value.go"
-			const source = "package dep\n\nfunc Value() int { return 7 }\n"
-			const caller = "package fixture\nimport \"example.test/dep\"\nvar Call = dep.Value()\n"
+			const source = `package dep
+
+func Value() int { return 7 }
+type Record struct{ Field int }
+func (Record) Read() int { return 7 }
+`
+			const caller = `package fixture
+import "example.test/dep"
+var Call = dep.Value()
+type Reader interface{ Read() int }
+func readInterface(r Reader) int { return r.Read() }
+func readRecord(record dep.Record) int { return record.Read() + record.Field }
+`
 			files := map[string]string{
 				"go.mod":             "module example.com/editorfixture\n\ngo 1.26.11\nrequire example.test/dep v1.2.3\n",
 				"use.go":             caller,
@@ -324,16 +335,23 @@ func TestNativeIndexedVendorMatchesNative(t *testing.T) {
 			defer closePrimary()
 			other, closeOther := selectedNativeClient(t, ctx, fixture.runtimeDir, bridge.Selection{Root: sibling, Indexed: true})
 			defer closeOther()
-			probe := differentialProbe{name: "vendored symbol", file: "use.go", anchor: "dep.Value()", identifier: "Value"}
+			probes := []differentialProbe{
+				{name: "vendored function", file: "use.go", anchor: "dep.Value()", identifier: "Value"},
+				{name: "vendored field", file: "use.go", anchor: "record.Field", identifier: "Field"},
+				{name: "vendored method", file: "use.go", anchor: "record.Read()", identifier: "Read"},
+			}
 			compare := func(client *mcp.ClientSession, checkout string, line int) {
-				args := indexedProbeArguments(t, checkout, probe)
-				definition := callIndexedToolInModules(t, ctx, client, indexDefinition, args, workspace.modules).Locations
-				references := callIndexedToolInModules(t, ctx, client, indexReferences, args, workspace.modules).Locations
-				c.Assert(definition, qt.HasLen, 1)
-				c.Assert(definition[0].URI, qt.Equals, watch.PathURI(filepath.Join(checkout, filepath.FromSlash(vendored))))
-				c.Assert(definition[0].Range.Start.Line, qt.Equals, line)
-				compareIndexedResultsWithNative(t, ctx, fixture, checkout, []differentialProbe{probe},
-					map[string][][]indexLocation{probe.name: {definition, references}}, "use.go")
+				indexed := make(map[string][][]indexLocation, len(probes))
+				for offset, probe := range probes {
+					args := indexedProbeArguments(t, checkout, probe)
+					definition := callIndexedToolInModules(t, ctx, client, indexDefinition, args, workspace.modules).Locations
+					references := callIndexedToolInModules(t, ctx, client, indexReferences, args, workspace.modules).Locations
+					c.Assert(definition, qt.HasLen, 1)
+					c.Assert(definition[0].URI, qt.Equals, watch.PathURI(filepath.Join(checkout, filepath.FromSlash(vendored))))
+					c.Assert(definition[0].Range.Start.Line, qt.Equals, line+offset)
+					indexed[probe.name] = [][]indexLocation{definition, references}
+				}
+				compareIndexedResultsWithNative(t, ctx, fixture, checkout, probes, indexed, "use.go")
 			}
 			compare(primary, root, 2)
 			compare(other, sibling, 3)
