@@ -35,7 +35,19 @@ steady whole-tree memory at most 110% of the disabled arm.
 | Ptah | Linux arm64 VM | 5 | 48.0% | 75.0% | 36.3% PSS | [BLOCKED](restart-pairs-engine-ptah-linux-arm64-diagnostic.json.gz), no frozen reference load limit |
 | x/tools | Linux arm64 VM | 5 | 32.0% | 69.8% | 49.8% PSS | [BLOCKED](restart-pairs-engine-x-tools-linux-arm64-diagnostic.json.gz), no frozen reference load limit |
 | Ptah | macOS arm64 | 4 | | | | [BLOCKED](restart-pairs-engine-ptah-darwin-arm64-blocked-load.json.gz), pair 5 load 5.34 exceeded 1.5 before timing |
+| Ptah | macOS arm64 | 5 | 34.2% | 78.0% | 41.6% physical footprint | [PASS](restart-pairs-engine-ptah-darwin-arm64.json.gz) |
 | x/tools | macOS arm64 | 5 | 15.4% | 61.1% | 46.7% physical footprint | [FAIL](restart-pairs-engine-x-tools-darwin-arm64.json.gz), wall saving below 30% |
+
+Both macOS reference cells ran on an Apple M5 Pro with 18 logical CPUs
+and 48 GiB of physical memory. Each timed arm started at one-minute load
+at or below 1.5. After the first Ptah attempt stopped at that limit, a fresh
+five-pair series allowed up to 600 seconds for idle load while keeping the
+180-second request timeout and the original timing window.
+
+In the complete Ptah run, the default store restored 3198 artifacts from
+one graph with zero type checks in every arm. Disabled restarts ran 3197
+type checks. The median full startup was 8.796 s with the default store and
+13.288 s with the store disabled.
 
 On macOS x/tools, all ten arms matched the frozen oracle and started with
 one-minute load at or below 1.5. The median time to the first verified
