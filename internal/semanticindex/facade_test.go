@@ -94,9 +94,6 @@ func TestSourceBackedDependencyDoesNotInvalidateUnchangedAPI(t *testing.T) {
 	writeDeclarationFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26.11\n")
 	write := func(name, text string) {
 		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o700); err != nil {
-			t.Fatal(err)
-		}
 		writeDeclarationFixture(t, root, name, text)
 	}
 	write("library/library.go", "package library\nvar Seal interface { seal() }\n")

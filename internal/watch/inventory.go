@@ -476,13 +476,12 @@ func Diff(before, after Snapshot) []Event {
 
 // SameObservation compares the inputs represented by two independently
 // verified fingerprints.
-func (left Fingerprint) SameObservation(right Fingerprint) bool {
+func (f Fingerprint) SameObservation(other Fingerprint) bool {
 	// ReuseIdentity is a private validation accelerator, not observable file
 	// state. In particular, a child change advances its parent directory's
 	// change identity without changing that directory's semantic fingerprint.
-	left.ReuseIdentity = [reuseIdentitySize]byte{}
-	right.ReuseIdentity = [reuseIdentitySize]byte{}
-	return left == right
+	other.ReuseIdentity = f.ReuseIdentity
+	return f == other
 }
 
 func failure(code contract.Code, cause error) error {
