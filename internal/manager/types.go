@@ -245,6 +245,7 @@ type Status struct {
 	WatcherFailures       uint64          `json:"watcherFailures"`
 	IndexedInventoryScans uint64          `json:"indexedInventoryScans"`
 	IndexedInventorySeeds uint64          `json:"indexedInventorySeeds"`
+	NativeInventorySeeds  uint64          `json:"nativeInventorySeeds"`
 	IndexedProofAttempts  uint64          `json:"indexedProofAttempts"`
 	IndexedCohortWaits    uint64          `json:"indexedCohortWaits"`
 	IndexedCohortJoins    uint64          `json:"indexedCohortJoins"`

@@ -99,6 +99,7 @@ type Manager struct {
 	watcherFailures       uint64
 	indexedInventoryScans uint64
 	indexedInventorySeeds uint64
+	nativeInventorySeeds  uint64
 	indexedProofAttempts  uint64
 	indexedCohortWaits    uint64
 	indexedCohortJoins    uint64
@@ -594,7 +595,34 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 }
 
 func (m *Manager) seedInventory(ctx context.Context, target *entry) (watch.Snapshot, bool, error) {
-	if !target.spec.Indexed || target.spec.RepositoryID == "" || target.spec.GitDirectory == "" {
+	if !target.spec.Indexed {
+		// A hybrid client may already hold an indexed observation of this
+		// checkout. Both paths use the same inventory scanner. Re-prove that
+		// snapshot under the native context's pinned scope instead of starting
+		// another full tree walk. Editors still get independent sessions and
+		// their unsaved buffers are never part of this saved-file inventory.
+		m.mu.Lock()
+		var previous watch.Snapshot
+		for _, candidate := range m.entries {
+			if candidate != target && candidate.spec.Indexed && candidate.inventory.Revision != "" &&
+				target.watchOptions.SamePinnedScope(candidate.watchOptions) {
+				previous = candidate.inventory
+				break
+			}
+		}
+		m.mu.Unlock()
+		if previous.Revision == "" {
+			return watch.Snapshot{}, false, nil
+		}
+		snapshot, err := watch.ScanReuse(ctx, target.watchOptions, previous)
+		if err == nil {
+			m.mu.Lock()
+			m.nativeInventorySeeds++
+			m.mu.Unlock()
+		}
+		return snapshot, err == nil, err
+	}
+	if target.spec.RepositoryID == "" || target.spec.GitDirectory == "" {
 		return watch.Snapshot{}, false, nil
 	}
 	m.mu.Lock()
@@ -1209,7 +1237,7 @@ func (m *Manager) Close(ctx context.Context) error {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures, IndexedInventoryScans: m.indexedInventoryScans, IndexedInventorySeeds: m.indexedInventorySeeds, IndexedProofAttempts: m.indexedProofAttempts, IndexedCohortWaits: m.indexedCohortWaits, IndexedCohortJoins: m.indexedCohortJoins, IndexedCohortTimeouts: m.indexedCohortTimeouts}
+	status := Status{Limits: m.options, Pending: m.pending, Active: m.active, Queued: m.pending - m.active, Closing: m.closing, Deliveries: m.deliveries, QueuedBytes: m.queuedBytes, Initializations: len(m.initializing), LastEviction: m.lastEviction, LastDrain: m.lastDrain, Restarts: m.restarts, FreshnessFailures: m.freshnessFailures, WatcherFailures: m.watcherFailures, IndexedInventoryScans: m.indexedInventoryScans, IndexedInventorySeeds: m.indexedInventorySeeds, NativeInventorySeeds: m.nativeInventorySeeds, IndexedProofAttempts: m.indexedProofAttempts, IndexedCohortWaits: m.indexedCohortWaits, IndexedCohortJoins: m.indexedCohortJoins, IndexedCohortTimeouts: m.indexedCohortTimeouts}
 	entries := make([]*entry, 0, len(m.entries)+len(m.retiring))
 	for _, e := range m.entries {
 		entries = append(entries, e)

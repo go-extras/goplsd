@@ -70,6 +70,11 @@ rules, which could select a different source for the version being built.
 The private backend used for comparisons stays on its qualified v0.24.0
 patch. Embedded sessions apply watched file changes before serving the
 next request, even when the editor configures a debounce interval.
+When a hybrid native context joins an indexed context on the same pinned
+checkout scope, the manager uses the indexed inventory as a seed and proves
+it current under the native scope. A different root, filter or configuration
+scope gets its own scan. `nativeInventorySeeds` reports successful seeded
+observations; it does not count bytes saved or include unsaved editor buffers.
 The embedded hybrid catalog carries v0.25's read-only annotations.
 Edit proposals still pass through the edit guard. The editor contract
 accounts for the removal of the excluded Move Type action. Its settings
