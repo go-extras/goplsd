@@ -110,7 +110,15 @@ func (c compilerCall) assemble(ctx context.Context, compiler []string, workDir s
 			flags = compilerDependencyFile(flags, filepath.Join(scratch, "replay.d"))
 		}
 	}
-	return c.captureObject(ctx, compiler, flags, object, scratch, stdout)
+	temp := scratch
+	if runtime.GOOS == "darwin" && assemblyOutput(c.Args, workDir) >= 0 {
+		// Apple clang can put the temporary directory in the assembly
+		// source's DWARF line table. Keep the same private compiler
+		// TMPDIR on both passes so object comparison includes that table.
+		// Replay outputs still go in this invocation's own scratch directory.
+		temp = compilerPreambleDir(workDir)
+	}
+	return c.captureObject(ctx, compiler, flags, object, temp, stdout)
 }
 
 func (c compilerCall) captureObject(ctx context.Context, compiler, flags []string, output, scratch string, stdout io.Writer) (objectObservation, []byte, error) {

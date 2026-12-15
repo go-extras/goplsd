@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"testing"
 )
@@ -42,7 +41,7 @@ func TestCompilerAssemblyReplaysBinaryIncludes(t *testing.T) {
 			journal := filepath.Join(root, "journal")
 			work := compilerWorkDir(journal)
 			object := filepath.Join(work, "go-build1", "b001", "output.o")
-			for _, dir := range []string{journal, filepath.Dir(object)} {
+			for _, dir := range []string{journal, filepath.Dir(object), compilerPreambleDir(work)} {
 				if err := os.MkdirAll(dir, 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -59,7 +58,6 @@ func TestCompilerAssemblyReplaysBinaryIncludes(t *testing.T) {
 				t.Fatalf("compile: selected = %t, status = %d, diagnostics = %s", selected, code, diagnostics.String())
 			}
 			if current, err := CompilerCurrent(t.Context(), journal, command); !current || err != nil {
-				logAssemblyReplay(t, journal, work, object, command)
 				t.Fatalf("untouched assembly: current = %t, err = %v", current, err)
 			}
 			stamp, err := os.Stat(include)
@@ -76,61 +74,5 @@ func TestCompilerAssemblyReplaysBinaryIncludes(t *testing.T) {
 				t.Fatalf("changed binary include: current = %t, err = %v", current, err)
 			}
 		})
-	}
-}
-
-func logAssemblyReplay(t *testing.T, journal, work, originalOutput string, compiler []string) {
-	t.Helper()
-	// #nosec G204 -- The test resolves the fixture compiler using exec.LookPath.
-	version, versionErr := exec.CommandContext(t.Context(), compiler[0], "--version").CombinedOutput()
-	t.Logf("compiler version: %s (%v)", version, versionErr)
-	names, err := filepath.Glob(filepath.Join(journal, "*.json"))
-	if err != nil || len(names) != 1 {
-		t.Logf("compiler journal contains %d observations: %v", len(names), err)
-		return
-	}
-	data, err := os.ReadFile(names[0])
-	if err != nil {
-		t.Logf("read compiler observation: %v", err)
-		return
-	}
-	var call compilerCall
-	if err := json.Unmarshal(data, &call); err != nil || call.Assembly == nil {
-		t.Logf("decode compiler observation: %v", err)
-		return
-	}
-	t.Logf("compiler journal confirmed=%t, driver=%v, driver tools current=%t",
-		call.Confirmed, call.verifyDriverPlan(t.Context(), compiler, call.source()), call.driverToolsCurrent(t.Context()))
-	output := assemblyOutput(call.Args, work)
-	if output < 0 {
-		output = call.inlineOutput(work)
-	}
-	if output < 0 {
-		t.Log("compiler journal has no replayable assembly output")
-		return
-	}
-	scratch := t.TempDir()
-	replayOutput := filepath.Join(scratch, "replay.o")
-	flags := slices.Clone(call.Args)
-	flags[output] = replayOutput
-	if _, observed := dependencyFlags(call.Args, work); observed {
-		flags = compilerDependencyFile(flags, filepath.Join(scratch, "replay.d"))
-	}
-	got, diagnostics, err := call.captureObject(t.Context(), compiler, flags, replayOutput, scratch, nil)
-	t.Logf("compiler replay error=%v, diagnostics=%q, status matches=%t, object matches=%t, diagnostic digest matches=%t",
-		err, diagnostics, got.Status == call.Assembly.Status, got.Object == call.Assembly.Object,
-		got.Diagnostic == call.Assembly.Diagnostic)
-	original, originalErr := os.ReadFile(originalOutput)
-	replayed, replayErr := os.ReadFile(replayOutput)
-	if originalErr != nil || replayErr != nil {
-		t.Logf("read compiler objects: original=%v replay=%v", originalErr, replayErr)
-		return
-	}
-	t.Logf("object sizes: original=%d replay=%d", len(original), len(replayed))
-	for i := 0; i < min(len(original), len(replayed), 4096); i += 16 {
-		a, b := original[i:min(i+16, len(original))], replayed[i:min(i+16, len(replayed))]
-		if !bytes.Equal(a, b) {
-			t.Logf("object bytes at offset %d: original=%q replay=%q", i, a, b)
-		}
 	}
 }
