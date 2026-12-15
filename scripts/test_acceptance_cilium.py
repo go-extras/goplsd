@@ -44,6 +44,7 @@ def answers():
                                                            span("pkg/k8s/endpoints_test.go", 30)]},
              "endpoint-generated-model": {"definition": [span(cilium.MODEL, 20)]},
              cilium.VENDOR_QUERY: {"definition": [span(cilium.VENDOR_FILE, 50)]},
+             cilium.CLOUD_QUERY: {"definition": [span(cilium.CLOUD_FILE, 60)]},
              "option-netip-dependency": {"definition": [span("src/net/netip/netip.go", 60, root="sdk")]}}
     return {query: {operation: sorted(spans) for operation, spans in operations.items()}
             for query, operations in found.items()}
@@ -362,6 +363,11 @@ class VerdictTests(unittest.TestCase):
         status, reason = cilium.vendor_definition_verdict(dict(rows, **{cilium.SIBLING: cached}), answers())
         self.assertEqual(status, "FAIL")
         self.assertIn("module cache", reason)
+        missing_cloud = answers()
+        del missing_cloud[cilium.CLOUD_QUERY]
+        status, reason = cilium.vendor_definition_verdict(dict(rows, **{cilium.SIBLING: missing_cloud}), answers())
+        self.assertEqual(status, "FAIL")
+        self.assertIn(cilium.CLOUD_QUERY, reason)
         self.assertEqual(cilium.vendor_definition_verdict({cilium.REPOSITORY: answers()}, answers())[0], "BLOCKED")
         self.assertEqual(cilium.vendor_definition_verdict(rows, cached)[0], "BLOCKED")
 

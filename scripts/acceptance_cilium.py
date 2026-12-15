@@ -74,6 +74,9 @@ GENERATED_QUERIES = {"k8s-generated-backend-copy": GENERATED, "endpoint-generate
 HANDWRITTEN_QUERIES = ("k8s-endpoint-type", "k8s-endpoint-id", "k8s-generated-protocol")
 VENDOR_QUERY = "k8s-vendor-runtime-object"
 VENDOR_FILE = "vendor/k8s.io/apimachinery/pkg/runtime/interfaces.go"
+CLOUD_QUERY = "aws-vendor-instance-type-info"
+CLOUD_FILE = "vendor/github.com/aws/aws-sdk-go-v2/service/ec2/types/types.go"
+VENDOR_DEFINITIONS = {VENDOR_QUERY: VENDOR_FILE, CLOUD_QUERY: CLOUD_FILE}
 VENDOR_ORIGIN, VENDOR_ORIGIN_CODE = "vendor-runtime-object-origin", "unsupported_index_query"
 # The exported type whose references name the known consumers of the API edit.
 API_QUERY = "k8s-endpoint-type"
@@ -173,15 +176,14 @@ def remedy(name):
 def expected_recipe():
     """The tags and definition files the story pins for linux-vendor."""
     return {"target": TARGET, "tags": TAGS, "indexTests": True,
-            "definitionFiles": {"k8s-generated-backend-copy": ["checkout", GENERATED],
-                                VENDOR_QUERY: ["checkout", VENDOR_FILE],
-                                "endpoint-generated-model": ["checkout", MODEL]}}
+            "definitionFiles": {query: ["checkout", path]
+                                for query, path in {**GENERATED_QUERIES, **VENDOR_DEFINITIONS}.items()}}
 
 
 def check_catalog():
     """Require the pinned profile and query catalogs to hold the probes and the refusal this story names."""
     catalog = {query["id"]: query for query in profiles.corpus_queries(CORPUS)}
-    needed = (*GENERATED_QUERIES, *HANDWRITTEN_QUERIES, VENDOR_QUERY, VENDOR_ORIGIN)
+    needed = (*GENERATED_QUERIES, *HANDWRITTEN_QUERIES, *VENDOR_DEFINITIONS, VENDOR_ORIGIN)
     if (any(name not in catalog for name in needed) or "references" not in catalog[API_QUERY]["operations"]
             or catalog[VENDOR_ORIGIN]["scope"] != "vendor-origin" or catalog[VENDOR_ORIGIN]["file"] != VENDOR_FILE
             or catalog[VENDOR_QUERY]["file"] != GENERATED):
@@ -476,15 +478,17 @@ def generated_verdict(row):
 
 
 def vendor_definition_verdict(rows, expected):
-    """Each checkout resolves the vendored type into its own vendor tree and never into the module cache."""
-    wanted = ["checkout", VENDOR_FILE]
-    if definition_file(expected, VENDOR_QUERY) != wanted:
-        return "BLOCKED", f"the oracle does not resolve {VENDOR_QUERY} into {VENDOR_FILE}"
+    """Each checkout resolves the Kubernetes and AWS types into its own vendor tree."""
+    for query, path in VENDOR_DEFINITIONS.items():
+        if definition_file(expected, query) != ["checkout", path]:
+            return "BLOCKED", f"the oracle does not resolve {query} into {path}"
     for checkout, answers in sorted(rows.items()):
         if "modcache" in answer_roots(answers):
             return "FAIL", f"{checkout} answered from the module cache in vendor mode"
-        if definition_file(answers, VENDOR_QUERY) != wanted:
-            return "FAIL", f"{checkout} resolved {VENDOR_QUERY} to {definition_file(answers, VENDOR_QUERY)}"
+        for query, path in VENDOR_DEFINITIONS.items():
+            found = definition_file(answers, query)
+            if found != ["checkout", path]:
+                return "FAIL", f"{checkout} resolved {query} to {found}"
         if answers != expected:
             return "FAIL", f"{checkout} differs from its oracle for {first_difference(expected, answers)}"
     missing = [checkout for checkout in (REPOSITORY, SIBLING) if checkout not in rows]
@@ -897,7 +901,7 @@ class Story(hugo.Story):
                 "evidence": {"contexts": rows, "alternation": alternation, "isolation": dict(self.contexts)}}
 
     def vendor_definition(self):
-        """The prepared checkout and the sibling resolve the vendored Kubernetes type into their own vendor trees."""
+        """The prepared checkout and the sibling resolve Kubernetes and AWS types into their vendor trees."""
         rows, identities = {}, {}
         for checkout in (REPOSITORY, SIBLING):
             answers, context = self.observed(self.view(checkout, PROFILE))
@@ -905,7 +909,8 @@ class Story(hugo.Story):
         profile = self.bound[PROFILE]
         status, reason = vendor_definition_verdict(rows, profile.expected)
         return {"status": status, "reason": reason,
-                "evidence": {"definitions": {checkout: definition_file(answers, VENDOR_QUERY)
+                "evidence": {"definitions": {checkout: {query: definition_file(answers, query)
+                                                        for query in VENDOR_DEFINITIONS}
                                              for checkout, answers in rows.items()},
                              "answerRoots": {checkout: answer_roots(answers) for checkout, answers in rows.items()},
                              "contexts": identities, "vendoredPackages": profile.vendor,
