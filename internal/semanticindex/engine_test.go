@@ -136,7 +136,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 	}
 	edited := strings.Replace(base, "func Lookup", "\nfunc Lookup", 1)
 	writeIndexedFile(t, root, edited)
-	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, watch.Snapshot{}, oldInputs, ExternalObservation{}, nil, func(ctx context.Context) error {
+	_, err = engine.Reconcile(t.Context(), "root", initial.Generation, watch.Snapshot{}, oldInputs, ExternalObservation{}, nil, func(ctx context.Context, _ watch.SnapshotInputProof) error {
 		current, err := watch.Scan(ctx, options)
 		if err != nil {
 			return err
@@ -168,7 +168,7 @@ func TestReconcilePreservesArtifactReuseAndRejectsUnstableSuccessor(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	validateEdited := func(ctx context.Context) error {
+	validateEdited := func(ctx context.Context, _ watch.SnapshotInputProof) error {
 		current, err := watch.Scan(ctx, options)
 		if err != nil {
 			return err
@@ -304,7 +304,7 @@ func TestObservedAttachAndReconcileReadWorkspaceAlias(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated, err := index.Reconcile(t.Context(), "root", publication.Generation, before, after, ExternalObservation{}, nil, func(context.Context) error {
+	updated, err := index.Reconcile(t.Context(), "root", publication.Generation, before, after, ExternalObservation{}, nil, func(context.Context, watch.SnapshotInputProof) error {
 		return nil
 	})
 	if err != nil {

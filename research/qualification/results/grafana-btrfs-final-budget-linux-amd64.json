@@ -1,0 +1,35 @@
+{
+  "baselineSHA256": "2afb7f22cfeda717bd6c4ecf0cd8f67d88170af7bde0dfe3af84b90177df219b",
+  "candidateSHA256": "37ee2a3dbd6b7a301eb1ee56cc3fb0998bc4b8ee875d9f40c9651a3c198bde8a",
+  "format": 1,
+  "frozenAt": "2026-12-15T01:56:56.331924+00:00",
+  "max": {
+    "firstCorrectAnswerMs": 32907,
+    "peakSampledMemoryBytes": 14135040000,
+    "recoveryMs": 11726,
+    "warmDefinitionP95Ms": 265,
+    "warmReferencesP95Ms": 733
+  },
+  "oracle": {
+    "firstCorrectAnswerMs": 16453.463567,
+    "peakSampledMemoryBytes": 9423360000,
+    "recoveryMs": 5862.947436,
+    "warmDefinitionP95Ms": 132.340861,
+    "warmReferencesP95Ms": 366.321898
+  },
+  "publication": {
+    "namedPrefixes": [
+      "analysis-sdk",
+      "btrfs-reference",
+      "btrfs-verdict",
+      "grafana-campaign"
+    ],
+    "redactedFields": [],
+    "sourceSHA256": "0477becae0f31b940a9cd58ecefffa2a5fc975e0a1efc9477d1f43fb7f4a0e8c"
+  },
+  "rule": {
+    "memoryFactor": 1.5,
+    "recoveryFactor": 2.0,
+    "timeFactor": 2.0
+  }
+}

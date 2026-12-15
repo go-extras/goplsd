@@ -81,7 +81,7 @@ func TestRestoredWorkspaceKeepsUncachedDependencyPinned(t *testing.T) {
 	writeDeclarationFixture(t, dependency, "provider.go", "package provider\n\nfunc Value() string { return \"changed after attach\" }\n")
 	edited := strings.Replace(source, "return provider.Value()", "return 1 + provider.Value()", 1)
 	writeDeclarationFixture(t, root, "fixture.go", edited)
-	later, err := engine.Reconcile(t.Context(), before.Checkout, before.Generation, previous, scan(), SpeculativeExternalObservation(), nil, func(ctx context.Context) error { return ctx.Err() })
+	later, err := engine.Reconcile(t.Context(), before.Checkout, before.Generation, previous, scan(), SpeculativeExternalObservation(), nil, func(ctx context.Context, _ watch.SnapshotInputProof) error { return ctx.Err() })
 	if err != nil {
 		t.Fatalf("pinned reconcile: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestSourceOnlyUncachedDependencyStaysPinned(t *testing.T) {
 	writeDeclarationFixture(t, dependency, "provider.go", "package provider\n\nfunc Value() string { return \"changed after attach\" }\n")
 	edited := strings.Replace(source, "return provider.Value", "if false { return nil }; return provider.Value", 1)
 	writeDeclarationFixture(t, root, "fixture.go", edited)
-	later, err := engine.Reconcile(t.Context(), before.Checkout, before.Generation, previous, scan(), SpeculativeExternalObservation(), nil, func(ctx context.Context) error { return ctx.Err() })
+	later, err := engine.Reconcile(t.Context(), before.Checkout, before.Generation, previous, scan(), SpeculativeExternalObservation(), nil, func(ctx context.Context, _ watch.SnapshotInputProof) error { return ctx.Err() })
 	if err != nil {
 		t.Fatalf("pinned reconcile: %v", err)
 	}

@@ -77,12 +77,31 @@ func (s *scanner) walkResolved(parent *os.Root, name, logical, physical string, 
 	}
 	if resolver.links != links {
 		s.result.HasAliases = true
-		s.result.GoAliases = s.result.GoAliases || !location.file || goInputName(filepath.Base(logical))
+		s.result.GoAliases = s.result.GoAliases || goInputName(filepath.Base(logical)) ||
+			!location.file && !s.insideTestdata(logical)
 	}
 	if location.linked != nil {
 		return s.walkLinkedFile(location, logical, forced)
 	}
 	return s.walkPath(location.parent, location.name, logical, location.physical, ancestors, forced, resolver.links, false, false)
+}
+
+// insideTestdata identifies a fixture directory below each enclosing scan
+// root. Go's wildcard discovery skips those paths. The walk still checks
+// linked descendants for files an explicit import or module selection can use.
+func (s *scanner) insideTestdata(path string) bool {
+	found := false
+	for _, root := range s.options.Roots {
+		relative, err := filepath.Rel(root, path)
+		if err != nil || !filepath.IsLocal(relative) {
+			continue
+		}
+		if !slices.Contains(pathComponents(filepath.Dir(relative)), "testdata") {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missingRoot bool) (resolvedPath, error) {
