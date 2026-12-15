@@ -150,6 +150,7 @@ without a load limit. Raw files retain incomplete and failed observations.
 | Kubernetes A02 (#242), 36 staging modules with workspace vendoring, with and without tests, one narrowed module, a broken vendor manifest, live edits and an artifact-store restart | Linux amd64 | [JSON, gzip](kubernetes-staging-linux-amd64.json.gz) | self-validating raw: PASS record from `scripts/acceptance_kubernetes.py`; the [recovery plan](kubernetes-staging-linux-amd64-recovery-plan.json) was frozen from this [calibration](kubernetes-staging-linux-amd64-recovery-baseline.json.gz) before the run. In this run `moduleCacheUnchanged` compared entry names only |
 | Tailscale A08 (#248), platform and feature-profile isolation through one daemon: Linux, Darwin and Windows profiles on amd64 and arm64 and a `ts_omit_ssh` profile on the same checkout and on worktrees, an alternate SDK, feature levels, an unsupported target, a profile change, a platform edit, an intentional type error and an artifact-store restart | Linux amd64 | [budget](tailscale-profiles-budget-linux-amd64.json), [calibration](tailscale-profiles-calibration-linux-amd64.json), [run 1, gzip](tailscale-profiles-linux-amd64-run1.json.gz), [run 2, gzip](tailscale-profiles-linux-amd64-run2.json.gz), [run 3, gzip](tailscale-profiles-linux-amd64-run3.json.gz) | self-validating raw: one oracle-only calibration froze the budget, then three PASS records under that budget. The candidate was built with Go 1.27.5 and `scripts/release.py` from 3327d5b: this PR's product commits on 7ba8246, the head of #388 before its squash merge. Its archive is 3dbadb20, and the budget's `candidateSHA256` names the goplsd binary in it (903a47cf); the backend is ddb19e95. The driver came from ccf80e0. Both were later rebased onto master, which adds #387, and the build stamps the revision into the binary, so a build of this checkout has another digest: it needs a fresh calibration and cannot reuse this budget. The SDK and module cache directories are published as `<analysis-sdk>`, `<alternate-sdk>` and `<work>`. |
 | go-ethereum A09 (#249), pure Go, native cgo and ckzg, including wrapper repair, header reload, compiler refusal and restart | Linux amd64 | [budget](go-ethereum-cgo-budget-linux-amd64.json), [calibration](go-ethereum-cgo-calibration-linux-amd64.json), [run, gzip](go-ethereum-cgo-result-linux-amd64.json.gz), [module boundaries](go-ethereum-cgo-boundaries-linux-amd64.json) | [14 cells and 9 criteria passed](#go-ethereum-cgo) on f02a6156 |
+| Cilium A07 (#247), pure-Go vendored graph and generated code | Linux arm64, Btrfs | [blocked calibration](cilium-blocked-vendor-path-linux-arm64.json.gz), [calibration](cilium-calibration-linux-arm64.json.gz), [budget](cilium-budget-bd9470a-linux-arm64.json.gz), [first verdict](cilium-verdict-bd9470a-linux-arm64.json.gz), [final calibration](cilium-calibration-7df41bf-linux-arm64.json.gz), [final budget](cilium-budget-7df41bf-linux-arm64.json.gz), [final verdict](cilium-verdict-7df41bf-linux-arm64.json.gz) | [15 cells and 8 criteria passed](#cilium-vendored-graph) on 7df41bf |
 | Grafana A04 (#244), 44 modules, frontend watcher noise, generated-file recovery and filtered worktrees | Linux amd64 | [overlayfs budget](grafana-initial-budget-linux-amd64.json), [overlayfs calibration](grafana-initial-calibration-linux-amd64.json.gz), [initial run](grafana-initial-linux-amd64.json.gz), [file diagnostics run](grafana-lsp-linux-amd64.json.gz), [Btrfs calibration](grafana-btrfs-calibration-linux-amd64.json.gz), [Btrfs budget](grafana-btrfs-initial-budget-linux-amd64.json), [first Btrfs run](grafana-btrfs-initial-linux-amd64.json.gz), [original driver budget](grafana-btrfs-final-budget-linux-amd64.json), [original driver verdict](grafana-btrfs-final-linux-amd64.json.gz), [review calibration](grafana-review-calibration-linux-amd64.json.gz), [review budget](grafana-review-budget-linux-amd64.json), [first strict verdict](grafana-review-verdict-linux-amd64.json.gz), [final budget](grafana-checkout-budget-linux-amd64.json), [final verdict](grafana-checkout-verdict-linux-amd64.json.gz) | [Grafana watcher-noise results](#grafana-watcher-noise) |
 
 ## Reproduction
@@ -196,6 +197,49 @@ roots in all profiles. The boundary record summarizes that same run and
 names its raw digest and driver digest. Each retained record includes its
 raw source digest. The public copies replace local SDK, fixture, scratch and
 missing compiler paths with logical names.
+
+### Cilium vendored graph
+
+The pinned Cilium checkout is `f4ab5c846a8efd6ed2685bb51d4674831ea1b4da`.
+The broker and oracle ran on Linux ARM64 with eight CPU equivalents, 17 GiB
+of container memory and Btrfs for the checkout and scratch paths. They were
+built with Go 1.27.5. The frozen profile uses Go 1.27.4 to analyze the Linux
+AMD64 graph with `CGO_ENABLED=0`, `-mod=vendor` and `osusergo`.
+
+The first Btrfs verdict on `bd9470a` confirmed generated navigation,
+worktree isolation, Kubernetes and AWS definitions, edit rebuilds, and
+vendor manifest recovery. It failed cold attach (9.71 s against 8.08 s),
+returned `permission_denied` for vendor origins excluded by the profile,
+and failed the restart check because the driver reused an edit it had
+already stored. Warm definition and reference p95 were 5.72 ms and 6.40 ms.
+Peak PSS was 2.39 GB and vendor repair took 4.15 s. The earlier overlayfs
+run stopped during warm queries and produced no verdict. The initial
+calibration stopped before it could freeze a budget when a checkout named
+`vendor` caused the oracle to omit workspace references.
+
+The final verdict on `7df41bf` passed all 15 cells and 8 criteria. Every
+measured metric also passed the first Btrfs budget. The clean worktree
+restored 2,922 artifacts without type-checking a package after restart. An
+unseen offline edit missed the store and type-checked again. When the vendor
+manifest was broken, private gopls and the Go SDK confirmed the inconsistency
+and the native attachment reported `workspace_load_failed`.
+
+| Metric | Private gopls | goplsd | Final limit |
+| --- | ---: | ---: | ---: |
+| First correct answer | 4.11 s | 7.53 s | 8.22 s |
+| Peak process-tree PSS | 3.25 GB | 1.80 GB | 4.88 GB |
+| Vendor recovery | 4.06 s | 4.15 s | 8.13 s |
+| Warm definition p95 | 71.22 ms | 5.89 ms | 143 ms |
+| Warm references p95 | 146.97 ms | 7.51 ms | 294 ms |
+
+The cold-and-warm navigation sample used 24.19 CPU seconds and had 0.91 GB
+steady PSS, compared with 39.49 CPU seconds and 2.27 GB for private gopls.
+To reproduce the archived build, use `7df41bf` with
+`scripts/release.py build --version v0.0.0-acc.7df41bf` and the qualified
+private backend. The Linux ARM64 archive SHA-256 is
+`0497d0f190b99c02f75d84af510322f39c636356c93023a4b4c1569209e19fdb`.
+Use the Cilium driver commands in [the development guide](../../../docs/development.md)
+with separate oracle-only calibration and candidate verdict outputs.
 
 ### Grafana watcher-noise
 

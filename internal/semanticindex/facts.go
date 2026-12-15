@@ -685,7 +685,21 @@ func (b *packageBatch) checkPackage(version packageVersion, imp types.Importer, 
 		checked.index = func(stats *Work) error {
 			start := time.Now()
 			plain := &plainFacts{}
-			plain.index(b.fset, version.sources, info, pkg, b.packagePaths)
+			if b.vendoredDependency(version.input) {
+				declarations := indexDependencyDeclarations(b.fset, version.sources, info, b.packagePaths)
+				plain.defs = declarations.declarations
+				plain.byFile = make(map[string][]occurrence)
+				// The layout assigns file IDs from byFile, even without query sites.
+				for _, span := range plain.defs {
+					plain.byFile[span.File] = nil
+				}
+				for _, fact := range declarations.methods {
+					plain.methods.facts = append(plain.methods.facts, fact)
+				}
+				plain.methods.finish()
+			} else {
+				plain.index(b.fset, version.sources, info, pkg, b.packagePaths)
+			}
 			stats.elapsed("fact-index", start)
 			result.facts = plain
 			if b.layout == "plain" {
@@ -753,10 +767,10 @@ func (b *packageBatch) typeCheck(version packageVersion, result *artifact, imp t
 		}
 	}
 	var info *types.Info
-	if b.declarationsOnly {
+	if b.declarationsOnly || result != nil && b.vendoredDependency(version.input) {
 		info = &types.Info{Defs: make(map[*ast.Ident]types.Object)}
 	} else if result != nil && (!version.input.DepOnly || len(version.sources) != 0 &&
-		(!strings.HasPrefix(version.sources[0].name, "external:") || b.vendorRoot != "" && watch.Within(b.vendorRoot, version.input.Dir))) {
+		!strings.HasPrefix(version.sources[0].name, "external:")) {
 		info = &types.Info{
 			Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
 			Implicits: make(map[ast.Node]types.Object),
@@ -776,6 +790,12 @@ func (b *packageBatch) typeCheck(version packageVersion, result *artifact, imp t
 		return nil, nil, err
 	}
 	return pkg, info, nil
+}
+
+// Vendored dependencies can supply declarations and declared method facts.
+// Navigation starts in workspace packages, which also supply the references.
+func (b *packageBatch) vendoredDependency(input packageInput) bool {
+	return input.DepOnly && b.vendorRoot != "" && watch.Within(b.vendorRoot, input.Dir)
 }
 
 func canonicalPackagePath(paths map[string]string, pkg *types.Package) string {

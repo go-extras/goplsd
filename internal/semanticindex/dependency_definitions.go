@@ -346,18 +346,22 @@ func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, 
 		// every import completed. An unavailable import can be transient.
 		return dependencyMemo{}, !batch.importFailed, err
 	}
-	data := make(map[string][]byte, len(version.sources))
-	for _, src := range version.sources {
+	return indexDependencyDeclarations(batch.fset, version.sources, info, batch.packagePaths), false, nil
+}
+
+func indexDependencyDeclarations(fset *token.FileSet, sources []source, info *types.Info, packagePaths map[string]string) dependencyMemo {
+	data := make(map[string][]byte, len(sources))
+	for _, src := range sources {
 		data[src.name] = src.data
 	}
 	memo := dependencyMemo{declarations: make(map[string]Span), methods: make(map[string]methodFact)}
-	methods := newMethodBuilder(batch.packagePaths)
+	methods := newMethodBuilder(packagePaths)
 	var encoder objectpath.Encoder
 	for ident, obj := range info.Defs {
 		if obj != nil && obj.Exported() && supported(obj) {
-			key := symbolWithPackagePaths(batch.fset, &encoder, obj, batch.packagePaths)
+			key := symbolWithPackagePaths(fset, &encoder, obj, packagePaths)
 			if dependencySymbol(key) {
-				start, end := batch.fset.PositionFor(ident.Pos(), false), batch.fset.PositionFor(ident.End(), false)
+				start, end := fset.PositionFor(ident.Pos(), false), fset.PositionFor(ident.End(), false)
 				memo.declarations[key] = physicalSpan(start, end, data[start.Filename])
 				if fn, ok := obj.(*types.Func); ok && fn.Signature().Recv() != nil {
 					memo.methods[key] = methods.declared(fn, key)
@@ -365,5 +369,5 @@ func (s *snapshot) loadDependencyDeclarations(ctx context.Context, path string, 
 			}
 		}
 	}
-	return memo, false, nil
+	return memo
 }

@@ -1253,6 +1253,7 @@ class PackagedCellTests(unittest.TestCase):
         self.assertEqual(recipe["definitionFiles"], {
             "k8s-generated-backend-copy": ["checkout", "pkg/k8s/zz_generated.deepcopy.go"],
             "k8s-vendor-runtime-object": ["checkout", "vendor/k8s.io/apimachinery/pkg/runtime/interfaces.go"],
+            "aws-vendor-instance-type-info": ["checkout", "vendor/github.com/aws/aws-sdk-go-v2/service/ec2/types/types.go"],
             "endpoint-generated-model": ["checkout", "api/v1/models/endpoint.go"],
         })
         probes = acceptance_suite.expected_probes([query["id"] for query in queries], "indexed", recipe)
