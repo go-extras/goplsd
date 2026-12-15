@@ -457,7 +457,7 @@ func (s *indexedSession) ObserveSnapshot(ctx context.Context) (bool, manager.Sna
 	if err != nil || !current {
 		return current, nil, err
 	}
-	return true, func(ctx context.Context, generation uint64, previous, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+	return true, func(ctx context.Context, generation uint64, previous, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate watch.SnapshotValidation) error {
 		return s.reconcileSnapshot(ctx, generation, previous, before, prior, observed, inspect, validate)
 	}, nil
 }
@@ -487,6 +487,10 @@ func (s *indexedSession) NotifyChanges(ctx context.Context, _ []watch.Event) err
 	return s.available(ctx)
 }
 
+func (s *indexedSession) SameSnapshotInputs(before, after watch.Snapshot) bool {
+	return s.group.engine.SameCheckoutInputs(s.checkout, s.snapshot.Load().generation, before, after)
+}
+
 func (s *indexedSession) Connect(ctx context.Context) (manager.Client, error) {
 	if err := s.available(ctx); err != nil {
 		return nil, err
@@ -494,15 +498,15 @@ func (s *indexedSession) Connect(ctx context.Context) (manager.Client, error) {
 	return &indexedClient{session: s, snapshot: s.snapshot.Load()}, nil
 }
 
-func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, previous, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+func (s *indexedSession) ReconcileSnapshot(ctx context.Context, generation uint64, previous, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate watch.SnapshotValidation) error {
 	return s.reconcileSnapshot(ctx, generation, previous, before, nil, semanticindex.ExternalObservation{}, inspect, validate)
 }
 
-func (s *indexedSession) ReconcileSnapshotSpeculative(ctx context.Context, generation uint64, previous, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+func (s *indexedSession) ReconcileSnapshotSpeculative(ctx context.Context, generation uint64, previous, before watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate watch.SnapshotValidation) error {
 	return s.reconcileSnapshot(ctx, generation, previous, before, nil, semanticindex.SpeculativeExternalObservation(), inspect, validate)
 }
 
-func (s *indexedSession) reconcileSnapshot(ctx context.Context, generation uint64, previous, before watch.Snapshot, expected *indexedSnapshot, observed semanticindex.ExternalObservation, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+func (s *indexedSession) reconcileSnapshot(ctx context.Context, generation uint64, previous, before watch.Snapshot, expected *indexedSnapshot, observed semanticindex.ExternalObservation, inspect func(context.Context, manager.SnapshotLookup), validate watch.SnapshotValidation) error {
 	select {
 	case <-s.done:
 		return contract.NewError(contract.CodeStaleGeneration, s.Identity(), nil)

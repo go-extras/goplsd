@@ -59,7 +59,7 @@ func (s *directReconcileSession) SnapshotCurrent(ctx context.Context) (bool, err
 }
 
 func (s *directReconcileSession) ReconcileSnapshotSpeculative(ctx context.Context, generation uint64, _, _ watch.Snapshot,
-	inspect func(context.Context, SnapshotLookup), validate func(context.Context) error,
+	inspect func(context.Context, SnapshotLookup), validate watch.SnapshotValidation,
 ) error {
 	data, err := os.ReadFile(filepath.Join(s.root, "data.txt"))
 	if err != nil {
@@ -70,7 +70,7 @@ func (s *directReconcileSession) ReconcileSnapshotSpeculative(ctx context.Contex
 			return nativeResult(string(data)), nil
 		})
 	}
-	if err := validate(ctx); err != nil {
+	if err := validate(ctx, nil); err != nil {
 		return err
 	}
 	s.loaded = string(data)

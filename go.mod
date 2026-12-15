@@ -1,8 +1,6 @@
 module github.com/go-extras/goplsd
 
-go 1.27.4
-
-toolchain go1.27.5
+go 1.27.5
 
 require (
 	github.com/frankban/quicktest v1.14.6

@@ -82,7 +82,7 @@ func writeDirectiveTargets(t *testing.T, root string) {
 	}
 	for name, text := range map[string]string{
 		"template.tmpl": template.String(),
-		"utf.tmpl":      "\U0001F600é" + strings.Repeat("-", 60) + "\n",
+		"utf.ts":        "\U0001F600é" + strings.Repeat("-", 60) + "\n",
 	} {
 		c.Assert(os.WriteFile(filepath.Join(root, "mapped", name), []byte(text), 0o600), qt.IsNil)
 	}
@@ -408,7 +408,7 @@ func TestLineDirectiveTargetsFollowEdits(t *testing.T) {
 	before := target("var Target", "Target")
 	c.Assert(before.Columns, qt.Equals, "utf-16")
 	// Editing the target changes UTF-16 columns without touching the source.
-	f.write(t, "mapped/utf.tmpl", "\U0001F600\U0001F600\U0001F600é"+strings.Repeat("-", 60)+"\n")
+	f.write(t, "mapped/utf.ts", "\U0001F600\U0001F600\U0001F600é"+strings.Repeat("-", 60)+"\n")
 	after := target("var Target", "Target")
 	c.Assert(after.Range.Start.Line, qt.Equals, before.Range.Start.Line)
 	c.Assert(after.Range.Start.Character, qt.Not(qt.Equals), before.Range.Start.Character)

@@ -19,7 +19,7 @@ times for every qualified version.
 
 | Backend release | Backend build toolchain | Attached transport | MCP protocol | MCP server identity |
 | --- | --- | --- | --- | --- |
-| `v0.24.0` | Go 1.27 or newer; CI uses Go 1.27.4 | SSE, `/sessions/<keeper session ID>` | `2025-11-25` | `gopls`, `v1.0.0` |
+| `v0.24.0` | Go 1.27 or newer; CI uses Go 1.27.5 | SSE, `/sessions/<keeper session ID>` | `2025-11-25` | `gopls`, `v1.0.0` |
 
 The MCP implementation version `v1.0.0` is an upstream wire field, **not** the
 gopls release. The release is established independently through embedded Go
@@ -37,10 +37,8 @@ real-worktree coverage; changing the default tool pin alone does not qualify it.
 
 The local default in [tools/versions.env](../tools/versions.env) selects the
 backend installed by `make backend-tools`. It does not widen the adapter's
-supported matrix. The broker's minimum supported compiler is Go 1.27.4. The
-gopls core that goplsd uses from its fork for #341 requires Go 1.27, and
-1.27.4 is the oldest 1.27 release with a qualified package loader.
-The Go SDK selected by a project profile is independent of that floor.
+supported matrix. The broker requires Go 1.27.5 to build. A project profile
+selects its analysis SDK independently.
 
 ## Executable and session identity
 

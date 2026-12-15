@@ -244,7 +244,7 @@ func connectMCP(ctx context.Context, engine *Engine, sessionID string, identity 
 
 // ReconcileSnapshot moves a live session to a successor generation once
 // every preceding change notification has been processed.
-func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64, previousInputs, inputs watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64, previousInputs, inputs watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate watch.SnapshotValidation) error {
 	if s.cgo != nil && (cgoInputsChanged(previousInputs, inputs) || s.cgo.compilerChanged() ||
 		s.cgo.cache == "" && introducedCgoSource(ctx, s.spec, previousInputs, inputs)) {
 		// Generated cgo files in this session's build cache may be stale.
@@ -263,7 +263,7 @@ func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64
 	if state.Current != s.sessionID {
 		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
 	}
-	if err := validate(ctx); err != nil {
+	if err := validate(ctx, nil); err != nil {
 		return err
 	}
 	select {

@@ -5,6 +5,8 @@ and build profiles, retains disk-only LSP keeper sessions, and exposes the
 qualified native gopls tools over MCP stdio. The [development guide](development.md)
 is the implementation inventory. [Compatibility](compatibility.md) and the
 [patch ledger](backend-patch.md) define exactly which backend is accepted.
+The [cgo guide](cgo.md) explains profile identity, request routing, compiler
+admission, cache invalidation, and the boundary of Go-to-C navigation.
 
 ## Build and run
 
@@ -362,10 +364,9 @@ Historical `snapshot` reads cannot request targets, because the files on disk
 may no longer match the snapshot. The `goplsd_definition` and
 `goplsd_references` tools do not offer the option, because their native
 fallback cannot report targets.
-Packages with cgo files, whose generated sources map back to the original
-files, remain outside the index. The
-[cgo feasibility study](indexed-cgo-feasibility.md) records the tested Go
-navigation and compiler freshness boundaries. Unsupported profiles return
+Packages with cgo files remain outside the index. The [cgo guide](cgo.md)
+explains when hybrid requests use native gopls or the embedded engine and why
+strict indexed requests are refused. Unsupported profiles return
 `unsupported_index_profile`. A changing, unreadable, or over-budget graph can
 return a readiness, load, or resource error. Save edits to include them in an
 indexed generation.
@@ -744,7 +745,8 @@ without compiling them, so it never runs cgo. When a selected package has cgo
 files, it also looks up the C compiler that `go env CC` names, using the
 profile's `PATH`, and reports a missing one as a package load failure
 (`workspace_load_failed`) instead of letting gopls answer from a partial
-analysis.
+analysis. See [cgo compiler admission](cgo.md#compiler-admission) for the
+launcher lookup and remediation contract.
 
 `support --json` emits a local support bundle with project names and paths
 omitted by default; `--include-paths` explicitly includes them. Neither command

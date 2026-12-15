@@ -53,8 +53,8 @@ func (s *keeperSession) Identity() contract.Identity {
 	return s.identity
 }
 
-func (s *keeperSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, _ func(context.Context, SnapshotLookup), validate func(context.Context) error) error {
-	if err := validate(ctx); err != nil {
+func (s *keeperSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, _ func(context.Context, SnapshotLookup), validate watch.SnapshotValidation) error {
+	if err := validate(ctx, nil); err != nil {
 		return err
 	}
 	s.mu.Lock()

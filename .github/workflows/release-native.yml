@@ -98,19 +98,9 @@ jobs:
           if missing:
               raise SystemExit("Replace missing or placeholder organization credentials: " + ", ".join(missing))
           PYCODE
-      - name: Read the preferred build toolchain
-        id: toolchain
-        run: |
-          python - <<'PY'
-          import os, pathlib, re
-          module = pathlib.Path("go.mod").read_text(encoding="utf-8")
-          current = re.search(r"^toolchain go(\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"current={current}\n")
-          PY
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ${{ steps.toolchain.outputs.current }}
+          go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             patches/gopls-v0.24.0-private-mcp.patch
@@ -124,6 +114,9 @@ jobs:
           PY
       - name: Download pinned test dependencies
         run: go mod download
+      - name: Exercise the standalone engine archive without private gopls
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: python scripts/engine_cli_smoke.py
       - name: Build and qualify the pinned private backend
         run: python scripts/build-backend.py --output ".artifacts/backend-first/gopls$(go env GOEXE)"
       - name: Independently rebuild the private backend
@@ -210,19 +203,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Read the preferred build toolchain
-        id: toolchain
-        run: |
-          python - <<'PY'
-          import os, pathlib, re
-          module = pathlib.Path("go.mod").read_text(encoding="utf-8")
-          current = re.search(r"^toolchain go(\d+\.\d+\.\d+)$", module, re.MULTILINE).group(1)
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"current={current}\n")
-          PY
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version: ${{ steps.toolchain.outputs.current }}
+          go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             patches/gopls-v0.24.0-private-mcp.patch

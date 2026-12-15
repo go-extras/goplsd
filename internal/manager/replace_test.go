@@ -38,7 +38,7 @@ type replacingSession struct {
 	factory *replacingFactory
 }
 
-func (s *replacingSession) ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error {
+func (s *replacingSession) ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), watch.SnapshotValidation) error {
 	s.factory.replacements.Add(1)
 	return ErrReplaceSession
 }

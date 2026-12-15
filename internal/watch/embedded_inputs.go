@@ -110,7 +110,7 @@ func changedNonGoPaths(previous, current Snapshot) []string {
 		if filepath.Ext(entryPath) == ".go" {
 			continue
 		}
-		if before, exists := previous.Entries[entryPath]; !exists || !equalObservedFingerprint(before, now) {
+		if before, exists := previous.Entries[entryPath]; !exists || !before.SameObservation(now) {
 			changed = append(changed, entryPath)
 		}
 	}

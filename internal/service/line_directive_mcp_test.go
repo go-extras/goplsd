@@ -89,8 +89,8 @@ func TestIndexedMCPLineDirectiveTargets(t *testing.T) {
 	childStatuses := check(child, childIndex)
 	c.Assert(childStatuses[lineDirectiveOutsideScope] > 0, qt.IsTrue, qt.Commentf("%v", childStatuses))
 
-	// A target edit is read at query time without a new generation.
-	c.Assert(os.WriteFile(filepath.Join(root, "mapped", "utf.tmpl"), []byte("\U0001F600\U0001F600\U0001F600é"+strings.Repeat("-", 60)+"\n"), 0o600), qt.IsNil)
+	// A frontend target edit must update directive mappings even when the Go inputs are unchanged.
+	c.Assert(os.WriteFile(filepath.Join(root, "mapped", "utf.ts"), []byte("\U0001F600\U0001F600\U0001F600é"+strings.Repeat("-", 60)+"\n"), 0o600), qt.IsNil)
 	check(root, mainIndex)
 	// A directive edit rebuilds the package and moves the target.
 	edited := strings.Replace(mainGen, "//line template.tmpl:40:1\n", "//line template.tmpl:12\n", 1)

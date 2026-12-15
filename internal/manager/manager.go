@@ -26,6 +26,7 @@ type entry struct {
 	hintQueued       bool
 	hintPending      bool
 	watchingCheckout bool
+	checkoutWakeups  uint64
 	observedUpdates  uint64
 	spec             Spec
 	ctx              context.Context
@@ -1204,6 +1205,7 @@ func (m *Manager) Status() Status {
 	}
 	for _, e := range entries {
 		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedProofAttempts: e.indexedProofs, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
+		s.CheckoutWakeups = e.checkoutWakeups
 		if _, retiring := m.retiring[e]; retiring {
 			s.State = "closing"
 		}

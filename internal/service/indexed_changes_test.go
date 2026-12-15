@@ -78,7 +78,7 @@ func TestIndexedCheckoutEventPublishesBeforeQuery(t *testing.T) {
 	c.Assert(os.WriteFile(tmp, []byte(modified), 0o600), qt.IsNil)
 	c.Assert(os.Rename(tmp, path), qt.IsNil)
 	waitFor(func(v manager.ContextStatus) bool {
-		return v.ObservedUpdates > 0 && v.Identity.Generation > id.Identity.Generation
+		return v.CheckoutWakeups > 0 && v.ObservedUpdates > 0 && v.Identity.Generation > id.Identity.Generation
 	})
 	now, after := callIndexedBatchVersion(t, ctx, other, "", query(child))
 	c.Assert(after.Identity.BackendEpoch, qt.Equals, id.Identity.BackendEpoch)
