@@ -53,6 +53,19 @@ class BoundaryReportTests(unittest.TestCase):
             with self.subTest(corpus=corpus):
                 self.check_qualification(corpus)
 
+    def test_reference_load_gate_requires_a_frozen_limit_and_observations(self):
+        rows = [{"complete": True, "arm": boundary.benchmark.SHARED, "referenceLoadBefore": [4, 5, 6]}]
+        self.assertEqual(report.reference_load_gate({}, rows, 1)["status"], "BLOCKED")
+        raw = {"maxReferenceLoad1Before": 4.5}
+        self.assertEqual(report.reference_load_gate(raw, rows, 2)["status"], "BLOCKED")
+        self.assertEqual(report.reference_load_gate(raw, rows, 1)["status"], "PASS")
+        rows[0]["referenceLoadBefore"] = [5, 5, 6]
+        with self.assertRaisesRegex(ValueError, "exceeds the frozen limit"):
+            report.reference_load_gate(raw, rows, 1)
+        del rows[0]["referenceLoadBefore"]
+        with self.assertRaisesRegex(ValueError, "missing reference host load"):
+            report.reference_load_gate(raw, rows, 1)
+
     def check_qualification(self, corpus):
         archive, _, manifest = self.package()
         candidate = manifest["revision"]
@@ -186,6 +199,7 @@ class BoundaryReportTests(unittest.TestCase):
             root = Path(directory)
             args = SimpleNamespace(
                 go="go", backend="gopls", prepared=root, runtime_parent=root, settle_seconds=0,
+                max_reference_load1=4.5,
                 experimental_artifact_store=False, frozen_comparison={
                     "queryWorkers": 1, "warmRoundsPerWorktree": 3, "scheduledInitialAdmissionSpacingSeconds": 11,
                 },
@@ -194,6 +208,7 @@ class BoundaryReportTests(unittest.TestCase):
             with (
                 patch.object(boundary.oracle, "environment", return_value=env),
                 patch.object(boundary.shared, "seed_caches") as seed,
+                patch.object(boundary.benchmark, "reference_start", return_value=[4, 5, 6]) as ready,
                 patch.object(boundary, "Tree", return_value=nullcontext(Mock(darwin=False))),
                 patch.object(boundary.benchmark, "product", return_value=nullcontext()),
                 patch.object(boundary, "initialize_client", side_effect=[("first", {}), ("second", {})]),
@@ -205,6 +220,8 @@ class BoundaryReportTests(unittest.TestCase):
             seed.assert_called_once()
             self.assertEqual(seed.call_args.args[0], root)
             self.assertNotEqual(seed.call_args.args[1], root)
+            ready.assert_called_once_with(args, env, boundary.benchmark.SHARED)
+            self.assertEqual(row["referenceLoadBefore"], [4, 5, 6])
             self.assertEqual(env, {"GOCACHE": "private-go", "GOMODCACHE": "private-mod"})
             self.assertEqual([entry["scheduledOffsetMs"] for entry in row["initial"]], [0, 11000])
             self.assertEqual(row["warm"], [

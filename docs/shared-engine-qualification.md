@@ -45,6 +45,10 @@ Each cell gets a copy of the prepared Go caches, spaces the ten initial
 admissions 11 seconds apart, and verifies eight warm query pairs per
 worktree. Six workers serve the ten fixed background pairs at the boundary,
 alongside the eleventh admission.
+Freeze the host's starting load limit before the cohort. After copying
+the caches for each cell, the driver waits for load1 to settle below that
+limit before starting the service. A preflight timeout leaves the partial
+record and can be retried with `--resume` under the same limit.
 
 ```sh
 export GOPLSD_QUALIFICATION_MANIFEST="$PWD/research/qualification/shared-engine-ptah.json"
@@ -54,7 +58,8 @@ python3 scripts/shared_index_oracle.py oracle ptah --go "$sdk_go" --prepared "$f
   --backend "$backend" --backend-manifest "$backend_manifest" --output "$oracle"
 python3 scripts/scale_indexed_boundary.py ptah --go "$sdk_go" --prepared "$fixture" \
   --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
-  --oracle "$oracle" --arms shared-gopls shared-engine --repeats 5 --output "$result"
+  --oracle "$oracle" --arms shared-gopls shared-engine --repeats 5 \
+  --max-reference-load1 "$reference_load_limit" --output "$result"
 python3 scripts/scale_indexed_boundary_report.py "$result" --candidate "$commit" \
   --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$report"
 ```
@@ -68,6 +73,9 @@ and records the archive digest and fork versions. The driver checks the
 running broker's digest and editor count on both sides of each measured
 admission. Historical reports from Git builds retain their original
 revision and clean-tree checks.
+The reducer reports the idle-load gate separately from the numerical
+results. A recording without a frozen per-cell load limit leaves that
+gate blocked.
 
 For x/tools, generate the manifest in a new file before preparing the
 fixture. It combines the x/tools source revision, queries and edits from

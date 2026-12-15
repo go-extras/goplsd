@@ -8,6 +8,7 @@ import re
 import statistics
 
 import acceptance_runtime
+import acceptance_verdict
 import release
 import scale
 import scale_indexed_boundary as boundary
@@ -200,6 +201,18 @@ def verify_inputs(raw, oracle_path, backend_manifest):
     return answers, protocol, source
 
 
+def reference_load_gate(raw, rows, expected):
+    limit = raw.get("maxReferenceLoad1Before")
+    if limit is None:
+        return {"status": "BLOCKED", "reason": "the recording has no per-cell idle load limit"}
+    acceptance_verdict.require(acceptance_verdict.metric(limit), "invalid frozen admission load limit")
+    observed = [row for row in rows if row["complete"]]
+    for row in observed:
+        acceptance_verdict.require_reference_start(row.get("referenceLoadBefore"), limit, row["arm"])
+    return {"status": "PASS" if len(observed) == expected else "BLOCKED", "maxLoad1": limit,
+            "observations": len(observed)}
+
+
 def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=None, sha256=None):
     answers, protocol, source = verify_inputs(raw, oracle_path, backend_manifest)
     fixture = raw["fixture"]
@@ -250,6 +263,7 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
         "harnessSHA256": raw["harnessSHA256"],
         "cellsExpected": len(expected_cells),
         "cellsCompleted": completed,
+        "referenceLoadGate": reference_load_gate(raw, rows, len(expected_cells)),
         "oracleAnswerGate": {"status": "PASS" if completed == len(expected_cells) else "BLOCKED"},
         "incrementalCPUGates": {
             scenario: gate(boundary.paired_engine_cpu(rows, scenario, repeats), limit)
