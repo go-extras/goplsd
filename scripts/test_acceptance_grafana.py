@@ -510,7 +510,8 @@ class ThreadTests(unittest.TestCase):
         view, burst = SimpleNamespace(label="view"), SimpleNamespace(held_at={600: 13}, ended=20)
         row = story.saved_step(burst, [(view, {}, "successor")], {"view": first}, saved=10, next_hold=600)
         self.assertFalse(row["view"]["duringBurst"])
-        story.await_answers.assert_called_once_with(view, {}, successor=first, same_context=None, since=10)
+        story.await_answers.assert_called_once_with(view, {}, successor=first, same_context=None, since=10,
+                                                    read=story.batch_answers)
 
     def test_a_burst_thread_never_outlives_its_block(self):
         with tempfile.TemporaryDirectory() as directory:

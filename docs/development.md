@@ -2309,6 +2309,9 @@ directory again.
   shifted oracle answers and the new reference, while the logger context
   keeps its context for the root edit. Both views must answer during the burst
   after each save. Root-edit answers must arrive before the second hold.
+  The candidate uses the advertised indexed batch tool for the saved-state
+  queries. Private gopls answers the same logical requests through LSP. Both
+  noise-only cells and the warm latency measurement still use single requests.
   File-scoped LSP diagnostics from
   private gopls and the native editor must report no errors on the edited
   files. Both edits are restored one at a time with the same navigation

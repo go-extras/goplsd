@@ -258,6 +258,7 @@ def plan_summary(plan, interval_ms):
     return {"directory": NOISE_DIRECTORY, "seed": NOISE_SEED, "events": len(plan), "maxFiles": NOISE_FILES,
             "kinds": {kind: kinds[kind] for kind in NOISE_KINDS}, "intervalMs": interval_ms,
             "holds": {"rootEdit": ROOT_EVENT, "logEdit": LOG_EVENT},
+            "editReplay": "indexed batches against private-gopls LSP answers",
             "sha256": hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()}
 
 
@@ -1252,7 +1253,8 @@ class Story(prometheus.Story):
         for view, expected, generation in expectations:
             previous = identities[view.label]
             row = self.await_answers(view, expected, successor=previous if generation == "successor" else None,
-                                     same_context=previous if generation == "same" else None, since=saved)
+                                     same_context=previous if generation == "same" else None, since=saved,
+                                     read=self.batch_answers if burst is not None else None)
             identities[view.label] = row["context"]["identity"]
             if burst is not None:
                 answered = saved + row["elapsedMs"] / 1000
@@ -1368,6 +1370,12 @@ class Story(prometheus.Story):
         root = self.trees[EDITS]
         workspace, logger = self.view(EDITS, COMMITTED), self.view(EDITS, LOGGER)
         identities = {view.label: self.attached(view) for view in (workspace, logger)}
+        # Discover and exercise the advertised batch sizes before timing a save.
+        with runtime.Trace() as trace, trace.own(self.daemon.pid, "broker"):
+            for view in (workspace, logger):
+                answers, context = self.batch_answers(view, trace)
+                if answers != view.expected or context["identity"] != identities[view.label]:
+                    raise navigation.CandidateFailure(f"{view.label} batch baseline differs from its attached oracle")
         baseline = guard.snapshot_checkout(root)["sha256"]
         originals = {relative: (root / relative).read_bytes() for relative in (SETTINGS_FILE, LOG_FILE)}
         logger_file = Path(LOG_FILE).relative_to(LOGGER_ROOT).as_posix()
@@ -1772,7 +1780,7 @@ RECOVERY_NOTE = ("one resident private gopls serves the committed workspace on t
                  "directory and holds before the root edit's event while the edit is saved atomically, as in the "
                  "candidate's noiseEdits cell; the resident process is told about the save through "
                  "workspace/didChangeWatchedFiles, and the time runs from the save to the end of the first complete "
-                 "pass with the edited answers")
+                 "pass with the edited answers; the candidate reads the same operations through indexed batches")
 
 
 def oracle_navigation(args, bound, repository, build, processes):
