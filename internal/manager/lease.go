@@ -779,8 +779,10 @@ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadat
 	// Index tools only read an immutable generation. Fence both successful and
 	// failed lookups against disk before making the result visible to the peer.
 	result, err := client.CallTool(ctx, params)
-	policy, _ := client.(IndexedInputPolicy)
-	retry := indexedRetry{policy: policy, params: params}
+	retry := indexedRetry{params: params}
+	if policy, ok := client.(IndexedInputPolicy); ok {
+		retry.policy = policy
+	}
 	if checkErr := l.acceptObserved(ctx, metadata, result, &retry, joinCohort); checkErr != nil {
 		if !retry.possible || ctx.Err() != nil {
 			return nil, metadata, checkErr
@@ -799,7 +801,7 @@ func (l *Lease) callIndexed(ctx context.Context, client Client, metadata Metadat
 			return replay.result, metadata, replay.err
 		}
 		result, err = client.CallTool(ctx, params)
-		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{policy: policy, params: params}, joinCohort); checkErr != nil {
+		if checkErr := l.acceptObserved(ctx, metadata, result, &indexedRetry{policy: retry.policy, params: params}, joinCohort); checkErr != nil {
 			return nil, metadata, checkErr
 		}
 	}
