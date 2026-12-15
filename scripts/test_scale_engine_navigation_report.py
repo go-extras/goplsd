@@ -1,0 +1,433 @@
+"""Exercise both saved navigation formats with real archived oracle inputs and synthetic timing samples."""
+
+import copy
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import unittest
+
+import scale
+import shared_index_oracle as oracle_driver
+import scale_engine_navigation_report as report
+import test_release
+
+
+RESULTS = Path(__file__).resolve().parents[1] / "research/qualification/results"
+
+
+class NavigationTests(unittest.TestCase):
+    def recording(self, mac, corpus="ptah"):
+        target = "darwin/arm64" if mac else "linux/amd64"
+        prefix = "shared-engine-ptah-d37dfdd-linux-amd64"
+        fixture = test_release.ReleaseTests("test_engine_bundle_requires_explicit_selection")
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        archive, contents, manifest = fixture.engine_bundle(target)
+        manifest["goVersion"] = "go1.27.5"
+        test_release.release.write_archive(archive, contents, manifest, 1795910400)
+        broker = manifest["files"]["bin/goplsd"]["sha256"]
+        backend = RESULTS / (prefix + "-backend.json")
+        oracle = fixture.root / "oracle.json"
+        oracle.write_bytes(gzip.decompress((RESULTS / (prefix + "-oracle.json.gz")).read_bytes()))
+        answers = scale.read_manifest(oracle)
+        with gzip.open(RESULTS / (prefix + ".json.gz")) as stream:
+            original = json.load(stream)
+        if mac:
+            # Reuse the public answers with synthetic platform and executable identities.
+            backend_fixture = scale.read_manifest(backend)
+            backend = fixture.root / "backend.json"
+            backend_digest, sdk_digest = "7" * 64, "8" * 64
+            backend_fixture.update(goVersion="go version go1.27.5 darwin/arm64", binarySHA256=backend_digest)
+            scale.dump(backend, backend_fixture)
+            answers["tools"].update(backendExecutableSHA256=backend_digest,
+                                    backendManifestSHA256=scale.digest(backend), goExecutableSHA256=sdk_digest)
+            original["fixture"]["goExecutableSHA256"] = sdk_digest
+            original["host"].update(system="Darwin", architecture="arm64", processor="Apple Silicon", logicalCPUs=18)
+            scale.dump(oracle, answers)
+        if corpus == "x-tools":
+            # Bind synthetic answers to the independently frozen x/tools probes.
+            pin = oracle_driver.engine_manifest(corpus)
+            protocol = oracle_driver.qualification_protocol(pin)
+            source = protocol["corpora"][corpus]
+            original["profile"] = protocol["profile"]["environment"]
+            digest = hashlib.sha256(oracle_driver.engine_manifest_bytes(pin)).hexdigest()
+            original["fixture"].update(corpus=corpus, revision=source["revision"], manifestSHA256=digest)
+            pairs = [{"definition": [[query["file"], 1, 0, 1, 4]], "references": []} for query in source["queries"]]
+            answers = dict(corpus=corpus, smoke=False, indexTests=False, tools=answers["tools"],
+                           manifestSHA256=digest, variants={"identical": {"answers": pairs}})
+            scale.dump(oracle, answers)
+        digests = [scale.semantic_digest(result) for result in answers["variants"]["identical"]["answers"]]
+        tools = answers["tools"]
+        raw = dict(fixture=original["fixture"], host=original["host"], analysisProfile=original["profile"],
+                   maxReferenceLoad1Before=1.5, oracleSmoke=False, worktreeState="identical",
+                   arms=[report.SHARED, report.ENGINE], observations=[])
+        if mac:
+            raw.update(platform={"os": "darwin", "architecture": "arm64"}, memoryMetric="physical-footprint",
+                       contexts=10, clientsPerContext=1, roundsPerContext=8, repetitions=5,
+                       sourceScope="saved non-test Go packages",
+                       cache=dict(goBuild="empty per observation", goModule="per-observation copy of prepared offline cache",
+                                  goplsDisk="empty per observation"),
+                       tools=dict(go={"version": "go version go1.27.5 darwin/arm64", "sha256": tools["goExecutableSHA256"]},
+                                  backend={"sha256": tools["backendExecutableSHA256"]}, broker={"sha256": broker},
+                                  backendManifestSHA256=scale.digest(backend), oracleSHA256=scale.digest(oracle)))
+            raw["analysisProfile"]["GOMAXPROCS"] = "4"
+        else:
+            raw.update(platform=original["platform"], tools=tools, indexTests=False, brokerSHA256=broker,
+                       backendManifestSHA256=scale.digest(backend), oracleSHA256=scale.digest(oracle),
+                       requestedContexts=[10], repeats=5, scenarios=["saved"], variant="identical", smoke=False,
+                       limits="extended", samples=dict(warmRoundsPerContext=8, clientsPerWorktree=1,
+                                                       warmSchedule="sequential-per-agent"),
+                       cache=dict(goBuild="copied prepared fixture cache", goModule="copied offline cache",
+                                  goplsDisk="empty per cell"))
+        for repeat in range(5):
+            for arm in raw["arms"] if repeat % 2 == 0 else raw["arms"][::-1]:
+                engine = arm == report.ENGINE
+                roots = 11 if engine else 1
+                # Median of the five ratios is .70. Ratio of the medians is .90.
+                memory = ([50, 60, 700, 900, 90] if engine else [100, 100, 1000, 1000, 100])[repeat]
+                queries = [{"answerSHA256": digest} for digest in digests]
+                sample = {"rootProcessCount": roots, "processCount": roots + 1,
+                          "physicalFootprintBytes" if mac else "pssBytes": memory}
+                initial = [{"queries" if mac else "pairs": queries, "firstCorrectMs": 110 if engine else 100,
+                            "elapsedMs": 140} for _ in range(10)]
+                row = dict(repeat=repeat, referenceLoadBefore=[1, 2, 3], hostLoadAfter=[2, 3, 4], initial=initial,
+                           warm=[queries * 4 for _ in range(10)],
+                           steady=[dict(sample) for _ in range(5)])
+                if engine:
+                    row["engine"] = dict(engine="embedded", sessions={"editors": 10, "opened": 0}, brokerSHA256=broker)
+                if mac:
+                    row.update(mode=arm, agentClients=10, editors=0, verifiedQueryPairs=100, attachMs=[140] * 10,
+                               descriptorGuard=dict(validProductSamples=1, minSampledFree=45000, stopFloor=40000,
+                                                    peakPerProcessFDs=100),
+                               steadyPhysicalFootprintBytes=memory, sampledPeakPhysicalFootprintBytes=memory)
+                else:
+                    row.update(arm=arm, complete=True, contexts=10, scenario="saved",
+                               steadyPSSBytes=memory, peakPSSBytes=memory)
+                raw["observations"].append(row)
+        return raw, (oracle, backend, manifest["revision"], archive, scale.digest(archive))
+
+    def batch_recording(self, mac=True):
+        raw, inputs = self.recording(mac)
+        batch = report.benchmark.INDEXED_BATCH
+        raw.update(engineBatch=True, arms=[report.SHARED, batch], worktreeState="diverged",
+                   divergedChanges=oracle_driver.diverged_changes("ptah", 10))
+        if mac:
+            raw["cache"]["goBuild"] = "per-observation copy of prepared cache"
+        key = "mode" if mac else "arm"
+        for row in raw["observations"]:
+            if row[key] == report.ENGINE:
+                row[key] = batch
+                row["engine"]["sessions"]["editors"] = 0
+                row["service"] = dict(indexedContexts=10, mcpClients=10, editorSessions=0,
+                                      nativeSessions=0, nativeBackends=0)
+            for client in row["warm"]:
+                for sample in client:
+                    sample["ms"] = 110 if row[key] == batch else 100
+        return raw, inputs
+
+    def single_recording(self, mac, single):
+        raw, inputs = self.batch_recording(mac)
+        raw.pop("engineBatch")
+        raw.update(engineSingle=single.storage, arms=[report.SHARED, report.benchmark.INDEXED])
+        schedule = raw if mac else raw["samples"]
+        schedule.update(operation=single.operation, warmSchedule="simultaneous-per-agent")
+        schedule["roundsPerContext" if mac else "warmRoundsPerContext"] = single.rounds
+        answers = scale.read_manifest(inputs[0])["variants"]["identical"]["answers"]
+        digests = [scale.semantic_digest(result[single.operation]) for result in answers]
+        for row in raw["observations"]:
+            key = "mode" if mac else "arm"
+            baseline = row[key] == report.SHARED
+            if not baseline:
+                row[key] = report.benchmark.INDEXED
+                if single.storage == "default":
+                    row["service"].update(artifactStore=dict(saved=10, pending=0, dropped=0, failed=0, graphsFailed=0),
+                                          storeErrors=0)
+            if mac:
+                row.update(verifiedQueryPairs=20, verifiedOperations=10 * single.rounds)
+            ms = 600 if baseline else 300
+            for initial in row["initial"]:
+                initial["operationDigests"] = [{single.operation: digest} for digest in digests]
+            row["warm"] = [[dict(ms=ms, operationMs={single.operation: ms}, probeIndex=i % 2,
+                                 operation=single.operation, answerSHA256=digests[i % 2])
+                            for i in range(single.rounds)] for _ in range(10)]
+        return raw, inputs
+
+    def test_single_gate_pools_all_five_rounds_and_retains_paired_ratios(self):
+        for mac, single in ((True, report.Single("default", "definition", 8)),
+                            (False, report.Single("off", "references", 1))):
+            with self.subTest(mac=mac):
+                raw, inputs = self.single_recording(mac, single)
+                if not mac:
+                    raw.update(worktreeState="identical", divergedChanges={})
+                first = [q for client in raw["observations"][1]["warm"] for q in client]
+                count = 50 * single.rounds
+                for i in range(count // 20 + 1):
+                    if i == count // 20:
+                        result = report.qualify(raw, *inputs, single=single)
+                        self.assertEqual(result["status"], "PASS")
+                        self.assertNotIn("pairedWarmBatch", result)
+                        self.assertNotIn("steadyMemoryGate", result)
+                        gate = result["singleOperation"]
+                        self.assertEqual(gate["verified"], {arm: count for arm in raw["arms"]})
+                        self.assertEqual(gate["pooledMs"][report.benchmark.INDEXED]["p95"], 300)
+                        self.assertEqual(gate["pooledMs"][report.SHARED]["p95"], 600)
+                    first[i].update(ms=301, operationMs={single.operation: 301})
+                result = report.qualify(raw, *inputs, single=single)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertEqual([trial["operationRatios"]["p95"] for trial in result["trials"]], [301 / 600] + [.5] * 4)
+                self.assertEqual(result["singleOperation"]["pooledMs"][report.benchmark.INDEXED]["p95"], 301)
+
+    def test_single_gate_requires_the_selected_operation_concurrency_and_store(self):
+        single = report.Single("default", "references", 8)
+        raw, inputs = self.single_recording(True, single)
+        for wrong in (None, single._replace(storage="off"), single._replace(operation="definition"),
+                      single._replace(rounds=1)):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                report.qualify(raw, *inputs, single=wrong)
+        with self.assertRaises(ValueError):
+            report.qualify(raw, *inputs, batch_platform="darwin")
+        with self.assertRaises(ValueError):
+            report.indexed.paired_warm_batch(raw)
+        for case in ("batch", "serial", "order", "operation", "short", "verified", "forged", "nan", "disagree",
+                     "zero", "no-store", "failed", "unavailable", "pending", "dropped", "empty", "store-error", "identity",
+                     "sessions", "baseline"):
+            data = copy.deepcopy(raw)
+            row = data["observations"][1]
+            sample = row["warm"][0][0]
+            if case == "batch":
+                data["engineBatch"] = True
+            elif case == "serial":
+                data["warmSchedule"] = "sequential-per-agent"
+            elif case == "order":
+                row["warm"][0].reverse()
+            elif case == "operation":
+                sample["operation"] = "definition"
+            elif case == "short":
+                row["warm"][0].pop()
+            elif case == "verified":
+                row["verifiedOperations"] -= 1
+            elif case == "forged":
+                row["initial"][0]["operationDigests"][0]["references"] = "f" * 64
+                for item in row["warm"][0][::2]:
+                    item["answerSHA256"] = "f" * 64
+            elif case in ("nan", "zero"):
+                ms = float("nan") if case == "nan" else 0
+                sample.update(ms=ms, operationMs={"references": ms})
+            elif case == "disagree":
+                sample["operationMs"]["references"] += 1
+            elif case == "no-store":
+                row["service"].pop("artifactStore")
+            elif case == "unavailable":
+                row["service"]["artifactStoreUnavailable"] = "disk full"
+            elif case == "empty":
+                row["service"]["artifactStore"]["saved"] = 0
+            elif case in ("failed", "pending", "dropped"):
+                row["service"]["artifactStore"][case] = 1
+            elif case == "store-error":
+                row["service"]["storeErrors"] = 1
+            elif case == "identity":
+                row["engine"]["brokerSHA256"] = "b" * 64
+            elif case == "sessions":
+                row["engine"]["sessions"]["opened"] = 1
+            elif case == "baseline":
+                data["observations"][0]["steady"][0]["rootProcessCount"] = 2
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                report.qualify(data, *inputs, single=single)
+
+    def test_single_gate_does_not_pool_incomplete_or_failed_trials(self):
+        single = report.Single("off", "definition", 1)
+        raw, inputs = self.single_recording(False, single)
+        raw["observations"][-1].update(failurePhase="reference-preflight", failure="cache unavailable")
+        for status in ("BLOCKED", "FAIL"):
+            result = report.qualify(raw, *inputs, single=single)
+            self.assertEqual(result["status"], status)
+            self.assertEqual(result["singleOperation"]["status"], status)
+            self.assertNotIn("pooledMs", result["singleOperation"])
+            self.assertNotIn("operationRatios", result["trials"][-1])
+            raw["observations"][1].update(failure="refused")
+
+    def test_linux_batch_cannot_substitute_for_the_mac_gate(self):
+        raw, inputs = self.batch_recording(mac=False)
+        with self.assertRaisesRegex(ValueError, "platform"):
+            report.qualify(raw, *inputs, batch_platform="darwin")
+        for state in ("diverged", "identical"):
+            raw["worktreeState"] = state
+            if state == "identical":
+                raw.pop("divergedChanges")
+            result = report.qualify(raw, *inputs, batch_platform="Linux")
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["batchTarget"], "linux/amd64")
+            self.assertEqual(len(result["pairedWarmBatch"]["pairs"]), 5)
+        for key, value in (("engineBatch", False), ("smoke", True), ("serviceRequestTimeoutSeconds", 900)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                report.qualify(dict(raw, **{key: value}), *inputs, batch_platform="Linux")
+        for key, value in (("artifactStore", {}), ("nativeSessions", 1), ("indexedContexts", 9)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                data = copy.deepcopy(raw)
+                data["observations"][1]["service"][key] = value
+                report.qualify(data, *inputs, batch_platform="Linux")
+        raw["observations"][1]["engine"]["brokerSHA256"] = "a" * 64
+        with self.assertRaisesRegex(ValueError, "measured broker"):
+            report.qualify(raw, *inputs, batch_platform="Linux")
+        raw, inputs = self.batch_recording()
+        with self.assertRaisesRegex(ValueError, "platform"):
+            report.qualify(raw, *inputs, batch_platform="Linux")
+
+    def test_batch_gate_is_separate_from_lsp_and_retains_all_five_ratios(self):
+        raw, inputs = self.batch_recording()
+        with self.assertRaisesRegex(ValueError, "protocol"):
+            report.qualify(raw, *inputs)
+        result = report.qualify(raw, *inputs, batch_platform="darwin")
+        self.assertEqual(result["batchTarget"], "darwin/arm64")
+        self.assertEqual(result["status"], "PASS")
+        self.assertNotIn("steadyMemoryGate", result)
+        self.assertNotIn("firstCorrectMsByAttachment", result)
+        self.assertEqual(result["pairedWarmBatch"]["p50"]["medianRatio"], 1.10)
+        for row in raw["observations"]:
+            if row["mode"] != report.SHARED:
+                for client in row["warm"]:
+                    for sample in client:
+                        sample["ms"] = 111 if row["repeat"] < 3 else 109
+        result = report.qualify(raw, *inputs, batch_platform="darwin")
+        self.assertEqual(result["status"], "FAIL")
+        paired = result["pairedWarmBatch"]
+        self.assertEqual([pair["ratios"]["p50"] for pair in paired["pairs"]], [1.11] * 3 + [1.09] * 2)
+        self.assertEqual(paired["p95"]["status"], "FAIL")
+        raw["observations"].pop()
+        partial = report.qualify(raw, *inputs, batch_platform="darwin")
+        self.assertEqual(partial["status"], "BLOCKED")
+        self.assertIsNone(partial["pairedWarmBatch"]["p50"]["medianRatio"])
+        raw["observations"][0]["failure"] = "incorrect answer"
+        self.assertEqual(report.qualify(raw, *inputs, batch_platform="darwin")["status"], "FAIL")
+
+    def test_batch_gate_checks_host_archive_topology_and_independent_oracle(self):
+        raw, inputs = self.batch_recording()
+        for case in ("host", "load", "cache", "absent", "hash", "sessions", "store", "launcher", "answer", "clients",
+                     "process", "baseline"):
+            with self.subTest(case=case):
+                data = copy.deepcopy(raw)
+                row = data["observations"][1]
+                if case == "host":
+                    data["host"]["logicalCPUs"] = 11
+                elif case == "load":
+                    row["referenceLoadBefore"][0] = 30
+                elif case == "cache":
+                    data["cache"]["goBuild"] = "empty per observation"
+                elif case == "absent":
+                    row.pop("engine")
+                elif case == "hash":
+                    row["engine"]["brokerSHA256"] = "a" * 64
+                elif case == "sessions":
+                    row["engine"]["sessions"]["opened"] = 1
+                elif case == "store":
+                    row["service"]["artifactStore"] = {}
+                elif case == "launcher":
+                    row["steady"][0]["rootProcessCount"] = 10
+                elif case == "process":
+                    row["steady"][0]["processCount"] = float("nan")
+                elif case == "baseline":
+                    data["observations"][0]["steady"][0]["rootProcessCount"] = True
+                elif case == "clients":
+                    row["service"]["mcpClients"] = 9
+                else:
+                    # Even a consistently wrong answer across both arms must be rejected.
+                    for observed in data["observations"]:
+                        for client in observed["warm"]:
+                            for sample in client:
+                                sample["answerSHA256"] = "9" * 64
+                with self.assertRaises(ValueError):
+                    report.qualify(data, *inputs, batch_platform="darwin")
+
+    def test_paired_memory_and_latency_at_each_attachment(self):
+        for mac in (False, True):
+            with self.subTest(mac=mac):
+                raw, inputs = self.recording(mac)
+                result = report.qualify(raw, *inputs)
+                self.assertEqual(result["status"], "PASS")
+                self.assertEqual(result["steadyMemoryGate"]["medianRatio"], .70)
+                self.assertEqual(result["firstCorrectMsByAttachment"][9]["medianRatio"], 1.10)
+                self.assertEqual(result["archiveSHA256"], inputs[-1])
+                for row in raw["observations"]:
+                    if row.get("engine"):
+                        row["initial"][-1]["firstCorrectMs"] = 111
+                result = report.qualify(raw, *inputs)
+                self.assertEqual(result["status"], "FAIL")
+                self.assertEqual([gate["status"] for gate in result["firstCorrectMsByAttachment"]], ["PASS"] * 9 + ["FAIL"])
+
+    def test_each_corpus_requires_its_own_edits_and_correct_worktree_order(self):
+        for mac in (False, True):
+            for corpus, other in (("x-tools", "ptah"), ("ptah", "x-tools")):
+                with self.subTest(mac=mac, corpus=corpus):
+                    raw, inputs = self.recording(mac, corpus)
+                    self.assertEqual(report.qualify(raw, *inputs)["status"], "PASS")
+                    raw["divergedChanges"] = oracle_driver.diverged_changes(corpus, 10)
+                    with self.assertRaisesRegex(ValueError, "unexpected worktree edits"):
+                        report.qualify(raw, *inputs)
+                    raw["worktreeState"] = "diverged"
+                    result = report.qualify(raw, *inputs)
+                    self.assertEqual(result["status"], "PASS")
+                    self.assertEqual(result["fixture"]["corpus"], corpus)
+                    self.assertEqual(result["divergedChanges"], raw["divergedChanges"])
+                    raw["divergedChanges"]["patchesSHA256"].reverse()
+                    with self.assertRaisesRegex(ValueError, "diverged worktree evidence"):
+                        report.qualify(raw, *inputs)
+                    raw["divergedChanges"] = oracle_driver.diverged_changes(other, 10)
+                    with self.assertRaisesRegex(ValueError, "diverged worktree evidence"):
+                        report.qualify(raw, *inputs)
+
+    def test_incomplete_or_failed_run_cannot_pass(self):
+        raw, inputs = self.recording(False)
+        raw["observations"][-1] = dict(repeat=4, arm=report.ENGINE, complete=False, failurePhase="reference-preflight",
+                                        failure="load too high")
+        blocked = report.qualify(raw, *inputs)
+        self.assertEqual(blocked["status"], "BLOCKED")
+        self.assertEqual(blocked["blockedCells"][0]["reason"], "load too high")
+        raw["observations"].pop()
+        result = report.qualify(raw, *inputs)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIsNone(result["steadyMemoryGate"]["medianRatio"])
+        self.assertEqual(len(result["steadyMemoryGate"]["pairs"]), 5)
+        raw["observations"][0]["complete"] = False
+        self.assertEqual(report.qualify(raw, *inputs)["status"], "FAIL")
+
+    def test_reject_incomparable_or_unverified_cells(self):
+        for mac in (False, True):
+            original, inputs = self.recording(mac)
+            for case in ("order", "load", "cache", "oracle", "session", "candidate", "profile", "samples", "baseline",
+                         "median", "first", "host", "scope", "zero", "diverged"):
+                with self.subTest(mac=mac, case=case):
+                    raw = copy.deepcopy(original)
+                    baseline, engine = raw["observations"][:2]
+                    if case == "order":
+                        raw["observations"].reverse()
+                    elif case == "load":
+                        baseline["referenceLoadBefore"][0] = 2
+                    elif case == "cache":
+                        raw["cache"]["goBuild"] = "shared prepared fixture cache"
+                    elif case == "oracle":
+                        engine["warm"][0][0]["answerSHA256"] = "0" * 64
+                    elif case == "session":
+                        engine["engine"]["sessions"]["editors"] = 9
+                    elif case == "candidate":
+                        engine["engine"]["brokerSHA256"] = "a" * 64
+                    elif case == "profile":
+                        raw["analysisProfile"]["CGO_ENABLED"] = "1"
+                    elif case == "samples":
+                        baseline["steady"].pop()
+                    elif case == "baseline":
+                        baseline["steady"][0]["rootProcessCount"] = 0
+                    elif case == "median":
+                        baseline["steadyPhysicalFootprintBytes" if mac else "steadyPSSBytes"] = 1
+                    elif case == "first":
+                        engine["initial"][0]["firstCorrectMs"] = 141
+                    elif case == "host":
+                        raw["host"]["architecture"] = "other"
+                    elif case == "scope":
+                        raw["contexts" if mac else "requestedContexts"] = 1 if mac else [1]
+                    elif case == "zero":
+                        baseline["steady"][0]["physicalFootprintBytes" if mac else "pssBytes"] = 0
+                    else:
+                        raw["worktreeState"] = "diverged"
+                    with self.assertRaises(ValueError):
+                        report.qualify(raw, *inputs)

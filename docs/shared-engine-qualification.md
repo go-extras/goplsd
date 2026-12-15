@@ -89,17 +89,154 @@ oracle in query order. Each scenario reports a paired verdict for
 incremental CPU and for time to the eleventh worktree's first correct answer,
 retaining all five pairs, including invalid or missing denominators.
 
-For saved-file navigation and process-tree footprint on macOS, use the same
-fixture and oracle with `scripts/scale_agent_worktrees_darwin.py ptah`.
-Keep the tool arguments and select `--arms shared-gopls shared-engine
---repetitions 5`. Run each required context count with both
-`--worktree-state identical` and `--worktree-state diverged`, and repeat with
-`--cold-build-cache`. Each arm starts from a separate copy of the prepared
-module cache. The warm run copies the prepared build cache and the cold
-run starts with an empty build cache. Each observation records time to the
-first verified query pair and physical footprint and descriptors for the
-owned process tree. The paired footprint median requires all repetitions
-from both arms.
+### Comparing ten saved worktrees
+
+Run the physical memory gate separately for Ptah and x/tools with a
+standalone archive on each host.
+Use the same prepared fixture, private backend and independent oracle as for
+the admission run. Choose the idle host's one-minute load limit in advance.
+Use a new recording for each combination of `identical` or `diverged`
+worktrees and warm or cold Go build cache. Both drivers accept
+`--cold-build-cache` to copy only the prepared module cache. Before launching
+each arm the driver checks the caches, then waits for the load to settle.
+Keep the raw file when the host is busy or a process guard stops the run.
+
+For Linux, run the following command with the selected worktree state.
+For x/tools, use the manifest generated above and replace `ptah` with
+`x-tools` on both hosts. Keep separate recordings and reports. The diverged
+runs apply the same edits as the mixed workload before starting the timer.
+Each worktree gets four distinct private constants appended to existing Go
+files and a fifth in a new file. For x/tools these are in packages, analysis,
+ssa, typeutil and astutil, respectively. The report checks the affected
+paths and each patch digest in attachment order against the corpus recipe.
+Before timing, the driver checks the modified bytes against the original
+Git blobs plus those additions.
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah --go "$sdk_go" --prepared "$fixture" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --oracle "$oracle" --arms shared-gopls shared-engine --extended \
+  --scenarios saved --contexts 10 --rounds 8 --repeats 5 --worktree-state "$state" \
+  --max-reference-load1 "$reference_load_limit" --output "$navigation"
+```
+
+On macOS, use `scripts/scale_agent_worktrees_darwin.py` with
+`--repetitions 5` and omit `--extended --scenarios saved`. Keep the other
+arguments. Reduce either recording with the archive that supplied the broker.
+
+```sh
+python3 scripts/scale_engine_navigation_report.py "$navigation" \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$summary"
+```
+
+The report verifies the executable digest, the two initial query pairs and
+the eight warm pairs on every worktree. It takes the median of five steady
+samples per arm and repetition, using Linux PSS or macOS physical footprint.
+The memory gate compares the median of the five paired ratios with 70%.
+Each attachment position has its own 110% first-result limit. The timer starts
+before opening the LSP client and stops when the first definition and
+references pair has been verified. Total attachment time includes the
+remaining probes. Missing repetitions block the comparison. A failed
+measurement stays in the recording when resuming. Exit codes are 0 for
+PASS, 1 for FAIL, 2 for invalid evidence and 3 for BLOCKED.
+
+### Checking the Linux warm batch
+
+For #251, run the Ptah batch pair on the idle Linux amd64 reference
+host. Use the same prepared Ptah fixture, baseline backend, independent
+oracle and standalone engine ZIP as the Linux memory comparison. Run once
+with `state=identical` and once with `state=diverged`, writing to separate
+files. The broker uses the default request timeout, extended context
+capacity, package sharing and no artifact store. Both arms use a fresh
+copy of the prepared build and module caches for each observation.
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah --engine-batch --extended \
+  --go "$sdk_go" --prepared "$fixture" --oracle "$oracle" --broker "$broker" \
+  --backend "$backend" --manifest "$backend_manifest" --arms indexed-batch shared-gopls \
+  --scenarios saved --contexts 10 --rounds 8 --repeats 5 --worktree-state "$state" \
+  --max-reference-load1 "$reference_load_limit" --output "$batch"
+python3 scripts/scale_engine_navigation_report.py "$batch" --linux-batch \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$batch_summary"
+```
+
+The report identifies the target as `linux/amd64` and checks the same
+five paired p50 and p95 ratios described below. The macOS gate for #228
+requires its own recording and rejects Linux results.
+
+### Checking the macOS warm batch
+
+For #228, run the original Ptah batch workload separately on the idle
+18-CPU Apple Silicon reference host. Use the same Ptah manifest, independent
+oracle, archive and frozen starting load limit as above. The baseline uses
+the private gopls daemon. The candidate runs the extracted broker with
+`--engine --share-packages --no-artifact-store`. Each of its ten clients
+sends an atomic definition and references request through `mcp --indexed`.
+The broker must have zero editor and native sessions. The comparison
+checks the ten indexed clients and contexts, the running executable digest,
+the saved answers and the five alternating pairs. Each arm gets its own
+copy of both prepared Go caches.
+
+```sh
+python3 scripts/scale_agent_worktrees_darwin.py ptah --engine-batch \
+  --go "$sdk_go" --prepared "$fixture" --oracle "$oracle" --broker "$broker" \
+  --backend "$backend" --manifest "$backend_manifest" --arms indexed-batch shared-gopls \
+  --contexts 10 --rounds 8 --repetitions 5 --worktree-state diverged \
+  --max-reference-load1 "$reference_load_limit" --output "$batch"
+python3 scripts/scale_engine_navigation_report.py "$batch" --engine-batch \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$batch_summary"
+```
+
+The `pairedWarmBatch` section retains the absolute nearest-rank p50 and
+p95 of 80 requests per arm and the ratios for all five rounds. Each
+median ratio must be at most 110%. The two percentiles have separate
+verdicts. A missing pair blocks both medians. A failed operation fails the
+recording. Measure LSP memory and first answer time in their own run.
+
+### Checking individual indexed operations
+
+For #251, keep each Ptah recording separate by host, worktree state
+(`identical` or `diverged`), operation (`definition` or `references`),
+concurrency (`1` or `8` per agent) and artifact store (`default` or `off`).
+Use the same reference hosts, load limits, warm cache copies, standalone
+ZIP and oracle as for the batch comparisons. On Linux run
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah --extended --scenarios saved --repeats 5 \
+  --go "$sdk_go" --prepared "$fixture" --oracle "$oracle" --broker "$broker" \
+  --backend "$backend" --manifest "$backend_manifest" --arms indexed-mcp shared-gopls \
+  --contexts 10 --worktree-state "$state" --engine-single "$store" \
+  --operation "$operation" --rounds "$inflight" --max-reference-load1 "$reference_load_limit" \
+  --output "$calls"
+```
+
+On macOS use `scripts/scale_agent_worktrees_darwin.py` and replace
+`--extended --scenarios saved --repeats 5` with `--repetitions 5`.
+Verify each recording against the selected operation, concurrency and store.
+
+```sh
+python3 scripts/scale_engine_navigation_report.py "$calls" \
+  --engine-single "$store" --operation "$operation" --rounds "$inflight" \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$calls_summary"
+```
+
+Each agent verifies two initial query pairs before the ten agents start
+together. Each sends its full set of single requests on one connection
+before reading replies. The default run must save artifacts in its fresh
+runtime directory and finish with an idle writer, no dropped saves and no store errors.
+The control explicitly disables the store. Both use `mcp --indexed` with
+zero embedded editor or native sessions.
+
+The `singleOperation` gate takes the nearest-rank p95 of all 50 or 400
+warm calls per arm across five alternating pairs. Only the indexed p95
+must be at most 300 ms. Each trial retains its absolute p50 and p95 and
+its ratios to shared gopls. A missing pair blocks the pooled result.
+A failed call fails the recording. The batch comparison for #228 and the
+LSP memory comparison each require their own recording.
 
 ## Corpora
 

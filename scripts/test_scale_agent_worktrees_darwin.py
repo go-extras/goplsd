@@ -145,6 +145,12 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 with self.assertRaises(KeyboardInterrupt):
                     self.run_failure(seed=False, interrupt_phase=phase)
 
+    def test_insufficient_headroom_blocks_before_the_product_starts(self):
+        with mock.patch.object(agent_scale, "descriptor_headroom", return_value=49999):
+            with self.assertRaisesRegex(agent_scale.benchmark.ReferenceBlocked, "49999 free, need 50000"):
+                with agent_scale.product_guard(None, None):
+                    self.fail("guard admitted a measurement without descriptor headroom")
+
     def test_oracle_must_match_the_default_analysis_target(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "oracle.json"
@@ -153,6 +159,68 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             with mock.patch.object(agent_scale.oracle, "verify_prepared", return_value={"manifestSHA256": "fixture"}):
                 with self.assertRaisesRegex(ValueError, "prepared corpus and oracle differ"):
                     agent_scale.evaluate(args)
+
+    def test_single_engine_schedule_selects_the_indexed_pair(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = ["measure", "ptah", "--prepared", work, "--oracle", "oracle.json", "--output", str(Path(work) / "out"),
+                    "--broker", "broker", "--backend", "gopls", "--manifest", "manifest.json", "--go", "go",
+                    "--engine-single", "default", "--operation", "references", "--rounds", "8",
+                    "--arms", "indexed-mcp", "shared-gopls", "--max-reference-load1", "4.5"]
+            with (mock.patch.object(agent_scale.scale, "absolute_program", side_effect=Path),
+                  mock.patch.object(agent_scale.scale, "resolve_go", side_effect=Path),
+                  mock.patch.object(agent_scale.resource, "setrlimit"),
+                  mock.patch.object(agent_scale, "evaluate") as evaluate,
+                  mock.patch("sys.argv", args)):
+                agent_scale.main()
+                run, = evaluate.call_args.args
+                self.assertTrue(run.engine and run.extended)
+                self.assertEqual(run.engine_single, "default")
+                for flag in (["--contexts", "5"], ["--repetitions", "1"], ["--cold-build-cache"],
+                             ["--arms", "indexed-batch", "shared-gopls"], ["--seed-clean-base"]):
+                    with (self.subTest(flag=flag), mock.patch("sys.argv", args + flag),
+                          mock.patch("sys.stderr"), self.assertRaises(SystemExit) as exc):
+                        agent_scale.main()
+                    self.assertEqual(exc.exception.code, 2)
+                evaluate.assert_called_once()
+
+    def test_engine_batch_records_nearest_ranks_for_both_arms(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prepared = Path(directory)
+            config = prepared / "repository" / ".git" / "config"
+            config.parent.mkdir(parents=True)
+            config.write_text("[core]\n\trepositoryformatversion = 0\n")
+            targets = [[SimpleNamespace(root=prepared, offset=8 * i)] * 2 for i in range(10)]
+            args = SimpleNamespace(backend=prepared / "backend", go=prepared / "go", runtime_parent=prepared,
+                                   footprint_limit_gib=1, maximum_fd_drop=100, start_fd_floor=100, stop_fd_floor=50,
+                                   engine_batch=True, rounds=8)
+            benchmark = agent_scale.benchmark
+            service = dict(indexedContexts=10, nativeBackends=0, nativeSessions=0, editorSessions=0)
+
+            def burst(_client, target, rounds):
+                return [{"ms": 80 - target[0].offset - i} for i in range(rounds)]
+
+            with (
+                mock.patch.object(agent_scale, "descriptor_headroom", return_value=1000),
+                mock.patch.object(agent_scale, "ProductTree", self.Tree),
+                mock.patch.object(agent_scale, "guard_product", side_effect=lambda *a: a[2].update(validProductSamples=1)),
+                mock.patch.object(agent_scale.oracle, "environment", return_value={}),
+                mock.patch.object(benchmark, "reference_start", return_value=(0, 0, 0)),
+                mock.patch.object(benchmark, "product", return_value=contextlib.nullcontext()),
+                mock.patch.object(benchmark, "agent", side_effect=lambda *a: contextlib.nullcontext(
+                    SimpleNamespace(initialize=lambda: (1, 2)))),
+                mock.patch.object(benchmark, "observe_query", return_value={"ms": 1}),
+                mock.patch.object(benchmark, "burst", side_effect=burst),
+                mock.patch.object(benchmark, "service_state", return_value=service),
+                mock.patch.object(benchmark, "indexed_engine_state", return_value={}),
+                mock.patch.object(agent_scale.time, "sleep"),
+            ):
+                for arm in (benchmark.INDEXED_BATCH, benchmark.SHARED):
+                    with self.subTest(arm=arm):
+                        row = agent_scale.run_cell(args, arm, targets, prepared, None)
+                        self.assertEqual((row["warmP50Ms"], row["warmP95Ms"]), (40, 76))
+                args.engine_batch = False
+                row = agent_scale.run_cell(args, benchmark.SHARED, targets, prepared, None)
+                self.assertEqual(row["warmP50Ms"], 40.5)
 
     def test_store_operation_burst_keeps_the_guard_and_workload_counts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -278,6 +346,44 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                     agent_scale.evaluate(args)
             run.assert_called_once()
 
+    def test_standalone_batch_records_failed_broker_verification_before_stopping(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            fixture = {"corpus": "ptah", "manifestSHA256": "fixture"}
+            args = SimpleNamespace(
+                corpus="ptah", prepared=base, oracle=base / "oracle.json", output=base / "raw.json",
+                go="go", broker="goplsd", backend="gopls", manifest=base / "manifest",
+                contexts=10, rounds=8, repetitions=5, arms=[agent_scale.benchmark.INDEXED_BATCH, agent_scale.benchmark.SHARED],
+                engine_batch=True, max_reference_load1=1.5, worktree_state="diverged", seed_clean_base=False,
+                operation=None, resume=False,
+            )
+            args.oracle.write_text(json.dumps({**fixture, "tools": {}, "variants": {"identical": {}}}))
+            with (
+                mock.patch.object(agent_scale.oracle, "verify_prepared", return_value=fixture),
+                mock.patch.object(agent_scale.oracle, "query_fixture", return_value={}),
+                mock.patch.object(agent_scale.oracle, "validate_tools"),
+                mock.patch.object(agent_scale, "system_record", return_value={}),
+                mock.patch.object(agent_scale, "executable_record", return_value={"sha256": "b" * 64}),
+                mock.patch.object(agent_scale.scale, "host_info", return_value={}),
+                mock.patch.object(agent_scale.scale, "run", return_value="go version"),
+                mock.patch.object(agent_scale.scale, "digest", return_value="digest"),
+                mock.patch.object(agent_scale, "worktree_targets", side_effect=lambda *a: contextlib.nullcontext(([], None))),
+                mock.patch.object(agent_scale, "run_cell", side_effect=ValueError("changed broker")) as run,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "changed broker"):
+                    agent_scale.evaluate(args)
+                self.assertTrue(args.engine and args.isolated_go_caches)
+                self.assertEqual(args.broker_sha256, "b" * 64)
+                raw = json.loads(args.output.read_text())
+                self.assertIs(raw["engineBatch"], True)
+                self.assertNotIn("pairedEngineFootprint", raw)
+                self.assertEqual(raw["observations"][0]["failure"], "changed broker")
+                args.resume = True
+                with self.assertRaisesRegex(RuntimeError, "changed broker"):
+                    agent_scale.evaluate(args)
+                self.assertEqual([call.args[1] for call in run.call_args_list], args.arms)
+                self.assertEqual(len(json.loads(args.output.read_text())["observations"]), 2)
+
     def test_paired_footprint_requires_a_valid_observation_for_every_arm_and_round(self):
         shared, engine = agent_scale.benchmark.SHARED, agent_scale.benchmark.ENGINE
         rows = [
@@ -302,10 +408,12 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             args = SimpleNamespace(
                 backend=prepared / "backend", go=prepared / "go", runtime_parent=prepared,
                 footprint_limit_gib=1, maximum_fd_drop=100, start_fd_floor=100, stop_fd_floor=50,
-                rounds=1, isolated_go_caches=True, cold_build_cache=True,
+                rounds=1, isolated_go_caches=True, cold_build_cache=True, broker_sha256="d" * 64,
+                arms=[agent_scale.benchmark.ENGINE], max_reference_load1=None, timeout=1,
             )
             arm = agent_scale.benchmark.ENGINE
             engine = {"engine": "embedded", "sessions": {"editors": 1, "opened": 0}, "work": {"checks": 2}}
+            identity = "embedded:github.com/go-extras/golang-tools/gopls@v0.24.0-goplsd.14:go1.27.5:sha256:" + args.broker_sha256
             with (
                 mock.patch.object(agent_scale, "descriptor_headroom", return_value=1000),
                 mock.patch.object(agent_scale, "ProductTree", self.Tree),
@@ -315,7 +423,8 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                     SimpleNamespace(initialize=lambda: (1, 2)))),
                 mock.patch.object(agent_scale.benchmark, "observe_query", return_value={"ms": 10}),
                 mock.patch.object(agent_scale.benchmark.shared, "seed_caches") as seed,
-                mock.patch.object(agent_scale.benchmark, "engine_state", return_value=engine) as state,
+                mock.patch.object(agent_scale.benchmark.scale_request_path, "control",
+                                  return_value={"backendProcesses": engine, "backend": identity}) as control,
                 mock.patch.object(agent_scale.time, "sleep"),
             ):
                 row = agent_scale.run_cell(args, arm, targets, prepared, None)
@@ -324,8 +433,9 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             seed.assert_called_once_with(prepared, runtime, build=False)
             self.assertEqual(env["GOCACHE"], str(runtime / "gocache"))
             self.assertEqual(env["GOMODCACHE"], str(runtime / "modcache"))
-            state.assert_called_once_with(args, runtime, env, 1)
-            self.assertEqual(row["engine"], engine)
+            control.assert_called_once_with(args, runtime, env, "status")
+            self.assertEqual(row["engine"], dict(engine, brokerSHA256=args.broker_sha256))
+            self.assertEqual(len(row["referenceLoadBefore"]), 3)
             self.assertIn("firstCorrectMs", row["initial"][0])
 
 

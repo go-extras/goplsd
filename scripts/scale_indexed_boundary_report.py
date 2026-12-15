@@ -72,16 +72,18 @@ def verify_broker(raw, candidate_revision, archive, sha256):
     return {"archiveSHA256": sha256, "forkModules": package["engine"]["modules"]}
 
 
+def answer_digests(answers, queries, case):
+    results = answers["variants"][case]["answers"]
+    if len(results) != len(queries) or any(
+        not isinstance(answer, dict) or set(answer) != set(query["operations"])
+        for query, answer in zip(queries, results, strict=True)
+    ):
+        raise ValueError("the oracle must cover every frozen query and operation")
+    return [scale.semantic_digest(answer) for answer in results]
+
+
 def verify_answers(rows, answers, protocol, queries):
-    digests = {}
-    for case in ENGINE_CPU_LIMITS:
-        results = answers["variants"][case]["answers"]
-        if len(results) != len(queries) or any(
-            not isinstance(answer, dict) or set(answer) != set(query["operations"])
-            for query, answer in zip(queries, results, strict=True)
-        ):
-            raise ValueError("the oracle must cover every frozen query and operation")
-        digests[case] = [scale.semantic_digest(answer) for answer in results]
+    digests = {case: answer_digests(answers, queries, case) for case in ENGINE_CPU_LIMITS}
     initial = digests["identical"]
 
     def verify(samples, expected):
@@ -153,7 +155,7 @@ def verify_sessions(raw, rows, initial):
                 raise ValueError("the engine observation must identify the measured broker")
 
 
-def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=None, sha256=None):
+def verify_inputs(raw, oracle_path, backend_manifest):
     """Reconstruct the frozen workload independently of the caller's environment."""
     fixture = raw["fixture"]
     corpus = fixture["corpus"]
@@ -170,7 +172,6 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
     profile = plan["profile"]
     answers = scale.read_manifest(oracle_path)
     backend = scale.read_manifest(backend_manifest)
-    expected_arms = {boundary.benchmark.ENGINE, boundary.benchmark.SHARED}
     tools = raw["tools"]
     if (
         fixture["manifestSHA256"] not in manifests
@@ -196,6 +197,15 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
         or raw["profile"] != profile["environment"]
     ):
         raise ValueError(f"fixture, oracle, profile, and tools must match the frozen {corpus} plan")
+    return answers, protocol, source
+
+
+def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=None, sha256=None):
+    answers, protocol, source = verify_inputs(raw, oracle_path, backend_manifest)
+    fixture = raw["fixture"]
+    corpus = fixture["corpus"]
+    tools = raw["tools"]
+    expected_arms = {boundary.benchmark.ENGINE, boundary.benchmark.SHARED}
     if raw["format"] not in (1, 2) or (archive is not None and raw["format"] != 2):
         raise ValueError("standalone qualification requires observations with running broker digests")
     package = verify_broker(raw, candidate_revision, archive, sha256)

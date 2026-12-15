@@ -146,7 +146,7 @@ def guard_product(tree, stop, record, start_free, backend, disk):
 def product_guard(tree, backend, *, start_floor=50000, stop_floor=40000, maximum_drop=10000, footprint_gib=32):
     start_free = descriptor_headroom()
     if start_free < start_floor:
-        raise RuntimeError("insufficient system file-descriptor headroom")
+        raise benchmark.ReferenceBlocked(f"insufficient system file-descriptor headroom: {start_free} free, need {start_floor}")
     record = {
         "startFree": start_free,
         "minSampledFree": start_free,
@@ -245,6 +245,9 @@ def run_cell(args, arm, probes, prepared, seed_probes):
             GOPLSD_RESEARCH_DISPOSABLE_ROOT=str(prepared / "repository"),
             GOPLSD_RESEARCH_PRISTINE_CONFIG=(prepared / "repository" / ".git" / "config").read_text(),
         )
+        before = None
+        if benchmark.ENGINE in getattr(args, "arms", ()) or benchmark.indexed_engine(args):
+            before = benchmark.reference_start(args, env, arm)
         tree = ProductTree(args.backend)
         try:
             with contextlib.ExitStack() as stack:
@@ -289,9 +292,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                         phase = "client-initialize"
                         handshake, ready = client.initialize()
                         phase = "client-query"
-                        answers = [benchmark.observe_query(client, target[0])]
-                        first_correct = scale_worktrees.ms(started)
-                        answers.extend(benchmark.observe_query(client, probe) for probe in target[1:])
+                        answers, first_correct = benchmark.initial_queries(client, target, started)
                     except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
                         return failed_cell(
                             args, arm, probes, tree, runtime, env, guard, seed, clients,
@@ -309,7 +310,9 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                 attach_cpu = tree.read(False)["cpuSeconds"] - cpu_before
                 attach_start = cpu_before
                 cpu_before = tree.read(False)["cpuSeconds"]
-                if arm in benchmark.STORE_ARMS:
+                track_store = arm in benchmark.STORE_ARMS or (
+                    arm == benchmark.INDEXED and getattr(args, "engine_single", None) == "default")
+                if track_store:
                     store_before = benchmark.service_state(args, runtime, env).get("artifactStore")
                 started = time.monotonic_ns()
                 try:
@@ -333,7 +336,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                     )
                 warm_wall = (time.monotonic_ns() - started) / 1e6
                 warm_cpu = tree.read(False)["cpuSeconds"] - cpu_before
-                if arm in benchmark.STORE_ARMS:
+                if track_store:
                     store_after = benchmark.service_state(args, runtime, env).get("artifactStore")
                 time.sleep(1)
                 steady = []
@@ -351,8 +354,17 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                     or service["editorSessions"]
                 ):
                     raise ValueError("unexpected indexed product topology")
-                engine = benchmark.engine_state(args, runtime, env, len(clients)) if arm == benchmark.ENGINE else None
-                values = [query["ms"] for client in warm for query in client]
+                engine = None
+                if arm == benchmark.ENGINE:
+                    engine = benchmark.engine_state(args, runtime, env, len(clients), broker_sha256=args.broker_sha256)
+                elif arm in benchmark.INDEXED_ARMS and benchmark.indexed_engine(args):
+                    engine = benchmark.indexed_engine_state(args, runtime, env, service, len(clients))
+                if benchmark.indexed_engine(args):
+                    p50, p95 = benchmark.warm_percentiles(warm)
+                else:
+                    values = sorted(query["ms"] for client in warm for query in client)
+                    p50, p95 = statistics.median(values), values[int(0.95 * (len(values) - 1))]
+                warm_count = sum(map(len, warm))
                 row = {
                     "mode": arm,
                     "requestedAgentClients": len(probes),
@@ -365,8 +377,8 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                     "warm": warm,
                     "warmWallMs": warm_wall,
                     "warmTreeCPUSeconds": warm_cpu,
-                    "warmP50Ms": statistics.median(values),
-                    "warmP95Ms": sorted(values)[int(0.95 * (len(values) - 1))],
+                    "warmP50Ms": p50,
+                    "warmP95Ms": p95,
                     "steady": steady,
                     "steadyPhysicalFootprintBytes": statistics.median(memory),
                     "sampledPeakPhysicalFootprintBytes": max(
@@ -374,13 +386,15 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                     ),
                     "service": service,
                     "descriptorGuard": guard,
-                    "verifiedQueryPairs": sum(len(item["queries"]) for item in initial) + (0 if operation else len(values)),
+                    "verifiedQueryPairs": sum(len(item["queries"]) for item in initial) + (0 if operation else warm_count),
                 }
+                if before is not None:
+                    row["referenceLoadBefore"] = list(before)
                 if operation:
-                    row["verifiedOperations"] = len(values)
+                    row["verifiedOperations"] = warm_count
                 if engine is not None:
                     row["engine"] = engine
-                if arm in benchmark.STORE_ARMS:
+                if track_store:
                     row["artifactStoreAroundWarm"] = {"before": store_before, "after": store_after}
                     # Writer activity can extend past the footprint samples.
                     # Confirm the save after capturing every timed phase.
@@ -407,7 +421,7 @@ def worktree_targets(args, prepared, fixture, expected):
         return
 
     revision = oracle.verify_prepared(prepared, args.corpus, go=args.go)["revision"]
-    with oracle.diverged_worktrees(prepared, args.go, revision, args.contexts) as roots:
+    with oracle.diverged_worktrees(prepared, args.go, revision, args.contexts, corpus=args.corpus) as roots:
         targets = [benchmark.shared.probes(root, fixture, expected) for root in roots]
         seed = benchmark.shared.probes(prepared / "w01", fixture, expected) if args.seed_clean_base else None
         yield targets, seed
@@ -438,7 +452,9 @@ def evaluate(args):
         raise ValueError("prepared corpus and oracle differ")
     oracle.validate_tools(args, exact=True, expected=expected["tools"])
     args.workspace = fixture.get("workspace", False)
-    engine_run = benchmark.ENGINE in args.arms
+    engine_run = benchmark.ENGINE in args.arms or benchmark.indexed_engine(args)
+    if benchmark.indexed_engine(args):
+        args.engine = True
     args.cold_build_cache = getattr(args, "cold_build_cache", False)
     args.isolated_go_caches = engine_run or args.cold_build_cache
     header = {
@@ -472,28 +488,30 @@ def evaluate(args):
         "arms": args.arms,
         "worktreeState": args.worktree_state,
         "seedCleanBase": args.seed_clean_base,
-        "divergedChanges": {
-            "modifiedFiles": [relative for relative, _ in oracle.DIVERGED_FILES] if args.worktree_state == "diverged" else [],
-            "newFile": oracle.DIVERGED_NEW_FILE if args.worktree_state == "diverged" else None,
-            "uniquePerWorktree": args.worktree_state == "diverged",
-        },
+        "divergedChanges": {"modifiedFiles": [], "newFile": None, "uniquePerWorktree": False},
         "observations": [],
     }
+    if getattr(args, "engine_batch", False):
+        header["engineBatch"] = True
+    if getattr(args, "engine_single", None):
+        header.update(engineSingle=args.engine_single, warmSchedule="simultaneous-per-agent")
     if args.isolated_go_caches:
         header["cache"].update(
             goBuild="empty per observation" if args.cold_build_cache else "per-observation copy of prepared cache",
             goModule="per-observation copy of prepared offline cache",
         )
     if engine_run:
+        args.broker_sha256 = header["tools"]["broker"]["sha256"]
         header.update(host=scale.host_info(), analysisProfile=dict(oracle.manifest()["profile"]["environment"],
-                                                                  GOMAXPROCS="4"), oracleSmoke=expected.get("smoke", False))
+                                                                  GOMAXPROCS="4"), oracleSmoke=expected.get("smoke", False),
+                      maxReferenceLoad1Before=args.max_reference_load1)
     if args.worktree_state == "diverged":
-        header["divergedChanges"]["fixtureBuilderSHA256"] = scale.digest(Path(oracle.__file__))
+        header["divergedChanges"] = oracle.diverged_changes(args.corpus, args.contexts)
     if args.resume:
         result = json.loads(args.output.read_text())
-        if {key: result.get(key) for key in header if key != "observations"} != {
-            key: value for key, value in header.items() if key != "observations"
-        }:
+        if (result.get("engineSingle") != header.get("engineSingle")
+                or result.get("engineBatch", False) is not header.get("engineBatch", False)
+                or any(result.get(key) != value for key, value in header.items() if key != "observations")):
             raise ValueError("resume output does not match this experiment")
     else:
         result = header
@@ -506,20 +524,31 @@ def evaluate(args):
                 if (repeat, arm) in completed:
                     continue
                 print(f"repeat {repeat + 1}/{args.repetitions} {arm}", flush=True)
-                limit = header["maxReferenceLoad1"]
+                limit = header["maxReferenceLoad1"] if not engine_run else None
                 load_before = (os.getloadavg() if limit is None else
                                acceptance_runtime.reference_start(limit, args.timeout, arm))
-                row = run_cell(args, arm, targets, args.prepared, seed_probes)
+                try:
+                    row = run_cell(args, arm, targets, args.prepared, seed_probes)
+                except benchmark.ReferenceBlocked as exc:
+                    row = {"mode": arm, "failurePhase": "reference-preflight", "failure": str(exc)}
+                except scale.MEASUREMENT_ERRORS as exc:
+                    if not engine_run:
+                        raise
+                    # Keep post-query failures (including a changed broker) across --resume.
+                    row = {"mode": arm, "failurePhase": "observation", **scale_worktrees.failure(exc)}
                 row["repeat"] = repeat
                 row["hostLoadBefore"] = load_before
                 row["hostLoadAfter"] = os.getloadavg()
                 result["observations"].append(row)
-                if engine_run and benchmark.SHARED in args.arms:
+                if benchmark.ENGINE in args.arms and benchmark.SHARED in args.arms:
                     result["pairedEngineFootprint"] = paired_engine_footprint(result["observations"], args.repetitions)
                 pending = args.output.with_suffix(".pending")
                 pending.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
                 pending.replace(args.output)
-                if row.get("failurePhase") == "resource-guard":
+                if row.get("failurePhase") == "reference-preflight":
+                    print(f"BLOCKED: {row['failure']}", flush=True)
+                    raise SystemExit(3)
+                if row.get("failurePhase") in ("resource-guard", "observation"):
                     raise RuntimeError(f"{arm}: {row['failure']}")
                 if "failure" in row:
                     print(f"{arm} FAIL admitted={row['agentClients']}/{row['requestedAgentClients']} "
@@ -541,6 +570,7 @@ def main():
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--arms", nargs="+", choices=(*ARMS, *benchmark.STORE_ARMS, benchmark.ENGINE), default=list(ARMS))
+    benchmark.engine_options(parser)
     parser.add_argument("--contexts", type=int, default=10)
     parser.add_argument("--repetitions", type=int, default=5)
     parser.add_argument("--rounds", type=int, default=8)
@@ -571,6 +601,18 @@ def main():
         parser.error("select unique arms")
     if args.operation and any(arm not in OPERATION_ARMS for arm in args.arms):
         parser.error("--operation requires single-query or direct gopls arms")
+    if args.engine_single:
+        benchmark.validate_single_schedule(parser, args, mac=True)
+    elif args.engine_batch:
+        if (args.corpus != "ptah" or set(args.arms) != {benchmark.INDEXED_BATCH, benchmark.SHARED}
+                or args.worktree_state != "diverged" or args.seed_clean_base or args.cold_build_cache
+                or (args.contexts, args.rounds, args.repetitions) != (10, 8, 5)
+                or args.max_reference_load1 is None or args.trace_log):
+            parser.error("--engine-batch requires the diverged Ptah batch pair with warm caches and a load limit")
+    elif args.max_reference_load1 is not None and benchmark.ENGINE not in args.arms:
+        parser.error("--max-reference-load1 requires a shared-engine comparison")
+    if args.worktree_state == "diverged" and args.corpus not in oracle.ATTACH_EDITS:
+        parser.error("diverged worktrees require a frozen edit plan")
     if args.seed_clean_base and args.worktree_state != "diverged":
         parser.error("--seed-clean-base requires --worktree-state=diverged")
     if args.cold_build_cache and args.seed_clean_base:

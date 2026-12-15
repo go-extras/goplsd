@@ -16,6 +16,7 @@ MIB = 1 << 20
 STYLE = {
     "independent-gopls": ("Independent gopls", "#526695", "o"),
     "shared-gopls": ("Shared gopls", "#b65f16", "s"),
+    benchmark.ENGINE: ("goplsd shared engine (LSP)", "#396daa", "P"),
     "indexed-mcp": ("goplsd indexed MCP", "#0b796e", "D"),
     "indexed-batch": ("goplsd indexed batch", "#946538", "X"),
     "indexed-snapshot": ("goplsd published snapshot", "#80509b", "s"),
@@ -45,6 +46,104 @@ def cell_percentile(row, fraction):
 
 def cell_p95(row):
     return cell_percentile(row, .95)
+
+
+def is_sha256(value):
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
+def validate_indexed_clients(row, storage="off"):
+    service = row.get("service")
+    counts = {"indexedContexts": 10, "mcpClients": 10, "nativeBackends": 0, "nativeSessions": 0, "editorSessions": 0}
+    if (not isinstance(service, dict)
+            or any(type(service.get(key)) is not int or service[key] != count for key, count in counts.items())):
+        raise ValueError("expected ten indexed clients without native sessions")
+    benchmark.validate_indexed_store(service, storage)
+
+
+def indexed_engine_mode(raw, row, arm):
+    batch, single = raw.get("engineBatch", False), raw.get("engineSingle")
+    if type(batch) is not bool or single is not None and (batch or single not in ("default", "off")):
+        raise ValueError("invalid indexed engine mode")
+    if single:
+        schedule = raw.get("samples", raw)
+        if (schedule.get("operation") not in benchmark.oracle.OPERATIONS
+                or schedule.get("warmSchedule") != "simultaneous-per-agent"):
+            raise ValueError("unexpected indexed engine operation schedule")
+    if arm in benchmark.INDEXED_ARMS and not (batch or single) and row.get("engine") is not None:
+        raise ValueError("indexed engine status disagrees with the recording header")
+    return batch or single is not None
+
+
+def paired_warm_batch(raw):
+    """Reduce only the five alternating Ptah batch pairs from one recording.
+
+    This compares latency, leaving host eligibility and qualification of
+    the build and oracle to the campaign. An LSP pair is never an MCP batch.
+    """
+    mac = raw["platform"]["os"] == "darwin"
+    if mac:
+        schedule = (raw["contexts"] == 10 and raw["clientsPerContext"] == 1
+                    and raw["roundsPerContext"] == 8 and raw["repetitions"] == 5
+                    and raw.get("operation") is None and not raw.get("seedCleanBase")
+                    and raw["sourceScope"] == "saved non-test Go packages")
+    else:
+        samples = raw["samples"]
+        schedule = (raw["platform"]["os"] == "Linux" and raw["requestedContexts"] == [10]
+                    and raw["scenarios"] == ["saved"] and raw["repeats"] == 5
+                    and samples["warmRoundsPerContext"] == 8 and samples["clientsPerWorktree"] == 1
+                    and samples.get("operation") is None and samples["warmSchedule"] == "sequential-per-agent"
+                    and raw["variant"] == "identical" and not raw.get("saveVariant")
+                    and not raw["smoke"] and not raw["indexTests"] and not raw.get("afterRestart"))
+    fixture = raw["fixture"]
+    ptah = json.loads(benchmark.oracle.BASE_MANIFEST.read_text(encoding="utf-8"))["corpora"]["ptah"]
+    arms = raw["arms"]
+    rows = raw["observations"]
+    if (not schedule or raw.get("engineSingle") is not None or fixture["corpus"] != "ptah" or fixture["revision"] != ptah["revision"]
+            or fixture.get("analysisTarget") or raw["worktreeState"] not in ("identical", "diverged")
+            or sorted(arms) != sorted((benchmark.INDEXED_BATCH, benchmark.SHARED)) or len(rows) != 10):
+        raise ValueError("paired batch latency requires the ten-worktree Ptah schedule")
+    pairs = []
+    expected = None
+    for repeat in range(5):
+        order = arms if repeat % 2 == 0 else arms[::-1]
+        cells = {}
+        for arm, row in zip(order, rows[2 * repeat:2 * repeat + 2], strict=True):
+            if (row["mode" if mac else "arm"] != arm or row["repeat"] != repeat or "failure" in row
+                    or not mac and (not row["complete"] or row["contexts"] != 10 or row["scenario"] != "saved")):
+                raise ValueError("expected five complete alternating batch pairs in execution order")
+            if indexed_engine_mode(raw, row, arm):
+                broker = raw.get("tools", {}).get("broker", {}).get("sha256") if mac else raw.get("brokerSHA256")
+                validate_indexed_engine(row, arm, broker)
+            elif arm == benchmark.INDEXED_BATCH:
+                validate_indexed_clients(row)
+            if (len(row["initial"]) != 10 or len(row["warm"]) != 10
+                    or mac and (row["agentClients"] != 10 or row["editors"] or row.get("seed") is not None)
+                    or not mac and row.get("oomKills")):
+                raise ValueError("incomplete batch clients")
+            for initial, warm in zip(row["initial"], row["warm"], strict=True):
+                answers = [sample["answerSHA256"] for sample in initial["queries" if mac else "pairs"]]
+                if expected is None:
+                    expected = answers
+                if (len(answers) != 2 or answers != expected or any(not is_sha256(value) for value in answers)
+                        or [sample["answerSHA256"] for sample in warm] != expected * 4):
+                    raise ValueError("batch answers differ from the initial probes or the other clients")
+                if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+                       for value in (sample["ms"] for sample in warm)):
+                    raise ValueError("batch latencies must be finite and positive")
+            p50, p95 = benchmark.warm_percentiles(row["warm"])
+            cells[arm] = {"p50Ms": p50, "p95Ms": p95,
+                          "hostLoadBefore": row.get("hostLoadBefore"), "hostLoadAfter": row.get("hostLoadAfter")}
+        ratios = {key: cells[benchmark.INDEXED_BATCH][key + "Ms"] / cells[benchmark.SHARED][key + "Ms"]
+                  for key in ("p50", "p95")}
+        if not all(math.isfinite(value) for value in ratios.values()):
+            raise ValueError("the batch latency ratio must be finite")
+        pairs.append({"repeat": repeat, "order": order, "cells": cells, "ratios": ratios})
+    result = {"pairs": pairs, "worktreeState": raw["worktreeState"]}
+    for percentile in ("p50", "p95"):
+        median = statistics.median(pair["ratios"][percentile] for pair in pairs)
+        result[percentile] = {"medianRatio": median, "maxRatio": 1.10, "status": "PASS" if median <= 1.10 else "FAIL"}
+    return result
 
 
 def restored(row):
@@ -143,6 +242,36 @@ def validate_queries(initial_rows, warm_rows, rounds, operation):
                 raise ValueError("warm answer digests differ from verified first answers")
 
 
+def process_sample_matches(sample, roots):
+    return (isinstance(sample, dict) and type(sample.get("rootProcessCount")) is int and sample["rootProcessCount"] == roots
+            and type(sample.get("processCount")) is int and sample["processCount"] >= roots)
+
+
+def validate_engine_samples(row, clients, broker_sha256, *, indexed=False):
+    # Both protocols retain one launcher per agent. Only LSP opens editor sessions.
+    engine = benchmark.validate_engine_state(row.get("engine"), 0 if indexed else clients)
+    if not is_sha256(broker_sha256) or engine.get("brokerSHA256") != broker_sha256:
+        raise ValueError("the engine observation must identify the measured broker")
+    roots = 1 + clients
+    if not row.get("steady") or not all(process_sample_matches(sample, roots) for sample in row["steady"]):
+        raise ValueError("the shared engine needs the broker and every client launcher")
+
+
+def validate_indexed_engine(row, arm, broker_sha256, *, single=None):
+    """Check the process evidence even when summarizing without the standalone archive."""
+    if not isinstance(row.get("steady"), list) or len(row["steady"]) != 5:
+        raise ValueError("expected five indexed engine process samples")
+    if arm == benchmark.SHARED:
+        if (row.get("engine") is not None or row.get("service") is not None
+                or not all(process_sample_matches(s, 1) for s in row["steady"])):
+            raise ValueError("expected one shared gopls process root")
+    elif arm == (benchmark.INDEXED if single else benchmark.INDEXED_BATCH):
+        validate_indexed_clients(row, single or "off")
+        validate_engine_samples(row, 10, broker_sha256, indexed=True)
+    else:
+        raise ValueError("unexpected indexed engine arm")
+
+
 def validated(row, raw):
     count = row["contexts"]
     rounds = raw["samples"]["warmRoundsPerContext"]
@@ -153,6 +282,15 @@ def validated(row, raw):
             or (mixed and len(row["editor"]["warmOverlayMs"]) != rounds)):
         raise ValueError("complete observation has an incomplete workload")
     validate_queries(row["initial"], row["warm"], rounds, operation)
+    if indexed_engine_mode(raw, row, row["arm"]):
+        validate_indexed_engine(row, row["arm"], raw.get("brokerSHA256"), single=raw.get("engineSingle"))
+    elif row["arm"] == benchmark.ENGINE:
+        validate_engine_samples(row, clients + int(mixed), raw.get("brokerSHA256"))
+    else:
+        roots = (1 + clients + int(mixed) if row["arm"] in benchmark.INDEXED_ARMS
+                 else {benchmark.SHARED: 1, "independent-gopls": count + int(mixed)}[row["arm"]])
+        if any(sample["rootProcessCount"] is not None and sample["rootProcessCount"] != roots for sample in row["steady"]):
+            raise ValueError("steady PSS sampling missed a product root")
     memory = [sample["pssBytes"] for sample in row["steady"]]
     median = statistics.median(memory) if memory and None not in memory else None
     if median != row["steadyPSSBytes"] or (median is not None and row["peakPSSBytes"] < max(memory)):
@@ -161,10 +299,6 @@ def validated(row, raw):
             not sample.get("pssByRoleBytes") or sum(sample["pssByRoleBytes"].values()) != sample["pssBytes"]
             for sample in row["steady"] if sample["pssBytes"] is not None):
         raise ValueError("memory attribution does not add up to the measured tree")
-    roots = (1 + clients + int(mixed) if row["arm"] in benchmark.INDEXED_ARMS
-             else {benchmark.SHARED: 1, "independent-gopls": count + int(mixed)}[row["arm"]])
-    if any(sample["rootProcessCount"] is not None and sample["rootProcessCount"] != roots for sample in row["steady"]):
-        raise ValueError("steady PSS sampling missed a product root")
     if raw.get("saveVariant") and ("firstCorrectMs" not in row.get("save", {}) or not row["save"].get("answerSHA256")):
         raise ValueError("complete observation has no verified post-save answer")
     if raw.get("saveVariant") == "module-comment-reconnect":
@@ -209,11 +343,14 @@ def summarize(raw):
                      "warmWallSeconds": distribution(row["warmWallMs"] / 1000 for row in passed),
                      "warmCPUSeconds": distribution(row["warmCPUSeconds"] for row in passed),
                      "processes": distribution(sample["processCount"] for row in passed for sample in row["steady"])}
+        if arm == benchmark.ENGINE and passed:
+            summary["brokerSHA256"] = raw["brokerSHA256"]
+        percentiles = [benchmark.warm_percentiles(row["warm"]) for row in passed]
         if operation:
             summary["warmOperationMs"] = distribution(queries, latency=True)
             # The agents of a cell query at once, so its requests are slow or
             # fast together; this statistic treats the cell as the sample.
-            summary["warmOperationCellP95Ms"] = distribution(cell_p95(row) for row in passed)
+            summary["warmOperationCellP95Ms"] = distribution(p95 for _, p95 in percentiles)
             summary["warmDefinitionMs" if operation == "definition" else "warmReferencesMs"] = distribution(
                 [query["operationMs"][operation] for query in operation_samples], latency=True,
             )
@@ -226,8 +363,8 @@ def summarize(raw):
         else:
             summary["warmPairMs"] = distribution(queries, latency=True)
             if passed:
-                summary["warmPairCellP95Ms"] = distribution(cell_p95(row) for row in passed)
-                summary["warmPairCellP50Ms"] = distribution(cell_percentile(row, .5) for row in passed)
+                summary["warmPairCellP95Ms"] = distribution(p95 for _, p95 in percentiles)
+                summary["warmPairCellP50Ms"] = distribution(p50 for p50, _ in percentiles)
         if arm in benchmark.STORE_ARMS:
             summary["storeCells"] = sum(store_in_use(row) for row in passed)
         if arm in benchmark.STORE_ARMS and raw.get("afterRestart"):
@@ -369,10 +506,13 @@ def main():
     parser.add_argument("--summary", type=Path, required=True)
     parser.add_argument("--figure", type=Path)
     parser.add_argument("--trace-log", type=Path)
+    parser.add_argument("--paired-batch", action="store_true", help="compare five alternating Ptah indexed-batch and shared-gopls pairs")
     args = parser.parse_args()
     data = json.loads(args.input.read_text(encoding="utf-8"))
     rows = summarize(data)
     result = {"observationsSHA256": scale.digest(args.input), "filesystem": data.get("filesystem"), "rows": rows}
+    if args.paired_batch:
+        result["pairedWarmBatch"] = dict(paired_warm_batch(data), recordingSHA256=result["observationsSHA256"])
     comparisons = store_comparison(rows, data["repeats"], data.get("afterRestart", False))
     if comparisons:
         result["artifactStoreComparison"] = comparisons
