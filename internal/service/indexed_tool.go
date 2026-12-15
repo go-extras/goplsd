@@ -326,7 +326,14 @@ func (s *indexedSession) indexedLocations(ctx context.Context, identity contract
 		// that the native route refuses before it can select an identifier
 		// or become an unsupported query.
 		if positionErr := s.validateSavedPosition(ctx, identity, inputs, path, *args.ByteOffset, snapshot); positionErr != nil {
-			return nil, positionErr
+			// A profile can resolve definitions into vendor even when its
+			// filters deny reads for origin positions there. Preserve the
+			// index's vendor refusal without granting any origin read.
+			vendorRefusal := errors.Is(err, semanticindex.ErrUnsupported) &&
+				s.selection.VendorRoot != "" && watch.Within(s.selection.VendorRoot, path)
+			if !vendorRefusal || !codeIs(positionErr, contract.CodePermissionDenied) {
+				return nil, positionErr
+			}
 		}
 	}
 	switch {

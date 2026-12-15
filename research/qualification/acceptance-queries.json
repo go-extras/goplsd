@@ -1523,6 +1523,16 @@
           "includeDeclaration": true
         },
         {
+          "id": "aws-vendor-instance-type-info",
+          "file": "pkg/aws/ipam/limits/limits.go",
+          "anchor": "GetInstanceTypes(context.Context) ([]ec2_types.InstanceTypeInfo, error)",
+          "token": "InstanceTypeInfo",
+          "module": ".",
+          "scope": "dependency",
+          "operations": ["definition"],
+          "includeDeclaration": true
+        },
+        {
           "id": "endpoint-generated-model",
           "file": "pkg/endpoint/api.go",
           "anchor": "func (e *Endpoint) GetModelRLocked() *models.Endpoint {",

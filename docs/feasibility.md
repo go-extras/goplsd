@@ -36,7 +36,7 @@ module downloads are disabled with `GOPROXY=off` and `GOSUMDB=off`.
 | Backend module | `golang.org/x/tools/gopls@v0.24.0` |
 | Release source revision | `1f9922d1dcc5836d5c5bcb552c8fed230f885372` |
 | Backend module checksum | `h1:nPO/LffYa4sP62Ueuema5PPnZPGaZjGl+vZGvbTek4g=` |
-| Backend build requirement | Go 1.27 or newer; this repository uses the preferred Go 1.27.4 |
+| Backend build requirement | Go 1.27 or newer; the recorded run used Go 1.27.4 |
 | Native MCP client | Official `github.com/modelcontextprotocol/go-sdk` v1.8.0, SSE transport |
 | goplsd compatibility floor | Go 1.26.11; the external backend's build requirement does not raise it |
 
