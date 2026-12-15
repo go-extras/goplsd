@@ -2341,7 +2341,10 @@ per profile on the prepared checkout, all loaded, and one resident private
 gopls for `committed-workspace` on an edits worktree. The same burst holds
 before event 300 while the root edit is saved; the time runs from the save to
 the first complete pass with the edited answers. Raise the open file limit
-first, as for the Grafana profile above.
+first, as for the Grafana profile above. For Linux qualification with
+checkout journals, place the prepared checkout and `TMPDIR` on a supported
+filesystem for both calibration and verdict. An overlayfs scratch directory
+uses the portable checkout verifier and requires its own measurements.
 
 ```sh
 ulimit -n 16384
@@ -2630,6 +2633,15 @@ package clause and the imports of a file reuses the retained graph and runs no
 Go command. This needs `CGO_ENABLED=0` and a direct Go command of a version
 that `internal/service` accepts for Go header proofs. It does not depend on
 the target, directory filters, or the `go.work` file.
+
+The retained graph can also survive changes to frontend data outside its
+Go and embed inputs. Data-only links below `testdata` do not disqualify graph
+reuse. Links to Go inputs and uncertain embed changes still require fresh
+discovery. Publishing a successor still requires a complete current checkout
+observation. When that check fails transiently, an engine can keep up to
+8 MiB of checked artifacts from the rejected build for its next attempt
+on the same checkout and generation. The next build verifies their package
+keys again. Only a published build can save them to the artifact store.
 
 A binding to a single module keeps its resolution evidence when every local
 replacement lies in the same checkout and is declared without a link. Its
