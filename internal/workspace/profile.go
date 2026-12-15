@@ -31,6 +31,9 @@ func (r *Resolver) resolveProfile(ctx context.Context, root, name, backendIdenti
 	}
 	environment := r.baseEnvironment()
 	maps.Copy(environment, configured.Env)
+	if err := project.ValidatePkgConfig(environment["PKG_CONFIG"]); err != nil {
+		return profileResolution{}, err
+	}
 	goName := configured.Go
 	if goName == "" {
 		goName = r.goPath

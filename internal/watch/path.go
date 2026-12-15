@@ -77,7 +77,7 @@ func (s *scanner) walkResolved(parent *os.Root, name, logical, physical string, 
 	}
 	if resolver.links != links {
 		s.result.HasAliases = true
-		s.result.GoAliases = s.result.GoAliases || goInputName(filepath.Base(logical)) ||
+		s.result.GoAliases = s.result.GoAliases || GoInputName(filepath.Base(logical)) ||
 			!location.file && !s.insideTestdata(logical)
 	}
 	if location.linked != nil {
@@ -250,11 +250,11 @@ func (r *pathResolver) resolve(cursor *directoryCursor, pending []string, missin
 	}
 }
 
-// goInputName reports whether a file of this name can decide which packages the
+// GoInputName reports whether a file of this name can decide which packages the
 // Go command finds and what it reads for them: a source file that go/build
 // considers, or a module or workspace declaration. An embedded file does not
 // count, because its content is covered by the digest of its own entry.
-func goInputName(name string) bool {
+func GoInputName(name string) bool {
 	if name == "modules.txt" {
 		return true
 	}

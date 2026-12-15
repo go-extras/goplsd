@@ -6,7 +6,6 @@ import (
 	"net"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,8 +96,9 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	if err != nil {
 		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, err)
 	}
-	if cgo != nil && cgo.cache != "" {
-		spec.Environment = append(slices.Clone(spec.Environment), "GOCACHE="+cgo.cache)
+	spec.Environment, err = cgo.environment(spec.Environment)
+	if err != nil {
+		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, errors.Join(err, cgo.release()))
 	}
 	environment := make(map[string]string, len(spec.Environment))
 	for _, item := range spec.Environment {
@@ -191,10 +191,10 @@ func (s *engineSession) Navigate(ctx context.Context, query keeper.Navigation) (
 }
 
 // SnapshotCurrent reports whether inputs outside the checkout inventory are
-// unchanged. For a session with cgo inputs those are its compiler launchers;
-// other sessions depend on nothing outside the inventory.
-func (s *engineSession) SnapshotCurrent(context.Context) (bool, error) {
-	return s.cgo == nil || !s.cgo.compilerChanged(), nil
+// unchanged. A cgo session verifies its launchers, selected preamble headers,
+// named flag inputs, and effective pkg-config results.
+func (s *engineSession) SnapshotCurrent(ctx context.Context) (bool, error) {
+	return s.cgo.current(ctx)
 }
 
 // Barrier waits for the initial load and then checks the workspace with the
@@ -217,6 +217,12 @@ func (s *engineSession) Barrier(ctx context.Context) error {
 			code = typed.Data().Code
 		}
 		return contract.NewError(code, identity, err)
+	}
+	if s.cgo != nil {
+		current, err := s.SnapshotCurrent(ctx)
+		if !current || err != nil {
+			return contract.NewError(contract.CodeNotReady, identity, err)
+		}
 	}
 	select {
 	case <-s.Done():
@@ -245,8 +251,7 @@ func connectMCP(ctx context.Context, engine *Engine, sessionID string, identity 
 // ReconcileSnapshot moves a live session to a successor generation once
 // every preceding change notification has been processed.
 func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64, previousInputs, inputs watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate watch.SnapshotValidation) error {
-	if s.cgo != nil && (cgoInputsChanged(previousInputs, inputs) || s.cgo.compilerChanged() ||
-		s.cgo.cache == "" && introducedCgoSource(ctx, s.spec, previousInputs, inputs)) {
+	if s.cgo != nil && cgoInputsChanged(previousInputs, inputs, !s.cgo.toolsUnused()) {
 		// Generated cgo files in this session's build cache may be stale.
 		return manager.ErrReplaceSession
 	}
@@ -265,6 +270,15 @@ func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64
 	}
 	if err := validate(ctx, nil); err != nil {
 		return err
+	}
+	if s.cgo != nil {
+		current, err := s.SnapshotCurrent(ctx)
+		if err != nil {
+			return err
+		}
+		if !current {
+			return manager.ErrReplaceSession
+		}
 	}
 	select {
 	case <-s.Done():

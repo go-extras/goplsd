@@ -3,10 +3,13 @@ package engine
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -14,6 +17,7 @@ import (
 	"github.com/go-extras/goplsd/internal/lspwire"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // handshakeID identifies the broker's own request on an editor connection
@@ -33,9 +37,18 @@ func (f *Factory) OpenEditor(ctx context.Context, spec supervisor.SessionSpec) (
 	serveCtx, stop := context.WithCancel(context.Background())
 	server, conn := net.Pipe()
 	u := &editorUpstream{engine: engine, identity: identity, conn: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader),
-		stop: stop, done: make(chan struct{})}
+		stop: stop, done: make(chan struct{}), cacheRoot: filepath.Join(f.runtimeDir, "editor-cgo", rand.Text()),
+		spec: manager.Spec{Root: spec.Root, Environment: spec.Environment, GoExecutable: spec.GoExecutable}}
+	if err := u.RenewBuildInputs(ctx); err != nil {
+		stop()
+		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, errors.Join(err, conn.Close(), server.Close(), os.RemoveAll(u.cacheRoot)))
+	}
 	go func() {
-		u.servedErr = engine.ServeLSP(serveCtx, server)
+		serveErr := engine.ServeLSP(serveCtx, server)
+		u.inputsMu.Lock()
+		u.inputsClosed = true
+		u.servedErr = errors.Join(serveErr, os.RemoveAll(u.cacheRoot))
+		u.inputsMu.Unlock()
 		close(u.done)
 	}()
 	if err := u.handshake(ctx); err != nil {
@@ -56,6 +69,14 @@ type editorUpstream struct {
 	stop      context.CancelFunc
 	done      chan struct{}
 	servedErr error
+
+	spec         manager.Spec
+	cacheRoot    string
+	inputsMu     sync.Mutex
+	inputs       *cgoInputs
+	previous     *cgoInputs
+	environment  []string
+	inputsClosed bool
 
 	closeOnce sync.Once
 	closeErr  error
@@ -114,6 +135,62 @@ func (u *editorUpstream) Initialized(context.Context, json.RawMessage) error {
 	default:
 		return nil
 	}
+}
+
+// BuildEnvironment returns the environment configured by the broker for
+// the core. The editor's own settings remain bound to the named profile.
+func (u *editorUpstream) BuildEnvironment() []string {
+	u.inputsMu.Lock()
+	defer u.inputsMu.Unlock()
+	if u.inputs == nil {
+		return nil
+	}
+	return u.environment
+}
+
+func (u *editorUpstream) BuildInputsCurrent(ctx context.Context, before, after watch.Snapshot) (bool, error) {
+	u.inputsMu.Lock()
+	defer u.inputsMu.Unlock()
+	if u.inputsClosed {
+		return false, net.ErrClosed
+	}
+	if u.inputs != nil && before.Revision != after.Revision && cgoInputsChanged(before, after, true) {
+		return false, nil
+	}
+	return u.inputs.current(ctx)
+}
+
+// RenewBuildInputs allocates an independent cache generation. A Go command
+// already running for the prior view cannot write into the new cache.
+func (u *editorUpstream) RenewBuildInputs(ctx context.Context) error {
+	u.inputsMu.Lock()
+	defer u.inputsMu.Unlock()
+	if u.inputsClosed {
+		return net.ErrClosed
+	}
+	inputs, err := observeCgo(ctx, u.spec, u.cacheRoot)
+	if err != nil {
+		return err
+	}
+	environment, err := inputs.environment(u.spec.Environment)
+	if err != nil {
+		return errors.Join(err, inputs.release())
+	}
+	u.previous = u.inputs
+	u.inputs, u.environment = inputs, environment
+	return nil
+}
+
+// BuildInputsApplied drops the older cache once the core has retired the
+// views that used it.
+func (u *editorUpstream) BuildInputsApplied() error {
+	u.inputsMu.Lock()
+	defer u.inputsMu.Unlock()
+	if err := u.previous.release(); err != nil {
+		return err
+	}
+	u.previous = nil
+	return nil
 }
 
 func (u *editorUpstream) OpenMCP(ctx context.Context) (manager.Client, error) {

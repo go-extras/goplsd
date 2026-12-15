@@ -121,6 +121,21 @@ func DiagnoseWorkspace(ctx context.Context, runtimeDir string, spec SessionSpec)
 	return nil
 }
 
+// The compiler can be installed outside every watched directory. Keep the
+// failed lookup in the private cause so a later caller can detect the repair.
+type missingCompilerError struct {
+	program string
+	search  []string
+}
+
+func (e *missingCompilerError) Error() string {
+	return fmt.Sprintf("cgo: C compiler %q not found", e.program)
+}
+
+func (e *missingCompilerError) StartupInputsChanged() bool {
+	return !cgocompiler.Missing(e.program, e.search)
+}
+
 // checkCompiler fails when the C compiler that the Go command would run for
 // cgo is not found. It is called only for a workspace with cgo files. The
 // package preflight lists packages without compiling them, so it never runs
@@ -147,9 +162,9 @@ func checkCompiler(parent context.Context, goExecutable, root string, environmen
 	if err := json.Unmarshal(output, &settings); err != nil {
 		return fmt.Errorf("reading the cgo environment: %w", err)
 	}
-	if program := cgocompiler.Program(settings.CC); cgocompiler.Missing(program, cgocompiler.SearchPath(environment)) {
-		// The Go command's own wording.
-		return fmt.Errorf("cgo: C compiler %q not found", program)
+	search := cgocompiler.SearchPath(environment)
+	if program := cgocompiler.Program(settings.CC); cgocompiler.Missing(program, search) {
+		return &missingCompilerError{program: program, search: search}
 	}
 	return nil
 }

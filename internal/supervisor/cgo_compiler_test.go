@@ -81,6 +81,27 @@ func TestDiagnoseWorkspaceRequiresTheCCompilerOfCgoPackages(t *testing.T) {
 		if strings.Contains(typed.Error(), root) {
 			t.Fatalf("private path crossed the public boundary: %s", typed.Error())
 		}
+		probe, ok := errors.AsType[*missingCompilerError](err)
+		if !ok || probe.StartupInputsChanged() {
+			t.Fatalf("CC=%s: missing compiler should still be absent", cc)
+		}
+		path := cc
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(compilers, cc)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// #nosec G306 -- Go's path lookup requires an executable.
+		if err := os.WriteFile(path, []byte("fixture compiler"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if !probe.StartupInputsChanged() {
+			t.Fatalf("CC=%s: missed compiler installation", cc)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for name, check := range map[string]error{
 		"compiler by absolute path": diagnose("cgo", "CGO_ENABLED=1", "CC="+filepath.Join(compilers, program)),

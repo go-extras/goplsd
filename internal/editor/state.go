@@ -96,6 +96,7 @@ func (s *session) prepareInitialize(message *envelope) error {
 	if err != nil {
 		return err
 	}
+	s.clientSettings = settings
 	params["initializationOptions"], err = json.Marshal(merged)
 	if err != nil {
 		return err
@@ -165,6 +166,7 @@ func (s *session) settings(input map[string]any) (map[string]any, error) {
 			}
 		}
 	}
+	s.applyBuildEnvironment(environment)
 	result["env"] = environment
 	result["fileWatcher"] = "off"
 	result["telemetryPrompt"] = false
@@ -240,12 +242,18 @@ func (s *session) prepareSettingsNotification(message *envelope) error {
 		if err != nil {
 			return err
 		}
+		s.mu.Lock()
+		s.clientSettings = values
+		s.mu.Unlock()
 		settings["gopls"] = merged
 	} else {
 		merged, err := s.settings(settings)
 		if err != nil {
 			return err
 		}
+		s.mu.Lock()
+		s.clientSettings = settings
+		s.mu.Unlock()
 		settings = merged
 	}
 	raw, err := json.Marshal(settings)
@@ -479,7 +487,12 @@ func (s *session) commitRefreshTraced(ctx context.Context, observation refreshOb
 	// An unchanged stable observation has nothing to synchronize with native.
 	// Avoid holding the semantic lane for a protocol fence and a second scan.
 	if !observation.unstable && observed.Revision == snapshot.Revision {
-		return nil
+		// An idle poll retries a pending rebuild. External inputs are
+		// otherwise checked when a semantic request uses the cache.
+		if _, ready := s.buildRevision(); trace != nil && ready {
+			return nil
+		}
+		return s.refreshBuildInputs(ctx, previous, snapshot)
 	}
 	if observed.Revision != snapshot.Revision {
 		s.mu.Lock()
@@ -506,6 +519,9 @@ func (s *session) commitRefreshTraced(ctx context.Context, observation refreshOb
 		s.mu.Lock()
 		s.fencedDisk = snapshot
 		s.mu.Unlock()
+	}
+	if err := s.refreshBuildInputs(ctx, observed, snapshot); err != nil {
+		return err
 	}
 	// gopls v0.24.0's AsyncHandler serializes didModifyFiles before the next
 	// request. This fence confirms that the session incorporated preceding disk
@@ -610,7 +626,7 @@ func (s *session) metadata(client string) manager.Metadata {
 		}
 		versions[uri] = doc.Version
 	}
-	return manager.Metadata{Identity: s.info.Identity, Sequence: s.info.DiskSequence, Revision: s.inventory.Revision, Fresh: !s.diskUnstable, ProfileKey: s.spec.ProfileKey, OriginClient: client, EditorSession: s.info.Handle, NativeSession: s.info.NativeSession, DocumentSequence: s.info.DocumentSequence, Documents: versions}
+	return manager.Metadata{Identity: s.info.Identity, Sequence: s.info.DiskSequence, Revision: s.inventory.Revision, Fresh: !s.diskUnstable && (s.buildInputs == nil || !s.buildInputs.pending), ProfileKey: s.spec.ProfileKey, OriginClient: client, EditorSession: s.info.Handle, NativeSession: s.info.NativeSession, DocumentSequence: s.info.DocumentSequence, Documents: versions}
 }
 func metadataEqual(a, b manager.Metadata) bool {
 	return a.Fresh && b.Fresh && a.Identity == b.Identity && a.Sequence == b.Sequence && a.Revision == b.Revision && a.EditorSession == b.EditorSession && a.NativeSession == b.NativeSession && a.DocumentSequence == b.DocumentSequence && reflect.DeepEqual(a.Documents, b.Documents)

@@ -3,84 +3,93 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"go/parser"
-	"go/token"
-	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/cgocompiler"
+	"github.com/go-extras/goplsd/internal/cgotools"
 	"github.com/go-extras/goplsd/internal/manager"
-	"github.com/go-extras/goplsd/internal/safefs"
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-// The go command keys generated cgo files on the package directory's files,
-// the compiler's reported version and the flags, but not on headers outside
-// the package directory or on a compiler replaced at the same path
-// (docs/indexed-cgo-feasibility.md). A warm build cache then hands the core
-// stale generated files. A session whose profile enables cgo and whose read
-// roots hold C-family inputs or Go files importing C uses a private build
-// cache. It asks for a new session and cache when a C-family input or the
-// compiler changes. Headers outside the read roots count
-// as part of the SDK and are revalidated only with the compiler.
+// The Go build cache can reuse generated files after an external C input
+// changes. Give every cgo-enabled analysis its own build cache so it can
+// observe compiler invocations even if only a dependency imports "C".
 
 // cgoInputs records what an engine session's cgo results depend on beyond
 // the files that the core watches.
 type cgoInputs struct {
-	search    []string
-	compilers []cgoCompiler
-	cache     string // empty until a cgo input requires a private build cache
+	search            []string
+	launchers         []cgoLauncher
+	files             []cgoFile
+	cache             string
+	compilers         []cgoCompiler
+	compilerProof     chan struct{}
+	pkgConfigLauncher string
+	pkgConfigJournal  string
 }
 
 type cgoCompiler struct {
-	program  string
-	launcher string // empty if the command has no executable on the profile PATH
-	info     fs.FileInfo
+	variable string
+	command  []string
+	journal  string
 }
 
-// cgoInput reports whether path names a file that cgo compiles or includes.
-// It follows the C-family names that the checkout inventory treats as Go
-// inputs.
-func cgoInput(path string) bool {
-	if !visibleGoInput(path) {
-		return false
-	}
-	switch filepath.Ext(path) {
-	case ".c", ".cc", ".cpp", ".cxx", ".m", ".h", ".hh", ".hpp", ".hxx", ".f", ".F", ".for", ".f90",
-		".s", ".S", ".sx", ".swig", ".swigcxx", ".syso":
-		return true
-	}
-	return false
+type cgoLauncher struct {
+	program string
+	cgoFile
 }
 
-func visibleGoInput(path string) bool {
-	name := filepath.Base(path)
-	return !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_")
-}
-
-// observeCgo returns nil when cgo is disabled. A cgo-enabled session that
-// finds no cgo inputs keeps the usual cache until the first such input appears.
-func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgoInputs, error) {
-	command := exec.CommandContext(ctx, spec.GoExecutable, "env", "-json", "CGO_ENABLED", "CC", "CXX", "FC") // #nosec G204 -- the profile selects an absolute Go executable.
+func goEnv(ctx context.Context, spec manager.Spec, args ...string) ([]byte, error) {
+	// #nosec G204 -- the profile selects an absolute Go executable and the caller supplies fixed names.
+	command := exec.CommandContext(ctx, spec.GoExecutable, append([]string{"env"}, args...)...)
 	command.Dir = spec.Root
 	command.Env = spec.Environment
 	output, err := command.Output()
 	if err != nil {
 		return nil, fmt.Errorf("reading the cgo environment: %w", err)
 	}
+	return output, nil
+}
+
+// observeCgo returns nil when cgo is disabled and creates an observed
+// private build cache when enabled.
+func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgoInputs, error) {
+	// Asking for C flags makes go env probe the host compiler even for
+	// pure-Go builds. Confirm the resolved setting with the selected SDK
+	// before requesting any of those flags. A launcher may override it.
+	if slices.Contains(spec.Environment, "CGO_ENABLED=0") {
+		value, err := goEnv(ctx, spec, "CGO_ENABLED")
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(string(value)) == "0" {
+			return nil, nil
+		}
+	}
+	output, err := goEnv(ctx, spec, "-json", "CGO_ENABLED", "GOTOOLDIR", "CC", "CXX", "FC", "PKG_CONFIG",
+		"CGO_CPPFLAGS", "CGO_CFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS", "CGO_LDFLAGS")
+	if err != nil {
+		return nil, err
+	}
 	var environment struct {
 		CGOEnabled string `json:"CGO_ENABLED"`
+		ToolDir    string `json:"GOTOOLDIR"`
 		CC         string `json:"CC"`
 		CXX        string `json:"CXX"`
 		FC         string `json:"FC"`
+		PkgConfig  string `json:"PKG_CONFIG"`
+		CPPFlags   string `json:"CGO_CPPFLAGS"`
+		CFlags     string `json:"CGO_CFLAGS"`
+		CXXFlags   string `json:"CGO_CXXFLAGS"`
+		FFlags     string `json:"CGO_FFLAGS"`
+		LDFlags    string `json:"CGO_LDFLAGS"`
 	}
 	if err := json.Unmarshal(output, &environment); err != nil {
 		return nil, fmt.Errorf("reading the cgo environment: %w", err)
@@ -88,24 +97,62 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 	if environment.CGOEnabled != "1" {
 		return nil, nil
 	}
-	inputs := &cgoInputs{}
-	// A directory filter can hide files from the engine's read scope. Avoid
-	// scanning their contents for cgo and give the session a private cache.
-	if len(spec.Filters) == 0 {
-		found, err := hasCgoInputs(ctx, cgoReadRoots(spec), spec.ExcludedRoots)
-		if err != nil || !found {
-			return inputs, err
-		}
+	named, err := cgoFlagFiles(environment.LDFlags,
+		environment.CPPFlags, environment.CFlags, environment.CXXFlags, environment.FFlags)
+	if err != nil {
+		return nil, fmt.Errorf("reading cgo flags: %w", err)
 	}
+	// The profile fixes the Go command, but its SDK tools can be updated
+	// independently. Use the command's host tools even for a different target.
+	if !filepath.IsAbs(environment.ToolDir) {
+		return nil, fmt.Errorf("invalid Go tool directory for cgo")
+	}
+	named = append(named, spec.GoExecutable)
+	for _, tool := range []string{"cgo", "compile", "asm", "link"} {
+		if runtime.GOOS == "windows" {
+			tool += ".exe"
+		}
+		named = append(named, filepath.Join(environment.ToolDir, tool))
+	}
+	inputs := &cgoInputs{}
 	inputs.search = cgocompiler.SearchPath(spec.Environment)
 	if environment.FC == "" {
 		environment.FC = "gfortran" // the Go command supplies this default when compiling Fortran.
 	}
-	for _, command := range []string{environment.CC, environment.CXX, environment.FC} {
-		if program := cgocompiler.Program(command); program != "" {
-			launcher, info := cgocompiler.Launcher(program, inputs.search)
-			inputs.compilers = append(inputs.compilers, cgoCompiler{program: program, launcher: launcher, info: info})
+	for _, tool := range []struct{ variable, command string }{
+		{"CC", environment.CC}, {"CXX", environment.CXX}, {"FC", environment.FC}, {"PKG_CONFIG", environment.PkgConfig},
+	} {
+		// go env returns PKG_CONFIG as the already unquoted executable
+		// name. Only compiler settings are still command lines here.
+		program := tool.command
+		if tool.variable != "PKG_CONFIG" {
+			program = cgocompiler.Program(tool.command)
 		}
+		if program != "" {
+			launcher, err := observeCgoLauncher(ctx, program, inputs.search)
+			if err != nil {
+				return nil, fmt.Errorf("reading a cgo tool: %w", err)
+			}
+			inputs.launchers = append(inputs.launchers, launcher)
+			if tool.variable == "PKG_CONFIG" {
+				inputs.pkgConfigLauncher = launcher.path
+			}
+			if tool.variable != "PKG_CONFIG" && launcher.path != "" {
+				command, err := project.SplitGoFlags(tool.command)
+				if err != nil {
+					return nil, fmt.Errorf("reading the cgo compiler options: %w", err)
+				}
+				command[0] = launcher.path
+				if tool.variable == "FC" && !cgotools.IsGNUFortran(ctx, command, spec.Root, spec.Environment) {
+					continue
+				}
+				inputs.compilers = append(inputs.compilers, cgoCompiler{variable: tool.variable, command: command})
+			}
+		}
+	}
+	inputs.files, err = observeNamedCgoFiles(ctx, named)
+	if err != nil {
+		return nil, fmt.Errorf("reading a named cgo input: %w", err)
 	}
 	parent := filepath.Join(runtimeDir, "engine-gocache")
 	if err := os.MkdirAll(parent, 0o700); err != nil {
@@ -117,183 +164,129 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 	return inputs, nil
 }
 
-func cgoReadRoots(spec manager.Spec) []string {
-	if len(spec.ReadRoots) != 0 {
-		return spec.ReadRoots
+func (c *cgoInputs) environment(base []string) ([]string, error) {
+	if c == nil {
+		return base, nil
 	}
-	return []string{spec.Root}
+	// A cache program would let the Go command read artifacts outside this
+	// generation even with GOCACHE set to an owned directory.
+	environment := append(slices.Clone(base), "GOCACHE="+c.cache, "GOCACHEPROG=")
+	if len(c.compilers) != 0 {
+		c.compilerProof = make(chan struct{}, 1)
+	}
+	for i := range c.compilers {
+		compiler := &c.compilers[i]
+		compiler.journal = filepath.Join(c.cache, "compiler-"+compiler.variable)
+		var err error
+		environment, err = cgotools.ConfigureCompiler(environment, compiler.journal, compiler.variable, compiler.command)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if c.pkgConfigLauncher == "" {
+		return environment, nil
+	}
+	c.pkgConfigJournal = filepath.Join(c.cache, "pkg-config")
+	return cgotools.ConfigurePkgConfig(environment, c.pkgConfigJournal, c.pkgConfigLauncher)
 }
 
-// hasCgoInputs searches the read roots for a possible cgo input. Source
-// reads use a bounded prefix and stay anchored beneath each read root.
-func hasCgoInputs(ctx context.Context, roots, excluded []string) (bool, error) {
-	errFound := errors.New("found")
-	for _, root := range roots {
-		base, err := safefs.OpenRoot(root)
-		if err != nil {
-			return false, err
-		}
-		err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				if path == root {
-					return err
-				}
-				return nil // an unreadable subtree holds nothing the go command reads either
-			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if entry.IsDir() {
-				name := entry.Name()
-				if path != root && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata") ||
-					slices.Contains(excluded, path) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			kind := entry.Type()
-			// A link may name a cgo file. Its contents are unnecessary to
-			// decide that the ordinary build cache isn't sufficient.
-			if !kind.IsRegular() && kind&fs.ModeSymlink == 0 {
-				return nil
-			}
-			if cgoInput(path) {
-				return errFound
-			}
-			if filepath.Ext(path) == ".go" && visibleGoInput(path) {
-				name, err := filepath.Rel(root, path)
-				if err != nil || cgoSource(base, name) {
-					return errFound
-				}
-			}
-			return nil
-		})
-		if closeErr := base.Close(); closeErr != nil {
-			return false, errors.Join(err, closeErr)
-		}
-		if errors.Is(err, errFound) {
-			return true, nil
-		}
-		if err != nil {
-			return false, err
+func (c *cgoInputs) current(ctx context.Context) (bool, error) {
+	if c == nil {
+		return ctx.Err() == nil, ctx.Err()
+	}
+	if c.launcherChanged(ctx) || ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	for _, input := range c.files {
+		if !input.current(ctx) {
+			return false, ctx.Err()
 		}
 	}
-	return false, nil
+	if c.compilerProof != nil {
+		// The compiler replays temporarily restore files at the exact
+		// paths in this session's private Go work directory.
+		select {
+		case c.compilerProof <- struct{}{}:
+			defer func() { <-c.compilerProof }()
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+		for _, compiler := range c.compilers {
+			current, err := cgotools.CompilerCurrent(ctx, compiler.journal, compiler.command)
+			if err != nil || !current {
+				return false, err
+			}
+		}
+	}
+	if c.pkgConfigJournal != "" {
+		return cgotools.PkgConfigCurrent(ctx, c.pkgConfigJournal, c.pkgConfigLauncher)
+	}
+	return true, nil
 }
 
-// cgoHeaderBytes is also the prefix used by the checkout's Go-header proof.
-const cgoHeaderBytes = 4096
+func observeCgoLauncher(ctx context.Context, program string, search []string) (cgoLauncher, error) {
+	launcher, info := cgocompiler.Launcher(program, search)
+	if launcher == "" {
+		return cgoLauncher{program: program}, nil
+	}
+	file, err := captureCgoFile(ctx, launcher, info, cgotools.MaxToolBytes)
+	return cgoLauncher{program: program, cgoFile: file}, err
+}
 
-// cgoSource reports whether a source may import C. An unreadable or ambiguous
-// header needs the private cache as well, so inspection cannot suppress cgo
-// when a file changes concurrently or the imports exceed the prefix.
-func cgoSource(root *os.Root, name string) bool {
-	if dir, rest, nested := strings.Cut(name, string(os.PathSeparator)); nested {
-		before, err := root.Lstat(dir)
-		if err != nil || !before.IsDir() {
+// launcherChanged repeats lookup and verifies the selected executable's
+// data generation, or hashes its bytes when no such proof is available.
+func (c *cgoInputs) launcherChanged(ctx context.Context) bool {
+	for _, observed := range c.launchers {
+		launcher, info := cgocompiler.Launcher(observed.program, c.search)
+		if launcher != observed.path {
 			return true
 		}
-		child, opened, err := safefs.OpenDirectory(root, dir)
-		if err != nil {
-			return true
-		}
-		// If a directory became a symlink, the opened target differs from
-		// the directory observed before the open. Do not read through it.
-		possible := !os.SameFile(before, opened) || cgoSource(child, rest)
-		return child.Close() != nil || possible
-	}
-	file, _, err := safefs.OpenRegular(root, name)
-	if err != nil {
-		return true
-	}
-	var prefix [cgoHeaderBytes]byte
-	n, readErr := io.ReadFull(file, prefix[:])
-	if err := file.Close(); err != nil || readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
-		return true
-	}
-	if n == len(prefix) {
-		// A complete ordinary header proves both that imports have ended
-		// and that none is C, including unusual spellings of that import.
-		_, proved := watch.ProveGoHeader(prefix[:])
-		return !proved
-	}
-	source, err := parser.ParseFile(token.NewFileSet(), "", prefix[:n], parser.ImportsOnly|parser.SkipObjectResolution)
-	if err != nil {
-		return true
-	}
-	for _, imported := range source.Imports {
-		if name, err := strconv.Unquote(imported.Path.Value); err != nil || name == "C" {
+		if launcher != "" && (!observed.matchesInfo(info) || !observed.matchesBytes(ctx)) {
 			return true
 		}
 	}
 	return false
 }
 
-// introducedCgoSource checks new and changed Go sources of a session that
-// still uses the normal build cache. Other Go sources were already checked.
-func introducedCgoSource(ctx context.Context, spec manager.Spec, previous, current watch.Snapshot) bool {
-	roots := cgoReadRoots(spec)
-	for path, entry := range current.Entries {
-		if ctx.Err() != nil {
-			// The caller passes cancellation through its generation proof.
+// A fresh private build cache cannot contain generated cgo files before
+// the first tool invocation. Require an interposed CC even if go env
+// enabled cgo, and check every adapter, including pkg-config.
+func (c *cgoInputs) toolsUnused() bool {
+	hasCC := false
+	for _, compiler := range c.compilers {
+		if !cgotools.JournalUnused(compiler.journal) {
 			return false
 		}
-		before, existed := previous.Entries[path]
-		if entry.Mode.IsDir() || existed && entry.Digest == before.Digest || filepath.Ext(path) != ".go" || !visibleGoInput(path) {
-			continue
-		}
-		for _, pathRoot := range roots {
-			if !watch.Within(pathRoot, path) {
-				continue
-			}
-			binding := current.Roots[pathRoot]
-			relative, err := filepath.Rel(pathRoot, path)
-			if err != nil || !filepath.IsAbs(binding.Physical) {
-				return true
-			}
-			base, err := safefs.OpenRoot(binding.Physical)
-			if err != nil {
-				return true
-			}
-			info, err := base.Stat(".")
-			candidate := err != nil || binding.Info == nil || !os.SameFile(info, binding.Info) || cgoSource(base, relative)
-			if closeErr := base.Close(); candidate || closeErr != nil {
-				return true
-			}
-			break
-		}
+		hasCC = hasCC || compiler.variable == "CC"
 	}
-	return false
+	return hasCC && (c.pkgConfigLauncher == "" || cgotools.JournalUnused(c.pkgConfigJournal))
 }
 
-// compilerChanged repeats lookup so an earlier executable appearing on PATH
-// invalidates the session even when the previous launcher remains unchanged.
-func (c *cgoInputs) compilerChanged() bool {
-	for _, compiler := range c.compilers {
-		launcher, info := cgocompiler.Launcher(compiler.program, c.search)
-		if launcher != compiler.launcher || launcher != "" && (!os.SameFile(compiler.info, info) ||
-			compiler.info.Size() != info.Size() || compiler.info.Mode() != info.Mode() ||
-			!compiler.info.ModTime().Equal(info.ModTime())) {
-			return true
+// cgoInputsChanged checks direct build inputs and, once a tool may have
+// run, includes of any name. A new file can shadow a previous selection.
+// The keeper handles visible Go sources through watched-file events.
+func cgoInputsChanged(previous, current watch.Snapshot, checkIncludes bool) bool {
+	candidate := func(path string, entry watch.Fingerprint) bool {
+		if !entry.Mode.IsRegular() {
+			return false
 		}
+		name := filepath.Base(path)
+		if watch.GoInputName(name) {
+			return filepath.Ext(name) != ".go"
+		}
+		return checkIncludes
 	}
-	return false
-}
-
-// cgoInputsChanged reports whether a C-family file was added, removed or
-// changed between two inventories.
-func cgoInputsChanged(previous, current watch.Snapshot) bool {
 	for path, before := range previous.Entries {
-		if !cgoInput(path) {
+		if !candidate(path, before) {
 			continue
 		}
 		after, ok := current.Entries[path]
-		if !ok || after.Digest != before.Digest {
+		if !ok || after.Digest != before.Digest || after.Mode != before.Mode {
 			return true
 		}
 	}
-	for path := range current.Entries {
-		if _, ok := previous.Entries[path]; !ok && cgoInput(path) {
+	for path, after := range current.Entries {
+		if before, ok := previous.Entries[path]; (!ok || !before.Mode.IsRegular()) && candidate(path, after) {
 			return true
 		}
 	}
@@ -302,7 +295,7 @@ func cgoInputsChanged(previous, current watch.Snapshot) bool {
 
 // release removes the private build cache.
 func (c *cgoInputs) release() error {
-	if c == nil || c.cache == "" {
+	if c == nil {
 		return nil
 	}
 	return os.RemoveAll(c.cache)

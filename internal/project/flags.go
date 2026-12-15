@@ -23,7 +23,7 @@ func EffectiveBuildTags(flags []string, environment string) ([]string, error) {
 		return nil, err
 	}
 	if strings.ContainsAny(selection.tags, " '") {
-		return splitGoFlags(selection.tags)
+		return SplitGoFlags(selection.tags)
 	}
 	var tags []string
 	for tag := range strings.SplitSeq(selection.tags, ",") {
@@ -40,7 +40,7 @@ type buildSelection struct {
 }
 
 func goBuildSelection(flags []string, environment string) (buildSelection, error) {
-	environmentFlags, err := splitGoFlags(environment)
+	environmentFlags, err := SplitGoFlags(environment)
 	if err != nil {
 		return buildSelection{}, err
 	}
@@ -94,7 +94,7 @@ func validateToolFlags(value string) error {
 			return registryError(contract.CodeInvalidConfiguration, nil)
 		}
 	}
-	flags, err := splitGoFlags(value)
+	flags, err := SplitGoFlags(value)
 	if err != nil {
 		return err
 	}
@@ -125,10 +125,9 @@ func validateToolFlags(value string) error {
 	return nil
 }
 
-// GOFLAGS permits whole words enclosed in single or double quotes, without
-// shell expansion or escaping. This follows the Go command's quoted-word
-// grammar; it is not a shell parser and never executes input.
-func splitGoFlags(value string) ([]string, error) {
+// SplitGoFlags follows the Go command's quoted-word grammar, which allows
+// whole arguments enclosed in quotes without shell expansion or escaping.
+func SplitGoFlags(value string) ([]string, error) {
 	var words []string
 	for value = strings.TrimLeft(value, " \t\r\n"); value != ""; value = strings.TrimLeft(value, " \t\r\n") {
 		if value[0] == '\'' || value[0] == '"' {
