@@ -328,6 +328,7 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		}
 	}
 	s.result.Revision = hex.EncodeToString(hash.Sum(nil))
+	s.options.restartShallowSeed = nil
 	s.result.reuseTree = buildReuseManifest(s.options, s.result, paths)
 	return s.result, nil
 }
@@ -711,6 +712,11 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 		s.recordFileAlias(logical, physical)
 		s.result.GoAliases = s.result.GoAliases || goInputName(filepath.Base(logical))
 	}
+	if shallow && s.options.restartShallowSeed != nil {
+		if previous, ok := s.proveRestartShallowFile(parent, name, logical, physical, info); ok {
+			return s.addReusedFile(logical, previous)
+		}
+	}
 	if previous, ok := s.reuse(logical, physical, info, shallow); ok {
 		after, err := parent.Lstat(name)
 		if err == nil && os.SameFile(info, after) &&
@@ -720,19 +726,7 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 					return err
 				}
 			}
-			if after.Size() > s.options.MaxBytes-s.result.Bytes {
-				return failure(contract.CodeResourceExhausted, nil)
-			}
-			if err := s.add(logical, previous); err != nil {
-				return err
-			}
-			s.result.Bytes += after.Size()
-			reused := after.Size()
-			if previous.HeaderBytes > 0 {
-				reused = int64(previous.HeaderBytes)
-			}
-			s.result.ReusedBytes += reused
-			return nil
+			return s.addReusedFile(logical, previous)
 		}
 	}
 	budget := s.options.MaxBytes - s.result.Bytes

@@ -70,7 +70,7 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 		return discoveredInputs{}, false, nil
 	}
 	start := time.Now()
-	data := e.persister.loadGraph(ctx, key)
+	data, restart := splitStoredGraphDigests(e.persister.loadGraph(ctx, key))
 	var stored []packageInput
 	if data != nil {
 		stored, err = decodeStoredGraph(data, e.maxBytes)
@@ -93,7 +93,7 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 	stats.elapsed("stored-graph-scope", start)
 	guessed, guessErr := discoveredInputs{}, errStoredGraphScope
 	if scoped {
-		guessed, guessErr = e.inventory(ctx, p, builder, stored, data)
+		guessed, guessErr = e.inventory(ctx, p, builder, stored, data, &restart)
 	}
 	if guessErr != nil {
 		guessed.external.close()
@@ -112,7 +112,8 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 	}
 	if reflect.DeepEqual(stored, order) {
 		stats.StoredGraphs++
-		guessed.storedGraph = true
+		guessed.storedGraph = guessed.external == nil || guessed.external.restartScope == ([sha256.Size]byte{}) ||
+			guessed.external.restartScope == restart.scope
 		return guessed, true, nil
 	}
 	stats.StoredGraphMisses++
@@ -259,6 +260,7 @@ const maxStoredGraphJSON = 64 << 20
 // output it stands for, and every path it names is absolute and clean, or a
 // local file name within a package directory.
 func decodeStoredGraph(data []byte, maxBytes int64) ([]packageInput, error) {
+	data, _ = splitStoredGraphDigests(data)
 	if len(data) > maxRetainedGraph {
 		return nil, errStoredGraph
 	}
@@ -310,7 +312,7 @@ func cleanAbsolute(path string, optional bool) bool {
 // inventory finishes a first discovery of p from order, as discover does
 // after go list: the graph and metadata digests, the external inventory,
 // and the workspace metadata. metadata is order's retained form, if known.
-func (e *Engine) inventory(ctx context.Context, p publishRequest, builder *keyBuilder, order []packageInput, metadata []byte) (discoveredInputs, error) {
+func (e *Engine) inventory(ctx context.Context, p publishRequest, builder *keyBuilder, order []packageInput, metadata []byte, restart *storedExternalDigests) (discoveredInputs, error) {
 	stats := builder.stats
 	if len(order) == 0 {
 		return discoveredInputs{}, errors.New("empty package graph")
@@ -338,7 +340,10 @@ func (e *Engine) inventory(ctx context.Context, p publishRequest, builder *keyBu
 	}
 	start = time.Now()
 	discovery.external, discovery.inputs, err = externalInputs(ctx, builder.observes, p.selection, order, e.maxFiles, e.maxBytes,
-		p.goHeaders, modules, len(discovery.metadata) != 0, &e.externalProofs)
+		p.goHeaders, modules, len(discovery.metadata) != 0, &e.externalProofs, restart)
+	if discovery.inputs.ReusedBytes > 0 {
+		stats.elapsed("stored-external-digest-proof", start)
+	}
 	stats.elapsed("external-inventory", start)
 	if err != nil {
 		return discoveredInputs{}, err
@@ -364,6 +369,6 @@ func (e *Engine) keepGraph(p publishRequest, prior *snapshot, discovery discover
 		return
 	}
 	if key, err := e.storedGraphKey(p); err == nil {
-		e.persister.saveGraph(key, discovery.metadata)
+		e.persister.saveGraph(key, recordStoredGraphDigests(discovery.metadata, discovery.external))
 	}
 }

@@ -22,7 +22,7 @@ type discoveredInputs struct {
 	graph     [sha256.Size]byte
 	workspace [sha256.Size]byte
 	metadata  []byte
-	// storedGraph marks a discovery whose graph the store held unchanged.
+	// storedGraph marks a discovery whose graph and input seed need no store update.
 	storedGraph bool
 	// exportListing is the background list for ordinary discovery without exports.
 	exportListing *exportListing
@@ -155,8 +155,12 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 			priorScan.Wait()
 			previousInputs = watch.Snapshot{}
 		}
+		var restart *storedExternalDigests
+		if prior == nil && e.storesGraphs(p) {
+			restart = &storedExternalDigests{}
+		}
 		discovery.external, discovery.inputs, err = externalInputs(ctx, builder.observes, p.selection, order, e.maxFiles, e.maxBytes,
-			p.goHeaders, modules, len(discovery.metadata) != 0, &e.externalProofs)
+			p.goHeaders, modules, len(discovery.metadata) != 0, &e.externalProofs, restart)
 	}
 	stats.elapsed("external-inventory", start)
 	if err != nil {
@@ -232,6 +236,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 type externalWitness struct {
 	options                watch.Options
 	revision               string
+	restartScope           [sha256.Size]byte
 	inputs                 []byte
 	inputFiles             int
 	inputBytes             int64
@@ -255,7 +260,7 @@ func (w *externalWitness) close() {
 
 // externalInputs observes what order selects beyond the checkout inventory.
 func externalInputs(ctx context.Context, observed func(string) bool, selection Workspace, order []packageInput, maxFiles int, maxBytes int64, goHeaders bool,
-	modules moduleInputScope, retain bool, proofs *watch.SharedShallowProofs,
+	modules moduleInputScope, retain bool, proofs *watch.SharedShallowProofs, restart *storedExternalDigests,
 ) (*externalWitness, watch.Snapshot, error) {
 	deep, shallow, files := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, name := range modules.files {
@@ -308,13 +313,26 @@ func externalInputs(ctx context.Context, observed func(string) bool, selection W
 	if goHeaders {
 		options = options.WithUnselectedGoHeaders(selected)
 	}
-	snapshot, err := watch.Scan(ctx, options)
+	var restartScope [sha256.Size]byte
+	if restart != nil {
+		restartScope = options.RestartShallowScope()
+	}
+	var snapshot watch.Snapshot
+	if restartScope != ([sha256.Size]byte{}) && restart.scope == restartScope {
+		seed := restart.restore(maxFiles)
+		snapshot, err = watch.ScanWithRestartShallowDigests(ctx, options, seed.Entries, restartScope)
+	} else {
+		snapshot, err = watch.Scan(ctx, options)
+	}
 	if err != nil {
 		return nil, watch.Snapshot{}, err
 	}
 	options, snapshot = options.FixGoHeaders(snapshot)
 	witness := newExternalWitness(options, snapshot, retain)
 	witness.moduleFiles = modules.files
+	if restartScope != ([sha256.Size]byte{}) && !snapshot.HasAliases && options.RestartShallowScope() == restartScope {
+		witness.restartScope = restartScope
+	}
 	return witness, snapshot, nil
 }
 

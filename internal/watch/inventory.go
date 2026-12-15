@@ -51,6 +51,7 @@ type Options struct {
 	goHeaders          *goHeaderPlan
 	shallowProofs      *SharedShallowProofs
 	checkoutCursors    *checkoutDirectoryCursors
+	restartShallowSeed map[string]Fingerprint
 
 	// IgnoreAncestorGoWork suppresses an inactive subscription above FilterRoot
 	// when workspace discovery is explicitly disabled. It grants no read scope.
