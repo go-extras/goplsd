@@ -89,7 +89,7 @@ oracle in query order. Each scenario reports a paired verdict for
 incremental CPU and for time to the eleventh worktree's first correct answer,
 retaining all five pairs, including invalid or missing denominators.
 
-### Comparing ten saved worktrees
+### Comparing saved worktrees
 
 Run the physical memory gate separately for Ptah and x/tools with a
 standalone archive on each host.
@@ -140,6 +140,12 @@ references pair has been verified. Total attachment time includes the
 remaining probes. Missing repetitions block the comparison. A failed
 measurement stays in the recording when resuming. Exit codes are 0 for
 PASS, 1 for FAIL, 2 for invalid evidence and 3 for BLOCKED.
+
+For the one- and five-worktree controls, select `--contexts 1` or
+`--contexts 5` in both the driver and the report. These recordings verify
+the same oracle answers and retain the five paired measurements. The
+70% memory and 110% first-answer gates are evaluated on the ten-worktree
+recording.
 
 ### Checking the Linux warm batch
 

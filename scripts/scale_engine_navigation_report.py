@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check one paired ten-worktree Ptah or x/tools navigation recording against a standalone engine ZIP."""
+"""Check a paired Ptah or x/tools navigation recording against a standalone engine ZIP."""
 
 import argparse
 from pathlib import Path
@@ -48,7 +48,7 @@ def measurement_inputs(raw, mac):
             "backendManifestSHA256": records["backendManifestSHA256"]}
 
 
-def verify_schedule(raw, mac, batch, single):
+def verify_schedule(raw, mac, batch, single, contexts):
     require(raw.get("engineBatch", False) is batch and raw.get("engineSingle") == (single.storage if single else None),
             "the requested protocol differs from the recording")
     schedule = raw if mac else raw["samples"]
@@ -62,14 +62,14 @@ def verify_schedule(raw, mac, batch, single):
         require(rounds == 8 and not schedule.get("operation")
                 and (mac or schedule["warmSchedule"] == "sequential-per-agent"), "unexpected navigation schedule")
     if mac:
-        valid = (raw["contexts"] == 10 and raw["clientsPerContext"] == 1
+        valid = (raw["contexts"] == contexts and raw["clientsPerContext"] == 1
                  and raw["repetitions"] == 5 and not raw.get("seedCleanBase")
                  and raw["sourceScope"] == "saved non-test Go packages" and raw["memoryMetric"] == "physical-footprint")
         builds = ("empty per observation", "per-observation copy of prepared cache")
         modules, disk = "per-observation copy of prepared offline cache", "empty per observation"
     else:
         samples = raw["samples"]
-        valid = (raw["platform"]["os"] == "Linux" and raw["scenarios"] == ["saved"] and raw["requestedContexts"] == [10]
+        valid = (raw["platform"]["os"] == "Linux" and raw["scenarios"] == ["saved"] and raw["requestedContexts"] == [contexts]
                  and raw["variant"] == "identical" and raw["repeats"] == 5 and raw["smoke"] is False
                  and raw["limits"] == "extended" and not raw.get("saveVariant") and not raw.get("afterRestart")
                  and samples["clientsPerWorktree"] == 1)
@@ -92,13 +92,13 @@ def verify_schedule(raw, mac, batch, single):
         candidate = benchmark.INDEXED
     require(valid and corpus in ("ptah", "x-tools") and not raw["fixture"].get("analysisTarget")
             and sorted(raw["arms"]) == sorted((candidate, SHARED)) and raw["worktreeState"] in ("identical", "diverged"),
-            "expected the ten-worktree Ptah or x/tools saved navigation schedule")
+            "expected the requested Ptah or x/tools saved navigation schedule")
     require(cache["goBuild"] in builds and cache["goModule"] == modules and cache["goplsDisk"] == disk,
             "each observation needs isolated Go and gopls caches")
     changes = raw.get("divergedChanges", {})
     require(isinstance(changes, dict), "invalid divergence record")
     if raw["worktreeState"] == "diverged":
-        plan = benchmark.oracle.divergence_plan(corpus, 10)
+        plan = benchmark.oracle.divergence_plan(corpus, contexts)
         require(changes.get("uniquePerWorktree") is True and all(changes.get(k) == v for k, v in plan.items())
                 and indexed.is_sha256(changes.get("fixtureBuilderSHA256")), "incorrect diverged worktree evidence")
     else:
@@ -125,17 +125,17 @@ def check_single_queries(initial, warm, single, expected):
                 "invalid single-operation latency")
 
 
-def observation(row, arm, mac, digests, broker, limit, *, batch, single, operations):
+def observation(row, arm, mac, digests, broker, limit, *, contexts, batch, single, operations):
     require_reference_start(row.get("referenceLoadBefore"), limit, arm)
     require(load_observation(row.get("hostLoadAfter")), "missing host load after the measurement")
     if mac:
         darwin.validate_guard(row, 224)
-        require(row["agentClients"] == 10 and row["editors"] == 0 and not row.get("seed")
-                and row["verifiedQueryPairs"] == (20 if single else 100)
-                and (not single or row.get("verifiedOperations") == 10 * single.rounds), "unexpected macOS workload")
+        require(row["agentClients"] == contexts and row["editors"] == 0 and not row.get("seed")
+                and row["verifiedQueryPairs"] == contexts * (len(digests) + (0 if single else 8))
+                and (not single or row.get("verifiedOperations") == contexts * single.rounds), "unexpected macOS workload")
     else:
-        require(row["scenario"] == "saved" and row["contexts"] == 10, "unexpected Linux workload")
-    require(len(row["initial"]) == len(row["warm"]) == 10, "missing navigation client")
+        require(row["scenario"] == "saved" and row["contexts"] == contexts, "unexpected Linux workload")
+    require(len(row["initial"]) == len(row["warm"]) == contexts, "missing navigation client")
     first = []
     for index, (initial, warm) in enumerate(zip(row["initial"], row["warm"], strict=True)):
         queries = initial["queries" if mac else "pairs"]
@@ -151,7 +151,7 @@ def observation(row, arm, mac, digests, broker, limit, *, batch, single, operati
     if batch or single:
         indexed.validate_indexed_engine(row, arm, broker, single=single.storage if single else None)
     elif arm == ENGINE:
-        indexed.validate_engine_samples(row, 10, broker)
+        indexed.validate_engine_samples(row, contexts, broker)
     else:
         require(all(indexed.process_sample_matches(s, 1) for s in row["steady"]), "missing shared gopls process")
     memory = [s["physicalFootprintBytes" if mac else "pssBytes"] for s in row["steady"]]
@@ -179,7 +179,8 @@ def paired_gate(trials, key, limit, position=None):
         pairs.append({"repeat": trial["repeat"], "engine": engine, "sharedGopls": shared, "ratio": ratio})
     ratios = [pair["ratio"] for pair in pairs if pair["ratio"] is not None]
     median = statistics.median(ratios) if len(ratios) == 5 else None
-    return boundary.gate({"medianRatio": median, "pairs": pairs, "range": [min(ratios), max(ratios)] if ratios else None}, limit)
+    report = {"medianRatio": median, "pairs": pairs, "range": [min(ratios), max(ratios)] if ratios else None}
+    return report if limit is None else boundary.gate(report, limit)
 
 
 def single_gate(single, trials, pooled, failures):
@@ -203,13 +204,15 @@ def single_gate(single, trials, pooled, failures):
     return gate
 
 
-def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_platform=None, single=None):
+def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_platform=None, single=None, contexts=10):
     batch = batch_platform is not None
+    require(type(contexts) is int and contexts in (1, 5, 10) and (contexts == 10 or not (batch or single)),
+            "warm operation and batch gates require ten worktrees")
     if batch:
         require(batch_platform in ("Linux", "darwin") and raw["platform"]["os"] == batch_platform,
                 "the selected batch gate requires its own reference platform")
     mac = raw["platform"]["os"] == "darwin"
-    verify_schedule(raw, mac, batch, single)
+    verify_schedule(raw, mac, batch, single, contexts)
     inputs = measurement_inputs(raw, mac)
     answers, _, source = boundary.verify_inputs(inputs, oracle, backend_manifest)
     package = boundary.verify_broker(inputs, candidate, archive, sha256)
@@ -235,7 +238,8 @@ def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_
         if "failure" in row or not mac and (row["complete"] is not True or row.get("oomKills")):
             failures.append({"repeat": repeat, "arm": arm})
             continue
-        cell = observation(row, arm, mac, digests, broker, limit, batch=batch, single=single, operations=operations)
+        cell = observation(row, arm, mac, digests, broker, limit, contexts=contexts,
+                           batch=batch, single=single, operations=operations)
         trials[repeat]["cells"][arm] = cell
         if single:
             p50, p95 = benchmark.warm_percentiles(row["warm"])
@@ -251,14 +255,19 @@ def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_
             paired = {key: {"status": "BLOCKED", "medianRatio": None, "maxRatio": 1.10} for key in ("p50", "p95")}
         gates = {"pairedWarmBatch": paired, "batchTarget": platform_target(batch_platform, inputs["platform"]["arch"])}
         statuses = {paired[key]["status"] for key in ("p50", "p95")}
-    else:
+    elif contexts == 10:
         memory = paired_gate(trials, "steadyBytes", .70)
         latency = [paired_gate(trials, "firstCorrectMs", 1.10, i) for i in range(10)]
         gates = {"steadyMemoryGate": memory, "firstCorrectMsByAttachment": latency}
         statuses = {gate["status"] for gate in [memory, *latency]}
+    else:
+        memory = paired_gate(trials, "steadyBytes", None)
+        latency = [paired_gate(trials, "firstCorrectMs", None, i) for i in range(contexts)]
+        gates = {"steadyMemoryComparison": memory, "firstCorrectMsByAttachment": latency}
+        statuses = {"BLOCKED" if memory["medianRatio"] is None else "PASS"}
     return {"format": 1, "candidateRevision": candidate, **package, "brokerSHA256": broker,
             "tools": inputs["tools"], "oracleSHA256": inputs["oracleSHA256"], "host": raw["host"],
-            "fixture": raw["fixture"], "worktreeState": raw["worktreeState"], "cache": raw["cache"],
+            "fixture": raw["fixture"], "contexts": contexts, "worktreeState": raw["worktreeState"], "cache": raw["cache"],
             "divergedChanges": raw.get("divergedChanges"),
             "analysisProfile": raw["analysisProfile"], "maxReferenceLoad1Before": limit,
             "cellsExpected": len(expected), "cellsCompleted": len(rows) - len(failures) - len(blocked),
@@ -282,6 +291,8 @@ def main():
                        help="verify the indexed Ptah single-operation gate with this storage setting")
     parser.add_argument("--operation", choices=benchmark.oracle.OPERATIONS)
     parser.add_argument("--rounds", type=int, choices=(1, 8))
+    parser.add_argument("--contexts", type=int, choices=(1, 5, 10), default=10,
+                        help="require the selected saved navigation cohort")
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--sha256", required=True)
     args = parser.parse_args()
@@ -291,7 +302,7 @@ def main():
     try:
         report = qualify(scale.read_manifest(args.input), args.oracle, args.backend_manifest,
                          args.candidate, args.archive, args.sha256, batch_platform=args.batch_platform,
-                         single=single if all(single) else None)
+                         single=single if all(single) else None, contexts=args.contexts)
     except (ValueError, KeyError, TypeError, IndexError, OSError) as exc:
         parser.error(str(exc))
     report["observationSHA256"] = scale.digest(args.input)

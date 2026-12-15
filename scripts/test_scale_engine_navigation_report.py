@@ -17,7 +17,7 @@ RESULTS = Path(__file__).resolve().parents[1] / "research/qualification/results"
 
 
 class NavigationTests(unittest.TestCase):
-    def recording(self, mac, corpus="ptah"):
+    def recording(self, mac, corpus="ptah", contexts=10):
         target = "darwin/arm64" if mac else "linux/amd64"
         prefix = "shared-engine-ptah-d37dfdd-linux-amd64"
         fixture = test_release.ReleaseTests("test_engine_bundle_requires_explicit_selection")
@@ -64,7 +64,7 @@ class NavigationTests(unittest.TestCase):
                    arms=[report.SHARED, report.ENGINE], observations=[])
         if mac:
             raw.update(platform={"os": "darwin", "architecture": "arm64"}, memoryMetric="physical-footprint",
-                       contexts=10, clientsPerContext=1, roundsPerContext=8, repetitions=5,
+                       contexts=contexts, clientsPerContext=1, roundsPerContext=8, repetitions=5,
                        sourceScope="saved non-test Go packages",
                        cache=dict(goBuild="empty per observation", goModule="per-observation copy of prepared offline cache",
                                   goplsDisk="empty per observation"),
@@ -75,7 +75,7 @@ class NavigationTests(unittest.TestCase):
         else:
             raw.update(platform=original["platform"], tools=tools, indexTests=False, brokerSHA256=broker,
                        backendManifestSHA256=scale.digest(backend), oracleSHA256=scale.digest(oracle),
-                       requestedContexts=[10], repeats=5, scenarios=["saved"], variant="identical", smoke=False,
+                       requestedContexts=[contexts], repeats=5, scenarios=["saved"], variant="identical", smoke=False,
                        limits="extended", samples=dict(warmRoundsPerContext=8, clientsPerWorktree=1,
                                                        warmSchedule="sequential-per-agent"),
                        cache=dict(goBuild="copied prepared fixture cache", goModule="copied offline cache",
@@ -83,29 +83,45 @@ class NavigationTests(unittest.TestCase):
         for repeat in range(5):
             for arm in raw["arms"] if repeat % 2 == 0 else raw["arms"][::-1]:
                 engine = arm == report.ENGINE
-                roots = 11 if engine else 1
+                roots = contexts + 1 if engine else 1
                 # Median of the five ratios is .70. Ratio of the medians is .90.
                 memory = ([50, 60, 700, 900, 90] if engine else [100, 100, 1000, 1000, 100])[repeat]
                 queries = [{"answerSHA256": digest} for digest in digests]
                 sample = {"rootProcessCount": roots, "processCount": roots + 1,
                           "physicalFootprintBytes" if mac else "pssBytes": memory}
                 initial = [{"queries" if mac else "pairs": queries, "firstCorrectMs": 110 if engine else 100,
-                            "elapsedMs": 140} for _ in range(10)]
+                            "elapsedMs": 140} for _ in range(contexts)]
                 row = dict(repeat=repeat, referenceLoadBefore=[1, 2, 3], hostLoadAfter=[2, 3, 4], initial=initial,
-                           warm=[queries * 4 for _ in range(10)],
+                           warm=[queries * 4 for _ in range(contexts)],
                            steady=[dict(sample) for _ in range(5)])
                 if engine:
-                    row["engine"] = dict(engine="embedded", sessions={"editors": 10, "opened": 0}, brokerSHA256=broker)
+                    row["engine"] = dict(engine="embedded", sessions={"editors": contexts, "opened": 0}, brokerSHA256=broker)
                 if mac:
-                    row.update(mode=arm, agentClients=10, editors=0, verifiedQueryPairs=100, attachMs=[140] * 10,
+                    row.update(mode=arm, agentClients=contexts, editors=0, verifiedQueryPairs=10 * contexts, attachMs=[140] * contexts,
                                descriptorGuard=dict(validProductSamples=1, minSampledFree=45000, stopFloor=40000,
                                                     peakPerProcessFDs=100),
                                steadyPhysicalFootprintBytes=memory, sampledPeakPhysicalFootprintBytes=memory)
                 else:
-                    row.update(arm=arm, complete=True, contexts=10, scenario="saved",
+                    row.update(arm=arm, complete=True, contexts=contexts, scenario="saved",
                                steadyPSSBytes=memory, peakPSSBytes=memory)
                 raw["observations"].append(row)
         return raw, (oracle, backend, manifest["revision"], archive, scale.digest(archive))
+
+    def test_attachment_controls_do_not_substitute_for_ten_worktrees(self):
+        for mac in (False, True):
+            for contexts in (1, 5):
+                with self.subTest(mac=mac, contexts=contexts):
+                    raw, inputs = self.recording(mac, contexts=contexts)
+                    summary = report.qualify(raw, *inputs, contexts=contexts)
+                    self.assertEqual(summary["status"], "PASS")
+                    self.assertEqual(summary["contexts"], contexts)
+                    self.assertEqual(summary["steadyMemoryComparison"]["medianRatio"], .70)
+                    self.assertEqual(len(summary["firstCorrectMsByAttachment"]), contexts)
+                    self.assertNotIn("steadyMemoryGate", summary)
+                    with self.assertRaisesRegex(ValueError, "requested Ptah"):
+                        report.qualify(raw, *inputs)
+                    raw["observations"].pop()
+                    self.assertEqual(report.qualify(raw, *inputs, contexts=contexts)["status"], "BLOCKED")
 
     def batch_recording(self, mac=True):
         raw, inputs = self.recording(mac)
