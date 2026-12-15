@@ -49,12 +49,16 @@ func TestIndexedMCPVendorSelection(t *testing.T) {
 	explicit := automatic
 	explicit.Env = map[string]string{"GOFLAGS": "-mod=readonly"}
 	explicit.BuildFlags = []string{"-mod=vendor"}
+	filtered := explicit
+	filtered.Settings = map[string]json.RawMessage{"directoryFilters": json.RawMessage(`["-vendor"]`)}
 	registration := s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.add", Config: &project.Config{
-		Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": automatic, "vendor": explicit},
+		Root: root, Discovery: "none", Profiles: map[string]project.Profile{
+			"default": automatic, "vendor": explicit, "filtered-vendor": filtered,
+		},
 	}})
 	c.Assert(registration.Error, qt.IsNil)
 	args := indexedProbeArguments(t, root, differentialProbe{name: "vendored definition", file: "app.go", anchor: "dep.Value()", identifier: "Value"})
-	for _, profile := range []string{"default", "vendor"} {
+	for _, profile := range []string{"default", "vendor", "filtered-vendor"} {
 		t.Run(profile, func(t *testing.T) {
 			c := qt.New(t)
 			client, closeClient := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Profile: profile, Indexed: true})
