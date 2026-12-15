@@ -779,6 +779,7 @@ type keyBuilder struct {
 	workspaceFile        string
 	workspaceDeclaration string
 	moduleRoots          []string
+	externalModuleRoots  []string
 	vendorRoot           string
 	sourceRoots          []string
 	stats                *Work
@@ -853,7 +854,7 @@ func (b *keyBuilder) observes(path string) bool {
 func (b *keyBuilder) inputScope(path string) map[string]watch.Fingerprint {
 	if b.observes(path) ||
 		b.workspaceFile != "" && (path == b.workspaceFile || path == b.workspaceDeclaration || path == b.workspaceFile+".sum" ||
-			slices.ContainsFunc(b.moduleRoots, func(root string) bool { return watch.Within(root, path) })) {
+			slices.ContainsFunc(b.externalModuleRoots, func(root string) bool { return watch.Within(root, path) })) {
 		return b.workspace
 	}
 	return b.external

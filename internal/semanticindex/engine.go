@@ -483,9 +483,10 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	}
 	stats := Work{StageNanos: make(map[string]int64), MissReasons: make(map[string]int)}
 	builder := keyBuilder{ctx: ctx, root: p.Root, workspaceFile: p.selection.File, workspaceDeclaration: p.selection.Declaration,
-		moduleRoots: outsideCheckout(p.Root, p.selection.ModuleRoots), vendorRoot: p.selection.VendorRoot,
-		sourceRoots: outsideCheckout(p.Root, p.selection.SourceRoots),
-		maxBytes:    e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
+		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot,
+		externalModuleRoots: outsideCheckout(p.Root, p.selection.ModuleRoots),
+		sourceRoots:         outsideCheckout(p.Root, p.selection.SourceRoots),
+		maxBytes:            e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, checkoutInput: p.checkoutInput}
 	if p.validate != nil && retry != nil && retry.checkout == p.Checkout && retry.generation == p.Generation {
 		builder.retry = retry.payloads
