@@ -3221,6 +3221,9 @@ for compiler and pkg-config subprocesses. For a local race run,
 `scripts/check-go.sh` builds an ordinary broker for those subprocesses and
 selects it with `GOPLSD_TEST_CGO_ADAPTER`. The embedded engine and the cgo
 observer package tests still run under the race detector.
+On Intel macOS, cold cgo rebuilds can exceed the standard fixture deadline.
+The cgo fixtures use longer request and sequence deadlines on that platform
+and the packaged cgo group has a 75-minute limit.
 
 A packaged CLI can be selected with `GOPLSD_TEST_BINARY`; native lifecycle
 requires `GOPLSD_TEST_PLATFORM_LIFECYCLE=1`. The same opt-in runs

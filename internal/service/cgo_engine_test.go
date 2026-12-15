@@ -32,6 +32,22 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// Cold rebuilds on hosted Intel Macs can outlast the ordinary service
+// request budget. Keep both deadlines finite and allow the sequence to
+// exercise every rebuild without altering the production defaults.
+func cgoTestTimeout(timeout time.Duration) time.Duration {
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
+		return 2 * timeout
+	}
+	return timeout
+}
+
+func cgoTestLimits(minimum time.Duration) manager.Options {
+	limits := manager.DefaultOptions()
+	limits.RequestTimeout = cgoTestTimeout(max(minimum, limits.RequestTimeout))
+	return limits
+}
+
 // The engine invalidates generated Go types after C inputs change, including
 // a transitive include, an earlier include candidate, and the compiler wrapper.
 func TestEngineCgoInputsInvalidateGeneratedFiles(t *testing.T) {
@@ -54,14 +70,13 @@ func TestEngineCgoInputsInvalidateGeneratedFiles(t *testing.T) {
 
 func testCgoGeneratedFiles(t *testing.T, compiler string, includeSearch bool) {
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(5*time.Minute))
 	defer cancel()
 	wrapper, writeWrapper := cgoCompilerWrapper(t, compiler)
 	writeWrapper(0)
 	// Each invalidation rebuilds the private cgo cache. The test allows a
 	// cold rebuild per call and bounds the complete recovery sequence.
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{"CC": strconv.Quote(wrapper)}}}})
 	write := func(name, text string) {
@@ -171,11 +186,11 @@ func TestEngineCgoRevalidatesForcedExternalInclude(t *testing.T) {
 		t.Skip("no C compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	header := filepath.Join(t.TempDir(), "external extent.inc")
 	c.Assert(os.WriteFile(header, []byte("#define EXT_N 7\n"), 0o600), qt.IsNil)
-	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+	f := newEditorFixtureWith(t, ctx, cgoTestLimits(0), editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 			"CGO_CPPFLAGS": "-include " + strconv.Quote(header),
 		}}}})
@@ -217,13 +232,13 @@ func TestEngineCgoRevalidatesAbsoluteArchive(t *testing.T) {
 		t.Skip("no C compiler or archiver")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	tools := t.TempDir()
 	archive := filepath.Join(tools, "external library.a")
 	writeArchive := func(value string) { writeCgoArchive(t, ctx, cc, ar, archive, value) }
 	writeArchive("1")
-	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+	f := newEditorFixtureWith(t, ctx, cgoTestLimits(0), editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 			"CGO_LDFLAGS": strconv.Quote(archive),
 		}}}})
@@ -262,7 +277,7 @@ func TestEngineCgoRevalidatesPkgConfigLauncher(t *testing.T) {
 		t.Skip("no C compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	tools := t.TempDir()
 	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -275,7 +290,7 @@ func TestEngineCgoRevalidatesPkgConfigLauncher(t *testing.T) {
 		c.Assert(os.WriteFile(launcher, []byte(script), 0o700), qt.IsNil)
 	}
 	writePkgConfig(7)
-	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+	f := newEditorFixtureWith(t, ctx, cgoTestLimits(0), editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1"}}})
 	path := filepath.Join(f.root, "sizes.go")
 	const source = `package fixture
@@ -341,7 +356,7 @@ func TestEngineCgoPkgConfigSearchByProfile(t *testing.T) {
 		t.Skip("no pkg-config")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(5*time.Minute))
 	defer cancel()
 	fallback, first, second := t.TempDir(), t.TempDir(), t.TempDir()
 	write := func(dir, size string) {
@@ -356,8 +371,7 @@ func TestEngineCgoPkgConfigSearchByProfile(t *testing.T) {
 			"PKG_CONFIG": strconv.Quote(launcher), "PKG_CONFIG_PATH": path, "PKG_CONFIG_LIBDIR": fallback,
 		}}
 	}
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true, sharing: true,
 		profiles: map[string]project.Profile{"default": profile(first), "other": profile(second)}})
 	path := filepath.Join(f.root, "sizes.go")
@@ -406,11 +420,11 @@ func TestEngineInlineCgoRevalidatesTheCompiler(t *testing.T) {
 	}{{"first attach", false}, {"introduced in a live session", true}} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 			defer cancel()
 			wrapper, writeWrapper := cgoCompilerWrapper(t, compiler)
 			writeWrapper(12)
-			f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+			f := newEditorFixtureWith(t, ctx, cgoTestLimits(0), editorFixtureSetup{embedded: true,
 				profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{"CC": strconv.Quote(wrapper)}}}})
 			shape := filepath.Join(f.root, "shape", "shape.go")
 			use := filepath.Join(f.root, "use", "use.go")
@@ -469,11 +483,10 @@ func TestEngineCgoLocationsAndDivergentWorktrees(t *testing.T) {
 		t.Skip("no C compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
-	limits := manager.DefaultOptions()
 	// The first diagnostic compiles cgo inputs in a cold private Go cache.
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true, sharing: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1"}}})
 	shape := "package shape\n\n/*\n#cgo CFLAGS: -I${SRCDIR}/../include\n#include \"ext.h\"\n*/\nimport \"C\"\n\n// Shape has a length decided by a header.\nvar Shape [C.EXT_N]byte\n\n// Size returns the length.\nfunc Size() int { return len(Shape) }\n"
@@ -567,7 +580,7 @@ func TestEngineCgoRevalidatesExternalHeaderSearch(t *testing.T) {
 		t.Skip("no C compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	external := t.TempDir()
 	earlier, later := filepath.Join(external, "earlier headers"), filepath.Join(external, "later headers")
@@ -575,7 +588,7 @@ func TestEngineCgoRevalidatesExternalHeaderSearch(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(later, "shape.h"), []byte("#define EXTENT <extent.inc>\n#include EXTENT\n"), 0o600), qt.IsNil)
 	selected := filepath.Join(later, "extent.inc")
 	c.Assert(os.WriteFile(selected, []byte("typedef char shape_t[7];\n"), 0o600), qt.IsNil)
-	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+	f := newEditorFixtureWith(t, ctx, cgoTestLimits(0), editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 			"CGO_CPPFLAGS": "-I " + strconv.Quote(earlier) + " -I " + strconv.Quote(later),
 		}}}})
@@ -626,12 +639,12 @@ func TestEngineCgoRevalidatesAHeaderUsedOnlyForTypeInference(t *testing.T) {
 		t.Skip("no Clang compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(2*time.Minute))
 	defer cancel()
 	external := t.TempDir()
 	header := filepath.Join(external, "type_extent.h")
 	c.Assert(os.WriteFile(header, []byte("typedef char extent_t[7];\n"), 0o600), qt.IsNil)
-	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+	f := newEditorFixtureWith(t, ctx, cgoTestLimits(0), editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 			"CC": strconv.Quote(clang), "CGO_CPPFLAGS": "-I " + strconv.Quote(external),
 		}}}})
@@ -683,7 +696,7 @@ func TestEngineCgoRevalidatesHeadersUsedByStandaloneSources(t *testing.T) {
 				t.Skipf("no %s compiler", test.name)
 			}
 			c := qt.New(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+			ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(5*time.Minute))
 			defer cancel()
 			external := t.TempDir()
 			earlier := filepath.Join(external, "earlier headers")
@@ -691,8 +704,7 @@ func TestEngineCgoRevalidatesHeadersUsedByStandaloneSources(t *testing.T) {
 			const valid = "#define EXTERNAL_N 1\n"
 			const broken = "#define EXTERNAL_N 0\n"
 			c.Assert(os.WriteFile(header, []byte(valid), 0o600), qt.IsNil)
-			limits := manager.DefaultOptions()
-			limits.RequestTimeout = time.Minute
+			limits := cgoTestLimits(time.Minute)
 			f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 				profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 					test.variable:  strconv.Quote(compiler),
@@ -742,7 +754,7 @@ func TestEngineCgoRevalidatesTheSelectedAssembler(t *testing.T) {
 		t.Skip("no C compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	tools := t.TempDir()
 	assembler := filepath.Join(tools, "as")
@@ -763,8 +775,7 @@ func TestEngineCgoRevalidatesTheSelectedAssembler(t *testing.T) {
 		" -fno-integrated-as -B " + prefix + " \"$@\" ;; esac\nexec " +
 		strconv.Quote(cc) + " \"$@\"\n"
 	c.Assert(os.WriteFile(wrapper, []byte(compiler), 0o700), qt.IsNil) // #nosec G306 -- owned executable fixture.
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 			"CC": strconv.Quote(wrapper),
@@ -807,7 +818,7 @@ func TestEngineCgoRevalidatesAnAssemblerInclude(t *testing.T) {
 		t.Skip("no C compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	include := filepath.Join(t.TempDir(), "assembler-only.inc")
@@ -821,8 +832,7 @@ func TestEngineCgoRevalidatesAnAssemblerInclude(t *testing.T) {
 		c.Assert(os.WriteFile(include, []byte(content), 0o600), qt.IsNil)
 		c.Assert(os.Chtimes(include, stamp.ModTime(), stamp.ModTime()), qt.IsNil)
 	}
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1"}}})
 	source := filepath.Join(f.root, "sizes.go")
@@ -864,7 +874,7 @@ func TestEngineCgoRevalidatesInlineAssemblerInclude(t *testing.T) {
 				t.Skipf("no %s compiler", test.compiler)
 			}
 			c := qt.New(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 			defer cancel()
 			t.Setenv("GORACE", "atexit_sleep_ms=0")
 			external := t.TempDir()
@@ -879,8 +889,7 @@ func TestEngineCgoRevalidatesInlineAssemblerInclude(t *testing.T) {
 				c.Assert(os.WriteFile(payload, []byte(content), 0o600), qt.IsNil)
 				c.Assert(os.Chtimes(payload, stamp.ModTime(), stamp.ModTime()), qt.IsNil)
 			}
-			limits := manager.DefaultOptions()
-			limits.RequestTimeout = time.Minute
+			limits := cgoTestLimits(time.Minute)
 			f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 				profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 					"CGO_CPPFLAGS": "-I " + strconv.Quote(external),
@@ -922,12 +931,11 @@ func TestEngineCgoRevalidatesAHeaderExistenceTest(t *testing.T) {
 		t.Skip("no GCC")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	external := t.TempDir()
 	marker := filepath.Join(external, "optional-marker.h")
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 			"CC":           "gcc",
@@ -983,15 +991,14 @@ func TestEngineCgoRecoversAnAssemblerIncludeInThePreamble(t *testing.T) {
 		t.Skip("no C compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	external := t.TempDir()
 	payload := filepath.Join(external, "preamble-assembler.inc")
 	c.Assert(os.WriteFile(payload, []byte(".bode 7\n"), 0o600), qt.IsNil)
 	stamp, err := os.Stat(payload)
 	c.Assert(err, qt.IsNil)
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1"}}})
 	source := filepath.Join(f.root, "sizes.go")
@@ -1021,7 +1028,7 @@ func TestEngineCgoRevalidatesAFortranInclude(t *testing.T) {
 		t.Skip("no GNU Fortran compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	include := filepath.Join(t.TempDir(), "value.fi")
 	const valid = "  ret = 7\n"
@@ -1034,8 +1041,7 @@ func TestEngineCgoRevalidatesAFortranInclude(t *testing.T) {
 		c.Assert(os.WriteFile(include, []byte(content), 0o600), qt.IsNil)
 		c.Assert(os.Chtimes(include, stamp.ModTime(), stamp.ModTime()), qt.IsNil)
 	}
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1"}}})
 	source := filepath.Join(f.root, "sizes.go")
@@ -1076,14 +1082,13 @@ func TestEngineCgoRevalidatesASearchSelectedArchive(t *testing.T) {
 		t.Skip("no C compiler or archiver")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(3*time.Minute))
 	defer cancel()
 	tools := t.TempDir()
 	archive := filepath.Join(tools, "libexternalselected.a")
 	writeArchive := func(value string) { writeCgoArchive(t, ctx, cc, ar, archive, value) }
 	writeArchive("1")
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 			"CGO_LDFLAGS": "-L " + strconv.Quote(tools) + " -lexternalselected",
@@ -1140,14 +1145,13 @@ func TestEngineCgoEditorRefreshesAnExternalHeader(t *testing.T) {
 func testEngineCgoEditorRefresh(t *testing.T, configuration, cgoInOverlay bool) {
 	t.Helper()
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(4*time.Minute))
 	defer cancel()
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	external := t.TempDir()
 	header := filepath.Join(external, "editor_shape.h")
 	c.Assert(os.WriteFile(header, []byte("#define EDITOR_SHAPE_N 7\n"), 0o600), qt.IsNil)
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 			"CGO_CPPFLAGS": "-I " + strconv.Quote(external),

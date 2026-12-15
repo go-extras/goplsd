@@ -12,7 +12,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 )
 
@@ -44,7 +43,7 @@ func TestEngineCgoPkgConfigRevalidatesSelectedFiles(t *testing.T) {
 		t.Skip("requires a C compiler, archiver and pkg-config")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(4*time.Minute))
 	defer cancel()
 	dir := t.TempDir()
 	first := filepath.Join(dir, "first")
@@ -71,8 +70,7 @@ Libs: -L${pcfiledir}/first -L${pcfiledir} -lexternalselected
 	}
 	original := flags()
 	c.Assert(original, qt.Contains, "-lexternalselected")
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true, sharing: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: env}}})
 	source := filepath.Join(f.root, "sizes.go")

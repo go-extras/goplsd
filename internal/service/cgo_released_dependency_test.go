@@ -12,7 +12,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -29,7 +28,7 @@ func TestEngineCgoRevalidatesAReleasedDependency(t *testing.T) {
 		t.Skip("no C compiler")
 	}
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), cgoTestTimeout(5*time.Minute))
 	defer cancel()
 
 	external := t.TempDir()
@@ -51,8 +50,7 @@ var Shape [C.sizeof_shape_t]byte
 	proxy := testmodule.Proxy(t, module, map[string]string{"shape.go": dependency})
 	modules := t.TempDir()
 	defaultCache := t.TempDir()
-	limits := manager.DefaultOptions()
-	limits.RequestTimeout = time.Minute
+	limits := cgoTestLimits(time.Minute)
 	limits.InitializationTimeout = 2 * time.Minute
 	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", GOWORK: "off", Env: map[string]string{

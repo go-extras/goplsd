@@ -59,7 +59,12 @@ case "${1:-}" in
   packaged-service)
     shift
     # The native release job runs the soak separately with its own deadline.
-    test_groups 18m 40m '^TestNativeSoak$' -json -count=1 "$@"
+    cgo_timeout=40m
+    if [[ "$("$go_command" env GOHOSTOS GOHOSTARCH)" == $'darwin\namd64' ]]; then
+      # Cold private cache rebuilds take longer on hosted Intel Macs.
+      cgo_timeout=75m
+    fi
+    test_groups 18m "$cgo_timeout" '^TestNativeSoak$' -json -count=1 "$@"
     ;;
   mod-check)
     "$go_command" mod tidy -diff
