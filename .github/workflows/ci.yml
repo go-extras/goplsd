@@ -93,20 +93,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The Unix cgo suite gets 40 minutes per pass. The current Linux
+          # SDK runs it both normally and with the race detector.
           - os: ubuntu-24.04
             go: ${{ needs.policy.outputs.minimum }}
             python: python3
+            minutes: 55
           - os: ubuntu-24.04
             go: ${{ needs.policy.outputs.current }}
             python: python3
+            minutes: 95
           - os: macos-15
             go: ${{ needs.policy.outputs.current }}
             python: python3
+            minutes: 55
           - os: windows-2025
             go: ${{ needs.policy.outputs.current }}
             python: python
+            minutes: 15
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.minutes }}
     defaults:
       run:
         shell: bash

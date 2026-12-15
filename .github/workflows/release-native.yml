@@ -196,8 +196,9 @@ jobs:
             target: windows-amd64
     runs-on: ${{ matrix.os }}
     # The user-daemon package alone may use 25 of these minutes, and full
-    # qualification adds a sustained run of up to 35.
-    timeout-minutes: 80
+    # qualification adds a sustained run of up to 35. Unix targets also
+    # rebuild from empty Go caches in the cgo engine suite.
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 80 || 120 }}
     defaults:
       run:
         shell: bash
@@ -369,12 +370,9 @@ jobs:
             exit 1
           fi
           go test "${race[@]}" -json -count=1 -timeout=12m "${packages[@]}" >"dist/native-$TARGET.jsonl" || status=$?
-          # The service suite includes the cgo, editor and MCP contracts. On
-          # slower runners it can spend more than twelve minutes progressing
-          # through those cases. Give it its own process and outer deadline;
-          # the tests retain their per-request and per-scenario deadlines.
+          # Preserve the JSON transcript and failure status for both service groups.
           service_status=0
-          go test "${race[@]}" -json -count=1 -timeout=18m -skip '^TestNativeSoak$' "$service_package" >>"dist/native-$TARGET.jsonl" || service_status=$?
+          bash scripts/check-go.sh packaged-service "${race[@]}" "$service_package" >>"dist/native-$TARGET.jsonl" || service_status=$?
           if [[ "$status" == 0 ]]; then
             status="$service_status"
           fi
