@@ -294,7 +294,14 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	if session != nil && subscriptions != nil {
 		// Deliver negotiated watch events even though the conservative freshness
 		// policy reconstructs the keeper rather than inventing a flush RPC.
-		if err := subscriptions.Poll(ctx, session.NotifyChanges); err != nil {
+		var err error
+		if e.spec.Indexed {
+			// The before-snapshot already covers the pinned indexed scope.
+			err = subscriptions.PollSnapshot(ctx, snapshot, session.NotifyChanges)
+		} else {
+			err = subscriptions.Poll(ctx, session.NotifyChanges)
+		}
+		if err != nil {
 			m.countWatchFailure()
 			healthy = false
 		}
@@ -382,7 +389,13 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	var after watch.Snapshot
 	validate := func(ctx context.Context) error {
 		var err error
-		after, err = watch.ScanReuse(ctx, e.watchOptions, before)
+		if e.indexedInventory != nil {
+			// Enroll after the private build so an earlier proof cannot be
+			// used for publication. The journal can prove an unchanged scope.
+			after, err = e.indexedInventory.Observe(ctx)
+		} else {
+			after, err = watch.ScanReuse(ctx, e.watchOptions, before)
+		}
 		if err != nil {
 			return err
 		}
