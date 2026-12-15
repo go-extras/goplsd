@@ -1,14 +1,53 @@
 package cgotools
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
+
+func TestFortranRejectsACompilerWithoutSupportedProof(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires the Unix compiler adapter")
+	}
+	dir := t.TempDir()
+	journal := filepath.Join(dir, "compiler-FC")
+	if err := os.Mkdir(journal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := compilerWorkDir(journal)
+	build := filepath.Join(work, "go-build12", "b001")
+	if err := os.MkdirAll(build, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "compiled")
+	command := []string{"/bin/sh", "-c", `
+		if [ "$1" = --version ]; then
+			printf '%s\n' 'Other Fortran'
+			exit 0
+		fi
+		touch "$MARKER"
+		exit 1
+	`, "fortran"}
+	call := compilerCall{Dir: dir, Args: []string{"-o", filepath.Join(build, "_x001.o"), "-c", "a.f90"},
+		Environment: append(os.Environ(), "MARKER="+marker)}
+	config := compilerConfig{Directory: journal, Command: command, WorkDir: work}
+	if status := call.runObservedFortran(t.Context(), config, 1, io.Discard); status != 1 {
+		t.Fatalf("compiler status = %d, want failure without a supported proof", status)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unverifiable compilation ran: %v", err)
+	}
+	if current, err := CompilerCurrent(t.Context(), journal, command); current || err != nil {
+		t.Fatalf("CompilerCurrent = %v, %v, want invalidated observation", current, err)
+	}
+}
 
 // A module-only interface change need not affect the object. Its replay
 // must invalidate the observation while leaving the original output in place.
@@ -18,7 +57,7 @@ func TestCompilerFortranReplaysModules(t *testing.T) {
 		t.Skip("no GNU Fortran compiler")
 	}
 	command := []string{compiler}
-	if !IsGNUFortran(t.Context(), command, t.TempDir(), os.Environ()) {
+	if !isGNUFortran(t.Context(), command, t.TempDir(), os.Environ()) {
 		t.Skip("requires qualified GNU Fortran")
 	}
 	for _, source := range []struct{ file, include string }{

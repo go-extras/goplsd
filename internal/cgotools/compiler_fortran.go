@@ -17,9 +17,9 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-// IsGNUFortran identifies the frontend whose module output and search order
-// are understood by the replay. Other FC selections retain their own flags.
-func IsGNUFortran(ctx context.Context, command []string, dir string, environment []string) bool {
+// isGNUFortran identifies the frontend whose module output and search order
+// the replay can verify.
+func isGNUFortran(ctx context.Context, command []string, dir string, environment []string) bool {
 	if len(command) == 0 || runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return false
 	}
@@ -68,6 +68,9 @@ func (c *compilerCall) runObservedFortran(ctx context.Context, config compilerCo
 			exit = compilerFailure(stderr)
 		}
 	}()
+	if !isGNUFortran(ctx, config.Command, c.Dir, c.Environment) {
+		return compilerFailure(stderr)
+	}
 	scratch, err := os.MkdirTemp(filepath.Dir(config.WorkDir), "cgo-fortran-")
 	if err != nil {
 		return compilerFailure(stderr)

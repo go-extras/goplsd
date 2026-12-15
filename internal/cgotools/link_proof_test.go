@@ -80,6 +80,31 @@ printf '\000test linker\000\020%s\000\100%s\000' "$input" "$output" > "$info"
 	}
 }
 
+func TestLinkRejectsSuccessWithoutDependencyEvidence(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake linker uses a shell script")
+	}
+	dir := t.TempDir()
+	journal := filepath.Join(dir, "compiler-CC")
+	if err := os.Mkdir(journal, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	work := compilerWorkDir(journal)
+	build := filepath.Join(work, "go-build12", "b001")
+	if err := os.MkdirAll(build, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	command := []string{"/bin/sh", "-c", "exit 0", "linker"}
+	call := compilerCall{Dir: dir, Args: []string{"-o", filepath.Join(build, "_cgo_.o")}}
+	config := compilerConfig{Directory: journal, Command: command, WorkDir: work}
+	if status := call.runObservedLink(t.Context(), config, linkGNU, 1, io.Discard, io.Discard); status != 1 {
+		t.Fatalf("link status = %d, want failure without a dependency report", status)
+	}
+	if current, err := CompilerCurrent(t.Context(), journal, command); current || err != nil {
+		t.Fatalf("CompilerCurrent = %v, %v, want invalidated observation", current, err)
+	}
+}
+
 func TestLinkObservesAnEarlierLibrary(t *testing.T) {
 	format := hostLinkFormat()
 	if format == linkUnobserved {

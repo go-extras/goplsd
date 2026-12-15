@@ -128,9 +128,10 @@ func (c compilerCall) runObservedLink(ctx context.Context, config compilerConfig
 			return compilerFailure(stderr)
 		}
 		status := compilerExit(c.command(ctx, config.Command, c.Args), nil, stdout, stderr)
-		// With a recognized GNU trace a failed probe followed by a
-		// successful link means the selected inputs changed during it.
-		observation.Confirmed = (!gnu || status != 0) && driverCurrent() && linkInputsCurrent(ctx, observation.Dependencies)
+		// The fallback can preserve a link failure. A successful link
+		// needs a report of the libraries it actually selected, including
+		// inputs found through implicit search directories.
+		observation.Confirmed = status != 0 && driverCurrent() && linkInputsCurrent(ctx, observation.Dependencies)
 		if !observation.Confirmed {
 			return compilerFailure(stderr)
 		}

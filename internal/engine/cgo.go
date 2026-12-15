@@ -143,9 +143,6 @@ func observeCgo(ctx context.Context, spec manager.Spec, runtimeDir string) (*cgo
 					return nil, fmt.Errorf("reading the cgo compiler options: %w", err)
 				}
 				command[0] = launcher.path
-				if tool.variable == "FC" && !cgotools.IsGNUFortran(ctx, command, spec.Root, spec.Environment) {
-					continue
-				}
 				inputs.compilers = append(inputs.compilers, cgoCompiler{variable: tool.variable, command: command})
 			}
 		}

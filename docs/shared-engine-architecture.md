@@ -418,43 +418,38 @@ replaced at the same path ([cgo study](indexed-cgo-feasibility.md)). The
 core type-checks those generated files, so the engine would answer with
 stale types, as a backend process does.
 
-An engine disk session whose profile enables cgo (`go env CGO_ENABLED`) uses
-a private build cache when the read roots contain C-family inputs or Go
-sources that import `"C"`. The cache lives under the runtime directory and is
-removed when the session closes. A bounded inspection of Go import headers
-selects the private cache when it cannot rule out cgo. Filtered scopes also
-use it without inspecting Go sources outside the filters.
+Embedded disk and editor sessions use a private build cache when the selected
+Go command enables cgo. A dependency can import `"C"` even when the checkout
+contains only Go files. The cache and its observations live under the runtime
+directory for the life of the session. The broker replaces the cache when its
+inputs change. For editors, it refreshes the affected views while keeping the
+connection and unsaved buffers.
 
-Adding the first possible cgo input to a running session replaces the session
-and switches caches before publishing the new generation. A C-family file
-change or compiler launcher change replaces an existing private cache within
-the same request. The regression `TestEngineInlineCgoRevalidatesTheCompiler`
-covers an inline C preamble at first attach and introduced into a live session.
+- The broker reads the effective compiler commands and cgo flags from the
+  selected Go command. It rechecks launcher lookup on the profile's PATH,
+  launcher contents, named flag inputs and the SDK executables used to
+  generate Go and object files.
+- The compiler adapter records the generated preamble and actual flags for
+  cgo's macro and type probes and for C and C++ compilation. Replaying
+  dependency lookup checks transitive headers, changes in include order, and
+  earlier paths that were absent. This includes headers outside the checkout.
+  GCC and Clang driver plans also identify the tools selected indirectly.
+- On native Linux with GNU ld and on native macOS with Apple ld, the link
+  checks observed libraries and search candidates, including the members of
+  GNU thin archives. A successful link requires evidence of the selected
+  inputs. GNU Fortran and assembly use compiler output and selected input
+  checks suited to those languages. Toolchains that the adapter cannot
+  observe are outside the qualified scope.
+- The broker observes `pkg-config` separately. It replays Go's arguments,
+  environment and working directory and compares output and exit status.
+  The compiler and linker checks cover the actual headers and libraries
+  selected through those flags, even when the flags stay the same.
 
-The disk session resolves the first argument of Go's CC, CXX, and FC
-commands on the profile's PATH. It repeats lookup to detect a newly
-available earlier executable and checks the selected file's identity,
-size, mode, and modification time. A replacement with a different file
-identity invalidates the private cache even with the same metadata.
-
-`TestEngineCgoInputsInvalidateGeneratedFiles` checks a header outside the
-package directory, a header inside it, a compiler wrapper replaced at the
-same path, and a deleted header. Without the private cache the first change
-already returns the stale length. Scope and limits:
-
-- Headers outside the read roots, such as SDK and system headers, count as
-  part of the compiler installation and are revalidated only with the
-  compiler launcher.
-- The launcher check observes the executable selected by PATH. Compilers
-  and tools invoked indirectly by the launcher are outside this check.
-- A new session regenerates every cgo package of the context with a cold
-  cache, which took a few seconds per change in the study.
-- Editor sessions keep the shared cache and see C-family changes only on
-  their next restart, as with a backend.
-- `pkg-config` runs as the go command runs it; its output is not part of
-  the identity.
-- cgo packages are not shared between worktrees, because their compiled
-  files lie outside the checkout.
+A launcher that hides its compiler or linker from the driver plan limits
+which indirect tools can be verified. Generated cgo packages retain absolute
+paths and are scoped to their worktree. The regression suite checks
+same-mtime edits, appearance and removal of earlier candidates, launcher
+replacement, dependencies, and unsaved cgo editor overlays.
 
 `TestEngineCgoLocationsAndDivergentWorktrees` covers locations and worktrees
 with sharing on. Two worktrees of one cgo module whose header defines a

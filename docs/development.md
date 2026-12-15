@@ -119,8 +119,14 @@ error and a dependency change are reported and recover.
 `TestEngineCgoInputsInvalidateGeneratedFiles` checks that C-family input
 changes reach the engine's generated cgo files.
 `TestEngineInlineCgoRevalidatesTheCompiler` verifies compiler replacement for
-Go files that use cgo without separate C-family files; see the
-[architecture page](shared-engine-architecture.md#cgo-inputs).
+Go files that use cgo without separate C-family files.
+`TestEngineCgoRevalidatesExternalHeaderSearch` checks transitive includes and
+earlier search candidates, and `TestEngineCgoPkgConfigRevalidatesSelectedFiles`
+checks headers and libraries when the observed flags remain unchanged.
+`TestEngineCgoEditorRefreshesAnExternalHeader` exercises both editor LSP and
+editor-bound MCP, with a saved C input change and an unsaved `import "C"`.
+See [cgo inputs](shared-engine-architecture.md#cgo-inputs) for the observation
+and cache rules.
 `TestEngineNativeDiagnosticsFollowEmbeddedFiles` (#395) starts a keeper while
 a `go:embed` pattern matches nothing, then requires native diagnostics to
 drop and restore `no matching files found` as the file is created and
