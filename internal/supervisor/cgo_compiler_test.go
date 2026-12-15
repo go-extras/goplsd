@@ -89,6 +89,7 @@ func TestDiagnoseWorkspaceRequiresTheCCompilerOfCgoPackages(t *testing.T) {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(compilers, cc)
 		}
+		path += filepath.Ext(program)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
