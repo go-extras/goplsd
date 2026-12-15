@@ -57,6 +57,7 @@ class EngineSessionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "started a backend process: " + name.replace(".", r"\.")):
                     acceptance_navigation.verify_engine_session(status, [(11, "go"), (13, name)])
 
+    @unittest.skipUnless(sys.platform in ("linux", "darwin"), "requires Linux or macOS process inventory")
     def test_process_tree_lists_live_descendants(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-engine-tree-") as temporary:
             ready = Path(temporary) / "ready"

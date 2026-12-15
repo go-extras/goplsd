@@ -68,16 +68,18 @@ class StaleSnapshotTests(unittest.TestCase):
                 restart.stale_snapshot_refusal(changed)
 
     def test_a_pinned_request_uses_the_frozen_probe_byte_offset(self):
+        query = {"file": "probe.go", "anchor": "var Value", "token": "Value",
+                 "operations": ["references"], "includeDeclaration": True}
         with tempfile.TemporaryDirectory() as work:
-            root = Path(work).resolve()
-            (root / "probe.go").write_text("package probe\nvar Value = 1\n", encoding="utf-8")
-            query = {"file": "probe.go", "anchor": "var Value", "token": "Value",
-                     "operations": ["references"], "includeDeclaration": True}
-            request = restart.snapshot_request(root, query, "old-token")
-        self.assertEqual(request["arguments"]["snapshot"], "old-token")
-        self.assertEqual(request["arguments"]["queries"], [{
-            "operation": "references", "uri": (root / "probe.go").as_uri(), "byteOffset": 18, "includeDeclaration": True,
-        }])
+            path = Path(work).resolve() / "probe.go"
+            for newline, offset in ((b"\n", 18), (b"\r\n", 19)):
+                with self.subTest(newline=newline):
+                    path.write_bytes(newline.join((b"package probe", b"var Value = 1", b"")))
+                    request = restart.snapshot_request(path.parent, query, "old-token")
+                    self.assertEqual(request["arguments"]["snapshot"], "old-token")
+                    self.assertEqual(request["arguments"]["queries"], [{
+                        "operation": "references", "uri": path.as_uri(), "byteOffset": offset, "includeDeclaration": True,
+                    }])
 
 
 class StaleGraphPreconditionTests(unittest.TestCase):
