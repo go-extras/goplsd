@@ -103,7 +103,13 @@ type SnapshotObserver interface {
 	ObserveSnapshot(context.Context) (bool, SnapshotReconcile, error)
 }
 
-type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
+type SnapshotReconcile func(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), watch.SnapshotValidation) error
+
+// SnapshotInputEquivalence proves that a complete observation preserves a
+// published indexed generation's inputs even when unrelated files changed.
+type SnapshotInputEquivalence interface {
+	SameSnapshotInputs(before, after watch.Snapshot) bool
+}
 
 // ErrReplaceSession is returned by a reconciler whose session cannot absorb
 // the change, for example because inputs outside its go command's view
@@ -116,7 +122,7 @@ var ErrReplaceSession = errors.New("the session must be replaced")
 // only published identity; a backend that already consumed notifications must
 // not serve another read until a later reconciliation or retirement succeeds.
 type SnapshotReconciler interface {
-	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
+	ReconcileSnapshot(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), watch.SnapshotValidation) error
 }
 
 // SnapshotSpeculativeReconciler may build privately from retained predecessor
@@ -124,7 +130,7 @@ type SnapshotReconciler interface {
 // Its implementation must require a complete final external proof before
 // publication.
 type SnapshotSpeculativeReconciler interface {
-	ReconcileSnapshotSpeculative(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), func(context.Context) error) error
+	ReconcileSnapshotSpeculative(context.Context, uint64, watch.Snapshot, watch.Snapshot, func(context.Context, SnapshotLookup), watch.SnapshotValidation) error
 }
 
 // SnapshotLookup runs one tool against the candidate during reconciliation.

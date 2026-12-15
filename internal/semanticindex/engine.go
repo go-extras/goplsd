@@ -184,7 +184,7 @@ type publishRequest struct {
 	inputAliases  bool // A link can decide which packages the Go command finds.
 	checkoutInput watch.Snapshot
 	previous      watch.Snapshot
-	validate      func(context.Context) error
+	validate      watch.SnapshotValidation
 	inspect       func(context.Context, SnapshotLookup)
 	observed      ExternalObservation
 	goHeaders     bool
@@ -354,7 +354,7 @@ func (e *Engine) Update(ctx context.Context, checkout string, generation uint64,
 // requests that still name it. The optional inspector runs before validation;
 // its lookup and result must remain private until both proofs succeed. The
 // callback must complete its lookups before returning.
-func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, previous, inputs watch.Snapshot, observed ExternalObservation, inspect func(context.Context, SnapshotLookup), validate func(context.Context) error) (Publication, error) {
+func (e *Engine) Reconcile(ctx context.Context, checkout string, generation uint64, previous, inputs watch.Snapshot, observed ExternalObservation, inspect func(context.Context, SnapshotLookup), validate watch.SnapshotValidation) (Publication, error) {
 	if inputs.Entries == nil || validate == nil {
 		return Publication{}, errors.New("replacement requires checkout validation")
 	}
@@ -549,11 +549,12 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		p.inspect(ctx, next.lookup)
 	}
 	if p.validate != nil {
+		validate := func(ctx context.Context) error { return p.validate(ctx, next.inputsPolicy.sameInputs) }
 		var err error
 		if p.observed.speculative {
-			err = p.validate(ctx)
+			err = validate(ctx)
 		} else {
-			err = verifySuccessor(ctx, next.external, p.validate)
+			err = verifySuccessor(ctx, next.external, validate)
 		}
 		if err != nil {
 			e.retry = retainReconcileRetry(ctx, p, err, checked)
@@ -889,6 +890,14 @@ func (e *Engine) find(p Query) (*snapshot, error) {
 		return nil, ErrStaleGeneration
 	}
 	return snapshot, nil
+}
+
+// SameCheckoutInputs proves equivalence against the currently published
+// generation's exact source inventory and embed rules.
+func (e *Engine) SameCheckoutInputs(checkout string, generation uint64, before, after watch.Snapshot) bool {
+	snapshot, err := e.find(Query{Checkout: checkout, Generation: generation})
+	return err == nil && before.Revision != "" && before.Revision == snapshot.inputRevision &&
+		snapshot.inputsPolicy.sameInputs(before, after)
 }
 
 // Lookup finds a definition or exact references in the selected snapshot.

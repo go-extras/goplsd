@@ -90,7 +90,7 @@ func TestFactorySessionServesNativeMCPInProcess(t *testing.T) {
 	c.Assert(opened.NotifyChanges(ctx, []watch.Event{{URI: keeper.FileURI(path), Type: 1}}), qt.IsNil)
 	reconciler, ok := opened.(manager.SnapshotReconciler)
 	c.Assert(ok, qt.IsTrue)
-	c.Assert(reconciler.ReconcileSnapshot(ctx, 2, watch.Snapshot{}, watch.Snapshot{}, nil, func(context.Context) error { return nil }), qt.IsNil)
+	c.Assert(reconciler.ReconcileSnapshot(ctx, 2, watch.Snapshot{}, watch.Snapshot{}, nil, func(context.Context, watch.SnapshotInputProof) error { return nil }), qt.IsNil)
 	c.Assert(opened.Identity().Generation, qt.Equals, uint64(2))
 	c.Assert(searchText(t, ctx, client, "AddedLater"), qt.Contains, "added.go")
 }

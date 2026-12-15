@@ -137,7 +137,7 @@ func (s *poolSession) NotifyChanges(ctx context.Context, events []watch.Event) e
 	return s.Session.NotifyChanges(ctx, converted)
 }
 
-func (s *poolSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate func(context.Context) error) error {
+func (s *poolSession) ReconcileSnapshot(ctx context.Context, generation uint64, _, _ watch.Snapshot, inspect func(context.Context, manager.SnapshotLookup), validate watch.SnapshotValidation) error {
 	previous := s.Identity()
 	if inspect != nil || generation <= previous.Generation {
 		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
@@ -145,7 +145,7 @@ func (s *poolSession) ReconcileSnapshot(ctx context.Context, generation uint64, 
 	if err := s.FenceChanges(ctx); err != nil {
 		return contract.NewError(contract.CodeBackendFailure, previous, err)
 	}
-	if err := validate(ctx); err != nil {
+	if err := validate(ctx, nil); err != nil {
 		return err
 	}
 	select {

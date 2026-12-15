@@ -38,17 +38,17 @@ func TestRejectedReconciliationReusesCheckedFactsOnlyAfterValidation(t *testing.
 	write("package fixture\n\nfunc Value() int { return 2 }\n")
 	after := observe()
 	rejected := contract.NewError(contract.CodeNotReady, contract.Identity{}, nil)
-	edit := func(validate func(context.Context) error) (Publication, error) {
+	edit := func(validate watch.SnapshotValidation) (Publication, error) {
 		return engine.Reconcile(t.Context(), "work", first.Generation, before, after, ExternalObservation{}, nil, validate)
 	}
-	if _, err := edit(func(context.Context) error { return rejected }); !errors.Is(err, rejected) {
+	if _, err := edit(func(context.Context, watch.SnapshotInputProof) error { return rejected }); !errors.Is(err, rejected) {
 		t.Fatalf("reconcile error = %v, want %v", err, rejected)
 	}
 	if engine.checkouts["work"].current != first.Generation || engine.retry == nil {
 		t.Fatal("the failed publication did not keep its checked work private")
 	}
 	validated := false
-	published, err := edit(func(context.Context) error {
+	published, err := edit(func(context.Context, watch.SnapshotInputProof) error {
 		validated = true
 		return nil
 	})

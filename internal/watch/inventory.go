@@ -57,6 +57,13 @@ type Options struct {
 	IgnoreAncestorGoWork bool
 }
 
+// SnapshotValidation checks a successor inventory. A non-nil sameInputs proof
+// may establish that two complete observations have the same Go inputs.
+type SnapshotValidation func(context.Context, SnapshotInputProof) error
+
+// SnapshotInputProof compares Go inputs in two complete observations.
+type SnapshotInputProof func(Snapshot, Snapshot) bool
+
 // WithSharedShallowProofs lets overlapping observations of the supplied
 // external scope share exact native file checks. Scope and freshness fences
 // are still evaluated independently for each observation.

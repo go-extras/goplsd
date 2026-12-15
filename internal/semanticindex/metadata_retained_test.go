@@ -182,7 +182,7 @@ func TestRetainedMetadataFollowsFileLinks(t *testing.T) {
 		writeDeclarationFixture(t, root, "linked.go", strings.Replace(source, "return 1", "return "+value, 1))
 		edited := observe(root)
 		published, err = engine.Reconcile(t.Context(), published.Checkout, published.Generation, previous, edited, external, nil,
-			func(ctx context.Context) error { return ctx.Err() })
+			func(ctx context.Context, _ watch.SnapshotInputProof) error { return ctx.Err() })
 		if err != nil {
 			t.Fatal(err)
 		}

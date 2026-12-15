@@ -237,7 +237,7 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 		default:
 		}
 	}
-	if inspect == nil && healthy && snapshot.Revision == previous {
+	if inspect == nil && healthy && (snapshot.Revision == previous || sameIndexedInputs(session, options, previousInputs, snapshot)) {
 		current, err := snapshotCurrent(ctx, session)
 		if err != nil {
 			m.markDegraded(e, err)
@@ -373,6 +373,12 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 	return nil
 }
 
+func sameIndexedInputs(session Session, options watch.Options, before, after watch.Snapshot) bool {
+	proof, ok := session.(SnapshotInputEquivalence)
+	// GoCandidates contribute provider state to the revision outside Entries.
+	return ok && len(options.GoCandidates) == 0 && proof.SameSnapshotInputs(before, after)
+}
+
 func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Session, reconcile SnapshotReconcile, before watch.Snapshot, inspect func(context.Context, SnapshotLookup)) error {
 	select {
 	case m.initializing <- struct{}{}:
@@ -387,7 +393,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	generation := m.nextGeneration
 	m.mu.Unlock()
 	var after watch.Snapshot
-	validate := func(ctx context.Context) error {
+	validate := func(ctx context.Context, sameInputs watch.SnapshotInputProof) error {
 		var err error
 		if e.indexedInventory != nil {
 			// Enroll after the private build so an earlier proof cannot be
@@ -403,7 +409,12 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 			return requestError(ctx, previous, contract.CodeStaleGeneration, nil)
 		}
 		if before.Revision != after.Revision {
-			return requestError(ctx, previous, contract.CodeNotReady, nil)
+			if sameInputs == nil || len(e.watchOptions.GoCandidates) != 0 || !sameInputs(before, after) {
+				return requestError(ctx, previous, contract.CodeNotReady, nil)
+			}
+			// The index and its source maps are bound to the build inventory.
+			// The second scan proved its Go inputs are still current.
+			after = before
 		}
 		return nil
 	}
@@ -473,6 +484,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	}
 	m.mu.Lock()
 	session := e.session
+	before, options := e.inventory, e.watchOptions
 	err = l.checkObservationLocked(ctx, session, metadata, retry)
 	m.mu.Unlock()
 	if err != nil {
@@ -506,6 +518,10 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 			current, err = snapshotCurrent(ctx, session)
 		}
 	}
+	matches := snapshot.Revision == metadata.Revision
+	if !matches && retry != nil && err == nil && current && before.Revision == metadata.Revision {
+		matches = sameIndexedInputs(session, options, before, snapshot)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if checkErr := l.checkObservationLocked(ctx, session, metadata, retry); checkErr != nil {
@@ -519,7 +535,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	if err := l.checkSessionAliveLocked(ctx); err != nil {
 		return err
 	}
-	if snapshot.Revision != metadata.Revision || !current {
+	if !matches || !current {
 		m.freshnessFailures++
 		e.fresh = false
 		e.state = "degraded"

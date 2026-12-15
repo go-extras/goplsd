@@ -11,7 +11,7 @@ import (
 )
 
 // retainedInputs identifies changes that do not alter Go package discovery.
-// Publication still verifies the complete checkout, including these inputs.
+// Request and publication proofs still observe the complete checkout.
 // Paths that could match an embed rule require fresh discovery.
 type retainedInputs struct {
 	embeds []retainedEmbedPath
@@ -19,6 +19,11 @@ type retainedInputs struct {
 
 type retainedEmbedPath struct {
 	root, literal string
+}
+
+func (p *retainedInputs) sameInputs(before, after watch.Snapshot) bool {
+	changed, ok := p.changedSources(before, after)
+	return ok && len(changed) == 0
 }
 
 func newRetainedInputs(order []packageInput) *retainedInputs {

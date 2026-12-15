@@ -45,6 +45,14 @@ func TestRetainedDiscoveryRejectsNewPackageAndEmbedInputs(t *testing.T) {
 			if reusable != row.reuse || len(changed) != 0 {
 				t.Fatalf("reusable=%t, want %t; changed Go files: %v", reusable, row.reuse, changed)
 			}
+			if policy.sameInputs(before, after) != row.reuse {
+				t.Fatal("equivalence disagrees with the unchanged Go input proof")
+			}
 		})
+	}
+	after := watch.Snapshot{Entries: maps.Clone(before.Entries)}
+	after.Entries[path("assets/embed.go")] = watch.Fingerprint{Mode: 0o600, Size: 1}
+	if policy.sameInputs(before, after) {
+		t.Fatal("a Go body edit was accepted as an unchanged input")
 	}
 }
