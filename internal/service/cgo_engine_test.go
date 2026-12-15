@@ -1236,6 +1236,30 @@ func TestEngineRefusesACgoProfileWithoutItsCompiler(t *testing.T) {
 		recovered, closeClient := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root})
 		defer closeClient()
 		source := filepath.Join(f.root, "wrap", "wrap.go")
-		c.Assert(nativeText(t, ctx, recovered, "go_diagnostics", map[string]any{"files": []string{source}}), qt.Contains, "No diagnostics.")
+		// Initialize can succeed while the replacement compiler's semantic
+		// evidence is still loading. Repeat only this read and only for the
+		// broker's retryable not_ready result.
+		readyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		for {
+			result, err := recovered.CallTool(readyCtx, &mcp.CallToolParams{
+				Name: "go_diagnostics", Arguments: map[string]any{"files": []string{source}},
+			})
+			c.Assert(err, qt.IsNil)
+			if !result.IsError {
+				c.Assert(contentText(result), qt.Contains, "No diagnostics.")
+				break
+			}
+			metadata, err := json.Marshal(result.GetMeta()[contract.ErrorMetadataKey])
+			c.Assert(err, qt.IsNil)
+			var failure contract.Failure
+			c.Assert(json.Unmarshal(metadata, &failure), qt.IsNil)
+			c.Assert(failure.Code, qt.Equals, contract.CodeNotReady, qt.Commentf("%s", contentText(result)))
+			select {
+			case <-readyCtx.Done():
+				t.Fatalf("compiler recovery did not become ready: %v", readyCtx.Err())
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
 	})
 }
