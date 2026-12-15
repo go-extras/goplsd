@@ -68,7 +68,7 @@ under the original wall-time rule. Graph confirmation fell to 302 ms
 and the external inventory remained at 415 ms. The median wall-time gap
 to the threshold was 106 ms.
 
-## Store-on/off comparisons with verified APFS digests
+## Store-on/off comparisons on the verified restart candidate
 
 Candidate `01cbcf2` checks saved shallow-file digests against the current
 APFS write generation, file identity, and boot and volume identities.
@@ -79,6 +79,8 @@ The Go package listing and its final input checks still run.
 | --- | --- | ---: | ---: | ---: | ---: | --- |
 | x/tools | macOS arm64 | 5 | 45.4% | 69.7% | 44.5% physical footprint | [PASS](restart-pairs-engine-x-tools-darwin-arm64-01cbcf2.json.gz) |
 | Ptah | macOS arm64 | 5 | 49.8% | 81.6% | 40.8% physical footprint | [PASS](restart-pairs-engine-ptah-darwin-arm64-01cbcf2.json.gz) |
+| x/tools | Linux arm64 VM | 5 | 39.1% | 72.8% | 49.8% PSS | [PASS](restart-pairs-engine-x-tools-linux-arm64-01cbcf2.json.gz) |
+| Ptah | Linux arm64 VM | 5 | 47.9% | 75.3% | 36.0% PSS | [PASS](restart-pairs-engine-ptah-linux-arm64-01cbcf2.json.gz) |
 
 All ten x/tools arms matched the same fixed oracle. The median time to the
 first verified attach was 0.982 s with the default store and 1.833 s with
@@ -89,6 +91,16 @@ All ten Ptah arms matched the independent oracle. The median time to the
 first verified attach was 6.631 s with the default store and 13.251 s with
 the store disabled. The enabled arm restored 3198 artifacts with zero
 type checks in every pair. Its median external inventory took 713 ms.
+
+The Linux reference used a VM with a four-CPU cgroup quota, a 10 GiB
+memory limit, a 384 PID limit, and the same frozen load gate before each
+timed start. The kernel reported an ARM CPU identifier. On Linux x/tools,
+the median time to the first verified attach was 0.496 s with the default
+store and 0.874 s with the store disabled. The enabled arm restored 529
+artifacts and performed zero type checks in each pair. Linux used the
+source-only graph and a full external inventory in each enabled arm.
+On Linux Ptah, all ten arms matched the oracle and the median first verified
+attach took 4.425 s with the store enabled and 8.494 s with it disabled.
 
 An additional [x/tools recovery run](restart-engine-x-tools-darwin-arm64-01cbcf2.json.gz)
 on the same archive passed intact store, damaged artifacts, a stale graph,

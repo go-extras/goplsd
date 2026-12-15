@@ -167,6 +167,20 @@
     "sourceSHA256": "131479d6e62302ae7fc9260d6686377b1fa08d1961158eb2548cc86ed54f8a11",
     "status": "PASS"
   },
+  "restart-pairs-engine-ptah-linux-arm64-01cbcf2.json.gz": {
+    "archiveSHA256": "9fea439a3dde1b716999e8f3178e49967e6614b0300a2ea684ce9249d3d3e9b9",
+    "backendSHA256": "4864dd01123d603fd14648a3129ba715b13bfe3d35c93a5f0e3f4bd8854423ce",
+    "candidateRevision": "01cbcf24829d09758be0814398b285858ea58370",
+    "candidateSHA256": "1913d1fd0bd1eda03f56fa6d54c1b92f9c12284131fb40341c638454c216690a",
+    "corpus": "ptah-current",
+    "host": "linux/arm64",
+    "oracleSHA256": "33924ebbcdeb8a54feffa2a877fc40cf345d04e59b840dae621ea8100e182e9a",
+    "scopeSHA256": "19a6473a58d2ca464f5d5420cce9d9325da3a7d000452b909f8505ee09945059",
+    "sdkSHA256": "0aca13891532a4677713f842e174ec88a1021d201694a2ff7dea3ecebcad54a7",
+    "sourceRevision": "50a41e40367f8b878350cbbd9951ff2a823edf1c",
+    "sourceSHA256": "977d19ddc980c83b2dc35a75f4c7c4e2a2e46e0dd2c9b68a700f0abe87702670",
+    "status": "PASS"
+  },
   "restart-pairs-engine-ptah-linux-arm64-diagnostic.json.gz": {
     "archiveSHA256": "ffe206163a493a8192dc4ed01e73a69e052eca3df01afeead0db24ad344a9007",
     "backendSHA256": "b25c95e8530f53f190f5386618ca6e2d0ac4e80ddf5aecfa04afd4b16ee420da",
@@ -222,6 +236,20 @@
     "sourceRevision": "7ff140017c985bb4843c2abb90a801dc8d7c3098",
     "sourceSHA256": "9ea0d380673231481f174b02b339aa9297b8f8b5009eae7a31e1e8b9dc146a78",
     "status": "FAIL"
+  },
+  "restart-pairs-engine-x-tools-linux-arm64-01cbcf2.json.gz": {
+    "archiveSHA256": "9fea439a3dde1b716999e8f3178e49967e6614b0300a2ea684ce9249d3d3e9b9",
+    "backendSHA256": "4864dd01123d603fd14648a3129ba715b13bfe3d35c93a5f0e3f4bd8854423ce",
+    "candidateRevision": "01cbcf24829d09758be0814398b285858ea58370",
+    "candidateSHA256": "1913d1fd0bd1eda03f56fa6d54c1b92f9c12284131fb40341c638454c216690a",
+    "corpus": "x-tools-current",
+    "host": "linux/arm64",
+    "oracleSHA256": "731be8d4ba6a0e3de3dfbf3600927aba0f6676704254288d9b21da5c5b7b7b25",
+    "scopeSHA256": "08f035f9c9996fab9838076eb8b42ecb0bd113f6e19e706dff2128607e24f04d",
+    "sdkSHA256": "0aca13891532a4677713f842e174ec88a1021d201694a2ff7dea3ecebcad54a7",
+    "sourceRevision": "7ff140017c985bb4843c2abb90a801dc8d7c3098",
+    "sourceSHA256": "7b264387f2117c26bff25c6cf0da1928866dcd0414db404df32b21da2ec58f1f",
+    "status": "PASS"
   },
   "restart-pairs-engine-x-tools-linux-arm64-diagnostic.json.gz": {
     "archiveSHA256": "ffe206163a493a8192dc4ed01e73a69e052eca3df01afeead0db24ad344a9007",
