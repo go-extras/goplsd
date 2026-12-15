@@ -79,6 +79,10 @@ The first watch registration can borrow a full scan plan until the keeper
 opens. It checks the files again before acknowledging the registration and
 keeps its own baseline for subsequent notifications. The session factory
 releases an unused plan on both success and failure.
+Periodic keeper maintenance takes one retained observation for the
+registered patterns and the inventory check. When it sends notifications,
+it checks the inventory again after delivery. A change during delivery
+stays pending for the next poll.
 The embedded hybrid catalog carries v0.25's read-only annotations.
 Edit proposals still pass through the edit guard. The editor contract
 accounts for the removal of the excluded Move Type action. Its settings

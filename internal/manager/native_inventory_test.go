@@ -3,6 +3,8 @@ package manager
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -61,6 +63,33 @@ func TestNativeRefreshUsesRetainedObservationForSubscriptionFence(t *testing.T) 
 	}
 	if got := scans.Load(); got != 2 {
 		t.Fatalf("inventory observations = %d, want admission and subscription fences", got)
+	}
+}
+
+func TestNativeSweepSharesObservationUntilDelivery(t *testing.T) {
+	m := newTestManager(t, &fakeFactory{register: true}, nil)
+	lease := acquire(t, m, fixture(t, "native-sweep"), "client")
+	e := lease.entry
+	e.nativeInventory.Close()
+	var scans atomic.Int32
+	e.nativeInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+		scans.Add(1)
+		return watch.Scan(ctx, e.watchOptions)
+	})
+	m.sweep()
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("idle sweep made %d observations, want one", got)
+	}
+	if err := os.WriteFile(filepath.Join(e.spec.Root, "new.go"), []byte("package p\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.sweep()
+	if got := scans.Load(); got != 3 {
+		t.Fatalf("after a notification got %d observations, want three including the delivery fence", got)
+	}
+	m.sweep()
+	if got := scans.Load(); got != 4 {
+		t.Fatalf("unchanged sweep after delivery brought the total to %d, want four", got)
 	}
 }
 

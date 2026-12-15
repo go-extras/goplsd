@@ -268,6 +268,62 @@ func TestSubscriptionsRegisterRetryDeliveryAndUnregister(t *testing.T) {
 	c.Assert(calls, qt.Equals, 0)
 }
 
+func TestPollObservedRetainsChangesMadeDuringDelivery(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	first, second := filepath.Join(root, "first.go"), filepath.Join(root, "second.go")
+	write(t, first, "package initial\n")
+	write(t, second, "package initial\n")
+	options := testOptions(root)
+	set, err := New(options)
+	c.Assert(err, qt.IsNil)
+	defer set.Close()
+	scans := 0
+	observe := func(ctx context.Context) (Snapshot, error) {
+		scans++
+		return Scan(ctx, options)
+	}
+	unexpected := func(context.Context, []Event) error { return errors.New("unexpected delivery") }
+	initial, err := set.PollObserved(t.Context(), observe, unexpected)
+	c.Assert(err, qt.IsNil)
+	c.Assert(scans, qt.Equals, 1)
+	c.Assert(initial.Revision, qt.Not(qt.Equals), "")
+	c.Assert(set.Register("go", json.RawMessage(`{"watchers":[{"globPattern":"**/*.go"}]}`)), qt.IsNil)
+	same, err := set.PollObserved(t.Context(), observe, unexpected)
+	c.Assert(err, qt.IsNil)
+	c.Assert(same.Revision, qt.Equals, initial.Revision)
+	c.Assert(scans, qt.Equals, 2)
+
+	write(t, first, "package first\n")
+	lost := errors.New("delivery failed")
+	var got []Event
+	_, err = set.PollObserved(t.Context(), observe, func(_ context.Context, events []Event) error {
+		got = events
+		return lost
+	})
+	c.Assert(err, qt.ErrorIs, lost)
+	c.Assert(got, qt.DeepEquals, []Event{{PathURI(first), Changed}})
+	c.Assert(scans, qt.Equals, 3)
+	got = nil
+	seen, err := set.PollObserved(t.Context(), observe, func(_ context.Context, events []Event) error {
+		got = events
+		write(t, second, "package second\n")
+		return nil
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []Event{{PathURI(first), Changed}})
+	c.Assert(scans, qt.Equals, 5)
+	now, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(seen.Revision, qt.Equals, now.Revision)
+	got = nil
+	c.Assert(set.Poll(t.Context(), func(_ context.Context, events []Event) error {
+		got = events
+		return nil
+	}), qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []Event{{PathURI(second), Changed}})
+}
+
 func TestSubscriptionPollSnapshotUsesSuppliedObservation(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()

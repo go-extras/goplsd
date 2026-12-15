@@ -905,13 +905,11 @@ func (m *Manager) sweep() {
 		m.mu.Unlock()
 		if session != nil && subscriptions != nil && state != "closing" && state != "closed" {
 			ctx, cancel := context.WithTimeout(e.ctx, m.options.RequestTimeout)
-			err := subscriptions.Poll(ctx, session.NotifyChanges)
+			snapshot, err := subscriptions.PollObserved(ctx, func(ctx context.Context) (watch.Snapshot, error) {
+				return m.scan(ctx, e)
+			}, session.NotifyChanges)
 			if err != nil {
 				m.countWatchFailure()
-			}
-			var snapshot watch.Snapshot
-			if err == nil {
-				snapshot, err = m.scan(ctx, e)
 			}
 			current := false
 			if err == nil {
