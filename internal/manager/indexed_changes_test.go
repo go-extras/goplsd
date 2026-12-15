@@ -166,6 +166,79 @@ func TestSuccessorPublicationBarrierHoldsValidatedGeneration(t *testing.T) {
 	}
 }
 
+func TestSuccessorPublicationBarrierOutlivesOperationDeadline(t *testing.T) {
+	barrier := t.TempDir()
+	t.Setenv(successorPublicationBarrier, barrier)
+	m := newTestManager(t, &fakeFactory{}, nil)
+	spec := fixture(t, "successor-publication-deadline")
+	lease := acquire(t, m, spec, "client")
+	e := lease.entry
+	before := lease.Metadata()
+	m.mu.Lock()
+	fake, ok := e.session.(*fakeSession)
+	if !ok {
+		m.mu.Unlock()
+		t.Fatal("fixture did not open its fake session")
+	}
+	session := &deadlineHintSession{fakeSession: fake}
+	e.session = session
+	m.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("new generation"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	next, err := watch.ScanReuse(t.Context(), e.watchOptions, e.inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- m.reconcileSnapshot(operation, e, session, session.ReconcileSnapshot, next, nil, false)
+	}()
+	release := func() {
+		if err := os.WriteFile(filepath.Join(barrier, "release"), nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	defer release()
+	reached := filepath.Join(barrier, "reached")
+	deadline := time.After(4 * time.Second)
+	for {
+		if _, err := os.Stat(reached); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("successor returned before the publication barrier: %v", err)
+		case <-deadline:
+			t.Fatal("successor never reached the publication barrier")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		t.Fatalf("operation cancellation released the publication barrier: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if held := lease.Metadata(); held.Identity != before.Identity {
+		t.Fatalf("successor was published after its operation deadline: before %+v, held %+v", before, held)
+	}
+	release()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("released successor returned %v, want the canceled operation", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("successor did not finish after release")
+	}
+	if after := lease.Metadata(); after.Identity != before.Identity {
+		t.Fatalf("canceled successor was published: before %+v, after %+v", before, after)
+	}
+}
+
 // A foreground deadline leaves a verified source change for the idle worker.
 func TestTimedOutIndexedReconcileLeavesCheckoutHintPending(t *testing.T) {
 	m := newTestManager(t, &fakeFactory{}, func(options *Options) { options.PollInterval = time.Hour })

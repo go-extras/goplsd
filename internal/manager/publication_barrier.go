@@ -40,6 +40,11 @@ func waitSuccessorPublication(ctx context.Context, identity contract.Identity) (
 	if err = os.Rename(marker.Name(), filepath.Join(directory, "reached")); err != nil { // #nosec G703 -- The test harness explicitly selects its private barrier directory.
 		return fmt.Errorf("publish successor publication barrier: %w", err)
 	}
+	defer func() {
+		if err := os.Remove(filepath.Join(directory, "reached")); err != nil { // #nosec G703 -- The test harness explicitly selects its private barrier directory.
+			resultErr = errors.Join(resultErr, fmt.Errorf("remove successor publication barrier: %w", err))
+		}
+	}()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {

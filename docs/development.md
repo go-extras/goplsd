@@ -790,11 +790,14 @@ store's database and WAL bytes, and owned process samples:
 - On macOS and Linux, the daemon is killed with SIGKILL while the driver's
   read is outstanding and a request is active, while a successor generation
   is validated but held before manager publication, while the store has
-  queued saves, or after
+  queued saves held by a write transaction on the disposable artifact
+  database, or after
   shutdown has withdrawn the listener of the still running daemon while
-  queued saves drain. The shutdown scenario holds a write transaction on
-  the disposable artifact database so saves cannot finish ahead of the
-  shutdown request. It releases the transaction before restarting.
+  queued saves drain. The queued-save and shutdown scenarios keep that
+  transaction through SIGKILL and release it before restarting. The
+  active-read result is blocked if the read completed before the signal;
+  the queued-save result is blocked unless saves were pending immediately
+  before it.
   The driver computes the edited checkout's digest
   before writing the edit. The successor crash enables a one-shot barrier
   only in that daemon's private runtime. Its marker identifies the validated

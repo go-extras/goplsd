@@ -317,10 +317,14 @@ class CrashTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "requires SIGKILL")
     def test_kill_records_the_daemon_exit_instead_of_the_shutdown_command(self):
         daemon = self.sleeper()
-        self.assertEqual(restart.kill_daemon(daemon), (-signal.SIGKILL, True))
+        before = time.monotonic()
+        exit_code, killed, signal_at = restart.kill_daemon(daemon)
+        self.assertEqual((exit_code, killed), (-signal.SIGKILL, True))
+        self.assertLessEqual(before, signal_at)
+        self.assertLessEqual(signal_at, time.monotonic())
         finished = subprocess.Popen([sys.executable, "-c", "pass"])
         finished.wait()
-        self.assertEqual(restart.kill_daemon(finished), (0, False))
+        self.assertEqual(restart.kill_daemon(finished), (0, False, None))
 
     def test_candidate_failure_survives_failed_engine_teardown(self):
         with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as pipe:
@@ -462,8 +466,8 @@ class CrashTests(unittest.TestCase):
         def life(errors=0, unavailable=None, epoch=9, project="p-1"):
             return {"index": {"artifactStoreUnavailable": unavailable} if unavailable else {}, "project": project,
                     "answers": {"counters": counters(hits=3, errors=errors), "identity": {"backendEpoch": epoch}}}
-        def verdict(background, orphans, restarted):
-            return restart.crash_verdict("c", background, orphans, restarted, {7}, "p-1")[0]
+        def verdict(background, orphans, restarted, name="c", evidence=None):
+            return restart.crash_verdict(name, background, orphans, restarted, {7}, "p-1", evidence)[0]
         self.assertEqual(verdict({"error": "EOFError"}, [], life()), "PASS")
         self.assertEqual(verdict({"wrong": "differs"}, [], life()), "FAIL")
         self.assertEqual(verdict({}, [123], life()), "FAIL")
@@ -471,6 +475,21 @@ class CrashTests(unittest.TestCase):
         self.assertEqual(verdict({}, [], life(errors=1)), "FAIL")
         self.assertEqual(verdict({}, [], life(epoch=7)), "FAIL")
         self.assertEqual(verdict({}, [], life(project="p-2")), "FAIL")
+        read = {"readOutstandingAtKill": True, "signalAt": 2.0}
+        self.assertEqual(verdict({"answers": {}, "finishedAt": 3.0}, [], life(),
+                                 "crash-active-read", read), "BLOCKED")
+        self.assertEqual(verdict({"error": "EOF", "finishedAt": 1.0}, [], life(),
+                                 "crash-active-read", read), "BLOCKED")
+        self.assertEqual(verdict({"error": "EOF", "finishedAt": 3.0}, [], life(),
+                                 "crash-active-read", read), "PASS")
+        self.assertEqual(verdict({"error": "EOF", "finishedAt": 3.0}, [], life(),
+                                 "crash-active-read", {"readOutstandingAtKill": False, "signalAt": 2.0}), "BLOCKED")
+        for evidence in (None, {"writerHeld": False, "pendingAtKill": 2},
+                         {"writerHeld": True, "pendingAtKill": 0}):
+            with self.subTest(evidence=evidence):
+                self.assertEqual(verdict({"error": "EOF"}, [], life(), "crash-queued-save", evidence), "BLOCKED")
+        self.assertEqual(verdict({"error": "EOF"}, [], life(), "crash-queued-save",
+                                 {"writerHeld": True, "pendingAtKill": 2}), "PASS")
 
 
 @unittest.skipUnless(os.name == "posix", "uses a POSIX Unix socket that can be unlinked while bound")

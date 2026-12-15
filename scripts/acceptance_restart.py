@@ -336,10 +336,23 @@ def kill_owned(owned):
                 pass
 
 
-def crash_verdict(name, background, orphans, restarted, before, project):
+def crash_verdict(name, background, orphans, restarted, before, project, crash_evidence=None):
     """Judge one crash from the interrupted client, owned children, and the next lifetime."""
     if background.get("wrong"):
         return "FAIL", "the interrupted client returned a wrong answer: " + background["wrong"]
+    crash_evidence = crash_evidence or {}
+    if name == "crash-active-read":
+        if "answers" in background:
+            return "BLOCKED", "the read completed, so SIGKILL did not interrupt it"
+        signal_at = crash_evidence.get("signalAt")
+        finished_at = background.get("finishedAt")
+        if (not crash_evidence.get("readOutstandingAtKill") or signal_at is None or finished_at is None
+                or finished_at <= signal_at):
+            return "BLOCKED", "the read was not proven outstanding when SIGKILL interrupted the daemon"
+    if name == "crash-queued-save" and (
+        not crash_evidence.get("writerHeld") or crash_evidence.get("pendingAtKill", 0) <= 0
+    ):
+        return "BLOCKED", "the store writer and queued saves were not both held at SIGKILL"
     if orphans:
         return "FAIL", f"owned children survived the killed daemon: {len(orphans)}"
     if restarted["index"].get("artifactStoreUnavailable"):
@@ -355,15 +368,17 @@ def crash_verdict(name, background, orphans, restarted, before, project):
 
 
 def kill_daemon(daemon):
-    """Return the daemon's own exit code and whether our SIGKILL ended it."""
+    """Return the daemon's exit code, whether SIGKILL ended it, and signal time."""
     alive = daemon.poll() is None
+    signal_at = None
     if alive:
         try:
             os.kill(daemon.pid, signal.SIGKILL)
+            signal_at = time.monotonic()
         except ProcessLookupError:
             alive = False
     code = daemon.wait(timeout=30)
-    return code, alive and code == -signal.SIGKILL
+    return code, alive and code == -signal.SIGKILL, signal_at
 
 
 def snapshot_request(root, query, token=None):
@@ -1086,10 +1101,11 @@ class Scenarios:
         with owned_runtime() as directory:
             with runtime.Trace() as trace, ExitStack() as lifetime, ExitStack() as faults:
                 # The store is open before attachment and may drain faster than
-                # the shutdown request. Hold its writer through the kill, and
+                # the crash point. Hold its writer through the kill, and
                 # release it before the restarted lifetime tries to open it.
                 before_attach = None
-                if name == "crash-shutdown":
+                writer_held = name in ("crash-shutdown", "crash-queued-save")
+                if writer_held:
                     before_attach = partial(faults.enter_context, hold_store_writer(store))
                 service_env = tree[1]
                 barrier = None
@@ -1113,6 +1129,8 @@ class Scenarios:
                         background["error" if interrupted(error) else "wrong"] = str(error)
                     except Exception as error:  # The killed daemon may break the client in any way.
                         background["error"] = f"{type(error).__name__}: {error}"
+                    finally:
+                        background["finishedAt"] = time.monotonic()
                 worker = threading.Thread(target=read, daemon=True)
                 if successor:
                     edits.write_files(tree[0], {file: edit}, atomic=True)
@@ -1142,12 +1160,23 @@ class Scenarios:
                 owned = owned_processes(daemon.pid)
                 if name == "crash-shutdown":
                     shutdown = self.begin_shutdown(directory, daemon)
-                    shutdown["writerHeld"] = True
+                    shutdown["writerHeld"] = writer_held
                     if not shutdown["began"]:
                         worker.join(self.args.timeout)
                         return {"status": "BLOCKED", "shutdown": shutdown,
                                 "reason": "shutdown did not withdraw the listener while the daemon still ran"}
-                daemon_exit_code, killed = kill_daemon(daemon)
+                pending_at_kill = None
+                if name == "crash-queued-save":
+                    status = scale_request_path.control(self.args, directory, tree[1], "status")
+                    pending_at_kill = ((status.get("index") or {}).get("artifactStore") or {}).get("pending", 0)
+                    if pending_at_kill <= 0:
+                        worker.join(self.args.timeout)
+                        return {"status": "BLOCKED", "reason": "the held store had no queued save before SIGKILL"}
+                if successor and not (barrier / "reached").is_file():
+                    worker.join(self.args.timeout)
+                    return {"status": "BLOCKED", "reason": "the publication barrier was released before SIGKILL"}
+                read_outstanding_at_kill = worker.is_alive() if name == "crash-active-read" else None
+                daemon_exit_code, killed, signal_at = kill_daemon(daemon)
                 worker.join(self.args.timeout)
                 orphans = survivors(owned, ORPHAN_SECONDS)
                 kill_owned(orphans)
@@ -1160,14 +1189,19 @@ class Scenarios:
                 # Stale locks, sockets or children left by the kill must not stop the next start.
                 return {"status": "FAIL", "reason": f"the service did not restart after the crash: {error}",
                         "ownedChildren": len(owned), "orphans": len(orphans)}
-        verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status), project)
+        crash_evidence = {"readOutstandingAtKill": read_outstanding_at_kill, "signalAt": signal_at,
+                          "writerHeld": writer_held, "pendingAtKill": pending_at_kill}
+        verdict, reason = crash_verdict(name, background, orphans, restarted, epochs(status), project, crash_evidence)
         result = {"status": verdict, "reason": reason, "ownedChildren": len(owned), "orphans": len(orphans),
                   "interruptedClient": interrupted_client(background),
                   "daemonExitCode": daemon_exit_code,
                   "crashStatus": {"manager": {key: status["manager"].get(key) for key in ("pending", "active", "queued")},
                                   "artifactStore": (status.get("index") or {}).get("artifactStore"),
                                   "indexBusySlots": (status.get("index") or {}).get("busySlots"),
-                                  "readOutstanding": outstanding},
+                                  "readOutstanding": outstanding,
+                                  "readOutstandingAtKill": read_outstanding_at_kill,
+                                  "writerHeld": writer_held,
+                                  "pendingAtKill": pending_at_kill},
                   # The identities the epoch check compares, so a reused one can be read from the result.
                   "identities": {"beforeCrash": [entry.get("identity") for entry in status["manager"].get("contexts") or []],
                                  "restarted": restarted["answers"]["identity"]},
