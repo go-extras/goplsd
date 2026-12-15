@@ -23,12 +23,10 @@ import (
 // A first discovery after a restart waits for go list, and the external
 // inventory then waits for its graph. When the persister holds the graph
 // that the previous lifetime listed for the same checkout and profile, the
-// inventory runs on that graph while go list runs beside it. The stored
-// graph is only a guess: the discovery keeps the inventory only if go list
-// returns exactly the stored graph, export paths, errors, and files
-// included, and otherwise takes it again from the listed graph. Publication
-// verifies the inputs afterwards, as for any discovery, and Go headers are
-// checked against the inventoried bytes whatever the order of the two.
+// inventory uses the stored scope before running the authoritative listing.
+// The stored graph is a guess: discovery keeps the inventory only if the
+// listing confirms its scope, packages, files, and errors. Export paths may
+// change inside the confirmed scope. Input observations bracket the listing.
 //
 // Until go list agrees, the inventory should read only where the current
 // checkout can select packages, so a stored graph that names a directory or
@@ -106,7 +104,7 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 		return discoveredInputs{}, false, nil
 	}
 	start = time.Now()
-	order, err := e.listObservedExports(ctx, p, stats, guessed.external, guessed.inputs, nil)
+	order, err := e.confirmStoredGraph(ctx, p, stats, guessed)
 	stats.elapsed("stored-graph-confirm", start)
 	if err != nil {
 		guessed.external.close()
@@ -128,6 +126,27 @@ func (e *Engine) discoverFromStoredGraph(ctx context.Context, p publishRequest, 
 	guessed.external.close()
 	builder.inputBytes = spent
 	return discoveredInputs{}, false, nil
+}
+
+// confirmStoredGraph preserves the source inputs of a graph built without
+// compiler exports. Fresh package selection and the external input proof are
+// still required. The build rekeys each artifact from the observed sources.
+func (e *Engine) confirmStoredGraph(ctx context.Context, p publishRequest, stats *Work, guessed discoveredInputs) ([]packageInput, error) {
+	if slices.ContainsFunc(guessed.order, func(pkg packageInput) bool { return pkg.Export != "" || pkg.ExportPending }) {
+		return e.listObservedExports(ctx, p, stats, guessed.external, guessed.inputs, nil)
+	}
+	order, err := packageOrder(ctx, e.goPath, p.Root, e.environment, p.Tags, e.tests, e.maxBytes,
+		stats, p.selection, p.inputs, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyObservedExports(ctx, stats, guessed.external, guessed.inputs); err != nil {
+		return nil, err
+	}
+	if sameGraph(guessed.order, order) {
+		return guessed.order, nil
+	}
+	return order, nil
 }
 
 // graphScope returns the directories outside the checkout where a stored
