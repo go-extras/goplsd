@@ -118,7 +118,11 @@ func TestSuccessorPublicationBarrierHoldsValidatedGeneration(t *testing.T) {
 	before := lease.Metadata()
 	e := lease.entry
 	m.mu.Lock()
-	fake := e.session.(*fakeSession)
+	fake, ok := e.session.(*fakeSession)
+	if !ok {
+		m.mu.Unlock()
+		t.Fatal("fixture did not open its fake session")
+	}
 	e.session = &deadlineHintSession{fakeSession: fake}
 	m.mu.Unlock()
 	if err := os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("new generation"), 0o600); err != nil {
