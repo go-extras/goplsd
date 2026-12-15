@@ -2986,13 +2986,12 @@ provenance; `scripts/macos_release.py` owns the native signing/verification stag
 
 ## Toolchain and first run
 
-[go.mod](../go.mod) is the source of truth for the minimum supported Go version
-and preferred toolchain. Go 1.27.4 is the compatibility floor and Go 1.27.5
-is used for development and analysis. The gopls fork needs at least Go
-1.27.0; the floor is 1.27.4 because it is the oldest 1.27 release that
-`qualifiedLoader` accepts, and the minimum-version job runs the indexed
-tests with it. CI disables automatic toolchain
-switching so the minimum-version job actually exercises that compiler.
+[go.mod](../go.mod) pins Go 1.27.5 as the minimum and default compiler. A
+`toolchain` directive can select a newer preferred compiler. CI disables
+automatic toolchain switching and tests the preferred compiler
+on Linux, macOS, and Windows. When the minimum differs from the preferred
+version, CI adds a Linux job for the minimum. The SDK selected by a project
+profile is independent of the broker's build toolchain.
 
 A toolchain update needs one change in the code. `qualifiedLoader` in
 [internal/service/indexed.go](../internal/service/indexed.go) names the Go
@@ -3184,9 +3183,9 @@ The installed check itself performs no network access.
 Renovate is the single configured dependency updater. Its configuration covers
 Go modules, action digests, Python requirements, and the tool-version file, with
 bounded PR volume and no automerge. Changing the minimum Go version is a deliberate compatibility
-decision, so automated updates to the `go` directive are disabled. A `toolchain`
-update may be proposed on any day, because a Go patch release is the only fix
-for a vulnerability in the standard library; other updates wait for Monday.
+decision, so automated updates to the `go` directive are disabled. When a
+separate `toolchain` directive is present, Renovate can propose updates to it
+on any day. Other dependency updates wait for Monday.
 Files under `research/` record the inputs of finished studies and are not
 updated. Bot execution requires the GitHub App to have access to this repository
 and to be in interactive mode; see the
