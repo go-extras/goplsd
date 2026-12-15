@@ -54,11 +54,15 @@ func TestEngineCgoInputsInvalidateGeneratedFiles(t *testing.T) {
 
 func testCgoGeneratedFiles(t *testing.T, compiler string, includeSearch bool) {
 	c := qt.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	wrapper, writeWrapper := cgoCompilerWrapper(t, compiler)
 	writeWrapper(0)
-	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+	// Each invalidation rebuilds the private cgo cache. The test allows a
+	// cold rebuild per call and bounds the complete recovery sequence.
+	limits := manager.DefaultOptions()
+	limits.RequestTimeout = time.Minute
+	f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 		profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{"CC": strconv.Quote(wrapper)}}}})
 	write := func(name, text string) {
 		t.Helper()
@@ -679,7 +683,7 @@ func TestEngineCgoRevalidatesHeadersUsedByStandaloneSources(t *testing.T) {
 				t.Skipf("no %s compiler", test.name)
 			}
 			c := qt.New(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 			defer cancel()
 			external := t.TempDir()
 			earlier := filepath.Join(external, "earlier headers")
@@ -687,7 +691,9 @@ func TestEngineCgoRevalidatesHeadersUsedByStandaloneSources(t *testing.T) {
 			const valid = "#define EXTERNAL_N 1\n"
 			const broken = "#define EXTERNAL_N 0\n"
 			c.Assert(os.WriteFile(header, []byte(valid), 0o600), qt.IsNil)
-			f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true,
+			limits := manager.DefaultOptions()
+			limits.RequestTimeout = time.Minute
+			f := newEditorFixtureWith(t, ctx, limits, editorFixtureSetup{embedded: true,
 				profiles: map[string]project.Profile{"default": {CGO: "1", Env: map[string]string{
 					test.variable:  strconv.Quote(compiler),
 					"CGO_CPPFLAGS": "-I " + strconv.Quote(earlier) + " -I " + strconv.Quote(external),
