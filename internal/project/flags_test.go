@@ -10,6 +10,20 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 )
 
+func TestPkgConfigLauncherSelection(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	validate := func(value string) error {
+		return ValidateProfile(Profile{Env: map[string]string{"PKG_CONFIG": value}})
+	}
+	c.Assert(validate(""), qt.IsNil)
+	c.Assert(validate("target-pkg-config"), qt.IsNil)
+	c.Assert(validate(`"`+filepath.Join(t.TempDir(), "tools dir", "pkg-config")+`"`), qt.IsNil)
+	for _, invalid := range []string{" ", "''", `"bad`, "./pkg-config", "../tools/pkg-config", "pkg-config --static"} {
+		c.Assert(failureCode(t, validate(invalid)), qt.Equals, contract.CodeInvalidConfiguration, qt.Commentf("%q", invalid))
+	}
+}
+
 func TestBuildFlagsCannotEnableWritesOrAlternateSourceViews(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

@@ -113,6 +113,9 @@ func ValidateProfile(profile Profile) error {
 	if len(profile.GOWORK) > 8192 || strings.ContainsRune(profile.GOWORK, 0) || profile.GOWORK != "" && profile.GOWORK != "off" && !filepath.IsAbs(profile.GOWORK) {
 		return registryError(contract.CodeInvalidConfiguration, nil)
 	}
+	if err := ValidatePkgConfig(profile.Env["PKG_CONFIG"]); err != nil {
+		return err
+	}
 	for key, value := range profile.Env {
 		if !GoEnvironmentKey(key) || len(value) > 8192 || strings.ContainsRune(value, 0) || key == "GOTOOLCHAIN" && value != "local" || key == "GOENV" && value != "off" {
 			return registryError(contract.CodeInvalidConfiguration, nil)
@@ -178,10 +181,28 @@ func validFilters(filters []string) bool {
 	return true
 }
 
+// ValidatePkgConfig requires a single program that can be resolved once
+// for the profile. A directory-relative launcher can vary by package.
+func ValidatePkgConfig(value string) error {
+	if value == "" {
+		return nil // Let the selected Go command supply its default.
+	}
+	args, err := SplitGoFlags(value)
+	if err != nil || len(args) != 1 || args[0] == "" {
+		return registryError(contract.CodeInvalidConfiguration, err)
+	}
+	name := args[0]
+	if !filepath.IsAbs(name) && (filepath.Base(name) != name || name == "." || name == "..") {
+		return registryError(contract.CodeInvalidConfiguration, nil)
+	}
+	return nil
+}
+
 // GoEnvironmentKey is shared by profile validation and captured environment selection.
 func GoEnvironmentKey(key string) bool {
 	switch key {
-	case "GOOS", "GOARCH", "GOAMD64", "GOARM64", "CGO_ENABLED", "GOFLAGS", "GOWORK", "GOTOOLCHAIN", "GOENV", "GOPATH", "GOMODCACHE", "GOCACHE", "GOPROXY", "GOSUMDB", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GOVCS", "CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS":
+	case "GOOS", "GOARCH", "GOAMD64", "GOARM64", "CGO_ENABLED", "GOFLAGS", "GOWORK", "GOTOOLCHAIN", "GOENV", "GOPATH", "GOMODCACHE", "GOCACHE", "GOPROXY", "GOSUMDB", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GOVCS", "CC", "CXX", "FC", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS", "CGO_LDFLAGS",
+		"PKG_CONFIG", "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR", "PKG_CONFIG_SYSROOT_DIR":
 		return true
 	default:
 		return false

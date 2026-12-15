@@ -132,6 +132,45 @@ func TestMaintenanceDoesNotJoinUnfinishedIdleRetirement(t *testing.T) {
 	})
 }
 
+type startupProbeError func() bool
+
+func (startupProbeError) Error() string                    { return "missing tool" }
+func (probe startupProbeError) StartupInputsChanged() bool { return probe() }
+
+func TestFailedStartupRechecksExternalInputsOnTheNextAcquire(t *testing.T) {
+	c := qt.New(t)
+	spec := fixture(t, "one")
+	var probes int
+	changed := false
+	cause := startupProbeError(func() bool {
+		probes++
+		return changed
+	})
+	f := &fakeFactory{}
+	f.onBarrier = func(_ context.Context, session *fakeSession) error {
+		return contract.NewError(contract.CodeWorkspaceLoadFailed, session.identity, cause)
+	}
+	m := newTestManager(t, f, nil)
+	refused := func() {
+		t.Helper()
+		lease, err := m.Acquire(t.Context(), spec, "client", 0)
+		code(t, err, contract.CodeWorkspaceLoadFailed)
+		c.Assert(lease, qt.IsNil)
+	}
+	refused()
+	c.Assert(probes, qt.Equals, 0)
+	refused()
+	c.Assert(probes, qt.Equals, 1)
+	c.Assert(f.snapshot().opens, qt.Equals, 1)
+
+	// If the tool disappears again during startup, return that new failure
+	// even when the probe would immediately report another change.
+	changed = true
+	refused()
+	c.Assert(probes, qt.Equals, 2)
+	c.Assert(f.snapshot().opens, qt.Equals, 2)
+}
+
 func TestAcquireRejectsFailedStartupUntilKeeperCleanupCompletes(t *testing.T) {
 	c := qt.New(t)
 	spec := fixture(t, "one")

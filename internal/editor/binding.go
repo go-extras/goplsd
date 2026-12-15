@@ -231,6 +231,12 @@ func (b *Binding) accept(ctx context.Context, call *bindingCall, metadata manage
 	if snapshot.Revision != metadata.Revision || !metadataEqual(metadata, b.session.metadata(b.clientID)) {
 		return b.session.failure(contract.CodeNotReady, nil)
 	}
+	if b.session.buildInputs != nil {
+		revision, _ := b.session.buildRevision()
+		if err := b.session.checkBuildReply(ctx, revision); err != nil {
+			return err
+		}
+	}
 	select {
 	case <-b.ctx.Done():
 		return b.session.failure(contract.CodeStaleGeneration, nil)

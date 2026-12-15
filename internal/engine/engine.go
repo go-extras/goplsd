@@ -20,8 +20,11 @@ type Engine struct {
 	core *goplsdengine.Engine
 }
 
-// Options configure the process-wide behavior of the core.
+// Options configure the embedded engine and its session factory.
 type Options struct {
+	// CgoToolAdapter is an absolute path to the executable that observes
+	// compiler and pkg-config calls. The default is the running broker.
+	CgoToolAdapter string
 	// Log receives the core's own log instead of the standard error.
 	Log io.Writer
 	// Sharing reuses type-checked packages between sessions whose
@@ -40,7 +43,7 @@ type Stats = goplsdengine.Stats
 // ReadStats returns the process-wide counters.
 func ReadStats() Stats { return goplsdengine.ReadStats() }
 
-// New returns an engine with a new cache. Options apply to the whole
+// New returns an engine with a new cache. Core options apply to the whole
 // process, so all engines of a process must agree on them.
 func New(options Options) *Engine {
 	goplsdengine.SetLog(options.Log)

@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"math"
 	"os"
@@ -11,10 +12,24 @@ import (
 	"github.com/go-extras/goplsd/internal/safefs"
 )
 
-// FileDigestProof binds a checked digest to a Darwin file data generation.
+// FileDigestProof binds a checked digest to a supported file data generation.
 // A zero value always requires reading the file.
 type FileDigestProof struct {
 	identity [reuseIdentitySize]byte
+}
+
+// MarshalText encodes a proof for a private, same-version observer journal.
+func (p FileDigestProof) MarshalText() ([]byte, error) {
+	return hex.AppendEncode(nil, p.identity[:]), nil
+}
+
+// UnmarshalText decodes a proof emitted by MarshalText.
+func (p *FileDigestProof) UnmarshalText(text []byte) error {
+	if len(text) != hex.EncodedLen(len(p.identity)) {
+		return errors.New("invalid file-digest proof length")
+	}
+	_, err := hex.Decode(p.identity[:], text)
+	return err
 }
 
 // ProveFileDigest hashes the opened regular file. It retains a proof only if
@@ -33,13 +48,17 @@ func ProveFileDigest(ctx context.Context, path string, limit int64) (digest [sha
 	if !before.Mode().IsRegular() {
 		return digest, proof, safefs.ErrNotRegular
 	}
-	first, ok := contentReuseIdentity(path, before)
+	first, eligible := contentReuseIdentity(path, before)
+	eligible = eligible && contentReuseFilesystem(path)
 	digest, after, err := safefs.HashObservedFile(ctx, root, name, before, limit, nil)
-	if err != nil || !ok || !os.SameFile(before, after) {
+	if err != nil || !eligible || !os.SameFile(before, after) || !contentReuseFilesystem(path) {
 		return digest, proof, err
 	}
 	last, ok := contentReuseIdentity(path, after)
-	if ok && last == first {
+	if ok {
+		if last != first {
+			return [sha256.Size]byte{}, proof, safefs.ErrChanged
+		}
 		proof.identity = last
 	}
 	return digest, proof, nil
@@ -68,7 +87,7 @@ func (p FileDigestProof) Matches(ctx context.Context, path string, limit int64) 
 			matched = false
 		}
 	}()
-	if info.Size() < 0 || info.Size() > limit || !info.Mode().IsRegular() {
+	if info.Size() < 0 || info.Size() > limit || !info.Mode().IsRegular() || !contentReuseFilesystem(path) {
 		return false
 	}
 	id, ok := contentReuseIdentity(path, info)

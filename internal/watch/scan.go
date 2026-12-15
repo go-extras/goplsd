@@ -710,7 +710,7 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 	// A link resolved below any root returns through the non-shallow walk.
 	if logical != physical && !shallow {
 		s.recordFileAlias(logical, physical)
-		s.result.GoAliases = s.result.GoAliases || goInputName(filepath.Base(logical))
+		s.result.GoAliases = s.result.GoAliases || GoInputName(filepath.Base(logical))
 	}
 	if shallow && s.options.restartShallowSeed != nil {
 		if previous, ok := s.proveRestartShallowFile(parent, name, logical, physical, info); ok {

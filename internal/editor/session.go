@@ -39,6 +39,7 @@ type queuedFrame struct {
 type requestState struct {
 	id        json.RawMessage
 	method    string
+	buildRev  uint64
 	editKind  string
 	documents map[string]editguard.Document
 	inventory watch.Snapshot
@@ -57,6 +58,8 @@ type session struct {
 	down           net.Conn
 	reader         *bufio.Reader
 	upstream       Upstream
+	buildInputs    *editorBuildInputs
+	clientSettings map[string]any // guarded by mu after startup
 	done           chan struct{}
 	ready          chan struct{}
 	readyOnce      sync.Once
@@ -231,7 +234,7 @@ func (s *session) forwardInitialize(ctx context.Context, message envelope) error
 	}
 	s.initID = message.key
 	identity := s.identity()
-	upstream, err := s.registry.backend.OpenEditor(ctx, supervisor.SessionSpec{Identity: identity, ShardKey: s.spec.ShardKey, Root: s.spec.Root, Roots: []string{s.spec.Root}, ReadRoots: s.spec.ReadRoots, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment, LaunchEnvironment: s.spec.LaunchEnvironment, GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
+	upstream, err := s.registry.backend.OpenEditor(ctx, supervisor.SessionSpec{Identity: identity, ShardKey: s.spec.ShardKey, Root: s.spec.Root, Roots: []string{s.spec.Root}, ReadRoots: s.spec.ReadRoots, ExcludedRoots: s.spec.ExcludedRoots, Filters: s.spec.Filters, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment, LaunchEnvironment: s.spec.LaunchEnvironment, GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
 	if err != nil {
 		return err
 	}
@@ -243,6 +246,9 @@ func (s *session) forwardInitialize(ctx context.Context, message envelope) error
 	s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return errors.Join(err, upstream.Close())
+	}
+	if err := s.prepareBuildInputs(&message); err != nil {
+		return err
 	}
 	raw, err := marshalFrame(message)
 	if err != nil {
@@ -809,6 +815,12 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 	}
 	if len(message.ID) > 0 {
 		request := requestState{method: message.Method, editKind: resultEditKind(message)}
+		if s.buildInputs != nil && message.Method != "shutdown" {
+			if err := s.refresh(ctx); err != nil {
+				return s.refuseQueuedRequest(message, err)
+			}
+			request.buildRev, _ = s.buildRevision()
+		}
 		if request.editKind != "" {
 			s.mu.Lock()
 			request.documents = cloneDocuments(s.documents)
@@ -834,6 +846,22 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 		s.mu.Unlock()
 	}
 	return nil
+}
+
+// A failed refresh refuses this request while leaving the editor's
+// connection and unsaved buffers available for a later successful refresh.
+func (s *session) refuseQueuedRequest(message envelope, cause error) error {
+	s.mu.Lock()
+	delete(s.queuedIDs, message.key)
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(s.ctx, s.registry.limits.CloseTimeout)
+	defer cancel()
+	err := fail(contract.CodeNotReady, s.identity(), cause)
+	raw, marshalErr := marshalFrame(map[string]any{"jsonrpc": "2.0", "id": message.ID, "error": err.LSPError()})
+	if marshalErr != nil {
+		return marshalErr
+	}
+	return s.writeDown(ctx, raw)
 }
 
 // forwardRequest orders admission and a later cancellation with the actual
@@ -955,6 +983,22 @@ func (s *session) readUp() error {
 				}
 				s.mu.Unlock()
 			}
+			if request.buildRev != 0 && len(message.Error) == 0 {
+				ctx, cancel := context.WithTimeout(s.ctx, s.registry.limits.RequestTimeout)
+				err := s.checkBuildReply(ctx, request.buildRev)
+				cancel()
+				if err != nil {
+					message.Result = nil
+					message.Error, err = json.Marshal(fail(contract.CodeNotReady, s.identity(), err).LSPError())
+					if err != nil {
+						return err
+					}
+					raw, err = marshalFrame(message)
+					if err != nil {
+						return err
+					}
+				}
+			}
 			if request.editKind != "" && len(message.Error) == 0 && !bytes.Equal(message.Result, []byte("null")) {
 				if err := s.validateResultEdits(request, message.Result); err != nil {
 					message.Result = nil
@@ -966,6 +1010,12 @@ func (s *session) readUp() error {
 				}
 			}
 		} else if len(message.ID) > 0 {
+			if handled, err := s.respondBuildConfiguration(message); handled || err != nil {
+				if err != nil {
+					return err
+				}
+				continue
+			}
 			s.mu.Lock()
 			_, duplicate := s.callbacks[message.key]
 			if duplicate || len(s.callbacks) >= s.registry.limits.MaxPending {
@@ -988,6 +1038,11 @@ func (s *session) readUp() error {
 					}
 					continue
 				}
+			}
+		}
+		if message.Method == "textDocument/publishDiagnostics" {
+			if _, ready := s.buildRevision(); !ready {
+				continue
 			}
 		}
 		raw, err = s.downstreamFrame(raw)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +91,18 @@ func newEditorFixtureDirs(t *testing.T) *editorFixtureDirs {
 	return &editorFixtureDirs{runtime: runtimeDir, config: filepath.Join(t.TempDir(), "config"), root: t.TempDir(), sentinel: t.TempDir()}
 }
 
+type fixtureEngineFactory struct{ *engine.Factory }
+
+func (f fixtureEngineFactory) Open(ctx context.Context, spec manager.Spec, generation uint64, subscriptions *watch.Set) (manager.Session, error) {
+	if slices.Contains(spec.Environment, "CGO_ENABLED=1") {
+		// The engine uses this test binary for cgo tool adapters. Keep race
+		// checking enabled in those children without a one-second exit delay
+		// on every compiler and pkg-config invocation.
+		spec.Environment = append(slices.Clone(spec.Environment), "GORACE=atexit_sleep_ms=0")
+	}
+	return f.Factory.Open(ctx, spec, generation, subscriptions)
+}
+
 func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Options, setup editorFixtureSetup) *editorFixture {
 	t.Helper()
 	c := qt.New(t)
@@ -123,13 +136,21 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		}
 		t.Setenv("PATH", path)
 		t.Cleanup(func() { engine.New(engine.Options{Log: io.Discard}) }) // restore the process default
-		factory, err := engine.NewFactory(engine.Options{Log: io.Discard, Sharing: setup.sharing}, runtimeDir, 1)
+		// The packaged or locally built broker runs the cgo adapters. A
+		// race-instrumented test binary adds startup work to each compiler
+		// invocation, even with its race exit delay disabled.
+		adapter := os.Getenv("GOPLSD_TEST_CGO_ADAPTER")
+		if adapter == "" {
+			adapter = os.Getenv("GOPLSD_TEST_BINARY")
+		}
+		factory, err := engine.NewFactory(engine.Options{Log: io.Discard, Sharing: setup.sharing,
+			CgoToolAdapter: adapter}, runtimeDir, 1)
 		c.Assert(err, qt.IsNil)
 		identity := factory.Identity()
 		if setup.previousEngine {
 			identity = "embedded:previous-build"
 		}
-		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: identity, Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, factory)
+		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: identity, Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, fixtureEngineFactory{factory})
 		c.Assert(err, qt.IsNil)
 		s.editors, err = editor.New(factory, limits, s.config.Logger)
 		c.Assert(err, qt.IsNil)
@@ -225,6 +246,11 @@ func openEditor(t *testing.T, ctx context.Context, f *editorFixture, name, marke
 
 func openEditorAt(t *testing.T, ctx context.Context, f *editorFixture, root, name, marker string) (*keeper.Client, editor.Info, func()) {
 	t.Helper()
+	return openConfiguredEditor(t, ctx, f, root, name, marker, true)
+}
+
+func openConfiguredEditor(t *testing.T, ctx context.Context, f *editorFixture, root, name, marker string, configuration bool) (*keeper.Client, editor.Info, func()) {
+	t.Helper()
 	c := qt.New(t)
 	conn, err := Dial(ctx, f.runtimeDir)
 	c.Assert(err, qt.IsNil)
@@ -244,7 +270,7 @@ func openEditorAt(t *testing.T, ctx context.Context, f *editorFixture, root, nam
 	c.Assert(client.Call(ctx, "initialize", map[string]any{
 		"processId": os.Getpid(), "clientInfo": map[string]any{"name": name},
 		"rootUri": keeper.FileURI(root), "workspaceFolders": []map[string]string{{"uri": keeper.FileURI(root), "name": name}},
-		"capabilities":          map[string]any{"window": map[string]any{"workDoneProgress": true}, "workspace": map[string]any{"configuration": true, "workspaceFolders": true}},
+		"capabilities":          map[string]any{"window": map[string]any{"workDoneProgress": true}, "workspace": map[string]any{"configuration": configuration, "workspaceFolders": true}},
 		"initializationOptions": map[string]any{"verboseWorkDoneProgress": true},
 	}, &initialized), qt.IsNil)
 	c.Assert(string(initialized), qt.Contains, "gopls")

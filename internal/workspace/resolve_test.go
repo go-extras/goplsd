@@ -317,6 +317,48 @@ func TestResolveChecksOnlySelectedAndNestedGitMemberships(t *testing.T) {
 	c.Assert(outer.ExcludedRoots, qt.DeepEquals, []string{child})
 }
 
+func TestPkgConfigEnvironmentSeparatesProfiles(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := canonical(t, t.TempDir())
+	singleModule(t, root, "example.com/config")
+	p := registration(t, root)
+	p.Discovery = "none"
+	r := testResolver(t)
+	other := t.TempDir()
+	env := map[string]string{
+		"PKG_CONFIG": "profile-pkg-config", "PKG_CONFIG_PATH": other,
+		"PKG_CONFIG_LIBDIR": filepath.Join(other, "lib"), "PKG_CONFIG_SYSROOT_DIR": other,
+	}
+	p.Profiles = map[string]project.Profile{"default": {}, "other": {Env: env}}
+	_, err := project.Validate(p.Config)
+	c.Assert(err, qt.IsNil)
+	for key := range env {
+		r.environment = append(r.environment, key+"=inherited")
+	}
+	r.environment = append(r.environment, "PKG_CONFIG_UNRELATED=hidden")
+	base, err := r.Resolve(t.Context(), p, "", "default", "backend")
+	c.Assert(err, qt.IsNil)
+	override, err := r.Resolve(t.Context(), p, "", "other", "backend")
+	c.Assert(err, qt.IsNil)
+	for key, value := range env {
+		c.Assert(environmentMap(base.Profile.Environment)[key], qt.Equals, "inherited", qt.Commentf("%s", key))
+		c.Assert(environmentMap(override.Profile.Environment)[key], qt.Equals, value, qt.Commentf("%s", key))
+		c.Assert(environmentMap(override.Profile.LaunchEnvironment)[key], qt.Equals, value, qt.Commentf("%s", key))
+	}
+	_, leaked := environmentMap(override.Profile.Environment)["PKG_CONFIG_UNRELATED"]
+	c.Assert(leaked, qt.IsFalse)
+	c.Assert(base.Profile.Fingerprint, qt.Not(qt.Equals), override.Profile.Fingerprint)
+	c.Assert(base.Profile.ShardKey, qt.Not(qt.Equals), override.Profile.ShardKey)
+
+	// A profile can replace a directory-relative command inherited by the service.
+	r.environment = append(r.environment, "PKG_CONFIG=./pkg-config")
+	_, err = r.Resolve(t.Context(), p, "", "default", "backend")
+	c.Assert(code(t, err), qt.Equals, contract.CodeInvalidConfiguration)
+	_, err = r.Resolve(t.Context(), p, "", "other", "backend")
+	c.Assert(err, qt.IsNil)
+}
+
 func TestConcurrentProfilesUseExplicitEnvironmentAndStableCompatibility(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)

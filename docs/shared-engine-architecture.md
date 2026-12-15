@@ -410,13 +410,12 @@ inputs are handled as described in the [cgo execution and freshness guide](cgo.m
 
 ## cgo inputs
 
-The embedded disk session detects possible cgo inputs, uses a private build
-cache, and replaces that session when tracked C-family inputs or the selected
-compiler launcher change. The input classifier skips file names that start
-with `_` or `.`. Cgo packages are not shared between
-worktrees. The [canonical cgo guide](cgo.md) defines compiler admission,
-freshness, source locations, mode routing, and the limits for external headers,
-compiler wrappers, `pkg-config`, and editor sessions.
+Embedded disk and editor sessions use a private build cache when the selected
+Go command enables cgo. They bind the observed C inputs to the cache generation.
+Editors keep their connection and unsaved buffers when the broker replaces the
+cache. Generated packages retain absolute paths and are scoped to their
+worktree. The [cgo guide](cgo.md) describes the input proofs, toolchain scope,
+and source-location behavior.
 
 ## Counters and retention
 

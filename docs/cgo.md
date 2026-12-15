@@ -99,45 +99,44 @@ commands with arguments are supported; the first command argument identifies
 the executable. Use `goplsd doctor` with the same project and profile to run
 this preflight without starting a backend.
 
-The embedded engine also reads `CC`, `CXX`, and `FC` from `go env`. It records
-the launcher selected by the profile's `PATH` and repeats lookup at freshness
-barriers. A newly preferred launcher, a different file identity, or a change to
-the selected launcher's size, mode, or modification time invalidates the
-session. This observes the launcher, not every compiler or tool that a wrapper
-may invoke.
+The embedded engine records the Go SDK tools that generate and compile cgo
+sources. It also reads the effective `CC`, `CXX`, `FC`, and `PKG_CONFIG`
+commands and cgo flags from the selected Go command. It repeats launcher
+lookup on the profile's `PATH` and verifies the selected executable's
+contents. This detects a new earlier candidate and a replacement at the
+same path even if the old size and modification time are preserved.
 
 ## Embedded-engine cache and invalidation
 
-Go's build cache does not include every external header or same-path compiler
-replacement in the key for generated cgo files. Reusing an ordinary warm cache
-can therefore return stale generated Go types. An embedded disk session with
-`CGO_ENABLED=1` switches to a private build cache when its read roots contain a
-C-family input or a Go source that imports `"C"`.
+Go can reuse generated cgo files after an external header changes. The
+embedded engine gives each cgo-enabled disk or editor session a private
+build cache under the runtime directory. A dependency can import `"C"`
+even in a checkout with only Go files. When an observed input changes,
+the broker discards the affected cache before accepting another result.
+Editor views are refreshed on the same connection with their unsaved
+documents intact. Closing the session removes its cache.
 
-The private cache lives below the GoPLSD runtime directory and is removed with
-the session. Directory filters force the conservative private-cache path,
-because hidden source cannot safely prove that cgo is absent. Adding the first
-possible cgo input to a live context replaces the session before publishing a
-new generation.
+The engine checks actual invocations as well as the resolved profile.
 
-For disk sessions, these changes replace the cgo session and cache before a
-new result is accepted:
+- C and C++ probes and compilations record the generated preamble and
+  compiler arguments. Replaying include lookup verifies transitive headers,
+  including headers outside the checkout, and detects newly available
+  earlier candidates. GCC and Clang driver plans identify indirectly
+  selected tools.
+- Native GNU ld and Apple ld invocations verify the selected libraries
+  and earlier search candidates. A successful link requires evidence of
+  its inputs. GNU thin archives also verify their referenced members.
+  GNU Fortran and assembly check the observed inputs and compare compiler
+  output where those languages require replay.
+- The broker observes `pkg-config` independently. It replays Go's arguments,
+  environment, and working directory and compares the output and exit
+  status. The compiler and linker still check the actual headers and
+  libraries when `pkg-config` returns the same flags.
 
-- a tracked C, C++, Objective-C, Fortran, assembly, SWIG, object, or header
-  input is added, removed, or changed;
-- a Go source starts importing `"C"`;
-- the selected `CC`, `CXX`, or `FC` launcher changes;
-- a compiler command resolves to a different launcher because `PATH` changed.
-
-The cgo classifier skips file names that start with `_` or `.`, even if a
-source file includes that header. To put a checkout header under this check,
-rename it to a name without either prefix and update its `#include` directives.
-The next inventory sees the newly tracked header and replaces the session.
-
-The ordinary checkout freshness barrier still surrounds each admitted request.
-A racing source change rejects the result rather than publishing a mixed
-generation. Divergent worktrees receive separate cgo sessions and private
-caches; changing a header in one worktree does not change the other's result.
+A racing edit rejects the result, and divergent worktrees have independent
+cgo generations. Replacing the complete private cache can trigger a cold
+rebuild. The compiler-admission, semantic freshness, and latency checks
+exercise distinct parts of this path.
 
 ## Source locations and explicit limits
 
@@ -148,23 +147,11 @@ build cache, because gopls has no C declaration location to return. GoPLSD
 passes that result through and does not present it as a stable C source
 location. The generated path can disappear when its private cache is removed.
 
-The current boundary is intentionally explicit:
-
-- headers outside the registered read roots, including SDK and system headers,
-  are outside the freshness check. A header edit leaves the session and its
-  private build cache in place. Compiler revalidation checks the selected
-  launcher itself. After editing an external header, restart the embedded
-  disk session to get a fresh private build cache;
-- tools invoked indirectly by a compiler wrapper are not independently
-  identified;
-- `pkg-config` runs as the Go command requests it, but its output is not part of
-  context identity;
-- native and embedded editor sessions keep their own cache behavior; restart an
-  editor session after a C-family change that it must observe;
-- GoPLSD does not implement C/C++ parsing, cross-language rename, or stable
-  Go-to-C source navigation;
-- the host must already provide a compiler and libraries suitable for the
-  selected target. A `GOOS`/`GOARCH` profile is not a cross-compiler installer.
+An opaque launcher can hide tools from the driver plan. The qualified
+linker scope covers GNU ld on native Linux and Apple ld on native macOS.
+The host supplies the compiler, SDK, and libraries for its selected
+target. C and C++ parsing, cross-language rename, and stable Go-to-C
+source locations require a separate tool.
 
 ## Failures and remediation
 
@@ -174,7 +161,7 @@ The current boundary is intentionally explicit:
 | `workspace_load_failed` reports a missing C compiler | `go env CC` selected a launcher that the effective service `PATH` cannot resolve. | Set an absolute `CC`, or fix the service `PATH` and restart it; then run `doctor` with the same profile. |
 | Package metadata reports missing headers or libraries | The selected compiler exists, but its build inputs are incomplete. | Install or select the required target inputs and keep the profile flags explicit. |
 | A C name resolves into a Go cache directory | gopls returned a generated Go location, not a C source definition. | Treat it as transient generated evidence; use a C-aware tool for C navigation. |
-| An editor does not observe a C-family change | Editor sessions do not use the disk session's private-cache replacement rule. | Restart the editor session and repeat the request. |
+| A cgo request reports an unverified input | The selected compiler or linker did not expose a proof the embedded engine accepts. | Inspect the reported command and select a qualified compiler and linker. |
 
 Do not fix a cgo failure by switching the profile to `CGO_ENABLED=0` unless the
 pure-Go graph is the intended product configuration. That selects different
@@ -183,10 +170,12 @@ dependencies.
 
 ## Qualification evidence
 
-The production contract is covered by the compiler-admission tests in
-`internal/supervisor`, compiler identity tests in `internal/cgocompiler`, cgo
-cache and worktree tests in `internal/engine`, and the hybrid routing tests in
-`internal/service`. The [go-ethereum acceptance story](../research/qualification/results/README.md#go-ethereum-cgo)
+The compiler-admission tests in `internal/supervisor` and the input-proof
+tests in `internal/cgotools` cover compiler and linker selection. The
+`TestEngineCgo*` tests in `internal/service` exercise saved-file MCP, editor
+LSP, and editor-bound MCP. The fixtures cover same-mtime changes, earlier
+include and library candidates, a module dependency outside the checkout,
+and unsaved overlays. The [go-ethereum acceptance story](../research/qualification/results/README.md#go-ethereum-cgo)
 qualifies pure-Go, native-cgo, and native-cgo-ckzg profiles in one daemon,
 including compiler refusal, header freshness, divergent worktrees, recovery,
 and independent gopls answers.

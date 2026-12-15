@@ -53,6 +53,8 @@ type SessionSpec struct {
 	Root              string
 	Roots             []string
 	ReadRoots         []string
+	ExcludedRoots     []string
+	Filters           []string
 	ModuleRoots       []string
 	Environment       []string
 	LaunchEnvironment []string

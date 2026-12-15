@@ -211,7 +211,8 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 		}
 		e := m.entries[spec.Key]
 		abandoned := e != nil && e.startupAbandoned
-		retryStartup := abandoned || e != nil && e.state == "failed" && transientStartupFailure(e.failure)
+		cachedFailure := e != nil && e.state == "failed"
+		retryStartup := abandoned || cachedFailure && transientStartupFailure(e.failure)
 		if e != nil && !reflect.DeepEqual(e.spec, spec) {
 			m.mu.Unlock()
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeConflict, nil)
@@ -297,7 +298,9 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeStaleGeneration {
 				return nil, err
 			}
-			if retryStartup {
+			// Probe only a previously failed startup, outside m.mu. A caller
+			// that starts or joins a new build gets that build's failure.
+			if retryStartup || cachedFailure && startupInputsChanged(err) {
 				m.mu.Lock()
 				m.removeLocked(e, "startup_retry")
 				m.mu.Unlock()
@@ -367,6 +370,17 @@ func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {
 		return nativeInventory.Observe(ctx)
 	}
 	return watch.ScanReuse(ctx, options, previous)
+}
+
+// A load failure may depend on a file outside the workspace inventory.
+// The component that checked the input owns the original lookup rules.
+func startupInputsChanged(err error) bool {
+	type inputFailure interface {
+		error
+		StartupInputsChanged() bool
+	}
+	failure, ok := errors.AsType[inputFailure](err)
+	return ok && failure.StartupInputsChanged()
 }
 
 func transientStartupFailure(err error) bool {
