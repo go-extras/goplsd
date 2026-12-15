@@ -2292,8 +2292,10 @@ blocks only its cell.
   `linux/amd64` and only `osusergo`. `generated` requires the handwritten
   `pkg/k8s` probes and the definitions in `pkg/k8s/zz_generated.deepcopy.go`
   and `api/v1/models/endpoint.go` to match the oracle.
-- `worktrees` adds the edit, sibling and vendor worktrees and sends at least
-  100 strict batches across all four clients.
+- `worktrees` adds the edit, sibling and vendor-recovery worktrees and sends at
+  least 100 strict batches across all four clients. The recovery checkout
+  uses the name `vendor-recovery` so gopls treats its own packages as part of
+  the workspace.
 - `vendorDefinition` requires the prepared checkout and the sibling to resolve
   `runtime.Object` into their own
   `vendor/k8s.io/apimachinery/pkg/runtime/interfaces.go`, with no answer in the

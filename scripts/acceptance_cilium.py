@@ -64,8 +64,10 @@ PROFILES = (PROFILE,)
 TAGS = ["osusergo"]
 REPOSITORY = tailscale.REPOSITORY
 # edit takes the source edits, the generated replacement, the non-Go batch and the change between lifetimes;
-# sibling stays unchanged; vendor takes the broken manifest. oracle is used only before any agent starts.
-EDIT, SIBLING, VENDOR, ORACLE = "edit", "sibling", "vendor", "oracle"
+# The sibling stays unchanged; the oracle is used only before any agent starts.
+# gopls treats paths containing /vendor/ as vendored, so the recovery checkout
+# must not itself be named vendor.
+EDIT, SIBLING, VENDOR, ORACLE = "edit", "sibling", "vendor-recovery", "oracle"
 SERVED_WORKTREES = (EDIT, SIBLING, VENDOR)
 ENDPOINTS = "pkg/k8s/endpoints.go"
 GENERATED = "pkg/k8s/zz_generated.deepcopy.go"
@@ -1301,8 +1303,10 @@ def oracle_recoveries(args, profile, root, build, running):
             resident = processes.enter_context(hugo.oracle_client(args, profile, root, build, start))
         loaded = {**running, resident.pid: f"{PROFILE} on the {VENDOR} worktree"}
         with tailscale.sampled_oracles(loaded) as trace:
-            if resident.ask(trace) != profile.expected:
-                raise Blocked("the resident private gopls differs from its frozen oracle record before the break")
+            before = resident.ask(trace)
+            if before != profile.expected:
+                raise Blocked("the resident private gopls differs from its frozen oracle record before the break: "
+                              + first_difference(profile.expected, before))
             path.write_bytes(modified)
             try:
                 resident.peer.send(method="workspace/didChangeWatchedFiles", params=changed)
