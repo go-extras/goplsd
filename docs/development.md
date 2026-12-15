@@ -2755,6 +2755,15 @@ literal paths lets the scanner verify a fully included subtree with directory
 attributes in bulk. It still traverses the ancestors of the included paths and
 verifies each subtree's directory identity and membership. A mismatch or a
 file in the recent modification window takes the ordinary filtered traversal.
+On macOS, the first scan of a single read root can walk sibling entries
+concurrently. After the first 32 entries, up to six readers including the
+caller share the file and byte limits. Each reader checks files through the
+open parent directory. The caller waits for child reads before rechecking
+and closing their parent and combines all results before scanning explicit
+configuration paths. Run `BenchmarkScanExistingTreeCold` with
+`GOPLSD_WATCH_BENCH_ROOT` pointing to a disposable checkout to measure
+this step separately from Go package loading.
+
 Unfiltered checkouts with aliases can use the same bulk proof for ordinary
 subtrees. The scanner follows and verifies aliases through the usual rooted
 resolver. Large inventories can verify independent subtrees concurrently

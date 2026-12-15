@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,6 +52,7 @@ type scanner struct {
 	linkRoot         scanRoot // Opened when a link leaves the read roots.
 	traversed        map[string]bool
 	journal          *platformSnapshotJournal
+	initial          *initialReads
 	subtrees         *reuseManifest
 	deferredSubtrees map[string]int
 	deferredEntries  int
@@ -246,6 +248,12 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		s.scopes = append(s.scopes, scanScope{path, filepath.Join(base.physical, name), base, name})
 	}
 	for index, scope := range s.scopes {
+		if runtime.GOOS == "darwin" && index == 0 && len(options.Roots) == 1 && journal == nil && s.previous == nil && !equivalent {
+			if err := s.walkInitialRoot(scope); err != nil {
+				return Snapshot{}, err
+			}
+			continue
+		}
 		forced := index >= len(options.Roots)
 		if forced && s.journal != nil {
 			s.watchDirectoriesThrough(scope.base, filepath.Dir(scope.name))
@@ -653,6 +661,11 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			}
 		}
 		if include {
+			if s.initial != nil {
+				if err := s.initial.reserve(0); err != nil {
+					return err
+				}
+			}
 			identity, err := directoryIdentity(directory, opened)
 			if err != nil {
 				return failure(contract.CodeUnavailableRoot, err)
@@ -664,9 +677,12 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			}
 		}
 		walked, walkErr := s.walkBulkRoot(directory, opened, logical, physical, ancestors, forced)
-		if walked {
+		switch {
+		case walked:
 			err = walkErr
-		} else {
+		case s.initial != nil:
+			err = s.readInitialDirectory(directory, logical, physical, append(ancestors, opened))
+		default:
 			err = readDirectory(directory, func(child string) error {
 				if child == ".git" {
 					return nil
@@ -688,6 +704,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 
 // selects applies the directory filters to a logical path.
 func (s *scanner) selects(logical string) (include, descend bool) {
+	if len(s.filters) == 0 {
+		return true, true
+	}
 	roots := s.options.Roots
 	if s.options.FilterRoot != "" {
 		roots = []string{s.options.FilterRoot}
@@ -730,6 +749,12 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 		}
 	}
 	budget := s.options.MaxBytes - s.result.Bytes
+	if s.initial != nil {
+		if err := s.initial.reserve(info.Size()); err != nil {
+			return err
+		}
+		budget = info.Size()
+	}
 	beforeIdentity, _ := s.contentReuseIdentity(physical, info)
 	var digest [sha256.Size]byte
 	var after fs.FileInfo
@@ -751,6 +776,10 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 	if err != nil {
 		code := contract.CodeUnavailableRoot
 		switch {
+		case s.initial != nil && errors.Is(err, safefs.ErrTooLarge):
+			// The observed size fit the shared budget. The file grew
+			// between the reservation and the checked read.
+			return failure(contract.CodeNotReady, safefs.ErrChanged)
 		case errors.Is(err, safefs.ErrTooLarge):
 			code = contract.CodeResourceExhausted
 		case errors.Is(err, safefs.ErrNotRegular):
@@ -761,6 +790,9 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 			code = contextCode(s.ctx.Err())
 		}
 		return failure(code, err)
+	}
+	if s.initial != nil && after.Size() != info.Size() {
+		return failure(contract.CodeNotReady, safefs.ErrChanged)
 	}
 	if err := s.recordHashedFile(logical, physical, after, Fingerprint{
 		Digest: digest, ReuseIdentity: beforeIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes,
