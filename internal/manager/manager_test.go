@@ -463,6 +463,67 @@ func TestOnlyReadOnlyCallRetriesPublishedSuccessor(t *testing.T) {
 	}
 }
 
+func TestNativeReadObservesSaveBeforeSuccessorIsPublished(t *testing.T) {
+	for _, test := range []struct {
+		name                              string
+		tool                              string
+		config, declaration, backendError bool
+		want                              contract.Code
+	}{
+		{name: "read only", tool: "go_search"},
+		{name: "proposal", tool: "go_diagnostics", want: contract.CodeNotReady},
+		{name: "changed configuration", tool: "go_search", config: true, want: contract.CodeNotReady},
+		{name: "changed declaration", tool: "go_search", config: true, declaration: true, want: contract.CodeStaleGeneration},
+		{name: "backend error", tool: "go_search", backendError: true, want: contract.CodeNotReady},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			spec := fixture(t, "save-during-read")
+			path := filepath.Join(spec.Root, "data.txt")
+			if test.config {
+				spec.ConfigurationFiles = []string{path}
+			}
+			if test.declaration {
+				spec.DeclarationFiles = []string{path}
+			}
+			var firstDeadline time.Time
+			f := &fakeFactory{onCall: func(ctx context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+				deadline, ok := ctx.Deadline()
+				if !ok {
+					return nil, errors.New("missing request deadline")
+				}
+				if firstDeadline.IsZero() {
+					firstDeadline = deadline
+					if err := os.WriteFile(path, []byte("updated"), 0o600); err != nil {
+						return nil, err
+					}
+					if test.backendError {
+						return nil, errors.New("call failed during save")
+					}
+				} else if !deadline.Equal(firstDeadline) {
+					return nil, errors.New("retry received another request budget")
+				}
+				return nativeResult(s.loaded), nil
+			}}
+			m := newTestManager(t, f, nil)
+			lease := acquire(t, m, spec, "reader")
+			before := lease.Metadata()
+			result, meta, err := lease.CallTool(t.Context(), &mcp.CallToolParams{Name: test.tool}, 0)
+			if test.want != "" {
+				c.Assert(result, qt.IsNil)
+				code(t, err, test.want)
+				c.Assert(f.snapshot().calls, qt.Equals, 1)
+				return
+			}
+			c.Assert(err, qt.IsNil)
+			c.Assert(resultText(t, result), qt.Equals, "updated")
+			c.Assert(meta.Sequence > before.Sequence, qt.IsTrue)
+			c.Assert(meta.Identity, qt.Equals, lease.Metadata().Identity)
+			c.Assert(f.snapshot().calls, qt.Equals, 2)
+		})
+	}
+}
+
 func TestDiskWriteDuringNativeResultRejectsStaleResponse(t *testing.T) {
 	c := qt.New(t)
 	f := &fakeFactory{}
@@ -470,12 +531,13 @@ func TestDiskWriteDuringNativeResultRejectsStaleResponse(t *testing.T) {
 	m := newTestManager(t, f, nil)
 	l := acquire(t, m, spec, "client")
 	f.onCall = func(_ context.Context, s *fakeSession, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
-		err := os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("concurrent"), 0o600)
+		err := os.WriteFile(filepath.Join(spec.Root, "data.txt"), fmt.Appendf(nil, "concurrent %d", f.snapshot().calls), 0o600)
 		return nativeResult(s.loaded), err
 	}
 	result, _, err := search(t, l)
 	code(t, err, contract.CodeNotReady)
 	c.Assert(result, qt.IsNil)
+	c.Assert(f.snapshot().calls, qt.Equals, 2)
 	c.Assert(m.Status().Contexts[0].Fresh, qt.IsFalse)
 	f.mu.Lock()
 	f.onCall = nil
@@ -483,7 +545,7 @@ func TestDiskWriteDuringNativeResultRejectsStaleResponse(t *testing.T) {
 	result, metadata, err := search(t, l)
 	c.Assert(err, qt.IsNil)
 	c.Assert(metadata.Fresh, qt.IsTrue)
-	c.Assert(resultText(t, result), qt.Equals, "concurrent")
+	c.Assert(resultText(t, result), qt.Equals, "concurrent 2")
 	c.Assert(m.Status().FreshnessFailures > 0, qt.IsTrue)
 }
 

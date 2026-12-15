@@ -2826,10 +2826,12 @@ Dependencies and the Go SDK are observed when a context attaches and when
 `go.mod`, `go.sum`, or `go.work` changes. They are not scanned on every semantic
 request. Configuration changes create a new binding before a result can be
 published. A compatible source-only successor retains the qualified package
-graph and rebuilds only the affected package delta. If eager observation
-publishes that successor while a native read-only tool is in flight, the broker
-replays the tool once under the original request deadline. Proposal tools are
-never replayed automatically.
+graph and rebuilds only the affected package delta. A native read-only call
+can race a save. The broker retries a successful call once if a compatible
+successor was published or the final check itself discovers a source-only
+change with current external inputs. Both attempts use the original deadline
+and go through full refresh and validation. Proposal tools and failed calls
+are never replayed automatically.
 
 Worktrees are modeled as a shared content base plus checkout-local replacements
 and removals. During attach, Git establishes the selected tree and its delta

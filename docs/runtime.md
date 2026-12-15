@@ -584,9 +584,12 @@ that no pattern selects stays on the source-only path. A source that cannot
 be read against the inventory, or a directive that cannot be parsed, counts
 as selecting every file below its directory. Polling also discovers package
 additions, atomic file replacement, embedded resources, local dependencies and
-bulk Git changes. If eager observation publishes a compatible successor while
-a native read-only tool is in flight, the broker replays the tool once within
-the original request deadline. Proposal tools are not replayed automatically.
+bulk Git changes. When a native read-only call races a save, the broker
+discards its old answer. It can replay the call once under the original
+deadline if a compatible successor has already been published or if the final
+check found a source change with current external inputs and unchanged
+configuration. The retry refreshes the session and checks the new answer.
+Proposal tools and failed calls are never replayed automatically.
 
 An opt-in indexed query can read the published immutable snapshot immediately.
 Indexed lookups and checkout verification can overlap within a context under

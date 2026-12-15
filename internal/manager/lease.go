@@ -477,6 +477,11 @@ func (l *Lease) accept(ctx context.Context, metadata Metadata, result any) error
 	return l.acceptObserved(ctx, metadata, result, nil, nil)
 }
 
+// errSourceChanged marks a healthy native observation that saw a save before
+// the background watcher published it. Other not_ready errors (in particular
+// stale external inputs) do not provide this evidence.
+var errSourceChanged = errors.New("source changed during native call")
+
 type indexedRetry struct {
 	policy    IndexedInputPolicy
 	params    *mcp.CallToolParams
@@ -558,14 +563,18 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		e.fresh = false
 		e.state = "degraded"
 		code := contract.CodeNotReady
+		var cause error
 		if !declarationsMatch(e, snapshot) {
 			code = contract.CodeStaleGeneration
 		} else if retry != nil {
 			retry.possible = true
 			retry.changed = snapshot
 			retry.reconcile = reconcile
+		} else if !e.spec.Indexed && current && before.Revision == metadata.Revision &&
+			configurationMatches(e.spec.ConfigurationFiles, before, snapshot) {
+			cause = errSourceChanged
 		}
-		return requestError(ctx, metadata.Identity, code, nil)
+		return requestError(ctx, metadata.Identity, code, cause)
 	}
 	if oversized {
 		return requestError(ctx, metadata.Identity, contract.CodeResourceExhausted, nil)
@@ -709,6 +718,10 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 		defer finish()
 		return l.callIndexed(ctx, client, metadata, params, joinCohort)
 	}
+	// Both attempts pay admission, refresh and result validation from the
+	// same request budget, even for a caller without its own deadline.
+	parent, cancel := context.WithTimeout(parent, l.manager.options.RequestTimeout)
+	defer cancel()
 	for attempt := 0; ; attempt++ {
 		result, metadata, retry, err := l.callNative(parent, params, minSequence, int64(len(data)))
 		if attempt == 0 && retry && parent.Err() == nil {
@@ -748,7 +761,9 @@ func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, m
 		metadata.Proposal = proposal
 	}
 	if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
-		return nil, metadata, l.publishedSuccessor(metadata), checkErr
+		retry := err == nil && result != nil && !result.IsError &&
+			(errors.Is(checkErr, errSourceChanged) || l.publishedSuccessor(metadata))
+		return nil, metadata, retry, checkErr
 	}
 	return result, metadata, false, err
 }
