@@ -159,6 +159,7 @@ type Engine struct {
 	artifacts   map[string]*artifact
 	checkouts   map[string]*checkout
 	handoffs    map[*snapshot]struct{}
+	retry       *reconcileRetry // Protected by buildSlot.
 
 	dependencyNavigation *dependencyNavigator
 	// The sole publication holding buildSlot may borrow this witness after
@@ -407,6 +408,8 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		return Publication{}, err
 	}
 	defer func() { <-e.buildSlot }()
+	retry := e.retry
+	e.retry = nil
 	var content [sha256.Size]byte
 	var contentKnown bool
 	if !update && p.inputs != nil && !p.inputAliases {
@@ -483,6 +486,9 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		moduleRoots: p.selection.ModuleRoots, vendorRoot: p.selection.VendorRoot, sourceRoots: p.selection.SourceRoots,
 		maxBytes: e.maxBytes, stats: &stats, checked: make(map[string]struct{}),
 		toolchain: e.buildKey, tags: p.Tags, workspace: p.inputs, checkoutInput: p.checkoutInput}
+	if p.validate != nil && retry != nil && retry.checkout == p.Checkout && retry.generation == p.Generation {
+		builder.retry = retry.payloads
+	}
 	if !e.reuse {
 		builder.namespace = p.Checkout
 	}
@@ -548,6 +554,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 			err = verifySuccessor(ctx, next.external, p.validate)
 		}
 		if err != nil {
+			e.retry = retainReconcileRetry(ctx, p, err, checked)
 			return Publication{}, err
 		}
 	}
@@ -1061,6 +1068,9 @@ func (e *Engine) Release(ctx context.Context, checkoutID string, generation uint
 		return err
 	}
 	defer func() { <-e.buildSlot }()
+	if e.retry != nil && e.retry.checkout == checkoutID && e.retry.generation == generation {
+		e.retry = nil
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	live := e.checkouts[checkoutID]

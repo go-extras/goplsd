@@ -788,6 +788,7 @@ type keyBuilder struct {
 	checkoutInput        watch.Snapshot
 	external             map[string]watch.Fingerprint
 	externalScope        watch.Options
+	retry                map[string][]byte
 	toolchain            string
 	namespace            string
 	tags                 []string

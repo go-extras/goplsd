@@ -420,6 +420,20 @@ func (d *dispatcher) key(i int) {
 	if payload == nil {
 		payload = handoffArtifact(d.handoffs, input.ImportPath, version.key)
 	}
+	if payload == nil {
+		if data, found := d.builder.retry[version.key]; found {
+			if decoded, decodeErr := decodeArtifact(data, version.key); decodeErr == nil {
+				if err := pinRestored(d.builder, decoded, version); err != nil {
+					d.fail(i, err)
+					return
+				}
+				payload = decoded
+				if d.persist {
+					d.checked[i] = payload
+				}
+			}
+		}
+	}
 	// A dependency outside the checkout is loaded from its compiler
 	// export, which the store never holds, so looking it up could only miss.
 	compilerExport := input.DepOnly && (input.Export != "" || input.ExportPending) && !d.builder.observes(input.Dir)
