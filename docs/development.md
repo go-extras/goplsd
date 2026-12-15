@@ -75,6 +75,10 @@ checkout scope, the manager uses the indexed inventory as a seed and proves
 it current under the native scope. A different root, filter or configuration
 scope gets its own scan. `nativeInventorySeeds` reports successful seeded
 observations; it does not count bytes saved or include unsaved editor buffers.
+The first watch registration can borrow a full scan plan until the keeper
+opens. It checks the files again before acknowledging the registration and
+keeps its own baseline for subsequent notifications. The session factory
+releases an unused plan on both success and failure.
 The embedded hybrid catalog carries v0.25's read-only annotations.
 Edit proposals still pass through the edit guard. The editor contract
 accounts for the removal of the excluded Move Type action. Its settings

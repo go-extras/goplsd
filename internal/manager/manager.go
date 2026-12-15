@@ -693,6 +693,8 @@ func (m *Manager) openSession(ctx context.Context, spec Spec, generation uint64,
 	if factory, ok := m.factory.(IndexedFactory); spec.Indexed && ok {
 		return factory.OpenIndexed(ctx, spec, generation, before)
 	}
+	release := subscriptions.SeedStartup(before)
+	defer release()
 	return m.factory.Open(ctx, spec, generation, subscriptions)
 }
 

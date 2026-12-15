@@ -34,6 +34,7 @@ type Set struct {
 	mu                 sync.Mutex
 	pollMu             sync.Mutex
 	options            Options
+	startup            *Snapshot
 	registrations      map[string]registration
 	closed             bool
 	degraded           bool
@@ -47,6 +48,30 @@ func New(options Options) (*Set, error) {
 		return nil, err
 	}
 	return &Set{options: cloneOptions(options), registrations: make(map[string]registration)}, nil
+}
+
+// SeedStartup lends the first registration a scan plan while the keeper
+// opens. Register still checks the filesystem before acknowledging. Call
+// the returned function when Open returns, even if nothing registered.
+func (s *Set) SeedStartup(snapshot Snapshot) func() {
+	if !s.options.CanReuseFullSnapshot(snapshot) {
+		return func() {}
+	}
+	s.mu.Lock()
+	s.startup = &snapshot
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		s.startup = nil
+		s.mu.Unlock()
+	}
+}
+
+// CanReuseFullSnapshot checks that the plan covers the same pinned scope
+// and full contents. Header-only revisions can hide changes reported by Diff.
+func (o Options) CanReuseFullSnapshot(snapshot Snapshot) bool {
+	return snapshot.Revision != "" && snapshot.reuseTree != nil && snapshot.reuseTree.headersReady &&
+		o.goHeaders == nil && o.SamePinnedScope(snapshot.reuseTree.scope)
 }
 
 // Register captures a baseline before acknowledgement. Every later poll is
@@ -158,6 +183,10 @@ func (s *Set) RegisterContext(ctx context.Context, id string, raw json.RawMessag
 	s.nextToken++
 	token := s.nextToken
 	seed := newestBaseline(s.registrations)
+	if s.startup != nil {
+		seed = *s.startup
+		s.startup = nil
+	}
 	s.registrations[id] = registration{token: token}
 	s.mu.Unlock()
 	baseline, err := ScanReuse(ctx, s.options, seed)
