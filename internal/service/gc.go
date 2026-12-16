@@ -8,7 +8,7 @@ import (
 // The broker retains its indexes alongside native backends or, with package
 // sharing, alongside the analysis heap. At the runtime default of 100 the
 // space between collections can grow to the size of the live data. Limit
-// that headroom in the native service and in the Linux sharing broker.
+// that headroom in the native service and in the sharing broker on Linux and macOS.
 const serviceGCPercent = 50
 
 // TuneServiceGC applies serviceGCPercent to this process unless the

@@ -20,10 +20,15 @@ Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
 Unless `GOGC` is set, the broker sets its garbage collection target to 50
-for foreground native backends and for the shared engine on Linux, including
-the installed shared service. This limits heap growth between
+for foreground native backends and for the shared engine on Linux and
+macOS, including the installed shared service. This limits heap growth between
 collections while the broker holds indexes for multiple worktrees. Other
 embedded configurations and child processes keep their runtime defaults.
+On macOS, the server samples heap allocations every 8 MiB on average
+to reduce the number of allocation stacks retained between sessions.
+Set `GODEBUG=memprofilerate=524288` to select Go's usual 512 KiB rate.
+The server honors any explicit `memprofilerate` setting.
+
 An indexed session owns its retirement until any in-flight reconciliation
 finishes and the engine releases the final generation. A caller can stop
 waiting at its deadline. The session stays charged to the pool until its
@@ -37,7 +42,9 @@ already held by concurrent readers remain available. On a later request
 the broker can reload an index from disk. Two idle samples
 15 seconds apart must see the same generations. The broker does this once
 per idle period, outside the admission locks. Status polls alone never arm
-another collection.
+another collection. On macOS it runs one collection before asking Go to
+return pages so the runtime can discard buffers cached in `sync.Pool`
+during the previous cycle.
 
 On macOS, the broker and embedded engine start SDK queries with
 `posix_spawn` when the required system functions are present and the

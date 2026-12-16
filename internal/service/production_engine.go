@@ -31,7 +31,7 @@ func RunEmbedded(ctx context.Context, config Config, sharing bool) (err error) {
 	if sharing {
 		restore := limitSharedParallelism()
 		defer restore()
-		if runtime.GOOS == "linux" {
+		if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 			restoreGC := TuneServiceGC()
 			defer restoreGC()
 		}
