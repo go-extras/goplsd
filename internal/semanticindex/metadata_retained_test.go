@@ -133,9 +133,6 @@ func TestCheckoutContentDigestIgnoresLinkedGitMarker(t *testing.T) {
 	}
 }
 
-// A link to a file that go list never looks at must not cost the package
-// graph. Go embeds a regular file but skips a link, so a link that becomes an
-// equal file still needs a new listing.
 func TestRetainedMetadataWithLongPackageComment(t *testing.T) {
 	root, engine := declarationTestIndex(t)
 	engine.maxFiles, engine.maxBytes = 10_000, 32<<20
@@ -181,6 +178,9 @@ func TestRetainedMetadataWithLongPackageComment(t *testing.T) {
 	}
 }
 
+// A link to a file that go list never looks at must not cost the package
+// graph. Go embeds a regular file but skips a link, so a link that becomes an
+// equal file still needs a new listing.
 func TestRetainedMetadataFollowsFileLinks(t *testing.T) {
 	root, engine := declarationTestIndex(t)
 	engine.maxFiles, engine.maxBytes = 10_000, 32<<20
@@ -265,4 +265,67 @@ func TestRetainedMetadataFollowsFileLinks(t *testing.T) {
 	if linked.Work.MetadataReuses != 0 || linked.Work.MetadataJobs == 0 {
 		t.Fatalf("a sibling with a link reused the graph of one with a file: %+v", linked.Work)
 	}
+}
+
+func TestRetainedMetadataBesideDirectoryLinks(t *testing.T) {
+	root, engine := declarationTestIndex(t)
+	engine.maxFiles, engine.maxBytes = 10_000, 32<<20
+	writeDeclarationFixture(t, root, "go.mod", "module example.test/links\n\ngo 1.26.11\n")
+	// The main package brings in the runtime and gives this checkout an
+	// external input witness even before the import edit.
+	const body = "package main\n\nfunc main() {}\n"
+	const helper = "package helper\n\nconst Value = 1\n"
+	writeDeclarationFixture(t, root, "main.go", body)
+	writeDeclarationFixture(t, root, "support/item.go", helper)
+	writeDeclarationFixture(t, root, "other/item.go", helper)
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink("support", alias); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+	opt := watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1}
+	inputs, err := watch.Scan(t.Context(), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inputs.GoAliases || !inputs.CanRetainGoMetadata() {
+		t.Fatal("expected a local directory link with Go sources")
+	}
+	pub, err := engine.AttachObserved(t.Context(), "root", root, nil, inputs, true, Workspace{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(file, text string, reuse bool) {
+		t.Helper()
+		current, external, err := engine.ObserveExternal(t.Context(), pub.Checkout, pub.Generation)
+		if err != nil || !current || external.witness == nil {
+			t.Fatalf("external observation: current=%t error=%v", current, err)
+		}
+		writeDeclarationFixture(t, root, file, text)
+		next, err := watch.ScanReuse(t.Context(), opt, inputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pub, err = engine.Reconcile(t.Context(), pub.Checkout, pub.Generation, inputs, next, external, nil,
+			func(ctx context.Context, _ watch.SnapshotInputProof) error { return ctx.Err() })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := pub.Work; (w.MetadataJobs == 0) != reuse || (w.MetadataReuses == 1) != reuse {
+			t.Fatalf("%s: want reuse=%t, got reuses=%d jobs=%d", file, reuse, w.MetadataReuses, w.MetadataJobs)
+		}
+		inputs = next
+	}
+	save("main.go", body+"// unrelated\n", true)
+	save("main.go", body+"func Exported() {}\n", true)
+	save("support/item.go", helper+"// linked\n", false)
+	save("main.go", "package main\nimport _ \"example.test/links/support\"\nfunc main() {}\n", false)
+	save("main.go", body, false)
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other", alias); err != nil {
+		t.Fatal(err)
+	}
+	save("main.go", body+"// retargeted\n", false)
+	save("main.go", body+"// stable again\n", true)
 }

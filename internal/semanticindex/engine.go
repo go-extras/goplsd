@@ -190,6 +190,12 @@ type publishRequest struct {
 	goHeaders     bool
 }
 
+// Only same-checkout reconciliation can rely on a proven directory link.
+// Keep inputAliases authoritative for graph storage and cross-checkout use.
+func (p publishRequest) retainLocalMetadata() bool {
+	return p.goHeaders && p.inputAliases == p.checkoutInput.GoAliases && p.checkoutInput.CanRetainGoMetadata()
+}
+
 // Config fixes the compiler environment for all checkouts in the Engine.
 // The caller supplies a key for the complete, validated build profile.
 type Config struct {
@@ -514,7 +520,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		builder.externalScope = discovery.external.options
 	}
 	exports := newCompilerExportList(discovery.order, discovery.exportListing)
-	built, checked, err := e.build(ctx, discovery.order, handoffs, &builder, p.goHeaders && !p.inputAliases, exports)
+	built, checked, err := e.build(ctx, discovery.order, handoffs, &builder, p.retainLocalMetadata(), exports)
 	if err != nil {
 		return Publication{}, err
 	}
@@ -542,7 +548,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 		workspace: discovery.workspace, goHeaders: p.goHeaders, metadata: discovery.metadata, inputRevision: p.inputRevision,
 		checkoutLinks: p.checkoutInput.LinkOptions(),
 		imports:       newImportGraph(discovery.order), exports: exports, dependencyNavigation: e.dependencyNavigation}
-	if p.goHeaders && len(discovery.metadata) != 0 && !p.inputAliases {
+	if p.retainLocalMetadata() && len(discovery.metadata) != 0 {
 		next.inputsPolicy = newRetainedInputs(discovery.order)
 	}
 	if p.inspect != nil {

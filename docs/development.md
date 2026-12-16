@@ -2955,8 +2955,14 @@ the target, directory filters, or the `go.work` file.
 
 The retained graph can also survive changes to frontend data outside its
 Go and embed inputs. Data-only links below `testdata` do not disqualify graph
-reuse. Links to Go inputs and uncertain embed changes still require fresh
-discovery. Publishing a successor still requires a complete current checkout
+reuse. In a checkout with direct links to sibling directories, an edit to
+an unrelated Go file can reuse that checkout's in-memory graph. The scanner
+records the directory links as well as the files reached through them.
+Both observations must agree on every link and include both directories.
+Changing either tree, moving a link, following a chain, or linking a Go
+source file requires fresh discovery. These directory links never qualify a
+graph for another checkout or a restart. Uncertain embed changes still need
+fresh discovery. Publishing a successor still requires a complete current checkout
 observation. With qualified header proofs, two complete observations can
 prove the same indexed generation when their differences leave every Go and
 embed input unchanged. The final successor check uses the successor's own

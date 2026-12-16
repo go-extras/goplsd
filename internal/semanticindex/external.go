@@ -101,7 +101,7 @@ func (e *Engine) discover(ctx context.Context, p publishRequest, prior *snapshot
 		if err != nil {
 			return discoveredInputs{}, err
 		}
-		if p.goHeaders && !p.inputAliases {
+		if p.retainLocalMetadata() {
 			if prior != nil && discovery.graph == prior.graph && len(prior.metadata) != 0 {
 				discovery.metadata = prior.metadata
 			} else {

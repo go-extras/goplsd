@@ -302,7 +302,8 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	// With no provider contribution, a proof of the same entries and alias
 	// bindings can retain the already computed revision and manifest.
 	if s.subtrees != nil && previous.Revision != "" && len(options.GoCandidates) == 0 &&
-		s.result.HasAliases == previous.HasAliases && s.result.fileAliases.sameTargets(previous.fileAliases) &&
+		s.result.HasAliases == previous.HasAliases && s.result.GoAliases == previous.GoAliases &&
+		maps.Equal(s.result.goLinks, previous.goLinks) && s.result.SameFileLinks(previous) &&
 		s.sameObservedEntries(previous.Entries) {
 		s.result.Entries, s.result.Revision, s.result.reuseTree = previous.Entries, previous.Revision, s.subtrees
 		return s.result, nil
@@ -325,6 +326,11 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		_, _ = hash.Write(append(record, '\n'))
 	}
 	for _, path := range paths {
+		if target, linked := s.result.goLinks[path]; linked && target != "" {
+			record = strconv.AppendQuote(append(record[:0], "directory-link:"...), path)
+			record = strconv.AppendQuote(append(record, ':'), target)
+			_, _ = hash.Write(append(record, '\n'))
+		}
 		if target := s.result.fileAliases.target(path); target != "" {
 			record = strconv.AppendQuote(append(record[:0], "alias:"...), path)
 			record = strconv.AppendQuote(append(record, ':'), target)

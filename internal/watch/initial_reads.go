@@ -63,6 +63,9 @@ func (s *scanner) walkInitialRoot(scope scanScope) error {
 		s.result.HashedBytes += reader.result.HashedBytes
 		s.result.HasAliases = s.result.HasAliases || reader.result.HasAliases
 		s.result.GoAliases = s.result.GoAliases || reader.result.GoAliases
+		for path, target := range reader.result.goLinks {
+			s.result.recordGoLink(path, target)
+		}
 		if links := reader.result.fileAliases; links != nil {
 			for name, target := range links.targets {
 				s.recordFileAlias(name, target)

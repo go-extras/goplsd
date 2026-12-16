@@ -106,7 +106,8 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 			return nil
 		}
 		name := filepath.Base(path)
-		manifest.nodes[index] = reuseManifestNode{path: path, base: base, directory: -1, alias: snapshot.fileAliases.target(path) != "",
+		_, linked := snapshot.goLinks[path]
+		manifest.nodes[index] = reuseManifestNode{path: path, base: base, directory: -1, alias: linked || snapshot.fileAliases.target(path) != "",
 			nameOffset: int32(len(path) - len(name)), childStart: -1, firstChild: -1, nextSibling: -1} // #nosec G115 -- path length is bounded by the platform.
 		indexByPath[path] = index
 		if entry.Mode.IsDir() {

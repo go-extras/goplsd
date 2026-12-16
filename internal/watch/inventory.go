@@ -280,6 +280,7 @@ type Snapshot struct {
 	// command finds or what it reads for them. Linked data files and linked
 	// testdata directories without Go inputs do not set it.
 	GoAliases   bool
+	goLinks     map[string]string // Loader link to its sibling directory, or an empty target when unproven.
 	fileAliases *observedFileAliases
 	reuseTree   *reuseManifest
 }
