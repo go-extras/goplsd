@@ -246,6 +246,9 @@ func (s *Service) serveConnections(parent context.Context, listener net.Listener
 			<-stopped
 		}
 	}()
+	if s.embedded {
+		s.workers.Go(func() { reclaimIdleMemory(ctx, s.idleGeneration, releaseIdleMemory) })
+	}
 	slots := make(chan struct{}, 64)
 	for {
 		conn, acceptErr := listener.Accept()

@@ -1234,6 +1234,16 @@ func (m *Manager) Close(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
+// IdleGeneration reports the last session generation and whether all work,
+// including pending delivery and shard retirement, has left the manager.
+// It is a scheduling hint. It does not prevent new admissions.
+func (m *Manager) IdleGeneration() (uint64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.nextGeneration, !m.closed && len(m.entries) == 0 && len(m.retiring) == 0 &&
+		m.pending == 0 && m.deliveries == 0 && len(m.draining) == 0 && len(m.shardUses) == 0
+}
+
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()

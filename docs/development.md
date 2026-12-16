@@ -24,6 +24,12 @@ for foreground native backends and for the shared engine on Linux, including
 the installed shared service. This limits heap growth between
 collections while the broker holds indexes for multiple worktrees. Other
 embedded configurations and child processes keep their runtime defaults.
+Once every disk context and editor session has retired, the embedded
+broker releases packages retained for future sessions and asks Go to
+return unused heap pages to the system. Two idle samples
+15 seconds apart must see the same generations. The broker does this once
+per idle period, outside the admission locks. Status polls alone never arm
+another collection.
 On macOS arm64, the shared engine limits the broker to ten
 simultaneously executing Go threads unless `GOMAXPROCS` is set. This bounds
 parallel work during garbage collection and checkout scans when another

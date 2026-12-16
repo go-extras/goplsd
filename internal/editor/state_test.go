@@ -255,3 +255,17 @@ func TestMutationRequestKindsAreRefusedBeforeNativeDispatch(t *testing.T) {
 	c.Assert(s.documents, qt.HasLen, 0)
 	c.Assert(s.info.DocumentSequence, qt.Equals, uint64(0))
 }
+
+func TestIdleGenerationWaitsForEditorCleanup(t *testing.T) {
+	c := qt.New(t)
+	r := &Registry{generation: 7, sessions: map[string]*session{"closing": {}}}
+	_, idle := r.IdleGeneration()
+	c.Check(idle, qt.IsFalse)
+	delete(r.sessions, "closing")
+	generation, idle := r.IdleGeneration()
+	c.Assert(idle, qt.IsTrue)
+	c.Assert(generation, qt.Equals, uint64(7))
+	r.closed = true
+	_, idle = r.IdleGeneration()
+	c.Assert(idle, qt.IsFalse)
+}

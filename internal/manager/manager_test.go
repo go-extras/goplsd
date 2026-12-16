@@ -593,6 +593,9 @@ func TestIdleLRUCapacityAndTTLWithClock(t *testing.T) {
 	c.Assert(status.Contexts[0].ContextID, qt.Equals, "b")
 	c.Assert(status.LastEviction, qt.Equals, "capacity")
 	c.Assert(ld.Release(), qt.IsNil)
+	generation, idle := m.IdleGeneration()
+	c.Assert(idle, qt.IsFalse)
+	c.Assert(generation, qt.Equals, uint64(3))
 	clock = clock.Add(time.Minute)
 	m.sweep()
 	for _, lease := range []*Lease{lb, ld} {
@@ -604,6 +607,9 @@ func TestIdleLRUCapacityAndTTLWithClock(t *testing.T) {
 	c.Assert(f.snapshot().opens, qt.Equals, 3)
 	c.Assert(f.snapshot().closes, qt.Equals, 3)
 	c.Assert(f.snapshot().drains, qt.Equals, 1)
+	after, idle := m.IdleGeneration()
+	c.Assert(idle, qt.IsTrue)
+	c.Assert(after, qt.Equals, generation)
 }
 
 func TestAdmissionRoundRobinBytesAndCancellation(t *testing.T) {
