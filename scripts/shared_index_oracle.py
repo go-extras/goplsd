@@ -22,6 +22,7 @@ import scale_worktrees
 
 BASE_MANIFEST = Path(__file__).resolve().parents[1] / "research/shared-index/experiment.json"
 MANIFEST = Path(os.environ.get("GOPLSD_QUALIFICATION_MANIFEST", BASE_MANIFEST)).resolve()
+ENGINE_MANIFEST = BASE_MANIFEST.parents[1] / "qualification/shared-engine-ptah.json"
 ACCEPTANCE_SOURCES = BASE_MANIFEST.parents[1] / "qualification/acceptance-sources.json"
 ACCEPTANCE_QUERIES = BASE_MANIFEST.parents[1] / "qualification/acceptance-queries.json"
 OPERATIONS = ("definition", "references")
@@ -35,12 +36,50 @@ DIVERGED_FILES = (
 )
 DIVERGED_NEW_FILE = "core/query/goplsd_diverged_agent.go"
 
+# Keep Ptah's original divergence recipe. The other fixtures use the same
+# private declarations in different packages. Appending them preserves the
+# offsets and reference sets of the oracle's existing symbols.
+ATTACH_EDITS = {
+    "ptah": (DIVERGED_FILES, DIVERGED_NEW_FILE, "query"),
+    "x-tools": ((("go/packages/packages.go", "Packages"), ("go/analysis/analysis.go", "Analysis"),
+                 ("go/ssa/ssa.go", "SSA"), ("go/types/typeutil/map.go", "Typeutil")),
+                "go/ast/astutil/goplsd_diverged_agent.go", "astutil"),
+    "small": ((("client/client.go", "Client"), ("api/lookup.go", "API")),
+              "other/goplsd_diverged_agent.go", "other"),
+}
+
+
+def engine_manifest(corpus):
+    """Apply the shared engine's tool pins to the original workload for this corpus."""
+    pin = scale.read_manifest(ENGINE_MANIFEST)
+    if pin["frozenCorpus"] != "ptah" or pin["baseManifestSHA256"] != scale.digest(BASE_MANIFEST):
+        raise ValueError("the engine qualification must use the frozen Ptah plan as its base")
+    if corpus == "x-tools":
+        source = scale.read_manifest(ENGINE_MANIFEST.with_name("open-corpus.json"))
+        if source["baseManifestSHA256"] != pin["baseManifestSHA256"] or source["corpus"]["name"] != corpus:
+            raise ValueError("the x/tools qualification has a different base or corpus")
+        del pin["frozenCorpus"]
+        pin["corpus"] = source["corpus"]
+    elif corpus in ("small", "ptah"):
+        pin["frozenCorpus"] = corpus
+    else:
+        raise ValueError("unknown engine qualification corpus")
+    return pin
+
+
+def engine_manifest_bytes(pin):
+    """The measured fixture records the digest of the exact generated file."""
+    return (json.dumps(pin, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
 
 def manifest():
-    protocol = json.loads(BASE_MANIFEST.read_text(encoding="utf-8"))
     if MANIFEST == BASE_MANIFEST:
-        return protocol
-    overlay = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        return scale.read_manifest(BASE_MANIFEST)
+    return qualification_protocol(scale.read_manifest(MANIFEST))
+
+
+def qualification_protocol(overlay):
+    protocol = scale.read_manifest(BASE_MANIFEST)
     if overlay.get("format") != 1 or overlay.get("baseManifestSHA256") != scale.digest(BASE_MANIFEST):
         raise ValueError("qualification manifest does not match the frozen base manifest")
     protocol["qualification"] = overlay.get("qualification", {})
@@ -134,25 +173,53 @@ def add_worktree(repository, root, revision, env):
     scale.git(repository, "worktree", "add", "--detach", "--quiet", str(root), revision, env=env)
 
 
-def append_diverged_marker(root, relative, label, number):
-    path = root / relative
-    data = path.read_bytes()
-    if not data.endswith(b"\n"):
-        raise ValueError(f"diverged source lacks a final newline: {relative}")
-    identifier = f"goplsdDivergedAgent{number:02}{label}"
-    if identifier.encode() in data:
-        raise ValueError(f"diverged marker already exists: {relative}")
-    marker = f'\nconst {identifier} = "agent-{number:02}-{label.lower()}"\n'.encode()
-    path.write_bytes(data + marker)
+def divergence_patch(corpus, number):
+    """Return exact additions by path. Existing files get a suffix and the new file gets its full contents."""
+    markers, new_file, package = ATTACH_EDITS[corpus]
+    additions = {path: f'\nconst goplsdDivergedAgent{number:02}{label} = "agent-{number:02}-{label.lower()}"\n'
+                 for path, label in markers}
+    additions[new_file] = f'package {package}\n\nconst goplsdDivergedAgent{number:02}Query = "agent-{number:02}-query"\n'
+    return additions
+
+
+def divergence_plan(corpus, count):
+    markers, new_file, _ = ATTACH_EDITS[corpus]
+    return {"modifiedFiles": [path for path, _ in markers], "newFile": new_file, "uniquePerWorktree": True,
+            "patchesSHA256": [scale.semantic_digest(divergence_patch(corpus, n)) for n in range(1, count + 1)]}
+
+
+def diverged_changes(corpus, count):
+    return dict(divergence_plan(corpus, count), fixtureBuilderSHA256=scale.digest(Path(__file__)))
+
+
+def apply_attach_edits(root, corpus, number):
+    markers, new_file, _ = ATTACH_EDITS[corpus]
+    additions = divergence_patch(corpus, number)
+    for path in additions:
+        if (root / path).resolve() != root / path:
+            raise ValueError("a divergence path crosses a symlink")
+    for relative, label in markers:
+        path = root / relative
+        data = path.read_bytes()
+        if not data.endswith(b"\n"):
+            raise ValueError(f"diverged source lacks a final newline: {relative}")
+        if f"goplsdDivergedAgent{number:02}{label}".encode() in data:
+            raise ValueError(f"diverged marker already exists: {relative}")
+        path.write_bytes(data + additions[relative].encode())
+    with (root / new_file).open("xb") as output:
+        output.write(additions[new_file].encode())
 
 
 @contextmanager
-def diverged_worktrees(prepared, go, revision, count):
+def diverged_worktrees(prepared, go, revision, count, *, corpus="ptah"):
     """Apply the fixed per-agent edits outside the timed interval."""
     repository = prepared / "repository"
     env = environment(prepared, go, prepared)
-    wanted = {f"M {relative}" for relative, _ in DIVERGED_FILES}
-    wanted.add(f"?? {DIVERGED_NEW_FILE}")
+    markers, new_file, _ = ATTACH_EDITS[corpus]
+    wanted = {f"M {relative}" for relative, _ in markers}
+    wanted.add(f"?? {new_file}")
+    originals = {path: subprocess.check_output(["git", "-C", str(repository), "show", f"{revision}:{path}"], env=env)
+                 for path, _ in markers}
     roots = []
     try:
         for number in range(1, count + 1):
@@ -161,13 +228,7 @@ def diverged_worktrees(prepared, go, revision, count):
                 raise ValueError(f"diverged worktree already exists: {root.name}")
             add_worktree(repository, root, revision, env)
             roots.append(root)
-            for relative, label in DIVERGED_FILES:
-                append_diverged_marker(root, relative, label, number)
-            (root / DIVERGED_NEW_FILE).write_text(
-                "package query\n\n"
-                f'const goplsdDivergedAgent{number:02}Query = "agent-{number:02}-query"\n',
-                encoding="utf-8",
-            )
+            apply_attach_edits(root, corpus, number)
             status = scale.git(root, "status", "--porcelain", "--untracked-files=all", env=env)
             # scale.git strips the complete output, including the first status column.
             observed = {line.strip() for line in status.splitlines()}
@@ -176,6 +237,9 @@ def diverged_worktrees(prepared, go, revision, count):
                     f"unexpected diverged worktree status: {root.name}: "
                     f"observed={sorted(observed)!r} wanted={sorted(wanted)!r}"
                 )
+            for path, suffix in divergence_patch(corpus, number).items():
+                if (root / path).read_bytes() != originals.get(path, b"") + suffix.encode():
+                    raise ValueError(f"diverged worktree bytes differ from the frozen patch: {root.name}/{path}")
         # Age the edits past the two-second young-file window before timing.
         time.sleep(2.1)
         yield roots
@@ -475,7 +539,7 @@ def negative_verifier_controls(root, selected, answer, foreign):
     reject(lambda: verify(root, selected, incomplete, answer))
 
 
-def validate_tools(args, exact, expected=None):
+def validate_tools(args, exact, expected=None, *, env=None):
     protocol = manifest()
     qualification = protocol.get("qualification", {})
     backend_pin = qualification.get("backendManifest")
@@ -487,7 +551,8 @@ def validate_tools(args, exact, expected=None):
         "goExecutableSHA256": protocol["toolchain"]["executableSHA256"],
         "backendExecutableSHA256": protocol["gopls"]["executableSHA256"],
     }
-    env = dict(os.environ, GOTOOLCHAIN="local", GOENV="off") if pinned_version else None
+    if pinned_version:
+        env = dict(os.environ if env is None else env, GOTOOLCHAIN="local", GOENV="off")
     go_version = scale.run(args.go, "version", env=env).split()[2]
     if go_version != expected["goVersion"]:
         raise ValueError("Go version differs from the frozen protocol")

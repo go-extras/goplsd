@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "syntaxSuffix": "\nfunc goplsdBroken( {\n",
+  "corpora": {
+    "small": {
+      "module": "example.test/indexfixture",
+      "file": "api/lookup.go",
+      "bodyPosition": {
+        "line": 4,
+        "character": 30
+      },
+      "caller": {
+        "file": "client/client.go",
+        "anchor": "api.Lookup(value)",
+        "token": "Lookup"
+      },
+      "reverseDependents": [
+        "client/client.go"
+      ],
+      "sha256": {
+        "base": "14a00eeaf3506d27ccb8974187be41d488336ad4d59bca6fe2d3a08d4cfa8491",
+        "body": "b588bb146d10ed7de2c6f31eb5111bba8e86873012ac3dea0eed2e99c81b23ea",
+        "api": "bc0f5e7721783f06c3dc504e04eea82740c62fca512313fb2e426119fd56c352",
+        "syntax": "846dba12c355fd55d91b56f5fddb7afc553ddd1ca1a0642ae3a12948d022810e"
+      }
+    },
+    "ptah": {
+      "module": "ptah.run",
+      "file": "internal/cli/root/root.go",
+      "bodyPosition": {
+        "line": 126,
+        "character": 2
+      },
+      "caller": {
+        "file": "cmd/ptah/main.go",
+        "anchor": "root.Execute()",
+        "token": "Execute"
+      },
+      "reverseDependents": [
+        "cmd/ptah-compat/main.go",
+        "cmd/ptah/main.go",
+        "internal/cmd/agentsurface/main.go",
+        "internal/cmd/cmdref/main.go",
+        "internal/cmd/docsync/main.go",
+        "internal/cmd/featureinventory/main.go",
+        "internal/cmdrefviews/cmdrefviews.go"
+      ],
+      "sha256": {
+        "base": "1e1842e2c8e5e7ad8e5b0d3a8c2ff0a94fe5a92174fffe9ebd5367b3e18f389e",
+        "body": "6a36eb4616fcb6d99e2f1dbeffc637b99a238d7624d8b6d48d4efcc88aa78874",
+        "api": "f1b64e9c4519c2ab83e925e90f692a4d81b8f39299aca70e3bdb05ce6ba18594",
+        "syntax": "ff4f84e109d13f01565bd29abc2e98e5af8304e939d60921fabc9110c5754250"
+      }
+    },
+    "x-tools": {
+      "module": "golang.org/x/tools",
+      "file": "go/packages/visit.go",
+      "bodyPosition": {
+        "line": 66,
+        "character": 3
+      },
+      "caller": {
+        "file": "cmd/deadcode/deadcode.go",
+        "anchor": "packages.PrintErrors(initial)",
+        "token": "PrintErrors"
+      },
+      "reverseDependents": [
+        "cmd/bundle/main.go",
+        "cmd/callgraph/main.go",
+        "cmd/deadcode/deadcode.go",
+        "cmd/eg/eg.go",
+        "cmd/ssadump/main.go",
+        "cmd/stringer/stringer.go",
+        "go/analysis/analysistest/analysistest.go",
+        "go/analysis/checker/checker.go",
+        "go/analysis/internal/checker/checker.go",
+        "go/analysis/multichecker/multichecker.go",
+        "go/analysis/passes/defers/cmd/defers/main.go",
+        "go/analysis/passes/fieldalignment/cmd/fieldalignment/main.go",
+        "go/analysis/passes/findcall/cmd/findcall/main.go",
+        "go/analysis/passes/httpmux/cmd/httpmux/main.go",
+        "go/analysis/passes/ifaceassert/cmd/ifaceassert/main.go",
+        "go/analysis/passes/inline/cmd/inline/main.go",
+        "go/analysis/passes/lostcancel/cmd/lostcancel/main.go",
+        "go/analysis/passes/modernize/cmd/modernize/main.go",
+        "go/analysis/passes/nilness/cmd/nilness/main.go",
+        "go/analysis/passes/reflectvaluecompare/cmd/reflectvaluecompare/main.go",
+        "go/analysis/passes/shadow/cmd/shadow/main.go",
+        "go/analysis/passes/stringintconv/cmd/stringintconv/main.go",
+        "go/analysis/passes/unmarshal/cmd/unmarshal/main.go",
+        "go/analysis/passes/unusedresult/cmd/unusedresult/main.go",
+        "go/analysis/singlechecker/singlechecker.go",
+        "go/callgraph/cha/cha.go",
+        "go/packages/gopackages/main.go",
+        "go/packages/internal/linecount/linecount.go",
+        "go/packages/internal/nodecount/nodecount.go",
+        "go/ssa/ssautil/load.go",
+        "go/types/internal/play/play.go",
+        "internal/drivertest/driver.go",
+        "internal/packagestest/expect.go",
+        "internal/testfiles/testfiles.go"
+      ],
+      "sha256": {
+        "base": "f4aca27b14876994dfbe1f2468a387ec242645f0a6bdae95da166c3e1b13059d",
+        "body": "d6892016e4ec3afe8a1519c47fe9e3fd00889fe310971858a14c5b099a431812",
+        "api": "86aa7223d14dde63b0cd7814f64229904445e31aa0954b814c6fd59420fafd9d",
+        "syntax": "dd7317486b7b67269cf8bfb0e45949e32ea24004561a4fea1d928460a23e51b0"
+      }
+    }
+  }
+}

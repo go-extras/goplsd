@@ -37,18 +37,51 @@ class Probe:
         return oracle.verify(self.root, self.selected, answer, self.expected)
 
 
+def disk_counters(path):
+    """Read kernel storage counters, including waited-for children."""
+    try:
+        fields = dict(line.split() for line in (path / "io").read_text().splitlines())
+        values = tuple(int(fields[key]) for key in ("read_bytes:", "write_bytes:"))
+        return values if min(values) >= 0 else None
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def linux_executable(path):
+    try:
+        return os.readlink(path / "exe")
+    except OSError:
+        return None
+
+
 class ProductTree:
     """Sample only the owned product root and descendants, never the harness."""
 
-    def __init__(self, pid=None, *, sample_interval=.5, pss_by_role=False, use_rss=False):
+    def __init__(self, pid=None, *, sample_interval=.5, pss_by_role=False, use_rss=False, resources=False,
+                 darwin=None, backend_names=()):
         self.roots = {pid: "product"} if pid is not None else {}
         self.lock = threading.Lock()
         self.ticks = os.sysconf("SC_CLK_TCK")
         self.sample_interval = sample_interval
         self.pss_by_role = pss_by_role
+        self.darwin = darwin
+        self.disk = {}
         self.memory_key = "rssBytes" if use_rss else "pssBytes"
+        self.memory_peak = "peakSampledRSSBytes" if use_rss else "peakSampledPSSBytes"
+        if darwin is not None:
+            self.memory_key = "physicalFootprintBytes"
+            self.memory_peak = "peakSampledPhysicalFootprintBytes"
         self.page_size = os.sysconf("SC_PAGE_SIZE") if use_rss else None
         self.peak = None
+        self.resources = {
+            "validProductSamples": 0, "validDiskSamples": 0,
+            self.memory_peak: None, "peakSampledProductFDs": None,
+            "peakSampledDiskReadBytes": None, "peakSampledDiskWrittenBytes": None,
+        } if resources else None
+        self.backend_names = backend_names
+        if resources and backend_names:
+            self.resources.update(validBackendSamples=0, missingBackendSamples=0,
+                                  minSampledBackends=None, maxSampledBackends=None)
         self.stop = threading.Event()
         self.worker = threading.Thread(target=self.poll, daemon=True)
 
@@ -70,10 +103,45 @@ class ProductTree:
 
     def poll(self):
         while not self.stop.is_set():
-            sample = self.sample(memory=True)
+            self.sample_resources()
+            self.stop.wait(self.sample_interval)
+
+    def sample_resources(self):
+        # A window can end while the reader is walking a tree. Never charge
+        # an in-flight setup sample to the subsequent measured workload.
+        with self.lock:
+            window = self.resources
+        sample = self.sample(memory=True, disk=window is not None)
+        with self.lock:
+            if self.resources is not window:
+                return
             if sample[self.memory_key] is not None:
                 self.peak = max(self.peak or 0, sample[self.memory_key])
-            self.stop.wait(self.sample_interval)
+            if window is not None and "memorySamplesBytes" in window:
+                window["memorySamplesBytes"].append(sample.get(self.memory_key) if sample["processCount"] else None)
+            if window is not None and self.backend_names:
+                count = sample.get("backendProcesses")
+                if count is None:
+                    window["missingBackendSamples"] += 1
+                else:
+                    window["validBackendSamples"] += 1
+                    for key, bound in (("minSampledBackends", min), ("maxSampledBackends", max)):
+                        window[key] = count if window[key] is None else bound(window[key], count)
+            if window is not None and sample["processCount"] and sample.get(self.memory_key) is not None:
+                self.record_resources(sample)
+
+    def record_resources(self, sample):
+        # A parent inherits a reaped child's I/O. Sum only within a stable
+        # sample, then keep the peak across samples, never a sum over time.
+        record = self.resources
+        record["validProductSamples"] += 1
+        for field, peak in ((self.memory_key, self.memory_peak), ("descriptors", "peakSampledProductFDs"),
+                            ("diskReadBytes", "peakSampledDiskReadBytes"),
+                            ("diskWrittenBytes", "peakSampledDiskWrittenBytes")):
+            if sample.get(field) is not None:
+                record[peak] = max(record[peak] or 0, sample[field])
+        if sample.get("diskReadBytes") is not None:
+            record["validDiskSamples"] += 1
 
     def cpu_seconds(self):
         for _ in range(3):
@@ -82,12 +150,25 @@ class ProductTree:
                 return cpu
         return None
 
-    def sample(self, *, memory=False):
-        if not Path("/proc/self/stat").exists():
-            return {"cpuSeconds": None, self.memory_key: None, "processCount": None, "rootProcessCount": None, "descriptors": None}
-        visited = set()
+    def sample(self, *, memory=False, disk=False):
         with self.lock:
             roles = self.roots.copy()
+        # Inspect only the broker subtree during resource sampling. CPU
+        # snapshots and stand-alone client trees do not need executable names.
+        names = self.backend_names if disk and "broker" in roles.values() else ()
+        if self.darwin is not None:
+            row = self.darwin.sample(roles, memory=memory, disk=self.disk if disk else None, backend_names=names)
+            if row is not None:
+                # The reader updates these lifetime counters only after
+                # validating the full tree. Count each process incarnation once.
+                if disk:
+                    row["diskReadBytes"] = sum(pair[0] for pair in self.disk.values())
+                    row["diskWrittenBytes"] = sum(pair[1] for pair in self.disk.values())
+                row.pop("cpuOwnByIncarnation", None)
+                return row
+        if self.darwin is not None or not Path("/proc/self/stat").exists():
+            return {"cpuSeconds": None, self.memory_key: None, "processCount": None, "rootProcessCount": None, "descriptors": None}
+        visited = set()
         pending = list(roles.items())
         roots = len(pending)
         if not roots:
@@ -97,6 +178,10 @@ class ProductTree:
         by_role = {}
         missing = False
         waited = {}
+        executables = {}
+        backend_tree_known = bool(names)
+        io_complete = disk
+        read_bytes = written_bytes = 0
         while pending:
             pid, family = pending.pop()
             if pid in visited:
@@ -106,8 +191,17 @@ class ProductTree:
             path = Path("/proc") / str(pid)
             try:
                 stat = (path / "stat").read_text().rpartition(")")[2].split()
-                if not memory:
-                    waited[path / "stat"] = stat[13:15]
+                if not memory or disk:
+                    waited[path / "stat"] = (stat[13:15], stat[19])
+                if names and family == "broker" and pid not in roles:
+                    executables[path] = linux_executable(path)
+                if io_complete:
+                    counters = disk_counters(path)
+                    if counters is None:
+                        io_complete = False
+                    else:
+                        read_bytes += counters[0]
+                        written_bytes += counters[1]
                 # Include waited descendants, whose ticks are no longer visible.
                 ticks += sum(int(stat[field]) for field in (11, 12, 13, 14))
                 count += 1
@@ -115,7 +209,10 @@ class ProductTree:
                     try:
                         pending.extend((int(child), family) for child in (task / "children").read_text().split())
                     except FileNotFoundError:
-                        pass
+                        # An exited thread or missing procfs children file
+                        # cannot establish that the broker had no backend.
+                        if names and family == "broker":
+                            backend_tree_known = False
                 if memory:
                     if self.page_size is not None:
                         resident = int((path / "statm").read_text().split()[1]) * self.page_size
@@ -129,21 +226,28 @@ class ProductTree:
                     descriptors += len(list((path / "fd").iterdir()))
             except (PermissionError, ProcessLookupError, FileNotFoundError, StopIteration):
                 missing = True
-        stable_cpu = not missing
+        stable = not missing
         for path, previous in waited.items():
             try:
+                if names and path.parent in executables and linux_executable(path.parent) != executables[path.parent]:
+                    executables[path.parent] = None
                 stat = path.read_text().rpartition(")")[2].split()
-                if stat[13:15] != previous:
-                    stable_cpu = False
+                if (stat[13:15], stat[19]) != previous:
+                    stable = False
                     break
             except (PermissionError, FileNotFoundError, ProcessLookupError):
-                stable_cpu = False
+                stable = False
                 break
-        result = {"cpuSeconds": ticks / self.ticks if count and not memory and stable_cpu else None,
+        result = {"cpuSeconds": ticks / self.ticks if count and not memory and stable else None,
                   self.memory_key: memory_bytes if memory and count and not missing else None, "processCount": count,
                   "rootProcessCount": roots, "descriptors": descriptors if memory and not missing else None}
         if self.pss_by_role and self.page_size is None and memory and not missing:
             result["pssByRoleBytes"] = by_role
+        if backend_tree_known and stable and all(executables.values()):
+            result["backendProcesses"] = sum(os.path.basename(exe).removesuffix(" (deleted)") in names
+                                             for exe in executables.values())
+        if io_complete and stable and count:
+            result.update(diskReadBytes=read_bytes, diskWrittenBytes=written_bytes)
         return result
 
 

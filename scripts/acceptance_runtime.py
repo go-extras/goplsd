@@ -19,10 +19,14 @@ CACHE_STATES = {"module": "prepared", "goBuild": "empty", "memoryIndex": "empty"
 NAVIGATION_OPERATIONS = {"definition": "Definition", "references": "References"}
 
 
-def host_target():
-    architecture = platform.machine().lower()
+def platform_target(system, machine):
+    architecture = machine.lower()
     architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(architecture, architecture)
-    return platform.system().lower() + "/" + architecture
+    return system.lower() + "/" + architecture
+
+
+def host_target():
+    return platform_target(platform.system(), platform.machine())
 
 
 def observed_system(go, repository, *, reference=False):

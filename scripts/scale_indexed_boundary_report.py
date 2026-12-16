@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import statistics
 
+import acceptance_runtime
+import release
 import scale
 import scale_indexed_boundary as boundary
 
@@ -35,6 +37,39 @@ def paired_first_answer(rows, scenario, repeats):
         pairs.append({"repeat": repeat, "engineMs": candidate, "sharedGoplsMs": baseline, "ratio": ratio})
     ratios = [pair["ratio"] for pair in pairs if boundary.valid_cpu_seconds(pair["ratio"])]
     return {"pairs": pairs, "medianRatio": statistics.median(ratios) if len(ratios) == len(pairs) else None}
+
+
+def verify_broker(raw, candidate_revision, archive, sha256):
+    """Check a VCS-stamped build or the independently reproduced standalone package."""
+    broker = raw["broker"]
+    if not release.HEX.fullmatch(broker["sha256"]):
+        raise ValueError("the measured broker must have a SHA-256 digest")
+    if archive is None and sha256 is None:
+        build = broker["build"].splitlines()
+        if (
+            re.fullmatch(r"[a-f0-9]{40}", candidate_revision) is None
+            or f"\tbuild\tvcs.revision={candidate_revision}" not in build
+            or "\tbuild\tvcs.modified=false" not in build
+        ):
+            raise ValueError("the broker must be built from the specified clean revision")
+        return {}
+    if archive is None or sha256 is None:
+        raise ValueError("a standalone candidate needs both its archive and SHA-256")
+
+    # release.py uses -buildvcs=false for reproducible packages. Read the
+    # revision only after verifying the ZIP and every file in its inventory.
+    package = release.verify_archive(archive, sha256, engine=True)
+    target = acceptance_runtime.platform_target(raw["platform"]["os"], raw["platform"]["arch"])
+    if (
+        package.get("dirty") is not False
+        or package["revision"] != candidate_revision
+        or package["goos"] not in ("linux", "darwin")
+        or package["goos"] + "/" + package["goarch"] != target
+        or package["goVersion"] != raw["tools"]["goVersion"]
+        or package["files"]["bin/goplsd"]["sha256"] != broker["sha256"]
+    ):
+        raise ValueError("the standalone archive must match the clean candidate, host, SDK, and broker")
+    return {"archiveSHA256": sha256, "forkModules": package["engine"]["modules"]}
 
 
 def verify_answers(rows, answers, protocol):

@@ -5,7 +5,7 @@ import ctypes
 import os
 
 
-# RUSAGE_INFO_V1 has a UUID followed by sixteen unsigned 64-bit counters.
+# RUSAGE_INFO_V2 appends the two disk counters to the V1 layout.
 class Usage(ctypes.Structure):
     _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [
         (name, ctypes.c_uint64) for name in (
@@ -13,6 +13,7 @@ class Usage(ctypes.Structure):
             "wired", "resident", "footprint", "start", "exit",
             "child_user", "child_system", "child_wakeups", "child_interrupts",
             "child_pageins", "child_elapsed",
+            "disk_read", "disk_written",
         )
     ]
 
@@ -62,13 +63,22 @@ class DarwinProcessTree:
         return None
 
     def executable(self, pid):
+        # Until exec, proc_pidpath can still name the parent gopls while
+        # its forked child prepares to launch go. Keep resource accounting
+        # for that child but leave its executable observation unavailable.
+        # sys/proc_info.h puts pbi_flags first in struct proc_bsdinfo.
+        proc_pidtbsdinfo, proc_flag_exec = 3, 0x4000
+        info = ctypes.create_string_buffer(256)
+        size = self.fdinfo(pid, proc_pidtbsdinfo, 0, info, ctypes.sizeof(info))
+        if size < ctypes.sizeof(ctypes.c_uint32) or not (ctypes.c_uint32.from_buffer(info).value & proc_flag_exec):
+            return None
         path = ctypes.create_string_buffer(4096)
         count = self.pid_path(pid, path, ctypes.sizeof(path))
         return path.value if count > 0 else None
 
     def usage(self, pid):
         usage = Usage()
-        if self.rusage(pid, 1, ctypes.byref(usage)) != 0:
+        if self.rusage(pid, 2, ctypes.byref(usage)) != 0:
             return None
         return usage
 
@@ -85,7 +95,8 @@ class DarwinProcessTree:
             capacity *= 2
         return None
 
-    def sample(self, roots, *, memory):
+    def sample(self, roots, *, memory, disk=None, backend_names=()):
+        executables = {}
         pending = list(roots.items())
         captured = {}
         by_role = {}
@@ -108,6 +119,8 @@ class DarwinProcessTree:
             cpu += usage.user + usage.system + usage.child_user + usage.child_system
             footprint += usage.footprint
             family = roots.get(pid, family)
+            if backend_names and family in ("broker", "native-backend") and pid not in roots:
+                executables[pid] = self.executable(pid)
             if self.native and family == "broker" and pid not in roots and self.executable(pid) == self.native:
                 family = "native-backend"
                 native_roots.add(pid)
@@ -123,12 +136,20 @@ class DarwinProcessTree:
         for pid, (before, children) in captured.items():
             if self.children(pid) != children or pid in native_roots and self.executable(pid) != self.native:
                 return None
+            if pid in executables and self.executable(pid) != executables[pid]:
+                executables[pid] = None
             after = self.usage(pid)
             if after is None or after.start != before.start or after.exit != before.exit:
                 return None
             if not memory and (after.child_user, after.child_system) != (before.child_user, before.child_system):
                 return None
-        return {
+        # A reaped process disappears from future samples. Retain its last
+        # observed counters, once per incarnation, only after the whole tree
+        # passed validation. Never publish process identifiers in the report.
+        if disk is not None:
+            for pid, (usage, _) in captured.items():
+                disk[pid, usage.start] = (usage.disk_read, usage.disk_written)
+        result = {
             "cpuSeconds": None if memory else cpu * self.seconds_per_tick,
             "cpuOwnByIncarnation": own if not memory else None,
             "physicalFootprintBytes": footprint if memory else None,
@@ -138,3 +159,7 @@ class DarwinProcessTree:
             "rootProcessCount": len(roots),
             "descriptors": descriptors if memory else None,
         }
+        if backend_names and all(executables.values()):
+            result["backendProcesses"] = sum(os.path.basename(os.fsdecode(path)) in backend_names
+                                             for path in executables.values())
+        return result

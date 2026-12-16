@@ -195,6 +195,18 @@ for the embedded engine. The MCP store tests use the same factory identity
 as the production service.
 To build and extract a standalone candidate, follow the
 [engine package checks](releases.md#standalone-engine-candidates).
+
+Use the [mixed development schedule](shared-engine-qualification.md#mixed-development-schedule)
+to compare that candidate with the same broker serving a private gopls.
+`scripts/scale_steady_mix.py` freezes answers and a seeded workload before
+timing. It separately exercises attachment, concurrent agent and editor
+requests, edits, an eleventh worktree and recovery. Each run records the
+client operations and the resources of the whole process tree.
+`scripts/scale_steady_mix_report.py` checks five alternating pairs for
+one workload and host. Keep every failure and the original freeze. A
+source build can establish performance for that revision. Package checks
+also require the archive and its expected SHA-256.
+
 `daemon install` and `daemon update` stage just the broker by default.
 Passing a backend and manifest selects the private backend explicitly.
 `TestNativeInstalledEngineWithoutBackend` covers the installed engine's MCP

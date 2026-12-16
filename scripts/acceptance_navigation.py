@@ -244,9 +244,11 @@ def verify_mcp_catalog(catalog, profile, frontend, native_reference=None):
         if "goplsd_index_batch" in checked["tools"]:
             required["goplsd_index_batch"] = {"queries"}
         tools = {tool["name"]: tool for tool in catalog["tools"]}
-        if any(not properties <= tools[name]["inputSchema"].get("properties", {}).keys()
-               for name, properties in required.items()):
-            raise ValueError("MCP tool catalog does not describe the required query inputs")
+        for name, fields in required.items():
+            schema = tools[name].get("inputSchema")
+            properties = schema.get("properties") if isinstance(schema, dict) else None
+            if not isinstance(properties, dict) or not fields <= properties.keys():
+                raise ValueError(f"MCP tool catalog does not describe the required query inputs for {name}")
     return catalog["tools"]
 
 
