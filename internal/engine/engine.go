@@ -53,7 +53,11 @@ func New(options Options) *Engine {
 		retention = goplsdengine.DefaultSharingRetentionBytes
 	}
 	goplsdengine.SetSharingRetentionBytes(max(retention, 0))
-	return &Engine{core: goplsdengine.New()}
+	core := goplsdengine.New()
+	if options.Sharing {
+		enableSourceVerification(core)
+	}
+	return &Engine{core: core}
 }
 
 // MCPServer returns a server for the native MCP tools of the session with
