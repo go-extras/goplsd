@@ -121,9 +121,9 @@ Submission and log filenames include `engine-` to keep the two sets of
 evidence separate. Never reuse a native submission for this archive.
 
 For the signed candidate, use a fresh macOS runner. Keep the final ZIP, its
-unsigned input, package metadata and Apple responses together. Set the
-metadata's archive path to the downloaded ZIP on this runner and preserve
-download quarantine. Run the following command with the pinned previous
+unsigned input, package metadata and Apple responses together. Use the
+ZIP filename relative to the metadata or its absolute path on this runner.
+Preserve download quarantine. Run the following command with the pinned previous
 release record from the same runner.
 
 ```sh
@@ -140,9 +140,19 @@ publisher identity and match the tested digest. The lifecycle record binds
 the authentication record by its SHA-256. The unsigned `--stage` path
 refuses signed packages.
 
-The current release workflow authenticates and publishes format 1 packages
-with their private backend. Its separate standalone smoke tests use unsigned
-candidates. A successful smoke test alone gives no publisher assurance.
+For a manual qualification on the default branch, enable both
+`macos-signing` and `standalone-macos-signing` to include this check. The
+second switch is off by default. It requires the first switch and a full
+qualification. Each Mac signs and submits one additional ZIP to Apple.
+The build job keeps the original name and relative package metadata with
+the ZIP. The test job downloads the bundle on a fresh runner, marks the ZIP
+with download quarantine and tests the signed bytes. Its
+`standalone-publisher-<target>` artifact contains the input, signed archive,
+Apple responses and authentication and upgrade records.
+
+Normal CI uses unsigned standalone candidates. The release workflow still
+publishes only format 1 packages with their private backend. Standalone
+publisher artifacts stay outside its publication set.
 
 ## Integrity and publisher identity
 

@@ -105,6 +105,49 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertFalse((self.root / "notary-log-darwin-arm64.json").exists())
         return package, archive, checksum, extracted, manifest, log
 
+    def test_signing_input_follows_its_metadata_across_runners(self):
+        archive, _, manifest = self.fixture.engine_bundle("darwin/arm64")
+        original = release.digest(archive)
+        stage = self.root / "stage"
+        engine_cli_smoke.stage_package(stage, archive, original, signing_target="darwin/arm64")
+        metadata = stage / "package.json"
+        self.assertEqual(release.read_json(metadata)["archive"], archive.name)
+        self.assertEqual({p.name for p in stage.iterdir()}, {"package.json", archive.name})
+        # The CLI runner's temporary copy has already disappeared when signing starts.
+        archive.unlink()
+
+        def sign(*args):
+            binary = Path(args[-1])
+            binary.write_bytes(binary.read_bytes() + b" synthetic signature fixture")
+
+        with (mock.patch.object(macos_release, "native_target"),
+              mock.patch.object(macos_release, "command", side_effect=sign) as codesign,
+              mock.patch.object(macos_release, "verify_publisher")):
+            macos_release.sign_bundle(metadata, "mock", release.APPLE_IDENTITY, engine=True)
+            codesign.assert_called_once()
+            transfer = stage.rename(self.root / "fresh runner ž")
+            data, signed, final = macos_release.load_package(transfer / metadata.name, engine=True)
+        self.assertEqual(signed, transfer.resolve() / archive.name)
+        self.assertEqual(data["archive"], archive.name)
+        self.assertEqual(data["sha256"], release.digest(signed))
+        self.assertNotEqual(data["sha256"], original)
+        self.assertEqual(release.digest(transfer / ("unsigned-" + archive.name)), original)
+        release.verify_unsigned_origin(final, manifest)
+
+    def test_mac_signing_stage_rejects_mismatched_target_and_relative_subpaths(self):
+        stage = self.root / "stage"
+        for target in ("linux/amd64", "darwin/amd64"):
+            with self.subTest(target=target):
+                archive, _, _ = self.fixture.engine_bundle(target)
+                with self.assertRaisesRegex(ValueError, "unsigned macOS"):
+                    engine_cli_smoke.stage_package(stage, archive, release.digest(archive),
+                                                   signing_target="darwin/arm64")
+                self.assertFalse(stage.exists())
+        package = self.root / "package.json"
+        package.write_bytes(release.encoded({"archive": "other/" + archive.name}))
+        with self.assertRaisesRegex(ValueError, "sibling"):
+            macos_release.load_package(package, engine=True)
+
     def test_signed_standalone_preserves_only_the_reproduced_broker(self):
         package, archive, checksum, extracted, manifest, log = self.signed_engine()
         evidence_path = self.root / "evidence.json"

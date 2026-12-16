@@ -57,7 +57,10 @@ def verify_publisher(binary):
 
 def load_package(package, *, engine):
     metadata = release.read_json(package)
-    archive = Path(metadata["archive"]).resolve(strict=True)
+    archive = Path(metadata["archive"])
+    if engine and not archive.is_absolute():
+        archive = release.sibling(Path(package).parent, metadata["archive"])
+    archive = archive.resolve(strict=True)
     manifest = release.verify_archive(archive, metadata["sha256"], engine=engine)
     native_target(manifest)
     if metadata["target"] != manifest["goos"] + "/" + manifest["goarch"]:
