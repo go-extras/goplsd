@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"reflect"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Output collects standard output from a new SDK command. Its callers only
@@ -166,9 +168,41 @@ func (s *streams) finish(delay time.Duration, done <-chan error) error {
 			}
 		case <-timeout:
 			timeout = nil
-			s.closeReaders()
-			first = exec.ErrWaitDelay
+			// A scheduled-out copier can outlive the timer even when
+			// every child has closed its end. Let it drain the finite
+			// tail and deliver its own result. Interrupt only pipes
+			// that may still have a writer.
+			for _, pipe := range s.pipes {
+				if !pipe.finishedWriting() {
+					pipe.read.Close()
+					first = exec.ErrWaitDelay
+				}
+			}
 		}
 	}
 	return first
+}
+
+// finishedWriting never consumes data or changes the pipe's blocking
+// mode. Control pins the descriptor against close and reuse by another
+// concurrent SDK command. An inconclusive poll keeps the normal timeout.
+func (p outputPipe) finishedWriting() bool {
+	raw, err := p.read.SyscallConn()
+	if err != nil {
+		return errors.Is(err, os.ErrClosed)
+	}
+	var closed bool
+	err = raw.Control(func(fd uintptr) {
+		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		n, pollErr := unix.Poll(fds, 0)
+		closed = pollErr == nil && n == 1 && fds[0].Revents&unix.POLLHUP != 0 &&
+			fds[0].Revents&(unix.POLLERR|unix.POLLNVAL) == 0
+	})
+	if err != nil {
+		// RawConn returns the poller's internal close error. File.Stat
+		// maps it to os.ErrClosed when the copier has already exited.
+		_, statErr := p.read.Stat()
+		return errors.Is(statErr, os.ErrClosed)
+	}
+	return closed
 }

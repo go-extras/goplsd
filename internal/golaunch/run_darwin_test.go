@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -149,4 +150,36 @@ func TestSpawnFallback(t *testing.T) {
 	data, err := Output(t.Context(), cmd)
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(data), qt.Equals, "input")
+}
+
+// A busy broker can be scheduled before its output copier on both
+// process exit and timer expiry. Drive these events in that order.
+func TestSpawnTimeoutAfterWriterExit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		reader, writer, err := os.Pipe()
+		c.Assert(err, qt.IsNil)
+		defer reader.Close()
+		defer writer.Close()
+		_, err = writer.WriteString("complete response")
+		c.Assert(err, qt.IsNil)
+		pipe := outputPipe{read: reader}
+		c.Assert(pipe.finishedWriting(), qt.IsFalse)
+		c.Assert(writer.Close(), qt.IsNil)
+		c.Assert(pipe.finishedWriting(), qt.IsTrue)
+		s := streams{pipes: []outputPipe{pipe}}
+		done := make(chan error, 1)
+		result := make(chan error, 1)
+		go func() { result <- s.finish(time.Second, done) }()
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		data, readErr := io.ReadAll(reader)
+		reader.Close()
+		done <- readErr
+		c.Assert(<-result, qt.IsNil)
+		c.Assert(readErr, qt.IsNil)
+		c.Assert(string(data), qt.Equals, "complete response")
+		c.Assert(pipe.finishedWriting(), qt.IsTrue)
+	})
 }
