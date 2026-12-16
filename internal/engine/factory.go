@@ -115,7 +115,12 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	serveCtx, stop := context.WithCancel(context.Background())
 	server, conn := net.Pipe()
 	served := make(chan error, 1)
-	go func() { served <- engine.ServeLSP(serveCtx, server) }()
+	serve := engine.ServeLSP
+	if core, ok := any(engine.core).(keeperServer); ok && f.options.Sharing && subscriptions != nil &&
+		cgo == nil && spec.WorkspaceDisabled && len(spec.ModuleRoots) == 1 && spec.ModuleRoots[0] == spec.Root {
+		serve = core.ServeKeeper
+	}
+	go func() { served <- serve(serveCtx, server) }()
 	client, err := keeper.New(conn, keeper.Options{Identity: identity, Root: spec.Root, Roots: []string{spec.Root},
 		Environment: environment, Settings: spec.Configuration, Watcher: watcher})
 	if err != nil {
@@ -210,6 +215,12 @@ func (s *engineSession) CheckoutOnly() bool {
 // use an earlier workspace check. Older cores use the ordinary barrier.
 type initialLoadChecker interface {
 	CleanInitialLoad(sessionID, root string) bool
+}
+
+// A private saved-file keeper reads diagnostics through MCP. Editor streams
+// always use ServeLSP and receive their normal push notifications.
+type keeperServer interface {
+	ServeKeeper(context.Context, net.Conn) error
 }
 
 // initialize overlaps the independent go list with the keeper's initial

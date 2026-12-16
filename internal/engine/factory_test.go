@@ -28,6 +28,62 @@ func TestCheckoutOnlyExcludesEvenIdleCgo(t *testing.T) {
 	c.Assert((&engineSession{cgo: &cgoInputs{}}).CheckoutOnly(), qt.IsFalse)
 }
 
+func TestSavedKeeperDefersOnlyPushDiagnostics(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("GOPLSCACHE", fileCache(t))
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("CGO_ENABLED", "0")
+	t.Setenv("GOFLAGS", "-mod=readonly")
+	t.Setenv("GOPROXY", "off")
+	t.Cleanup(func() { New(Options{Log: io.Discard}) })
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	root := writeWorktree(t, uniqueModule(with(with(sharedModule, "lint/lint.go", lintSource),
+		"broken/broken.go", "package broken\nvar _ = MissingFromDisk\n")))
+	factory, err := NewFactory(Options{Log: io.Discard, Sharing: true}, t.TempDir(), 1)
+	c.Assert(err, qt.IsNil)
+	if _, ok := any(factory.engine.core).(keeperServer); !ok {
+		t.Skip("core lacks saved-file sessions")
+	}
+	spec := factorySpec(t, root)
+	spec.WorkspaceDisabled = true
+	spec.GoVersion = runtime.Version()
+	spec.Configuration = map[string]any{"buildFlags": []any{"-mod=readonly"}}
+	set, err := watch.New(watch.Options{Roots: []string{root}, MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8})
+	c.Assert(err, qt.IsNil)
+	defer set.Close()
+	query := func(subscriptions *watch.Set) string {
+		t.Helper()
+		before := ReadStats()
+		opened, err := factory.Open(ctx, spec, 1, subscriptions)
+		c.Assert(err, qt.IsNil)
+		defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
+		c.Assert(opened.Barrier(ctx), qt.IsNil)
+		if subscriptions != nil {
+			c.Assert(ReadStats().SyntaxChecks, qt.Equals, before.SyntaxChecks)
+		}
+		client, err := opened.Connect(ctx)
+		c.Assert(err, qt.IsNil)
+		defer func() { c.Check(client.Close(), qt.IsNil) }()
+		files := []string{filepath.Join(root, "lint", "lint.go"), filepath.Join(root, "broken", "broken.go")}
+		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_diagnostics", Arguments: map[string]any{"files": files}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.IsError, qt.IsFalse)
+		var text strings.Builder
+		for _, content := range result.Content {
+			if part, ok := content.(*mcp.TextContent); ok {
+				text.WriteString(part.Text)
+			}
+		}
+		return text.String()
+	}
+	deferred := query(set)
+	c.Assert(deferred, qt.Contains, "MissingFromDisk")
+	c.Assert(deferred, qt.Contains, "len(s)")
+	c.Assert(deferred, qt.Equals, query(nil))
+}
+
 func factorySpec(t *testing.T, root string) manager.Spec {
 	t.Helper()
 	goExecutable, err := resolveExecutable("go")
