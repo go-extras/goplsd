@@ -50,12 +50,37 @@ func TestGoHeaderCoversWhatTheLoaderReads(t *testing.T) {
 		"cgo":                replace("\"fmt\"", "\"C\""),
 		"broken import":      replace("\"fmt\"", "fmt"),
 		"no declaration":     replace("var _ = fmt.Sprint\n", ""),
-		"beyond the probe":   replace("\nimport", "//"+strings.Repeat("x", goHeaderProbeSize)+"\nimport"),
+		"beyond the probe":   replace("\nimport", "//"+strings.Repeat("x", maxSourceHeaderBytes)+"\nimport"),
 		"unfinished comment": replace("\nimport", "/* moved\nimport"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, ok := ProveGoHeader([]byte(text))
 			qt.New(t).Assert(ok, qt.IsFalse)
 		})
+	}
+}
+
+func TestLongGoHeaderSeparatesSelectedSourceFromDiskProbe(t *testing.T) {
+	c := qt.New(t)
+	preamble := "//go:build linux\n\n// " + strings.Repeat("x", goHeaderProbeSize) + "\npackage cmd\n"
+	src := preamble + "import \"fmt\"\n\nfunc run() { fmt.Println(1) }\n"
+	c.Assert(goHeaderLength([]byte(src[:goHeaderProbeSize])), qt.Equals, 0)
+	base, ok := ProveGoHeader([]byte(src))
+	c.Assert(ok, qt.IsTrue)
+	body, ok := ProveGoHeader([]byte(src + "\nfunc helper() {}\n"))
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(body, qt.Equals, base)
+	for _, changed := range []string{
+		strings.Replace(src, "linux", "darwin", 1),
+		strings.Replace(src, "package cmd", "package other", 1),
+		strings.Replace(src, "\"fmt\"", "\"log\"", 1),
+	} {
+		header, ok := ProveGoHeader([]byte(changed))
+		c.Assert(ok, qt.IsTrue)
+		c.Assert(header, qt.Not(qt.Equals), base)
+	}
+	for _, tail := range []string{"import \"embed\"\nvar V int\n", "import \"C\"\nvar V int\n", "import (\n", "/* unterminated"} {
+		_, ok := ProveGoHeader([]byte(preamble + tail))
+		c.Assert(ok, qt.IsFalse)
 	}
 }
