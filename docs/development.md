@@ -2867,8 +2867,13 @@ graph and rebuilds only the affected package delta. A native read-only call
 can race a save. The broker retries a successful call once if a compatible
 successor was published or the final check itself discovers a source-only
 change with current external inputs. Both attempts use the original deadline
-and go through full refresh and validation. Proposal tools and failed calls
-are never replayed automatically.
+and go through full refresh and validation. When that final check detects
+a save, the broker can also recompute a successful saved-file rename preview or
+diagnostics for explicitly named files. It requires the same context, backend
+epoch, client, profile, configuration, arguments and complete input and target
+fingerprints. It compares the entire result and edit preconditions after the
+new generation passes the ordinary checks. A difference, a second save or a
+failed call cannot deliver the old preview. No edit is applied.
 
 Worktrees are modeled as a shared content base plus checkout-local replacements
 and removals. During attach, Git establishes the selected tree and its delta

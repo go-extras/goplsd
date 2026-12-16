@@ -592,7 +592,14 @@ discards its old answer. It can replay the call once under the original
 deadline if a compatible successor has already been published or if the final
 check found a source change with current external inputs and unchanged
 configuration. The retry refreshes the session and checks the new answer.
-Proposal tools and failed calls are never replayed automatically.
+If the final check itself discovers a concurrent save, the broker can
+recalculate a successful `go_rename_symbol` preview or `go_diagnostics` with
+an explicit, nonempty file list once under that same deadline. The named
+files and all proposed targets must still have the same complete fingerprints.
+The new generation must yield an identical response and identical edit
+preconditions. Only the newly validated result can reach the client. A changed
+preview returns `not_ready`. The broker never applies the proposed edits or
+retries a failed call.
 
 An opt-in indexed query can read the published immutable snapshot immediately.
 Indexed lookups and checkout verification can overlap within a context under

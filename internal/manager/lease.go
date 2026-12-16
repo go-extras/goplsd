@@ -725,33 +725,40 @@ func (l *Lease) CallTool(parent context.Context, params *mcp.CallToolParams, min
 	// same request budget, even for a caller without its own deadline.
 	parent, cancel := context.WithTimeout(parent, l.manager.options.RequestTimeout)
 	defer cancel()
-	for attempt := 0; ; attempt++ {
-		result, metadata, retry, err := l.callNative(parent, params, minSequence, int64(len(data)))
-		if attempt == 0 && retry && parent.Err() == nil {
-			if effect, classifyErr := editguard.Classify(params.Name); classifyErr == nil && effect == editguard.ReadOnly {
-				continue
-			}
-		}
+	size := int64(len(data))
+	result, metadata, retry, err := l.callNative(parent, params, minSequence, size, nil)
+	if retry == nil || parent.Err() != nil {
 		return result, metadata, err
 	}
+	result, metadata, _, err = l.callNative(parent, params, minSequence, size, retry)
+	return result, metadata, err
 }
 
-func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, minSequence uint64, bytes int64) (*mcp.CallToolResult, Metadata, bool, error) {
+// An ordinary read can return a different answer on the new generation.
+// A preview must also reproduce the exact proposal, including its inputs.
+type nativeRetry struct {
+	preview *savedPreview
+}
+
+func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, minSequence uint64, bytes int64, retry *nativeRetry) (*mcp.CallToolResult, Metadata, *nativeRetry, error) {
 	m, e := l.manager, l.entry
 	ctx, client, metadata, _, finish, err := l.begin(parent, bytes, minSequence, false, false, "")
 	if err != nil {
-		return nil, Metadata{}, false, err
+		return nil, Metadata{}, nil, err
 	}
 	defer finish()
 	if e.spec.Indexed {
-		return nil, metadata, false, requestError(ctx, metadata.Identity, contract.CodeInvalidConfiguration, nil)
+		return nil, metadata, nil, requestError(ctx, metadata.Identity, contract.CodeInvalidConfiguration, nil)
 	}
 	m.mu.Lock()
 	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
 	m.mu.Unlock()
 	arguments, err := editguard.PrepareArguments(policy, params.Name, params.Arguments)
 	if err != nil {
-		return nil, metadata, false, err
+		return nil, metadata, nil, err
+	}
+	if retry != nil && retry.preview != nil && !retry.preview.compatible(policy, arguments, e.spec.ConfigurationFiles) {
+		return nil, metadata, nil, requestError(ctx, metadata.Identity, contract.CodeNotReady, nil)
 	}
 	prepared := *params
 	prepared.Arguments = arguments
@@ -759,16 +766,47 @@ func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, m
 	if err == nil {
 		proposal, checkErr := editguard.ValidateNative(ctx, policy, params.Name, result)
 		if checkErr != nil {
-			return nil, metadata, false, checkErr
+			return nil, metadata, nil, checkErr
 		}
 		metadata.Proposal = proposal
 	}
 	if checkErr := l.accept(ctx, metadata, result); checkErr != nil {
-		retry := err == nil && result != nil && !result.IsError &&
-			(errors.Is(checkErr, errSourceChanged) || l.publishedSuccessor(metadata))
-		return nil, metadata, retry, checkErr
+		var next *nativeRetry
+		if retry == nil && err == nil && result != nil && !result.IsError {
+			next = l.retryNative(params.Name, arguments, policy.Snapshot, metadata, result, checkErr)
+		}
+		metadata.Proposal = nil
+		return nil, metadata, next, checkErr
 	}
-	return result, metadata, false, err
+	if retry != nil && retry.preview != nil {
+		if err != nil {
+			return nil, metadata, nil, err
+		}
+		if !retry.preview.identical(metadata.Proposal, result) {
+			metadata.Proposal = nil
+			return nil, metadata, nil, requestError(ctx, metadata.Identity, contract.CodeNotReady, nil)
+		}
+	}
+	return result, metadata, nil, err
+}
+
+func (l *Lease) retryNative(name string, arguments json.RawMessage, before watch.Snapshot, metadata Metadata, result *mcp.CallToolResult, failure error) *nativeRetry {
+	effect, err := editguard.Classify(name)
+	if err != nil {
+		return nil
+	}
+	save := errors.Is(failure, errSourceChanged)
+	if effect == editguard.ReadOnly && (save || l.publishedSuccessor(metadata)) {
+		return &nativeRetry{}
+	}
+	// A published successor alone does not establish that only source
+	// changed. Require the rejecting observation itself for a preview.
+	if save && effect == editguard.ProposalOnly {
+		if preview := capturePreview(name, arguments, before, metadata.Proposal, result); preview != nil {
+			return &nativeRetry{preview: preview}
+		}
+	}
+	return nil
 }
 
 func (l *Lease) publishedSuccessor(previous Metadata) bool {
