@@ -24,7 +24,7 @@ when supervising native backends and when running
 `serve --engine --share-packages` on Linux. This limits heap growth between
 collections while the broker holds indexes for multiple worktrees. Other
 embedded configurations and child processes keep their runtime defaults.
-On macOS arm64, `serve --engine --share-packages` limits the broker to six
+On macOS arm64, `serve --engine --share-packages` limits the broker to ten
 simultaneously executing Go threads unless `GOMAXPROCS` is set. This bounds
 parallel work during garbage collection and checkout scans when another
 worktree joins a busy broker. It leaves smaller limits and the environment

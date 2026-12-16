@@ -9,7 +9,7 @@ import (
 // spend more CPU time marking the shared heap than serving the requests.
 // Limit Go parallelism in the sharing broker only. Leave the environment
 // alone so that Go commands and other child processes keep their defaults.
-const darwinSharedProcs = 6
+const darwinSharedProcs = 10
 
 func limitSharedParallelism() func() {
 	_, configured := os.LookupEnv("GOMAXPROCS")

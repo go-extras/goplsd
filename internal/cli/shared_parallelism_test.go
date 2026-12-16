@@ -22,7 +22,7 @@ func TestSharedParallelism(t *testing.T) {
 	c.Assert(os.Unsetenv("GOMAXPROCS"), qt.IsNil)
 	want := 13
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		want = 6
+		want = 10
 	}
 	restore = limitSharedParallelism()
 	c.Assert(runtime.GOMAXPROCS(0), qt.Equals, want)
