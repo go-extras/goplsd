@@ -173,10 +173,10 @@ func directoryDigest(ctx context.Context, scope sourceRoot) (sourceDigest, error
 		return sum, err
 	}
 	tree := sourceTree{
-		sourceTraversal: sourceTraversal{remaining: 131072},
-		h:               sha256.New(),
-		guard:           sha256.New(),
-		moduleCache:     scope.moduleCache,
+		remaining:   131072,
+		h:           sha256.New(),
+		guard:       sha256.New(),
+		moduleCache: scope.moduleCache,
 	}
 	tree.write([]byte(path), &root, -1)
 	if !tree.walk(ctx, unix.AT_FDCWD, path, &root, 0) {
