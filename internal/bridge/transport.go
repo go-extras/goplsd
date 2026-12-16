@@ -70,6 +70,7 @@ type Transport struct {
 	mu            sync.Mutex
 	writeMu       sync.Locker
 	pending       map[jsonrpc.ID]frame
+	deliverySlots chan struct{}
 	notifications map[string]int
 	bytes         int
 	ticket        uint64
@@ -85,7 +86,14 @@ func NewTransport(conn net.Conn, reader *bufio.Reader) *Transport {
 	if reader == nil {
 		reader = bufio.NewReaderSize(conn, MaxFrame+1)
 	}
-	return &Transport{conn: conn, reader: reader, writeMu: &sync.Mutex{}, pending: make(map[jsonrpc.ID]frame), notifications: make(map[string]int)}
+	return &Transport{
+		conn:          conn,
+		reader:        reader,
+		writeMu:       &sync.Mutex{},
+		pending:       make(map[jsonrpc.ID]frame),
+		deliverySlots: make(chan struct{}, maxCalls),
+		notifications: make(map[string]int),
+	}
 }
 
 func (t *Transport) Connect(context.Context) (mcp.Connection, error) { return t, nil }

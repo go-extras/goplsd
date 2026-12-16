@@ -444,33 +444,58 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		if temporary != nil {
 			selected = temporary
 		}
-		deliveryCtx, stopDelivery := context.WithCancel(context.WithoutCancel(ctx))
-		if deadline, ok := ctx.Deadline(); ok {
-			stopDelivery()
-			deliveryCtx, stopDelivery = context.WithDeadline(context.WithoutCancel(ctx), deadline)
-		}
-		deliveryCtx, release, pinErr := selected.PinDelivery(deliveryCtx, meta)
+		deliveryCtx, release, pinErr := c.pinResult(ctx, selected, meta)
 		if pinErr != nil {
 			err = pinErr
-			stopDelivery()
 			return toolFailure(method, err)
 		}
 		leased := temporary
 		finish := func() {
 			release()
-			stopDelivery()
 			if leased != nil {
 				c.releaseTemporary(leased)
 			}
 		}
 		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
 			release()
-			stopDelivery()
 			return toolFailure(method, err)
 		}
 		temporary = nil
 	}
 	return result, nil
+}
+
+// The transport frees an ID before writing, so a client can refill its
+// window as soon as it sees the response. The manager still counts that
+// delivery until Write returns. Wait for a slot before pinning the next
+// result, without holding the writer lock or blocking cancellation frames.
+func (c *connection) pinResult(ctx context.Context, binding Binding, meta manager.Metadata) (context.Context, func(), error) {
+	slots := c.wire.deliverySlots
+	select {
+	case slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
+	// A handler returns before its result is written. Keep the original
+	// deadline but let the transport own cancellation during the write.
+	delivery := context.WithoutCancel(ctx)
+	var stop context.CancelFunc
+	if deadline, ok := ctx.Deadline(); ok {
+		delivery, stop = context.WithDeadline(delivery, deadline)
+	} else {
+		delivery, stop = context.WithCancel(delivery)
+	}
+	pinned, release, err := binding.PinDelivery(delivery, meta)
+	if err != nil {
+		stop()
+		<-slots
+		return nil, nil, err
+	}
+	return pinned, func() {
+		release()
+		stop()
+		<-slots
+	}, nil
 }
 
 func requestMeta(request mcp.Request) mcp.Meta {

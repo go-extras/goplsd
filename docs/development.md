@@ -2941,6 +2941,13 @@ own deadline, admission, and result validation. Native fallback verifies
 its own binding. `TestHybridBridgeSharesOnlyTheCurrentIndexCheck` covers the
 boundary between bursts and independent `go_*` calls.
 
+A client can refill its eight-call MCP window immediately after reading a
+response. The response ID is free by then, but the manager keeps its delivery
+pin until the write returns. The bridge waits for a free delivery slot under
+the new request's original deadline. The reader can still accept cancellation.
+`TestRefillDeliveryWindow` holds the write open after the client reads the
+response and checks both refill and cancellation.
+
 The registration digest binds project directory filters to retained routing
 evidence. An explicitly configured vendored workspace can also reuse routing
 evidence when its declarations, module roots, and vendor directory belong to

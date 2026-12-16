@@ -397,6 +397,7 @@ func TestDeliveryPinFailuresReachObserver(t *testing.T) {
 			typed, ok := errors.AsType[*contract.Error](observer.err)
 			c.Assert(ok, qt.IsTrue)
 			c.Assert(typed.Data().Code, qt.Equals, test.code)
+			c.Assert(len(wire.deliverySlots), qt.Equals, 0)
 		})
 	}
 }
