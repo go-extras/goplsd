@@ -95,6 +95,14 @@ rules, which could select a different source for the version being built.
 The private backend used for comparisons stays on its qualified v0.24.0
 patch. Embedded sessions apply watched file changes before serving the
 next request, even when the editor configures a debounce interval.
+With package sharing enabled, successive 64-bit type checks on one snapshot
+can borrow the last successful import graph through a weak reference.
+Each check keeps its own syntax positions. Unfiltered symbol searches
+on a single view have a 256 KiB result cache per snapshot. A metadata
+load detaches that cache. Neither cache follows edits into a new snapshot.
+The fork tests `TestSnapshotImports`, `TestSnapshotImportsRetryAfterFailure`
+and `TestSnapshotSymbolSearches` cover these boundaries.
+
 When a hybrid native context joins an indexed context on the same pinned
 checkout scope, the manager uses the indexed inventory as a seed and proves
 it current under the native scope. A different root, filter or configuration
