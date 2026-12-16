@@ -1,5 +1,6 @@
 """Exercise a freshly built standalone engine ZIP before building private gopls."""
 
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -21,7 +22,20 @@ def passed(log):
                                 for test in (TEST, TEST + "/default", TEST + "/isolated", TEST + "/shared"))
 
 
-def main():
+def stage_package(directory, archive, checksum):
+    """Keep only the checked ZIP and its digest for the fresh lifecycle runner."""
+    directory.mkdir(parents=True)
+    shutil.copyfile(archive, directory / "engine.zip")
+    if release.digest(directory / "engine.zip") != checksum:
+        raise ValueError("The engine archive changed after its CLI smoke test")
+    (directory / "sha256").write_text(checksum + "\n", encoding="ascii")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", default="v0.0.0-engine")
+    parser.add_argument("--stage", type=Path, help="new directory for the tested ZIP and its SHA-256")
+    args = parser.parse_args(argv)
     go = shutil.which(os.environ.get("GO", "go"))
     if not go:
         raise SystemExit("Selected Go executable is unavailable")
@@ -31,7 +45,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="engine-cli-") as directory:
         root = Path(directory).resolve()
         build = subprocess.check_output(
-            [sys.executable, "scripts/release.py", "build", "--engine", "--version", "v0.0.0-engine",
+            [sys.executable, "scripts/release.py", "build", "--engine", "--version", args.version,
              "--output", str(root)], cwd=release.ROOT, env=env)
         package = release.strict_json(build)
         destination = root / "standalone"
@@ -51,6 +65,8 @@ def main():
         if result.returncode or not passed(log):
             sys.stderr.buffer.write(log.read_bytes())
             raise SystemExit(f"Standalone {TEST} failed, was skipped or did not run")
+        if args.stage:
+            stage_package(args.stage, package["archive"], package["sha256"])
         print(f"{TEST} passed on {package['target']} at {manifest['revision']} (ZIP SHA-256 {package['sha256']})")
 
 

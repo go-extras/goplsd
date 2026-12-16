@@ -20,6 +20,7 @@ import zipfile
 
 import acceptance_smoke
 import engine_cli_smoke
+import engine_upgrade_smoke as lifecycle
 import previous_release
 import release
 import release_provenance
@@ -176,6 +177,72 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(rows=rows):
                 log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
                 self.assertIs(engine_cli_smoke.passed(log), passed)
+
+    def test_standalone_lifecycle_uses_the_cli_archive_on_the_same_revision(self):
+        archive, _, manifest = self.engine_bundle()
+        checksum = release.digest(archive)
+        stage = self.root / "standalone"
+        engine_cli_smoke.stage_package(stage, archive, checksum)
+        identity = ("linux-amd64", manifest["version"], manifest["revision"])
+        report = lifecycle.candidate(stage, self.root / "extracted", *identity)
+        self.assertEqual(report["archiveSHA256"], checksum)
+        self.assertEqual(report["brokerSHA256"], manifest["files"]["bin/goplsd"]["sha256"])
+        for i, change in enumerate(("darwin-arm64", "v99.0.0", "b" * 40)):
+            different = list(identity)
+            different[i] = change
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "clean candidate"):
+                lifecycle.candidate(stage, self.root / f"changed-{i}", *different)
+        with self.assertRaises(FileExistsError):
+            engine_cli_smoke.stage_package(stage, archive, checksum)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            engine_cli_smoke.stage_package(self.root / "replaced", archive, "0" * 64)
+        (stage / "engine.zip").write_bytes(b"other package")
+        with self.assertRaises(ValueError):
+            lifecycle.candidate(stage, self.root / "corrupt", *identity)
+
+    def test_standalone_lifecycle_selects_only_the_pinned_predecessor_and_the_staged_broker(self):
+        previous = release.read_json(self.previous_release("linux-amd64"))
+        pinned = previous_release.verdict(previous_release.load(), "linux-amd64")
+        native = {"GOPLSD_TEST_BINARY": "other", "GOPLSD_TEST_GOPLSD": "other", "GOPLSD_TEST_MACOS_SIGNING": "1",
+                  "GOPLSD_TEST_PRIVATE_GOPLS": "other", "GOPLSD_TEST_PREVIOUS_UNAVAILABLE": "skip"}
+        with mock.patch.dict(os.environ, native):
+            env = lifecycle.lifecycle_env("go", self.root, previous, pinned)
+        self.assertEqual(env["GOPLSD_TEST_GOPLSD"], str(self.root / "standalone/bin/goplsd"))
+        self.assertEqual(env["GOPLSD_TEST_ENGINE_UPGRADE"], "1")
+        self.assertEqual(env["GOPLSD_TEST_PREVIOUS_PRIVATE_GOPLS"], previous["backend"])
+        self.assertFalse((set(native) - {"GOPLSD_TEST_GOPLSD"}) & env.keys())
+        with self.assertRaises(ValueError):
+            lifecycle.lifecycle_env("go", self.root, dict(previous, sha256="0" * 64), pinned)
+        missing = dict(pinned, verdict=previous_release.BLOCKED, sha256=None)
+        with self.assertRaises(ValueError):
+            lifecycle.lifecycle_env("go", self.root, missing, missing)
+
+    def test_standalone_upgrade_needs_the_engine_test_and_cannot_count_a_skip_as_a_pass(self):
+        log = self.root / "engine.jsonl"
+        previous = self.previous_release("linux-amd64")
+        pinned = previous_release.verdict(previous_release.load(), "linux-amd64")
+        installed = {"Package": lifecycle.PACKAGE, "Test": lifecycle.INSTALL, "Action": "pass"}
+        upgraded = dict(installed, Test=lifecycle.UPGRADE)
+
+        def verify(rows):
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            return lifecycle.evidence(log, previous, pinned)["upgradeAndRollback"]
+
+        self.assertEqual(verify([installed, upgraded])["test"], "pass")
+        for rows in ([installed], [upgraded], [installed, installed, upgraded], [installed, upgraded, upgraded],
+                     [installed, dict(upgraded, Action="skip")], [dict(installed, Action="skip"), upgraded],
+                     [installed, dict(upgraded, Test="TestNativePreviousReleaseUpgrade")],
+                     [installed, dict(upgraded, Package="other")],
+                     [installed, upgraded, dict(upgraded, Test="unrelated", Action="fail")]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                verify(rows)
+        previous = self.previous_release("linux-arm64")
+        pinned = previous_release.verdict(previous_release.load(), "linux-arm64")
+        no_predecessor = verify([installed, dict(upgraded, Action="skip")])
+        self.assertEqual(no_predecessor["verdict"], "not_applicable")
+        self.assertEqual(no_predecessor["test"], "skip")
+        with self.assertRaises(ValueError):
+            verify([installed, upgraded])
 
     def test_engine_bundle_requires_explicit_selection(self):
         for target in sorted(release.TARGETS):

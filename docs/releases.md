@@ -90,8 +90,22 @@ run this check offline before building the private backend. The check extracts
 the reproduced archive into a temporary directory, runs the CLI's MCP and
 editor test against that executable, and verifies that the embedded core
 opened both kinds of sessions. It requires a pass with plain `serve`,
-`serve --share-packages=false`, and `serve --engine --share-packages`. The job log records the archive digest
-and source revision before removing the temporary package.
+`serve --share-packages=false`, and `serve --engine --share-packages`.
+
+The package job stages that exact ZIP and its SHA-256 for a fresh Linux
+or macOS runner. Before exercising the native release, the runner separates
+the standalone input from the release assets. It verifies the archive, target,
+version, and clean source revision. `scripts/engine_upgrade_smoke.py` then
+tests a fresh install and, where a pinned predecessor exists, updates a
+running installation to the standalone broker, restarts it, and rolls it back.
+The tests check the installed executable, the project registry, and live MCP
+answers. A missing digest for an existing predecessor blocks the check.
+Linux arm64 has no v0.1.0 package, so its upgrade is recorded as inapplicable.
+The fresh install must still pass.
+
+The runner records the archive and broker digests, revision, target, and
+test outcomes in `dist/engine-lifecycle-<target>.json`. Only the native
+package carries publisher authentication in a signed qualification run.
 
 Engine candidates require explicit selection at every step. The native
 record, collection, signing and publication paths still require a format 1

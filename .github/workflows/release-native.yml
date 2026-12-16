@@ -116,7 +116,7 @@ jobs:
         run: go mod download
       - name: Exercise the standalone engine archive without private gopls
         if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: python scripts/engine_cli_smoke.py
+        run: python scripts/engine_cli_smoke.py --version "$CANDIDATE_VERSION" --stage "dist/standalone-$TARGET"
       - name: Build and qualify the pinned private backend
         run: python scripts/build-backend.py --output ".artifacts/backend-first/gopls$(go env GOEXE)"
       - name: Independently rebuild the private backend
@@ -243,6 +243,9 @@ jobs:
         with:
           name: portable-input-${{ matrix.target }}
           path: dist
+      - name: Separate the unsigned standalone test input from publishable packages
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: mv "dist/standalone-$TARGET" "$RUNNER_TEMP/standalone-$TARGET"
       - name: Verify and extract in a new path with spaces and Unicode
         run: |
           python - <<'PY'
@@ -308,6 +311,12 @@ jobs:
           systemctl --user show-environment >/dev/null
           echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >>"$GITHUB_ENV"
+      - name: Require standalone installation, previous-release upgrade and rollback
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: |
+          python scripts/engine_upgrade_smoke.py --stage "$RUNNER_TEMP/standalone-$TARGET" \
+            --version "$CANDIDATE_VERSION" --target "$TARGET" \
+            --previous "dist/previous-release-$TARGET.json" --output "dist/engine-lifecycle-$TARGET.json"
       - name: Exercise packaged CLI, editor isolation, ownership, migration and native lifecycle
         env:
           GOPROXY: "off"

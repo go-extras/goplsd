@@ -683,7 +683,7 @@ def pinned_previous_releases(revision):
     return {target: previous_release.verdict(record, target) for target in previous_release.target_names()}
 
 
-def previous_release_evidence(path, target, results, pinned=None):
+def previous_release_evidence(path, target, results, pinned=None, *, test=PREVIOUS_RELEASE_TEST):
     """Bind one target's previous-release verdict to its upgrade test outcome.
 
     A ready verdict counts only when the upgrade test passed. A blocked or not
@@ -709,7 +709,7 @@ def previous_release_evidence(path, target, results, pinned=None):
         expected = "skip"
     else:
         raise ValueError("Unknown previous-release verdict")
-    outcomes = results.get(PREVIOUS_RELEASE_TEST, [])
+    outcomes = results.get(test, [])
     if outcomes != [expected]:
         raise ValueError(f"A {kind} previous release requires the upgrade test to {expected}, not {outcomes or 'be missing'}")
     return {"file": Path(path).name, "sha256": digest(path), "version": selected["version"], "verdict": kind, "reason": selected["reason"], "test": expected}
