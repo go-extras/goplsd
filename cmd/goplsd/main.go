@@ -16,13 +16,16 @@ import (
 
 // Profiles of a long-running broker can keep thousands of allocation
 // stacks alive past the last workspace. Use coarser heap sampling for the
-// macOS server. Set it once, before starting workers, and honor GODEBUG.
-func sampleBrokerHeap(args []string, godebug string) bool {
+// Linux and macOS servers. Set it once before workers start and honor GODEBUG.
+func sampleBrokerHeap(goos string, args []string, godebug string) bool {
+	if goos != "linux" && goos != "darwin" {
+		return false
+	}
 	return len(args) > 0 && args[0] == "serve" && !strings.Contains(godebug, "memprofilerate=")
 }
 
 func main() {
-	if runtime.GOOS == "darwin" && sampleBrokerHeap(os.Args[1:], os.Getenv("GODEBUG")) {
+	if sampleBrokerHeap(runtime.GOOS, os.Args[1:], os.Getenv("GODEBUG")) {
 		runtime.MemProfileRate = 8 << 20
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

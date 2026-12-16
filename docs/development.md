@@ -24,7 +24,7 @@ for foreground native backends and for the shared engine on Linux and
 macOS, including the installed shared service. This limits heap growth between
 collections while the broker holds indexes for multiple worktrees. Other
 embedded configurations and child processes keep their runtime defaults.
-On macOS, the server samples heap allocations every 8 MiB on average
+On Linux and macOS, the server samples heap allocations every 8 MiB on average
 to reduce the number of allocation stacks retained between sessions.
 Set `GODEBUG=memprofilerate=524288` to select Go's usual 512 KiB rate.
 The server honors any explicit `memprofilerate` setting.
