@@ -115,20 +115,44 @@ func (f compilerFile) sizeLimit() int64 {
 	return maxCompilerInput
 }
 
+// cmd/go.gccToolID executes only the first word of CC, CXX or FC. It
+// therefore omits the adapter arguments when asking for the version.
+// A failed lookup isn't cached and is repeated for every dependent
+// package. Forward just this read-only probe to the original executable,
+// exactly as Go would, without recording a compilation.
+func compilerProbe(args []string) string {
+	if len(args) != 5 || args[0] != "-###" || args[1] != "-x" || args[3] != "-c" || args[4] != "-" {
+		return ""
+	}
+	switch args[2] {
+	case "c":
+		return "CC"
+	case "c++":
+		return "CXX"
+	case "f95":
+		return "FC"
+	}
+	return ""
+}
+
 // runCompiler handles a compiler command from a private engine build cache.
 // Preamble and translation-unit compilation actions consume a dependency
 // proof. Other calls keep their original arguments and streams.
 func runCompiler(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, bool) {
-	if len(args) < 2 || args[0] != compilerAdapter {
-		return 0, false
-	}
-	variable := args[1]
-	switch variable {
-	case "CC", "CXX", "FC":
-	case "FC-gfortran":
-		variable = "FC"
-	default:
-		return 0, false
+	variable := compilerProbe(args)
+	isProbe := variable != ""
+	if !isProbe {
+		if len(args) < 2 || args[0] != compilerAdapter {
+			return 0, false
+		}
+		variable = args[1]
+		switch variable {
+		case "CC", "CXX", "FC":
+		case "FC-gfortran":
+			variable = "FC"
+		default:
+			return 0, false
+		}
 	}
 	key := compilerKey + "_" + variable
 	setting := os.Getenv(key)
@@ -141,7 +165,7 @@ func runCompiler(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		return compilerFailure(stderr), true
 	}
 	dir, err := os.Getwd()
-	if err != nil || markUsed(config.Directory) != nil {
+	if err != nil || (!isProbe && markUsed(config.Directory) != nil) {
 		return compilerFailure(stderr), true
 	}
 	environment := slices.DeleteFunc(os.Environ(), func(entry string) bool {
@@ -150,6 +174,10 @@ func runCompiler(ctx context.Context, args []string, stdin io.Reader, stdout, st
 	})
 	if config.Original != "" {
 		environment = append(environment, variable+"="+config.Original)
+	}
+	if isProbe {
+		call := compilerCall{Dir: dir, Environment: environment}
+		return compilerExit(call.command(ctx, config.Command[:1], args), stdin, stdout, stderr), true
 	}
 	call := compilerCall{Dir: dir, Args: args[2:], Environment: environment}
 	if variable == "FC" {
