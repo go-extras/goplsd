@@ -1246,6 +1246,17 @@ keep both on a local disk, since tmpfs counts as memory. SIGTERM and SIGHUP
 stop the clients and remove the worktrees and their branches; an interrupted
 run is BLOCKED. The result records the host's memory and filesystem.
 
+To run the soak on an embedded build, supply `--engine --archive FILE
+--sha256 DIGEST --oracle-backend GOPLS --oracle-backend-manifest MANIFEST`
+in place of the three executable options in the native example below.
+The driver extracts the standalone broker into its own directory. Each
+sample checks the active binary against the archive and looks for unexpected
+gopls processes. A missing observation blocks qualification. A different
+binary or any native delegation fails it. Each store mode needs a separate
+reference for the same archive, SDK, oracle, and workload. The package smoke
+test covers startup, sampling, and shutdown in both modes. Only the complete
+two-hour run and its idle period provide evidence of sustained operation.
+
 Memory, process and snapshot series are judged per 30-minute cycle against an
 envelope frozen by `--write-envelope` from a reference run of the same plan
 and the same release candidate. Each limit adds an absolute floor of 64 MiB,

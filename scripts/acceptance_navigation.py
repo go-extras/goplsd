@@ -19,7 +19,14 @@ class CandidateFailure(ValueError):
 
 
 ENGINE_ARM = "shared-engine"
+NATIVE_ENGINE = "native-gopls"
+EMBEDDED_ENGINE = "goplsd-engine"
 BACKEND_NAMES = frozenset({"gopls", "gopls.exe"})
+
+
+def fallback_engine(engine):
+    """Name the engine that answers outside the index for this candidate arm."""
+    return EMBEDDED_ENGINE if engine else NATIVE_ENGINE
 
 
 def require_engine_command(command):
@@ -87,6 +94,14 @@ def verify_engine_session(status, descendants):
         raise ValueError(f"the shared-engine candidate started a backend process: {', '.join(native)}")
     return {"engine": processes["engine"], "backendProcesses": native, "candidateSHA256": digest}
 
+
+def checked_engine(runtime, candidate, admission=None):
+    if not isinstance(runtime, dict) or not isinstance(candidate, str) or not re.fullmatch(r"[a-f0-9]{64}", candidate):
+        return False
+    expected = {"engine": "embedded", "backendProcesses": [], "candidateSHA256": candidate}
+    if admission is not None:
+        expected["admission"] = admission
+    return runtime.get("engineCheck") == expected
 
 
 def native_tools(go, backend, path):

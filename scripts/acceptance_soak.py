@@ -101,6 +101,9 @@ ENVELOPE_FORMAT = 2
 # A judged run must state the same values as the reference run that froze its envelope.
 BINDING = (("workloadSHA256", "workload"), ("store", "store mode"), ("hostClass", "host class"),
            ("memoryMetric", "memory metric"))
+ENGINE_BINDING = (("archiveSHA256", "engine archive"), ("candidateRevision", "engine revision"),
+                  ("candidateSHA256", "broker"), ("backendSHA256", "oracle"),
+                  ("backendManifestSHA256", "oracle manifest"), ("sdkSHA256", "Go SDK"))
 HOST_CLASS_FIELDS = ("target", "processor", "logicalCPUs", "filesystem")
 # Absolute tolerances, so that one process or snapshot more in a median, or
 # ordinary memory variance between matched runs, is not growth.
@@ -288,10 +291,13 @@ def host_class(system):
 def run_identity(result, store, metric_kind):
     """What binds an envelope to the run that froze it, and a judged run to that envelope.
 
-    The driver is given executables, not their release archive, so the
-    broker's version and the executable and manifest digests stand for it.
+    The native arm takes executables. The shared arm also binds the
+    standalone archive, its revision, and the independent oracle and SDK.
     """
-    return {"startedAt": result.get("startedAt"), "store": store,
+    extra = {}
+    if "arm" in result:
+        extra = {key: result.get(key) for key in ("arm", "archiveSHA256", "candidateRevision", "sdkSHA256")}
+    return {**extra, "startedAt": result.get("startedAt"), "store": store,
             "workloadSHA256": (result.get("plan") or {}).get("workloadSHA256"), "memoryMetric": metric_kind,
             "hostClass": host_class(result.get("system")), "system": result.get("system"),
             "candidateSHA256": result.get("candidateSHA256"), "candidateVersion": result.get("candidateVersion"),
@@ -299,9 +305,15 @@ def run_identity(result, store, metric_kind):
             "revisions": {name: row.get("revision") for name, row in (result.get("projects") or {}).items()}}
 
 
+def binding_fields(identity):
+    return BINDING + ENGINE_BINDING if "arm" in identity else BINDING
+
+
 def unbound(identity):
     """Which binding value a run's identity lacks, or None."""
-    return next((f"the run does not state its {label}" for key, label in BINDING if not identity.get(key)), None)
+    if "arm" in identity and identity["arm"] != navigation.ENGINE_ARM:
+        return "the run names an unknown engine arm"
+    return next((f"the run does not state its {label}" for key, label in binding_fields(identity) if not identity.get(key)), None)
 
 
 def envelope_problem(envelope):
@@ -342,7 +354,9 @@ def resource_verdict(observed, envelope, identity):
     problem = envelope_problem(envelope) or unbound(identity)
     if problem:
         return "BLOCKED", problem
-    for key, label in BINDING:
+    if envelope["reference"].get("arm") != identity.get("arm"):
+        return "BLOCKED", "the envelope was frozen for another engine arm"
+    for key, label in binding_fields(identity):
         if envelope["reference"][key] != identity[key]:
             return "BLOCKED", f"the envelope was frozen for another {label}"
     problem = series_problem(observed)
@@ -706,7 +720,7 @@ class Worker:
         result, retries = self.recovering(prefix + operation, self.arguments(query, operation), "query", budget)
         payload = result.get("structuredContent") or {}
         engine = payload.get("engine")
-        if self.cohort == "hybrid" and engine == "native-gopls":
+        if self.cohort == "hybrid" and engine == navigation.fallback_engine(self.soak.args.engine):
             self.soak.ledger.count(self.cohort, "query", "fallback")
         elif engine != "shared-index":
             raise Unexpected("wrong", f"{operation} used engine {engine}")
@@ -1073,12 +1087,15 @@ class Soak:
     @contextmanager
     def service(self):
         limits = derived_limits()
-        command = [self.args.broker, "serve", "--runtime-dir", self.runtime, "--config-dir", self.runtime / "config",
-                   "--backend", self.args.backend, "--backend-manifest", self.args.manifest, "--go", self.args.go,
-                   "--max-contexts", str(limits["maxContexts"]), "--max-backends", str(limits["maxBackends"]),
-                   "--max-initializing", str(limits["maxInitializing"]), "--max-pending", str(limits["maxPending"]),
-                   "--max-concurrent", str(limits["maxConcurrent"]), "--idle-ttl", f"{self.args.idle_ttl}s",
-                   "--request-timeout", f"{limits['requestTimeoutSeconds']}s"]
+        command = scale_request_path.serve_command(self.args, self.runtime)
+        command.extend(("--max-contexts", str(limits["maxContexts"]),
+                        "--max-initializing", str(limits["maxInitializing"]), "--max-pending", str(limits["maxPending"]),
+                        "--max-concurrent", str(limits["maxConcurrent"]), "--idle-ttl", f"{self.args.idle_ttl}s",
+                        "--request-timeout", f"{limits['requestTimeoutSeconds']}s"))
+        if self.args.engine:
+            navigation.require_engine_command(command)
+        else:
+            command.extend(("--max-backends", str(limits["maxBackends"])))
         budgets = [project.spec["maxInventoryBytes"] for project in self.projects.values()
                    if "maxInventoryBytes" in project.spec]
         if budgets:
@@ -1169,6 +1186,21 @@ class Soak:
                "storeFiles": self.store_files.sizes() if self.store_files else None,
                "brokerBytes": broker_bytes(memory.get("raw")),
                "retainedIndexBytes": sum(index.get(field) or 0 for field in RETAINED_INDEX_FIELDS)}
+        if self.args.engine:
+            # Embedded status is an object describing the engine, not a list
+            # of backend processes. Count the processes actually observed.
+            owned = [(pid, Path(command).name) for pid, command in processes.items()]
+            row["backends"] = sum(name in navigation.BACKEND_NAMES for _, name in owned)
+            if self.broker.pid not in processes:
+                self.result["missingEngineSample"] = True
+            try:
+                row["engineCheck"] = navigation.verify_engine_session(status, owned)
+                if not navigation.checked_engine(row, self.result["candidateSHA256"]):
+                    raise ValueError("the running engine differs from the standalone archive")
+            except ValueError as error:
+                # The setup ledger is cleared before the timed window.
+                self.result.setdefault("engineFailure", str(error))
+                row["engineCheck"] = {"error": str(error)}
         eviction = row["lastEviction"]
         if eviction and "capacity" in str(eviction) and eviction not in self.evictions:
             self.evictions.add(eviction)
@@ -1323,6 +1355,7 @@ class Soak:
                     editor.close()
                     result["stage"] = "shutdown"
                 result["cleanup"] = self.cleanup()
+        restart.verify_candidate(args, result)
         self.verdict()
 
     def guarded(self, name, target, *arguments):
@@ -1471,7 +1504,16 @@ class Soak:
                               "reference": envelope.get("reference")}
         gates["brokerRetention"] = broker_retention((result.get("idleBaseline") or {}).get("settled"),
                                                     result.get("idleSettled"))
-        if self.args.write_envelope:
+        if result.get("arm") == navigation.ENGINE_ARM:
+            if failure := result.get("engineFailure"):
+                gates["engine"] = {"status": "FAIL", "reason": failure}
+            elif (result.get("missingEngineSample") or not self.samples
+                  or any(not navigation.checked_engine(sample, result["candidateSHA256"])
+                         for series in (self.samples, self.idle_samples, self.baseline_samples) for sample in series)):
+                gates["engine"] = {"status": "BLOCKED", "reason": "the broker was not observed in every sample"}
+            else:
+                gates["engine"] = {"status": "PASS"}
+        if self.args.write_envelope and gates.get("engine", {}).get("status", "PASS") == "PASS":
             # A refusal is this gate's verdict; it must not discard the others.
             try:
                 frozen = envelope_from(observed, identity, self.args.envelope_margin)
@@ -1519,9 +1561,7 @@ def main(argv):
                         help="CORPUS=PREPARED,SCOPE,ORACLE, once for each of the four corpora")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--log-dir", type=Path, required=True, help="a new directory for the service log")
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    restart.add_candidate_options(parser)
     parser.add_argument("--go", default="go")
     parser.add_argument("--store", choices=("default", "memory"), required=True,
                         help="the default store under the runtime directory, or memory-only analysis")
@@ -1545,9 +1585,8 @@ def main(argv):
         parser.error("a run either freezes an envelope or is judged by one")
     if args.output.exists() or args.write_envelope and args.write_envelope.exists():
         parser.error("select new output files")
+    restart.validate_candidate_options(parser, args)
     args.log_dir.mkdir(parents=True)
-    args.go = scale.resolve_go(scale.absolute_program(args.go))
-    args.manifest = args.manifest.resolve(strict=True)
     args.output = args.output.resolve()
     args.frontend, args.extended, args.mode = "indexed", False, "wall"
     args.runtime_parent = args.runtime_parent.resolve(strict=True)
@@ -1564,14 +1603,15 @@ def main(argv):
     result = {"format": 1, "status": "BLOCKED", "stage": "preflight",
               "startedAt": datetime.now(timezone.utc).isoformat(),
               "cell": {"os": platform.system(), "arch": platform.machine(), "store": args.store},
-              "candidateSHA256": scale.digest(args.broker), "backendSHA256": scale.digest(args.backend),
-              "backendManifestSHA256": scale.digest(args.manifest), "harnessSHA256": scale.digest(Path(__file__)),
+              "harnessSHA256": scale.digest(Path(__file__)),
               "logicalCPUs": os.cpu_count(), "runtimeParent": str(args.runtime_parent),
               "workParent": str(args.work_parent) if args.work_parent else None}
     soak = None
     try:
         with tempfile.TemporaryDirectory(prefix="si-soak-", dir=args.work_parent) as directory:
-            soak = Soak(args, Path(directory).resolve(), result)
+            work = Path(directory).resolve()
+            restart.bind_candidate(args, work, result)
+            soak = Soak(args, work, result)
             soak.run()
     except KeyboardInterrupt:
         # #240 knows no interrupted verdict; an interrupted run qualifies nothing.
