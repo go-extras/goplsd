@@ -6,8 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/go-extras/goplsd/internal/safefs"
 	"golang.org/x/sys/unix"
+
+	"github.com/go-extras/goplsd/internal/safefs"
 )
 
 func (g *gccSearch) readHeader(ctx context.Context, file compilerFile) *headerRequests {

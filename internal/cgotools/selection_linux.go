@@ -12,8 +12,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/go-extras/goplsd/internal/watch"
 	"golang.org/x/sys/unix"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // compilerSelection is a session-local certificate for one replay. A miss
