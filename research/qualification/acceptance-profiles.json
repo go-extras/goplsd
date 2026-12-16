@@ -2,7 +2,7 @@
   "format": 1,
   "defaults": {
     "target": "linux/amd64",
-    "sdk": "go1.27.4",
+    "sdk": "go1.27.5",
     "moduleMode": "readonly",
     "indexTests": true,
     "cgo": false,

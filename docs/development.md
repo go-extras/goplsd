@@ -523,6 +523,12 @@ python3 scripts/shared_index_oracle.py prepare-profile --prepared "$source" \
   --profile tools --go "$go" --directory "$profile" --timeout 600
 ```
 
+New campaign profiles pin the analysis SDK to Go 1.27.5. Prepare fresh
+scopes and capture their oracles with that SDK before calibration. The
+profile digest includes this pin. Older results retain their original
+SDK, profile, and oracle digests. Source manifests still describe the
+toolchain declarations in the pinned repositories.
+
 The command requires the profile's pinned SDK and creates a module cache in
 the new profile directory. It records the selected main module directories,
 Go package counts, selected source file counts and bytes by root, exact query
