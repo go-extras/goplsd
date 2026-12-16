@@ -81,6 +81,34 @@ var schema = []string{
 // extension.
 var storeName = regexp.MustCompile(`^artifacts-[0-9a-f]{16}$`)
 
+// A read can outlive the snapshot that supplied its key. Keeping thousands
+// of digest strings from independent allocations pins otherwise empty pages
+// until the next write or Close. Store those bytes in the map itself. The
+// store also accepts arbitrary keys, including empty and binary strings.
+type readKey struct {
+	digest [64]byte
+	other  string
+	inline bool
+}
+
+func pendingKey(key string) readKey {
+	var k readKey
+	if len(key) == len(k.digest) {
+		copy(k.digest[:], key)
+		k.inline = true
+	} else {
+		k.other = key
+	}
+	return k
+}
+
+func (k readKey) name() string {
+	if k.inline {
+		return string(k.digest[:])
+	}
+	return k.other
+}
+
 // Store is one open database. Its methods are safe for concurrent use.
 // Reads run concurrently with each other and with one writer.
 type Store struct {
@@ -97,7 +125,7 @@ type Store struct {
 	// time of the latest read. Reads do not write; the next write
 	// transaction or Close records them.
 	readMu sync.Mutex
-	read   map[string]int64
+	read   map[readKey]int64
 	// write serializes write transactions. SQLite allows one writer, and a
 	// deferred transaction that upgrades to a write can fail at once
 	// instead of waiting for another writer.
@@ -170,7 +198,7 @@ func Open(ctx context.Context, dir, namespace string) (_ *Store, err error) {
 	if err != nil {
 		return nil, err
 	}
-	store := &Store{db: db, lock: lock, dir: dir, base: base, read: map[string]int64{}}
+	store := &Store{db: db, lock: lock, dir: dir, base: base, read: map[readKey]int64{}}
 	if err := store.init(ctx, namespace); err != nil {
 		return nil, errors.Join(classifyStoreOpenError(dir, err), db.Close())
 	}
@@ -345,16 +373,16 @@ func (s *Store) makeRoom(ctx context.Context, tx *sql.Tx, keys []string, payload
 
 // takeReads removes and returns the keys read since their use was last
 // recorded.
-func (s *Store) takeReads() map[string]int64 {
+func (s *Store) takeReads() map[readKey]int64 {
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
 	read := s.read
-	s.read = make(map[string]int64, len(read))
+	s.read = make(map[readKey]int64, len(read))
 	return read
 }
 
 // returnReads keeps reads whose use a failed transaction did not record.
-func (s *Store) returnReads(read map[string]int64) {
+func (s *Store) returnReads(read map[readKey]int64) {
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
 	for key, at := range read {
@@ -363,7 +391,7 @@ func (s *Store) returnReads(read map[string]int64) {
 }
 
 // recordReads marks each key as used at the time of its latest read.
-func recordReads(ctx context.Context, tx *sql.Tx, read map[string]int64) error {
+func recordReads(ctx context.Context, tx *sql.Tx, read map[readKey]int64) error {
 	if len(read) == 0 {
 		return nil
 	}
@@ -372,7 +400,7 @@ func recordReads(ctx context.Context, tx *sql.Tx, read map[string]int64) error {
 		return err
 	}
 	for key, at := range read {
-		if _, err := statement.ExecContext(ctx, at, key); err != nil {
+		if _, err := statement.ExecContext(ctx, at, key.name()); err != nil {
 			return errors.Join(fmt.Errorf("record artifact use: %w", err), statement.Close())
 		}
 	}
@@ -391,7 +419,8 @@ func (s *Store) Artifact(ctx context.Context, key string) ([]byte, error) {
 	}
 	s.readMu.Lock()
 	// The latest read wins even if the clock stepped back since.
-	s.read[key] = max(s.read[key], clock().Unix())
+	k := pendingKey(key)
+	s.read[k] = max(s.read[k], clock().Unix())
 	s.readMu.Unlock()
 	return payload, nil
 }

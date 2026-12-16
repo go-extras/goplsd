@@ -557,6 +557,58 @@ func prune(t *testing.T, store *Store, maxAge time.Duration, maxBytes int64, wan
 	}
 }
 
+func TestPendingArtifactKeys(t *testing.T) {
+	prefix := string(bytes.Repeat([]byte{'a'}, 63))
+	keys := []string{"", prefix, prefix + "0", prefix + "1", prefix + "10", string(make([]byte, 64))}
+	seen := make(map[readKey]bool)
+	for _, key := range keys {
+		k := pendingKey(key)
+		if k.name() != key || seen[k] {
+			t.Errorf("pending key did not preserve %q", key)
+		}
+		seen[k] = true
+		if len(key) == 64 && (!k.inline || k.other != "") {
+			t.Error("a digest-sized read retained the source string")
+		}
+	}
+}
+
+func TestPendingArtifactReadsPreserveLastByteAndTime(t *testing.T) {
+	dir := privateDir(t)
+	now := time.Unix(1_800_000_000, 0)
+	setClock(t, &now)
+	prefix := string(bytes.Repeat([]byte{'b'}, 63))
+	refresh, stale := prefix+"0", prefix+"1"
+	store := openStore(t, dir, "read")
+	put(t, store, refresh, stale, prefix)
+	now = now.Add(24 * time.Hour)
+	for _, key := range []string{refresh, prefix} {
+		if _, err := store.Artifact(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := store.takeReads()
+	// A transaction that failed after another read must preserve the newer use.
+	now = now.Add(24 * time.Hour)
+	if _, err := store.Artifact(t.Context(), refresh); err != nil {
+		t.Fatal(err)
+	}
+	store.returnReads(reads)
+	closeStore(t, store)
+
+	store = openStore(t, dir, "read")
+	defer closeStore(t, store)
+	prune(t, store, 12*time.Hour, 1<<20, PruneResult{Removed: 2, RemovedBytes: 128, KeptBytes: 64})
+	if _, err := store.Artifact(t.Context(), refresh); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{stale, prefix} {
+		if _, err := store.Artifact(t.Context(), key); !errors.Is(err, ErrNotFound) {
+			t.Errorf("pruned key %q: %v", key, err)
+		}
+	}
+}
+
 // Payloads not saved or read within the age limit go first, then those used
 // longest ago until the rest fit the byte limit; a root's payloads stay. A
 // read counts from when it happened, even in a store open for weeks, and
