@@ -3,6 +3,7 @@ module github.com/go-extras/goplsd
 go 1.27.5
 
 require (
+	github.com/ebitengine/purego v0.10.0
 	github.com/frankban/quicktest v1.14.6
 	github.com/fswatcher/fswatcher v0.1.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
@@ -17,7 +18,6 @@ require (
 require (
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/ebitengine/purego v0.10.0 // indirect
 	github.com/fatih/camelcase v1.0.0 // indirect
 	github.com/fatih/gomodifytags v1.17.1-0.20250423142747-f3939df9aa3c // indirect
 	github.com/fatih/structtag v1.2.0 // indirect
@@ -48,6 +48,6 @@ require (
 	mvdan.cc/xurls/v2 v2.6.0 // indirect
 )
 
-replace golang.org/x/tools => github.com/go-extras/golang-tools v0.53.1-goplsd.3
+replace golang.org/x/tools => github.com/go-extras/golang-tools v0.53.1-goplsd.4
 
-replace golang.org/x/tools/gopls => github.com/go-extras/golang-tools/gopls v0.25.0-goplsd.3
+replace golang.org/x/tools/gopls => github.com/go-extras/golang-tools/gopls v0.25.0-goplsd.4

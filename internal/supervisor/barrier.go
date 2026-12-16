@@ -18,6 +18,7 @@ import (
 	"github.com/go-extras/goplsd/internal/cgocompiler"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
+	"github.com/go-extras/goplsd/internal/golaunch"
 	"github.com/go-extras/goplsd/internal/keeper"
 )
 
@@ -149,7 +150,7 @@ func checkCompiler(parent context.Context, goExecutable, root string, environmen
 	cmd := exec.CommandContext(ctx, goExecutable, "env", "-json", "CC")
 	cmd.Dir, cmd.Env = root, slices.Clone(environment)
 	cmd.WaitDelay = time.Second
-	output, err := cmd.Output()
+	output, err := golaunch.Output(ctx, cmd)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -218,7 +219,7 @@ func validatePattern(parent context.Context, goExecutable, root string, environm
 	diagnostics := &boundedOutput{maximum: 64 << 10, cancel: cancel}
 	cmd.Stdout, cmd.Stderr = output, diagnostics
 	cmd.WaitDelay = time.Second
-	err := cmd.Run()
+	err := golaunch.Run(ctx, cmd)
 	if output.exceeded || diagnostics.exceeded {
 		return 0, false, errors.New("package loading output limit exceeded")
 	}

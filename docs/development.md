@@ -30,6 +30,13 @@ return unused heap pages to the system. Two idle samples
 15 seconds apart must see the same generations. The broker does this once
 per idle period, outside the admission locks. Status polls alone never arm
 another collection.
+
+On macOS, the broker and embedded engine start SDK queries with
+`posix_spawn` when the required system functions are present and the
+command has ordinary streams and process settings. This avoids forking
+the analysis heap, which can prevent the OS from reclaiming released
+pages. The embedded runner still owns group cancellation. Other commands
+use the usual Go launcher.
 On macOS arm64, the shared engine limits the broker to ten
 simultaneously executing Go threads unless `GOMAXPROCS` is set. This bounds
 parallel work during garbage collection and checkout scans when another

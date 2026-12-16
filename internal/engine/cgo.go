@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/cgocompiler"
 	"github.com/go-extras/goplsd/internal/cgotools"
+	"github.com/go-extras/goplsd/internal/golaunch"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -51,7 +52,7 @@ func goEnv(ctx context.Context, spec manager.Spec, args ...string) ([]byte, erro
 	command := exec.CommandContext(ctx, spec.GoExecutable, append([]string{"env"}, args...)...)
 	command.Dir = spec.Root
 	command.Env = spec.Environment
-	output, err := command.Output()
+	output, err := golaunch.Output(ctx, command)
 	if err != nil {
 		return nil, fmt.Errorf("reading the cgo environment: %w", err)
 	}
