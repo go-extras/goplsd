@@ -6,9 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"hash"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -148,6 +146,7 @@ func (v *sourceVerifier) observe(ctx context.Context, path sourceRoot) (sourceDi
 }
 
 type sourceTree struct {
+	sourcePages
 	h, guard    hash.Hash
 	moduleCache bool
 	top         [2]string
@@ -155,7 +154,10 @@ type sourceTree struct {
 	remaining   int
 }
 
-const directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_NOFOLLOW
+const (
+	directoryFlags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_NOFOLLOW
+	maxSourceDepth = 48
+)
 
 func directoryDigest(ctx context.Context, scope sourceRoot) (sourceDigest, error) {
 	var sum sourceDigest
@@ -172,7 +174,7 @@ func directoryDigest(ctx context.Context, scope sourceRoot) (sourceDigest, error
 		return sum, err
 	}
 	tree := sourceTree{h: sha256.New(), guard: sha256.New(), moduleCache: scope.moduleCache, remaining: 131072}
-	tree.write(path, &root, -1)
+	tree.write([]byte(path), &root, -1)
 	if !tree.walk(ctx, unix.AT_FDCWD, path, &root, 0) {
 		return sum, os.ErrInvalid
 	}
@@ -188,27 +190,27 @@ func directoryDigest(ctx context.Context, scope sourceRoot) (sourceDigest, error
 // Names are length-delimited. A directory terminator is distinct from
 // every entry, so identical file names under different parents cannot
 // collide. Unstable enumeration order is a harmless miss.
-func (t *sourceTree) write(name string, st *unix.Stat_t, depth int) {
+func (t *sourceTree) write(name []byte, st *unix.Stat_t, depth int) {
 	// #nosec G115 -- The digest preserves signed stat fields as bit patterns.
 	for i, n := range [...]uint64{uint64(st.Dev), st.Ino, uint64(st.Mode), uint64(st.Uid), uint64(st.Gid), uint64(st.Size),
 		uint64(st.Mtim.Sec), uint64(st.Mtim.Nsec), uint64(st.Ctim.Sec), uint64(st.Ctim.Nsec), uint64(len(name))} {
 		binary.LittleEndian.PutUint64(t.buffer[i*8:], n)
 	}
-	if depth >= 0 && depth < len(t.top) {
-		t.top[depth] = name
+	if t.moduleCache && depth >= 0 && depth < len(t.top) {
+		t.top[depth] = string(name)
 	}
 	// Offline go commands can create and remove temporary downloads.
 	// An @v directory's size and clocks must not move during a load.
 	// Between sessions we compare its identity, permissions and every
 	// child, including lock, partial and archive files. The directory
 	// timestamps themselves do not affect package selection.
-	if t.moduleCache && depth >= 3 && t.top == [2]string{"cache", "download"} && name == "@v" && st.Mode&unix.S_IFMT == unix.S_IFDIR {
+	if t.moduleCache && depth >= 3 && t.top == [2]string{"cache", "download"} && string(name) == "@v" && st.Mode&unix.S_IFMT == unix.S_IFDIR {
 		t.guard.Write(t.buffer[:])
 		clear(t.buffer[5*8 : 10*8])
 	}
 	t.h.Write([]byte{1})
 	t.h.Write(t.buffer[:])
-	t.h.Write([]byte(name))
+	t.h.Write(name)
 }
 
 func sameDirectory(a, b *unix.Stat_t) bool {
@@ -219,7 +221,7 @@ func sameDirectory(a, b *unix.Stat_t) bool {
 // and its live name after the subtree. Fall back on links, special files,
 // nested devices, resource limits or any error.
 func (t *sourceTree) walk(ctx context.Context, parent int, name string, want *unix.Stat_t, depth int) bool {
-	if depth >= 48 || ctx.Err() != nil {
+	if depth >= maxSourceDepth || ctx.Err() != nil {
 		return false
 	}
 	fd, err := unix.Openat(parent, name, directoryFlags, 0)
@@ -236,31 +238,4 @@ func (t *sourceTree) walk(ctx context.Context, parent int, name string, want *un
 		unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && sameDirectory(&st, want)
 	t.h.Write([]byte{0})
 	return f.Close() == nil && ok
-}
-
-func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Stat_t, depth int) bool {
-	for ctx.Err() == nil {
-		names, err := f.Readdirnames(128)
-		for _, name := range names {
-			var st unix.Stat_t
-			t.remaining--
-			if t.remaining < 0 || unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Dev != dir.Dev {
-				return false
-			}
-			t.write(name, &st, depth)
-			switch st.Mode & unix.S_IFMT {
-			case unix.S_IFREG:
-			case unix.S_IFDIR:
-				if !t.walk(ctx, fd, name, &st, depth+1) {
-					return false
-				}
-			default:
-				return false
-			}
-		}
-		if err != nil {
-			return errors.Is(err, io.EOF)
-		}
-	}
-	return false
 }

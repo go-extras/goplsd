@@ -1,6 +1,15 @@
 package engine
 
-import "golang.org/x/sys/unix"
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+
+	"golang.org/x/sys/unix"
+)
+
+type sourcePages struct{}
 
 func sourceFilesystem(fd int) bool {
 	var st unix.Statfs_t
@@ -10,6 +19,33 @@ func sourceFilesystem(fd int) bool {
 	switch st.Type {
 	case unix.EXT4_SUPER_MAGIC, unix.XFS_SUPER_MAGIC, unix.BTRFS_SUPER_MAGIC, unix.TMPFS_MAGIC:
 		return true
+	}
+	return false
+}
+
+func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Stat_t, depth int) bool {
+	for ctx.Err() == nil {
+		names, err := f.Readdirnames(128)
+		for _, name := range names {
+			var st unix.Stat_t
+			t.remaining--
+			if t.remaining < 0 || unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Dev != dir.Dev {
+				return false
+			}
+			t.write([]byte(name), &st, depth)
+			switch st.Mode & unix.S_IFMT {
+			case unix.S_IFREG:
+			case unix.S_IFDIR:
+				if !t.walk(ctx, fd, name, &st, depth+1) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		if err != nil {
+			return errors.Is(err, io.EOF)
+		}
 	}
 	return false
 }
