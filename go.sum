@@ -19,7 +19,7 @@ github.com/fswatcher/fswatcher v0.1.0 h1:g1Y+SP6+I7Omc8ZiGkfd2WPB3RpaWqASYbK9Ndf
 github.com/fswatcher/fswatcher v0.1.0/go.mod h1:uH4fRb/O2zZUuqbGVktogTQM5RD7mGEMArGyVU6DMxo=
 github.com/go-extras/golang-tools v0.53.1-goplsd.2 h1:4JEM3pYbA9wGVUY46INB++XNJx0msBZyo7VinpiEIkM=
 github.com/go-extras/golang-tools v0.53.1-goplsd.2/go.mod h1:vg+Vrb7y5mTTtxZLTdbTK8G745wcaLcsCtgCWgQONCI=
-github.com/go-extras/golang-tools/gopls v0.25.0-goplsd.2 h1:DMj+6n4vKyadnbbp36nZdwlntJDMpT/NXowTImT7J5k=
+github.com/go-extras/golang-tools/gopls v0.25.0-goplsd.2 h1:uYs1aMbA14aWK3aXQ55pq38NwUd790HRK/Qs4q3UiK8=
 github.com/go-extras/golang-tools/gopls v0.25.0-goplsd.2/go.mod h1:u+jgh/rTJs1RUQ3krhH9aqkLaPI1+y5bsj15DDoRWPc=
 github.com/go-quicktest/qt v1.102.0 h1:HSQxCeh5YZH3EL3W39ixjtyaEhcWSXQHtHnMBzSs474=
 github.com/go-quicktest/qt v1.102.0/go.mod h1:p4lGIVX+8Wa6ZPNDvqcxq36XpUDLh42FLetFU7odllI=
