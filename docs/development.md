@@ -25,8 +25,11 @@ the installed shared service. This limits heap growth between
 collections while the broker holds indexes for multiple worktrees. Other
 embedded configurations and child processes keep their runtime defaults.
 Once every disk context and editor session has retired, the embedded
-broker releases packages retained for future sessions and asks Go to
-return unused heap pages to the system. Two idle samples
+broker releases recent package results, decoded files and module indexes
+held in memory for future sessions. It then asks Go to return unused heap
+pages to the system. Cached files on disk, pending writes, and results
+already held by concurrent readers remain available. On a later request
+the broker can reload an index from disk. Two idle samples
 15 seconds apart must see the same generations. The broker does this once
 per idle period, outside the admission locks. Status polls alone never arm
 another collection.
