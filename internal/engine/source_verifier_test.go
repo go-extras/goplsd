@@ -29,6 +29,7 @@ func TestSourceListProof(t *testing.T) {
 	}
 	goCmd := filepath.Join(bin, "go")
 	write(goCmd, "")
+	// #nosec G302 -- The mock SDK needs an executable go command for path lookup.
 	c.Assert(os.Chmod(goCmd, 0700), qt.IsNil)
 	t.Setenv("PATH", bin)
 	goMod := filepath.Join(root, "go.mod")

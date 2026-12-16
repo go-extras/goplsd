@@ -146,12 +146,11 @@ func (v *sourceVerifier) observe(ctx context.Context, path sourceRoot) (sourceDi
 }
 
 type sourceTree struct {
-	sourcePages
+	sourceTraversal
 	h, guard    hash.Hash
 	moduleCache bool
 	top         [2]string
 	buffer      [1 + 11*8]byte
-	remaining   int
 }
 
 const (
@@ -173,7 +172,8 @@ func directoryDigest(ctx context.Context, scope sourceRoot) (sourceDigest, error
 	if err := unix.Lstat(path, &root); err != nil {
 		return sum, err
 	}
-	tree := sourceTree{h: sha256.New(), guard: sha256.New(), moduleCache: scope.moduleCache, remaining: 131072}
+	tree := sourceTree{h: sha256.New(), guard: sha256.New(), moduleCache: scope.moduleCache}
+	tree.remaining = 131072
 	tree.write([]byte(path), &root, -1)
 	if !tree.walk(ctx, unix.AT_FDCWD, path, &root, 0) {
 		return sum, os.ErrInvalid

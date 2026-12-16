@@ -638,7 +638,7 @@ func TestHybridBridgeSharesOnlyTheCurrentIndexCheck(t *testing.T) {
 		}
 		c.Assert(time.Since(start), qt.Equals, hybridCallCohortWindow)
 		c.Assert(checks.Load(), qt.Equals, int32(3))
-		c.Assert(router.calls.Load(), qt.Equals, int32(maxCalls+len(names)+1))
+		c.Assert(int(router.calls.Load()), qt.Equals, maxCalls+len(names)+1)
 	})
 }
 

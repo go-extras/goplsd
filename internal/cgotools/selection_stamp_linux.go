@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"hash"
-	"io"
 	"path/filepath"
 	"strings"
 )
@@ -47,13 +46,15 @@ func (s *compilerSelection) writeLookup(name string, st lookupState) {
 	binary.LittleEndian.PutUint64(b[0:8], st.device)
 	binary.LittleEndian.PutUint64(b[8:16], st.inode)
 	binary.LittleEndian.PutUint32(b[16:20], st.mode)
+	// #nosec G115 -- Preserve the signed timestamp field as a bit pattern in the digest.
 	binary.LittleEndian.PutUint64(b[20:28], uint64(st.ctime.Sec))
+	// #nosec G115 -- Preserve the signed timestamp field as a bit pattern in the digest.
 	binary.LittleEndian.PutUint64(b[28:36], uint64(st.ctime.Nsec))
 	s.trace.Write(b[:])
 }
 
 func writePath(d hash.Hash, path string) {
-	io.WriteString(d, path)
+	d.Write([]byte(path))
 	d.Write([]byte{0})
 }
 

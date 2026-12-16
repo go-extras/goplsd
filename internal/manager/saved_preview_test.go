@@ -44,6 +44,11 @@ func TestSavedPreviewAcrossSave(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			spec := fixture(t, "preview")
+			// Production roots and tool arguments use the same physical path.
+			// On macOS, the temporary directory can be under the /var symlink.
+			root, err := filepath.EvalSymlinks(spec.Root)
+			c.Assert(err, qt.IsNil)
+			spec.Root = root
 			input := filepath.Join(spec.Root, "input.go")
 			target := filepath.Join(spec.Root, "target.go")
 			other := filepath.Join(spec.Root, "other.go")

@@ -9,7 +9,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type sourcePages struct{}
+type sourceTraversal struct {
+	remaining int
+}
 
 func sourceHandle(fd int, name string) *os.File {
 	// #nosec G115 -- A successful open returns a nonnegative descriptor.

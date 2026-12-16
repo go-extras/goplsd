@@ -17,10 +17,11 @@ func sourceFilesystem(fd int) bool {
 }
 
 // Each level owns a page across recursive visits. Reuse it for siblings.
-type sourcePages struct {
-	pages    [maxSourceDepth][]byte
-	budget   *atomic.Int64
-	children [5]*sourceTree
+type sourceTraversal struct {
+	remaining int
+	pages     [maxSourceDepth][]byte
+	budget    *atomic.Int64
+	children  [5]*sourceTree
 }
 
 // Bulk enumeration needs only the descriptor. Avoid allocating an os.File

@@ -567,14 +567,15 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 		e.state = "degraded"
 		code := contract.CodeNotReady
 		var cause error
-		if !declarationsMatch(e, snapshot) {
+		switch {
+		case !declarationsMatch(e, snapshot):
 			code = contract.CodeStaleGeneration
-		} else if retry != nil {
+		case retry != nil:
 			retry.possible = true
 			retry.changed = snapshot
 			retry.reconcile = reconcile
-		} else if !e.spec.Indexed && current && before.Revision == metadata.Revision &&
-			configurationMatches(e.spec.ConfigurationFiles, before, snapshot) {
+		case !e.spec.Indexed && current && before.Revision == metadata.Revision &&
+			configurationMatches(e.spec.ConfigurationFiles, before, snapshot):
 			cause = errSourceChanged
 		}
 		return requestError(ctx, metadata.Identity, code, cause)

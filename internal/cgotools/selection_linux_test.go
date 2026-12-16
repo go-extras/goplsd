@@ -308,7 +308,11 @@ func TestCompilerSearchBeyondPrivateBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer journal.Close()
+	t.Cleanup(func() {
+		if err := journal.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	command := []string{"/usr/bin/gcc"}
 	proof := func() *compilerSelection {
 		s := &compilerSelection{work: work, driver: command[0], journal: journal.Name(), lookups: map[string]lookupState{}}

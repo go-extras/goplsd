@@ -31,6 +31,7 @@ func TestCompilerIDProbe(t *testing.T) {
 echo "$` + tc.variable + ` $*" >&2
 exit 3
 `
+			// #nosec G306 -- The private compiler fixture must be executable.
 			c.Assert(os.WriteFile(launcher, []byte(contents), 0700), qt.IsNil)
 			journal := filepath.Join(dir, "compiler-"+tc.variable)
 			env, err := ConfigureCompiler([]string{tc.variable + "=configured"}, journal, tc.variable, []string{launcher, "omit-this-option"}, "")

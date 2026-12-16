@@ -28,7 +28,8 @@ func TestSourceListModuleBranches(t *testing.T) {
 		t.Helper()
 		var st unix.Stat_t
 		c.Assert(unix.Lstat(root, &st), qt.IsNil)
-		tree := sourceTree{h: sha256.New(), guard: sha256.New(), remaining: limit, moduleCache: true}
+		tree := sourceTree{h: sha256.New(), guard: sha256.New(), moduleCache: true}
+		tree.remaining = limit
 		ok := tree.walk(t.Context(), unix.AT_FDCWD, root, &st, 0)
 		var sum [32]byte
 		tree.h.Sum(sum[:0])

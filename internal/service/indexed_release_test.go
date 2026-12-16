@@ -115,7 +115,7 @@ func TestIndexedCloseOutlivesWaiter(t *testing.T) {
 	case <-session.Done():
 	case <-time.After(5 * time.Second):
 		// Do not leak the fixture if retirement has stopped making progress.
-		_ = session.Close(ctx)
+		c.Check(session.Close(ctx), qt.IsNil)
 		t.Fatal("the indexed keeper needed another Close after its waiter left")
 	}
 	c.Assert(session.Err(), qt.IsNil)
