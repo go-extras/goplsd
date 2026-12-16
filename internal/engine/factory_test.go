@@ -22,6 +22,12 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
+func TestCheckoutOnlyExcludesEvenIdleCgo(t *testing.T) {
+	c := qt.New(t)
+	c.Assert((&engineSession{}).CheckoutOnly(), qt.IsTrue)
+	c.Assert((&engineSession{cgo: &cgoInputs{}}).CheckoutOnly(), qt.IsFalse)
+}
+
 func factorySpec(t *testing.T, root string) manager.Spec {
 	t.Helper()
 	goExecutable, err := resolveExecutable("go")

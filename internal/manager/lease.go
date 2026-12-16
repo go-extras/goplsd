@@ -244,13 +244,16 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 			return err
 		}
 		if current {
-			// Preserve the subscription fence after the backend-current check, but
-			// take it through the context's retained observation. Polling the same
-			// scope independently would walk a large native checkout once per call.
-			observed, err := m.scan(ctx, e)
-			if err != nil {
-				m.markDegraded(e, err)
-				return err
+			// The pure Go engine has performed no I/O since the complete
+			// admission scan. Use it for both admission and subscriptions.
+			// Other backends still observe after checking external inputs.
+			observed := snapshot
+			if local, ok := session.(interface{ CheckoutOnly() bool }); e.spec.Indexed || !ok || !local.CheckoutOnly() {
+				observed, err = m.scan(ctx, e)
+				if err != nil {
+					m.markDegraded(e, err)
+					return err
+				}
 			}
 			if err := subscriptions.PollSnapshot(ctx, observed, session.NotifyChanges); err != nil {
 				m.countWatchFailure()

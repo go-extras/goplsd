@@ -199,6 +199,13 @@ func (s *engineSession) SnapshotCurrent(ctx context.Context) (bool, error) {
 	return s.cgo.current(ctx)
 }
 
+// CheckoutOnly reports that SnapshotCurrent just checks for cancellation.
+// Even without a compiler invocation a cgo session can depend on external
+// launcher or configuration inputs.
+func (s *engineSession) CheckoutOnly() bool {
+	return s.cgo == nil
+}
+
 // Only cores that can attest to the actual initial module load can
 // use an earlier workspace check. Older cores use the ordinary barrier.
 type initialLoadChecker interface {

@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	qt "github.com/frankban/quicktest"
+
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -63,6 +65,53 @@ func TestNativeRefreshUsesRetainedObservationForSubscriptionFence(t *testing.T) 
 	}
 	if got := scans.Load(); got != 2 {
 		t.Fatalf("inventory observations = %d, want admission and subscription fences", got)
+	}
+}
+
+type inventoryTestSession struct {
+	Session
+	checkoutOnly bool
+	checks       atomic.Int32
+}
+
+func (s *inventoryTestSession) CheckoutOnly() bool { return s.checkoutOnly }
+
+func (s *inventoryTestSession) SnapshotCurrent(ctx context.Context) (bool, error) {
+	s.checks.Add(1)
+	return ctx.Err() == nil, ctx.Err()
+}
+
+func TestNativeAdmissionSharesOnlyCheckoutObservations(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		local bool
+		scans int32
+	}{
+		{"checkout", true, 2},
+		{"external", false, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			m := newTestManager(t, &fakeFactory{register: true}, nil)
+			lease := acquire(t, m, fixture(t, "native-preflight"), "client")
+			e := lease.entry
+			e.nativeInventory.Close()
+			var scans atomic.Int32
+			m.mu.Lock()
+			s := &inventoryTestSession{Session: e.session, checkoutOnly: tt.local}
+			e.session = s
+			inputs := e.inventory
+			e.nativeInventory = watch.NewObservation(func(context.Context) (watch.Snapshot, error) {
+				scans.Add(1)
+				return inputs, nil
+			})
+			m.mu.Unlock()
+			_, _, err := search(t, lease)
+			c.Assert(err, qt.IsNil)
+			// Both routes still validate after the native result.
+			c.Assert(scans.Load(), qt.Equals, tt.scans)
+			c.Assert(s.checks.Load(), qt.Equals, int32(2))
+		})
 	}
 }
 
