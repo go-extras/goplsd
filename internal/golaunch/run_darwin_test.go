@@ -183,3 +183,29 @@ func TestSpawnTimeoutAfterWriterExit(t *testing.T) {
 		c.Assert(pipe.finishedWriting(), qt.IsTrue)
 	})
 }
+
+func TestSpawnWaitingForSlot(t *testing.T) {
+	c := qt.New(t)
+	starting <- struct{}{}
+	defer func() { <-starting }()
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/true")
+	cmd.Stdout = new(bytes.Buffer)
+	c.Assert(Run(ctx, cmd), qt.ErrorIs, context.DeadlineExceeded)
+	c.Assert(cmd.Process, qt.IsNil)
+}
+
+func TestSpawnReleasesBeforeWait(t *testing.T) {
+	c := qt.New(t)
+	first := exec.Command("/usr/bin/true")
+	first.Stdout = new(bytes.Buffer)
+	wait, err := Start(first)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Assert(wait(), qt.IsNil) }()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	second := exec.CommandContext(ctx, "/usr/bin/true")
+	second.Stdout = new(bytes.Buffer)
+	c.Assert(Run(ctx, second), qt.IsNil)
+}

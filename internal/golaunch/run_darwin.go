@@ -32,7 +32,7 @@ func run(ctx context.Context, cmd *exec.Cmd) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	wait, err := spawn(cmd)
+	wait, err := spawn(ctx, cmd)
 	if err != nil {
 		return err
 	}
@@ -57,7 +57,7 @@ func run(ctx context.Context, cmd *exec.Cmd) error {
 // without a context. The caller must call wait exactly once on success.
 func Start(cmd *exec.Cmd) (wait func() error, err error) {
 	if eligible(cmd) && cmd.Cancel == nil {
-		return spawn(cmd)
+		return spawn(context.Background(), cmd)
 	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -97,7 +97,25 @@ func (s *streams) closeReaders() {
 	}
 }
 
-func spawn(cmd *exec.Cmd) (func() error, error) {
+// A concurrent posix_spawn can copy our pipe writers before either
+// child executes. Even CLOEXEC_DEFAULT drops those copies only after
+// processing the descriptor table, which can include thousands of open
+// checkout directories. Until then an unrelated reader cannot see EOF.
+//
+// Keep pipe creation, spawn, and the parent's close together. The children
+// run concurrently. Neither output copying nor Wait holds the slot.
+var starting = make(chan struct{}, 1)
+
+func spawn(ctx context.Context, cmd *exec.Cmd) (func() error, error) {
+	select {
+	case starting <- struct{}{}:
+		defer func() { <-starting }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	devnull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
 		return nil, err

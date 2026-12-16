@@ -38,8 +38,12 @@ On macOS, the broker and embedded engine start SDK queries with
 `posix_spawn` when the required system functions are present and the
 command has ordinary streams and process settings. This avoids forking
 the analysis heap, which can prevent the OS from reclaiming released
-pages. The embedded runner still owns group cancellation. Other commands
-use the usual Go launcher.
+pages. Only one launch at a time may create its pipes and enter the
+system call. This keeps another launch from holding a copy of the write
+end until it has closed its inherited descriptors. The child processes
+can run concurrently. The embedded runner still owns group cancellation.
+Other commands use the usual Go launcher.
+
 On macOS arm64, the shared engine limits the broker to ten
 simultaneously executing Go threads unless `GOMAXPROCS` is set. This bounds
 parallel work during garbage collection and checkout scans when another
@@ -2873,6 +2877,10 @@ subtrees. The scanner follows and verifies aliases through the usual rooted
 resolver. Large inventories can verify independent subtrees concurrently
 within a fixed worker limit. An unfiltered directory already covered by a
 deep read does not need a second traversal when named as an explicit input.
+The process parks at most 512 APFS directory descriptors across all
+checkouts. It reserves at least 1,024 slots from the soft limit. Each
+SDK launch briefly copies the table, so even descriptors closed on exec
+have a cost. A walk that cannot park a cursor closes it as usual.
 Before accepting a parked APFS directory descriptor, the scanner rechecks
 the live child name against its device, inode and metadata. If that check
 fails, it drops the other idle descriptors for this checkout. This avoids

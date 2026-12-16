@@ -199,3 +199,49 @@ func TestCheckoutCursorBulkRechecksReadAndSearchAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckoutCursorSharesTheLaunchBudget(t *testing.T) {
+	a, b := newCheckoutDirectoryCursors(), newCheckoutDirectoryCursors()
+	if a == nil || b == nil {
+		t.Skip("no room for retained checkout directories")
+	}
+	if a.limit > 512 || a.limit != b.limit {
+		t.Fatalf("cursor budgets %d and %d", a.limit, b.limit)
+	}
+	t.Cleanup(a.clear)
+	t.Cleanup(b.clear)
+	// Use one free slot rather than opening hundreds of directories.
+	base := retainedCheckoutCursors.Load()
+	a.limit = base + 1
+	b.limit = a.limit
+	park := func(c *checkoutDirectoryCursors) bool {
+		dir := t.TempDir()
+		f, err := os.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := f.Stat()
+		if err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if c.retain(dir, f, info, false) {
+			return true
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return false
+	}
+	if !park(a) || park(b) {
+		t.Fatal("two checkouts must share one available slot")
+	}
+	a.clear()
+	if !park(b) {
+		t.Fatal("the second checkout could not reuse the released slot")
+	}
+	b.clear()
+	if n := retainedCheckoutCursors.Load(); n != base {
+		t.Fatalf("retained %d cursors, started at %d", n, base)
+	}
+}
