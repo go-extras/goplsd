@@ -314,7 +314,7 @@ func (c *compilerCall) runObserved(ctx context.Context, config compilerConfig, s
 	// Keep an unconfirmed record even when the proof cannot be assembled.
 	// A failed adapter must not leave the session with an empty proof.
 	defer func() {
-		if err := recordObservation(config.Directory, c.forReplay(config.WorkDir), maxCompilerRecord); err != nil {
+		if err := compilerJournal.record(config.Directory, c.forReplay(config.WorkDir)); err != nil {
 			exit = compilerFailure(stderr)
 		}
 	}()
@@ -580,7 +580,7 @@ func (f compilerFile) current(ctx context.Context) bool {
 // they restore its generated inputs.
 func CompilerCurrent(ctx context.Context, directory string, compiler []string) (bool, error) {
 	workDir := compilerWorkDir(directory)
-	return verifyJournal(ctx, directory, func(root *os.Root, names []string) (bool, error) {
+	return compilerJournal.verify(ctx, directory, func(root *os.Root, names []string) (bool, error) {
 		return compilerRecordsCurrent(ctx, root, names, compiler, workDir)
 	})
 }

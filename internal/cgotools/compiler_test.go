@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -144,7 +145,7 @@ exit 2
 
 func TestCompilerJournalRejectsAnUnrecordedInvocation(t *testing.T) {
 	journal := t.TempDir()
-	if err := recordObservation(journal, "over limit", 1); err == nil {
+	if err := compilerJournal.record(journal, strings.Repeat("x", maxCompilerRecord)); err == nil {
 		t.Fatal("oversized call was recorded")
 	}
 	if current, err := CompilerCurrent(t.Context(), journal, nil); current || err != nil {
@@ -166,7 +167,7 @@ func TestCompilerCurrentIncludesAnActionRecordedDuringReplay(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			dir, journal := t.TempDir(), t.TempDir()
 			original := compilerCall{Dir: dir, Args: []string{"-E", "-dM", "-xc", "-"}, Confirmed: true}
-			if err := recordObservation(journal, original, maxCompilerRecord); err != nil {
+			if err := compilerJournal.record(journal, original); err != nil {
 				t.Fatal(err)
 			}
 			appended := compilerCall{Dir: dir, Link: true, Confirmed: test.confirmed}

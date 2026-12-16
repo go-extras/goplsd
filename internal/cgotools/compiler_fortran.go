@@ -64,7 +64,7 @@ func fortranOutput(args []string, workDir string) int {
 
 func (c *compilerCall) runObservedFortran(ctx context.Context, config compilerConfig, output int, stderr io.Writer) (exit int) {
 	defer func() {
-		if err := recordObservation(config.Directory, c.forReplay(config.WorkDir), maxCompilerRecord); err != nil {
+		if err := compilerJournal.record(config.Directory, c.forReplay(config.WorkDir)); err != nil {
 			exit = compilerFailure(stderr)
 		}
 	}()

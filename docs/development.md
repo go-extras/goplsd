@@ -192,6 +192,11 @@ earlier search candidates, and `TestEngineCgoPkgConfigRevalidatesSelectedFiles`
 checks headers and libraries when the observed flags remain unchanged.
 `TestEngineCgoEditorRefreshesAnExternalHeader` exercises both editor LSP and
 editor-bound MCP, with a saved C input change and an unsaved `import "C"`.
+The compiler journal can retain up to 1,024 distinct observations per
+compiler, with a 1 MiB record limit and a 128 MiB aggregate limit. Verification
+rechecks the aggregate after concurrent appends. A failed append leaves the
+journal incomplete and prevents reuse of a partial observation. The separate
+`pkg-config` journal retains up to 128 records of at most 64 KiB each.
 See [cgo inputs](shared-engine-architecture.md#cgo-inputs) for the observation
 and cache rules.
 `TestEngineNativeDiagnosticsFollowEmbeddedFiles` (#395) starts a keeper while

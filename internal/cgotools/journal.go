@@ -15,14 +15,25 @@ import (
 	"github.com/go-extras/goplsd/internal/safefs"
 )
 
-const (
-	maxRecords       = 128
-	incompleteRecord = "incomplete"
+const incompleteRecord = "incomplete"
+
+type journalLimits struct {
+	records     int
+	recordBytes int
+	totalBytes  int64
+}
+
+// A package graph with native dependencies can generate hundreds of small
+// compiler calls. Allow more of them without increasing the aggregate size
+// previously allowed for 128 one-MiB records. pkg-config keeps both limits.
+var (
+	compilerJournal  = journalLimits{records: 1024, recordBytes: maxCompilerRecord, totalBytes: 128 << 20}
+	pkgConfigJournal = journalLimits{records: 128, recordBytes: maxRecord, totalBytes: 128 * maxRecord}
 )
 
 var errIncomplete = errors.New("incomplete cgo tool observation")
 
-func recordObservation(directory string, observation any, limit int) (resultErr error) {
+func (j journalLimits) record(directory string, observation any) (resultErr error) {
 	root, err := safefs.OpenRoot(directory)
 	if err != nil {
 		return err
@@ -36,16 +47,19 @@ func recordObservation(directory string, observation any, limit int) (resultErr 
 		resultErr = errors.Join(resultErr, root.Close())
 	}()
 	data, err := json.Marshal(observation)
-	if err != nil || len(data) > limit {
+	if err != nil || len(data) > j.recordBytes {
 		return errors.New("cgo tool observation exceeds its limit")
 	}
 	name := recordName(data)
-	entries, err := recordNames(root)
+	entries, err := j.names(root)
 	if err != nil || slices.Contains(entries, name) {
 		return err
 	}
-	if len(entries) >= maxRecords {
+	if len(entries) >= j.records {
 		return errors.New("too many cgo tool observations")
+	}
+	if err := j.checkSize(root, entries, len(data)); err != nil {
+		return err
 	}
 	return writeJournalRecord(root, name, data)
 }
@@ -105,19 +119,19 @@ func JournalUnused(directory string) (unused bool) {
 
 func recordName(data []byte) string { return fmt.Sprintf("%x.json", sha256.Sum256(data)) }
 
-func recordNames(root *os.Root) ([]string, error) {
+func (j journalLimits) names(root *os.Root) ([]string, error) {
 	dir, err := root.Open(".")
 	if err != nil {
 		return nil, err
 	}
-	entries, readErr := dir.ReadDir(2*maxRecords + 1)
+	entries, readErr := dir.ReadDir(2*j.records + 1)
 	if errors.Is(readErr, io.EOF) {
 		readErr = nil
 	}
 	if err := errors.Join(readErr, dir.Close()); err != nil {
 		return nil, err
 	}
-	if len(entries) > 2*maxRecords {
+	if len(entries) > 2*j.records {
 		return nil, errors.New("too many cgo tool observation files")
 	}
 	var names []string
@@ -129,16 +143,39 @@ func recordNames(root *os.Root) ([]string, error) {
 			names = append(names, entry.Name())
 		}
 	}
-	if len(names) > maxRecords {
+	if len(names) > j.records {
 		return nil, errors.New("too many cgo tool observations")
 	}
 	slices.Sort(names)
 	return names, nil
 }
 
-// verifyJournal proves a stable, complete set of observations. If the owner
+// checkSize also runs at verification. Concurrent compiler processes can
+// each see space for their own append before the others finish writing.
+func (j journalLimits) checkSize(root *os.Root, names []string, added int) error {
+	remaining := j.totalBytes - int64(added)
+	if int64(len(names))*int64(j.recordBytes) <= remaining {
+		return nil
+	}
+	for _, name := range names {
+		info, err := root.Lstat(name)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() > remaining {
+			return errors.New("cgo tool observations exceed the journal size limit")
+		}
+		remaining -= info.Size()
+	}
+	if remaining < 0 {
+		return errors.New("cgo tool observations exceed the journal size limit")
+	}
+	return nil
+}
+
+// verify proves a stable, complete set of observations. If the owner
 // appends a record during the proof, check the larger set once.
-func verifyJournal(ctx context.Context, directory string, check func(*os.Root, []string) (bool, error)) (_ bool, resultErr error) {
+func (j journalLimits) verify(ctx context.Context, directory string, check func(*os.Root, []string) (bool, error)) (_ bool, resultErr error) {
 	root, err := safefs.OpenRoot(directory)
 	if err != nil {
 		return false, err
@@ -149,7 +186,7 @@ func verifyJournal(ctx context.Context, directory string, check func(*os.Root, [
 		}
 		resultErr = errors.Join(resultErr, root.Close())
 	}()
-	names, err := recordNames(root)
+	names, err := j.names(root)
 	if err != nil {
 		return false, err
 	}
@@ -157,11 +194,14 @@ func verifyJournal(ctx context.Context, directory string, check func(*os.Root, [
 	// proof. A bounded second pass checks all the inputs of the larger
 	// journal, including the newly recorded action.
 	for range 2 {
+		if err := j.checkSize(root, names, 0); err != nil {
+			return false, err
+		}
 		current, err := check(root, names)
 		if !current || err != nil {
 			return false, err
 		}
-		after, err := recordNames(root)
+		after, err := j.names(root)
 		if err != nil {
 			return false, err
 		}

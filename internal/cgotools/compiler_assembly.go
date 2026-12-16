@@ -50,7 +50,7 @@ func (c *compilerCall) runRawAssembly(ctx context.Context, config compilerConfig
 		status, err = c.observeAssembly(ctx, config, c.Args, output, nil, stderr)
 	}
 	c.Confirmed = err == nil && c.confirmDriverTools(ctx, config.Command)
-	if saveErr := recordObservation(config.Directory, c.forReplay(config.WorkDir), maxCompilerRecord); saveErr != nil || !c.Confirmed {
+	if saveErr := compilerJournal.record(config.Directory, c.forReplay(config.WorkDir)); saveErr != nil || !c.Confirmed {
 		return compilerFailure(stderr)
 	}
 	return status
