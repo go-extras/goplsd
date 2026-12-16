@@ -2,12 +2,10 @@ package cli
 
 import "runtime/debug"
 
-// serviceGCPercent is the garbage collection target of a service process that
-// supervises native gopls backends. Such a service keeps its indexes for its
-// whole lifetime beside the native gopls processes. With the default target of 100 its heap may grow to
-// twice the live data between collections; in the etcd acceptance run (#243)
-// that headroom was most of the service's resident memory while a native
-// backend loaded.
+// The broker retains its indexes alongside native backends or, with package
+// sharing, alongside the analysis heap. At the runtime default of 100 the
+// space between collections can grow to the size of the live data. Limit
+// that headroom in the native service and in the Linux sharing broker.
 const serviceGCPercent = 50
 
 // tuneServiceGC applies serviceGCPercent to this process unless the

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -134,8 +135,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		case !opt.embedded && (opt.backend == "" || opt.manifest == ""):
 			return fail(stderr, errors.New("serve requires --backend and --backend-manifest, or --engine"), exitUsage)
 		}
-		if !opt.embedded {
-			// With --engine the gopls core shares this heap; its target is not measured yet.
+		if !opt.embedded || (opt.sharePackages && runtime.GOOS == "linux") {
 			tuneServiceGC(os.LookupEnv)
 		}
 		limits := manager.DefaultOptions()

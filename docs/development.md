@@ -19,11 +19,11 @@ documents command examples, configuration, routing, freshness and policy limits.
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
-`serve` with a native backend sets its own garbage collection target to 50
-unless `GOGC` is set: the service keeps its indexes beside the native gopls
-processes it supervises, and the default target let its heap headroom
-dominate its memory in the etcd acceptance run. Native backends keep their
-own defaults. `serve --engine` keeps the default garbage collection target.
+Unless `GOGC` is set, the broker sets its garbage collection target to 50
+when supervising native backends and when running
+`serve --engine --share-packages` on Linux. This limits heap growth between
+collections while the broker holds indexes for multiple worktrees. Other
+embedded configurations and child processes keep their runtime defaults.
 On macOS arm64, `serve --engine --share-packages` limits the broker to six
 simultaneously executing Go threads unless `GOMAXPROCS` is set. This bounds
 parallel work during garbage collection and checkout scans when another
