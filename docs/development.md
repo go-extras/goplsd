@@ -219,9 +219,13 @@ candidate names, and requires the actual dependency file from compilation.
 report. An ambiguous report or another assembler input requires object
 replay. `TestCompilerSearchProof` covers changed search results before the
 first request and after reuse, including a header seen by `__has_include`
-without an actual include. A new or changed journal entry requires fresh
-verification. Repeated checks run at most four workers per compiler and
-join them before returning.
+without an actual include. If the compiler cannot produce a complete search
+record for one command, the verifier reruns that command on every check and
+checks the other commands' retained inputs before and after the replay.
+The test includes a failing preamble whose diagnostic changes while its
+output, exit code and dependency list stay the same. A new or changed
+journal entry requires fresh verification. Repeated checks run at most four
+workers per compiler and join them before returning.
 
 See [cgo inputs](shared-engine-architecture.md#cgo-inputs) for the observation
 and cache rules.

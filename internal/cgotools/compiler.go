@@ -613,7 +613,22 @@ func CompilerCurrent(ctx context.Context, directory string, compiler []string) (
 // CompilerVerifier belongs to one session's compiler. The owner serializes
 // Current with all other compiler replays that share its private work files.
 type CompilerVerifier struct {
-	proof *compilerSelection
+	proof  *compilerSelection
+	replay []string // journal records requiring a full replay even on a hit
+}
+
+// A failed preprocessor, for example, can omit its dependency report.
+// Replay each action without a complete proof on every use, independently
+// of the actions for which the input and search checks are sufficient.
+func (v *CompilerVerifier) carry(ctx context.Context, name string, call compilerCall) bool {
+	if v == nil {
+		return false
+	}
+	if !v.proof.capture(ctx, call) {
+		v.replay = append(v.replay, name)
+		return false
+	}
+	return v.proof.carried(call)
 }
 
 // Current runs the same journal and input checks as CompilerCurrent. On
@@ -622,30 +637,41 @@ type CompilerVerifier struct {
 func (v *CompilerVerifier) Current(ctx context.Context, directory string, compiler []string) (bool, error) {
 	workDir := compilerWorkDir(directory)
 	return compilerJournal.verify(ctx, directory, func(root *os.Root, names []string) (bool, error) {
-		var next *compilerSelection
+		var next *CompilerVerifier
 		if v != nil {
 			if v.proof != nil && v.proof.matches(ctx, root, names, compiler) {
-				return true, nil
+				if len(v.replay) == 0 {
+					return true, nil
+				}
+				// The compiler may have run for some time. Check the
+				// retained part again before accepting the entire journal.
+				ok, err := compilerRecordsCurrent(ctx, root, v.replay, compiler, workDir, nil)
+				if !ok || err != nil {
+					return false, err
+				}
+				return v.proof.matches(ctx, root, names, compiler), ctx.Err()
 			}
-			v.proof = nil
-			next = newCompilerSelection(ctx, root, names, compiler, workDir)
+			*v = CompilerVerifier{}
+			if proof := newCompilerSelection(ctx, root, names, compiler, workDir); proof != nil {
+				next = &CompilerVerifier{proof: proof}
+			}
 		}
 		ok, err := compilerRecordsCurrent(ctx, root, names, compiler, workDir, next)
-		if ok && err == nil && next != nil {
-			if !next.matches(ctx, root, names, compiler) {
-				if next.requiresFence() {
+		if ok && err == nil && next != nil && len(next.replay) < len(names) {
+			if !next.proof.matches(ctx, root, names, compiler) {
+				if next.proof.requiresFence() {
 					return compilerRecordsCurrent(ctx, root, names, compiler, workDir, nil)
 				}
 				return true, nil
 			}
-			next.releaseSources()
-			v.proof = next
+			next.proof.releaseSources()
+			*v = *next
 		}
 		return ok, err
 	})
 }
 
-func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler []string, workDir string, next *compilerSelection) (bool, error) {
+func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler []string, workDir string, next *CompilerVerifier) (bool, error) {
 	files := make(map[compilerFile]struct{})
 	var objectReplays []string
 	check := func(name string, deferReplay bool) (bool, error) {
@@ -665,17 +691,14 @@ func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler 
 			objectReplays = append(objectReplays, name)
 			return true, nil
 		}
-		if next != nil {
-			next.capture(ctx, call)
-			if next.carried(call) {
-				for _, f := range call.DriverTools {
-					files[f] = struct{}{}
-				}
-				for _, f := range call.Dependencies {
-					files[f] = struct{}{}
-				}
-				return true, nil
+		if next.carry(ctx, name, call) {
+			for _, f := range call.DriverTools {
+				files[f] = struct{}{}
 			}
+			for _, f := range call.Dependencies {
+				files[f] = struct{}{}
+			}
+			return true, nil
 		}
 		return call.currentSelection(ctx, compiler, workDir, files)
 	}

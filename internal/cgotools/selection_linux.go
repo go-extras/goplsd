@@ -68,31 +68,38 @@ func newCompilerSelection(ctx context.Context, root *os.Root, names, compiler []
 	return s
 }
 
-func (s *compilerSelection) capture(ctx context.Context, c compilerCall) {
+// capture extends the shared set of checks only by addition. A lookup
+// already observed for an unsupported action is safe to keep. It can cause
+// an extra replay, but it cannot remove another action's requirement.
+func (s *compilerSelection) capture(ctx context.Context, c compilerCall) bool {
 	if s.invalid {
-		return
+		return false
 	}
 	if s.plan == nil {
 		s.beginTrace()
 		s.plan = newGCCSearch(ctx, s, c)
 		s.programs = s.finishTrace()
+		if s.plan == nil {
+			s.invalid = true
+			return false
+		}
 	}
 	s.beginTrace()
 	s.trace.Write(s.programs[:])
-	if s.plan == nil || !s.plan.selectCall(ctx, s, c) {
-		s.invalid = true
-		return
+	if !s.plan.selectCall(ctx, s, c) {
+		s.trace = nil
+		return false
 	}
 	s.stamp = s.finishTrace()
 	for _, input := range [][]compilerFile{c.DriverTools, c.Dependencies} {
 		for _, file := range input {
 			if file.Physical != "" && file.Proof == (watch.FileDigestProof{}) {
-				s.invalid = true
-				return
+				return false
 			}
 			s.files[file] = struct{}{}
 		}
 	}
+	return true
 }
 
 // A changed search result requires a replay even if the old winner

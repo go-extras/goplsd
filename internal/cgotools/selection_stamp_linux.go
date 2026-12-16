@@ -31,8 +31,7 @@ func (c *compilerCall) bindSearch(ctx context.Context, config compilerConfig) {
 		}
 		s.generated[filepath.Join(s.work, f.Name)] = true
 	}
-	s.capture(ctx, *c)
-	if !s.invalid {
+	if s.capture(ctx, *c) {
 		c.Search = s.stamp
 	}
 }

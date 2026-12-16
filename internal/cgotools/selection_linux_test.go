@@ -159,6 +159,10 @@ func TestCompilerSearchProof(t *testing.T) {
 	if v.proof == nil || len(v.proof.names) != 2 {
 		t.Fatal("did not extend proof after a new command")
 	}
+	// Add a failing preamble to the two successful object actions.
+	// Only the failing command should need another compiler invocation.
+	checkMixedJournal(t, journal, command)
+	verify(true)
 	old, err := os.Stat("late/sub/leaf.h")
 	if err != nil {
 		t.Fatal(err)
@@ -168,6 +172,66 @@ func TestCompilerSearchProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify(false)
+}
+
+func checkMixedJournal(t *testing.T, journal string, command []string) {
+	t.Helper()
+	ctx := t.Context()
+	preamble := "#if __has_include(\"change.h\")\n#error present\n#else\n#error absent\n#endif\n"
+	var stderr bytes.Buffer
+	status, ok := runCompiler(ctx, []string{compilerAdapter, "CC", "-E", "-dM", "-xc", "-"},
+		strings.NewReader(preamble), io.Discard, &stderr)
+	if !ok || status != 1 || !strings.Contains(stderr.String(), "#error absent") {
+		t.Fatalf("preprocessing status %d, handled %t, diagnostic %q", status, ok, stderr.String())
+	}
+	var v CompilerVerifier
+	verify := func(want bool) {
+		t.Helper()
+		if got, err := v.Current(ctx, journal, command); got != want || err != nil {
+			t.Fatalf("mixed journal current=%t, want %t, err=%v", got, want, err)
+		}
+	}
+	verify(true)
+	first := v.proof
+	if first == nil || !first.usedStamp || len(first.names) != 3 || len(v.replay) != 1 {
+		t.Fatalf("expected two retained objects and one replay, got %v", v.replay)
+	}
+	verify(true)
+	if v.proof != first {
+		t.Fatal("a failing preprocessor discarded the two unrelated actions")
+	}
+	// The output, exit code and dependency list are unchanged. Only the
+	// diagnostic text can distinguish the new answer.
+	if err := os.WriteFile("change.h", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	verify(false)
+	if err := os.Remove("change.h"); err != nil {
+		t.Fatal(err)
+	}
+	verify(true)
+
+	// A successful stdin macro probe has no named source to pin. It
+	// must be replayed as well, even with no preprocessor diagnostic.
+	stderr.Reset()
+	probe := "#if __has_include(\"define.h\")\n#define FLAG 1\n#endif\n"
+	status, ok = runCompiler(ctx, []string{compilerAdapter, "CC", "-E", "-dM", "-xc", "-"},
+		strings.NewReader(probe), io.Discard, &stderr)
+	if !ok || status != 0 {
+		t.Fatalf("macro status %d, handled %t, diagnostic %q", status, ok, stderr.String())
+	}
+	verify(true)
+	if v.proof == nil || len(v.proof.names) != 4 || len(v.replay) != 2 {
+		t.Fatalf("expected two retained objects and two replays, got %v", v.replay)
+	}
+	if err := os.WriteFile("define.h", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	verify(false)
+	if err := os.Remove("define.h"); err != nil {
+		t.Fatal(err)
+	}
+	verify(true)
 }
 
 func TestHeaderProofNames(t *testing.T) {

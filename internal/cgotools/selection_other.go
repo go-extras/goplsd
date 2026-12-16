@@ -17,7 +17,7 @@ func (*compilerSelection) matches(context.Context, *os.Root, []string, []string)
 	return false
 }
 
-func (*compilerSelection) capture(context.Context, compilerCall) {}
+func (*compilerSelection) capture(context.Context, compilerCall) bool { return false }
 
 func (*compilerSelection) releaseSources() {}
 
