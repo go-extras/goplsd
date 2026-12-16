@@ -42,9 +42,9 @@ already held by concurrent readers remain available. On a later request
 the broker can reload an index from disk. Two idle samples
 15 seconds apart must see the same generations. The broker does this once
 per idle period, outside the admission locks. Status polls alone never arm
-another collection. On macOS it runs one collection before asking Go to
-return pages so the runtime can discard buffers cached in `sync.Pool`
-during the previous cycle.
+another collection. On Linux and macOS the broker runs one collection
+before asking Go to return pages. The next collection can then discard
+buffers cached in `sync.Pool` during the previous cycle.
 
 On macOS, the broker and embedded engine start SDK queries with
 `posix_spawn` when the required system functions are present and the

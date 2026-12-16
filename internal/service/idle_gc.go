@@ -66,7 +66,7 @@ func reclaimIdleMemory(ctx context.Context, sample func() (idleGeneration, bool)
 
 func releaseIdleMemory() {
 	engine.ReleaseIdleMemory()
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 		// The first collection moves cached scratch buffers into the
 		// sync.Pool victim caches. Let the collection in FreeOSMemory
 		// discard those buffers before it releases the idle pages.

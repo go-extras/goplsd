@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"runtime"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,6 +13,25 @@ import (
 	"github.com/go-extras/goplsd/internal/editor"
 	"github.com/go-extras/goplsd/internal/manager"
 )
+
+func TestIdleReleaseRetiresPooledBuffers(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("two-cycle idle release runs on Linux and macOS")
+	}
+	c := qt.New(t)
+	var pool sync.Pool
+	for range 16 {
+		pool.Put(new([4096]byte))
+	}
+	// A pool may discard an entry early. Check the collection count too
+	// so a missing first collection still fails under the race detector.
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	releaseIdleMemory()
+	runtime.ReadMemStats(&after)
+	c.Assert(after.NumForcedGC-before.NumForcedGC >= 2, qt.IsTrue)
+	c.Assert(pool.Get(), qt.IsNil)
+}
 
 func TestReclaimIdleMemory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
