@@ -120,6 +120,26 @@ and a fresh check of the publisher, ticket and quarantined executable.
 Submission and log filenames include `engine-` to keep the two sets of
 evidence separate. Never reuse a native submission for this archive.
 
+For the signed candidate, use a fresh macOS runner. Keep the final ZIP, its
+unsigned input, package metadata and Apple responses together. Set the
+metadata's archive path to the downloaded ZIP on this runner and preserve
+download quarantine. Run the following command with the pinned previous
+release record from the same runner.
+
+```sh
+python3 scripts/engine_upgrade_smoke.py \
+  --macos-package "$package" --macos-evidence "$directory/engine-auth.json" \
+  --version "$version" --target "$target" --previous "$previous" \
+  --output "$directory/engine-lifecycle.json"
+```
+
+This checks publisher identity, the ticket and quarantine before the CLI
+tests. The same signed broker goes through installation, update and rollback.
+Each installed engine generation must retain its download quarantine and
+publisher identity and match the tested digest. The lifecycle record binds
+the authentication record by its SHA-256. The unsigned `--stage` path
+refuses signed packages.
+
 The current release workflow authenticates and publishes format 1 packages
 with their private backend. Its separate standalone smoke tests use unsigned
 candidates. A successful smoke test alone gives no publisher assurance.

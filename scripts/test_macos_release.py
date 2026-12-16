@@ -6,6 +6,8 @@ import subprocess
 import unittest
 from unittest import mock
 
+import engine_cli_smoke
+import engine_upgrade_smoke as lifecycle
 import macos_release
 import release
 import test_release
@@ -54,7 +56,7 @@ class MacOSReleaseTests(unittest.TestCase):
             self.assertIn("runtime", args)
             self.assertIn("--force", args)
 
-    def test_signed_standalone_preserves_only_the_reproduced_broker(self):
+    def signed_engine(self):
         archive, _, original = self.fixture.engine_bundle("darwin/arm64")
         archive = archive.resolve(strict=True)
         package = self.root / "engine-darwin-arm64.json"
@@ -101,6 +103,10 @@ class MacOSReleaseTests(unittest.TestCase):
         submit.assert_called_once()
         self.assertIn(str(archive), submit.call_args.args[0])
         self.assertFalse((self.root / "notary-log-darwin-arm64.json").exists())
+        return package, archive, checksum, extracted, manifest, log
+
+    def test_signed_standalone_preserves_only_the_reproduced_broker(self):
+        package, archive, checksum, extracted, manifest, log = self.signed_engine()
         evidence_path = self.root / "evidence.json"
         with (mock.patch.object(macos_release, "native_target"),
               mock.patch.object(release, "read_download_quarantine", return_value=b"fixture"),
@@ -132,6 +138,89 @@ class MacOSReleaseTests(unittest.TestCase):
         evidence["notarization"]["logSHA256"] = release.digest(log_path)
         with self.assertRaisesRegex(ValueError, "lacks a shipped executable"):
             verify(manifest, evidence)
+
+    def test_signed_upgrade_requires_the_authenticated_final_broker(self):
+        package, archive, checksum, _, manifest, _ = self.signed_engine()
+        identity = ("darwin-arm64", manifest["version"], manifest["revision"])
+        stage = self.root / "smoke"
+        engine_cli_smoke.stage_package(stage, archive, checksum)
+        with self.assertRaisesRegex(ValueError, "publisher verification"):
+            lifecycle.candidate(stage, self.root / "unchecked", *identity)
+        proof = self.root / "auth.json"
+        destination = self.root / "signed"
+        with (mock.patch.object(macos_release, "native_target"),
+              mock.patch.object(release, "read_download_quarantine", return_value=b"fixture"),
+              mock.patch.object(release, "write_download_quarantine"),
+              mock.patch.object(macos_release, "verify_publisher") as publisher,
+              mock.patch.object(macos_release, "command", return_value="")):
+            with self.assertRaisesRegex(ValueError, "clean candidate"):
+                lifecycle.authenticated_candidate(package, destination, *identity[:2], "0" * 40, proof)
+            publisher.assert_not_called()
+            self.assertFalse(destination.exists())
+            record = lifecycle.authenticated_candidate(package, destination, *identity, proof)
+            with self.assertRaisesRegex(ValueError, "new authentication"):
+                lifecycle.authenticated_candidate(package, self.root / "second", *identity, proof)
+        publisher.assert_called_once_with(destination / "bin/goplsd")
+        self.assertEqual(record["archiveSHA256"], checksum)
+        self.assertEqual(record["brokerSHA256"], release.digest(destination / "bin/goplsd"))
+        self.assertEqual(record["macosAuthentication"], {"file": proof.name, "sha256": release.digest(proof)})
+
+    def test_signed_upgrade_exercises_the_same_final_archive_without_rebuilding(self):
+        package, _, checksum, _, manifest, _ = self.signed_engine()
+        previous = self.fixture.previous_release("darwin-arm64")
+        proof, result = self.root / "auth.json", self.root / "result.json"
+        tested = []
+
+        def run(args, *, cwd, env, stdout):
+            self.assertEqual(args[1], "test")
+            self.assertEqual(cwd, release.ROOT)
+            if args[-1] == "./internal/cli":
+                binary = env["GOPLSD_TEST_BINARY"]
+                self.assertNotIn("GOPLSD_TEST_PRIVATE_GOPLS", env)
+                tests = [engine_cli_smoke.TEST + suffix for suffix in ("", "/default", "/isolated", "/shared")]
+            else:
+                self.assertEqual(args[-1], "./internal/userdaemon")
+                self.assertEqual(env["GOPLSD_TEST_MACOS_SIGNING"], "1")
+                binary = env["GOPLSD_TEST_GOPLSD"]
+                tests = [lifecycle.INSTALL, lifecycle.UPGRADE]
+            self.assertEqual(release.digest(binary), manifest["files"]["bin/goplsd"]["sha256"])
+            tested.append(binary)
+            for test in tests:
+                row = {"Action": "pass", "Package": "github.com/go-extras/goplsd/" + args[-1][2:], "Test": test}
+                stdout.write((json.dumps(row) + "\n").encode())
+            return subprocess.CompletedProcess(args, 0)
+
+        with (mock.patch.object(macos_release, "native_target"),
+              mock.patch.object(release, "read_download_quarantine", return_value=b"fixture"),
+              mock.patch.object(release, "write_download_quarantine"),
+              mock.patch.object(macos_release, "verify_publisher"),
+              mock.patch.object(macos_release, "command", return_value=""),
+              mock.patch.object(release, "run", side_effect=["darwin\narm64", manifest["revision"]]),
+              mock.patch.object(lifecycle.shutil, "which", return_value="/mock/go"),
+              mock.patch.object(lifecycle.subprocess, "run", side_effect=run)):
+            lifecycle.main(["--macos-package", str(package), "--macos-evidence", str(proof),
+                            "--target", "darwin-arm64", "--version", manifest["version"],
+                            "--previous", str(previous), "--output", str(result)])
+        self.assertEqual(len(tested), 2)
+        self.assertEqual(tested[0], tested[1])
+        report = release.read_json(result)
+        self.assertEqual(report["archiveSHA256"], checksum)
+        self.assertEqual(report["macosAuthentication"]["sha256"], release.digest(proof))
+        self.assertEqual(report["cli"], "pass")
+        self.assertEqual(report["install"], "pass")
+        self.assertEqual(report["upgradeAndRollback"]["test"], "pass")
+
+    def test_signed_upgrade_refuses_an_unsigned_archive_before_execution(self):
+        archive, _, manifest = self.fixture.engine_bundle("darwin/arm64")
+        package = self.root / "engine.json"
+        package.write_bytes(release.encoded({"archive": str(archive), "sha256": release.digest(archive),
+                                            "target": "darwin/arm64"}))
+        with (mock.patch.object(macos_release, "native_target"),
+              mock.patch.object(macos_release, "verify_download") as download):
+            with self.assertRaisesRegex(ValueError, "signed standalone"):
+                lifecycle.authenticated_candidate(package, self.root / "unsigned", "darwin-arm64",
+                                                   manifest["version"], manifest["revision"], self.root / "evidence")
+        download.assert_not_called()
 
     def test_standalone_macos_requires_a_signing_policy(self):
         _, _, manifest = self.fixture.engine_bundle("darwin/arm64")

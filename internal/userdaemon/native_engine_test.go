@@ -27,6 +27,8 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 
+	candidateDigest, err := digestFile(ctx, binary)
+	c.Assert(err, qt.IsNil)
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	c.Assert(err, qt.IsNil)
 	parent, err := filepath.EvalSymlinks(os.TempDir())
@@ -69,11 +71,16 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		c.Assert(files, qt.HasLen, 1)
 		c.Assert(files[0].Name(), qt.Equals, filepath.Base(status.Executable))
+		installedDigest, err := digestFile(ctx, status.Executable)
+		c.Assert(err, qt.IsNil)
+		c.Assert(installedDigest, qt.Equals, candidateDigest)
+		verifyInstalledDownload(t, ctx, status.Executable)
 		nativeSemantic(t, ctx, binary, runtimeDir, root)
 		var reply struct {
 			Result struct {
-				Manager manager.Status `json:"manager"`
-				Backend struct {
+				Identity string         `json:"backend"`
+				Manager  manager.Status `json:"manager"`
+				Backend  struct {
 					Engine   string `json:"engine"`
 					Sessions struct {
 						Opened int `json:"opened"`
@@ -88,6 +95,7 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 		}
 		c.Assert(reply.Result.Manager.Limits.MaxContexts, qt.Equals, want.MaxContexts)
 		c.Assert(reply.Result.Manager.Limits.MaxInitializations, qt.Equals, want.MaxInitializations)
+		c.Assert(strings.HasSuffix(reply.Result.Identity, ":sha256:"+candidateDigest), qt.IsTrue)
 		c.Assert(reply.Result.Backend.Engine, qt.Equals, "embedded")
 		c.Assert(reply.Result.Backend.Sessions.Opened > 0, qt.IsTrue)
 	}
@@ -145,7 +153,7 @@ func TestNativePreviousReleaseEngineUpgrade(t *testing.T) {
 	installedDigest, err := digestFile(ctx, upgraded.Executable)
 	c.Assert(err, qt.IsNil)
 	c.Assert(installedDigest, qt.Equals, candidateDigest)
-	verifyNativeInstalledAuthentication(t, ctx, upgraded.Executable)
+	verifyInstalledDownload(t, ctx, upgraded.Executable)
 
 	checkEngine := func() {
 		t.Helper()

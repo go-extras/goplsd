@@ -31,6 +31,26 @@ def stage_package(directory, archive, checksum):
     (directory / "sha256").write_text(checksum + "\n", encoding="ascii")
 
 
+def exercise(go, root, env, manifest):
+    """Run all three CLI modes against the extracted broker, including after signing."""
+    destination = root / "standalone"
+    env = dict(env)
+    env.pop("GOPLSD_TEST_PRIVATE_GOPLS", None)
+    broker = destination / "bin" / ("goplsd.exe" if manifest["goos"] == "windows" else "goplsd")
+    expected = manifest["files"]["bin/" + broker.name]["sha256"]
+    if list(broker.parent.iterdir()) != [broker] or release.digest(broker) != expected:
+        raise SystemExit("Expected the standalone broker alone in bin")
+    env["GOPLSD_TEST_BINARY"] = str(broker)
+    env["GOPLSCACHE"] = str(root / "gopls-cache")
+    log = root / "cli.jsonl"
+    with log.open("wb") as output:
+        result = subprocess.run([go, "test", "-json", "-count=1", "-run", f"^{TEST}$", "./internal/cli"],
+                                cwd=release.ROOT, env=env, stdout=output)
+    if result.returncode or not passed(log):
+        sys.stderr.buffer.write(log.read_bytes())
+        raise SystemExit(f"Standalone {TEST} failed, was skipped or did not run")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default="v0.0.0-engine")
@@ -52,19 +72,7 @@ def main(argv=None):
         manifest = release.extract_archive(Path(package["archive"]), package["sha256"], destination, engine=True)
         if manifest["dirty"] is not False or manifest["revision"] != release.run("git", "rev-parse", "HEAD"):
             raise SystemExit("Standalone engine package must match the clean checkout")
-        broker = destination / "bin" / ("goplsd.exe" if os.name == "nt" else "goplsd")
-        expected = manifest["files"]["bin/" + broker.name]["sha256"]
-        if list(broker.parent.iterdir()) != [broker] or release.digest(broker) != expected:
-            raise SystemExit("Expected the standalone broker alone in bin")
-        env["GOPLSD_TEST_BINARY"] = str(broker)
-        env["GOPLSCACHE"] = str(root / "gopls-cache")
-        log = root / "cli.jsonl"
-        with log.open("wb") as output:
-            result = subprocess.run([go, "test", "-json", "-count=1", "-run", f"^{TEST}$", "./internal/cli"],
-                                    cwd=release.ROOT, env=env, stdout=output)
-        if result.returncode or not passed(log):
-            sys.stderr.buffer.write(log.read_bytes())
-            raise SystemExit(f"Standalone {TEST} failed, was skipped or did not run")
+        exercise(go, root, env, manifest)
         if args.stage:
             stage_package(args.stage, package["archive"], package["sha256"])
         print(f"{TEST} passed on {package['target']} at {manifest['revision']} (ZIP SHA-256 {package['sha256']})")

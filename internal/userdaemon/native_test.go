@@ -158,27 +158,31 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 
 func verifyNativeInstalledAuthentication(t *testing.T, ctx context.Context, executable string) {
 	t.Helper()
+	verifyInstalledDownload(t, ctx, executable)
+	verifyInstalledDownload(t, ctx, filepath.Join(filepath.Dir(executable), "gopls"))
+}
+
+func verifyInstalledDownload(t *testing.T, ctx context.Context, path string) {
+	t.Helper()
 	if os.Getenv("GOPLSD_TEST_MACOS_SIGNING") != "1" {
 		return
 	}
 	c := qt.New(t)
 	c.Assert(runtime.GOOS, qt.Equals, "darwin")
 	const requirement = `anchor apple generic and certificate leaf[subject.OU] = "G663WAP3L2" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and notarized`
-	for _, path := range []string{executable, filepath.Join(filepath.Dir(executable), "gopls")} {
-		// #nosec G204 G702 -- System verification tools inspect only binaries
-		// from this test's owned, explicitly selected installation directory.
-		quarantine := exec.CommandContext(ctx, "/usr/bin/xattr", "-p", "com.apple.quarantine", path)
-		quarantine.WaitDelay = time.Second
-		data, err := quarantine.CombinedOutput()
-		c.Assert(err, qt.IsNil, qt.Commentf("installed executable lost quarantine: %s: %s", path, data))
-		c.Assert(strings.TrimSpace(string(data)), qt.Not(qt.Equals), "")
-		// #nosec G204 G702 -- Requires Apple-issued publisher identity and an
-		// online notarization ticket for the same owned installed executable.
-		verification := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--strict", "--all-architectures", "--verbose=4", "-R="+requirement, "--check-notarization", path)
-		verification.WaitDelay = time.Second
-		data, err = verification.CombinedOutput()
-		c.Assert(err, qt.IsNil, qt.Commentf("installed executable authentication failed: %s: %s", path, data))
-	}
+	// #nosec G204 G702 -- System verification tools inspect only binaries
+	// from this test's owned, explicitly selected installation directory.
+	quarantine := exec.CommandContext(ctx, "/usr/bin/xattr", "-p", "com.apple.quarantine", path)
+	quarantine.WaitDelay = time.Second
+	data, err := quarantine.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("installed executable lost quarantine: %s: %s", path, data))
+	c.Assert(strings.TrimSpace(string(data)), qt.Not(qt.Equals), "")
+	// #nosec G204 G702 -- Requires Apple-issued publisher identity and an
+	// online notarization ticket for the same owned installed executable.
+	verification := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--strict", "--all-architectures", "--verbose=4", "-R="+requirement, "--check-notarization", path)
+	verification.WaitDelay = time.Second
+	data, err = verification.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("installed executable authentication failed: %s: %s", path, data))
 }
 
 func logNativeTaskDefinition(t *testing.T, installDir string) {

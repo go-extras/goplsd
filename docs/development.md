@@ -3389,7 +3389,11 @@ bytes without rebuilding or signing again. The
 provenance. For a standalone package, the same signing and verification
 commands require [explicit engine mode](releases.md#standalone-macos-publisher-checks)
 and check just the broker. The regular CI smoke tests use unsigned standalone
-packages. The signing tests use simulated Apple responses without credentials.
+packages. For signed standalone input, the lifecycle runner verifies
+Apple evidence and reruns the CLI modes against the same extracted file
+before installation. The installation tests check the installed digest,
+the running identity and, for signed packages, quarantine and notarization.
+Script tests simulate Apple responses without credentials.
 
 ## Toolchain and first run
 
