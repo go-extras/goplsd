@@ -197,6 +197,25 @@ compiler, with a 1 MiB record limit and a 128 MiB aggregate limit. Verification
 rechecks the aggregate after concurrent appends. A failed append leaves the
 journal incomplete and prevents reuse of a partial observation. The separate
 `pkg-config` journal retains up to 128 records of at most 64 KiB each.
+The Go tool identifies the compiler by invoking the first word of the
+compiler command. The private adapter forwards that exact probe without
+opening a compilation record. On Linux, an initial shared cgo load can
+overlap up to two build actions per processor, capped at twelve. This is
+limited to the private compiler adapter on hosts with three to eleven
+available processors. An explicit parallelism setting takes precedence.
+
+For native GNU C on Linux, a compiler action can use GCC's dependency
+listing and an object observation in place of another expanded translation
+unit. The broker binds literal include and existence checks to their
+candidate names, and requires the actual dependency file from compilation.
+`TestCompilerInlineAssemblyReport` covers the separate GNU assembler
+report. An ambiguous report or another assembler input requires object
+replay. `TestCompilerSearchProof` covers changed search results before the
+first request and after reuse, including a header seen by `__has_include`
+without an actual include. A new or changed journal entry requires fresh
+verification. Repeated checks run at most four workers per compiler and
+join them before returning.
+
 See [cgo inputs](shared-engine-architecture.md#cgo-inputs) for the observation
 and cache rules.
 `TestEngineNativeDiagnosticsFollowEmbeddedFiles` (#395) starts a keeper while

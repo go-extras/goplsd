@@ -122,7 +122,15 @@ The engine checks actual invocations as well as the resolved profile.
   compiler arguments. Replaying include lookup verifies transitive headers,
   including headers outside the checkout, and detects newly available
   earlier candidates. GCC and Clang driver plans identify indirectly
-  selected tools.
+  selected tools. For supported native GCC installations on Linux, the
+  engine records the search paths and individual candidate names, including
+  absent headers, before compilation. It checks the actual compiler's
+  dependency file and GNU as input report. For a closed set of C inputs
+  this avoids emitting the expanded translation unit twice. A later check
+  can reuse that observation only while the journal, tools, input files
+  and lookup results still match. This covers literal header existence
+  tests even when the file is never included. Unsupported flags and
+  unresolved include expressions cause a replay.
 - Native GNU ld and Apple ld invocations verify the selected libraries
   and earlier search candidates. A successful link requires evidence of
   its inputs. GNU thin archives also verify their referenced members.

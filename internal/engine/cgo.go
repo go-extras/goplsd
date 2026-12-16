@@ -40,6 +40,7 @@ type cgoCompiler struct {
 	variable string
 	command  []string
 	journal  string
+	verifier cgotools.CompilerVerifier
 }
 
 type cgoLauncher struct {
@@ -209,8 +210,9 @@ func (c *cgoInputs) current(ctx context.Context) (bool, error) {
 		case <-ctx.Done():
 			return false, ctx.Err()
 		}
-		for _, compiler := range c.compilers {
-			current, err := cgotools.CompilerCurrent(ctx, compiler.journal, compiler.command)
+		for i := range c.compilers {
+			compiler := &c.compilers[i]
+			current, err := compiler.verifier.Current(ctx, compiler.journal, compiler.command)
 			if err != nil || !current {
 				return false, err
 			}
@@ -251,7 +253,8 @@ func (c *cgoInputs) launcherChanged(ctx context.Context) bool {
 // enabled cgo, and check every adapter, including pkg-config.
 func (c *cgoInputs) toolsUnused() bool {
 	hasCC := false
-	for _, compiler := range c.compilers {
+	for i := range c.compilers {
+		compiler := &c.compilers[i]
 		if !cgotools.JournalUnused(compiler.journal) {
 			return false
 		}

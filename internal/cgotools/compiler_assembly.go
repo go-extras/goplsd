@@ -21,9 +21,10 @@ import (
 // An object observation records the bytes Go will link and the diagnostics
 // of the compiler action.
 type objectObservation struct {
-	Status     int
-	Object     [sha256.Size]byte
-	Diagnostic [sha256.Size]byte
+	Status           int
+	Object           [sha256.Size]byte
+	Diagnostic       [sha256.Size]byte
+	NoAssemblyInputs bool `json:",omitempty"`
 }
 
 func observesAssembly() bool { return runtime.GOOS == "darwin" || runtime.GOOS == "linux" }
@@ -69,6 +70,12 @@ func (c *compilerCall) observeAssembly(ctx context.Context, config compilerConfi
 }
 
 func (c compilerCall) replayAssembly(ctx context.Context, compiler []string, workDir string) error {
+	if c.Assembly.NoAssemblyInputs && c.Preprocessed != nil && c.Preprocessed.Status == 0 &&
+		c.systemAssembler(compiler, workDir) {
+		// The driver plan, preprocessor output and selected files are
+		// checked independently by replay and compilerRecordsCurrent.
+		return nil
+	}
 	output := assemblyOutput(c.Args, workDir)
 	if output < 0 {
 		output = c.inlineOutput(workDir)
@@ -86,7 +93,11 @@ func (c compilerCall) replayAssembly(ctx context.Context, compiler []string, wor
 	if err != nil {
 		return err
 	}
-	if *c.Assembly != observed {
+	// NoAssemblyInputs describes the evidence available for skipping a
+	// replay. A full replay compares the actual object and diagnostics.
+	saved := *c.Assembly
+	saved.NoAssemblyInputs = false
+	if saved != observed {
 		return safefs.ErrChanged
 	}
 	return nil
@@ -118,7 +129,16 @@ func (c compilerCall) assemble(ctx context.Context, compiler []string, workDir s
 		// Replay outputs still go in this invocation's own scratch directory.
 		temp = compilerPreambleDir(workDir)
 	}
-	return c.captureObject(ctx, compiler, flags, object, temp, stdout)
+	report := !replay && c.systemAssembler(compiler, workDir)
+	if report {
+		flags = slices.Insert(slices.Clone(flags), len(flags)-1, "-Xassembler", "--MD", "-Xassembler", filepath.Join(scratch, "as.d"),
+			"-time="+filepath.Join(scratch, "stages"))
+	}
+	result, diagnostics, err := c.captureObject(ctx, compiler, flags, object, temp, stdout)
+	if err == nil && report {
+		result.NoAssemblyInputs = c.assemblerReport(ctx, scratch, object, workDir, result.Status)
+	}
+	return result, diagnostics, err
 }
 
 func (c compilerCall) captureObject(ctx context.Context, compiler, flags []string, output, scratch string, stdout io.Writer) (objectObservation, []byte, error) {
