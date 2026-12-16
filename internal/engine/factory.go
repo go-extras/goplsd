@@ -117,7 +117,7 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 	served := make(chan error, 1)
 	serve := engine.ServeLSP
 	if core, ok := any(engine.core).(keeperServer); ok && f.options.Sharing && subscriptions != nil &&
-		cgo == nil && spec.WorkspaceDisabled && len(spec.ModuleRoots) == 1 && spec.ModuleRoots[0] == spec.Root {
+		spec.WorkspaceDisabled && len(spec.ModuleRoots) == 1 && spec.ModuleRoots[0] == spec.Root {
 		serve = core.ServeKeeper
 	}
 	go func() { served <- serve(serveCtx, server) }()
