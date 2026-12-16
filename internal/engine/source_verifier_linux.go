@@ -11,6 +11,11 @@ import (
 
 type sourcePages struct{}
 
+func sourceHandle(fd int, name string) *os.File {
+	// #nosec G115 -- A successful open returns a nonnegative descriptor.
+	return os.NewFile(uintptr(fd), name)
+}
+
 func sourceFilesystem(fd int) bool {
 	var st unix.Statfs_t
 	if unix.Fstatfs(fd, &st) != nil {

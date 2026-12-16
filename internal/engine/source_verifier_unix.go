@@ -150,7 +150,7 @@ type sourceTree struct {
 	h, guard    hash.Hash
 	moduleCache bool
 	top         [2]string
-	buffer      [11 * 8]byte
+	buffer      [1 + 11*8]byte
 	remaining   int
 }
 
@@ -194,7 +194,7 @@ func (t *sourceTree) write(name []byte, st *unix.Stat_t, depth int) {
 	// #nosec G115 -- The digest preserves signed stat fields as bit patterns.
 	for i, n := range [...]uint64{uint64(st.Dev), st.Ino, uint64(st.Mode), uint64(st.Uid), uint64(st.Gid), uint64(st.Size),
 		uint64(st.Mtim.Sec), uint64(st.Mtim.Nsec), uint64(st.Ctim.Sec), uint64(st.Ctim.Nsec), uint64(len(name))} {
-		binary.LittleEndian.PutUint64(t.buffer[i*8:], n)
+		binary.LittleEndian.PutUint64(t.buffer[1+i*8:], n)
 	}
 	if t.moduleCache && depth >= 0 && depth < len(t.top) {
 		t.top[depth] = string(name)
@@ -205,10 +205,10 @@ func (t *sourceTree) write(name []byte, st *unix.Stat_t, depth int) {
 	// child, including lock, partial and archive files. The directory
 	// timestamps themselves do not affect package selection.
 	if t.moduleCache && depth >= 3 && t.top == [2]string{"cache", "download"} && string(name) == "@v" && st.Mode&unix.S_IFMT == unix.S_IFDIR {
-		t.guard.Write(t.buffer[:])
-		clear(t.buffer[5*8 : 10*8])
+		t.guard.Write(t.buffer[1:])
+		clear(t.buffer[1+5*8 : 1+10*8])
 	}
-	t.h.Write([]byte{1})
+	t.buffer[0] = 1
 	t.h.Write(t.buffer[:])
 	t.h.Write(name)
 }
@@ -228,14 +228,14 @@ func (t *sourceTree) walk(ctx context.Context, parent int, name string, want *un
 	if err != nil {
 		return false
 	}
-	// #nosec G115 -- A successful open returns a nonnegative descriptor.
-	f := os.NewFile(uintptr(fd), name)
+	f := sourceHandle(fd, name)
 	var st unix.Stat_t
 	ok := (depth != 0 || sourceFilesystem(fd)) &&
 		unix.Fstat(fd, &st) == nil && sameDirectory(&st, want) &&
 		t.read(ctx, f, fd, want, depth) &&
 		unix.Fstat(fd, &st) == nil && sameDirectory(&st, want) &&
 		unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && sameDirectory(&st, want)
-	t.h.Write([]byte{0})
+	t.buffer[0] = 0
+	t.h.Write(t.buffer[:1])
 	return f.Close() == nil && ok
 }
