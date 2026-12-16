@@ -110,7 +110,7 @@ func TestIndexedCloseOutlivesWaiter(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(waiterErr, qt.ErrorIs, context.Canceled)
 	c.Assert(joinedEarly, qt.IsFalse)
-	c.Assert(session.snapshot.Load().generation == previous.generation, qt.IsFalse)
+	c.Assert(session.snapshot.Load().generation, qt.Not(qt.Equals), previous.generation)
 	select {
 	case <-session.Done():
 	case <-time.After(5 * time.Second):
@@ -122,9 +122,9 @@ func TestIndexedCloseOutlivesWaiter(t *testing.T) {
 	c.Assert(session.Close(ctx), qt.IsNil)
 	session.pool.mu.Lock()
 	defer session.pool.mu.Unlock()
-	c.Assert(len(session.pool.groups), qt.Equals, 0)
+	c.Assert(session.pool.groups, qt.HasLen, 0)
 	c.Assert(session.group.users, qt.Equals, 0)
-	c.Assert(len(session.group.sessions), qt.Equals, 0)
+	c.Assert(session.group.sessions, qt.HasLen, 0)
 }
 
 // A terminal release error must not strand every caller waiting on Done.
@@ -144,6 +144,6 @@ func TestIndexedCloseReportsMissingGeneration(t *testing.T) {
 	c.Assert(session.Close(ctx), qt.ErrorIs, semanticindex.ErrStaleGeneration)
 	session.pool.mu.Lock()
 	defer session.pool.mu.Unlock()
-	c.Assert(len(session.pool.groups), qt.Equals, 0)
+	c.Assert(session.pool.groups, qt.HasLen, 0)
 	c.Assert(session.group.users, qt.Equals, 0)
 }

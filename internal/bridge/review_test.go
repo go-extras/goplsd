@@ -347,7 +347,7 @@ func TestBorrowedTimeoutLeavesTheConnectionUsable(t *testing.T) {
 	c.Assert(call().IsError, qt.IsFalse)
 	c.Assert(b.calls, qt.Equals, 2)
 	c.Assert(router.released.Load(), qt.Equals, int32(0))
-	c.Assert(errors.Is(conn.release(), timeout), qt.IsTrue)
+	c.Assert(conn.release(), qt.ErrorIs, timeout)
 	c.Assert(router.released.Load(), qt.Equals, int32(1))
 	c.Assert(lease.releases, qt.Equals, 1)
 }
@@ -361,7 +361,7 @@ func TestTemporaryLeaseFailureStillInvalidatesBinding(t *testing.T) {
 	conn.releaseTemporary(&timedOutLease{releaseErr: err})
 	conn.releaseTemporary(&timedOutLease{releaseErr: contract.NewError(contract.CodeTimeout, contract.Identity{}, nil)})
 	_, got := conn.get(t.Context())
-	c.Assert(errors.Is(got, err), qt.IsTrue)
+	c.Assert(got, qt.ErrorIs, err)
 }
 
 func (o *recordingObserver) Request(_, _, _ string, _ manager.Metadata, _ time.Duration, err error) {
