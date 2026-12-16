@@ -1620,15 +1620,19 @@ def add_candidate_options(parser):
     parser.add_argument("--sha256", help="expected SHA-256 of the standalone archive")
 
 
-def validate_candidate_options(parser, args):
+def check_candidate_flags(parser, args):
     acceptance_suite.validate_engine_options(parser, args)
     native = (args.broker, args.backend, args.manifest)
     if args.engine:
         if any(native) or not args.archive or not args.sha256:
             parser.error("--engine requires --archive and --sha256 and forbids --broker, --backend and --backend-manifest")
-    else:
-        if not all(native) or args.archive is not None or args.sha256 is not None:
-            parser.error("native runs require --broker, --backend and --backend-manifest and take no archive")
+    elif not all(native) or args.archive is not None or args.sha256 is not None:
+        parser.error("native runs require --broker, --backend and --backend-manifest and take no archive")
+
+
+def validate_candidate_options(parser, args):
+    check_candidate_flags(parser, args)
+    if not args.engine:
         args.go = scale.resolve_go(scale.absolute_program(args.go))
         args.manifest = args.manifest.resolve(strict=True)
 

@@ -17,13 +17,17 @@ rules are those of acceptance_hugo.py and acceptance_prometheus.py, whose
 helpers this driver reuses; each acceptance criterion of #249 is reduced from
 named cells.
 
+With --engine, the standalone archive supplies the only candidate executable.
+The private gopls is used exclusively as an oracle. Both service lifetimes
+must use the embedded engine from that archive with no gopls child.
+
 With --calibrate the driver never starts goplsd. It measures the budgeted
 metrics with each profile's independent private gopls on the same prepared
 inputs and freezes the performance budget for the candidate digest.
 """
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -51,6 +55,7 @@ import acceptance_verdict
 import oracle_test_scope
 import scale
 import scale_indexed_mcp
+import scale_request_path
 import shared_index_oracle as oracle
 
 
@@ -250,9 +255,9 @@ def check_catalog():
     return recipes
 
 
-def expected_routes(recipe, ids):
+def expected_routes(recipe, ids, engine_arm=False):
     """What each frontend must do with a profile's probes, as the campaign suite expects it."""
-    return {frontend: acceptance_suite.expected_probes(ids, frontend, recipe)
+    return {frontend: acceptance_suite.expected_probes(ids, frontend, recipe, engine_arm)
             for frontend in ("indexed", "hybrid", "lsp")}
 
 
@@ -635,7 +640,8 @@ def bind_profile(args, prepared, repository, scope_path, oracle_path, work, host
     return SimpleNamespace(name=name, spec=spec, record=record,
                            queries=[query for query in queries if query["id"] not in refused], refusals=refusals,
                            expected={key: value for key, value in record["answers"].items() if key not in refused},
-                           routes=expected_routes(recipe, [query["id"] for query in selected]),
+                           routes=expected_routes(recipe, [query["id"] for query in selected],
+                                                  getattr(args, "engine", False)),
                            frontend=primary_frontend(spec), env=env, fixed=fixed, patterns=patterns, files=files,
                            nestedModules=nested_module_evidence(repository, files),
                            version=version, cache=cache, ownCache=cache, aliases=dict(scope.selected_aliases),
@@ -752,7 +758,27 @@ def oracle_header_states(args, root, profile, work):
 
 
 class Story(prometheus.Story):
-    """One daemon serving pure-go through the index and both cgo profiles through hybrid native routing."""
+    """One daemon serving pure-go through the index and both cgo profiles through hybrid routing."""
+
+    def check_engine(self, lifetime, phase):
+        try:
+            navigation.require_engine_command(self.daemon.args)
+            status = scale_request_path.control(self.args, self.directory, self.env, "status")
+            check = navigation.verify_engine_session(status, navigation.process_tree(self.daemon.pid))
+            if check["candidateSHA256"] != self.args.candidate_sha256:
+                raise ValueError("the running engine differs from the standalone archive")
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            raise navigation.CandidateFailure(f"lifetime {lifetime} {phase}: {error}") from error
+        self.result.setdefault("engineChecks", []).append(dict(check, lifetime=lifetime, phase=phase))
+
+    @contextmanager
+    def service(self, number):
+        with super().service(number) as owner:
+            if self.args.engine:
+                self.check_engine(number, "start")
+            yield owner
+            if self.args.engine:
+                self.check_engine(number, "finish")
 
     # Views and clients.
 
@@ -774,7 +800,8 @@ class Story(prometheus.Story):
         peer = self.clients[view.label].peer if peer is None else peer
         try:
             return navigation.mcp_answers(peer, view.profile, view.frontend, view.scope, view.files, view.root,
-                                          view.queries if queries is None else queries, trace)
+                                          view.queries if queries is None else queries, trace,
+                                          navigation.fallback_engine(self.args.engine))
         except ValueError as error:
             code = native_failure(error)
             if code is None:
@@ -800,7 +827,7 @@ class Story(prometheus.Story):
                 "runtime": trace.record()}
 
     def lsp_answers(self, view):
-        """Ask every query of a view through `goplsd lsp`, which forwards to the native backend."""
+        """Ask every query of a view through the candidate's editor connection."""
         deadline = time.monotonic() + self.args.timeout
         command = [self.args.broker, "lsp", "--root", view.root, "--runtime-dir", self.directory, "--profile",
                    view.registered]
@@ -1507,7 +1534,6 @@ def calibrated_values(samples):
 
 
 def calibrate(args, work, result):
-    result["candidateSHA256"] = scale.digest(args.broker)
     prepared = args.prepared.resolve(strict=True)
     repository = (prepared / "repository").resolve(strict=True)
     result["system"] = dict(runtime.observed_system(args.go, repository), goVersion=scale.run(args.go, "version"))
@@ -1561,14 +1587,11 @@ def calibration_main(args):
               "scope": "independent private gopls calibration", "startedAt": datetime.now(timezone.utc).isoformat(),
               "samples": {}}
     try:
-        result["inputs"] = tailscale.input_digests(args)
         if args.budget_output.exists() or not args.budget_output.parent.is_dir():
             raise Blocked("--budget-output must name a new file in an existing directory; "
                           "a frozen budget is never replaced")
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
-        args.manifest = args.manifest.resolve(strict=True)
-        with tempfile.TemporaryDirectory(prefix="si-geth-calibration-", ignore_cleanup_errors=True) as directory:
-            calibrate(args, Path(directory).resolve(), result)
+        with bound_candidate(args, result) as work:
+            calibrate(args, work, result)
         result["measured"] = calibrated_values(result["samples"])
         result.update(status="PASS", stage="complete")
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -1601,10 +1624,7 @@ def parse_args(argv):
                         help="a prepared profile's scope.json; repeat once per profile")
     parser.add_argument("--oracle", type=Path, action="append", required=True,
                         help="the campaign-oracle result for the --scope in the same position")
-    parser.add_argument("--broker", type=scale.absolute_program, required=True,
-                        help="the candidate goplsd; with --calibrate only its digest is recorded")
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    restart.add_candidate_options(parser)
     parser.add_argument("--go", default="go")
     parser.add_argument("--budget", type=Path, help="a performance budget frozen for this candidate")
     parser.add_argument("--calibrate", action="store_true",
@@ -1627,7 +1647,12 @@ def parse_args(argv):
             parser.error("--calibrate needs --budget-output, a file other than --output")
     elif args.budget_output or args.log_dir is None:
         parser.error("--budget-output needs --calibrate, and a candidate run needs --log-dir")
-    overwritten = prometheus.overwritten_inputs(args)
+    restart.check_candidate_flags(parser, args)
+    inputs = args
+    if args.engine:
+        inputs = SimpleNamespace(**vars(args))
+        inputs.broker, inputs.backend, inputs.manifest = args.archive, args.oracle_backend, args.oracle_backend_manifest
+    overwritten = prometheus.overwritten_inputs(inputs)
     if overwritten:
         parser.error(", ".join("--" + name.replace("_", "-") for name in overwritten) + " must not name an input file")
     repository = (args.prepared / "repository").resolve()
@@ -1638,6 +1663,22 @@ def parse_args(argv):
     return args
 
 
+@contextmanager
+def bound_candidate(args, result):
+    """Keep the isolated broker alive through the final integrity check, including during calibration."""
+    with tempfile.TemporaryDirectory(prefix="si-geth-", ignore_cleanup_errors=True) as directory:
+        work = Path(directory).resolve()
+        if not args.engine:
+            result["inputs"] = tailscale.input_digests(args)
+            args.go = scale.resolve_go(scale.absolute_program(args.go))
+            args.manifest = args.manifest.resolve(strict=True)
+        restart.bind_candidate(args, work, result)
+        if args.engine:
+            result["inputs"] = tailscale.input_digests(args)
+        yield work
+        restart.verify_candidate(args, result)
+
+
 def main(argv):
     args = parse_args(argv)
     if args.calibrate:
@@ -1645,14 +1686,11 @@ def main(argv):
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               "cells": {}}
     try:
-        result["inputs"] = tailscale.input_digests(args)
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
-        args.manifest = args.manifest.resolve(strict=True)
-        args.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
-        args.log_dir.mkdir(parents=True)
-        args.frontend, args.extended, args.mode = "indexed", True, "wall"
-        with tempfile.TemporaryDirectory(prefix="si-geth-", ignore_cleanup_errors=True) as directory:
-            run(args, Path(directory).resolve(), result)
+        with bound_candidate(args, result) as work:
+            args.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
+            args.log_dir.mkdir(parents=True)
+            args.frontend, args.extended, args.mode = "indexed", True, "wall"
+            run(args, work, result)
         result["stage"] = "complete"
     except navigation.CandidateFailure as error:
         result.update(reason=str(error), productFailure=True)
@@ -1669,8 +1707,9 @@ def main(argv):
         status = "BLOCKED"
     profile_catalog = safe_entry_digest(profiles.PROFILES)
     query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
+    result.setdefault("candidateSHA256", safe_digest(args.broker))
     result.update(status=status, criteria=criteria, corpus=CORPUS, sourceRevision=REVISION,
-                  candidateSHA256=safe_digest(args.broker), driverSHA256=safe_digest(Path(__file__)),
+                  driverSHA256=safe_digest(Path(__file__)),
                   profileCatalogSHA256=profile_catalog, queryCatalogSHA256=query_catalog)
     return 0 if tailscale.save_result(args.output, result) and status == "PASS" else 1
 

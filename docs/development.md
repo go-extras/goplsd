@@ -2406,6 +2406,23 @@ python3 scripts/acceptance_go_ethereum.py --prepared "$prepared" \
   --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
 ```
 
+To qualify the embedded engine on the same three profiles, replace the
+`--broker`, `--backend`, and `--backend-manifest` line in **both** commands
+with the following options.
+
+```sh
+  --engine --archive "$archive" --sha256 "$sha256" \
+  --oracle-backend "$backend" --oracle-backend-manifest "$backend_manifest" \
+```
+
+The driver verifies a clean standalone package and runs its broker in a
+directory of its own. Only the independent oracle uses the private gopls.
+The `engineChecks` records bind the running broker to the archive and check
+for a gopls child at the start and end of both service lifetimes. Strict
+indexing must still refuse both cgo profiles. Hybrid navigation must report
+`goplsd-engine` for their accepted probes and `shared-index` for pure Go.
+Freeze a new budget for this broker before measuring it.
+
 `scripts/acceptance_cilium.py` (#247) checks Cilium's vendored dependency
 graph and committed generated Go in one owned service. Pass the `linux-vendor`
 scope and oracle pair, prepared with `--native-preflight`. The profile is

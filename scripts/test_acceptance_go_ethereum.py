@@ -4,6 +4,7 @@ from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -500,6 +501,108 @@ class ReductionTests(unittest.TestCase):
         self.assertEqual(counted["frontendByProfile"][geth.CGO], "hybrid")
         self.assertEqual((counted["refused"], counted["answeredWhereRefusalWasRequired"], counted["fallbacks"]),
                          (3, 1, 1))
+
+
+class EmbeddedTests(unittest.TestCase):
+    def test_only_accepted_native_routes_switch_engine(self):
+        for name, recipe in geth.check_catalog().items():
+            native = geth.expected_routes(recipe, list(answers(name)))
+            engine = geth.expected_routes(recipe, list(answers(name)), engine_arm=True)
+            for frontend, probes in native.items():
+                want = {key: dict(item, engine="goplsd-engine") if item.get("engine") == "native-gopls" else item
+                        for key, item in probes.items()}
+                self.assertEqual(engine[frontend], want)
+            if name in (geth.CGO, geth.CKZG):
+                self.assertEqual(geth.admission_code(engine), geth.INDEX_PROFILE_CODE)
+                self.assertEqual(geth.route_engine(engine["hybrid"]), "goplsd-engine")
+
+    def test_cgo_navigation_proves_which_engine_served_it(self):
+        profile = dict(cgo=True, hybridIndexAvailable=False, target="linux/amd64", tags=["ckzg"], indexTests=False)
+        scope = dict(testScope="native-workspace", savedFiles=True, cgoEnabled=True,
+                     goos="linux", goarch="amd64", buildTags=["ckzg"])
+        observed = dict(profileKey="profile", identity=dict(contextId="context", backendEpoch=1, generation=2),
+                        engine="goplsd-engine", coverage="native-workspace", scope=scope)
+        geth.navigation.verify_navigation_context(profile, "hybrid", observed, "goplsd-engine")
+        for other in ("native-gopls", "shared-index"):
+            with self.assertRaisesRegex(ValueError, "engine or coverage"):
+                geth.navigation.verify_navigation_context(profile, "hybrid", dict(observed, engine=other), "goplsd-engine")
+        with self.assertRaisesRegex(ValueError, "engine or coverage"):
+            geth.navigation.verify_navigation_context(profile, "hybrid", observed)
+
+    def test_restart_rechecks_the_running_binary_and_topology(self):
+        story = object.__new__(geth.Story)
+        story.args = SimpleNamespace(engine=True, candidate_sha256="c" * 64)
+        story.directory, story.env, story.result = Path("runtime"), {}, {}
+        story.daemon = SimpleNamespace(pid=77, args=["broker", "serve", "--engine", "--share-packages"])
+        build = "embedded:github.com/go-extras/golang-tools/gopls@v0.25.0-goplsd.2:go1.27.5:sha256:" + "c" * 64
+        status = {"backend": build, "backendProcesses": {"engine": "embedded"}}
+        with patch.object(geth.prometheus.Story, "service"), \
+                patch.object(geth.scale_request_path, "control", return_value=status), \
+                patch.object(geth.navigation, "process_tree", return_value=[]) as children:
+            with story.service(1):
+                pass
+            with self.assertRaisesRegex(geth.navigation.CandidateFailure, "lifetime 2 finish"):
+                with story.service(2):
+                    children.return_value = [(23, "gopls")]
+            self.assertEqual([(row["lifetime"], row["phase"]) for row in story.result["engineChecks"]],
+                             [(1, "start"), (1, "finish"), (2, "start")])
+            children.return_value = []
+            story.args.candidate_sha256 = "a" * 64
+            with self.assertRaisesRegex(geth.navigation.CandidateFailure, "differs from"):
+                with story.service(2):
+                    self.fail("admitted a different broker")
+
+    def test_archive_and_oracle_are_separate_and_checked_after_work(self):
+        import test_release
+
+        fixture = test_release.ReleaseTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        archive, _, manifest = fixture.engine_bundle()
+        argv = ["--prepared", str(archive.parent), "--scope", "scope.json", "--oracle", "oracle.json",
+                "--engine", "--archive", str(archive), "--sha256", geth.scale.digest(archive),
+                "--oracle-backend", sys.executable, "--oracle-backend-manifest", __file__,
+                "--go", sys.executable, "--log-dir", "logs", "--output", "result.json"]
+        args, result = geth.parse_args(argv), {}
+        with patch.object(geth.scale, "resolve_go", side_effect=lambda path: path), \
+                patch.object(geth.runtime, "observed_system", return_value={"target": "linux/amd64"}):
+            with self.assertRaisesRegex(geth.restart.Blocked, "candidateSHA256"):
+                with geth.bound_candidate(args, result):
+                    self.assertEqual(result["arm"], "shared-engine")
+                    self.assertEqual(result["candidateSHA256"], manifest["files"]["bin/goplsd"]["sha256"])
+                    self.assertEqual(result["backendSHA256"], geth.scale.digest(Path(sys.executable)))
+                    self.assertEqual(list(args.broker.parent.iterdir()), [args.broker])
+                    args.broker.write_bytes(b"replaced")
+        self.assertFalse(args.broker.exists())
+        for extra in (["--backend", sys.executable], ["--output", str(archive)], ["--output", __file__]):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                geth.parse_args([*argv, *extra])
+
+
+@unittest.skipUnless(os.environ.get("GOPLSD_TEST_ENGINE_ARCHIVE"), "requires a standalone engine archive")
+class PackagedRoutingTests(unittest.TestCase):
+    def test_both_lifetimes_serve_the_same_archive_without_gopls(self):
+        archive = Path(os.environ["GOPLSD_TEST_ENGINE_ARCHIVE"]).resolve(strict=True)
+        backend = Path(os.environ["GOPLSD_TEST_PRIVATE_GOPLS"]).resolve(strict=True)
+        args = geth.parse_args([
+            "--prepared", str(archive.parent), "--scope", "scope.json", "--oracle", "oracle.json",
+            "--engine", "--archive", str(archive), "--sha256", geth.scale.digest(archive),
+            "--oracle-backend", str(backend), "--oracle-backend-manifest", str(backend) + ".manifest.json",
+            "--go", os.environ.get("GO", "go"), "--log-dir", "logs", "--output", "result.json",
+        ])
+        result = {"cells": {}}
+        with geth.bound_candidate(args, result) as work, geth.restart.owned_runtime() as runtime:
+            args.mode, args.extended, args.log_dir = "wall", True, work / "logs"
+            args.log_dir.mkdir()
+            story = geth.Story(args, work, work, {}, {}, {}, result)
+            story.directory = runtime
+            for n in (1, 2):
+                with story.service(n):
+                    pass
+        self.assertEqual(len(result["engineChecks"]), 4)
+        for check in result["engineChecks"]:
+            self.assertEqual(check["candidateSHA256"], result["candidateSHA256"])
+            self.assertEqual(check["backendProcesses"], [])
 
 
 class ParsingTests(unittest.TestCase):

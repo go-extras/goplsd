@@ -267,7 +267,7 @@ def verify_mcp_catalog(catalog, profile, frontend, native_reference=None):
     return catalog["tools"]
 
 
-def verify_navigation_context(profile, frontend, observed):
+def verify_navigation_context(profile, frontend, observed, fallback=NATIVE_ENGINE):
     native_hybrid = frontend == "hybrid" and not profile.get("hybridIndexAvailable", True)
     if not isinstance(observed, dict) or not isinstance(observed.get("scope"), dict):
         raise ValueError("MCP navigation reports a different source profile")
@@ -280,7 +280,7 @@ def verify_navigation_context(profile, frontend, observed):
             or tags is not None and (not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags))
             or sorted(tags or []) != sorted(profile["tags"])):
         raise ValueError("MCP navigation reports a different source profile")
-    engine = "native-gopls" if native_hybrid else "shared-index"
+    engine = fallback if native_hybrid else "shared-index"
     if observed.get("engine") != engine or native_hybrid and observed.get("coverage") != "native-workspace":
         raise ValueError("MCP navigation reports a different engine or coverage")
     identity = observed.get("identity")
@@ -290,19 +290,19 @@ def verify_navigation_context(profile, frontend, observed):
         raise ValueError("MCP navigation lacks profile or generation provenance")
 
 
-def navigation_context(profile, frontend, payload, response):
+def navigation_context(profile, frontend, payload, response, fallback=NATIVE_ENGINE):
     import scale_indexed_mcp
 
     context = response["_meta"][scale_indexed_mcp.CONTEXT_META]
     observed = {"engine": payload["engine"], "profileKey": context.get("profileKey"),
                 "identity": context.get("identity"), "scope": payload["scope"]}
-    if payload["engine"] == "native-gopls":
+    if payload["engine"] == fallback:
         observed["coverage"] = payload.get("coverage")
-    verify_navigation_context(profile, frontend, observed)
+    verify_navigation_context(profile, frontend, observed, fallback)
     return observed
 
 
-def mcp_answers(peer, profile, frontend, scope, selected, root, queries, trace):
+def mcp_answers(peer, profile, frontend, scope, selected, root, queries, trace, fallback=NATIVE_ENGINE):
     import scale_indexed_mcp
 
     client = scale_indexed_mcp.IndexedMCP(peer, root, scale_indexed_mcp.INDEXED, profile["target"])
@@ -324,12 +324,12 @@ def mcp_answers(peer, profile, frontend, scope, selected, root, queries, trace):
                                   {"name": tool_prefix + operation, "arguments": arguments}, probe=spec["id"])
             if native_hybrid:
                 payload = response.get("structuredContent", {})
-                if response.get("isError") or payload.get("engine") != "native-gopls" or payload.get("coverage") != "native-workspace":
+                if response.get("isError") or payload.get("engine") != fallback or payload.get("coverage") != "native-workspace":
                     error = response.get("_meta", {}).get(scale_indexed_mcp.ERROR_META, {}).get("code", "unknown")
                     raise ValueError(f"native-workspace hybrid query did not succeed: {error}")
             else:
                 payload = client.decode_call(response)
-            observed = navigation_context(profile, frontend, payload, response)
+            observed = navigation_context(profile, frontend, payload, response, fallback)
             if provenance is not None and provenance != observed:
                 raise ValueError("indexed profile or generation changed during the saved-file replay")
             provenance = observed

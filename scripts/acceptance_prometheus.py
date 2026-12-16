@@ -662,8 +662,9 @@ class Story(tailscale.Story):
             payload = response.get("structuredContent") or {}
             code = (response.get("_meta") or {}).get(scale_indexed_mcp.ERROR_META, {}).get("code")
             refused = response.get("isError") is True and not payload.get("locations")
+            fallback = payload.get("engine") in (navigation.NATIVE_ENGINE, navigation.EMBEDDED_ENGINE)
             rows[operation] = {"outcome": "REFUSED" if refused else "ACCEPTED", "errorCode": code,
-                               "fallback": payload.get("engine") == "native-gopls"}
+                               "fallback": fallback}
         outcome = next(iter(rows.values()))
         if any(row != outcome for row in rows.values()):
             outcome = {"outcome": "MIXED", "errorCode": None, "fallback": any(row["fallback"] for row in rows.values())}

@@ -111,12 +111,14 @@ def prepare_oracle(args, go, prepared, profile, work, evidence, *, native_prefli
     return scope, native, preparation
 
 
-def expected_probes(queries, frontend, recipe):
+def expected_probes(queries, frontend, recipe, engine_arm=False):
     admission = recipe.get("indexedAdmission")
     if frontend == "indexed" and admission:
         return {"profile-admission": {"outcome": "REFUSE", "errorCode": admission}}
     native_only = admission and frontend in ("lsp", "hybrid")
     engine = "native-gopls" if native_only else FRONTENDS[frontend]
+    if engine == "native-gopls":
+        engine = acceptance_navigation.fallback_engine(engine_arm)
     outcome = "NATIVE_ONLY" if native_only else "ACCEPT"
     probes = {query: {"outcome": outcome, "engine": engine} for query in queries}
     if frontend in ("indexed", "hybrid"):
