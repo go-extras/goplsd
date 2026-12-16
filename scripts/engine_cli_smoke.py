@@ -18,7 +18,7 @@ def passed(log):
     outcomes, failures = release.test_outcomes([log])
     package = "github.com/go-extras/goplsd/internal/cli"
     return not failures and all(outcomes.get((package, test)) == ["pass"]
-                                for test in (TEST, TEST + "/isolated", TEST + "/shared"))
+                                for test in (TEST, TEST + "/default", TEST + "/isolated", TEST + "/shared"))
 
 
 def main():

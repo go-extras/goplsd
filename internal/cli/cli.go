@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -57,9 +56,10 @@ Commands:
 Common flags: --runtime-dir PATH --json
 MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi | --indexed | --hybrid
 LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
-serve requires --backend PATH --backend-manifest PATH, or --engine to run the
-embedded gopls core without a backend (experimental; --share-packages shares
-type-checked packages between worktrees); accepts --go PATH and --config-dir PATH. --no-artifact-store disables persistent artifacts.
+serve uses the embedded gopls core and shares package analysis by default.
+--share-packages=false isolates analysis. --backend PATH --backend-manifest PATH
+selects the private backend explicitly. --go PATH and --config-dir PATH select
+the SDK and registry. --no-artifact-store disables persistent artifacts.
 --max-inventory-bytes sets the per-context inventory budget in bytes.
 daemon --help describes optional login services.
 Documentation: https://github.com/go-extras/goplsd/tree/master/docs
@@ -127,17 +127,6 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 	}
 	if operation == "serve" {
-		switch {
-		case opt.embedded && (opt.backend != "" || opt.manifest != ""):
-			return fail(stderr, errors.New("serve --engine does not use --backend or --backend-manifest"), exitUsage)
-		case !opt.embedded && opt.sharePackages:
-			return fail(stderr, errors.New("--share-packages requires --engine"), exitUsage)
-		case !opt.embedded && (opt.backend == "" || opt.manifest == ""):
-			return fail(stderr, errors.New("serve requires --backend and --backend-manifest, or --engine"), exitUsage)
-		}
-		if !opt.embedded || (opt.sharePackages && runtime.GOOS == "linux") {
-			tuneServiceGC(os.LookupEnv)
-		}
 		limits := manager.DefaultOptions()
 		limits.MaxContexts = opt.maxContexts
 		limits.MaxInitializations = opt.maxInitializing
@@ -169,12 +158,10 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 			ArtifactStore: opt.artifactStore, DisableArtifactStore: opt.noArtifactStore,
 		}
 		if opt.embedded {
-			if opt.sharePackages {
-				restore := limitSharedParallelism()
-				defer restore()
-			}
 			err = service.RunEmbedded(ctx, config, opt.sharePackages)
 		} else {
+			restore := service.TuneServiceGC()
+			defer restore()
 			err = service.Run(ctx, config, supervisor.Options{RuntimeDir: opt.runtimeDir, Executable: opt.backend, Manifest: opt.manifest, MaxBackends: opt.maxBackends})
 		}
 		if err != nil {
@@ -243,6 +230,30 @@ func known(operation string) bool {
 	}
 }
 
+// Explicit flags distinguish a missing path from the default mode. Do not
+// select the embedded engine when one half of a backend pair is missing.
+func explicitFlags(flags *flag.FlagSet) map[string]bool {
+	set := make(map[string]bool)
+	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	return set
+}
+
+func engineMode(set map[string]bool, engine, sharing bool, backend, manifest string) (bool, bool, error) {
+	native := set["backend"] || set["backend-manifest"]
+	if !set["engine"] {
+		engine = !native
+	}
+	switch {
+	case engine && native:
+		return false, false, errors.New("embedded engine does not use --backend or --backend-manifest")
+	case !engine && sharing:
+		return false, false, errors.New("--share-packages requires the embedded engine")
+	case !engine && (backend == "" || manifest == ""):
+		return false, false, errors.New("private backend mode requires --backend and --backend-manifest")
+	}
+	return engine, engine && (!set["share-packages"] || sharing), nil
+}
+
 func parse(operation string, args []string) (options, error) {
 	opt := options{}
 	cache, err := os.UserCacheDir()
@@ -260,8 +271,8 @@ func parse(operation string, args []string) (options, error) {
 	fs.StringVar(&opt.goPath, "go", "go", "Go executable")
 	fs.StringVar(&opt.backend, "backend", "", "qualified private gopls executable")
 	fs.StringVar(&opt.manifest, "backend-manifest", "", "matching private backend manifest")
-	fs.BoolVar(&opt.embedded, "engine", false, "serve with the embedded gopls core instead of a backend (experimental)")
-	fs.BoolVar(&opt.sharePackages, "share-packages", false, "with --engine, share type-checked packages between worktrees")
+	fs.BoolVar(&opt.embedded, "engine", false, "serve with the embedded gopls core (default)")
+	fs.BoolVar(&opt.sharePackages, "share-packages", false, "share type-checked packages between worktrees (enabled by default in the embedded engine)")
 	fs.StringVar(&opt.root, "root", "", "explicit workspace root")
 	fs.StringVar(&opt.contextID, "context", "", "explicit context identity")
 	fs.StringVar(&opt.editorSession, "editor-session", "", "explicit live editor attachment handle")
@@ -298,6 +309,22 @@ func parse(operation string, args []string) (options, error) {
 	}
 	if fs.NArg() != 0 {
 		return opt, errors.New("unexpected positional arguments; use --root or --id")
+	}
+	if operation == "serve" {
+		set := explicitFlags(fs)
+		opt.embedded, opt.sharePackages, err = engineMode(set, opt.embedded, opt.sharePackages, opt.backend, opt.manifest)
+		if err != nil {
+			return opt, err
+		}
+		if opt.sharePackages {
+			shared := manager.SharedOptions()
+			if !set["max-contexts"] {
+				opt.maxContexts = shared.MaxContexts
+			}
+			if !set["max-initializing"] {
+				opt.maxInitializing = min(opt.maxContexts, shared.MaxInitializations)
+			}
+		}
 	}
 	if operation == "serve" && (opt.maxInventoryBytes <= 0 || opt.maxInventoryBytes == math.MaxInt64) {
 		return opt, errors.New("--max-inventory-bytes must be positive and below the maximum signed 64-bit integer")

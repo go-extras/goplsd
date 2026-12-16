@@ -421,6 +421,9 @@ func (m *Manager) Run(ctx context.Context, diagnostics io.Writer) (err error) {
 	}
 	config := service.Config{RuntimeDir: state.RuntimeDir, ConfigDir: state.ConfigDir, Go: state.Go, InstanceID: state.Label, Environment: slices.Clone(state.Environment), Limits: manager.DefaultOptions(), Logger: slog.New(slog.NewJSONHandler(diagnostics, nil))}
 	if state.Active.embedded() {
+		if state.Active.sharePackages() {
+			config.Limits = manager.SharedOptions()
+		}
 		return service.RunEmbedded(ctx, config, state.Active.sharePackages())
 	}
 	return service.Run(ctx, config, supervisor.Options{RuntimeDir: state.RuntimeDir, Executable: m.binary(state.Active, "gopls"), Manifest: m.binary(state.Active, "backend.json"), MaxBackends: 4})

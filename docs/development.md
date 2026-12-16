@@ -20,11 +20,11 @@ Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
 Unless `GOGC` is set, the broker sets its garbage collection target to 50
-when supervising native backends and when running
-`serve --engine --share-packages` on Linux. This limits heap growth between
+for foreground native backends and for the shared engine on Linux, including
+the installed shared service. This limits heap growth between
 collections while the broker holds indexes for multiple worktrees. Other
 embedded configurations and child processes keep their runtime defaults.
-On macOS arm64, `serve --engine --share-packages` limits the broker to ten
+On macOS arm64, the shared engine limits the broker to ten
 simultaneously executing Go threads unless `GOMAXPROCS` is set. This bounds
 parallel work during garbage collection and checkout scans when another
 worktree joins a busy broker. It leaves smaller limits and the environment
@@ -186,9 +186,8 @@ a `go:embed` pattern matches nothing, then requires native diagnostics to
 drop and restore `no matching files found` as the file is created and
 deleted, and an unselected file in the same directory to keep the keeper.
 `TestEmbeddedInputChangeRebuildsNativeKeeper` in `internal/manager` checks the
-same split between rebuild and source-only reconciliation. `serve
---engine` selects the engine in production (see the
-[runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
+same split between rebuild and source-only reconciliation. `serve` starts
+the [shared engine](runtime.md#embedded-engine) by default. A backend restart
 drains the shard and starts a new epoch with a fresh engine.
 `TestEmbeddedBuildIdentity` and `TestEmbeddedCacheMigration` check the
 [cache boundary](shared-engine-architecture.md#cache-compatibility-across-updates)
@@ -196,7 +195,8 @@ for the embedded engine. The MCP store tests use the same factory identity
 as the production service.
 To build and extract a standalone candidate, follow the
 [engine package checks](releases.md#standalone-engine-candidates).
-`daemon install --engine` and `daemon update --engine` stage just the broker.
+`daemon install` and `daemon update` stage just the broker by default.
+Passing a backend and manifest selects the private backend explicitly.
 `TestNativeInstalledEngineWithoutBackend` covers the installed engine's MCP
 path and checks that update and rollback restore the selected sharing mode. Release
 bundles accept exactly the module-version replacements in `go.mod`, never a

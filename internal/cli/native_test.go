@@ -39,12 +39,15 @@ func TestNativeCLIStdio(t *testing.T) {
 	runCLIStdio(t, []string{"--backend", backend, "--backend-manifest", backend + ".manifest.json"})
 }
 
-// serve --engine runs the same workflow with the embedded core and no
-// backend executable.
+// The standalone package must serve MCP and LSP without a backend executable.
 func TestEngineCLIStdio(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		t.Setenv("PATH", os.Getenv("PATH"))
+		runCLIStdio(t, nil)
+	})
 	t.Run("isolated", func(t *testing.T) {
 		t.Setenv("PATH", os.Getenv("PATH")) // serve --engine changes the process PATH
-		runCLIStdio(t, []string{"--engine"})
+		runCLIStdio(t, []string{"--share-packages=false"})
 	})
 	t.Run("shared", func(t *testing.T) {
 		t.Setenv("PATH", os.Getenv("PATH"))
@@ -162,9 +165,10 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 	// including stdio forwarding and session-only shutdown. Direct broker LSP
 	// tests cannot detect a broken shipped launcher or stdout contamination.
 	exerciseNativeEditorCLI(t, ctx, runtimeDir, root)
-	if slices.Contains(backendArgs, "--engine") {
+	if !slices.Contains(backendArgs, "--backend") {
 		var status struct {
 			Result struct {
+				Manager          manager.Status `json:"manager"`
 				BackendProcesses struct {
 					Engine   string           `json:"engine"`
 					Sessions map[string]int64 `json:"sessions"`
@@ -172,6 +176,12 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 			} `json:"result"`
 		}
 		c.Assert(json.Unmarshal([]byte(invoke("status")), &status), qt.IsNil)
+		want := manager.DefaultOptions()
+		if !slices.Contains(backendArgs, "--share-packages=false") {
+			want = manager.SharedOptions()
+		}
+		c.Assert(status.Result.Manager.Limits.MaxContexts, qt.Equals, want.MaxContexts)
+		c.Assert(status.Result.Manager.Limits.MaxInitializations, qt.Equals, want.MaxInitializations)
 		backend := status.Result.BackendProcesses
 		c.Assert(backend.Engine, qt.Equals, "embedded")
 		c.Assert(backend.Sessions["opened"] > 0, qt.IsTrue)

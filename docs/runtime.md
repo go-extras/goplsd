@@ -2,7 +2,7 @@
 
 The service registers projects, discovers worktrees, resolves Go workspaces
 and build profiles, retains disk-only LSP keeper sessions, and exposes the
-qualified native gopls tools over MCP stdio. The [development guide](development.md)
+gopls tools over MCP stdio. The [development guide](development.md)
 is the implementation inventory. [Compatibility](compatibility.md) and the
 [patch ledger](backend-patch.md) define exactly which backend is accepted.
 The [cgo guide](cgo.md) explains profile identity, request routing, compiler
@@ -16,41 +16,38 @@ toolchain or install packages.
 
 ```sh
 go mod download
-make build private-backend
-./bin/goplsd serve \
-  --backend "$PWD/.tools/private-gopls/gopls" \
-  --backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json" \
-  --go /absolute/path/to/go
+make build
+./bin/goplsd serve --go /absolute/path/to/go
 ```
 
-On Windows, use `goplsd.exe` and build with
-`python scripts/build-backend.py --output .tools/private-gopls/gopls.exe`.
-The matching manifest is `gopls.exe.manifest.json`. Native Windows requires
+On Windows, use `goplsd.exe`. Native Windows requires
 pathname AF_UNIX support and verified owner ACLs; startup refuses unsupported
 or insecure environments. Linux and macOS use owner-only Unix permissions and
 peer credentials. Optional [platform installers](install.md) run the same foreground service,
 which handles interrupt/termination signals and authenticated graceful shutdown.
 See [editor integration](editors.md) for independent LSP and unsaved-state access.
 
-### Embedded engine (experimental)
+### Embedded engine
 
-`serve --engine` runs the gopls core inside the service instead of backend
-processes, so it needs no `--backend` or `--backend-manifest` (#341):
+In this source tree and its standalone packages, `serve` runs the embedded
+gopls core and shares reusable package analysis between worktrees. It starts
+no private backend. `--engine --share-packages` explicitly selects the same
+mode. Use `--share-packages=false` to isolate package analysis. For a service
+managed by the OS, see [installing the embedded engine](install.md#install-the-embedded-engine).
 
-```sh
-./bin/goplsd serve --engine --go /absolute/path/to/go
-```
-
-For an OS-managed service, see [installing the embedded engine](install.md#install-the-embedded-engine-experimental).
+The released v0.1.0 package still uses a private backend. To run that mode
+from this checkout for comparison, run `make private-backend` and supply
+both `--backend "$PWD/.tools/private-gopls/gopls"` and
+`--backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json"` to
+`serve`. An incomplete pair fails at startup.
 
 Before switching from the private v0.24 backend, remove `moveType` and
 `moveDeclaration` from profiles and editor settings. The embedded v0.25
 core reports either key as an unexpected setting even when set to `false`.
 See the [shared engine contract](shared-engine-contract.md#exclusions).
 
-Add `--share-packages` to let worktrees that hold the
-same package reuse one type-checked result and its analyzer results; see
-the [measurements](shared-engine-architecture.md#shared-analysis). Each
+Worktrees with matching inputs can reuse a type-checked package and
+its analyzer results. See the [measurements](shared-engine-architecture.md#shared-analysis). Each
 session runs the Go command of its profile, as a backend process would. A
 profile's Go executable must be named `go` (`go.exe` on Windows), since the
 core looks that name up on the profile's `PATH`; another name is refused
@@ -63,8 +60,7 @@ reports the engine's epoch, the manager and editor sessions it has opened
 under `sessions`, and, under `work`, the process-wide counts of
 package loads, parses, type checks, analyzer runs, cache hits and retained
 shared packages. Retained packages are bounded by 1,024 results and 8 MiB
-of Go source. The core's own log goes to the service log at debug level. This mode is not yet the default and is not
-part of a qualified release.
+of Go source. The core's own log goes to the service log at debug level. The standalone package is still undergoing release qualification.
 
 The default configuration directory is `os.UserConfigDir()/goplsd`; transient
 state is `os.UserCacheDir()/goplsd/run`. Override them using `--config-dir` and
@@ -665,8 +661,12 @@ are outside the headless M1 interface.
 
 ## Limits and recovery
 
-Defaults are eight warm contexts, two simultaneous initializations, eight active
-operations, 128 pending operations, eight pending per client, 8 MiB queued request
+The shared engine allows 24 warm contexts and six simultaneous
+initializations. The private backend and isolated engine allow eight
+contexts and two simultaneous initializations. A lower explicit context
+limit also caps the default number of simultaneous initializations in
+shared mode. All modes allow eight active operations, 128 pending
+operations, eight pending per client, 8 MiB queued request
 bytes, 1 MiB input frames and 4 MiB results. A slow socket writer has five seconds
 to accept a result. Connection admission is bounded at 64. Notification queues
 are bounded independently. Inventory defaults are 100,000 files and 512 MiB of

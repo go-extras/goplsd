@@ -1,0 +1,36 @@
+package cli
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+)
+
+func TestEngineMode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                      string
+		flags                     []string
+		embedded, shared          bool
+		contexts, initializations int
+	}{
+		{name: "default", embedded: true, shared: true, contexts: 24, initializations: 6},
+		{name: "explicit engine", flags: []string{"--engine"}, embedded: true, shared: true, contexts: 24, initializations: 6},
+		{name: "isolated", flags: []string{"--share-packages=false"}, embedded: true, contexts: 8, initializations: 2},
+		{name: "explicit native", flags: []string{"--backend=gopls", "--backend-manifest=m"}, contexts: 8, initializations: 2},
+		{name: "small cap", flags: []string{"--max-contexts=2"}, embedded: true, shared: true, contexts: 2, initializations: 2},
+		{name: "explicit old caps", flags: []string{"--max-contexts=8", "--max-initializing=2"}, embedded: true, shared: true, contexts: 8, initializations: 2},
+		{name: "explicit initialization", flags: []string{"--max-initializing=1"}, embedded: true, shared: true, contexts: 24, initializations: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			opt, err := parse("serve", tc.flags)
+			c.Assert(err, qt.IsNil)
+			c.Assert(opt.embedded, qt.Equals, tc.embedded)
+			c.Assert(opt.sharePackages, qt.Equals, tc.shared)
+			c.Assert(opt.maxContexts, qt.Equals, tc.contexts)
+			c.Assert(opt.maxInitializing, qt.Equals, tc.initializations)
+		})
+	}
+}

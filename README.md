@@ -35,20 +35,26 @@ measured it).
 
 ## Try it in two minutes
 
-You need Go and Git. The example is macOS on Apple silicon; replace
-`darwin_arm64` with `darwin_amd64`, `linux_amd64` or `linux_arm64`. Windows
-steps are in the [installation guide](docs/install.md).
+This example uses the released v0.1.0 bundle and its private backend.
+If you built from this checkout, use `./bin/goplsd serve --go "$(go env GOROOT)/bin/go"`
+instead. The [embedded engine](docs/runtime.md#embedded-engine) shares
+analysis by default and needs only the broker executable. The measurements
+above describe the released index.
+
+You need Go and Git. For macOS on Intel or Linux on amd64, replace
+`darwin_arm64` with `darwin_amd64` or `linux_amd64`.
+See the [installation guide](docs/install.md) for Windows.
 
 ```sh
 # 1. Download, check and unpack
-v=v0.1.1 t=darwin_arm64
+v=v0.1.0 t=darwin_arm64
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.zip"
 curl -fsSLO "https://github.com/go-extras/goplsd/releases/download/$v/goplsd_${v}_$t.sha256"
 shasum -a 256 -c "goplsd_${v}_$t.sha256" && unzip -q "goplsd_${v}_$t.zip" -d ~/goplsd
 
 # 2. Start the service (leave it running). It keeps eight contexts by default,
 #    one per worktree and MCP entry; 12 leaves room for ten worktrees.
-#    The v0.1.1 binaries above require explicit cache exports.
+#    The v0.1.0 binaries above require explicit cache exports.
 export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
 ~/goplsd/bin/goplsd serve --max-contexts 12 \
   --backend ~/goplsd/bin/gopls \
@@ -59,7 +65,7 @@ export GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
 Builds from current source ask the selected Go SDK once for `GOPATH`,
 `GOMODCACHE`, and `GOCACHE`, including values configured with `go env -w`.
 They freeze those paths for semantic work with `GOENV=off`. The exports in
-step 2 are only needed for the v0.1.1 binaries used in this example.
+step 2 are only needed for the v0.1.0 binaries used in this example.
 
 ```sh
 # 3. In another terminal: register a repository with the build profile that

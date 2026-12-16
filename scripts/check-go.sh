@@ -79,9 +79,9 @@ case "${1:-}" in
     "$binary" version >"$smoke_dir/version.txt"
     grep -q '^goplsd ' "$smoke_dir/version.txt"
     status=0
-    "$binary" serve >"$smoke_dir/stdout.txt" 2>"$smoke_dir/stderr.txt" || status=$?
+    "$binary" serve --backend "$smoke_dir/gopls" >"$smoke_dir/stdout.txt" 2>"$smoke_dir/stderr.txt" || status=$?
     if [[ "$status" != 2 || -s "$smoke_dir/stdout.txt" ]]; then
-      printf 'serve without an explicit backend must return exit 2 with no stdout; got exit %s\n' "$status" >&2
+      printf 'serve with an incomplete backend selection must return exit 2 with no stdout; got exit %s\n' "$status" >&2
       exit 1
     fi
     grep -qi 'requires --backend' "$smoke_dir/stderr.txt"

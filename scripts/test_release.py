@@ -159,15 +159,17 @@ class ReleaseTests(unittest.TestCase):
         event = {"Package": "github.com/go-extras/goplsd/internal/cli", "Test": "TestEngineCLIStdio", "Action": "pass"}
         isolated = dict(event, Test="TestEngineCLIStdio/isolated")
         shared = dict(event, Test="TestEngineCLIStdio/shared")
-        complete = [isolated, shared, event]
+        default = dict(event, Test="TestEngineCLIStdio/default")
+        complete = [default, isolated, shared, event]
         for rows, passed in [
             (complete, True),
             ([], False),
-            ([isolated, event], False),
-            ([shared, event], False),
-            ([isolated, dict(shared, Action="skip"), event], False),
-            ([isolated, shared, dict(event, Package="other")], False),
-            ([isolated, shared, dict(event, Test="TestNativeCLIStdio")], False),
+            ([isolated, shared, event], False),
+            ([default, isolated, event], False),
+            ([default, shared, event], False),
+            ([default, isolated, dict(shared, Action="skip"), event], False),
+            ([default, isolated, shared, dict(event, Package="other")], False),
+            ([default, isolated, shared, dict(event, Test="TestNativeCLIStdio")], False),
             ([*complete, shared], False),
             ([*complete, dict(event, Test="TestOther", Action="fail")], False),
         ]:

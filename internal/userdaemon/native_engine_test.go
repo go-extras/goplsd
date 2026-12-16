@@ -14,6 +14,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/localipc"
+	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 )
 
@@ -71,6 +72,7 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 		nativeSemantic(t, ctx, binary, runtimeDir, root)
 		var reply struct {
 			Result struct {
+				Manager manager.Status `json:"manager"`
 				Backend struct {
 					Engine   string `json:"engine"`
 					Sessions struct {
@@ -80,23 +82,29 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 			} `json:"result"`
 		}
 		c.Assert(json.Unmarshal(invoke("status", "--runtime-dir", runtimeDir, "--json"), &reply), qt.IsNil)
+		want := manager.DefaultOptions()
+		if sharing {
+			want = manager.SharedOptions()
+		}
+		c.Assert(reply.Result.Manager.Limits.MaxContexts, qt.Equals, want.MaxContexts)
+		c.Assert(reply.Result.Manager.Limits.MaxInitializations, qt.Equals, want.MaxInitializations)
 		c.Assert(reply.Result.Backend.Engine, qt.Equals, "embedded")
 		c.Assert(reply.Result.Backend.Sessions.Opened > 0, qt.IsTrue)
 	}
 
-	first := daemon("install", "--engine", "--executable", binary, "--go", goPath,
+	first := daemon("install", "--executable", binary, "--go", goPath,
 		"--runtime-dir", runtimeDir, "--service-dir", filepath.Join(base, "services"), "--config-dir", configDir)
 	c.Assert(first.Ready, qt.IsFalse)
 	started := daemon("start")
 	invoke("project", "add", "--root", root, "--discovery", "none", "--runtime-dir", runtimeDir)
-	checkEngine(started, false)
+	checkEngine(started, true)
 
-	updated := daemon("update", "--engine", "--share-packages", "--executable", binary, "--go", goPath)
+	updated := daemon("update", "--share-packages=false", "--executable", binary, "--go", goPath)
 	c.Assert(updated.Executable, qt.Not(qt.Equals), first.Executable)
-	checkEngine(updated, true)
+	checkEngine(updated, false)
 	rolledBack := daemon("rollback")
 	c.Assert(rolledBack.Executable, qt.Equals, first.Executable)
-	checkEngine(rolledBack, false)
+	checkEngine(rolledBack, true)
 }
 
 // TestNativePreviousReleaseEngineUpgrade exercises the installed service
@@ -124,7 +132,7 @@ func TestNativePreviousReleaseEngineUpgrade(t *testing.T) {
 	n.registered(previous)
 	registry := n.registry()
 
-	n.run(binary, "daemon", "update", "--engine", "--share-packages", "--install-dir", n.installDir,
+	n.run(binary, "daemon", "update", "--install-dir", n.installDir,
 		"--executable", binary, "--go", goPath, "--json")
 	upgraded := n.status(binary)
 	c.Assert(upgraded.Executable, qt.Not(qt.Equals), old.Executable)

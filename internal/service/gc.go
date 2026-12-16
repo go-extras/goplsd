@@ -1,6 +1,9 @@
-package cli
+package service
 
-import "runtime/debug"
+import (
+	"os"
+	"runtime/debug"
+)
 
 // The broker retains its indexes alongside native backends or, with package
 // sharing, alongside the analysis heap. At the runtime default of 100 the
@@ -8,13 +11,13 @@ import "runtime/debug"
 // that headroom in the native service and in the Linux sharing broker.
 const serviceGCPercent = 50
 
-// tuneServiceGC applies serviceGCPercent to this process unless the
+// TuneServiceGC applies serviceGCPercent to this process unless the
 // environment sets GOGC, which the runtime has already applied. Child
 // processes keep their own defaults, because the environment is unchanged.
-func tuneServiceGC(lookup func(string) (string, bool)) bool {
-	if _, ok := lookup("GOGC"); ok {
-		return false
+func TuneServiceGC() func() {
+	if _, ok := os.LookupEnv("GOGC"); ok {
+		return func() {}
 	}
-	debug.SetGCPercent(serviceGCPercent)
-	return true
+	previous := debug.SetGCPercent(serviceGCPercent)
+	return func() { debug.SetGCPercent(previous) }
 }

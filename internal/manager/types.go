@@ -184,6 +184,16 @@ func DefaultOptions() Options {
 		MaxRecoveryAttempts: 3, RecoveryBackoff: 100 * time.Millisecond}
 }
 
+// SharedOptions reserves room for the editor and agent contexts of ten
+// worktrees and the next worktree arriving while they are still active.
+// Match the limits used by the shared analysis qualification workload.
+func SharedOptions() Options {
+	opt := DefaultOptions()
+	opt.MaxContexts = 24
+	opt.MaxInitializations = 6
+	return opt
+}
+
 // Metadata describes the bound generation and its accepted disk observation.
 // Fresh means the result was verified against disk. Snapshot reads can require
 // a published version and report it without making a fresh disk observation.
