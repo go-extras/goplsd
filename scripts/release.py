@@ -31,6 +31,7 @@ from pe_signature import verify_signing_delta
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64", "windows/amd64"}
+STANDALONE_TARGETS = {"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"}
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 APPLE_TEAM_ID = "G663WAP3L2"
 APPLE_IDENTITY = f"Developer ID Application: V-Media s.r.o. ({APPLE_TEAM_ID})"
@@ -877,8 +878,65 @@ def record_evidence(args):
     print(args.output)
 
 
+def standalone_name(version, target):
+    return f"goplsd-engine_{version}_{target.replace('/', '_')}.zip"
+
+
+def unsigned_broker(directory, manifest, *, engine=False):
+    if manifest["signing"] != UNSIGNED_SIGNING:
+        original = manifest["signing"]["unsigned"]
+        manifest = verify_archive(sibling(directory, original["archive"]), original["sha256"], engine=engine)
+    return manifest["files"]["bin/goplsd"]
+
+
+def standalone_evidence(directory, native, previous, supporting):
+    """Match both products before signing and check the final ZIP used on the fresh runner."""
+    target = native["goos"] + "/" + native["goarch"]
+    slug = target.replace("/", "-")
+    path = sibling(directory, f"engine-lifecycle-{slug}.json")
+    data = path.read_bytes()
+    result = strict_json(data.decode("utf-8"))
+    name = standalone_name(native["version"], target)
+    checksum = result["archiveSHA256"]
+    manifest = verify_archive(sibling(directory, name), checksum, engine=True)
+    if (any(native[key] != manifest[key] for key in ("goos", "goarch", "version", "revision", "goVersion", "sourceDate"))
+            or manifest["dirty"] is not False):
+        raise ValueError("Standalone archive differs from the native candidate")
+    expected = {"target": slug, "version": manifest["version"], "revision": manifest["revision"],
+                "brokerSHA256": manifest["files"]["bin/goplsd"]["sha256"], "archiveSHA256": checksum,
+                "cli": "pass", "install": "pass", "upgradeAndRollback": previous}
+    if native["goos"] == "darwin":
+        auth_path = sibling(directory, f"engine-auth-{slug}.json")
+        auth_bytes = auth_path.read_bytes()
+        auth = verify_macos_evidence(directory, manifest, name, checksum,
+                                     strict_json(auth_bytes.decode("utf-8")), engine=True)
+        log = auth["notarization"]
+        original = manifest["signing"]["unsigned"]
+        if original["archive"] != "unsigned-" + name or log["log"] != f"notary-log-engine-{slug}.json":
+            raise ValueError("Unexpected standalone signing input or Apple log name")
+        auth_sha = hashlib.sha256(auth_bytes).hexdigest()
+        expected["macosAuthentication"] = {"file": auth_path.name, "sha256": auth_sha}
+        extra = {auth_path.name: auth_sha, original["archive"]: original["sha256"], log["log"]: log["logSHA256"]}
+        if extra.keys() & supporting.keys():
+            raise ValueError("Standalone evidence collides with native release inputs")
+        supporting.update(extra)
+    if previous["verdict"] == "blocked" or result != expected:
+        raise ValueError("Standalone CLI, installation, upgrade or rollback differs from the qualified input")
+    if unsigned_broker(directory, native) != unsigned_broker(directory, manifest, engine=True):
+        raise ValueError("The standalone broker differs from the broker in the native qualification")
+    record = {"archive": name, "brokerSHA256": result["brokerSHA256"], "lifecycleSHA256": hashlib.sha256(data).hexdigest(),
+              "cli": result["cli"], "install": result["install"], "upgradeAndRollback": previous["test"],
+              "signing": "developer-id-notarized" if native["goos"] == "darwin" else "unsigned"}
+    return record, checksum, manifest["engine"]
+
+
 def collect_evidence(directory, jobs, expected_revision, require_macos_signing=False, windows_publisher_subject=None,
-                     campaign=None):
+                     campaign=None, *, include_standalone=False):
+    if include_standalone and not require_macos_signing:
+        raise ValueError("Standalone distribution requires authenticated macOS packages")
+    standalone = {}
+    engine_archives = {}
+    engine_identity = None
     if not isinstance(jobs, dict) or set(jobs) != {"native", "quality"} or any(value.get("result") != "success" for value in jobs.values()):
         raise ValueError("Every mandatory workflow job must succeed")
     reports = [read_json(path) for path in sorted(Path(directory).glob("qualification-*.json"))]
@@ -947,6 +1005,13 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
         if digest(verdict_path) != upgrade.get("sha256") or previous_release_evidence(verdict_path, report["target"], test_outcomes(logs)[0], pinned[report["target"].replace("/", "-")]) != upgrade:
             raise ValueError("Previous-release verdict differs from its upgrade test evidence")
         upgrades[report["target"]] = {key: upgrade[key] for key in ("version", "verdict", "reason")}
+        if include_standalone and report["target"] in STANDALONE_TARGETS:
+            record, checksum, identity = standalone_evidence(directory, manifest, upgrade, supporting)
+            if engine_identity is not None and engine_identity != identity:
+                raise ValueError("Standalone targets embed different engines")
+            engine_identity = identity
+            standalone[report["target"]] = record
+            engine_archives[record["archive"]] = checksum
         soak_ref = report.get("soak", {})
         soak_name = str(portable_name(soak_ref.get("file", "")))
         if "/" in soak_name or digest(Path(directory) / soak_name) != soak_ref.get("sha256"):
@@ -967,6 +1032,11 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
                 "targets": sorted(TARGETS), "artifacts": {report["archive"]: report["sha256"] for report in reports},
                 "signing": signing, "supportingArtifacts": supporting, "previousRelease": upgrades,
                 "semanticSmoke": semantic_smoke, "publication": "not-performed"}
+    if include_standalone:
+        if standalone.keys() != STANDALONE_TARGETS or engine_archives.keys() & accepted["artifacts"].keys():
+            raise ValueError("Expected distinct standalone archives for every Linux and macOS target")
+        accepted["standalone"] = {"engine": engine_identity, "targets": standalone}
+        accepted["artifacts"].update(engine_archives)
     if campaign is not None:
         campaign_bytes = Path(campaign).read_bytes()
         summary = json.loads(campaign_bytes)
@@ -1006,7 +1076,7 @@ def release_checksums(accepted):
 
 
 def stage_release(directory, acceptance_path, version, revision, changelog, output, require_macos_signing=False,
-                  windows_publisher_subject=None):
+                  windows_publisher_subject=None, *, include_standalone=False):
     """Verify a qualified candidate again and copy its public files.
 
     The staged directory is the complete asset list of one release. Nothing is
@@ -1020,7 +1090,8 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
     # the stored summary: logs, soak reports and archives are checked again.
     campaign = sibling(directory, accepted["semanticCampaign"]["file"]) if "semanticCampaign" in accepted else None
     recomputed = collect_evidence(directory, {"native": {"result": "success"}, "quality": {"result": "success"}},
-                                  revision, require_macos_signing, windows_publisher_subject, campaign)
+                                  revision, require_macos_signing, windows_publisher_subject, campaign,
+                                  include_standalone=include_standalone)
     if accepted != recomputed:
         raise ValueError("Stored acceptance inventory differs from the retained qualification evidence")
     if accepted["version"] != version:
@@ -1029,13 +1100,16 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
     archives = {}
     sidecars = {}
     targets = set()
+    engines = {standalone_name(version, target) for target in STANDALONE_TARGETS} if include_standalone else set()
     for name, checksum in sorted(accepted["artifacts"].items()):
         archive = directory / str(portable_name(name))
-        manifest = verify_archive(archive, checksum)
+        manifest = verify_archive(archive, checksum, engine=name in engines)
         target = (manifest["goos"], manifest["goarch"])
-        if name != f"goplsd_{version}_{target[0]}_{target[1]}.zip":
+        package = "goplsd-engine" if name in engines else "goplsd"
+        if name != f"{package}_{version}_{target[0]}_{target[1]}.zip":
             raise ValueError(f"Archive name does not identify its version and target: {name}")
-        targets.add("/".join(target))
+        if name not in engines:
+            targets.add("/".join(target))
         sidecar = archive.with_suffix(".manifest.json")
         if sidecar.read_bytes() != encoded(manifest):
             raise ValueError(f"Sibling manifest differs from the archived manifest: {sidecar.name}")
@@ -1072,7 +1146,7 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
     # The copy is verified once more so a concurrent change of the evidence
     # directory cannot publish bytes that differ from the qualified digests.
     for name, checksum in accepted["artifacts"].items():
-        verify_archive(assets / name, checksum)
+        verify_archive(assets / name, checksum, engine=name in engines)
     rows = "".join(f"| `{name}` | `{checksum}` |\n" for name, checksum in sorted(accepted["artifacts"].items()))
     windows = ("Both Windows executables carry Authenticode signatures.\n" if windows_publisher_subject
                else "Windows executables are unsigned.\n")
@@ -1120,6 +1194,7 @@ def main():
     collect.add_argument("--revision", required=True)
     collect.add_argument("--output", required=True)
     collect.add_argument("--require-macos-signing", action="store_true")
+    collect.add_argument("--include-standalone", action="store_true")
     collect.add_argument("--windows-publisher-subject")
     collect.add_argument("--campaign")
     stage = commands.add_parser("stage")
@@ -1130,6 +1205,7 @@ def main():
     stage.add_argument("--changelog", default=str(ROOT / "CHANGELOG.md"))
     stage.add_argument("--output", required=True)
     stage.add_argument("--require-macos-signing", action="store_true")
+    stage.add_argument("--include-standalone", action="store_true")
     stage.add_argument("--windows-publisher-subject")
     args = parser.parse_args()
     if args.command == "build":
@@ -1143,10 +1219,11 @@ def main():
         record_evidence(args)
     elif args.command == "stage":
         print(json.dumps(stage_release(args.directory, args.acceptance, args.version, args.revision, args.changelog, args.output,
-                                       args.require_macos_signing, args.windows_publisher_subject)))
+                                       args.require_macos_signing, args.windows_publisher_subject, include_standalone=args.include_standalone)))
     else:
         result = collect_evidence(args.directory, json.loads(args.jobs_json), args.revision,
-                                  args.require_macos_signing, args.windows_publisher_subject, args.campaign)
+                                  args.require_macos_signing, args.windows_publisher_subject, args.campaign,
+                                  include_standalone=args.include_standalone)
         Path(args.output).write_bytes(encoded(result))
         print(json.dumps(result))
 

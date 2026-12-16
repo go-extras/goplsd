@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       standalone-macos-signing:
-        description: Also sign, notarize and test the standalone ZIP (requires macos-signing, never publishes)
+        description: Also qualify standalone archives for Linux and macOS (requires macos-signing, never publishes)
         type: boolean
         default: false
   schedule:
@@ -111,6 +111,7 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs) }}
           SEMANTIC_RESULT: ${{ needs.semantic.result }}
+          INCLUDE_STANDALONE: ${{ inputs.standalone-macos-signing == true }}
           MACOS_SIGNING: ${{ inputs.macos-signing == true }}
           WINDOWS_PUBLISHER_SUBJECT: ${{ vars.WINDOWS_PUBLISHER_SUBJECT }}
         run: |
@@ -119,6 +120,9 @@ jobs:
           flags=()
           if [[ "$MACOS_SIGNING" == true ]]; then
             flags+=(--require-macos-signing --windows-publisher-subject "$WINDOWS_PUBLISHER_SUBJECT")
+          fi
+          if [[ "$INCLUDE_STANDALONE" == true ]]; then
+            flags+=(--include-standalone)
           fi
           python3 scripts/release.py collect --directory dist --jobs-json "$core_results" \
             --campaign dist/campaign-report.json --revision "$(git rev-parse HEAD)" --output dist/acceptance.json "${flags[@]}"

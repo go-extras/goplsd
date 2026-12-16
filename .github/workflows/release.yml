@@ -15,6 +15,10 @@ on:
         description: Run ID of the successful Release candidate qualification of that version
         type: string
         required: true
+      include-standalone:
+        description: Include all four standalone ZIPs. Must match standalone-macos-signing on the qualified run.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -114,8 +118,13 @@ jobs:
         env:
           REVISION: ${{ steps.candidate.outputs.revision }}
           WINDOWS_PUBLISHER_SUBJECT: ${{ vars.WINDOWS_PUBLISHER_SUBJECT }}
+          INCLUDE_STANDALONE: ${{ inputs.include-standalone }}
         run: |
-          python3 scripts/release.py stage \
+          flags=()
+          if [[ "$INCLUDE_STANDALONE" == true ]]; then
+            flags+=(--include-standalone)
+          fi
+          python3 scripts/release.py stage "${flags[@]}" \
             --directory "$RUNNER_TEMP/candidate" \
             --acceptance "$RUNNER_TEMP/inventory/acceptance.json" \
             --version "$VERSION" --revision "$REVISION" --require-macos-signing \

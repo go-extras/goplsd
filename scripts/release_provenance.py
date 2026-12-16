@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from release import HEX, TARGETS, digest, read_json, release_checksums, strict_json
+from release import HEX, STANDALONE_TARGETS, TARGETS, digest, read_json, release_checksums, standalone_name, strict_json
 
 
 BUNDLE = "qualification.intoto.jsonl"
@@ -26,6 +26,15 @@ def qualified_subjects(inventory, revision):
     if not isinstance(version, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version):
         raise ValueError("Provenance requires a qualified release version")
     expected = {f"goplsd_{version}_{target.replace('/', '_')}.zip" for target in TARGETS}
+    if "standalone" in accepted:
+        standalone = accepted["standalone"]
+        targets = standalone.get("targets") if isinstance(standalone, dict) else None
+        if not isinstance(targets, dict) or set(targets) != STANDALONE_TARGETS or any(
+            not isinstance(row, dict) or row.get("archive") != standalone_name(version, target)
+            for target, row in targets.items()
+        ):
+            raise ValueError("Provenance requires the complete standalone target set")
+        expected.update(standalone_name(version, target) for target in targets)
     archives = accepted.get("artifacts")
     if not isinstance(archives, dict) or set(archives) != expected or any(
         not isinstance(value, str) or not HEX.fullmatch(value)

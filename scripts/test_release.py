@@ -141,8 +141,8 @@ class ReleaseTests(unittest.TestCase):
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
 
-    def engine_bundle(self, target="linux/amd64"):
-        archive, contents, manifest = self.bundle(target)
+    def engine_bundle(self, target="linux/amd64", name=None):
+        archive, contents, manifest = self.bundle(target, name)
         suffix = ".exe" if target.startswith("windows/") else ""
         for name in (f"bin/gopls{suffix}", f"bin/gopls{suffix}.manifest.json", "licenses/LICENSE.upstream"):
             del contents[name], manifest["files"][name]
@@ -288,35 +288,39 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(version=invalid), self.assertRaisesRegex(ValueError, "engine"):
                 release.validate_manifest(manifest, engine=True)
 
-    def signed_bundle(self, target, name=None):
+    def signed_bundle(self, target, name=None, *, engine=False):
         """Synthetic byte bindings, not an actual Apple signature or ticket."""
         name = name or "goplsd-" + target.replace("/", "-") + ".zip"
-        unsigned, contents, original = self.bundle(target, "unsigned-" + name)
+        factory = self.engine_bundle if engine else self.bundle
+        unsigned, contents, original = factory(target, "unsigned-" + name)
+        binaries = ("bin/goplsd",) if engine else ("bin/goplsd", "bin/gopls")
         manifest = copy.deepcopy(original)
-        for binary in ("bin/goplsd", "bin/gopls"):
+        for binary in binaries:
             contents[binary] += b" synthetic signature fixture"
-        manifest["backend"]["binarySHA256"] = hashlib.sha256(contents["bin/gopls"]).hexdigest()
-        contents["bin/gopls.manifest.json"] = release.encoded(manifest["backend"])
+        if not engine:
+            manifest["backend"]["binarySHA256"] = hashlib.sha256(contents["bin/gopls"]).hexdigest()
+            contents["bin/gopls.manifest.json"] = release.encoded(manifest["backend"])
         manifest["files"] = {key: dict(original["files"][key], sha256=hashlib.sha256(data).hexdigest(), size=len(data)) for key, data in contents.items()}
         manifest["signing"] = {"status": "developer-id", "attestation": "none", "teamID": release.APPLE_TEAM_ID,
                                "identity": release.APPLE_IDENTITY, "notarization": "external-evidence-required",
                                "unsigned": {"archive": unsigned.name, "sha256": release.digest(unsigned),
                                             "manifestSHA256": hashlib.sha256(release.encoded(original)).hexdigest()}}
-        manifest["reproducible"] = {"goplsd": True, "backend": True, "scope": "unsigned-input"}
+        manifest["reproducible"] = dict(original["reproducible"], scope="unsigned-input")
         archive = self.root / name
         release.write_archive(archive, contents, manifest, 1795910400)
         checksum = release.digest(archive)
         tag = target.replace("/", "-")
         submission = "11111111-2222-3333-4444-555555555555"
-        log_path = self.root / f"notary-log-{tag}.json"
+        prefix = "engine" if engine else "macos"
+        log_path = self.root / (f"notary-log-engine-{tag}.json" if engine else f"notary-log-{tag}.json")
         log_path.write_bytes(release.encoded({"jobId": submission, "status": "Accepted", "sha256": checksum,
-                                             "archiveFilename": name, "ticketContents": [{"path": name + "/" + binary} for binary in ("bin/goplsd", "bin/gopls")]}))
+                                             "archiveFilename": name, "ticketContents": [{"path": name + "/" + binary} for binary in binaries]}))
         evidence = {"format": 1, "archive": name, "sha256": checksum, "target": target,
                     "teamID": release.APPLE_TEAM_ID, "identity": release.APPLE_IDENTITY,
                     "notarization": {"id": submission, "status": "Accepted", "log": log_path.name, "logSHA256": release.digest(log_path)},
                     "binaries": {binary: {"sha256": manifest["files"][binary]["sha256"], "publisherVerified": True,
-                                          "notarizationVerified": True, "quarantineRetained": True, "executed": True} for binary in ("bin/goplsd", "bin/gopls")}}
-        (self.root / f"macos-auth-{tag}.json").write_bytes(release.encoded(evidence))
+                                          "notarizationVerified": True, "quarantineRetained": True, "executed": True} for binary in binaries}}
+        (self.root / f"{prefix}-auth-{tag}.json").write_bytes(release.encoded(evidence))
         return archive, contents, manifest
 
     def test_extract_cli_reports_unicode_under_legacy_code_page(self):

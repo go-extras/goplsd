@@ -67,7 +67,7 @@ temporary patch rationale are in the [patch ledger](backend-patch.md).
 
 ## Standalone engine candidates
 
-For an experimental build without a private backend, use a clean checkout
+For a local build without a private backend, use a clean checkout
 and the pinned Go SDK. The builder checks two builds of the broker,
 records the linked fork modules, and reproduces the ZIP before verifying
 its contents. The `goplsd-engine_` prefix and format 2 distinguish this
@@ -150,9 +150,22 @@ with download quarantine and tests the signed bytes. Its
 `standalone-publisher-<target>` artifact contains the input, signed archive,
 Apple responses and authentication and upgrade records.
 
-Normal CI uses unsigned standalone candidates. The release workflow still
-publishes only format 1 packages with their private backend. Standalone
-publisher artifacts stay outside its publication set.
+Normal CI uses unsigned standalone candidates. When both signing switches
+are on, the fresh runners also retain the exact standalone ZIPs for Linux
+and macOS on amd64 and arm64. They repeat all three CLI modes on the
+downloaded executables and use the same files for installation and
+migration. The regular five package checks and the semantic campaign still
+run in full.
+
+The collector binds each standalone ZIP to the same revision, SDK, source
+date and pre-signing broker bytes as the corresponding native package.
+All four standalone archives must use the same embedded modules. The
+collector checks the install and upgrade records against the archive
+digest, final executable digest and pinned previous release. On macOS
+it also verifies the separate signing input, Apple log and authentication
+record. The four additional digests become provenance subjects alongside
+the regular archives. Look in `acceptance.json` under `standalone.targets`
+for the result for each target, including the Linux arm64 upgrade skip.
 
 ## Integrity and publisher identity
 
@@ -369,6 +382,12 @@ gh run list --workflow release-qualification.yml --event workflow_dispatch --lim
 gh workflow run release.yml --ref master -f version=v0.1.0 -f qualification-run=RUN_ID
 ```
 
+For a release with standalone archives, set `standalone-macos-signing` to
+`true` in step 2 along with `macos-signing`. Set `include-standalone` to
+`true` in step 3. Both options default to `false`. A mismatch between
+the two dispatches stops staging before creating a tag or draft. The
+standalone choice adds all four `goplsd-engine_` ZIPs in one operation.
+
 The publishing workflow refuses to continue unless all of these hold:
 
 - the selected run is a successful `Release candidate qualification` started
@@ -393,9 +412,11 @@ The publishing workflow refuses to continue unless all of these hold:
   qualification workflow on the default branch at the selected revision, and
   a GitHub-hosted runner.
 
-It then uploads the five installation archives with their manifests and checksums,
-the two unsigned macOS reference ZIPs, Apple logs, native authentication records,
-`SHA256SUMS`, `acceptance.json` and `qualification.intoto.jsonl` to a draft, and publishes the draft. The tag
+It uploads the five native packages and any qualified standalone packages
+with their manifests, checksums, unsigned macOS reference ZIPs, Apple logs
+and native authentication records. The draft also includes `SHA256SUMS`,
+`acceptance.json` and `qualification.intoto.jsonl`. The workflow then
+publishes that draft. The tag
 is created at the qualified revision at that moment, so an interrupted upload
 leaves a draft and no tag. Delete such a draft before retrying. The final step
 downloads the published assets and compares them with the staged files.

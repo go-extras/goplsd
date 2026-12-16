@@ -1,10 +1,15 @@
-# Standalone engine candidate
+# Standalone engine
 
-This unsigned experimental bundle runs the shared engine inside goplsd.
-It contains one executable. You need a Go SDK and Git on your machine.
-Use the archive SHA-256 from the trusted build output and verify the
-source revision, SDK and fork versions in `manifest.json` before use.
-The current release qualification applies to the native packages only.
+This package runs the shared engine inside goplsd. It contains one
+executable. You need Git and a Go SDK. The service runs without a
+separate gopls installation.
+
+For a published release, check the archive SHA-256 against the release
+checksums and verify its provenance. Look for this exact ZIP in the
+release's `acceptance.json` under `standalone.targets`. For a local
+candidate, use the SHA-256 from the trusted build output. In either
+case, check the source revision, SDK, signing status and embedded
+modules in `manifest.json`. A local build can be unsigned.
 
 From the extracted directory, start a foreground service with an absolute
 Go command path. On Windows use `bin\goplsd.exe` and an absolute path

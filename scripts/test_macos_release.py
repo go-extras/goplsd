@@ -56,8 +56,8 @@ class MacOSReleaseTests(unittest.TestCase):
             self.assertIn("runtime", args)
             self.assertIn("--force", args)
 
-    def signed_engine(self):
-        archive, _, original = self.fixture.engine_bundle("darwin/arm64")
+    def signed_engine(self, name=None):
+        archive, _, original = self.fixture.engine_bundle("darwin/arm64", name)
         archive = archive.resolve(strict=True)
         package = self.root / "engine-darwin-arm64.json"
         original_digest = release.digest(archive)
@@ -209,9 +209,11 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertEqual(record["macosAuthentication"], {"file": proof.name, "sha256": release.digest(proof)})
 
     def test_signed_upgrade_exercises_the_same_final_archive_without_rebuilding(self):
-        package, _, checksum, _, manifest, _ = self.signed_engine()
+        package, _, checksum, _, manifest, _ = self.signed_engine("goplsd-engine_v1.0.0-rc.1_darwin_arm64.zip")
         previous = self.fixture.previous_release("darwin-arm64")
-        proof, result = self.root / "auth.json", self.root / "result.json"
+        dist = self.root / "dist"
+        dist.mkdir()
+        proof, result = self.root / "engine-auth-darwin-arm64.json", dist / "engine-lifecycle-darwin-arm64.json"
         tested = []
 
         def run(args, *, cwd, env, stdout):
@@ -243,7 +245,7 @@ class MacOSReleaseTests(unittest.TestCase):
               mock.patch.object(lifecycle.subprocess, "run", side_effect=run)):
             lifecycle.main(["--macos-package", str(package), "--macos-evidence", str(proof),
                             "--target", "darwin-arm64", "--version", manifest["version"],
-                            "--previous", str(previous), "--output", str(result)])
+                            "--previous", str(previous), "--output", str(result), "--retain-release"])
         self.assertEqual(len(tested), 2)
         self.assertEqual(tested[0], tested[1])
         report = release.read_json(result)
@@ -252,6 +254,11 @@ class MacOSReleaseTests(unittest.TestCase):
         self.assertEqual(report["cli"], "pass")
         self.assertEqual(report["install"], "pass")
         self.assertEqual(report["upgradeAndRollback"]["test"], "pass")
+
+        saved = dist / "goplsd-engine_v1.0.0-rc.1_darwin_arm64.zip"
+        self.assertEqual(release.digest(saved), checksum)
+        release.verify_macos_evidence(dist, manifest, saved.name, checksum,
+                                      release.read_json(dist / proof.name), engine=True)
 
     def test_signed_upgrade_refuses_an_unsigned_archive_before_execution(self):
         archive, _, manifest = self.fixture.engine_bundle("darwin/arm64")

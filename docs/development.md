@@ -3389,11 +3389,14 @@ bytes without rebuilding or signing again. The
 provenance. For a standalone package, the same signing and verification
 commands require [explicit engine mode](releases.md#standalone-macos-publisher-checks)
 and check just the broker. The regular CI smoke tests use unsigned standalone
-packages. A manual default-branch dispatch with both signing switches
-enabled keeps each standalone publisher artifact separate from the five
-native archives. For signed standalone input, the lifecycle runner verifies
-Apple evidence and reruns the CLI modes against the same extracted file
-before installation. The installation tests check the installed digest,
+packages. On a manual default-branch qualification with both signing
+switches enabled, the runner uses `engine_upgrade_smoke.py --retain-release`.
+It verifies Apple evidence on macOS and repeats the CLI checks on the exact
+Linux and macOS binaries before installation. The collector compares the
+broker in each standalone ZIP with its native build before signing. It
+requires all four standalone targets together. The publishing workflow
+requires a separate [explicit choice](releases.md#publishing-a-release)
+that matches the qualified inventory. The installation tests check the installed digest,
 the running identity and, for signed packages, quarantine and notarization.
 Script tests simulate Apple responses without credentials.
 
