@@ -23,9 +23,6 @@ import time
 import release
 
 
-BINARIES = ("bin/goplsd", "bin/gopls")
-
-
 def native_target(manifest):
     architecture = {"x86_64": "amd64", "arm64": "arm64"}.get(platform.machine())
     if sys.platform != "darwin" or manifest["goos"] != "darwin" or manifest["goarch"] != architecture:
@@ -58,11 +55,23 @@ def verify_publisher(binary):
         raise ValueError("Executable lacks the expected publisher, hardened runtime or secure timestamp")
 
 
-def sign_bundle(package, keychain, identity):
+def load_package(package, *, engine):
     metadata = release.read_json(package)
     archive = Path(metadata["archive"]).resolve(strict=True)
-    original = release.verify_archive(archive, metadata["sha256"])
-    native_target(original)
+    manifest = release.verify_archive(archive, metadata["sha256"], engine=engine)
+    native_target(manifest)
+    if metadata["target"] != manifest["goos"] + "/" + manifest["goarch"]:
+        raise ValueError("Package metadata disagrees with the archive target")
+    return metadata, archive, manifest
+
+
+def evidence_tag(manifest, *, engine):
+    prefix = "engine-" if engine else ""
+    return prefix + manifest["goos"] + "-" + manifest["goarch"]
+
+
+def sign_bundle(package, keychain, identity, *, engine=False):
+    metadata, archive, original = load_package(package, engine=engine)
     if identity != release.APPLE_IDENTITY and not re.fullmatch(r"[A-Fa-f0-9]{40}", identity):
         raise ValueError("The configured signing identity differs from the release publisher")
     if original["signing"] != release.UNSIGNED_SIGNING or original.get("dirty") is not False or not release.reproduced_binaries(original):
@@ -72,34 +81,36 @@ def sign_bundle(package, keychain, identity):
         raise ValueError("Refusing to overwrite retained unsigned provenance")
     with tempfile.TemporaryDirectory(prefix="goplsd-sign-") as temporary:
         directory = Path(temporary) / "payload"
-        release.extract_archive(archive, metadata["sha256"], directory)
-        for name in BINARIES:
+        release.extract_archive(archive, metadata["sha256"], directory, engine=engine)
+        for name in release.macos_binaries(engine=engine):
             binary = directory / name
             command("codesign", "--force", "--sign", identity, "--keychain", keychain,
                     "--options", "runtime", "--timestamp", "--identifier",
                     "org.go-extras.goplsd" + (".backend" if name == "bin/gopls" else ""), str(binary))
             verify_publisher(binary)
         manifest = copy.deepcopy(original)
-        # The runtime rejects unknown backend manifest fields. Only replace
-        # its digest; source/compiler/patch identity remains unchanged.
-        manifest["backend"]["binarySHA256"] = release.digest(directory / "bin/gopls")
-        (directory / "bin/gopls.manifest.json").write_bytes(release.encoded(manifest["backend"]))
+        if not engine:
+            # The runtime rejects unknown backend manifest fields. Only replace
+            # its digest; source/compiler/patch identity remains unchanged.
+            manifest["backend"]["binarySHA256"] = release.digest(directory / "bin/gopls")
+            (directory / "bin/gopls.manifest.json").write_bytes(release.encoded(manifest["backend"]))
         manifest["signing"] = {
             "status": "developer-id", "attestation": "none", "teamID": release.APPLE_TEAM_ID,
             "identity": release.APPLE_IDENTITY, "notarization": "external-evidence-required",
             "unsigned": {"archive": unsigned.name, "sha256": metadata["sha256"],
                          "manifestSHA256": hashlib.sha256(release.encoded(original)).hexdigest()},
         }
-        manifest["reproducible"] = {"goplsd": True, "backend": True, "scope": "unsigned-input"}
+        manifest["reproducible"] = dict(original["reproducible"], scope="unsigned-input")
         contents = {name: (directory / name).read_bytes() for name in original["files"]}
         manifest["files"] = {name: dict(original["files"][name], sha256=hashlib.sha256(data).hexdigest(), size=len(data))
                              for name, data in contents.items()}
-        release.validate_manifest(manifest)
+        release.validate_manifest(manifest, engine=engine)
+        release.verify_unsigned_origin(manifest, original)
         signed = Path(temporary) / archive.name
         timestamp = int(datetime.fromisoformat(original["sourceDate"].replace("Z", "+00:00")).timestamp())
         release.write_archive(signed, contents, manifest, timestamp)
         checksum = release.digest(signed)
-        release.verify_archive(signed, checksum)
+        release.verify_archive(signed, checksum, engine=engine)
         # Preserve the exact input before replacing its installation filename.
         # No signing/notarization timestamp is described as reproduced bytes.
         with unsigned.open("xb") as output, archive.open("rb") as source:
@@ -112,14 +123,11 @@ def sign_bundle(package, keychain, identity):
         Path(package).write_bytes(release.encoded(dict(metadata, sha256=checksum)))
 
 
-def notarize(package, keychain, profile):
-    metadata = release.read_json(package)
-    archive = Path(metadata["archive"]).resolve(strict=True)
-    manifest = release.verify_archive(archive, metadata["sha256"])
-    native_target(manifest)
+def notarize(package, keychain, profile, *, engine=False):
+    metadata, archive, manifest = load_package(package, engine=engine)
     if manifest["signing"] == release.UNSIGNED_SIGNING:
         raise ValueError("Refusing to submit an unsigned bundle")
-    tag = metadata["target"].replace("/", "-")
+    tag = evidence_tag(manifest, engine=engine)
     authentication = ["--keychain", keychain, "--keychain-profile", profile]
     # One submission only. A timeout preserves its response/ID for diagnosis;
     # the workflow never creates repeated submissions while polling.
@@ -145,19 +153,18 @@ def notarize(package, keychain, profile):
         raise ValueError("Archive changed during notarization")
 
 
-def verify_download(package, directory, output):
-    metadata = release.read_json(package)
-    archive = Path(metadata["archive"]).resolve(strict=True)
-    manifest = release.verify_archive(archive, metadata["sha256"])
-    native_target(manifest)
-    tag = metadata["target"].replace("/", "-")
+def verify_download(package, directory, output, *, engine=False):
+    metadata, archive, manifest = load_package(package, engine=engine)
+    if manifest["signing"] == release.UNSIGNED_SIGNING:
+        raise ValueError("Native download verification requires a signed archive")
+    tag = evidence_tag(manifest, engine=engine)
     response = release.read_json(archive.parent / f"notary-submission-{tag}.json")
     log_path = archive.parent / f"notary-log-{tag}.json"
     quarantine = release.read_download_quarantine(archive)
     if not quarantine:
         raise ValueError("Native download verification requires quarantine on the final ZIP")
     checks = {}
-    for name in BINARIES:
+    for name in release.macos_binaries(engine=engine):
         binary = Path(directory) / name
         if release.digest(binary) != manifest["files"][name]["sha256"] or release.read_download_quarantine(binary) != quarantine:
             raise ValueError("Extracted executable changed or lost download quarantine")
@@ -191,7 +198,7 @@ def verify_download(package, directory, output):
                 "teamID": release.APPLE_TEAM_ID, "binaries": checks,
                 "notarization": {"id": response["id"], "status": response["status"],
                                  "log": log_path.name, "logSHA256": release.digest(log_path)}}
-    release.verify_macos_evidence(archive.parent, manifest, archive.name, metadata["sha256"], evidence)
+    release.verify_macos_evidence(archive.parent, manifest, archive.name, metadata["sha256"], evidence, engine=engine)
     Path(output).write_bytes(release.encoded(evidence))
 
 
@@ -201,6 +208,7 @@ def main():
     for name in ("sign", "notarize", "verify"):
         command_parser = commands.add_parser(name)
         command_parser.add_argument("--package", required=True)
+        command_parser.add_argument("--engine", action="store_true", help="require the standalone engine archive")
         if name in ("sign", "notarize"):
             command_parser.add_argument("--keychain", required=True)
         if name == "sign":
@@ -212,11 +220,11 @@ def main():
             command_parser.add_argument("--output", required=True)
     args = parser.parse_args()
     if args.command == "sign":
-        sign_bundle(args.package, args.keychain, args.identity)
+        sign_bundle(args.package, args.keychain, args.identity, engine=args.engine)
     elif args.command == "notarize":
-        notarize(args.package, args.keychain, args.profile)
+        notarize(args.package, args.keychain, args.profile, engine=args.engine)
     else:
-        verify_download(args.package, args.directory, args.output)
+        verify_download(args.package, args.directory, args.output, engine=args.engine)
 
 
 if __name__ == "__main__":

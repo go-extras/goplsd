@@ -104,13 +104,25 @@ Linux arm64 has no v0.1.0 package, so its upgrade is recorded as inapplicable.
 The fresh install must still pass.
 
 The runner records the archive and broker digests, revision, target, and
-test outcomes in `dist/engine-lifecycle-<target>.json`. Only the native
-package carries publisher authentication in a signed qualification run.
-
-Engine candidates require explicit selection at every step. The native
-record, collection, signing and publication paths still require a format 1
-archive with its private backend and provenance. Engine qualification
+test outcomes in `dist/engine-lifecycle-<target>.json`. Engine qualification
 uses an independent oracle outside the candidate installation.
+
+### Standalone macOS publisher checks
+
+The standalone archive contains one executable. A signing job must pass
+`--engine` to each of `scripts/macos_release.py sign`, `notarize`, and
+`verify`. These commands reject a mismatched archive format or host target.
+Signing preserves the reproduced ZIP as `unsigned-goplsd-engine_…`. Only
+the broker and its file inventory entry may change. The fork versions,
+dependency hashes, build identity and every other payload file must match
+the unsigned input. The final ZIP needs its own accepted Apple submission
+and a fresh check of the publisher, ticket and quarantined executable.
+Submission and log filenames include `engine-` to keep the two sets of
+evidence separate. Never reuse a native submission for this archive.
+
+The current release workflow authenticates and publishes format 1 packages
+with their private backend. Its separate standalone smoke tests use unsigned
+candidates. A successful smoke test alone gives no publisher assurance.
 
 ## Integrity and publisher identity
 

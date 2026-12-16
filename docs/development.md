@@ -3386,7 +3386,10 @@ qualification then attests the five archives, the checksums, and the acceptance
 inventory. Publication verifies that provenance and uses those exact qualified
 bytes without rebuilding or signing again. The
 [release policy](releases.md) documents setup, rotation and the retained unsigned
-provenance; `scripts/macos_release.py` owns the native signing/verification stage.
+provenance. For a standalone package, the same signing and verification
+commands require [explicit engine mode](releases.md#standalone-macos-publisher-checks)
+and check just the broker. The regular CI smoke tests use unsigned standalone
+packages. The signing tests use simulated Apple responses without credentials.
 
 ## Toolchain and first run
 

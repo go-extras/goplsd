@@ -54,6 +54,102 @@ class MacOSReleaseTests(unittest.TestCase):
             self.assertIn("runtime", args)
             self.assertIn("--force", args)
 
+    def test_signed_standalone_preserves_only_the_reproduced_broker(self):
+        archive, _, original = self.fixture.engine_bundle("darwin/arm64")
+        archive = archive.resolve(strict=True)
+        package = self.root / "engine-darwin-arm64.json"
+        original_digest = release.digest(archive)
+        info = {"archive": str(archive), "sha256": original_digest, "target": "darwin/arm64"}
+        package.write_bytes(release.encoded(info))
+
+        def sign(*args):
+            binary = Path(args[-1])
+            self.assertEqual(binary.name, "goplsd")
+            self.assertIn("org.go-extras.goplsd", args)
+            binary.write_bytes(binary.read_bytes() + b" synthetic signature fixture")
+            return ""
+
+        with (mock.patch.object(macos_release, "native_target"),
+              mock.patch.object(macos_release, "command", side_effect=sign) as codesign,
+              mock.patch.object(macos_release, "verify_publisher") as publisher):
+            with self.assertRaises(ValueError):
+                macos_release.sign_bundle(package, "mock", release.APPLE_IDENTITY)
+            macos_release.sign_bundle(package, "mock", release.APPLE_IDENTITY, engine=True)
+        codesign.assert_called_once()
+        publisher.assert_called_once()
+        checksum = release.read_json(package)["sha256"]
+        self.assertNotEqual(original_digest, checksum)
+        with self.assertRaises(ValueError):
+            release.verify_archive(archive, checksum)
+        extracted = self.root / "extracted"
+        manifest = release.extract_archive(archive, checksum, extracted, engine=True)
+        self.assertEqual(manifest["engine"], original["engine"])
+        self.assertEqual(manifest["reproducible"], {"goplsd": True, "scope": "unsigned-input"})
+        self.assertEqual([p.name for p in (extracted / "bin").iterdir()], ["goplsd"])
+        self.assertNotIn("backend", manifest)
+        self.assertEqual(release.digest(self.root / ("unsigned-" + archive.name)), original_digest)
+        self.assertEqual(manifest["signing"]["unsigned"]["sha256"], original_digest)
+
+        submission = "11111111-2222-3333-4444-555555555555"
+        response = subprocess.CompletedProcess([], 0, json.dumps({"id": submission, "status": "Accepted"}), "")
+        log = {"jobId": submission, "status": "Accepted", "sha256": checksum,
+               "archiveFilename": archive.name, "ticketContents": [{"path": archive.name + "/bin/goplsd"}]}
+        with (mock.patch.object(macos_release, "native_target"),
+              mock.patch.object(macos_release.subprocess, "run", return_value=response) as submit,
+              mock.patch.object(macos_release, "command", return_value=json.dumps(log))):
+            macos_release.notarize(package, "mock", "profile", engine=True)
+        submit.assert_called_once()
+        self.assertIn(str(archive), submit.call_args.args[0])
+        self.assertFalse((self.root / "notary-log-darwin-arm64.json").exists())
+        evidence_path = self.root / "evidence.json"
+        with (mock.patch.object(macos_release, "native_target"),
+              mock.patch.object(release, "read_download_quarantine", return_value=b"fixture"),
+              mock.patch.object(macos_release, "verify_publisher") as check,
+              mock.patch.object(macos_release, "command", return_value="") as execute):
+            macos_release.verify_download(package, extracted, evidence_path, engine=True)
+        check.assert_called_once_with(extracted / "bin/goplsd")
+        execute.assert_any_call(str(extracted / "bin/goplsd"), "version")
+        evidence = release.read_json(evidence_path)
+        self.assertEqual(list(evidence["binaries"]), ["bin/goplsd"])
+
+        def verify(current, proof):
+            release.verify_macos_evidence(self.root, current, archive.name, checksum, proof, engine=True)
+
+        verify(manifest, evidence)
+        for binaries in ({}, {**evidence["binaries"], "bin/gopls": {}}):
+            with self.assertRaisesRegex(ValueError, "signed broker"):
+                verify(manifest, dict(evidence, binaries=binaries))
+        with self.assertRaisesRegex(ValueError, "build identity"):
+            verify(dict(manifest, engine={"kind": "embedded", "modules": {}}), evidence)
+        with self.assertRaisesRegex(ValueError, "unrelated payload"):
+            verify(dict(manifest, files={**manifest["files"], "LICENSE": {}}), evidence)
+        with self.assertRaisesRegex(ValueError, "build or protocol"):
+            release.validate_manifest(dict(manifest, reproducible={"goplsd": True}), engine=True)
+        with self.assertRaisesRegex(ValueError, "Only macOS"):
+            release.validate_manifest(dict(manifest, goos="linux"), engine=True)
+        log_path = self.root / evidence["notarization"]["log"]
+        log_path.write_bytes(release.encoded(dict(log, ticketContents=[{"path": archive.name + "/bin/gopls"}])))
+        evidence["notarization"]["logSHA256"] = release.digest(log_path)
+        with self.assertRaisesRegex(ValueError, "lacks a shipped executable"):
+            verify(manifest, evidence)
+
+    def test_standalone_macos_requires_a_signing_policy(self):
+        _, _, manifest = self.fixture.engine_bundle("darwin/arm64")
+        del manifest["signing"]
+        with self.assertRaisesRegex(ValueError, "signing policy"):
+            release.validate_manifest(manifest, engine=True)
+
+    def test_engine_mode_rejects_a_native_archive_before_signing(self):
+        package, _, _ = self.metadata()
+        with (mock.patch.object(macos_release, "native_target"), mock.patch.object(macos_release, "command") as command):
+            with self.assertRaises(ValueError):
+                macos_release.sign_bundle(package, "mock", release.APPLE_IDENTITY, engine=True)
+            data = release.read_json(package)
+            package.write_bytes(release.encoded(dict(data, target="darwin/amd64")))
+            with self.assertRaisesRegex(ValueError, "target"):
+                macos_release.sign_bundle(package, "mock", release.APPLE_IDENTITY)
+        command.assert_not_called()
+
     def test_signing_refuses_repeat_or_another_identity_without_invoking_codesign(self):
         package, _, _ = self.metadata(signed=True)
         with mock.patch.object(macos_release, "native_target"), mock.patch.object(macos_release, "command") as command:

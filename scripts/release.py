@@ -105,7 +105,7 @@ def portable_name(name):
 
 
 def validate_engine(manifest):
-    """The standalone candidate has no private transport or signing evidence."""
+    """A standalone package contains only the broker and its embedded modules."""
     engine = manifest.get("engine")
     if (not isinstance(engine, dict) or set(engine) != {"kind", "modules"}
             or engine["kind"] != "embedded" or "backend" in manifest):
@@ -116,8 +116,11 @@ def validate_engine(manifest):
             or not fork.TOOLS_TAG.fullmatch(str(modules[fork.FORK_ROOT]))
             or modules[fork.FORK].rsplit(".", 1)[1] != modules[fork.FORK_ROOT].rsplit(".", 1)[1]):
         raise ValueError("Expected paired embedded engine fork versions")
-    if (manifest.get("signing") != UNSIGNED_SIGNING or manifest.get("reproducible") != {"goplsd": True}
-            or manifest.get("protocols") != {"lsp": "3.17", "mcp": ["2025-11-25"]}):
+    if "signing" not in manifest:
+        raise ValueError("Missing embedded engine signing policy")
+    if manifest.get("signing") != UNSIGNED_SIGNING and manifest.get("goos") != "darwin":
+        raise ValueError("Only macOS supports signed embedded engine packages")
+    if not reproduced_binaries(manifest) or manifest.get("protocols") != {"lsp": "3.17", "mcp": ["2025-11-25"]}:
         raise ValueError("Invalid embedded engine build or protocol contract")
 
 
@@ -144,7 +147,7 @@ def validate_manifest(manifest, *, engine=False):
                 or not HEX.fullmatch(provenance.get("sha256", ""))
                 or not HEX.fullmatch(provenance.get("manifestSHA256", ""))):
             raise ValueError("Signed bundle lacks immutable unsigned provenance")
-        if manifest.get("reproducible") != {"goplsd": True, "backend": True, "scope": "unsigned-input"}:
+        if not reproduced_binaries(manifest):
             raise ValueError("Signing bytes must not be claimed as reproducible")
     if not engine and manifest.get("protocols") != {"lsp": "3.17", "mcp": ["2025-11-25"], "privateBackend": "bearer-file-v1"}:
         raise ValueError("Unsupported release protocol contract")
@@ -335,7 +338,9 @@ def extract_archive(path, expected, destination, *, engine=False):
 
 
 def reproduced_binaries(manifest):
-    expected = {"goplsd": True, "backend": True}
+    expected = {"goplsd": True}
+    if manifest.get("format") != 2:
+        expected["backend"] = True
     if manifest["signing"] != UNSIGNED_SIGNING:
         expected["scope"] = "unsigned-input"
     return manifest.get("reproducible") == expected
@@ -372,26 +377,38 @@ def verify_unsigned_origin(manifest, original):
             raise ValueError("Signing changed the qualified source, target or build identity")
     suffix = ".exe" if manifest["goos"] == "windows" else ""
     daemon, executable = f"bin/goplsd{suffix}", f"bin/gopls{suffix}"
-    backend = dict(original["backend"], binarySHA256=manifest["files"][executable]["sha256"])
-    if backend != manifest["backend"]:
-        raise ValueError("Signing changed backend provenance beyond its signed binary digest")
+    replaced = {daemon}
+    if original["format"] == 2:
+        if "backend" in original or "backend" in manifest:
+            raise ValueError("An engine package cannot gain a backend during signing")
+    else:
+        backend = dict(original["backend"], binarySHA256=manifest["files"][executable]["sha256"])
+        if backend != manifest["backend"]:
+            raise ValueError("Signing changed backend provenance beyond its signed binary digest")
+        replaced.update({executable, executable + ".manifest.json"})
+    if original["files"].keys() != manifest["files"].keys():
+        raise ValueError("Signing changed the package inventory")
     for name in original["files"]:
-        if name not in {daemon, executable, executable + ".manifest.json"} and original["files"][name] != manifest["files"][name]:
+        if name not in replaced and original["files"][name] != manifest["files"][name]:
             raise ValueError("Signing changed an unrelated payload file")
 
 
-def verify_macos_evidence(directory, manifest, archive_name, checksum, evidence):
+def macos_binaries(*, engine):
+    return ("bin/goplsd",) if engine else ("bin/goplsd", "bin/gopls")
+
+
+def verify_macos_evidence(directory, manifest, archive_name, checksum, evidence, *, engine=False):
     """Check retained unsigned input and native checks of the exact signed ZIP.
 
     The native job performs the cryptographic and Gatekeeper checks. This
     collector verifies their byte bindings; JSON alone is not a signature.
     """
     signing = manifest["signing"]
-    if signing == UNSIGNED_SIGNING or manifest["goos"] != "darwin":
+    if signing == UNSIGNED_SIGNING or manifest["goos"] != "darwin" or manifest["format"] != (2 if engine else 1):
         raise ValueError("macOS authentication evidence requires a signed macOS archive")
     provenance = signing["unsigned"]
     unsigned_path = sibling(directory, provenance["archive"])
-    verify_unsigned_origin(manifest, verify_archive(unsigned_path, provenance["sha256"]))
+    verify_unsigned_origin(manifest, verify_archive(unsigned_path, provenance["sha256"], engine=engine))
     if (not isinstance(evidence, dict) or evidence.get("format") != 1
             or evidence.get("archive") != archive_name or evidence.get("sha256") != checksum
             or evidence.get("target") != manifest["goos"] + "/" + manifest["goarch"]
@@ -409,15 +426,18 @@ def verify_macos_evidence(directory, manifest, archive_name, checksum, evidence)
             or log.get("sha256") != checksum or log.get("archiveFilename") != archive_name):
         raise ValueError("Apple notarization log does not describe the final signed ZIP")
     tickets = log.get("ticketContents", [])
-    for name in ("bin/goplsd", "bin/gopls"):
+    binaries = macos_binaries(engine=engine)
+    for name in binaries:
         if not any(item.get("path", "").endswith("/" + name) for item in tickets):
             raise ValueError("Apple notarization log lacks a shipped executable")
     expected_checks = {
         name: {"sha256": manifest["files"][name]["sha256"], "publisherVerified": True,
                "notarizationVerified": True, "quarantineRetained": True, "executed": True}
-        for name in ("bin/goplsd", "bin/gopls")
+        for name in binaries
     }
     if evidence.get("binaries") != expected_checks:
+        if engine:
+            raise ValueError("The signed broker alone requires native notarization/quarantine execution evidence")
         raise ValueError("Both signed executables require native notarization/quarantine execution evidence")
     return evidence
 
