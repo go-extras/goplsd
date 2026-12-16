@@ -24,6 +24,11 @@ for foreground native backends and for the shared engine on Linux, including
 the installed shared service. This limits heap growth between
 collections while the broker holds indexes for multiple worktrees. Other
 embedded configurations and child processes keep their runtime defaults.
+An indexed session owns its retirement until any in-flight reconciliation
+finishes and the engine releases the final generation. A caller can stop
+waiting at its deadline. The session stays charged to the pool until its
+cleanup signals completion. The manager joins that signal on eviction.
+
 Once every disk context and editor session has retired, the embedded
 broker releases recent package results, decoded files and module indexes
 held in memory for future sessions. It then asks Go to return unused heap
