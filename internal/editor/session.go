@@ -31,11 +31,21 @@ type envelope struct {
 	Error   json.RawMessage `json:"error,omitempty"`
 }
 
+// queuedFrame is an editor request or notification that waits for dispatch.
+// Its request deadline starts when it enters the queue.
 type queuedFrame struct {
 	raw     []byte
 	message envelope
 	arrived time.Time
 }
+
+// queuedFrameOverhead is charged to the queue budget for each frame on top
+// of its size. It covers the parsed envelope and the queue entry, so a stream
+// of tiny frames cannot hold more than MaxQueuedBytes/1 KiB entries.
+const queuedFrameOverhead = 1 << 10
+
+func (q queuedFrame) charge() int64 { return int64(len(q.raw)) + queuedFrameOverhead }
+
 type requestState struct {
 	id        json.RawMessage
 	method    string
@@ -65,7 +75,9 @@ type session struct {
 	readyOnce      sync.Once
 	workers        sync.WaitGroup
 	errors         chan error
-	queue          chan queuedFrame
+	queue          []queuedFrame // editor frames in arrival order, guarded by mu
+	queueReady     chan struct{} // wakes dispatch after the reader queues a frame
+	queueSpace     chan struct{} // wakes the reader after dispatch takes a frame
 	op             chan struct{}
 	upWrite        chan struct{}
 	downWrite      chan struct{}
@@ -78,7 +90,7 @@ type session struct {
 	callbacks      map[string]callbackState
 	internal       map[string]chan envelope
 	next           uint64
-	queuedBytes    int64
+	queuedBytes    int64 // charge of the frames in queue
 	documents      map[string]editguard.Document
 	inventory      watch.Snapshot
 	diskUnstable   bool
@@ -97,7 +109,7 @@ type session struct {
 
 func newSession(r *Registry, spec manager.Spec, handle, name string, conn net.Conn, ctx context.Context, cancel context.CancelFunc) *session {
 	epoch, stop := context.WithCancel(ctx)
-	return &session{registry: r, spec: spec, info: Info{Handle: handle, ContextID: spec.ContextID, ProjectID: spec.ProjectID, ShardKey: spec.ShardKey, Root: spec.Root, Client: name, ProfileKey: spec.ProfileKey, State: "initializing"}, ctx: ctx, cancel: cancel, down: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader), done: make(chan struct{}), ready: make(chan struct{}), errors: make(chan error, 4), queue: make(chan queuedFrame, r.limits.MaxPending), op: make(chan struct{}, 1), upWrite: make(chan struct{}, 1), downWrite: make(chan struct{}, 1), pending: make(map[string]requestState), queuedIDs: make(map[string]bool), callbacks: make(map[string]callbackState), internal: make(map[string]chan envelope), documents: make(map[string]editguard.Document), bindings: make(map[*Binding]struct{}), deliveryEpoch: epoch, deliveryCancel: stop}
+	return &session{registry: r, spec: spec, info: Info{Handle: handle, ContextID: spec.ContextID, ProjectID: spec.ProjectID, ShardKey: spec.ShardKey, Root: spec.Root, Client: name, ProfileKey: spec.ProfileKey, State: "initializing"}, ctx: ctx, cancel: cancel, down: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader), done: make(chan struct{}), ready: make(chan struct{}), errors: make(chan error, 4), queueReady: make(chan struct{}, 1), queueSpace: make(chan struct{}, 1), op: make(chan struct{}, 1), upWrite: make(chan struct{}, 1), downWrite: make(chan struct{}, 1), pending: make(map[string]requestState), queuedIDs: make(map[string]bool), callbacks: make(map[string]callbackState), internal: make(map[string]chan envelope), documents: make(map[string]editguard.Document), bindings: make(map[*Binding]struct{}), deliveryEpoch: epoch, deliveryCancel: stop}
 }
 func (s *session) identity() contract.Identity {
 	s.mu.Lock()
@@ -690,47 +702,130 @@ func (s *session) readDown() error {
 			continue
 		}
 		if len(message.ID) > 0 {
-			s.mu.Lock()
-			_, queued := s.queuedIDs[message.key]
-			_, sent := s.pending[message.key]
-			if queued || sent || len(s.queuedIDs)+len(s.pending) >= s.registry.limits.MaxPending {
-				s.mu.Unlock()
-				return s.failure(contract.CodeOverloaded, nil)
-			}
-			s.queuedIDs[message.key] = false
-			s.mu.Unlock()
-		}
-		s.mu.Lock()
-		s.queuedBytes += int64(len(raw))
-		over := s.queuedBytes > s.registry.limits.MaxQueuedBytes
-		s.mu.Unlock()
-		if over {
-			return s.failure(contract.CodeOverloaded, nil)
-		}
-		select {
-		case s.queue <- queuedFrame{raw, message, time.Now()}:
-		case <-s.ctx.Done():
-			return s.ctx.Err()
-		default:
-			return s.failure(contract.CodeOverloaded, nil)
-		}
-	}
-}
-func (s *session) dispatch() error {
-	for {
-		select {
-		case <-s.ctx.Done():
-			return s.ctx.Err()
-		case queued := <-s.queue:
-			s.mu.Lock()
-			s.queuedBytes -= int64(len(queued.raw))
-			s.mu.Unlock()
-			ctx, cancel := context.WithDeadline(s.ctx, queued.arrived.Add(s.registry.limits.RequestTimeout))
-			err := s.dispatchOne(ctx, queued)
-			cancel()
+			admitted, err := s.admitRequest(message)
 			if err != nil {
 				return err
 			}
+			if !admitted {
+				continue
+			}
+		}
+		if err := s.enqueue(queuedFrame{raw: raw, message: message}); err != nil {
+			return err
+		}
+	}
+}
+
+// admitRequest registers a request from the editor before it is queued. A
+// request beyond the pending limit gets a retryable overloaded reply, and the
+// session continues. A second request with an active ID violates the
+// protocol and ends the session.
+func (s *session) admitRequest(message envelope) (bool, error) {
+	s.mu.Lock()
+	_, queued := s.queuedIDs[message.key]
+	_, sent := s.pending[message.key]
+	full := len(s.queuedIDs)+len(s.pending) >= s.registry.limits.MaxPending
+	admitted := !queued && !sent && !full
+	if admitted {
+		s.queuedIDs[message.key] = false
+	}
+	s.mu.Unlock()
+	switch {
+	case queued || sent:
+		return false, s.failure(contract.CodeInvalidConfiguration, errors.New("duplicate active LSP request ID"))
+	case full:
+		raw, err := marshalFrame(map[string]any{"jsonrpc": "2.0", "id": message.ID, "error": fail(contract.CodeOverloaded, s.identity(), nil).LSPError()})
+		if err != nil {
+			return false, err
+		}
+		return false, s.writeDown(s.ctx, raw)
+	}
+	return true, nil
+}
+
+// enqueue appends a frame to the queue in arrival order. While the queue
+// holds MaxQueuedBytes, the reader waits here and does not read from the
+// editor, so the socket slows the editor down. Notifications get no reply
+// and cannot be refused; waiting is the only way to bound them. The wait
+// holds no lock that dispatch needs, and it ends with the session. A frame
+// always fits an empty queue.
+//
+// The budget counts bytes, not frames. While the reader waits, an editor's
+// answer to a native request stays behind the frames it sent earlier, and
+// gopls can wait for such an answer before it finishes a notification: with
+// verboseWorkDoneProgress it asks for a progress token inside every
+// didOpen and didChange. A limit of a few hundred small frames would stop
+// the reader in front of that answer.
+func (s *session) enqueue(frame queuedFrame) error {
+	charge := frame.charge()
+	for {
+		s.mu.Lock()
+		fits := len(s.queue) == 0 || s.queuedBytes+charge <= s.registry.limits.MaxQueuedBytes
+		if fits {
+			frame.arrived = time.Now()
+			s.queue = append(s.queue, frame)
+			s.queuedBytes += charge
+		}
+		s.mu.Unlock()
+		if fits {
+			wake(s.queueReady)
+			return nil
+		}
+		select {
+		case <-s.queueSpace:
+		case <-s.ctx.Done():
+			return s.ctx.Err()
+		}
+	}
+}
+
+// dequeue removes the oldest frame, waiting for one if the queue is empty.
+func (s *session) dequeue() (queuedFrame, error) {
+	for {
+		if err := s.ctx.Err(); err != nil {
+			return queuedFrame{}, err
+		}
+		s.mu.Lock()
+		if len(s.queue) > 0 {
+			frame := s.queue[0]
+			s.queue[0] = queuedFrame{}
+			s.queue = s.queue[1:]
+			if len(s.queue) == 0 {
+				s.queue = nil // release the array that a burst grew
+			}
+			s.queuedBytes -= frame.charge()
+			s.mu.Unlock()
+			wake(s.queueSpace)
+			return frame, nil
+		}
+		s.mu.Unlock()
+		select {
+		case <-s.queueReady:
+		case <-s.ctx.Done():
+		}
+	}
+}
+
+// wake leaves a wakeup for the single goroutine that waits on signal. One
+// pending wakeup is enough, because the waiter checks the queue after each.
+func wake(signal chan struct{}) {
+	select {
+	case signal <- struct{}{}:
+	default:
+	}
+}
+
+func (s *session) dispatch() error {
+	for {
+		queued, err := s.dequeue()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithDeadline(s.ctx, queued.arrived.Add(s.registry.limits.RequestTimeout))
+		err = s.dispatchOne(ctx, queued)
+		cancel()
+		if err != nil {
+			return err
 		}
 	}
 }

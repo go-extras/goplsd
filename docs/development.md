@@ -2992,6 +2992,21 @@ still run while the lane is held. Publication rejects the result unless its
 disk and document sequences still match, preserving the response fence across
 concurrent saves and overlays.
 
+An editor LSP session queues the editor's requests and notifications in
+arrival order, within `MaxQueuedBytes`; each frame counts its size plus
+1 KiB. When the queue is full the session stops reading from the editor, so
+the editor waits on its socket, and the session stays open. Only a request
+can be refused: beyond the pending-request limit it gets a retryable
+`overloaded` reply. Responses to gopls and `$/cancelRequest` skip the queue
+once read. `TestEditorNotificationBurstKeepsTheSession` covers order and the
+byte bound, `TestEditorCancellationBehindABlockedBurst` a cancellation sent
+behind a full queue, `TestEditorReaderWaitingForQueueSpaceEndsWithTheSession`
+the end of the wait on cancellation, editor disconnect and a silent native
+session, and `TestEditorRequestOverThePendingLimitGetsAnErrorReply` the
+refusal. `TestEngineEditorKeepsANotificationBurst` sends 384 changes through
+the embedded engine from a client with `verboseWorkDoneProgress`, whose
+progress answers gopls needs before it finishes each change.
+
 A stable file is unchanged when its modification time and size match the prior
 observation. Files less than two seconds old are read again, following the
 conservative rule used by Go's module index. Equal-size edits with a restored

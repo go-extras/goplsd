@@ -669,7 +669,24 @@ shared mode. All modes allow eight active operations, 128 pending
 operations, eight pending per client, 8 MiB queued request
 bytes, 1 MiB input frames and 4 MiB results. A slow socket writer has five seconds
 to accept a result. Connection admission is bounded at 64. Notification queues
-are bounded independently. Inventory defaults are 100,000 files and 512 MiB of
+are bounded independently.
+
+An editor's LSP connection queues its requests and notifications in order,
+up to the 8 MiB budget, where each frame counts its size plus 1 KiB. When the
+queue is full, the broker stops reading from that editor until it has
+forwarded earlier frames to gopls, so a burst of `didOpen` or `didChange`
+notifications slows the editor down instead of closing its session. Nothing
+is dropped or reordered. A request beyond 128 pending requests of that editor
+gets a retryable `overloaded` error reply, and the session continues. The
+editor's answers to gopls requests and its `$/cancelRequest` notifications do
+not wait for queue space, but the broker reads them only after the frames
+sent before them. If gopls needs such an answer to finish a frame while the
+queue is full, that frame's request deadline ends the session. That needs
+megabytes of queued frames from an editor that gopls waits on, for example
+one that sets `verboseWorkDoneProgress`, so gopls asks it for a progress
+token in every `didOpen` and `didChange`.
+
+Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
 Use `goplsd serve --max-inventory-bytes N` to set the budget in bytes for a
 foreground service with larger inventory requirements. `goplsd status --json`
