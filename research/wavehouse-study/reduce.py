@@ -61,6 +61,11 @@ def servers(cell, name):
     return rows[:started]
 
 
+def unchecked(cell, row):
+    """Admissions without an oracle answer; early cells recorded them as correct."""
+    return row.get("probe") and (row.get("correct") is None or cell["variant"].get("stripTests"))
+
+
 def reduce_cell(cell):
     admissions = [row for row in cell["admissions"] if row.get("profile") == "default"]
     tagged = [row for row in cell["admissions"] if row.get("profile") not in (None, "default")]
@@ -87,7 +92,9 @@ def reduce_cell(cell):
         "serverPssAfterSequenceMiB": [round(row["pssKiB"] / 1024) for row in sequence_servers],
         "serverPeakRssMiB": [round(row["hwmKiB"] / 1024) for row in servers(cell, "afterIntegration")],
         "admissionCPUSeconds": [row.get("admissionCPUSeconds") for row in admissions],
-        "firstCorrectMs": [row.get("firstCorrectMs") for row in admissions],
+        # Unchecked admissions report the time to their first answer.
+        "firstCorrectMs": [row.get("firstAnswerMs", row.get("firstCorrectMs")) if unchecked(cell, row)
+                           else row.get("firstCorrectMs") for row in admissions],
         "pssAfterAdmissionMiB": [row.get("memory", {}).get("totalPssMiB") for row in admissions],
         "integrationAdmission": [{key: row.get(key) for key in ("correct", "firstCorrectMs", "admissionCPUSeconds")}
                                  | {"pssAfterMiB": row.get("memory", {}).get("totalPssMiB")} for row in tagged],
@@ -96,10 +103,13 @@ def reduce_cell(cell):
         "warmPairMs": {"p50": percentile(warm, .5), "p95": percentile(warm, .95), "n": len(warm)},
         "firstPassPairMs": {"p50": percentile(first_pass, .5), "max": max(first_pass) if first_pass else None},
         "answers": {"correct": sum(row["correct"] is True for row in queries)
-                    + sum(row.get("correct") is True for row in cell["admissions"] if row.get("probe")),
+                    + sum(row.get("correct") is True for row in cell["admissions"]
+                          if row.get("probe") and not unchecked(cell, row)),
                     "wrong": sum(row["correct"] is False for row in queries)
-                    + sum(row.get("correct") is False for row in cell["admissions"] if row.get("probe")),
-                    "unchecked": sum(row["correct"] is None for row in queries)},
+                    + sum(row.get("correct") is False for row in cell["admissions"]
+                          if row.get("probe") and not unchecked(cell, row)),
+                    "unchecked": sum(row["correct"] is None for row in queries)
+                    + sum(bool(unchecked(cell, row)) for row in cell["admissions"])},
         "diagnosticsItems": sorted({row.get("diagnostics") for row in queries if row["repetition"] == 1},
                                    key=lambda value: (value is None, value)),
         "finalLiveHeapMiB": [round(value / 2**20) for value in heap if value is not None],

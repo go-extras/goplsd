@@ -688,9 +688,9 @@
     "max": 203.8
    },
    "answers": {
-    "correct": 1,
+    "correct": 0,
     "wrong": 0,
-    "unchecked": 21
+    "unchecked": 22
    },
    "diagnosticsItems": [
     0
@@ -753,9 +753,9 @@
     "max": 278.0
    },
    "answers": {
-    "correct": 1,
+    "correct": 0,
     "wrong": 0,
-    "unchecked": 21
+    "unchecked": 22
    },
    "diagnosticsItems": [
     0
@@ -3236,9 +3236,9 @@
     "max": 213.4
    },
    "answers": {
-    "correct": 1,
+    "correct": 0,
     "wrong": 0,
-    "unchecked": 21
+    "unchecked": 22
    },
    "diagnosticsItems": [
     0
@@ -3292,9 +3292,9 @@
     "max": 155.7
    },
    "answers": {
-    "correct": 1,
+    "correct": 0,
     "wrong": 0,
-    "unchecked": 21
+    "unchecked": 22
    },
    "diagnosticsItems": [
     0
@@ -5414,9 +5414,9 @@
     "n": 2
    },
    "answers": {
-    "correct": 2,
+    "correct": 0,
     "wrong": 0,
-    "unchecked": 42
+    "unchecked": 44
    },
    "diagnosticsItems": [
     0
@@ -7187,9 +7187,9 @@
     "n": 2
    },
    "answers": {
-    "correct": 2,
+    "correct": 0,
     "wrong": 0,
-    "unchecked": 42
+    "unchecked": 44
    },
    "diagnosticsItems": [
     0

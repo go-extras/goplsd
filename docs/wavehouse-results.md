@@ -103,11 +103,11 @@ where the name says 3:
 | --- | --- |
 | `warm` | An unmeasured admission first fills the gopls file cache and the Go build cache |
 | `noanalyzers` | All 248 analyzers that `gopls api-json` lists set to `false` (stock only) |
-| `notests` | Every `_test.go` file deleted; references are not compared |
+| `notests` | Every `_test.go` file deleted; no answer is compared |
 | `cgo` | `CGO_ENABLED=1` (stock only) |
 | `bigcache` | An 11 GB module cache with 1,912 module versions |
 | `nodemodules` | The output of `pnpm install --frozen-lockfile --ignore-scripts` copied into every worktree; goplsd cells add the project filter `-**/node_modules` |
-| `openall` | After the `integration` admission, all 330 Go files of the default build in the first worktree are opened |
+| `openall` | After the `integration` admission, all 330 Go files of the default build in the first worktree are opened, 32 at a time (`--open-batch`) |
 
 A first pass of the matrix closed the files right after the queries, before
 gopls finished analyzing them. It understated memory for one worktree and
@@ -146,8 +146,8 @@ one stock gopls process, or goplsd's service process.
 | stock-3-nodemodules | 2 | 1,876 (1,756–1,996) | 5,337 (5,165–5,509) | 1,800 (1,491–2,019) | 5,333 (5,239–5,426) | 638 (545–781) | 134/0 |
 | goplsd-1-nodemodules-filtered | 2 | 558 (530–587) | 1,047 (1,037–1,056) | 1,025 (1,015–1,035) | 922 (787–1,057) | – | 46/0 |
 | goplsd-3-nodemodules-filtered | 2 | 590 (588–591) | 1,189 (1,061–1,316) | 1,143 (1,016–1,270) | 1,068 (1,061–1,074) | – | 134/0 |
-| stock-1-notests | 2 | 684 (653–715) | 1,868 (1,781–1,955) | 1,848 (1,762–1,935) | 1,898 (1,789–2,008) | 732 (730–734) | 2/0 (42 unchecked) |
-| goplsd-1-notests | 2 | 472 (430–513) | 914 (908–920) | 892 (886–899) | 914 (908–921) | – | 2/0 (42 unchecked) |
+| stock-1-notests | 2 | 684 (653–715) | 1,868 (1,781–1,955) | 1,848 (1,762–1,935) | 1,898 (1,789–2,008) | 732 (730–734) | 0/0 (44 unchecked) |
+| goplsd-1-notests | 2 | 472 (430–513) | 914 (908–920) | 892 (886–899) | 914 (908–921) | – | 0/0 (44 unchecked) |
 | stock-1-openall | 2 | 833 (807–859) | 2,102 (1,997–2,207) | 2,084 (1,978–2,189) | 2,096 (1,940–2,252) | 915 | 46/0 |
 | goplsd-1-openall | 2 | 588 (540–636) | 1,078 (1,035–1,122) | 1,010 (1,006–1,014) | 1,079 (1,035–1,123) | – | 46/0 |
 | stock-1-warm | 2 | 199 (198–200) | 1,628 (1,485–1,770) | 1,609 (1,467–1,751) | 1,628 (1,485–1,770) | 618 | 46/0 |
@@ -189,10 +189,12 @@ one stock gopls process, or goplsd's service process.
 | stock-1-openall | 330 | 2,391 (2,243–2,540) | 2,735 (2,587–2,883) | 6.8 (6.5–7.0) | 13.7 (13.5–14.0) | 915 |
 | goplsd-1-openall | 330 | 973 (973–973) | 1,109 (1,074–1,145) | 6.5 | 13.7 (13.6–13.8) | – |
 
-All 3,366 answers matched the oracle, including the `integration`
-probe in every cell. No cell reported an error. The first diagnostics after
-opening a file had no items, except in worktree 5 of the stock diverged
-cells, where the publication came late enough to include a hint: the
+All 3,362 answers compared with the oracle matched it, including the
+`integration` probe in every cell that ran it. The 88 answers of the
+`notests` cells were not compared. No cell reported an error. When a
+file's first diagnostics publication arrived, the latest publication had no
+items, except in worktree 5 of the stock diverged cells. There a later
+publication with analysis results had already arrived, with one hint: the
 constant the divergence appends is unused. `gopls check` reports that hint
 for every diverged worktree.
 
@@ -238,10 +240,11 @@ the checkout with its default limits in all four cells (#442); the filtered
 cells in the tables use the project filter.
 
 The `notests` cells delete every `_test.go` file, which changes the
-reference sets, so their reference answers were not compared. The `openall`
-cells finally open all 330 Go files of the default build in the first
-worktree, in batches of 32 with a `documentSymbol` request after each batch.
-Without that pacing goplsd disconnected the editor (#443).
+reference sets, so none of their answers were compared, and their
+first-answer times are for an unchecked answer. The `openall` cells finally
+open all 330 Go files of the default build in the first worktree, in
+batches of 32 with a `documentSymbol` request after each batch. Without that
+pacing goplsd disconnected the editor (#443).
 
 ## What makes a stock gopls large
 
@@ -311,8 +314,8 @@ Everything it exercises beyond them is covered better by targeted tests:
 - the notification burst (#443), with an editor test that sends more
   `didOpen` notifications than the queue holds.
 
-After those fixes, rerun `goplsd-1-nodemodules` and `goplsd-1-openall`
-without the filter and without pacing. The driver and the manifest stay in
+After those fixes, rerun `goplsd-1-nodemodules` without the filter and
+`goplsd-1-openall` with `--open-batch 0`, which sends all files at once. The driver and the manifest stay in
 `research/wavehouse-study` for that.
 
 ## Limits
@@ -339,12 +342,15 @@ git -C /lab/src/wavehouse fetch -q --depth=1 https://github.com/Wave-RF/WaveHous
 git -C /lab/src/wavehouse checkout -q --detach FETCH_HEAD
 (cd /lab/src/wavehouse && GOMODCACHE=/lab/prep/modcache go mod download)
 GOBIN=/lab/bin go install golang.org/x/tools/gopls@v0.25.0
-(cd "$goplsd_checkout" && go build -trimpath -o /lab/bin/goplsd ./cmd/goplsd)
+git clone -q https://github.com/go-extras/goplsd /lab/src/goplsd
+git -C /lab/src/goplsd checkout -q --detach 93e1cce993384f4d5d6b65fe674480ad98fa4e8f
+(cd /lab/src/goplsd && go build -trimpath -o /lab/bin/goplsd ./cmd/goplsd)
 
 # Offline container: oracle, one cell, tables.
 common=(--source /lab/src/wavehouse --modcache /lab/prep/modcache
         --go /usr/local/go/bin/go --gopls /lab/bin/gopls --goplsd /lab/bin/goplsd)
 python3 research/wavehouse-study/run.py oracle "${common[@]}" --work /lab/w/oracle --output oracle.json
+mkdir -p cells
 python3 research/wavehouse-study/run.py cell "${common[@]}" --oracle oracle.json \
   --arm goplsd --count 5 --state diverged --work /lab/w/cell --output cells/goplsd-5-diverged-r1.json
 python3 research/wavehouse-study/reduce.py cells summary.json

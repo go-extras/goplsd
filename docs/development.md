@@ -3249,7 +3249,7 @@ one Claude Code session runs it, against the default embedded engine, on 1,
 3 and 5 identical or diverged Linux worktrees. `research/wavehouse-study/run.py`
 runs one cell in a prepared container, from a manifest that pins the
 revision, the probes, the divergence edits and an `integration`-tagged
-profile, and checks every answer against an independent gopls oracle.
+profile, and checks the answers against an independent gopls oracle.
 `reduce.py` prints the report tables from the raw cells.
 
 After an exact unchanged checkout inventory, a scope without out-of-tree Go

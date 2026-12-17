@@ -13,7 +13,8 @@ cell      Run one arm on N worktrees of a fresh clone. Every cell starts
           for the process tree to go quiet, and records CPU and memory. The
           navigation and diagnostics sequence then opens every probe file in
           every worktree, asks for definition and references three times and
-          waits for the file's first diagnostics. With every file still
+          waits for the file's first diagnostics publication, recording the
+          latest publication received by then. With every file still
           open it waits for the trees to go quiet, which includes analysis,
           records memory, and closes the files. A last admission adds the
           integration profile on the first worktree. With --open-all the
@@ -51,7 +52,6 @@ QUIET_SECONDS = 4.0
 SETTLE_LIMIT = 900.0
 REQUEST_TIMEOUT = 600.0
 DIAGNOSTICS_TIMEOUT = 60.0
-OPEN_BATCH = 32
 REPETITIONS = 3
 LOADED_TITLE = "diagnosing initial workspace load"
 
@@ -625,17 +625,21 @@ def admit(arm, root, profile, probe, expected, record):
     loaded = client.wait(lambda: client.loaded_at is not None, 120 if probe is not None else SETTLE_LIMIT)
     settled = settle(arm.roots)
     after_cpu = cpu_seconds(tree(arm.roots()))
+    # Without an expected answer, as with --strip-tests, the first answer is
+    # accepted unchecked.
+    checked = expected is not None
+    first_ms = round((first - started) * 1e3) if first else None
     record.update({
         "worktree": root.name, "profile": profile, "probe": probe and probe["name"], "attempts": attempts,
-        "correct": first is not None, "firstCorrectMs": round((first - started) * 1e3) if first else None,
-        "firstAnswer": timing, "loadedProgressMs": round((client.loaded_at - started) * 1e3) if loaded else None,
+        "correct": (first is not None) if checked else None, "firstCorrectMs": first_ms if checked else None,
+        "firstAnswerMs": first_ms, "firstAnswer": timing, "loadedProgressMs": round((client.loaded_at - started) * 1e3) if loaded else None,
         "settledAfterSeconds": settled, "admissionCPUSeconds": round(after_cpu - before_cpu, 2),
         "wallSeconds": round(time.monotonic() - started, 1),
         "initialDiagnostics": {"files": len(client.diagnostics),
                                "items": sum(entries[-1][1] for entries in client.diagnostics.values())},
         "serverErrors": client.errors,
     })
-    if first is None and answer is not None:
+    if checked and first is None and answer is not None:
         record["wrongAnswerSHA256"] = answer_digest(answer)
         record["wrongCounts"] = {op: len(answer[op]) for op in answer}
     return client
@@ -707,15 +711,18 @@ def open_all(arm, client, root, record):
         files.append(path)
     started_cpu = cpu_seconds(tree(arm.roots()))
     started = time.monotonic()
-    for start in range(0, len(files), OPEN_BATCH):
-        batch = files[start:start + OPEN_BATCH]
+    size = arm.args.open_batch or len(files)
+    for start in range(0, len(files), size):
+        batch = files[start:start + size]
         for path in batch:
             client.send(method="textDocument/didOpen", params={"textDocument": {
                 "uri": path.as_uri(), "languageId": "go", "version": 1, "text": path.read_text(encoding="utf-8")}})
-        # goplsd disconnects an editor that queues more than 128 frames, so
-        # pace the burst with a request that answers after the batch.
-        client.call("textDocument/documentSymbol", {"textDocument": {"uri": batch[-1].as_uri()}})
-    record["openAll"] = {"files": len(files), "batch": OPEN_BATCH,
+        if arm.args.open_batch:
+            # goplsd disconnects an editor that queues more than 128 frames
+            # (#443), so pace the burst with a request that answers after
+            # the batch.
+            client.call("textDocument/documentSymbol", {"textDocument": {"uri": batch[-1].as_uri()}})
+    record["openAll"] = {"files": len(files), "batch": arm.args.open_batch,
                          "directories": len({path.parent for path in files}),
                          "settledAfterSeconds": settle(arm.roots),
                          "wallSeconds": round(time.monotonic() - started, 1),
@@ -747,7 +754,7 @@ def cell(args):
     record["variant"] = {"env": args.env or [], "settings": args.settings, "stripTests": args.strip_tests,
                          "warm": args.warm, "modcache": str(args.modcache), "overlay": args.overlay,
                          "directoryFilters": args.directory_filters, "maxInventoryBytes": args.max_inventory_bytes,
-                         "openAll": args.open_all}
+                         "openAll": args.open_all, "openBatch": args.open_batch if args.open_all else None}
     if args.warm:
         # One unmeasured admission fills the file cache and, for gopls, the
         # module cache index. The measured service starts afterwards.
@@ -824,6 +831,8 @@ def main():
     parser.add_argument("--overlay", help="directory copied into every worktree, such as installed node_modules")
     parser.add_argument("--open-all", action="store_true",
                         help="finally open every default-build Go file of the first worktree")
+    parser.add_argument("--open-batch", type=int, default=32,
+                        help="files per paced --open-all batch; 0 sends them all at once")
     parser.add_argument("--directory-filters", help="project directoryFilters for the goplsd arm, as JSON")
     parser.add_argument("--max-inventory-bytes", type=int, help="inventory budget for goplsd serve")
     args = parser.parse_args()
