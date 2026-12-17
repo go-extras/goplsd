@@ -2735,6 +2735,10 @@ boundary report binds the frozen Ptah or x/tools workload to the verified
 standalone archive and checks the running broker's digest before and after
 admission. The driver records sampled process-tree memory, descriptors, and
 disk reads and writes alongside the admission timings.
+`scripts/scale_engine_navigation_report.py` checks the saved-worktree memory,
+warm batch and single-operation recordings against the same archive. It
+accepts the Linux and macOS recording formats. It rejects a reference arm that
+started without a load1 observation or above the frozen load1 limit.
 
 Add `--experimental-artifact-store` to the churn command to enable SQLite in
 the owned runtime directory. The driver samples database and WAL file sizes
