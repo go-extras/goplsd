@@ -14,17 +14,21 @@ import (
 
 const goHeaderProbeSize = 4096
 
+// Selected source files are already in memory. Give long package comments
+// room here without increasing the disk probe for unselected files.
+const maxSourceHeaderBytes = 64 << 10
+
 // GoHeader identifies what the Go loader reads from a regular source file:
 // every byte through the line of the package clause, which holds the build
 // constraints and directives, and then the import declarations. Comments and
 // blank lines after that line do not change it.
 type GoHeader [sha256.Size]byte
 
-// ProveGoHeader returns the header of a file whose imports end within the
-// probe. It reports false for a file whose loader behavior can depend on later
-// bytes; such a file requires ordinary metadata discovery.
+// ProveGoHeader checks the header of a complete source file. If the first
+// declaration is beyond the bound or later bytes can affect the loader,
+// the caller must use ordinary metadata discovery.
 func ProveGoHeader(data []byte) (GoHeader, bool) {
-	data = data[:min(len(data), goHeaderProbeSize)]
+	data = data[:min(len(data), maxSourceHeaderBytes)]
 	file, end := parseGoHeader(data)
 	if end == 0 {
 		return GoHeader{}, false

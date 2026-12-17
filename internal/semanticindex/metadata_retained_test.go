@@ -136,6 +136,51 @@ func TestCheckoutContentDigestIgnoresLinkedGitMarker(t *testing.T) {
 // A link to a file that go list never looks at must not cost the package
 // graph. Go embeds a regular file but skips a link, so a link that becomes an
 // equal file still needs a new listing.
+func TestRetainedMetadataWithLongPackageComment(t *testing.T) {
+	root, engine := declarationTestIndex(t)
+	engine.maxFiles, engine.maxBytes = 10_000, 32<<20
+	writeDeclarationFixture(t, root, "go.mod", "module example.test/manual\n\ngo 1.26.11\n")
+	writeDeclarationFixture(t, root, "support/item.go", "package support\n\nconst Value = 2\n")
+	prefix := "//go:build !excluded\n\n" + strings.Repeat("// Command manual explains its options.\n", 150) + "package main\n\n"
+	const body = "func main() { println(1) }\n"
+	writeDeclarationFixture(t, root, "main.go", prefix+body)
+	scan := func() watch.Snapshot {
+		t.Helper()
+		s, err := watch.Scan(t.Context(), watch.Options{Roots: []string{root}, MaxFiles: 50, MaxBytes: 1 << 20, MaxRegistrations: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := scan()
+	pub, err := engine.AttachObserved(t.Context(), "root", root, nil, before, true, Workspace{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(text string) Work {
+		t.Helper()
+		current, external, err := engine.ObserveExternal(t.Context(), pub.Checkout, pub.Generation)
+		if err != nil || !current {
+			t.Fatalf("external observation: current=%t error=%v", current, err)
+		}
+		writeDeclarationFixture(t, root, "main.go", prefix+text)
+		after := scan()
+		pub, err = engine.Reconcile(t.Context(), pub.Checkout, pub.Generation, before, after, external, nil,
+			func(ctx context.Context, _ watch.SnapshotInputProof) error { return ctx.Err() })
+		if err != nil {
+			t.Fatal(err)
+		}
+		before = after
+		return pub.Work
+	}
+	if w := save(body + "func another() {}\n"); w.MetadataReuses != 1 || w.MetadataJobs != 0 || w.TypeChecks != 1 {
+		t.Errorf("declaration edit: reuse=%d loads=%d checks=%d", w.MetadataReuses, w.MetadataJobs, w.TypeChecks)
+	}
+	if w := save("import \"example.test/manual/support\"\n\nfunc main() { println(support.Value) }\n"); w.MetadataReuses != 0 || w.MetadataJobs == 0 {
+		t.Errorf("import edit: reuse=%d loads=%d", w.MetadataReuses, w.MetadataJobs)
+	}
+}
+
 func TestRetainedMetadataFollowsFileLinks(t *testing.T) {
 	root, engine := declarationTestIndex(t)
 	engine.maxFiles, engine.maxBytes = 10_000, 32<<20

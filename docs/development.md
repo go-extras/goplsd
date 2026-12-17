@@ -2804,8 +2804,12 @@ targets of local `replace` directives. The index treats all of them alike, even
 outside the root. Their packages are checked from source and saved as
 artifacts, the external inventory leaves them out, and an edit in one of them
 rebuilds its importers only if it changes the API. An edit that keeps the
-package clause and the imports of a file reuses the retained graph and runs no
-Go command. This needs `CGO_ENABLED=0` and a direct Go command of a version
+package clause and imports unchanged can reuse the retained graph without
+running a Go command. For a selected Go source file already read in full,
+the index looks for the first declaration within 64 KiB. This accommodates
+long package comments. Unselected files keep the 4 KiB disk probe. An
+incomplete header, `import "C"`, or `import "embed"` still requires fresh
+discovery. Reuse needs `CGO_ENABLED=0` and a direct Go command of a version
 that `internal/service` accepts for Go header proofs. It does not depend on
 the target, directory filters, or the `go.work` file.
 
