@@ -93,7 +93,7 @@ func refillWindow(t *testing.T, cancel bool) {
 	for i := range maxCalls {
 		c.Assert(call(t.Context(), request(i+1)), qt.IsNil)
 	}
-	c.Assert(len(b.pins), qt.Equals, maxCalls)
+	c.Assert(b.pins, qt.HasLen, maxCalls)
 	id, err := jsonrpc.MakeID("1")
 	c.Assert(err, qt.IsNil)
 	written := make(chan error, 1)
@@ -108,12 +108,12 @@ func refillWindow(t *testing.T, cancel bool) {
 	completed := make(chan error, 1)
 	go func() { completed <- call(ctx, next) }()
 	synctest.Wait()
-	c.Assert(len(b.pins), qt.Equals, maxCalls)
-	c.Assert(len(completed), qt.Equals, 0)
+	c.Assert(b.pins, qt.HasLen, maxCalls)
+	c.Assert(completed, qt.HasLen, 0)
 	if cancel {
 		stop()
 		synctest.Wait()
-		c.Assert(len(completed), qt.Equals, 1)
+		c.Assert(completed, qt.HasLen, 1)
 		rpc, ok := errors.AsType[*jsonrpc.Error](<-completed)
 		c.Assert(ok, qt.IsTrue)
 		c.Assert(rpc.Code, qt.Equals, int64(-32800))
@@ -122,9 +122,9 @@ func refillWindow(t *testing.T, cancel bool) {
 	c.Assert(<-written, qt.IsNil)
 	if !cancel {
 		c.Assert(<-completed, qt.IsNil)
-		c.Assert(len(b.pins), qt.Equals, maxCalls)
+		c.Assert(b.pins, qt.HasLen, maxCalls)
 	}
 	c.Assert(wire.Close(), qt.IsNil)
-	c.Assert(len(b.pins), qt.Equals, 0)
-	c.Assert(len(wire.deliverySlots), qt.Equals, 0)
+	c.Assert(b.pins, qt.HasLen, 0)
+	c.Assert(wire.deliverySlots, qt.HasLen, 0)
 }
