@@ -45,6 +45,10 @@ per idle period, outside the admission locks. Status polls alone never arm
 another collection. On Linux and macOS the broker runs one collection
 before asking Go to return pages. The next collection can then discard
 buffers cached in `sync.Pool` during the previous cycle.
+The embedded engine drops the 100 MB heap ballast that standalone gopls
+allocates at startup. The ballast is never written, but it counts as live
+heap, so after an idle release Go could keep up to that many more freed
+pages resident.
 
 On macOS, the broker and embedded engine start SDK queries with
 `posix_spawn` when the required system functions are present and the
