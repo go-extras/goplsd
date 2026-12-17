@@ -45,10 +45,14 @@ per idle period, outside the admission locks. Status polls alone never arm
 another collection. On Linux and macOS the broker runs one collection
 before asking Go to return pages. The next collection can then discard
 buffers cached in `sync.Pool` during the previous cycle.
-The embedded engine drops the 100 MB heap ballast that standalone gopls
-allocates at startup. The ballast is never written, but it counts as live
-heap, so after an idle release Go could keep up to that many more freed
-pages resident.
+Standalone gopls allocates a 100 MB heap ballast when it creates its first
+cache. The ballast is never written, but it counts as live heap, so after an
+idle release Go could keep up to that many more freed pages resident. The
+embedded engine releases it before creating its cache. In the fork, package
+initialization no longer allocates it, so the `goplsd lsp` and `goplsd mcp`
+relays and CLI commands, which link the same packages, do not carry it
+either; with an allocation at init, about one such process in ten held it
+resident (#440).
 Stock gopls also starts a full build of the module cache index for every new
 view, and views of the same cache do not share the work. With many worktrees
 of one module cache, those builds ran concurrently and kept running after
