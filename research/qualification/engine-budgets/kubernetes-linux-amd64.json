@@ -1,0 +1,47 @@
+{
+  "calibration": {
+    "boundary": {
+      "incrementalCPUSeconds": {
+        "api": 99.59000000000015,
+        "body": 92.14999999999998,
+        "identical": 88.62000000000012
+      },
+      "observations": 20
+    },
+    "boundarySHA256": "a17ee5e0ea4912518ebb4171f534a4ecce3e66c20d7ac53cd81869c85ea1de9d",
+    "brokerStarted": false,
+    "navigation": {
+      "contexts": 10,
+      "firstCorrectMs": [
+        14778.137625,
+        15015.839573,
+        13439.001947,
+        13881.123108,
+        13964.123716,
+        13570.661326,
+        14154.033261,
+        13325.449985,
+        13521.746334,
+        13147.60356
+      ],
+      "memoryMetric": "pssBytes",
+      "observations": 5,
+      "steadyMemoryBytes": 29225820160
+    },
+    "navigationSHA256": "d97842b8be98b1ff58bf149c747b12a224b6d788f2a0989346ae8e7a57f4c421"
+  },
+  "corpus": "kubernetes",
+  "format": 1,
+  "frozenAt": "2026-12-17T23:23:34.002690+00:00",
+  "limits": {
+    "firstCorrect": 1.1,
+    "incrementalCPU": {
+      "api": 1.0,
+      "body": 0.5,
+      "identical": 0.5
+    },
+    "steadyMemory": 0.7
+  },
+  "platform": "linux-amd64",
+  "rule": "docs/shared-engine-qualification.md#budgets"
+}

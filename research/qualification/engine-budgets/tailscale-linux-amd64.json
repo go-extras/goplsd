@@ -1,0 +1,47 @@
+{
+  "calibration": {
+    "boundary": {
+      "incrementalCPUSeconds": {
+        "api": 16.350000000000023,
+        "body": 16.389999999999986,
+        "identical": 16.289999999999964
+      },
+      "observations": 20
+    },
+    "boundarySHA256": "cdd9baa132db5e667405fbf6f3eec835d2781ca91bcd6e38a288d0f46289b09a",
+    "brokerStarted": false,
+    "navigation": {
+      "contexts": 10,
+      "firstCorrectMs": [
+        6962.764355,
+        2452.852485,
+        3201.777995,
+        2742.654428,
+        3517.78254,
+        2889.482642,
+        2978.935465,
+        2779.017068,
+        2601.916415,
+        3056.582669
+      ],
+      "memoryMetric": "pssBytes",
+      "observations": 5,
+      "steadyMemoryBytes": 7527651328
+    },
+    "navigationSHA256": "4e8c15d4311521f718cc30cf66beac4ed052749cbf72dc52f5813755d279b846"
+  },
+  "corpus": "tailscale",
+  "format": 1,
+  "frozenAt": "2026-12-17T23:23:33.851644+00:00",
+  "limits": {
+    "firstCorrect": 1.1,
+    "incrementalCPU": {
+      "api": 1.0,
+      "body": 0.5,
+      "identical": 0.5
+    },
+    "steadyMemory": 0.7
+  },
+  "platform": "linux-amd64",
+  "rule": "docs/shared-engine-qualification.md#budgets"
+}
