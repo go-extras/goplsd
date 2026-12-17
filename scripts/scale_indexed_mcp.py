@@ -605,7 +605,7 @@ class ReferenceBlocked(RuntimeError):
 
 
 def reference_start(args, env, arm):
-    if args.max_reference_load1 is not None and args.corpus in ("ptah", "x-tools"):
+    if args.max_reference_load1 is not None and args.corpus != "small":
         def populated(key):
             path = Path(env[key])
             return path.is_dir() and next(path.iterdir(), None) is not None

@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "baseManifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+  "qualification": {
+    "moduleMode": "vendor",
+    "note": "Separate #251 cell for the #239 Kubernetes snapshot: the 36-module go.work workspace with workspace vendoring, tests excluded as in the base profile. Engine, SDK and baseline pins come from shared-engine-ptah.json."
+  },
+  "corpus": {
+    "name": "kubernetes",
+    "repository": "https://github.com/kubernetes/kubernetes.git",
+    "revision": "1713caffe1c7b5c1a8c96d96864bafd21663cb15",
+    "license": "Apache-2.0",
+    "selection": "#239 snapshot, committed go.work and vendor directory",
+    "workspace": true,
+    "queries": [
+      {
+        "file": "pkg/scheduler/framework/preemption/preemption.go",
+        "anchor": "nodeStatuses := framework.NewDefaultNodeToStatus()",
+        "token": "NewDefaultNodeToStatus",
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "includeDeclaration": true
+      },
+      {
+        "file": "pkg/scheduler/schedule_one.go",
+        "anchor": "fitError, ok := err.(*framework.FitError)",
+        "token": "FitError",
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "includeDeclaration": true
+      }
+    ],
+    "variants": {
+      "identical": [],
+      "body": [
+        {
+          "file": "pkg/scheduler/framework/interface.go",
+          "old": "\treturn NewNodeToStatus(make(map[string]*fwk.Status), fwk.NewStatus(fwk.UnschedulableAndUnresolvable))\n",
+          "new": "\tstatuses := make(map[string]*fwk.Status)\n\treturn NewNodeToStatus(statuses, fwk.NewStatus(fwk.UnschedulableAndUnresolvable))\n"
+        }
+      ],
+      "api": [
+        {
+          "file": "pkg/scheduler/framework/interface.go",
+          "old": "func NewDefaultNodeToStatus() *NodeToStatus {",
+          "new": "func NewDefaultNodeToStatus(_ ...struct{}) *NodeToStatus {"
+        }
+      ]
+    }
+  }
+}

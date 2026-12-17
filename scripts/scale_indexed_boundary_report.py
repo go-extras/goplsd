@@ -9,6 +9,7 @@ import statistics
 
 import acceptance_runtime
 import acceptance_verdict
+import engine_corpus_budget
 import release
 import scale
 import scale_indexed_boundary as boundary
@@ -20,7 +21,7 @@ FIRST_ANSWER_LIMIT = 1.10
 
 def gate(timings, limit):
     ratio = timings["medianRatio"]
-    return dict(timings, status="BLOCKED" if ratio is None else "PASS" if ratio <= limit else "FAIL",
+    return dict(timings, status="BLOCKED" if ratio is None or limit is None else "PASS" if ratio <= limit else "FAIL",
                 maxRatio=limit)
 
 
@@ -160,8 +161,8 @@ def verify_inputs(raw, oracle_path, backend_manifest):
     """Reconstruct the frozen workload independently of the caller's environment."""
     fixture = raw["fixture"]
     corpus = fixture["corpus"]
-    if corpus not in ("ptah", "x-tools"):
-        raise ValueError("boundary qualification requires ptah or x-tools")
+    if corpus not in ("ptah", "x-tools", *engine_corpus_budget.NEW_CORPORA):
+        raise ValueError("boundary qualification requires a frozen engine corpus")
     pin = boundary.oracle.engine_manifest(corpus)
     manifests = {hashlib.sha256(boundary.oracle.engine_manifest_bytes(pin)).hexdigest()}
     if corpus == "ptah":
@@ -250,6 +251,12 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
     verify_sessions(raw, rows, protocol["initialWorktrees"])
     verify_answers(rows, answers, protocol, source["queries"])
     completed = sum(row.get("complete", False) for row in rows)
+    cpu_limits, first_limit, budget = ENGINE_CPU_LIMITS, FIRST_ANSWER_LIMIT, None
+    if corpus in engine_corpus_budget.NEW_CORPORA:
+        # A new corpus has no historical threshold; a missing budget blocks its verdict.
+        limits, budget = engine_corpus_budget.frozen_limits(corpus, raw["platform"])
+        cpu_limits = dict.fromkeys(ENGINE_CPU_LIMITS) if limits is None else limits["incrementalCPU"]
+        first_limit = None if limits is None else limits["firstCorrect"]
     result = {
         "format": 1,
         "candidateRevision": candidate_revision,
@@ -267,13 +274,15 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
         "oracleAnswerGate": {"status": "PASS" if completed == len(expected_cells) else "BLOCKED"},
         "incrementalCPUGates": {
             scenario: gate(boundary.paired_engine_cpu(rows, scenario, repeats), limit)
-            for scenario, limit in ENGINE_CPU_LIMITS.items()
+            for scenario, limit in cpu_limits.items()
         },
         "firstCorrectAnswerGates": {
-            scenario: gate(paired_first_answer(rows, scenario, repeats), FIRST_ANSWER_LIMIT)
+            scenario: gate(paired_first_answer(rows, scenario, repeats), first_limit)
             for scenario in ENGINE_CPU_LIMITS
         },
     }
+    if budget is not None:
+        result["corpusBudget"] = budget
     if "resourceSamplerSHA256" in raw:
         result["resourceSamplerSHA256"] = raw["resourceSamplerSHA256"]
     return result

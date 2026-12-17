@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import engine_corpus_budget
 import scale_indexed_boundary as boundary
 import scale_indexed_boundary_report as report
 import test_release
@@ -52,6 +53,23 @@ class BoundaryReportTests(unittest.TestCase):
         for corpus in ("ptah", "x-tools"):
             with self.subTest(corpus=corpus):
                 self.check_qualification(corpus)
+        for corpus in engine_corpus_budget.NEW_CORPORA:
+            with self.subTest(corpus=corpus), tempfile.TemporaryDirectory() as directory:
+                budgets = Path(directory)
+                record = {"format": 1, "corpus": corpus, "platform": "linux-amd64",
+                          "frozenAt": "2026-12-17T00:00:00+00:00", "rule": "docs/shared-engine-qualification.md#budgets",
+                          "limits": engine_corpus_budget.LIMITS,
+                          "calibration": {"navigationSHA256": "1" * 64, "boundarySHA256": "2" * 64}}
+                boundary.scale.dump(budgets / f"{corpus}-linux-amd64.json", record)
+                with patch.object(engine_corpus_budget, "BUDGETS", budgets):
+                    self.check_qualification(corpus)
+
+    def test_new_corpus_without_a_budget_blocks_its_gates(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(engine_corpus_budget, "BUDGETS", Path(directory)):
+            limits, budget = engine_corpus_budget.frozen_limits("tailscale", {"os": "Linux", "arch": "x86_64"})
+        self.assertIsNone(limits)
+        self.assertEqual(budget["status"], "BLOCKED")
+        self.assertEqual(report.gate({"medianRatio": 0.1}, None)["status"], "BLOCKED")
 
     def test_reference_load_gate_requires_a_frozen_limit_and_observations(self):
         rows = [{"complete": True, "arm": boundary.benchmark.SHARED, "referenceLoadBefore": [4, 5, 6]}]
@@ -171,7 +189,7 @@ class BoundaryReportTests(unittest.TestCase):
                     with patch.dict(raw, oracleSHA256=write_oracle(other)):
                         with self.assertRaisesRegex(ValueError, "must match the frozen"):
                             report.qualify(raw, other, backend, candidate)
-            with patch.dict(fixture, corpus="small"), self.assertRaisesRegex(ValueError, "ptah or x-tools"):
+            with patch.dict(fixture, corpus="small"), self.assertRaisesRegex(ValueError, "frozen engine corpus"):
                 report.qualify(raw, oracle, backend, candidate)
             # Even a matching oracle digest cannot certify a shortened workload.
             for missing in (answers[:1], [answers[0], {"definition": []}]):

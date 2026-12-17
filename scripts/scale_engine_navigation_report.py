@@ -8,6 +8,7 @@ from typing import NamedTuple
 
 from acceptance_runtime import platform_target
 from acceptance_verdict import load_observation, metric, require, require_reference_start
+import engine_corpus_budget
 import scale
 import scale_agent_worktrees_report as darwin
 import scale_indexed_boundary_report as boundary
@@ -90,7 +91,8 @@ def verify_schedule(raw, mac, batch, single, contexts):
     candidate = benchmark.INDEXED_BATCH if batch else ENGINE
     if single:
         candidate = benchmark.INDEXED
-    require(valid and corpus in ("ptah", "x-tools") and not raw["fixture"].get("analysisTarget")
+    require(valid and corpus in ("ptah", "x-tools", *engine_corpus_budget.NEW_CORPORA)
+            and not raw["fixture"].get("analysisTarget")
             and sorted(raw["arms"]) == sorted((candidate, SHARED)) and raw["worktreeState"] in ("identical", "diverged"),
             "expected the requested Ptah or x/tools saved navigation schedule")
     require(cache["goBuild"] in builds and cache["goModule"] == modules and cache["goplsDisk"] == disk,
@@ -256,9 +258,20 @@ def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_
         gates = {"pairedWarmBatch": paired, "batchTarget": platform_target(batch_platform, inputs["platform"]["arch"])}
         statuses = {paired[key]["status"] for key in ("p50", "p95")}
     elif contexts == 10:
-        memory = paired_gate(trials, "steadyBytes", .70)
-        latency = [paired_gate(trials, "firstCorrectMs", 1.10, i) for i in range(10)]
-        gates = {"steadyMemoryGate": memory, "firstCorrectMsByAttachment": latency}
+        gates = {}
+        limits = {"steadyMemory": .70, "firstCorrect": 1.10}
+        corpus = raw["fixture"]["corpus"]
+        if corpus in engine_corpus_budget.NEW_CORPORA:
+            # A new corpus has no historical threshold; a missing budget blocks its verdict.
+            limits, gates["corpusBudget"] = engine_corpus_budget.frozen_limits(corpus, raw["platform"])
+        if limits is None:
+            memory = dict(paired_gate(trials, "steadyBytes", None), status="BLOCKED", maxRatio=None)
+            latency = [dict(paired_gate(trials, "firstCorrectMs", None, i), status="BLOCKED", maxRatio=None)
+                       for i in range(10)]
+        else:
+            memory = paired_gate(trials, "steadyBytes", limits["steadyMemory"])
+            latency = [paired_gate(trials, "firstCorrectMs", limits["firstCorrect"], i) for i in range(10)]
+        gates.update(steadyMemoryGate=memory, firstCorrectMsByAttachment=latency)
         statuses = {gate["status"] for gate in [memory, *latency]}
     else:
         memory = paired_gate(trials, "steadyBytes", None)

@@ -1695,7 +1695,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     manifest = commands.add_parser("manifest", help="pin the current oracle build to a frozen corpus")
-    manifest.add_argument("corpus", choices=("small", "ptah", "x-tools"))
+    manifest.add_argument("corpus", choices=("small", "ptah", "x-tools", "tailscale", "kubernetes"))
     manifest.add_argument("--output", type=Path, required=True)
     for name in ("check", "freeze", "run", "attach", "recover", "edits", "boundary"):
         command = commands.add_parser(name)
