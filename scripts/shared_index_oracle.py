@@ -46,7 +46,19 @@ ATTACH_EDITS = {
                 "go/ast/astutil/goplsd_diverged_agent.go", "astutil"),
     "small": ((("client/client.go", "Client"), ("api/lookup.go", "API")),
               "other/goplsd_diverged_agent.go", "other"),
+    "tailscale": ((("atomicfile/atomicfile.go", "Atomicfile"), ("ipn/prefs.go", "Prefs"),
+                   ("tailcfg/tailcfg.go", "Tailcfg"), ("util/mak/mak.go", "Mak")),
+                  "ipn/goplsd_diverged_agent.go", "ipn"),
+    "kubernetes": ((("pkg/scheduler/framework/interface.go", "Framework"),
+                    ("pkg/scheduler/schedule_one.go", "Scheduler"),
+                    ("pkg/scheduler/framework/preemption/preemption.go", "Preemption"),
+                    ("pkg/controller/deployment/deployment_controller.go", "Deployment")),
+                   "pkg/scheduler/framework/goplsd_diverged_agent.go", "framework"),
 }
+# Corpora outside the frozen base manifest. Each overlay supplies only its
+# corpus and, where needed, a module mode; every other pin is the engine's.
+CORPUS_OVERLAYS = {"x-tools": "open-corpus.json", "tailscale": "tailscale-corpus.json",
+                   "kubernetes": "kubernetes-corpus.json"}
 
 
 def engine_manifest(corpus):
@@ -54,12 +66,14 @@ def engine_manifest(corpus):
     pin = scale.read_manifest(ENGINE_MANIFEST)
     if pin["frozenCorpus"] != "ptah" or pin["baseManifestSHA256"] != scale.digest(BASE_MANIFEST):
         raise ValueError("the engine qualification must use the frozen Ptah plan as its base")
-    if corpus == "x-tools":
-        source = scale.read_manifest(ENGINE_MANIFEST.with_name("open-corpus.json"))
+    if corpus in CORPUS_OVERLAYS:
+        source = scale.read_manifest(ENGINE_MANIFEST.with_name(CORPUS_OVERLAYS[corpus]))
         if source["baseManifestSHA256"] != pin["baseManifestSHA256"] or source["corpus"]["name"] != corpus:
-            raise ValueError("the x/tools qualification has a different base or corpus")
+            raise ValueError(f"the {corpus} qualification has a different base or corpus")
         del pin["frozenCorpus"]
         pin["corpus"] = source["corpus"]
+        if "moduleMode" in source["qualification"]:
+            pin["qualification"]["moduleMode"] = source["qualification"]["moduleMode"]
     elif corpus in ("small", "ptah"):
         pin["frozenCorpus"] = corpus
     else:

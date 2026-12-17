@@ -11,48 +11,136 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import engine_corpus_budget
 import scale_indexed_boundary as boundary
 import scale_indexed_boundary_report as report
+import test_release
 
 
 class BoundaryReportTests(unittest.TestCase):
-    def test_ptah_qualification_binds_artifacts_and_preserves_partial_verdicts(self):
-        manifest_path = boundary.oracle.BASE_MANIFEST.parents[1] / "qualification/shared-engine-ptah.json"
-        pin = json.loads(manifest_path.read_text(encoding="utf-8"))
-        protocol = json.loads(boundary.oracle.BASE_MANIFEST.read_text(encoding="utf-8"))
-        candidate = "a" * 40
+    def package(self):
+        fixture = test_release.ReleaseTests("test_engine_bundle_requires_explicit_selection")
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        archive, contents, manifest = fixture.engine_bundle("linux/amd64")
+        manifest["goVersion"] = "go1.27.5"
+        report.release.write_archive(archive, contents, manifest, 1795910400)
+        return archive, contents, manifest
+
+    def test_standalone_candidate_requires_the_exact_archive_and_host(self):
+        archive, contents, manifest = self.package()
+        sha256 = report.release.digest(archive)
+        revision = manifest["revision"]
+        broker = manifest["files"]["bin/goplsd"]["sha256"]
+        raw = {"broker": {"build": "", "sha256": broker}, "tools": {"goVersion": manifest["goVersion"]},
+               "platform": {"os": "Linux", "arch": "x86_64"}}
+        with self.assertRaisesRegex(ValueError, "both its archive and SHA-256"):
+            report.verify_broker(raw, revision, archive, None)
+        with self.assertRaisesRegex(ValueError, "Archive SHA-256"):
+            report.verify_broker(raw, revision, archive, "0" * 64)
+        with self.assertRaisesRegex(ValueError, "clean candidate"):
+            report.verify_broker(raw, "0" * 40, archive, sha256)
+        for record, changes in (("tools", {"goVersion": "go1.27.4"}), ("platform", {"arch": "aarch64"}),
+                                ("broker", {"sha256": "0" * 64})):
+            with self.subTest(record=record), patch.dict(raw[record], changes):
+                with self.assertRaisesRegex(ValueError, "clean candidate"):
+                    report.verify_broker(raw, revision, archive, sha256)
+        report.release.write_archive(archive, contents, dict(manifest, dirty=True), 1795910400)
+        with self.assertRaisesRegex(ValueError, "clean candidate"):
+            report.verify_broker(raw, revision, archive, report.release.digest(archive))
+
+    def test_qualification_binds_artifacts_and_preserves_partial_verdicts(self):
+        for corpus in ("ptah", "x-tools"):
+            with self.subTest(corpus=corpus):
+                self.check_qualification(corpus)
+        for corpus in engine_corpus_budget.NEW_CORPORA:
+            with self.subTest(corpus=corpus), tempfile.TemporaryDirectory() as directory:
+                budgets = Path(directory)
+                record = {"format": 1, "corpus": corpus, "platform": "linux-amd64",
+                          "frozenAt": "2026-12-17T00:00:00+00:00", "rule": "docs/shared-engine-qualification.md#budgets",
+                          "limits": engine_corpus_budget.LIMITS,
+                          "calibration": {"navigationSHA256": "1" * 64, "boundarySHA256": "2" * 64}}
+                boundary.scale.dump(budgets / f"{corpus}-linux-amd64.json", record)
+                with patch.object(engine_corpus_budget, "BUDGETS", budgets):
+                    self.check_qualification(corpus)
+
+    def test_new_corpus_without_a_budget_blocks_its_gates(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(engine_corpus_budget, "BUDGETS", Path(directory)):
+            limits, budget = engine_corpus_budget.frozen_limits("tailscale", {"os": "Linux", "arch": "x86_64"})
+        self.assertIsNone(limits)
+        self.assertEqual(budget["status"], "BLOCKED")
+        self.assertEqual(report.gate({"medianRatio": 0.1}, None)["status"], "BLOCKED")
+
+    def test_reference_load_gate_requires_a_frozen_limit_and_observations(self):
+        rows = [{"complete": True, "arm": boundary.benchmark.SHARED, "referenceLoadBefore": [4, 5, 6]}]
+        self.assertEqual(report.reference_load_gate({}, rows, 1)["status"], "BLOCKED")
+        raw = {"maxReferenceLoad1Before": 4.5}
+        self.assertEqual(report.reference_load_gate(raw, rows, 2)["status"], "BLOCKED")
+        self.assertEqual(report.reference_load_gate(raw, rows, 1)["status"], "PASS")
+        rows[0]["referenceLoadBefore"] = [5, 5, 6]
+        with self.assertRaisesRegex(ValueError, "exceeds the frozen limit"):
+            report.reference_load_gate(raw, rows, 1)
+        del rows[0]["referenceLoadBefore"]
+        with self.assertRaisesRegex(ValueError, "missing reference host load"):
+            report.reference_load_gate(raw, rows, 1)
+
+    def check_qualification(self, corpus):
+        archive, _, manifest = self.package()
+        candidate = manifest["revision"]
+        broker = manifest["files"]["bin/goplsd"]["sha256"]
+        package = {"archive": archive, "sha256": report.release.digest(archive)}
+
+        def state(clients):
+            return {"engine": "embedded", "sessions": {"editors": clients, "opened": 0}, "brokerSHA256": broker}
+
         engine, shared = boundary.benchmark.ENGINE, boundary.benchmark.SHARED
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
+            manifest_path = path / "overlay.json"
+            manifest_path.write_bytes(boundary.oracle.engine_manifest_bytes(boundary.oracle.engine_manifest(corpus)))
+            pin = boundary.scale.read_manifest(manifest_path)
+            with patch.object(boundary.oracle, "MANIFEST", manifest_path):
+                protocol = boundary.oracle.manifest()
+            source = protocol["corpora"][corpus]
             backend = path / "backend.json"
             backend.write_text(json.dumps(dict(pin["qualification"]["backendManifest"], format=1,
                                               binarySHA256="backend", goVersion="go version go1.27.5 darwin/arm64")))
             tools = {"goVersion": "go1.27.5", "goExecutableSHA256": "sdk", "backendExecutableSHA256": "backend",
                      "backendManifestSHA256": boundary.scale.digest(backend)}
             oracle = path / "oracle.json"
-            fixture = {"corpus": "ptah", "manifestSHA256": boundary.scale.digest(manifest_path),
-                       "revision": protocol["corpora"]["ptah"]["revision"], "goExecutableSHA256": "sdk"}
-            answer = {"definition": [["main.go", 1, 0, 1, 2]], "references": []}
-            variants = {case: {"answers": [answer]} for case in report.ENGINE_CPU_LIMITS}
-            oracle.write_text(json.dumps(dict(fixture, smoke=False, indexTests=False, tools=tools, variants=variants)))
+            fixture = {"corpus": corpus, "manifestSHA256": boundary.scale.digest(manifest_path),
+                       "revision": source["revision"], "goExecutableSHA256": "sdk"}
+            answers = [{"definition": [[query["file"], 1, 0, 1, 2]], "references": []}
+                       for query in source["queries"]]
+            variants = {case: {"answers": answers.copy()} for case in report.ENGINE_CPU_LIMITS}
+
+            def write_oracle(target):
+                boundary.scale.dump(target, dict(fixture, smoke=False, indexTests=False, tools=tools, variants=variants))
+                return boundary.scale.digest(target)
+
             comparison = protocol["comparison"]
-            result = {"answerSHA256": boundary.scale.semantic_digest(answer)}
+            pairs = [{"answerSHA256": boundary.scale.semantic_digest(answer)} for answer in answers]
+            warm = [pairs[i % len(pairs)] for i in range(comparison["warmRoundsPerWorktree"])]
+            arms = [(engine, (1, 2, 4, 5)), (shared, (1, 5, 5, 5))]
             rows = [
                 {"repeat": repeat, "arm": arm, "scenario": scenario, "complete": True,
-                 "initial": [{"pairs": [result]}] * comparison["initialWorktrees"],
-                 "warm": [[result] * comparison["warmRoundsPerWorktree"]] * comparison["initialWorktrees"],
-                 "boundary": {"cpuSeconds": value, "background": [result] * comparison["initialWorktrees"],
-                              "added": {"firstCorrectMs": 1100 if arm == engine else 1000, "pairs": [result]}
+                 "serviceBefore": state(10) if arm == engine else None,
+                 "serviceAfter": state(10 if scenario == "ten-only" else 11) if arm == engine else None,
+                 "initial": [{"pairs": pairs, "scheduledOffsetMs": i * 11000} for i in range(10)],
+                 "warm": [warm] * comparison["initialWorktrees"],
+                 "boundary": {"cpuSeconds": value, "background": [pairs[0]] * comparison["initialWorktrees"],
+                              "added": {"firstCorrectMs": 1100 if arm == engine else 1000, "pairs": pairs}
                               if scenario != "ten-only" else None}}
                 for repeat in range(5)
-                for arm, values in ((engine, (1, 2, 4, 5)), (shared, (1, 5, 5, 5)))
+                for arm, values in (arms if repeat % 2 == 0 else reversed(arms))
                 for scenario, value in zip(boundary.SCENARIOS, values, strict=True)
             ]
             raw = {
-                "fixture": fixture, "oracleSHA256": boundary.scale.digest(oracle), "oracleSmoke": False,
+                "format": 2, "platform": {"os": "Linux", "arch": "x86_64"},
+                "fixture": fixture, "oracleSHA256": write_oracle(oracle), "oracleSmoke": False,
                 "indexTests": False, "profile": protocol["profile"]["environment"], "tools": tools,
-                "backendManifestSHA256": tools["backendManifestSHA256"], "host": {"system": "Darwin"},
-                "broker": {"build": f"\tbuild\tvcs.revision={candidate}\n\tbuild\tvcs.modified=false", "sha256": "broker"},
+                "backendManifestSHA256": tools["backendManifestSHA256"], "host": {"system": "Linux"},
+                "broker": {"build": f"\tbuild\tvcs.revision={candidate}\n\tbuild\tvcs.modified=false", "sha256": broker},
                 "harnessSHA256": "harness", "arms": [engine, shared], "scenarios": list(boundary.SCENARIOS),
                 "repeats": 5, "initialContexts": 10, "backgroundPairs": 10, "observations": rows,
                 "cacheState": "per-cell copy of prepared Go caches; fresh gopls analysis cache",
@@ -60,34 +148,76 @@ class BoundaryReportTests(unittest.TestCase):
                     "queryWorkers", "warmRoundsPerWorktree", "scheduledInitialAdmissionSpacingSeconds",
                 )},
             }
-            verdict = report.qualify_ptah(raw, oracle, backend, candidate)
+            with patch.object(boundary.oracle, "MANIFEST", path / "absent.json"):
+                verdict = report.qualify(raw, oracle, backend, candidate)
             self.assertEqual(verdict["cellsCompleted"], 40)
             self.assertEqual({name: row["status"] for name, row in verdict["incrementalCPUGates"].items()},
                              {"identical": "PASS", "body": "FAIL", "api": "PASS"})
             self.assertEqual(verdict["oracleAnswerGate"]["status"], "PASS")
             self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["medianRatio"], 1.1)
             self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["status"], "PASS")
+            with patch.dict(raw["broker"], build=""):
+                with self.assertRaisesRegex(ValueError, "specified clean revision"):
+                    report.qualify(raw, oracle, backend, candidate)
+                bound = report.qualify(raw, oracle, backend, candidate, **package)
+                self.assertEqual(bound["archiveSHA256"], package["sha256"])
+                self.assertEqual(bound["forkModules"], manifest["engine"]["modules"])
+                self.assertEqual(bound["incrementalCPUGates"], verdict["incrementalCPUGates"])
+                with patch.dict(raw, format=1), self.assertRaisesRegex(ValueError, "running broker digests"):
+                    report.qualify(raw, oracle, backend, candidate, **package)
+                for field in ("serviceBefore", "serviceAfter"):
+                    with self.subTest(field=field), patch.dict(rows[1][field], brokerSHA256="0" * 64):
+                        with self.assertRaisesRegex(ValueError, "identify the measured broker"):
+                            report.qualify(raw, oracle, backend, candidate, **package)
+                with patch.dict(rows[1]["serviceAfter"]["sessions"], editors=10):
+                    with self.assertRaisesRegex(ValueError, "unexpected session count"):
+                        report.qualify(raw, oracle, backend, candidate, **package)
             rows[1]["boundary"]["background"][0] = {"answerSHA256": "wrong"}
             with self.assertRaisesRegex(ValueError, "match the oracle query schedule"):
-                report.qualify_ptah(raw, oracle, backend, candidate)
-            rows[1]["boundary"]["background"][0] = result
+                report.qualify(raw, oracle, backend, candidate)
+            rows[1]["boundary"]["background"][0] = pairs[0]
+            with patch.dict(rows[0], complete=1):
+                with self.assertRaisesRegex(ValueError, "boolean completion status"):
+                    report.qualify(raw, oracle, backend, candidate)
+            with patch.dict(rows[0]["initial"][2], scheduledOffsetMs=0):
+                with self.assertRaisesRegex(ValueError, "admission spacing"):
+                    report.qualify(raw, oracle, backend, candidate)
+            other = path / "other.json"
+            historical = boundary.oracle.ENGINE_MANIFEST.with_name("open-corpus.json")
+            for field, value in (("revision", "0" * 40), ("manifestSHA256", boundary.scale.digest(historical))):
+                with self.subTest(field=field), patch.dict(fixture, {field: value}):
+                    with patch.dict(raw, oracleSHA256=write_oracle(other)):
+                        with self.assertRaisesRegex(ValueError, "must match the frozen"):
+                            report.qualify(raw, other, backend, candidate)
+            with patch.dict(fixture, corpus="small"), self.assertRaisesRegex(ValueError, "frozen engine corpus"):
+                report.qualify(raw, oracle, backend, candidate)
+            # Even a matching oracle digest cannot certify a shortened workload.
+            for missing in (answers[:1], [answers[0], {"definition": []}]):
+                with patch.dict(variants["body"], answers=missing):
+                    with patch.dict(raw, oracleSHA256=write_oracle(other)):
+                        with self.assertRaisesRegex(ValueError, "every frozen query"):
+                            report.qualify(raw, other, backend, candidate)
+            with patch.dict(raw, observations=rows[:8] + rows[12:16] + rows[8:12] + rows[16:]):
+                with self.assertRaisesRegex(ValueError, "out-of-order cells"):
+                    report.qualify(raw, oracle, backend, candidate)
             rows.pop()
-            partial = report.qualify_ptah(raw, oracle, backend, candidate)
+            partial = report.qualify(raw, oracle, backend, candidate)
             self.assertEqual(partial["oracleAnswerGate"]["status"], "BLOCKED")
             self.assertEqual(partial["firstCorrectAnswerGates"]["api"]["status"], "BLOCKED")
             self.assertEqual(partial["incrementalCPUGates"]["api"]["status"], "BLOCKED")
             self.assertEqual(len(partial["incrementalCPUGates"]["api"]["pairs"]), 5)
             with self.assertRaisesRegex(ValueError, "specified clean revision"):
-                report.qualify_ptah(raw, oracle, backend, "b" * 40)
+                report.qualify(raw, oracle, backend, "b" * 40)
             backend.write_text(backend.read_text() + "\n")
-            with self.assertRaisesRegex(ValueError, "must match the frozen Ptah plan"):
-                report.qualify_ptah(raw, oracle, backend, candidate)
+            with self.assertRaisesRegex(ValueError, "must match the frozen"):
+                report.qualify(raw, oracle, backend, candidate)
 
     def test_frozen_cell_seeds_private_caches_and_verifies_each_warm_round(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             args = SimpleNamespace(
                 go="go", backend="gopls", prepared=root, runtime_parent=root, settle_seconds=0,
+                max_reference_load1=4.5,
                 experimental_artifact_store=False, frozen_comparison={
                     "queryWorkers": 1, "warmRoundsPerWorktree": 3, "scheduledInitialAdmissionSpacingSeconds": 11,
                 },
@@ -96,6 +226,7 @@ class BoundaryReportTests(unittest.TestCase):
             with (
                 patch.object(boundary.oracle, "environment", return_value=env),
                 patch.object(boundary.shared, "seed_caches") as seed,
+                patch.object(boundary.benchmark, "reference_start", return_value=[4, 5, 6]) as ready,
                 patch.object(boundary, "Tree", return_value=nullcontext(Mock(darwin=False))),
                 patch.object(boundary.benchmark, "product", return_value=nullcontext()),
                 patch.object(boundary, "initialize_client", side_effect=[("first", {}), ("second", {})]),
@@ -107,6 +238,8 @@ class BoundaryReportTests(unittest.TestCase):
             seed.assert_called_once()
             self.assertEqual(seed.call_args.args[0], root)
             self.assertNotEqual(seed.call_args.args[1], root)
+            ready.assert_called_once_with(args, env, boundary.benchmark.SHARED)
+            self.assertEqual(row["referenceLoadBefore"], [4, 5, 6])
             self.assertEqual(env, {"GOCACHE": "private-go", "GOMODCACHE": "private-mod"})
             self.assertEqual([entry["scheduledOffsetMs"] for entry in row["initial"]], [0, 11000])
             self.assertEqual(row["warm"], [
@@ -318,11 +451,14 @@ class BoundaryReportTests(unittest.TestCase):
 
     def test_engine_boundary_checks_session_counts_around_the_measurement(self):
         engine = boundary.benchmark.ENGINE
+        digest = "d" * 64
+        identity = "embedded:github.com/go-extras/golang-tools/gopls@v0.24.0-goplsd.14:go1.27.5:sha256:" + digest
         before = {"engine": "embedded", "sessions": {"editors": 10, "opened": 0}, "work": {"checks": 2}}
         after = {"engine": "embedded", "sessions": {"editors": 11, "opened": 0}, "work": {"checks": 3}}
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            args = SimpleNamespace(go="go", backend="gopls", prepared=base, runtime_parent=base, settle_seconds=0)
+            args = SimpleNamespace(go="go", backend="gopls", prepared=base, runtime_parent=base, settle_seconds=0,
+                                   broker_sha256=digest)
             with (
                 patch.object(boundary.oracle, "environment", return_value={}),
                 patch.object(boundary, "Tree", return_value=nullcontext(Mock())),
@@ -331,16 +467,20 @@ class BoundaryReportTests(unittest.TestCase):
                 patch.object(boundary, "initialize_client", return_value=(Mock(), {})),
                 patch.object(boundary, "boundary", return_value={"cpuSeconds": 2}),
                 patch.object(boundary.benchmark.scale_request_path, "control",
-                             side_effect=[{"backendProcesses": before}, {"backendProcesses": after},
-                                          {"backendProcesses": before}, {"backendProcesses": before}]),
+                             side_effect=[{"backendProcesses": state, "backend": identity}
+                                          for state in (before, after, before, before, before)]),
             ):
                 row = boundary.execute_cell(args, engine, "identical", [None] * 10, object())
-                self.assertEqual((row["complete"], row["serviceBefore"], row["serviceAfter"]), (True, before, after))
+                self.assertEqual((row["complete"], row["serviceBefore"], row["serviceAfter"]),
+                                 (True, dict(before, brokerSHA256=digest), dict(after, brokerSHA256=digest)))
                 with self.assertRaisesRegex(ValueError, "unexpected session count"):
                     boundary.execute_cell(args, engine, "identical", [None] * 10, object())
+                args.broker_sha256 = "e" * 64
+                with self.assertRaisesRegex(ValueError, "running engine differs"):
+                    boundary.service_state(args, None, None, engine, 10)
         with patch.object(boundary.benchmark.scale_request_path, "control", return_value={"backendProcesses": [{"pid": 42}]}):
             with self.assertRaisesRegex(ValueError, "did not use the embedded engine"):
-                boundary.service_state(None, None, None, engine, 10)
+                boundary.service_state(args, None, None, engine, 10)
 
     def test_median_engine_ratio_pairs_against_both_ten_only_controls(self):
         rows = []

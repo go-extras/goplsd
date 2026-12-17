@@ -7,10 +7,65 @@ import tempfile
 import unittest
 from unittest import mock
 
+import check_gopls_fork as fork
 import scale_indexed_mcp as benchmark
 
 
 class ResumeWorktreeTests(unittest.TestCase):
+    def test_validate_cache_state_before_waiting_for_idle(self):
+        for corpus in ("ptah", "x-tools"):
+            with self.subTest(corpus=corpus):
+                self.check_cache_state(corpus)
+
+    def check_cache_state(self, corpus):
+        args = argparse.Namespace(corpus=corpus, timeout=5, cold_build_cache=True, max_reference_load1=1.5)
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(benchmark.acceptance_runtime, "reference_start") as load:
+            env = {key: str(Path(work) / key) for key in ("GOCACHE", "GOMODCACHE", "GOPLSCACHE")}
+
+            def seed(key):
+                path = Path(env[key])
+                path.mkdir()
+                (path / "entry").touch()
+
+            with self.assertRaises(benchmark.ReferenceBlocked):
+                benchmark.reference_start(args, env, benchmark.ENGINE)
+            load.assert_not_called()
+            load.return_value = (1, 2, 3)
+            seed("GOMODCACHE")
+            self.assertEqual(benchmark.reference_start(args, env, benchmark.ENGINE), [1, 2, 3])
+            load.assert_called_once_with(1.5, 5, benchmark.ENGINE)
+            seed("GOCACHE")
+            with self.assertRaises(benchmark.ReferenceBlocked):
+                benchmark.reference_start(args, env, benchmark.SHARED)
+            args.cold_build_cache = False
+            self.assertEqual(benchmark.reference_start(args, env, benchmark.SHARED), [1, 2, 3])
+            load.side_effect = ValueError("load too high")
+            with self.assertRaisesRegex(benchmark.ReferenceBlocked, "load too high"):
+                benchmark.reference_start(args, env, benchmark.SHARED)
+            seed("GOPLSCACHE")
+            with self.assertRaisesRegex(benchmark.ReferenceBlocked, "caches"):
+                benchmark.reference_start(args, env, benchmark.SHARED)
+
+    def test_first_result_does_not_include_later_probes(self):
+        observed = []
+        with (
+            mock.patch.object(benchmark, "observe_query", side_effect=lambda _, probe: observed.append(probe) or probe),
+            mock.patch.object(benchmark.scale_worktrees, "ms", side_effect=lambda start: start + len(observed)),
+        ):
+            answers, first = benchmark.initial_queries(None, ["first", "second"], 10)
+        self.assertEqual((answers, first), (["first", "second"], 11))
+
+    def test_resume_cannot_mix_standalone_and_native_batch_runs(self):
+        ordinary = dict(worktreeState="identical", arms=[benchmark.INDEXED_BATCH, benchmark.SHARED])
+        engine = dict(ordinary, engineBatch=True, maxReferenceLoad1Before=1.5)
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "run.json"
+            for previous, other in ((engine, ordinary), (ordinary, engine)):
+                benchmark.scale.dump(path, dict(previous, observations=[]))
+                self.assertEqual(benchmark.resume_observations(path, previous)["observations"], [])
+                with self.assertRaisesRegex(ValueError, "same tools and workload"):
+                    benchmark.resume_observations(path, other)
+
     def test_resume_rejects_a_different_worktree_state(self):
         observations = [{"complete": True}]
         clean = {"worktreeState": "identical"}
@@ -43,6 +98,11 @@ class ResumeWorktreeTests(unittest.TestCase):
                 seed.mkdir()
                 (seed / "entry").write_text("seed", encoding="utf-8")
                 (prepared / name).symlink_to(seed, target_is_directory=True)
+            cold = root / "cold"
+            cold.mkdir()
+            benchmark.shared.seed_caches(prepared, cold, build=False)
+            self.assertFalse((cold / "gocache").exists())
+            self.assertEqual((cold / "modcache" / "entry").read_text(), "seed")
             for cell in ("first", "second"):
                 runtime = root / cell
                 runtime.mkdir()
@@ -103,6 +163,130 @@ class EngineArmTests(unittest.TestCase):
         self.assertIn("--share-packages", command)
         self.assertNotIn("--backend", command)
         self.assertEqual(command[command.index("--go") + 1], str(args.go))
+
+    def test_engine_state_requires_the_running_broker_digest(self):
+        digest = "a" * 64
+        prefix = "embedded:github.com/go-extras/golang-tools/gopls@v0.25.0-goplsd.2:go1.27.5"
+        engine = {"engine": "embedded", "sessions": {"editors": 11, "opened": 0}}
+        with mock.patch.object(benchmark.scale_request_path, "control") as control:
+            control.return_value = {"backend": f"{prefix}:sha256:{digest}", "backendProcesses": engine}
+            result = benchmark.engine_state(None, None, None, 11, broker_sha256=digest)
+            self.assertEqual(result, dict(engine, brokerSHA256=digest))
+            for identity in (None, f"{prefix}:process:unreadable", f"{prefix}:sha256:{'b' * 64}"):
+                with self.subTest(identity=identity):
+                    control.return_value["backend"] = identity
+                    with self.assertRaisesRegex(ValueError, "running engine differs"):
+                        benchmark.engine_state(None, None, None, 11, broker_sha256=digest)
+
+    def test_standalone_batch_disables_persistence_explicitly(self):
+        runtime = Path("/run")
+        command = benchmark.scale_request_path.serve_command
+        self.assertNotIn("--no-artifact-store", command(self.args(engine=True), runtime))
+        batch = command(self.args(engine=True, engine_batch=True), runtime)
+        for option in ("--engine", "--share-packages", "--no-artifact-store"):
+            self.assertIn(option, batch)
+        for option in ("--backend", "--backend-manifest", "--experimental-artifact-store"):
+            self.assertNotIn(option, batch)
+
+    def test_batch_rechecks_the_running_binary_and_requires_zero_sessions(self):
+        args = self.args(engine=True, engine_batch=True, broker_sha256="b" * 64)
+        identity = f"embedded:{fork.FORK}@v0.24.0-goplsd.14:go1.27.5:sha256:"
+        backend = dict(engine="embedded", sessions={"editors": 0, "opened": 0})
+        status = dict(backend=identity + args.broker_sha256, backendProcesses=backend)
+        with mock.patch.object(benchmark.scale_request_path, "control", return_value=status):
+            def observed(**state):
+                return benchmark.indexed_engine_state(args, Path("/run"), {}, dict(mcpClients=10, **state), 10)
+
+            self.assertEqual(observed()["brokerSHA256"], args.broker_sha256)
+            with self.assertRaisesRegex(ValueError, "storage off"):
+                observed(artifactStoreUnavailable=True)
+            with self.assertRaisesRegex(ValueError, "storage off"):
+                observed(artifactStore={})
+            status["backend"] = identity + "a" * 64
+            with self.assertRaisesRegex(ValueError, "running engine"):
+                observed()
+            status["backend"] = identity + args.broker_sha256
+            backend["sessions"]["editors"] = 1
+            with self.assertRaisesRegex(ValueError, "session count"):
+                observed()
+
+    def test_batch_uses_the_standalone_engine_only_for_the_frozen_schedule(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = ["measure", "ptah", "--prepared", work, "--oracle", "oracle.json", "--output", str(Path(work) / "out"),
+                    "--broker", "broker", "--backend", "gopls", "--manifest", "manifest.json", "--engine-batch",
+                    "--arms", "indexed-batch", "shared-gopls", "--scenarios", "saved", "--contexts", "10",
+                    "--max-reference-load1", "1.5", "--extended"]
+            with (mock.patch.object(benchmark.scale, "absolute_program", side_effect=Path),
+                  mock.patch.object(benchmark.scale, "resolve_go", side_effect=Path),
+                  mock.patch.object(benchmark, "evaluate", return_value=True) as evaluate,
+                  mock.patch("sys.argv", args)):
+                benchmark.main()
+                run, = evaluate.call_args.args
+                self.assertTrue(run.engine)
+                self.assertTrue(run.engine_batch)
+                self.assertEqual(run.arms, [benchmark.INDEXED_BATCH, benchmark.SHARED])
+                for flag in (["--smoke"], ["--cold-build-cache"], ["--service-request-timeout", "999"],
+                             ["--arms", "shared-engine", "shared-gopls"], ["--contexts", "1"], ["--index-tests"]):
+                    with (self.subTest(flag=flag), mock.patch("sys.argv", args + flag),
+                          mock.patch("sys.stderr"), self.assertRaises(SystemExit) as exc):
+                        benchmark.main()
+                    self.assertEqual(exc.exception.code, 2)
+                evaluate.assert_called_once()
+
+    def test_single_operation_starts_only_the_extracted_broker_and_selects_storage(self):
+        for storage in ("default", "off"):
+            env = {"GOPLSD_ARTIFACT_STORE": "off"}
+            args = self.args(engine=True, engine_single=storage)
+            with (self.subTest(storage=storage), tempfile.TemporaryDirectory() as work,
+                  mock.patch.object(benchmark.scale_request_path, "serve") as serve,
+                  mock.patch.object(benchmark.scale_request_path, "control")):
+                with benchmark.product(args, env, Path(work), benchmark.INDEXED, mock.Mock(), Path(work)):
+                    started, runtime, daemon_env, _ = serve.call_args.args
+                    command = benchmark.scale_request_path.serve_command(started, runtime)
+                    self.assertEqual(command[:2], [args.broker, "serve"])
+                    self.assertIn("--engine", command)
+                    self.assertIn("--share-packages", command)
+                    self.assertNotIn("--backend", command)
+                    self.assertNotIn("--backend-manifest", command)
+                    self.assertNotIn("--experimental-artifact-store", command)
+                    self.assertEqual("--no-artifact-store" in command, storage == "off")
+                    self.assertEqual("GOPLSD_ARTIFACT_STORE" in daemon_env, storage == "off")
+                    self.assertEqual(env["GOPLSD_ARTIFACT_STORE"], "off")
+
+    def test_single_schedule_refuses_changes_to_the_frozen_workload(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = ["measure", "ptah", "--prepared", work, "--oracle", "oracle.json", "--output", str(Path(work) / "out"),
+                    "--broker", "broker", "--backend", "gopls", "--manifest", "manifest.json", "--engine-single", "off",
+                    "--arms", "indexed-mcp", "shared-gopls", "--scenarios", "saved", "--contexts", "10",
+                    "--max-reference-load1", "1.5", "--extended", "--rounds", "1", "--operation", "definition"]
+            with (mock.patch.object(benchmark.scale, "absolute_program", side_effect=Path),
+                  mock.patch.object(benchmark.scale, "resolve_go", side_effect=Path),
+                  mock.patch.object(benchmark, "evaluate", return_value=True) as evaluate,
+                  mock.patch("sys.argv", args)):
+                benchmark.main()
+                run, = evaluate.call_args.args
+                self.assertTrue(run.engine)
+                self.assertEqual(run.engine_single, "off")
+                for bad in (args[:-2], args + ["--rounds", "2"], args + ["--engine-batch"], args + ["--smoke"],
+                            args + ["--arms", "shared-engine", "shared-gopls"], args + ["--cold-build-cache"],
+                            args + ["--max-reference-load1", "nan"], args + ["--after-restart"]):
+                    with (self.subTest(arguments=bad[-2:]), mock.patch("sys.argv", bad),
+                          mock.patch("sys.stderr"), self.assertRaises(SystemExit) as exc):
+                        benchmark.main()
+                    self.assertEqual(exc.exception.code, 2)
+                evaluate.assert_called_once()
+
+    def test_resume_cannot_change_single_storage_or_reuse_native_observations(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "raw.json"
+            for recorded in ({}, {"engineSingle": "off"}, {"engineSingle": "default"}):
+                path.write_text(json.dumps(recorded))
+                for requested in ({}, {"engineSingle": "off"}, {"engineSingle": "default"}):
+                    if recorded == requested:
+                        benchmark.resume_observations(path, requested)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "resume"):
+                            benchmark.resume_observations(path, requested)
 
     def test_product_registers_the_shared_gopls_profile(self):
         registered = {}

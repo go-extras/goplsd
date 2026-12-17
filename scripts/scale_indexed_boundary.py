@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 
+import acceptance_verdict
 import scale
 import scale_indexed_mcp as benchmark
 import scale_shared_index as shared
@@ -36,7 +37,7 @@ class Tree:
 
             self.tree = darwin.ProductTree(backend)
         else:
-            self.tree = shared.ProductTree()
+            self.tree = shared.ProductTree(resources=True)
 
     def __enter__(self):
         if not self.darwin:
@@ -171,6 +172,9 @@ def execute_cell(args, arm, scenario, initial, added):
             shared.seed_caches(args.prepared, runtime)
         else:
             env.update(GOCACHE=str(args.prepared / "gocache"), GOMODCACHE=str(args.prepared / "modcache"))
+        reference_load = None
+        if getattr(args, "max_reference_load1", None) is not None:
+            reference_load = benchmark.reference_start(args, env, arm)
         with Tree(args.backend) as tree, resource_guard(tree, args.backend) as (guard, start_guard):
             if start_guard is not None:
                 start_guard()
@@ -222,10 +226,14 @@ def execute_cell(args, arm, scenario, initial, added):
                 }
                 if protocol:
                     result["warm"] = warm_answers
+                if reference_load is not None:
+                    result["referenceLoadBefore"] = reference_load
                 if not complete:
                     result["failure"] = "invalid process-tree CPU measurement"
                 if guard is not None:
                     result["descriptorGuard"] = guard
+                elif not tree.darwin:
+                    result["sampledResources"] = tree.tree.resources
                 if complete and guard is not None and arm in benchmark.INDEXED_ARMS and args.experimental_artifact_store:
                     try:
                         result["artifactStoreFinal"] = benchmark.wait_for_saves(args, runtime, env)
@@ -239,7 +247,7 @@ def service_state(args, runtime, env, arm, expected_sessions):
     if arm in benchmark.INDEXED_ARMS:
         return benchmark.service_state(args, runtime, env)
     if arm == benchmark.ENGINE:
-        return benchmark.engine_state(args, runtime, env, expected_sessions)
+        return benchmark.engine_state(args, runtime, env, expected_sessions, broker_sha256=args.broker_sha256)
     return None
 
 
@@ -317,6 +325,11 @@ def summarize(rows, repeats=None):
     return result
 
 
+def arm_order(arms, repeat):
+    start = repeat % len(arms)
+    return arms[start:] + arms[:start]
+
+
 def evaluate(args):
     analysis_target = getattr(args, "analysis_target", None)
     prepared = oracle.verify_prepared(args.prepared, args.corpus, analysis_target, go=args.go)
@@ -339,6 +352,10 @@ def evaluate(args):
         args.frozen_comparison = protocol["comparison"]
     else:
         args.frozen_comparison = None
+    reference_limit = getattr(args, "max_reference_load1", None)
+    if reference_limit is not None and (not args.frozen_comparison or benchmark.ENGINE not in args.arms
+                                        or not acceptance_verdict.metric(reference_limit)):
+        raise ValueError("a reference load limit requires the frozen shared-engine schedule")
     initial = [
         shared.probes(args.prepared / f"w{number:02}", fixture, expected["variants"]["identical"])
         for number in range(1, 11)
@@ -371,6 +388,12 @@ def evaluate(args):
     }
     engine_run = benchmark.ENGINE in args.arms
     if engine_run:
+        # Format 2 binds both service observations to the executable selected before timing.
+        header["format"] = 2
+        args.broker_sha256 = header["broker"]["sha256"]
+        samplers = (("darwin_process_tree.py", "scale_agent_worktrees_darwin.py")
+                    if platform.system() == "Darwin" else ("scale_shared_index.py",))
+        header["resourceSamplerSHA256"] = {name: scale.digest(Path(__file__).with_name(name)) for name in samplers}
         profile = dict(protocol["profile"]["environment"])
         if analysis_target:
             profile["GOOS"], profile["GOARCH"] = analysis_target.split("/")
@@ -387,10 +410,12 @@ def evaluate(args):
                 warmRoundsPerWorktree=args.frozen_comparison["warmRoundsPerWorktree"],
                 scheduledInitialAdmissionSpacingSeconds=args.frozen_comparison["scheduledInitialAdmissionSpacingSeconds"],
             )
+        if reference_limit is not None:
+            header["maxReferenceLoad1Before"] = reference_limit
     result = header
     if args.resume:
         result = json.loads(args.output.read_text(encoding="utf-8"))
-        if {key: result[key] for key in header if key != "observations"} != {
+        if {key: result.get(key) for key in header if key != "observations"} != {
             key: value for key, value in header.items() if key != "observations"
         }:
             raise ValueError("resume requires the same tools and workload")
@@ -400,9 +425,7 @@ def evaluate(args):
         if row.get("complete")
     }
     for repeat in range(args.repeats):
-        arm_start = repeat % len(args.arms)
-        arms = args.arms[arm_start:] + args.arms[:arm_start]
-        for arm in arms:
+        for arm in arm_order(args.arms, repeat):
             for scenario in args.scenarios:
                 key = repeat, arm, scenario
                 if key in completed:
@@ -411,6 +434,9 @@ def evaluate(args):
                 load_before = os.getloadavg() if engine_run else None
                 try:
                     row = execute_cell(args, arm, scenario, initial, additions[scenario])
+                except benchmark.ReferenceBlocked as exc:
+                    row = {"arm": arm, "scenario": scenario, "complete": False, "failure": str(exc),
+                           "failurePhase": "reference-preflight"}
                 except scale.ResourceGuardStop as exc:
                     row = {"arm": arm, "scenario": scenario, "complete": False, "failure": str(exc),
                            "failurePhase": "resource-guard", "descriptorGuard": exc.record}
@@ -420,13 +446,16 @@ def evaluate(args):
                 row["repeat"] = repeat
                 if load_before is not None:
                     row.update(loadBefore=list(load_before), loadAfter=list(os.getloadavg()))
-                result["observations"].append(row)
+                if row.get("failurePhase") == "reference-preflight":
+                    result.setdefault("referencePreflightFailures", []).append(row)
+                else:
+                    result["observations"].append(row)
                 result["summary"] = summarize(result["observations"], args.repeats)
                 pending = args.output.with_suffix(".pending")
                 scale.dump(pending, result)
                 pending.replace(args.output)
                 print(f"complete={row['complete']}", flush=True)
-                if row.get("failurePhase") == "resource-guard":
+                if row.get("failurePhase") in ("reference-preflight", "resource-guard"):
                     return False
     expected_cells = args.repeats * len(args.arms) * len(args.scenarios)
     return sum(row.get("complete", False) for row in result["observations"]) == expected_cells
@@ -448,6 +477,8 @@ def main():
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--settle-seconds", type=float, default=1.0)
+    parser.add_argument("--max-reference-load1", type=float,
+                        help="frozen starting host load limit for each shared-engine observation")
     parser.add_argument("--runtime-parent", type=Path, default=Path(tempfile.gettempdir()))
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--experimental-artifact-store", action="store_true",
@@ -470,6 +501,7 @@ def main():
     args.extended = True
     args.profiles = None
     args.timeout = 600
+    args.cold_build_cache = False
     if not evaluate(args):
         raise SystemExit(1)
 
