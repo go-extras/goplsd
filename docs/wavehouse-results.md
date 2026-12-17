@@ -8,8 +8,10 @@ goplsd's default embedded engine on Linux. It does not add WaveHouse to the
 
 ## Outcome
 
-The 3.5 GB per process did not reproduce on Linux, but a stock gopls on
-WaveHouse is large: about 2 GiB of PSS after one minute of navigation with
+This Linux study did not reach the reported 3.5 GB per process. That does
+not disprove the report: the study did not cover macOS, long editing
+sessions or the reporter's configuration (see [Limits](#limits)). A stock
+gopls on WaveHouse is still large: about 2 GiB of PSS after one minute of navigation with
 seven files open, and 2.2–2.5 GiB with every Go file of the module open.
 Its live heap after a forced collection was only 0.8–0.9 GiB. The rest is
 heap the Go runtime keeps for its collection headroom and has not returned
@@ -33,7 +35,9 @@ The study found three goplsd defects, none of them in the semantic answers:
   as `didOpen` for many files, is disconnected with `overloaded`.
 - #440: the `goplsd lsp` and `goplsd mcp` relays keep gopls's 100 MB heap
   ballast from package initialization. Most never touch it, but 1 of 10
-  idle relays and 2 of 65 relays in the cells held it in memory.
+  idle relays and 2 of 65 relays in the cells held it in memory. The fork
+  update that lands with this report allocates the ballast only when a
+  standalone gopls creates its cache.
 
 ## Setup
 
@@ -320,11 +324,24 @@ After those fixes, rerun `goplsd-1-nodemodules` without the filter and
 
 ## Limits
 
-- Linux only. The report was about macOS, where Activity Monitor shows
-  physical footprint rather than PSS, and where cgo is usually enabled.
-- The sequence is short: about a minute of navigation with seven open files
-  per worktree and no edits. Long sessions with edits create new snapshots
-  and were not measured.
+Not reaching 3.5 GB here does not mean the report is wrong. The study did
+not cover:
+
+- macOS. Everything ran on Linux and measured PSS. The reporter most likely
+  reads Activity Monitor's Memory column, which shows macOS physical
+  footprint; that was not measured.
+- Long editing sessions. Each cell ran about a minute of navigation and
+  diagnostics with seven open files per worktree and no edits. Edits create
+  new snapshots, and a long agent session can hold more of the package
+  graph.
+- cgo. The main matrix used `CGO_ENABLED=0`. macOS defaults to 1 when a C
+  compiler is installed. One Linux variant with `CGO_ENABLED=1` showed the
+  same memory and three times the CPU.
+- The reporter's configuration. Their gopls version, gopls settings and
+  module cache size are unknown.
+
+Two more limits apply to the measurements themselves:
+
 - One shared host with background load from other users.
 - The client is a test harness, not Claude Code. It sends `initialize` with
   `verboseWorkDoneProgress` and no other settings, opens files and asks
