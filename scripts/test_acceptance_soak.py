@@ -499,12 +499,14 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual((work / "idle-probe-window.txt").read_text(), "broker 4242\n")
             self.assertEqual(run.result["idleProbes"][0]["returncode"], 3)
             # A probe that outlives its budget is stopped with what it started.
-            run.args.idle_probe = ["sh", "-c", "sleep 30 & wait"]
-            with mock.patch.object(soak, "REQUEST_SECONDS", 0.5):
-                started = time.monotonic()
-                run.probe("cycle-1")
-            self.assertLess(time.monotonic() - started, 10)
-            self.assertEqual(run.result["idleProbes"][1]["returncode"], "timeout")
+            # The soak runs on POSIX hosts; Windows has no process groups to stop.
+            if os.name == "posix":
+                run.args.idle_probe = ["sh", "-c", "sleep 30 & wait"]
+                with mock.patch.object(soak, "REQUEST_SECONDS", 0.5):
+                    started = time.monotonic()
+                    run.probe("cycle-1")
+                self.assertLess(time.monotonic() - started, 10)
+                self.assertEqual(run.result["idleProbes"][1]["returncode"], "timeout")
             # Without a probe nothing runs and nothing is recorded.
             run = soak.Soak(SimpleNamespace(log_dir=work), work, {})
             run.probe("cycle-2")
