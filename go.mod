@@ -3,7 +3,7 @@ module github.com/go-extras/goplsd
 go 1.27.5
 
 require (
-	github.com/ebitengine/purego v0.10.0
+	github.com/ebitengine/purego v0.11.3
 	github.com/frankban/quicktest v1.14.6
 	github.com/fswatcher/fswatcher v0.1.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
