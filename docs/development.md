@@ -3243,6 +3243,15 @@ The follow-up [Darwin request-inventory report](request-inventory-optimization.m
 documents the APFS bulk verifier, five paired before-and-after product runs,
 and the resulting warm p50 lead over the prior direct-control medians.
 
+The [WaveHouse report](wavehouse-results.md) (#431) measures a user-reported
+repository outside the acceptance matrix: one stock gopls per worktree, as
+one Claude Code session runs it, against the default embedded engine, on 1,
+3 and 5 identical or diverged Linux worktrees. `research/wavehouse-study/run.py`
+runs one cell in a prepared container, from a manifest that pins the
+revision, the probes, the divergence edits and an `integration`-tagged
+profile, and checks every answer against an independent gopls oracle.
+`reduce.py` prints the report tables from the raw cells.
+
 After an exact unchanged checkout inventory, a scope without out-of-tree Go
 package candidates preserves its already proven revision instead of
 serializing and hashing every fingerprint again. Candidate-bearing external

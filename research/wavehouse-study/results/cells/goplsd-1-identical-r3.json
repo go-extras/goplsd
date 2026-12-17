@@ -1,0 +1,701 @@
+{
+ "format": 1,
+ "startedAt": "2026-12-17T20:02:02+00:00",
+ "arm": "goplsd",
+ "count": 1,
+ "state": "identical",
+ "repetition": 3,
+ "manifestSHA256": "b73d64b2860fd8bbeb2fcc4faf5d8e773cc57f4fc5b983040880651b93424626",
+ "oracleSHA256": "0e3ea596beca5e2cffa929b8630beec6decefb22f91f75a4580f61ba2dcb9860",
+ "tools": {
+  "gopls": "b1cd209505f56e5f5a1e2c6d9a29f80e7e9c17ecd5c80fc0dbf1094c56df2eb1",
+  "goplsd": "8476c2b18dc022214699b0ef59a758a1d13eb374bedc4c42e523c1a9387be026",
+  "go": "/usr/local/go/bin/go"
+ },
+ "host": {
+  "kernel": "7.0.0-42-generic",
+  "machine": "x86_64",
+  "cpus": 6,
+  "loadAverage": [
+   4.4755859375,
+   6.740234375,
+   5.76513671875
+  ],
+  "cgroupCPUMax": "500000 100000",
+  "cgroupMemoryMax": "12884901888",
+  "memTotalKiB": 15777816
+ },
+ "filesystem": "ext4",
+ "environment": {
+  "CGO_ENABLED": "0",
+  "GOFLAGS": "-mod=readonly",
+  "GOPROXY": "off",
+  "GOSUMDB": "off",
+  "GOTOOLCHAIN": "local",
+  "GOENV": "off",
+  "GOTELEMETRY": "off"
+ },
+ "settle": {
+  "quietShareOfOneCPU": 0.1,
+  "quietSeconds": 4.0
+ },
+ "admissions": [
+  {
+   "worktree": "wt1",
+   "profile": "default",
+   "probe": "tenant-parse",
+   "attempts": 1,
+   "correct": true,
+   "firstCorrectMs": 3744,
+   "firstAnswer": {
+    "definitionMs": 1849.5,
+    "referencesMs": 1770.3,
+    "pairMs": 3619.9
+   },
+   "loadedProgressMs": 3718,
+   "settledAfterSeconds": 4.0,
+   "admissionCPUSeconds": 12.1,
+   "wallSeconds": 7.8,
+   "initialDiagnostics": {
+    "files": 0,
+    "items": 0
+   },
+   "serverErrors": [],
+   "memory": {
+    "totalPssMiB": 522.0,
+    "processes": [
+     {
+      "role": "service",
+      "pid": 44349,
+      "comm": "goplsd",
+      "pssKiB": 512742,
+      "pssAnonKiB": 491208,
+      "pssFileKiB": 21534,
+      "rssKiB": 526212,
+      "swapKiB": 0,
+      "hwmKiB": 526212
+     },
+     {
+      "role": "client",
+      "pid": 44384,
+      "comm": "goplsd",
+      "pssKiB": 21812,
+      "pssAnonKiB": 9072,
+      "pssFileKiB": 12740,
+      "rssKiB": 35396,
+      "swapKiB": 0,
+      "hwmKiB": 35396
+     }
+    ]
+   }
+  },
+  {
+   "worktree": "wt1",
+   "profile": "integration",
+   "probe": "integration-clickhouse-open",
+   "attempts": 1,
+   "correct": true,
+   "firstCorrectMs": 875,
+   "firstAnswer": {
+    "definitionMs": 700.7,
+    "referencesMs": 28.4,
+    "pairMs": 729.1
+   },
+   "loadedProgressMs": 862,
+   "settledAfterSeconds": 4.0,
+   "admissionCPUSeconds": 2.69,
+   "wallSeconds": 4.9,
+   "initialDiagnostics": {
+    "files": 0,
+    "items": 0
+   },
+   "serverErrors": [],
+   "memory": {
+    "totalPssMiB": 830.5,
+    "processes": [
+     {
+      "role": "service",
+      "pid": 44349,
+      "comm": "goplsd",
+      "pssKiB": 814732,
+      "pssAnonKiB": 796572,
+      "pssFileKiB": 18160,
+      "rssKiB": 832520,
+      "swapKiB": 0,
+      "hwmKiB": 1126084
+     },
+     {
+      "role": "client",
+      "pid": 44555,
+      "comm": "goplsd",
+      "pssKiB": 18102,
+      "pssAnonKiB": 9392,
+      "pssFileKiB": 8710,
+      "rssKiB": 35904,
+      "swapKiB": 0,
+      "hwmKiB": 35904
+     },
+     {
+      "role": "client",
+      "pid": 44384,
+      "comm": "goplsd",
+      "pssKiB": 17628,
+      "pssAnonKiB": 9072,
+      "pssFileKiB": 8556,
+      "rssKiB": 35396,
+      "swapKiB": 0,
+      "hwmKiB": 35396
+     }
+    ]
+   }
+  }
+ ],
+ "checkpoints": {
+  "start": {
+   "at": "2026-12-17T20:02:02+00:00",
+   "memory": {
+    "totalPssMiB": 37.3,
+    "processes": [
+     {
+      "role": "service",
+      "pid": 44349,
+      "comm": "goplsd",
+      "pssKiB": 38181,
+      "pssAnonKiB": 9756,
+      "pssFileKiB": 28425,
+      "rssKiB": 39156,
+      "swapKiB": 0,
+      "hwmKiB": 39156
+     }
+    ]
+   },
+   "cpuSeconds": 0.26,
+   "status": {
+    "backendProcesses": {
+     "engine": "embedded",
+     "epoch": 1797537722313235163,
+     "sessions": {
+      "editors": 0,
+      "opened": 0
+     },
+     "work": {
+      "Loads": 0,
+      "LoadedPackages": 0,
+      "Parses": 0,
+      "ParseHits": 0,
+      "SyntaxChecks": 0,
+      "ImportChecks": 0,
+      "ExportHits": 0,
+      "OverlayChecks": 0,
+      "SharedBinds": 0,
+      "SharedCores": 0,
+      "AnalysisRuns": 0,
+      "AnalysisHits": 0,
+      "Retained": 0,
+      "RetainedBytes": 0
+     }
+    },
+    "runtime": null
+   },
+   "loadAverage": [
+    4.4755859375,
+    6.740234375,
+    5.76513671875
+   ]
+  },
+  "afterLoad": {
+   "at": "2026-12-17T20:02:10+00:00",
+   "memory": {
+    "totalPssMiB": 522.0,
+    "processes": [
+     {
+      "role": "service",
+      "pid": 44349,
+      "comm": "goplsd",
+      "pssKiB": 512742,
+      "pssAnonKiB": 491208,
+      "pssFileKiB": 21534,
+      "rssKiB": 526212,
+      "swapKiB": 0,
+      "hwmKiB": 526212
+     },
+     {
+      "role": "client",
+      "pid": 44384,
+      "comm": "goplsd",
+      "pssKiB": 21812,
+      "pssAnonKiB": 9072,
+      "pssFileKiB": 12740,
+      "rssKiB": 35396,
+      "swapKiB": 0,
+      "hwmKiB": 35396
+     }
+    ]
+   },
+   "cpuSeconds": 12.36,
+   "status": {
+    "backendProcesses": {
+     "engine": "embedded",
+     "epoch": 1797537722313235163,
+     "sessions": {
+      "editors": 1,
+      "opened": 0
+     },
+     "work": {
+      "Loads": 1,
+      "LoadedPackages": 93,
+      "Parses": 16223,
+      "ParseHits": 778,
+      "SyntaxChecks": 66,
+      "ImportChecks": 918,
+      "ExportHits": 5,
+      "OverlayChecks": 0,
+      "SharedBinds": 3,
+      "SharedCores": 66,
+      "AnalysisRuns": 0,
+      "AnalysisHits": 0,
+      "Retained": 66,
+      "RetainedBytes": 5202112
+     }
+    },
+    "runtime": null
+   },
+   "loadAverage": [
+    4.27734375,
+    6.6611328125,
+    5.74462890625
+   ]
+  },
+  "afterSequence": {
+   "at": "2026-12-17T20:02:28+00:00",
+   "memory": {
+    "totalPssMiB": 1061.0,
+    "processes": [
+     {
+      "role": "service",
+      "pid": 44349,
+      "comm": "goplsd",
+      "pssKiB": 1064686,
+      "pssAnonKiB": 1042328,
+      "pssFileKiB": 22358,
+      "rssKiB": 1078148,
+      "swapKiB": 0,
+      "hwmKiB": 1078148
+     },
+     {
+      "role": "client",
+      "pid": 44384,
+      "comm": "goplsd",
+      "pssKiB": 21820,
+      "pssAnonKiB": 9072,
+      "pssFileKiB": 12748,
+      "rssKiB": 35396,
+      "swapKiB": 0,
+      "hwmKiB": 35396
+     }
+    ]
+   },
+   "cpuSeconds": 25.94,
+   "status": {
+    "backendProcesses": {
+     "engine": "embedded",
+     "epoch": 1797537722313235163,
+     "sessions": {
+      "editors": 1,
+      "opened": 0
+     },
+     "work": {
+      "Loads": 1,
+      "LoadedPackages": 93,
+      "Parses": 20057,
+      "ParseHits": 5442,
+      "SyntaxChecks": 812,
+      "ImportChecks": 918,
+      "ExportHits": 866,
+      "OverlayChecks": 0,
+      "SharedBinds": 22,
+      "SharedCores": 66,
+      "AnalysisRuns": 751,
+      "AnalysisHits": 93,
+      "Retained": 66,
+      "RetainedBytes": 5202112
+     }
+    },
+    "runtime": null
+   },
+   "loadAverage": [
+    4.06640625,
+    6.45654296875,
+    5.69677734375
+   ]
+  },
+  "afterClose": {
+   "at": "2026-12-17T20:02:32+00:00",
+   "memory": {
+    "totalPssMiB": 1061.2,
+    "processes": [
+     {
+      "role": "service",
+      "pid": 44349,
+      "comm": "goplsd",
+      "pssKiB": 1064874,
+      "pssAnonKiB": 1042516,
+      "pssFileKiB": 22358,
+      "rssKiB": 1078336,
+      "swapKiB": 0,
+      "hwmKiB": 1078336
+     },
+     {
+      "role": "client",
+      "pid": 44384,
+      "comm": "goplsd",
+      "pssKiB": 21820,
+      "pssAnonKiB": 9072,
+      "pssFileKiB": 12748,
+      "rssKiB": 35396,
+      "swapKiB": 0,
+      "hwmKiB": 35396
+     }
+    ]
+   },
+   "cpuSeconds": 26.01,
+   "status": {
+    "backendProcesses": {
+     "engine": "embedded",
+     "epoch": 1797537722313235163,
+     "sessions": {
+      "editors": 1,
+      "opened": 0
+     },
+     "work": {
+      "Loads": 1,
+      "LoadedPackages": 93,
+      "Parses": 20057,
+      "ParseHits": 5442,
+      "SyntaxChecks": 812,
+      "ImportChecks": 918,
+      "ExportHits": 866,
+      "OverlayChecks": 0,
+      "SharedBinds": 22,
+      "SharedCores": 66,
+      "AnalysisRuns": 751,
+      "AnalysisHits": 93,
+      "Retained": 66,
+      "RetainedBytes": 5202112
+     }
+    },
+    "runtime": null
+   },
+   "loadAverage": [
+    3.90087890625,
+    6.38232421875,
+    5.6767578125
+   ]
+  },
+  "afterIntegration": {
+   "at": "2026-12-17T20:02:37+00:00",
+   "memory": {
+    "totalPssMiB": 830.5,
+    "processes": [
+     {
+      "role": "service",
+      "pid": 44349,
+      "comm": "goplsd",
+      "pssKiB": 814732,
+      "pssAnonKiB": 796572,
+      "pssFileKiB": 18160,
+      "rssKiB": 832520,
+      "swapKiB": 0,
+      "hwmKiB": 1126084
+     },
+     {
+      "role": "client",
+      "pid": 44555,
+      "comm": "goplsd",
+      "pssKiB": 18102,
+      "pssAnonKiB": 9392,
+      "pssFileKiB": 8710,
+      "rssKiB": 35904,
+      "swapKiB": 0,
+      "hwmKiB": 35904
+     },
+     {
+      "role": "client",
+      "pid": 44384,
+      "comm": "goplsd",
+      "pssKiB": 17628,
+      "pssAnonKiB": 9072,
+      "pssFileKiB": 8556,
+      "rssKiB": 35396,
+      "swapKiB": 0,
+      "hwmKiB": 35396
+     }
+    ]
+   },
+   "cpuSeconds": 28.71,
+   "status": {
+    "backendProcesses": {
+     "engine": "embedded",
+     "epoch": 1797537722313235163,
+     "sessions": {
+      "editors": 2,
+      "opened": 0
+     },
+     "work": {
+      "Loads": 2,
+      "LoadedPackages": 192,
+      "Parses": 20303,
+      "ParseHits": 5597,
+      "SyntaxChecks": 818,
+      "ImportChecks": 920,
+      "ExportHits": 1242,
+      "OverlayChecks": 0,
+      "SharedBinds": 24,
+      "SharedCores": 71,
+      "AnalysisRuns": 751,
+      "AnalysisHits": 93,
+      "Retained": 71,
+      "RetainedBytes": 6147453
+     }
+    },
+    "runtime": null
+   },
+   "loadAverage": [
+    3.74853515625,
+    6.3095703125,
+    5.65673828125
+   ]
+  }
+ },
+ "errors": [],
+ "variant": {
+  "env": [],
+  "settings": null,
+  "stripTests": false,
+  "warm": false,
+  "modcache": "/lab/prep/modcache",
+  "overlay": null
+ },
+ "idleCPUShareAfterLoad": 0.0,
+ "queries": [
+  {
+   "worktree": "wt1",
+   "probe": "tenant-parse",
+   "repetition": 1,
+   "correct": true,
+   "definitionMs": 15.2,
+   "referencesMs": 6.0,
+   "pairMs": 21.1,
+   "diagnostics": 0,
+   "diagnosticsMs": 12
+  },
+  {
+   "worktree": "wt1",
+   "probe": "tenant-id",
+   "repetition": 1,
+   "correct": true,
+   "definitionMs": 0.3,
+   "referencesMs": 2.9,
+   "pairMs": 3.2,
+   "diagnostics": 0,
+   "diagnosticsMs": 12
+  },
+  {
+   "worktree": "wt1",
+   "probe": "observability-identity",
+   "repetition": 1,
+   "correct": true,
+   "definitionMs": 11.2,
+   "referencesMs": 4.7,
+   "pairMs": 15.9,
+   "diagnostics": 0,
+   "diagnosticsMs": 9
+  },
+  {
+   "worktree": "wt1",
+   "probe": "trace-handler-handle",
+   "repetition": 1,
+   "correct": true,
+   "definitionMs": 9.1,
+   "referencesMs": 5.2,
+   "pairMs": 14.3,
+   "diagnostics": 0,
+   "diagnosticsMs": 9
+  },
+  {
+   "worktree": "wt1",
+   "probe": "policy-type",
+   "repetition": 1,
+   "correct": true,
+   "definitionMs": 11.5,
+   "referencesMs": 4.4,
+   "pairMs": 15.9,
+   "diagnostics": 0,
+   "diagnosticsMs": 10
+  },
+  {
+   "worktree": "wt1",
+   "probe": "dynamodb-new-from-config",
+   "repetition": 1,
+   "correct": true,
+   "definitionMs": 11.4,
+   "referencesMs": 206.8,
+   "pairMs": 218.1,
+   "diagnostics": 0,
+   "diagnosticsMs": 10
+  },
+  {
+   "worktree": "wt1",
+   "probe": "clickhouse-open",
+   "repetition": 1,
+   "correct": true,
+   "definitionMs": 19.4,
+   "referencesMs": 59.2,
+   "pairMs": 78.5,
+   "diagnostics": 0,
+   "diagnosticsMs": 19
+  },
+  {
+   "worktree": "wt1",
+   "probe": "tenant-parse",
+   "repetition": 2,
+   "correct": true,
+   "definitionMs": 0.4,
+   "referencesMs": 0.8,
+   "pairMs": 1.2
+  },
+  {
+   "worktree": "wt1",
+   "probe": "tenant-id",
+   "repetition": 2,
+   "correct": true,
+   "definitionMs": 0.3,
+   "referencesMs": 2.9,
+   "pairMs": 3.3
+  },
+  {
+   "worktree": "wt1",
+   "probe": "observability-identity",
+   "repetition": 2,
+   "correct": true,
+   "definitionMs": 0.5,
+   "referencesMs": 1.1,
+   "pairMs": 1.6
+  },
+  {
+   "worktree": "wt1",
+   "probe": "trace-handler-handle",
+   "repetition": 2,
+   "correct": true,
+   "definitionMs": 0.3,
+   "referencesMs": 1.0,
+   "pairMs": 1.3
+  },
+  {
+   "worktree": "wt1",
+   "probe": "policy-type",
+   "repetition": 2,
+   "correct": true,
+   "definitionMs": 0.4,
+   "referencesMs": 1.4,
+   "pairMs": 1.8
+  },
+  {
+   "worktree": "wt1",
+   "probe": "dynamodb-new-from-config",
+   "repetition": 2,
+   "correct": true,
+   "definitionMs": 0.5,
+   "referencesMs": 57.5,
+   "pairMs": 57.9
+  },
+  {
+   "worktree": "wt1",
+   "probe": "clickhouse-open",
+   "repetition": 2,
+   "correct": true,
+   "definitionMs": 0.3,
+   "referencesMs": 21.2,
+   "pairMs": 21.5
+  },
+  {
+   "worktree": "wt1",
+   "probe": "tenant-parse",
+   "repetition": 3,
+   "correct": true,
+   "definitionMs": 0.4,
+   "referencesMs": 0.9,
+   "pairMs": 1.3
+  },
+  {
+   "worktree": "wt1",
+   "probe": "tenant-id",
+   "repetition": 3,
+   "correct": true,
+   "definitionMs": 0.3,
+   "referencesMs": 3.0,
+   "pairMs": 3.2
+  },
+  {
+   "worktree": "wt1",
+   "probe": "observability-identity",
+   "repetition": 3,
+   "correct": true,
+   "definitionMs": 0.4,
+   "referencesMs": 1.1,
+   "pairMs": 1.5
+  },
+  {
+   "worktree": "wt1",
+   "probe": "trace-handler-handle",
+   "repetition": 3,
+   "correct": true,
+   "definitionMs": 0.3,
+   "referencesMs": 1.3,
+   "pairMs": 1.6
+  },
+  {
+   "worktree": "wt1",
+   "probe": "policy-type",
+   "repetition": 3,
+   "correct": true,
+   "definitionMs": 0.4,
+   "referencesMs": 1.6,
+   "pairMs": 2.0
+  },
+  {
+   "worktree": "wt1",
+   "probe": "dynamodb-new-from-config",
+   "repetition": 3,
+   "correct": true,
+   "definitionMs": 0.4,
+   "referencesMs": 125.7,
+   "pairMs": 126.2
+  },
+  {
+   "worktree": "wt1",
+   "probe": "clickhouse-open",
+   "repetition": 3,
+   "correct": true,
+   "definitionMs": 0.8,
+   "referencesMs": 38.1,
+   "pairMs": 38.8
+  }
+ ],
+ "sequence": {
+  "queryWallSeconds": 0.7,
+  "settledOpenAfterSeconds": 7.5,
+  "cpuSeconds": 13.58,
+  "settledClosedAfterSeconds": 4.0
+ },
+ "finalLiveHeap": null,
+ "serviceLogLines": 0,
+ "endedAt": "2026-12-17T20:02:37+00:00",
+ "hostAtEnd": {
+  "loadAverage": [
+   3.74853515625,
+   6.3095703125,
+   5.65673828125
+  ]
+ }
+}

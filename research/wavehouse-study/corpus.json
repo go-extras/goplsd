@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "issue": 431,
+  "corpus": {
+    "name": "wavehouse",
+    "url": "https://github.com/Wave-RF/WaveHouse",
+    "revision": "a0d2383c0a52a41592b79bbb926be00420e8c336",
+    "license": "Apache-2.0"
+  },
+  "tools": {
+    "go": "go1.27.5",
+    "gopls": "golang.org/x/tools/gopls@v0.25.0",
+    "goplsd": "93e1cce993384f4d5d6b65fe674480ad98fa4e8f"
+  },
+  "environment": {
+    "CGO_ENABLED": "0",
+    "GOFLAGS": "-mod=readonly",
+    "GOPROXY": "off",
+    "GOSUMDB": "off",
+    "GOTOOLCHAIN": "local",
+    "GOENV": "off",
+    "GOTELEMETRY": "off"
+  },
+  "profiles": {
+    "default": {"cgo": "0"},
+    "integration": {"cgo": "0", "tags": ["integration"]}
+  },
+  "queries": [
+    {"name": "tenant-parse", "profile": "default", "file": "pkg/tenant/tenant.go",
+     "anchor": "func Parse(s string) (ID, error)", "token": "Parse", "includeDeclaration": true},
+    {"name": "tenant-id", "profile": "default", "file": "pkg/tenant/tenant.go",
+     "anchor": "func Parse(s string) (ID, error)", "token": "ID", "includeDeclaration": true},
+    {"name": "observability-identity", "profile": "default", "file": "internal/observability/identity.go",
+     "anchor": "type Identity struct", "token": "Identity", "includeDeclaration": true},
+    {"name": "trace-handler-handle", "profile": "default", "file": "internal/observability/logger.go",
+     "anchor": "r) Handle(ctx", "token": "Handle",
+     "includeDeclaration": true},
+    {"name": "policy-type", "profile": "default", "file": "pkg/policy/policy.go",
+     "anchor": "type Policy struct", "token": "Policy", "includeDeclaration": true},
+    {"name": "dynamodb-new-from-config", "profile": "default", "file": "internal/dedupe/dynamodb.go",
+     "anchor": "return dynamodb.NewFromConfig(awsCfg", "token": "NewFromConfig", "includeDeclaration": false},
+    {"name": "clickhouse-open", "profile": "default", "file": "internal/chconn/chconn.go",
+     "anchor": "return clickhouse.Open(options(id, s, tlsCfg))", "token": "Open", "includeDeclaration": false},
+    {"name": "integration-clickhouse-open", "profile": "integration", "file": "tests/integration/setup_test.go",
+     "anchor": "ch.conn, err = clickhouse.Open(&clickhouse.Options{", "token": "Open", "includeDeclaration": false}
+  ],
+  "divergence": {
+    "files": [
+      ["pkg/tenant/tenant.go", "Tenant"],
+      ["internal/observability/identity.go", "Observability"],
+      ["pkg/policy/policy.go", "Policy"],
+      ["internal/mq/mq.go", "MQ"]
+    ],
+    "newFile": "internal/dedupe/goplsd_diverged_agent.go",
+    "newFilePackage": "dedupe"
+  }
+}

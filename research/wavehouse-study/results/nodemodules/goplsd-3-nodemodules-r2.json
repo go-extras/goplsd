@@ -1,0 +1,119 @@
+{
+ "format": 1,
+ "startedAt": "2026-12-17T20:40:27+00:00",
+ "arm": "goplsd",
+ "count": 3,
+ "state": "identical",
+ "repetition": 2,
+ "manifestSHA256": "b73d64b2860fd8bbeb2fcc4faf5d8e773cc57f4fc5b983040880651b93424626",
+ "oracleSHA256": "0e3ea596beca5e2cffa929b8630beec6decefb22f91f75a4580f61ba2dcb9860",
+ "tools": {
+  "gopls": "b1cd209505f56e5f5a1e2c6d9a29f80e7e9c17ecd5c80fc0dbf1094c56df2eb1",
+  "goplsd": "8476c2b18dc022214699b0ef59a758a1d13eb374bedc4c42e523c1a9387be026",
+  "go": "/usr/local/go/bin/go"
+ },
+ "host": {
+  "kernel": "7.0.0-42-generic",
+  "machine": "x86_64",
+  "cpus": 6,
+  "loadAverage": [
+   5.013671875,
+   4.77685546875,
+   4.7705078125
+  ],
+  "cgroupCPUMax": "500000 100000",
+  "cgroupMemoryMax": "12884901888",
+  "memTotalKiB": 15777816
+ },
+ "filesystem": "ext4",
+ "environment": {
+  "CGO_ENABLED": "0",
+  "GOFLAGS": "-mod=readonly",
+  "GOPROXY": "off",
+  "GOSUMDB": "off",
+  "GOTOOLCHAIN": "local",
+  "GOENV": "off",
+  "GOTELEMETRY": "off"
+ },
+ "settle": {
+  "quietShareOfOneCPU": 0.1,
+  "quietSeconds": 4.0
+ },
+ "admissions": [
+  {}
+ ],
+ "checkpoints": {
+  "start": {
+   "at": "2026-12-17T20:40:28+00:00",
+   "memory": {
+    "totalPssMiB": 37.0,
+    "processes": [
+     {
+      "role": "service",
+      "pid": 60670,
+      "comm": "goplsd",
+      "pssKiB": 37937,
+      "pssAnonKiB": 9608,
+      "pssFileKiB": 28329,
+      "rssKiB": 38984,
+      "swapKiB": 0,
+      "hwmKiB": 38984
+     }
+    ]
+   },
+   "cpuSeconds": 0.27,
+   "status": {
+    "backendProcesses": {
+     "engine": "embedded",
+     "epoch": 1797540027911527481,
+     "sessions": {
+      "editors": 0,
+      "opened": 0
+     },
+     "work": {
+      "Loads": 0,
+      "LoadedPackages": 0,
+      "Parses": 0,
+      "ParseHits": 0,
+      "SyntaxChecks": 0,
+      "ImportChecks": 0,
+      "ExportHits": 0,
+      "OverlayChecks": 0,
+      "SharedBinds": 0,
+      "SharedCores": 0,
+      "AnalysisRuns": 0,
+      "AnalysisHits": 0,
+      "Retained": 0,
+      "RetainedBytes": 0
+     }
+    },
+    "runtime": null
+   },
+   "loadAverage": [
+    5.013671875,
+    4.77685546875,
+    4.7705078125
+   ]
+  }
+ },
+ "errors": [
+  "EOFError: lsp: lsp closed its output"
+ ],
+ "variant": {
+  "env": [],
+  "settings": null,
+  "stripTests": false,
+  "warm": false,
+  "modcache": "/lab/prep/modcache",
+  "overlay": "/lab/nodeprep/overlay"
+ },
+ "serviceLogLines": 1,
+ "endedAt": "2026-12-17T20:40:31+00:00",
+ "hostAtEnd": {
+  "loadAverage": [
+   5.013671875,
+   4.77685546875,
+   4.7705078125
+  ]
+ }
+}
