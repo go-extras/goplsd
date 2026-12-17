@@ -1364,18 +1364,23 @@ steady cycle the broker process's own memory may exceed its memory after the
 window's idle by at most 32 MiB plus the growth of the index's reported
 retained bytes, so growth that accumulates across cycles fails. The backends
 are not part of it. Where the sampler cannot attribute the broker's own
-memory, or fewer than three cycles reach their idle, that gate is BLOCKED.
+memory, or fewer than three cycles reach their idle, that gate is BLOCKED,
+even when `--steady-cycles` asked for fewer. A cycle that cannot attach its
+clients or measure its idle ends the cycles and counts as a crash; the
+window's gates are still judged. Attach and warm-up traffic of a cycle, and
+the final sequence, count only their failures.
 
 The reference is the idle after the window, not the idle after the warm-up.
 The Go runtime keeps span structures and collector metadata sized for the
 largest heap the process has reached and never returns them, so a window
 whose peak exceeds the warm-up's leaves the idle broker larger without a
-leak. In the first official runs of candidate c10e7266 the window peaked
-1.7 GB (Linux) and 1.4 GB (macOS) above the warm-up, the idle broker grew
-53 MiB and 87 MiB, and its live heap stayed near 5 MB (#256). The result
+leak. In the first official runs of candidate c10e7266 the idle broker grew
+53 MiB (Linux) and 87 MiB (macOS) from the warm-up to the window, while its
+live heap stayed near 5 MB (#256). The result
 therefore reports beside the gate, under `brokerMemory`, the cold-to-idle
 growth (warm-up idle to window idle, with whether it stays within the same
-allowance), the peak broker memory of the warm-up, the window and each cycle,
+allowance), the highest sampled broker memory of the warm-up (its two
+topology checks and its idle), the window and each cycle,
 and the live heap, goroutines, metadata and released bytes at every idle
 point. These are reported, not judged; nothing is subtracted from the
 measured memory. `--idle-probe COMMAND` runs a diagnostic command on the

@@ -8,7 +8,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
+from unittest import mock
 import unittest
 
 import acceptance_soak as soak
@@ -398,8 +400,12 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(soak.steady_retention(window, flat, required=0)["status"], "BLOCKED")
         self.assertEqual(soak.steady_retention(window, [*flat[:2], {"brokerBytes": None}])["status"], "BLOCKED")
         self.assertEqual(soak.steady_retention({"brokerBytes": None}, flat)["status"], "BLOCKED")
-        # A failed cycle is a failure even if a later one was not reached.
+        # A failed cycle is a failure even if a later one was not reached or measured.
         self.assertEqual(soak.steady_retention(window, creeping[2:])["status"], "FAIL")
+        gate = soak.steady_retention(window, [creeping[2], {"brokerBytes": None}])
+        self.assertEqual((gate["status"], [row["status"] for row in gate["cycles"]]), ("FAIL", ["FAIL", "BLOCKED"]))
+        gate = soak.steady_retention(window, [*flat[:2], {"brokerBytes": None}])
+        self.assertEqual((gate["reason"], len(gate["cycles"])), ("the broker's own memory was not measured after cycles [3]", 3))
 
     def test_the_steady_cycles_are_part_of_the_workload(self):
         schedule = soak.plan(7200, 300)
@@ -447,8 +453,15 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual([row["point"] for row in memory["liveHeap"]],
                              ["warm-up idle", "window idle", "cycle 1 idle", "cycle 2 idle", "cycle 3 idle"])
             self.assertEqual(memory["liveHeap"][1]["heapLiveBytes"], 6 * mib)
-            self.assertEqual(memory["peakBrokerBytes"]["cycles"], [7000 * mib] * 3)
+            self.assertEqual(memory["sampledPeakBrokerBytes"]["cycles"], [7000 * mib] * 3)
             self.assertEqual(gates["semantic"]["status"], "PASS")
+            # Asking for fewer cycles does not lower the protocol's three.
+            run.args.steady_cycles, cycles = 1, result["steadyCycles"]
+            result["steadyCycles"] = cycles[:1]
+            run.verdict()
+            self.assertEqual((result["gates"]["steadyRetention"]["status"],
+                              result["gates"]["steadyRetention"]["requiredCycles"]), ("BLOCKED", 3))
+            run.args.steady_cycles, result["steadyCycles"] = 3, cycles
             # A wrong answer in a steady cycle fails the run like one in the window.
             run.ledger.fail("wrong", 2, "query", "differs from the oracle")
             run.verdict()
@@ -479,16 +492,50 @@ class ResourceTests(unittest.TestCase):
     def test_the_idle_probe_records_its_output_beside_the_logs(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
-            args = SimpleNamespace(log_dir=work, idle_probe="sh -c 'echo broker {pid}; exit 3'")
+            args = SimpleNamespace(log_dir=work, idle_probe=["sh", "-c", "echo broker {pid}; exit 3"])
             run = soak.Soak(args, work, {})
             run.broker = SimpleNamespace(pid=4242)
             run.probe("window")
             self.assertEqual((work / "idle-probe-window.txt").read_text(), "broker 4242\n")
             self.assertEqual(run.result["idleProbes"][0]["returncode"], 3)
+            # A probe that outlives its budget is stopped with what it started.
+            run.args.idle_probe = ["sh", "-c", "sleep 30 & wait"]
+            with mock.patch.object(soak, "REQUEST_SECONDS", 0.5):
+                started = time.monotonic()
+                run.probe("cycle-1")
+            self.assertLess(time.monotonic() - started, 10)
+            self.assertEqual(run.result["idleProbes"][1]["returncode"], "timeout")
             # Without a probe nothing runs and nothing is recorded.
             run = soak.Soak(SimpleNamespace(log_dir=work), work, {})
-            run.probe("cycle-1")
+            run.probe("cycle-2")
             self.assertNotIn("idleProbes", run.result)
+
+    def test_a_failed_cycle_ends_the_cycles_and_keeps_the_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(output=work / "result.json", steady_cycles=3)
+            run = soak.Soak(args, work, {})
+            window = run.ledger
+            calls = []
+            workers = [SimpleNamespace(detach=lambda: calls.append("detach"))]
+            editor = SimpleNamespace(close=lambda: calls.append("close"))
+
+            def ready(_workers, _editor):
+                # Attach traffic counts in no ledger.
+                run.ledger.count("indexed", "query", "ok", 5)
+                raise TimeoutError("protocol response deadline")
+
+            run.ready = ready
+            run.steady(workers, editor, [], 60)
+            self.assertIs(run.window_ledger, window)
+            rows = run.result["steadyCycles"]
+            self.assertEqual(len(rows), 1)
+            self.assertIn("TimeoutError: protocol response deadline", rows[0]["problem"])
+            self.assertEqual(calls, ["detach", "close"])
+            report = run.ledger.report(None)
+            self.assertEqual(report["counts"], {})
+            self.assertEqual([row["category"] for row in report["failures"]], ["crash"])
+            self.assertEqual(window.report(None)["failures"], [])
 
     def test_reduce(self):
         self.assertEqual(soak.reduce({"a": {"status": "PASS"}, "b": {"status": "BLOCKED"}}), "BLOCKED")
