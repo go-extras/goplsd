@@ -167,8 +167,11 @@ the backend's watcher shutdown behavior is qualified separately.
 ## Nested checkout filters
 
 Project filters are followed by the named profile's filters, all relative to the
-selected context. A parent receives mandatory exclusions for discovered nested
-checkouts. An explicitly attached child receives its own relative filters and
+selected context. When neither sets `directoryFilters`, resolution uses gopls's
+default, `-**/node_modules`, and writes it into the resolved settings, so a
+mandatory exclusion appended after it cannot replace it in gopls. A list set by
+either, including an empty profile list, replaces the default. A parent receives
+mandatory exclusions for discovered nested checkouts. An explicitly attached child receives its own relative filters and
 keeper; the parent's path does not become the child's filter prefix. Empty-prefix
 filters such as `"-"` followed by `"+src"` are supported.
 

@@ -178,8 +178,9 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	if !equivalent && journal == nil && bulkSubtreeLayout(options, previous) {
 		s.subtrees = previous.reuseTree
 		// The first unfiltered deep traversal proves disjoint subtrees.
-		// Later scopes can refer to an already proven entry.
-		if s.subtrees != nil && len(filters) == 0 && s.rootsShareDeepTraversal() {
+		// Later scopes can refer to an already proven entry. A proven
+		// subtree holds no name that the filters exclude.
+		if s.subtrees != nil && options.unfilteredProofs() && s.rootsShareDeepTraversal() {
 			s.deferredSubtrees = make(map[string]int)
 		}
 		if s.subtrees != nil && previous.HasAliases && len(previous.Entries) >= 16384 {
@@ -437,7 +438,7 @@ func (s *scanner) add(path string, fingerprint Fingerprint) error {
 		s.materializeSubtrees()
 	}
 	if _, exists := s.result.Entries[path]; !exists && s.observedEntryCount() >= s.options.MaxFiles {
-		return failure(contract.CodeResourceExhausted, nil)
+		return budgetFailure(nil)
 	}
 	s.result.Entries[path] = fingerprint
 	return nil
@@ -486,7 +487,7 @@ func (s *scanner) retainVerifiedSubtree(index int) error {
 		}
 		if int(node.subtreeSize) > s.options.MaxFiles-s.observedEntryCount() ||
 			node.subtreeBytes > s.options.MaxBytes-s.result.Bytes {
-			return failure(contract.CodeResourceExhausted, nil)
+			return budgetFailure(nil)
 		}
 		s.deferredSubtrees[node.path] = index
 		s.deferredEntries += int(node.subtreeSize)
@@ -508,7 +509,7 @@ func (s *scanner) retainVerifiedSubtree(index int) error {
 		}
 	} else if !seen {
 		if entry.Size > s.options.MaxBytes-s.result.Bytes {
-			return failure(contract.CodeResourceExhausted, nil)
+			return budgetFailure(nil)
 		}
 		s.result.Bytes += entry.Size
 		s.result.ReusedBytes += entry.Size
@@ -729,7 +730,7 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 		return failure(contract.CodePermissionDenied, nil)
 	}
 	if s.observedEntryCount() >= s.options.MaxFiles {
-		return failure(contract.CodeResourceExhausted, nil)
+		return budgetFailure(nil)
 	}
 	// Shallow roots enumerate files relative to their own pinned base.
 	// A link resolved below any root returns through the non-shallow walk.
@@ -787,7 +788,7 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 			// between the reservation and the checked read.
 			return failure(contract.CodeNotReady, safefs.ErrChanged)
 		case errors.Is(err, safefs.ErrTooLarge):
-			code = contract.CodeResourceExhausted
+			return budgetFailure(err)
 		case errors.Is(err, safefs.ErrNotRegular):
 			code = contract.CodePermissionDenied
 		case errors.Is(err, safefs.ErrChanged), errors.Is(err, os.ErrNotExist):

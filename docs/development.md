@@ -2904,6 +2904,25 @@ attributes in bulk. It still traverses the ancestors of the included paths and
 verifies each subtree's directory identity and membership. A mismatch or a
 file in the recent modification window takes the ordinary filtered traversal.
 
+Workspace resolution writes gopls's default `directoryFilters`,
+`-**/node_modules` (`workspace.DefaultDirectoryFilters`), when neither the
+registration nor the profile sets a list, and appends nested checkout
+exclusions after it. gopls and the inventory read the same list. Filters that
+each exclude one literal name at any depth (`-**/name`) keep the proofs of an
+unfiltered scope: parallel reuse, APFS bulk subtree proofs and deferred
+subtrees, the equivalent-worktree seed, and indexed change hints. An earlier
+inventory never holds such a name below the filter root, so a proof that lists
+one fails and the ordinary walk applies the filter. A checkout without
+`node_modules` keeps its unfiltered behavior; one with it takes the ordinary
+walk when a proof meets it. Change hints drop events below an excluded name.
+The scanner matches these filters by path component instead of a regular
+expression. The saved-file index still selects packages as for any filter: it
+lists with `-e` and drops packages in unobserved directories, because `./...`
+matches Go packages below `node_modules`. `TestNameFiltersKeepUnchangedProofs` and
+`TestNameFiltersSkipLinksBelowExcludedNames` cover the proofs and pnpm-style
+links; `TestEditorInventoryExcludesNodeModulesByDefault` covers the editor
+path, including the inventory refusal that answers `initialize`.
+
 On macOS, a single unfiltered indexed checkout can repair its inventory
 after a save. On the first mismatch, one worker can hash a regular Go file
 of up to 1 MiB through its checked parent, within the remaining inventory
@@ -3186,7 +3205,9 @@ after the external inventory. The dry run supplies cached compiler archives
 only when the full graph confirms the initial package selection and the
 external listing agrees with it. Uncached packages are checked from source.
 If the parallel listing fails, the index runs the split listing. Both paths
-verify the external inputs before loading any archive.
+verify the external inputs before loading any archive. The default
+`-**/node_modules` filter makes a checkout filtered here, so this path needs
+an explicit empty `directoryFilters` list in the profile.
 
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
 from an identical live sibling. A narrow built-in reader compares sorted path,
