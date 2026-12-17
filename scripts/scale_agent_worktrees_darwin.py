@@ -553,6 +553,9 @@ def evaluate(args):
                 except scale.MEASUREMENT_ERRORS as exc:
                     if not engine_run:
                         raise
+                    # The recorded failure omits messages with paths; the trace log keeps them.
+                    if getattr(args, "trace_log", None):
+                        traceback.print_exception(exc, file=sys.stderr)
                     # Keep post-query failures (including a changed broker) across --resume.
                     row = {"mode": arm, "failurePhase": "observation", **scale_worktrees.failure(exc)}
                 row["repeat"] = repeat
