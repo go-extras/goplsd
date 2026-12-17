@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -10,6 +12,31 @@ import (
 
 	qt "github.com/frankban/quicktest"
 )
+
+// The embedded core drops the 100 MB heap ballast of standalone gopls, so
+// an idle release can return those pages. Measure in a new process: any
+// earlier New in this one has already released it.
+func TestNewReleasesGoplsBallast(t *testing.T) {
+	c := qt.New(t)
+	if os.Getenv("GOPLSD_ENGINE_BALLAST_CHILD") == "1" {
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		New(Options{Log: io.Discard})
+		runtime.GC()
+		runtime.ReadMemStats(&after)
+		c.Assert(after.HeapAlloc+90e6 <= before.HeapAlloc, qt.IsTrue,
+			qt.Commentf("live heap %d bytes before New, %d after", before.HeapAlloc, after.HeapAlloc))
+		return
+	}
+	executable, err := os.Executable()
+	c.Assert(err, qt.IsNil)
+	// #nosec G204 -- Execute this test binary only, with a fixed test selection.
+	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestNewReleasesGoplsBallast$", "-test.count=1")
+	cmd.Env = append(os.Environ(), "GOPLSD_ENGINE_BALLAST_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+}
 
 // TestSharingLiveHeapReport measures the live heap of the process after each
 // of several sessions on identical copies of a corpus. It is a measurement,
