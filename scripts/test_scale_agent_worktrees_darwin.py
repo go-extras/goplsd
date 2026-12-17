@@ -53,7 +53,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
     def failing_agent(self, *_args, **_kwargs):
         yield self.Client()
 
-    def run_failure(self, seed, product=None, interrupt_reason=None, interrupt_phase=None):
+    def run_failure(self, seed, product=None, interrupt_reason=None, interrupt_phase=None, tree=None):
         if product is None:
             product = contextlib.nullcontext()
         with tempfile.TemporaryDirectory() as directory:
@@ -89,7 +89,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
 
             patches = (
                 mock.patch.object(agent_scale, "descriptor_headroom", return_value=1000),
-                mock.patch.object(agent_scale, "ProductTree", self.Tree),
+                mock.patch.object(agent_scale, "ProductTree", tree or self.Tree),
                 mock.patch.object(agent_scale.threading, "Thread", side_effect=guard_thread),
                 mock.patch.object(agent_scale.oracle, "environment", return_value={}),
                 mock.patch.object(agent_scale.benchmark, "product", return_value=product),
@@ -115,6 +115,19 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
         self.assertEqual(row["failure"], "initialize failed")
         self.assertEqual(row["descriptorGuard"]["validProductSamples"], 0)
         self.assertEqual(row["agentClients"], 0)
+
+    def test_client_failure_after_the_product_exits_is_preserved(self):
+        class ExitedTree(self.Tree):
+            def read(self, memory):
+                sample = super().read(memory)
+                if memory:
+                    sample["cpuSeconds"] = None
+                return sample
+
+        row = self.run_failure(seed=False, tree=ExitedTree)
+        self.assertEqual(row["failurePhase"], "client-initialize")
+        self.assertEqual(row["failure"], "initialize failed")
+        self.assertIsNone(row["attachTreeCPUSeconds"])
 
     def test_product_start_failure_is_preserved_without_guard_sample(self):
         product = mock.MagicMock()
