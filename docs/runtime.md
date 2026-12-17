@@ -679,7 +679,8 @@ goroutine count, completed collections, the heap that the last collection
 marked live (`heapLiveBytes`), and the `runtime/metrics` memory classes,
 which add up to `totalBytes`. `heapReleasedBytes` has been returned to the
 operating system. `metadataBytes` (span, cache and other runtime metadata)
-is sized by the largest heap the process has reached and is not returned.
+mostly stays sized for the largest heap the process has reached; parts of it,
+such as the collector's work buffers, can shrink again.
 Idle unleased keepers expire after five minutes. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 

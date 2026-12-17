@@ -407,6 +407,18 @@ def broker_retention(baseline, settled):
             "indexAfterIdle": {key: (settled or {}).get(key) for key in ("indexSnapshots", "artifactEntries", "checkouts")}}
 
 
+def stop_group(process):
+    """Kill what is left of a process started in its own session, and reap the leader."""
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass  # the group has already exited
+    elif process.poll() is None:
+        process.kill()
+    process.wait()
+
+
 def steady_retention(reference, cycles, required=STEADY_CYCLES):
     """Judge the idle after each equivalent cycle against the idle after the window."""
     if (reference or {}).get("brokerBytes") is None:
@@ -1436,13 +1448,7 @@ class Soak:
                     self.idle(workers, editor)
                     self.steady(workers, editor, steady_schedule, steady_seconds)
                     result["stage"] = "final"
-                    with self.setup_traffic():
-                        result["finalSequence"] = self.final_sequence(workers, editor)
-                    # Keepers restarted by the final sequence own new backends.
-                    result["beforeShutdown"] = self.sample(0)
-                    for worker in workers:
-                        worker.detach()
-                    editor.close()
+                    self.finish(workers, editor)
                     result["stage"] = "shutdown"
                 result["cleanup"] = self.cleanup()
         restart.verify_candidate(args, result)
@@ -1533,6 +1539,29 @@ class Soak:
                 self.ledger.fail("retention", "service", "steady-idle", f"cycle {number}: {problem}")
             self.flush()
 
+    def finish(self, workers, editor):
+        """Run the final sequence, sample the service and release the clients.
+
+        A broker that died in a steady cycle fails these steps too; they are
+        recorded, so the cleanup and the verdict still run.
+        """
+        with self.setup_traffic():
+            self.result["finalSequence"] = self.final_sequence(workers, editor)
+        # Keepers restarted by the final sequence own new backends.
+        try:
+            self.result["beforeShutdown"] = self.sample(0)
+        except (Unexpected, *scale.MEASUREMENT_ERRORS) as error:
+            self.result["beforeShutdown"] = {"error": f"{type(error).__name__}: {error}"}
+            self.ledger.fail(getattr(error, "category", "crash"), "service", "final",
+                             f"before shutdown: {type(error).__name__}: {error}")
+        for client, close in [*((worker.index, worker.detach) for worker in workers), ("editor", editor.close)]:
+            try:
+                close()
+            except (Unexpected, *scale.MEASUREMENT_ERRORS) as error:
+                self.ledger.fail(getattr(error, "category", "crash"), client, "detach",
+                                 f"{type(error).__name__}: {error}")
+        self.flush()
+
     def abort_cycle(self, workers, editor, row, what, error):
         """Record a steady cycle that ended early and leave no client attached."""
         category = getattr(error, "category", "crash")
@@ -1604,18 +1633,16 @@ class Soak:
         started = time.monotonic()
         try:
             with path.open("xb") as output:
-                # Its own process group, so a timeout also stops what a shell started.
+                # Its own process group, so the probe's children stop with it.
                 process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
                                            stderr=subprocess.STDOUT, start_new_session=True)
                 try:
                     code = process.wait(timeout=REQUEST_SECONDS)
                 except subprocess.TimeoutExpired:
-                    if hasattr(os, "killpg"):
-                        os.killpg(process.pid, signal.SIGKILL)
-                    else:
-                        process.kill()
-                    process.wait()
                     code = "timeout"
+                finally:
+                    # Also after a normal exit or an interrupt: a shell may leave children behind.
+                    stop_group(process)
         except (OSError, subprocess.SubprocessError) as error:
             code = f"{type(error).__name__}: {error}"
         self.result.setdefault("idleProbes", []).append(

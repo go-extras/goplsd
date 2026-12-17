@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -135,6 +136,29 @@ REFERENCE_RESULT = {"startedAt": "2026-12-01T00:00:00+00:00", "plan": {"workload
                                "memoryBytes": 64 << 30, "processor": "EPYC 9454P"},
                     "candidateSHA256": "c", "candidateVersion": "goplsd v0.2.0 (revision r)", "backendSHA256": "b",
                     "backendManifestSHA256": "m", "projects": {"etcd": {"revision": "e", "base": "e"}}}
+
+
+def exited(pid, seconds=5):
+    """Whether pid is gone or a zombie within seconds; a test container may not reap orphans."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if not state or state.startswith("Z"):
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+
+
+def stop_pid(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 def identity(store="default", metric="pssBytes", **changes):
@@ -498,15 +522,22 @@ class ResourceTests(unittest.TestCase):
             run.probe("window")
             self.assertEqual((work / "idle-probe-window.txt").read_text(), "broker 4242\n")
             self.assertEqual(run.result["idleProbes"][0]["returncode"], 3)
-            # A probe that outlives its budget is stopped with what it started.
-            # The soak runs on POSIX hosts; Windows has no process groups to stop.
+            # A probe is stopped with what it started, whether it outlives its
+            # budget or exits and leaves a child behind. The soak runs on POSIX
+            # hosts; Windows has no process groups to stop.
             if os.name == "posix":
-                run.args.idle_probe = ["sh", "-c", "sleep 30 & wait"]
-                with mock.patch.object(soak, "REQUEST_SECONDS", 0.5):
-                    started = time.monotonic()
-                    run.probe("cycle-1")
-                self.assertLess(time.monotonic() - started, 10)
-                self.assertEqual(run.result["idleProbes"][1]["returncode"], "timeout")
+                for label, script, code in (("cycle-1", "sleep 30 & echo $! > {child}; wait", "timeout"),
+                                            ("cycle-2", "sleep 30 & echo $! > {child}; exit 5", 5)):
+                    child_file = work / f"{label}.pid"
+                    run.args.idle_probe = ["sh", "-c", script.format(child=child_file)]
+                    with mock.patch.object(soak, "REQUEST_SECONDS", 0.5):
+                        started = time.monotonic()
+                        run.probe(label)
+                    self.assertLess(time.monotonic() - started, 10)
+                    self.assertEqual(run.result["idleProbes"][-1]["returncode"], code)
+                    child = int(child_file.read_text())
+                    self.addCleanup(stop_pid, child)
+                    self.assertTrue(exited(child), f"{label}: the probe's child {child} still runs")
             # Without a probe nothing runs and nothing is recorded.
             run = soak.Soak(SimpleNamespace(log_dir=work), work, {})
             run.probe("cycle-2")
@@ -538,6 +569,23 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(report["counts"], {})
             self.assertEqual([row["category"] for row in report["failures"]], ["crash"])
             self.assertEqual(window.report(None)["failures"], [])
+
+    def test_a_dead_broker_still_reaches_cleanup_and_the_verdict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            run = soak.Soak(SimpleNamespace(output=work / "result.json"), work, {})
+            run.final_sequence = lambda _workers, _editor: [{"agent": 0, "status": "FAIL"}]
+
+            def gone():
+                raise ConnectionRefusedError("control socket refused")
+
+            run.status = gone
+            workers = [SimpleNamespace(index=0, detach=gone)]
+            run.finish(workers, SimpleNamespace(close=lambda: None))
+            self.assertIn("ConnectionRefusedError", run.result["beforeShutdown"]["error"])
+            failures = run.ledger.report(None)["failures"]
+            self.assertEqual([(row["category"], row["agent"], row["kind"]) for row in failures],
+                             [("crash", "service", "final"), ("crash", 0, "detach")])
 
     def test_reduce(self):
         self.assertEqual(soak.reduce({"a": {"status": "PASS"}, "b": {"status": "BLOCKED"}}), "BLOCKED")
