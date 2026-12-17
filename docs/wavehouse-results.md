@@ -350,7 +350,9 @@ python3 research/wavehouse-study/run.py cell "${common[@]}" --oracle oracle.json
 python3 research/wavehouse-study/reduce.py cells summary.json
 ```
 
-Variants add `--warm`, `--strip-tests`, `--env CGO_ENABLED=1`,
+`research/wavehouse-study/matrix.sh` runs every cell in the tables in the
+order used here; its header lists the container layout it expects. Variants
+add `--warm`, `--strip-tests`, `--env CGO_ENABLED=1`,
 `--settings` with every analyzer from `gopls api-json` set to `false`,
 another `--modcache`, `--overlay` with an installed `node_modules` tree,
 `--directory-filters`, or `--open-all`.
