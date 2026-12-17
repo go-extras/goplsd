@@ -378,6 +378,118 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(soak.broker_retention(baseline, {"brokerBytes": None})["status"], "BLOCKED")
         self.assertEqual(soak.broker_retention(None, {"brokerBytes": 1})["status"], "BLOCKED")
 
+    def test_steady_retention_judges_each_cycle_against_the_window_idle(self):
+        mib = 1 << 20
+        window = {"brokerBytes": 240 * mib, "retainedIndexBytes": 0}
+        flat = [{"brokerBytes": (240 + growth) * mib} for growth in (6, 9, 12)]
+        gate = soak.steady_retention(window, flat)
+        self.assertEqual(gate["status"], "PASS")
+        self.assertEqual([row["growthBytes"] for row in gate["cycles"]], [6 * mib, 9 * mib, 12 * mib])
+        # Growth that accumulates across cycles fails once it passes the allowance.
+        creeping = [{"brokerBytes": (240 + growth) * mib} for growth in (14, 26, 38)]
+        gate = soak.steady_retention(window, creeping)
+        self.assertEqual(gate["status"], "FAIL")
+        self.assertEqual([row["status"] for row in gate["cycles"]], ["PASS", "PASS", "FAIL"])
+        # Memory the index reports it retains is allowed on top, as for the window.
+        held = [{"brokerBytes": 278 * mib, "retainedIndexBytes": 10 * mib}] * 3
+        self.assertEqual(soak.steady_retention(window, held)["status"], "PASS")
+        # Too few cycles, or an unmeasured idle, judge nothing.
+        self.assertEqual(soak.steady_retention(window, flat[:2])["status"], "BLOCKED")
+        self.assertEqual(soak.steady_retention(window, flat, required=0)["status"], "BLOCKED")
+        self.assertEqual(soak.steady_retention(window, [*flat[:2], {"brokerBytes": None}])["status"], "BLOCKED")
+        self.assertEqual(soak.steady_retention({"brokerBytes": None}, flat)["status"], "BLOCKED")
+        # A failed cycle is a failure even if a later one was not reached.
+        self.assertEqual(soak.steady_retention(window, creeping[2:])["status"], "FAIL")
+
+    def test_the_steady_cycles_are_part_of_the_workload(self):
+        schedule = soak.plan(7200, 300)
+        cycle = soak.plan(soak.CYCLE_SECONDS, 300)
+        plain = soak.plan_summary(schedule, 7200, 300, "default")
+        steady = soak.plan_summary(schedule, 7200, 300, "default", steady=(3, soak.CYCLE_SECONDS, cycle))
+        fewer = soak.plan_summary(schedule, 7200, 300, "default", steady=(2, soak.CYCLE_SECONDS, cycle))
+        self.assertEqual(len({plain["workloadSHA256"], steady["workloadSHA256"], fewer["workloadSHA256"]}), 3)
+        self.assertEqual((steady["steadyCycles"], steady["steadyCycleSeconds"]), (3, soak.CYCLE_SECONDS))
+        self.assertEqual(steady["steadyEventsPerCycle"], sum(len(events) for events in cycle))
+        # Every cycle replays the same frozen plan.
+        self.assertEqual(cycle, soak.plan(soak.CYCLE_SECONDS, 300))
+
+    def test_the_verdict_reports_cold_to_idle_and_judges_the_steady_cycles(self):
+        mib = 1 << 20
+        flat, envelope, idle = self.judged()
+        settled = lambda broker, live: {"brokerBytes": broker * mib, "retainedIndexBytes": 0,
+                                        "runtime": {"heapLiveBytes": live * mib, "goroutines": 12,
+                                                    "metadataBytes": 90 * mib, "heapReleasedBytes": 0,
+                                                    "totalBytes": broker * mib}}
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(store="default", duration_seconds=7200, write_envelope=None, envelope_margin=1.25,
+                                   output=work / "result.json", steady_cycles=3)
+            result = dict(REFERENCE_RESULT, startedAt="later", idleBaseline={"settled": settled(185, 5)},
+                          idleSettled=settled(238, 6), schedule={"agents": {"0": {"planned": 2, "executed": 2}},
+                                                                 "editor": {"planned": 1, "executed": 1}})
+            complete = {"agents": {"0": {"planned": 1, "executed": 1}}, "editor": {"planned": 1, "executed": 1}}
+            result["steadyCycles"] = [{"cycle": n, "settled": settled(240 + n, 6), "peakBrokerBytes": 7000 * mib,
+                                       "schedule": complete} for n in (1, 2, 3)]
+            run = soak.Soak(args, work, result)
+            run.samples = [dict(row, memoryMetric="pssBytes") for row in self.series(0)]
+            run.idle_samples, run.envelope = idle, envelope
+            run.window_ledger, run.ledger = run.ledger, soak.Ledger()
+            run.verdict()
+            gates = result["gates"]
+            self.assertNotIn("brokerRetention", gates)
+            self.assertEqual(gates["steadyRetention"]["status"], "PASS")
+            self.assertEqual(gates["schedule"]["status"], "PASS")
+            memory = result["brokerMemory"]
+            # The warm-up to window growth is reported, not judged.
+            self.assertEqual((memory["coldToIdle"]["growthBytes"], memory["coldToIdle"]["withinAllowance"]),
+                             (53 * mib, False))
+            self.assertNotIn("status", memory["coldToIdle"])
+            self.assertEqual([row["point"] for row in memory["liveHeap"]],
+                             ["warm-up idle", "window idle", "cycle 1 idle", "cycle 2 idle", "cycle 3 idle"])
+            self.assertEqual(memory["liveHeap"][1]["heapLiveBytes"], 6 * mib)
+            self.assertEqual(memory["peakBrokerBytes"]["cycles"], [7000 * mib] * 3)
+            self.assertEqual(gates["semantic"]["status"], "PASS")
+            # A wrong answer in a steady cycle fails the run like one in the window.
+            run.ledger.fail("wrong", 2, "query", "differs from the oracle")
+            run.verdict()
+            self.assertEqual((result["gates"]["semantic"]["status"], result["gates"]["semantic"]["failures"]), ("FAIL", 1))
+            # So does a cycle that dropped planned work.
+            run.ledger = soak.Ledger()
+            result["steadyCycles"][1]["schedule"] = {"agents": {"0": {"planned": 2, "executed": 1}},
+                                                     "editor": {"planned": 1, "executed": 1}}
+            run.verdict()
+            self.assertEqual(result["gates"]["schedule"]["status"], "FAIL")
+            self.assertIn("steady cycles [2]", result["gates"]["schedule"]["reason"])
+
+    def test_the_sample_records_the_broker_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(engine=False, store="memory", output=work / "result.json", idle_ttl=300)
+            run = soak.Soak(args, work, {})
+            run.store_files = None
+            run.tree = SimpleNamespace(memory=lambda: {"metric": "pssBytes", "bytes": 1, "raw": {}}, cpu_seconds=lambda: 1)
+            run.descendants = lambda: {}
+            runtime = {"goroutines": 41, "heapLiveBytes": 7 << 20}
+            run.status = lambda: {"runtime": runtime}
+            row = run.sample(0)
+            self.assertEqual((row["goroutines"], row["runtime"]), (41, runtime))
+            run.status = lambda: {}
+            self.assertEqual((run.sample(0)["goroutines"], run.sample(0)["runtime"]), (None, None))
+
+    def test_the_idle_probe_records_its_output_beside_the_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(log_dir=work, idle_probe="sh -c 'echo broker {pid}; exit 3'")
+            run = soak.Soak(args, work, {})
+            run.broker = SimpleNamespace(pid=4242)
+            run.probe("window")
+            self.assertEqual((work / "idle-probe-window.txt").read_text(), "broker 4242\n")
+            self.assertEqual(run.result["idleProbes"][0]["returncode"], 3)
+            # Without a probe nothing runs and nothing is recorded.
+            run = soak.Soak(SimpleNamespace(log_dir=work), work, {})
+            run.probe("cycle-1")
+            self.assertNotIn("idleProbes", run.result)
+
     def test_reduce(self):
         self.assertEqual(soak.reduce({"a": {"status": "PASS"}, "b": {"status": "BLOCKED"}}), "BLOCKED")
         self.assertEqual(soak.reduce({"a": {"status": "FAIL"}, "b": {"status": "BLOCKED"}}), "FAIL")
