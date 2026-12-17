@@ -2994,18 +2994,27 @@ concurrent saves and overlays.
 
 An editor LSP session queues the editor's requests and notifications in
 arrival order, within `MaxQueuedBytes`; each frame counts its size plus
-1 KiB. When the queue is full the session stops reading from the editor, so
+1 KiB. The queue keeps only the frame bytes, and dispatch decodes each frame
+again. When the queue is full the session stops reading from the editor, so
 the editor waits on its socket, and the session stays open. Only a request
 can be refused: beyond the pending-request limit it gets a retryable
-`overloaded` reply. Responses to gopls and `$/cancelRequest` skip the queue
-once read. `TestEditorNotificationBurstKeepsTheSession` covers order and the
-byte bound, `TestEditorCancellationBehindABlockedBurst` a cancellation sent
-behind a full queue, `TestEditorReaderWaitingForQueueSpaceEndsWithTheSession`
-the end of the wait on cancellation, editor disconnect and a silent native
+`overloaded` reply, and when its deadline passes before it reaches gopls it
+gets a `timeout` reply. A request's deadline runs from its arrival; a
+notification's runs from the start of its dispatch. Responses to gopls and
+`$/cancelRequest` skip the queue once read.
+
+`TestEditorNotificationBurstKeepsTheSession` covers order, the byte bound
+and a frame larger than the budget. `TestEditorBacklogLongerThanTheRequestTimeout`
+covers a backlog that drains for longer than the request timeout, and
+`TestEditorCallbackInsideANotification` a native session that waits for an
+editor answer inside every notification, within and beyond the budget.
+`TestEditorCancellationBehindABlockedBurst` covers a cancellation sent behind
+a full queue, `TestEditorReaderWaitingForQueueSpaceEndsWithTheSession` the
+end of the wait on cancellation, editor disconnect and a silent native
 session, and `TestEditorRequestOverThePendingLimitGetsAnErrorReply` the
-refusal. `TestEngineEditorKeepsANotificationBurst` sends 384 changes through
-the embedded engine from a client with `verboseWorkDoneProgress`, whose
-progress answers gopls needs before it finishes each change.
+refusal. `TestEngineEditorKeepsANotificationBurst` sends 384 changes, three
+times the old frame limit, through the embedded engine from a client with
+`verboseWorkDoneProgress`.
 
 A stable file is unchanged when its modification time and size match the prior
 observation. Files less than two seconds old are read again, following the

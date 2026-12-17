@@ -5,6 +5,7 @@ package editor
 // without a native backend.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -82,8 +83,8 @@ func startBurst(conn net.Conn, frames [][]byte) *editorBurst {
 
 // expectForwarded reads count notifications on the native side, checks that
 // their versions run from first without a gap, and answers the fence that
-// follows each one. beforeLast runs before the last fence is answered.
-func expectForwarded(t *testing.T, f *proxyFixture, first, count int, beforeLast func()) {
+// follows each one. beforeFence, if set, runs before each answer.
+func expectForwarded(t *testing.T, f *proxyFixture, first, count int, beforeFence func(version int)) {
 	t.Helper()
 	c := qt.New(t)
 	for version := first; version < first+count; version++ {
@@ -96,8 +97,8 @@ func expectForwarded(t *testing.T, f *proxyFixture, first, count int, beforeLast
 		c.Assert(json.Unmarshal(notification.Params, &params), qt.IsNil)
 		c.Assert(params.TextDocument.Version, qt.Equals, version, qt.Commentf("%s", notification.Method))
 		fence := receive(t, f.backend, f.backendReader)
-		if version == first+count-1 && beforeLast != nil {
-			beforeLast()
+		if beforeFence != nil {
+			beforeFence(version)
 		}
 		answerFence(t, f, fence)
 	}
@@ -125,6 +126,9 @@ func TestEditorNotificationBurstKeepsTheSession(t *testing.T) {
 		{name: "more frames than the pending limit", count: 3 * manager.DefaultOptions().MaxPending, size: 64},
 		// Past the byte budget the reader stops, and the editor waits.
 		{name: "more bytes than the queue budget", budget: smallQueue, count: 64, size: 512, waits: true},
+		// A frame always fits an empty queue, or the reader would wait for
+		// space that never comes.
+		{name: "a frame larger than the queue budget", budget: queuedFrameOverhead / 2, count: 8, size: 64, waits: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -141,7 +145,7 @@ func TestEditorNotificationBurstKeepsTheSession(t *testing.T) {
 				synctest.Wait()
 				c.Assert(f.failures, qt.HasLen, 0)
 				queued, queuedBytes := queueState(s)
-				c.Assert(queuedBytes <= s.registry.limits.MaxQueuedBytes, qt.IsTrue, qt.Commentf("%d queued bytes", queuedBytes))
+				c.Assert(queued == 1 || queuedBytes <= s.registry.limits.MaxQueuedBytes, qt.IsTrue, qt.Commentf("%d frames, %d bytes", queued, queuedBytes))
 				if test.waits {
 					// Dispatch holds the first frame while it waits for the lane,
 					// and the reader holds the frame that does not fit. The editor
@@ -185,7 +189,11 @@ func TestEditorCancellationBehindABlockedBurst(t *testing.T) {
 		s.unlock()
 		// Before the last notification completes, let the reader take the
 		// request and its cancellation, which have no other frame to wait for.
-		expectForwarded(t, f, 1, notifications, synctest.Wait)
+		expectForwarded(t, f, 1, notifications, func(version int) {
+			if version == notifications {
+				synctest.Wait()
+			}
+		})
 		c.Assert(<-burst.done, qt.IsNil)
 		response := receive(t, f.editor, f.editorReader)
 		c.Assert(string(response.ID), qt.Equals, `"late"`)
@@ -195,6 +203,220 @@ func TestEditorCancellationBehindABlockedBurst(t *testing.T) {
 		c.Assert(string(receive(t, f.backend, f.backendReader).ID), qt.Equals, `"probe"`)
 		c.Assert(f.failures, qt.HasLen, 0)
 	})
+}
+
+// A backlog that takes longer than the request timeout to drain is not a
+// stuck native session, and every notification in it goes through. A
+// request behind it has waited too long for its reply: it gets a timeout
+// error, and the session goes on.
+func TestEditorBacklogLongerThanTheRequestTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		f := proxy(t)
+		s := f.session
+		const count = 400
+		timeout := s.registry.limits.RequestTimeout
+		frames := append(sourceEdits(t, s, count, 64),
+			frame(t, map[string]any{"jsonrpc": "2.0", "id": "late", "method": "workspace/symbol", "params": map[string]any{"query": "late"}}))
+		burst := startBurst(f.editor, frames)
+		synctest.Wait()
+		c.Assert(burst.done, qt.HasLen, 1, qt.Commentf("the backlog must fit the queue"))
+		started := time.Now()
+		// The native session takes twice the request timeout for the backlog.
+		expectForwarded(t, f, 1, count, func(int) { time.Sleep(2 * timeout / count) })
+		c.Assert(time.Since(started) > timeout, qt.IsTrue)
+		c.Assert(<-burst.done, qt.IsNil)
+		refusal := receive(t, f.editor, f.editorReader)
+		c.Assert(string(refusal.ID), qt.Equals, `"late"`)
+		var failure struct {
+			Data contract.Failure `json:"data"`
+		}
+		c.Assert(json.Unmarshal(refusal.Error, &failure), qt.IsNil)
+		c.Assert(failure.Data.Code, qt.Equals, contract.CodeTimeout)
+		c.Assert(failure.Data.Retryable, qt.IsTrue)
+		send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "probe", "method": "workspace/symbol", "params": map[string]any{"query": "probe"}})
+		c.Assert(string(receive(t, f.backend, f.backendReader).ID), qt.Equals, `"probe"`)
+		c.Assert(f.failures, qt.HasLen, 0)
+	})
+}
+
+// callbackEditor writes frames in one ordered stream, as an editor does. It
+// answers each request from the session at once, but the answer joins the
+// end of that stream, behind the frames that the editor has not written yet.
+func callbackEditor(conn net.Conn, reader *bufio.Reader, frames [][]byte) (stop func() error) {
+	out := make(chan []byte, 2*len(frames))
+	for _, raw := range frames {
+		out <- raw
+	}
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case raw := <-out:
+				if _, err := conn.Write(raw); err != nil {
+					return
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	go func() {
+		for {
+			raw, err := lspwire.Read(reader)
+			if err != nil {
+				return
+			}
+			message, err := parse(raw)
+			if err != nil || message.Method == "" || len(message.ID) == 0 {
+				continue
+			}
+			answer, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": message.ID, "result": nil})
+			if err != nil {
+				return
+			}
+			select {
+			case out <- append(fmt.Appendf(nil, "Content-Length: %d\r\n\r\n", len(answer)), answer...):
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() error {
+		close(done)
+		return conn.Close()
+	}
+}
+
+type nativeResult struct {
+	forwarded int
+	err       error
+}
+
+// callbackNative acts like gopls with verboseWorkDoneProgress: inside every
+// notification it asks the editor for a progress token, and it handles the
+// next message, the fence included, only after the editor's answer. When its
+// connection closes, it reports how many notifications arrived in version
+// order.
+func callbackNative(conn net.Conn, reader *bufio.Reader) <-chan nativeResult {
+	result := make(chan nativeResult, 1)
+	go func() {
+		var (
+			forwarded int
+			awaiting  bool
+			fence     json.RawMessage
+		)
+		write := func(value any) error {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			return lspwire.Write(context.Background(), conn, raw)
+		}
+		answerFence := func() error {
+			id := fence
+			fence = nil
+			return write(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"currentClientID": ""}})
+		}
+		for {
+			raw, err := lspwire.Read(reader)
+			if err != nil {
+				result <- nativeResult{forwarded: forwarded}
+				return
+			}
+			message, err := parse(raw)
+			if err != nil {
+				result <- nativeResult{forwarded: forwarded, err: err}
+				return
+			}
+			switch message.Method {
+			case "gopls/sessions":
+				fence = message.ID
+				if !awaiting {
+					err = answerFence()
+				}
+			case "":
+				awaiting = false
+				if fence != nil {
+					err = answerFence()
+				}
+			default:
+				var params struct {
+					TextDocument struct {
+						Version int `json:"version"`
+					} `json:"textDocument"`
+				}
+				if err = json.Unmarshal(message.Params, &params); err == nil && params.TextDocument.Version != forwarded+1 {
+					err = fmt.Errorf("notification %d has version %d", forwarded+1, params.TextDocument.Version)
+				}
+				if err == nil {
+					forwarded++
+					awaiting = true
+					err = write(map[string]any{"jsonrpc": "2.0", "id": fmt.Sprintf("progress-%d", forwarded), "method": "window/workDoneProgress/create", "params": map[string]any{"token": forwarded}})
+				}
+			}
+			if err != nil {
+				result <- nativeResult{forwarded: forwarded, err: err}
+				return
+			}
+		}
+	}()
+	return result
+}
+
+// gopls can ask the editor something before it finishes a notification: with
+// verboseWorkDoneProgress it asks for a progress token inside every didOpen
+// and didChange. The editor's answer arrives behind the frames it sent
+// earlier, so the reader must reach it. While the burst fits the queue
+// budget, it does; that is why the budget counts bytes and not frames. A
+// burst beyond the budget stops the reader in front of the answer, and only
+// an unbounded queue could avoid that. The session then ends at the stalled
+// frame's deadline instead of hanging.
+func TestEditorCallbackInsideANotification(t *testing.T) {
+	pending := manager.DefaultOptions().MaxPending
+	for _, test := range []struct {
+		name      string
+		budget    int64
+		count     int
+		forwarded int
+	}{
+		{name: "burst within the queue budget", count: 3 * pending, forwarded: 3 * pending},
+		{name: "burst beyond the queue budget", budget: smallQueue, count: 64, forwarded: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := qt.New(t)
+				f := proxyWith(t, func(o *manager.Options) {
+					if test.budget != 0 {
+						o.MaxQueuedBytes = test.budget
+					}
+				})
+				native := callbackNative(f.backend, f.backendReader)
+				stop := callbackEditor(f.editor, f.editorReader, sourceEdits(t, f.session, test.count, 512))
+				started := time.Now()
+				synctest.Wait()
+				if test.forwarded == test.count {
+					c.Assert(f.failures, qt.HasLen, 0)
+				} else {
+					var expired bool
+					for _, err := range stopped(t, f) {
+						if errors.Is(err, context.DeadlineExceeded) {
+							expired = true
+							continue
+						}
+						c.Assert(interrupted(err), qt.IsTrue, qt.Commentf("%v", err))
+					}
+					c.Assert(expired, qt.IsTrue)
+					c.Assert(time.Since(started) <= f.session.registry.limits.RequestTimeout, qt.IsTrue)
+				}
+				c.Assert(stop(), qt.IsNil)
+				c.Assert(f.backend.Close(), qt.IsNil)
+				result := <-native
+				c.Assert(result.err, qt.IsNil)
+				c.Assert(result.forwarded, qt.Equals, test.forwarded)
+			})
+		})
+	}
 }
 
 // blockedBurst holds the semantic lane and sends more notifications than the

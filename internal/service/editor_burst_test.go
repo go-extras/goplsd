@@ -15,12 +15,13 @@ import (
 )
 
 // An editor sends notifications back to back: they have no reply to wait
-// for. A burst of more frames than the pending limit must reach the engine
-// complete and in order, and the editor keeps its session (#443). The
-// scripted editor sets verboseWorkDoneProgress, as the WaveHouse driver did,
-// so the engine waits inside every didChange for the editor to answer
-// window/workDoneProgress/create. The editor's answers must keep getting
-// through while the burst is queued.
+// for. A burst of more frames than the pending limit, which used to bound
+// the queue, must reach the engine complete and in order, and the editor
+// keeps its session (#443). The scripted editor sets verboseWorkDoneProgress,
+// as the WaveHouse driver did, so the engine also waits inside every
+// didChange for the editor to answer window/workDoneProgress/create. The
+// burst fits the queue budget; TestEditorCallbackInsideANotification covers
+// a reader that waits for queue space.
 func TestEngineEditorKeepsANotificationBurst(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)

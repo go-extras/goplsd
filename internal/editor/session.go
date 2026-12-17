@@ -32,7 +32,9 @@ type envelope struct {
 }
 
 // queuedFrame is an editor request or notification that waits for dispatch.
-// Its request deadline starts when it enters the queue.
+// The queue keeps only the frame's bytes: decoding copies the params, which
+// would double the memory of a queued didOpen. Dispatch decodes the frame
+// again into message.
 type queuedFrame struct {
 	raw     []byte
 	message envelope
@@ -40,8 +42,8 @@ type queuedFrame struct {
 }
 
 // queuedFrameOverhead is charged to the queue budget for each frame on top
-// of its size. It covers the parsed envelope and the queue entry, so a stream
-// of tiny frames cannot hold more than MaxQueuedBytes/1 KiB entries.
+// of its size. It covers the queue entry, so a stream of tiny frames cannot
+// hold more than MaxQueuedBytes/1 KiB entries.
 const queuedFrameOverhead = 1 << 10
 
 func (q queuedFrame) charge() int64 { return int64(len(q.raw)) + queuedFrameOverhead }
@@ -710,7 +712,7 @@ func (s *session) readDown() error {
 				continue
 			}
 		}
-		if err := s.enqueue(queuedFrame{raw: raw, message: message}); err != nil {
+		if err := s.enqueue(queuedFrame{raw: raw}); err != nil {
 			return err
 		}
 	}
@@ -821,7 +823,18 @@ func (s *session) dispatch() error {
 		if err != nil {
 			return err
 		}
-		ctx, cancel := context.WithDeadline(s.ctx, queued.arrived.Add(s.registry.limits.RequestTimeout))
+		if queued.message, err = parse(queued.raw); err != nil {
+			return err
+		}
+		// The editor waits for a request's reply from the moment it sent the
+		// request, so the request's deadline runs from its arrival. Nobody
+		// waits for a notification, and a long backlog of them is not a
+		// stuck native session: its deadline bounds only its own dispatch.
+		start := queued.arrived
+		if len(queued.message.ID) == 0 {
+			start = time.Now()
+		}
+		ctx, cancel := context.WithDeadline(s.ctx, start.Add(s.registry.limits.RequestTimeout))
 		err = s.dispatchOne(ctx, queued)
 		cancel()
 		if err != nil {
@@ -850,7 +863,15 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 		}
 		return io.EOF
 	}
+	// A request whose deadline passes before it reaches the native session
+	// gets a timeout reply. The session goes on with the frames behind it.
+	if len(message.ID) > 0 && ctx.Err() != nil {
+		return s.refuseQueuedRequest(message, ctx.Err())
+	}
 	if err := s.lock(ctx); err != nil {
+		if len(message.ID) > 0 && ctx.Err() != nil && s.ctx.Err() == nil {
+			return s.refuseQueuedRequest(message, ctx.Err())
+		}
 		return err
 	}
 	defer s.unlock()
@@ -945,8 +966,9 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 	return nil
 }
 
-// A failed refresh refuses this request while leaving the editor's
-// connection and unsaved buffers available for a later successful refresh.
+// refuseQueuedRequest answers a request that cannot reach the native session:
+// its build-input refresh failed or its deadline passed. The editor's
+// connection and unsaved buffers stay available for later requests.
 func (s *session) refuseQueuedRequest(message envelope, cause error) error {
 	s.mu.Lock()
 	delete(s.queuedIDs, message.key)

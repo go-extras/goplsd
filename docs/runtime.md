@@ -677,14 +677,21 @@ queue is full, the broker stops reading from that editor until it has
 forwarded earlier frames to gopls, so a burst of `didOpen` or `didChange`
 notifications slows the editor down instead of closing its session. Nothing
 is dropped or reordered. A request beyond 128 pending requests of that editor
-gets a retryable `overloaded` error reply, and the session continues. The
-editor's answers to gopls requests and its `$/cancelRequest` notifications do
-not wait for queue space, but the broker reads them only after the frames
-sent before them. If gopls needs such an answer to finish a frame while the
-queue is full, that frame's request deadline ends the session. That needs
-megabytes of queued frames from an editor that gopls waits on, for example
-one that sets `verboseWorkDoneProgress`, so gopls asks it for a progress
-token in every `didOpen` and `didChange`.
+gets a retryable `overloaded` error reply, and a request that has waited
+longer than the 30-second request timeout before the broker can forward it
+gets a retryable `timeout` reply. The session continues in both cases. A
+notification's timeout starts when the broker begins to forward it, so a
+slow backlog does not end the session.
+
+The editor's answers to gopls requests and its `$/cancelRequest`
+notifications do not wait for queue space, but the broker reads them only
+after the frames sent before them. If gopls needs such an answer to finish a
+notification while the queue is full, the session ends with `timeout` 30
+seconds after that notification was forwarded. Only an unbounded queue could
+avoid this. It needs more than 8 MiB of frames queued behind the answer from
+an editor that gopls waits on, for example one that sets
+`verboseWorkDoneProgress`, so gopls asks it for a progress token in every
+`didOpen` and `didChange`.
 
 Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
