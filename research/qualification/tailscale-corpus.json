@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "baseManifestSHA256": "e097741909c05c3e1fc758fe0a799012ef7beac7e6e9070322f1a22659d67684",
+  "qualification": {
+    "note": "Separate #251 cell for the #239 Tailscale snapshot. Engine, SDK and baseline pins come from shared-engine-ptah.json."
+  },
+  "corpus": {
+    "name": "tailscale",
+    "repository": "https://github.com/tailscale/tailscale.git",
+    "revision": "6081a9209617fdb44ed6549bede042162f2814da",
+    "license": "BSD-3-Clause",
+    "selection": "#239 snapshot, single root module",
+    "queries": [
+      {
+        "file": "ipn/prefs.go",
+        "anchor": "atomicfile.WriteFile(filename, data, 0600)",
+        "token": "WriteFile",
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "includeDeclaration": true
+      },
+      {
+        "file": "ipn/store/stores.go",
+        "anchor": "atomicfile.Rename(tmpPath, path)",
+        "token": "Rename",
+        "operations": [
+          "definition",
+          "references"
+        ],
+        "includeDeclaration": true
+      }
+    ],
+    "variants": {
+      "identical": [],
+      "body": [
+        {
+          "file": "atomicfile/atomicfile.go",
+          "old": "\ttmpName := f.Name()\n",
+          "new": "\tvar tmpName string\n\ttmpName = f.Name()\n"
+        }
+      ],
+      "api": [
+        {
+          "file": "atomicfile/atomicfile.go",
+          "old": "func WriteFile(filename string, data []byte, perm os.FileMode) (err error) {",
+          "new": "func WriteFile(filename string, data []byte, perm os.FileMode, _ ...struct{}) (err error) {"
+        }
+      ]
+    }
+  }
+}

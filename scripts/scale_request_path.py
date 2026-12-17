@@ -31,10 +31,13 @@ def control(args, runtime, env, *words):
 
 
 def serve_command(args, runtime, *, inventory_bytes=None):
+    """Select the same backend for normal starts and expected startup refusals."""
     command = [args.broker, "serve", "--runtime-dir", runtime, "--config-dir", runtime / "config"]
+    no_store = getattr(args, "no_artifact_store", False)
     if getattr(args, "engine", False):
         # The shared engine candidate of #341 runs in the broker process.
         command.extend(("--engine", "--share-packages", "--go", args.go))
+        no_store = no_store or getattr(args, "engine_batch", False) or getattr(args, "engine_single", None) == "off"
     else:
         command.extend(("--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go))
     if inventory_bytes is not None:
@@ -45,7 +48,7 @@ def serve_command(args, runtime, *, inventory_bytes=None):
         command.extend(("--idle-ttl", f"{idle}s"))
     if store := getattr(args, "artifact_store", None):
         command.extend(("--experimental-artifact-store", store))
-    if getattr(args, "no_artifact_store", False):
+    if no_store:
         command.append("--no-artifact-store")
     if getattr(args, "extended", False):
         command.extend(("--max-contexts", "24", "--max-initializing", "6"))
