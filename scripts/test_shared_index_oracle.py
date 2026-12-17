@@ -69,29 +69,50 @@ class OracleScopeTests(unittest.TestCase):
             self.assertEqual(selected, {"app/main.go", "vendor/dep/dep.go"})
 
     def test_diverged_worktrees_have_distinct_edits_and_cleanup_on_failure(self):
+        for corpus in ("ptah", "x-tools"):
+            with self.subTest(corpus=corpus):
+                self.check_diverged_worktrees(corpus)
+
+    def check_diverged_worktrees(self, corpus):
         with tempfile.TemporaryDirectory() as temporary:
             prepared = Path(temporary).resolve()
             repository = prepared / "repository"
             go = prepared / "go"
             env = oracle.environment(prepared, go, prepared)
             original = "package fixture\n"
-            files = {path: original for path, _ in oracle.DIVERGED_FILES}
-            files["core/query/query.go"] = "package query\n"
+            markers, new_file, package = oracle.ATTACH_EDITS[corpus]
+            files = {path: original for path, _ in markers}
+            files[str(Path(new_file).with_name("existing.go"))] = f"package {package}\n"
             oracle.create_small(repository, {"files": files}, env)
             revision = oracle.scale.git(repository, "rev-parse", "HEAD", env=env)
 
             # Subprocess polling uses the shared time module.
             with mock.patch.object(oracle, "time") as clock:
                 with self.assertRaisesRegex(RuntimeError, "measurement interrupted"):
-                    with oracle.diverged_worktrees(prepared, go, revision, 2) as roots:
+                    with oracle.diverged_worktrees(prepared, go, revision, 2, corpus=corpus) as roots:
+                        plan = oracle.diverged_changes(corpus, 2)
+                        self.assertEqual(len(set(plan["patchesSHA256"])), 2)
                         for number, root in enumerate(roots, 1):
-                            for path, label in oracle.DIVERGED_FILES:
+                            additions = {path: (root / path).read_text().removeprefix(original) for path, _ in markers}
+                            additions[new_file] = (root / new_file).read_text()
+                            self.assertEqual(plan["patchesSHA256"][number - 1], oracle.scale.semantic_digest(additions))
+                            self.assertTrue(additions[new_file].startswith(f"package {package}\n"))
+                            for path, label in markers:
                                 self.assertIn(f"goplsdDivergedAgent{number:02}{label}",
                                               (root / path).read_text(encoding="utf-8"))
                             self.assertIn(f"goplsdDivergedAgent{number:02}Query",
-                                          (root / oracle.DIVERGED_NEW_FILE).read_text(encoding="utf-8"))
+                                          additions[new_file])
                         raise RuntimeError("measurement interrupted")
                 clock.sleep.assert_called_once_with(2.1)
+
+            def wrong_slot(root, name, number):
+                apply(root, name, number + 1)
+
+            apply = oracle.apply_attach_edits
+            with mock.patch.object(oracle, "apply_attach_edits", side_effect=wrong_slot):
+                with self.assertRaisesRegex(ValueError, "bytes differ from the frozen patch"):
+                    with oracle.diverged_worktrees(prepared, go, revision, 1, corpus=corpus):
+                        self.fail("a different worktree's edits passed the path check")
 
             self.assertEqual(list(prepared.glob("diverged-*")), [])
             self.assertEqual(oracle.scale.git(repository, "status", "--porcelain", env=env), "")

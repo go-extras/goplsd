@@ -36,6 +36,7 @@ type Status struct {
 	Removed          []RemovedContext `json:"removed"`
 	Metrics          Metrics          `json:"metrics"`
 	Editors          []editor.Info    `json:"editors,omitempty"`
+	Runtime          RuntimeStatus    `json:"runtime"`
 }
 type Doctor struct {
 	SchemaVersion int                `json:"schemaVersion"`
@@ -221,7 +222,7 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 	}
 	result := Status{
 		SchemaVersion: ProtocolVersion, InstanceID: s.config.InstanceID, Backend: s.identity(),
-		Manager: s.manager.Status(), Index: s.index.status(), Workspace: s.resolver.Stats(), Metrics: s.observer.Snapshot(),
+		Manager: s.manager.Status(), Index: s.index.status(), Workspace: s.resolver.Stats(), Metrics: s.observer.Snapshot(), Runtime: readRuntimeStatus(),
 		Projects: []ProjectStatus{}, Removed: []RemovedContext{},
 	}
 	if redacted && result.Index.ArtifactStoreUnavailable != "" {

@@ -45,6 +45,10 @@ Each cell gets a copy of the prepared Go caches, spaces the ten initial
 admissions 11 seconds apart, and verifies eight warm query pairs per
 worktree. Six workers serve the ten fixed background pairs at the boundary,
 alongside the eleventh admission.
+Freeze the host's starting load limit before the cohort. After copying
+the caches for each cell, the driver waits for load1 to settle below that
+limit before starting the service. A preflight timeout leaves the partial
+record and can be retried with `--resume` under the same limit.
 
 ```sh
 export GOPLSD_QUALIFICATION_MANIFEST="$PWD/research/qualification/shared-engine-ptah.json"
@@ -54,28 +58,199 @@ python3 scripts/shared_index_oracle.py oracle ptah --go "$sdk_go" --prepared "$f
   --backend "$backend" --backend-manifest "$backend_manifest" --output "$oracle"
 python3 scripts/scale_indexed_boundary.py ptah --go "$sdk_go" --prepared "$fixture" \
   --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
-  --oracle "$oracle" --arms shared-gopls shared-engine --repeats 5 --output "$result"
+  --oracle "$oracle" --arms shared-gopls shared-engine --repeats 5 \
+  --max-reference-load1 "$reference_load_limit" --output "$result"
 python3 scripts/scale_indexed_boundary_report.py "$result" --candidate "$commit" \
   --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$report"
 ```
 
-The report verifies the frozen schedule, build revision, oracle, and backend
-manifest. It checks every completed observation's returned answer hashes
-against the oracle in query order. Each scenario reports a paired verdict for
+For a [standalone engine archive](releases.md#standalone-engine-candidates),
+set `broker` to the extracted `bin/goplsd` and add
+`--archive "$archive" --sha256 "$expected"` to the report command.
+The expected ZIP digest comes from the build. The report verifies the
+archive's clean source revision, target, Go version and broker digest,
+and records the archive digest and fork versions. The driver checks the
+running broker's digest and editor count on both sides of each measured
+admission. Historical reports from Git builds retain their original
+revision and clean-tree checks.
+The reducer reports the idle-load gate separately from the numerical
+results. A recording without a frozen per-cell load limit leaves that
+gate blocked.
+
+For x/tools, generate the manifest in a new file before preparing the
+fixture. It combines the x/tools source revision, queries and edits from
+`open-corpus.json` with the same Go and private gopls pins as Ptah.
+
+```sh
+python3 scripts/scale_steady_mix.py manifest x-tools --output "$work/x-tools.json"
+export GOPLSD_QUALIFICATION_MANIFEST="$work/x-tools.json"
+```
+
+Repeat the commands starting at `export GOTOOLCHAIN` with `x-tools` in
+place of `ptah` and separate fixture, oracle, result and report paths.
+
+The report reconstructs the plan from the recorded corpus independently of
+the environment. It verifies the revision, manifest digest, query and
+operation counts, alternating arm order, oracle and backend manifest.
+It checks every completed observation's returned answer hashes against the
+oracle in query order. Each scenario reports a paired verdict for
 incremental CPU and for time to the eleventh worktree's first correct answer,
 retaining all five pairs, including invalid or missing denominators.
 
-For saved-file navigation and process-tree footprint on macOS, use the same
-fixture and oracle with `scripts/scale_agent_worktrees_darwin.py ptah`.
-Keep the tool arguments and select `--arms shared-gopls shared-engine
---repetitions 5`. Run each required context count with both
-`--worktree-state identical` and `--worktree-state diverged`, and repeat with
-`--cold-build-cache`. Each arm starts from a separate copy of the prepared
-module cache. The warm run copies the prepared build cache and the cold
-run starts with an empty build cache. Each observation records time to the
-first verified query pair and physical footprint and descriptors for the
-owned process tree. The paired footprint median requires all repetitions
-from both arms.
+### Comparing saved worktrees
+
+Run the physical memory gate separately for Ptah and x/tools with a
+standalone archive on each host.
+Use the same prepared fixture, private backend and independent oracle as for
+the admission run. Choose the idle host's one-minute load limit in advance.
+Use a new recording for each combination of `identical` or `diverged`
+worktrees and warm or cold Go build cache. Both drivers accept
+`--cold-build-cache` to copy only the prepared module cache. Before launching
+each arm the driver checks the caches, then waits for the load to settle.
+Keep the raw file when the host is busy or a process guard stops the run.
+
+For Linux, run the following command with the selected worktree state.
+For x/tools, use the manifest generated above and replace `ptah` with
+`x-tools` on both hosts. Keep separate recordings and reports. The diverged
+runs apply the same edits as the mixed workload before starting the timer.
+Each worktree gets four distinct private constants appended to existing Go
+files and a fifth in a new file. For x/tools these are in packages, analysis,
+ssa, typeutil and astutil, respectively. The report checks the affected
+paths and each patch digest in attachment order against the corpus recipe.
+Before timing, the driver checks the modified bytes against the original
+Git blobs plus those additions.
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah --go "$sdk_go" --prepared "$fixture" \
+  --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+  --oracle "$oracle" --arms shared-gopls shared-engine --extended \
+  --scenarios saved --contexts 10 --rounds 8 --repeats 5 --worktree-state "$state" \
+  --max-reference-load1 "$reference_load_limit" --output "$navigation"
+```
+
+On macOS, use `scripts/scale_agent_worktrees_darwin.py` with
+`--repetitions 5` and omit `--extended --scenarios saved`. Keep the other
+arguments. Reduce either recording with the archive that supplied the broker.
+
+```sh
+python3 scripts/scale_engine_navigation_report.py "$navigation" \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$summary"
+```
+
+The report verifies the executable digest, the two initial query pairs and
+the eight warm pairs on every worktree. It takes the median of five steady
+samples per arm and repetition, using Linux PSS or macOS physical footprint.
+The memory gate compares the median of the five paired ratios with 70%.
+Each attachment position has its own 110% first-result limit. The timer starts
+before opening the LSP client and stops when the first definition and
+references pair has been verified. Total attachment time includes the
+remaining probes. Missing repetitions block the comparison. A failed
+measurement stays in the recording when resuming. Exit codes are 0 for
+PASS, 1 for FAIL, 2 for invalid evidence and 3 for BLOCKED.
+
+For the one- and five-worktree controls, select `--contexts 1` or
+`--contexts 5` in both the driver and the report. These recordings verify
+the same oracle answers and retain the five paired measurements. The
+70% memory and 110% first-answer gates are evaluated on the ten-worktree
+recording.
+
+### Checking the Linux warm batch
+
+For #251, run the Ptah batch pair on the idle Linux amd64 reference
+host. Use the same prepared Ptah fixture, baseline backend, independent
+oracle and standalone engine ZIP as the Linux memory comparison. Run once
+with `state=identical` and once with `state=diverged`, writing to separate
+files. The broker uses the default request timeout, extended context
+capacity, package sharing and no artifact store. Both arms use a fresh
+copy of the prepared build and module caches for each observation.
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah --engine-batch --extended \
+  --go "$sdk_go" --prepared "$fixture" --oracle "$oracle" --broker "$broker" \
+  --backend "$backend" --manifest "$backend_manifest" --arms indexed-batch shared-gopls \
+  --scenarios saved --contexts 10 --rounds 8 --repeats 5 --worktree-state "$state" \
+  --max-reference-load1 "$reference_load_limit" --output "$batch"
+python3 scripts/scale_engine_navigation_report.py "$batch" --linux-batch \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$batch_summary"
+```
+
+The report identifies the target as `linux/amd64` and checks the same
+five paired p50 and p95 ratios described below. The macOS gate for #228
+requires its own recording and rejects Linux results.
+
+### Checking the macOS warm batch
+
+For #228, run the original Ptah batch workload separately on the idle
+18-CPU Apple Silicon reference host. Use the same Ptah manifest, independent
+oracle, archive and frozen starting load limit as above. The baseline uses
+the private gopls daemon. The candidate runs the extracted broker with
+`--engine --share-packages --no-artifact-store`. Each of its ten clients
+sends an atomic definition and references request through `mcp --indexed`.
+The broker must have zero editor and native sessions. The comparison
+checks the ten indexed clients and contexts, the running executable digest,
+the saved answers and the five alternating pairs. Each arm gets its own
+copy of both prepared Go caches.
+
+```sh
+python3 scripts/scale_agent_worktrees_darwin.py ptah --engine-batch \
+  --go "$sdk_go" --prepared "$fixture" --oracle "$oracle" --broker "$broker" \
+  --backend "$backend" --manifest "$backend_manifest" --arms indexed-batch shared-gopls \
+  --contexts 10 --rounds 8 --repetitions 5 --worktree-state diverged \
+  --max-reference-load1 "$reference_load_limit" --output "$batch"
+python3 scripts/scale_engine_navigation_report.py "$batch" --engine-batch \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$batch_summary"
+```
+
+The `pairedWarmBatch` section retains the absolute nearest-rank p50 and
+p95 of 80 requests per arm and the ratios for all five rounds. Each
+median ratio must be at most 110%. The two percentiles have separate
+verdicts. A missing pair blocks both medians. A failed operation fails the
+recording. Measure LSP memory and first answer time in their own run.
+
+### Checking individual indexed operations
+
+For #251, keep each Ptah recording separate by host, worktree state
+(`identical` or `diverged`), operation (`definition` or `references`),
+concurrency (`1` or `8` per agent) and artifact store (`default` or `off`).
+Use the same reference hosts, load limits, warm cache copies, standalone
+ZIP and oracle as for the batch comparisons. On Linux run
+
+```sh
+python3 scripts/scale_indexed_mcp.py ptah --extended --scenarios saved --repeats 5 \
+  --go "$sdk_go" --prepared "$fixture" --oracle "$oracle" --broker "$broker" \
+  --backend "$backend" --manifest "$backend_manifest" --arms indexed-mcp shared-gopls \
+  --contexts 10 --worktree-state "$state" --engine-single "$store" \
+  --operation "$operation" --rounds "$inflight" --max-reference-load1 "$reference_load_limit" \
+  --output "$calls"
+```
+
+On macOS use `scripts/scale_agent_worktrees_darwin.py` and replace
+`--extended --scenarios saved --repeats 5` with `--repetitions 5`.
+Verify each recording against the selected operation, concurrency and store.
+
+```sh
+python3 scripts/scale_engine_navigation_report.py "$calls" \
+  --engine-single "$store" --operation "$operation" --rounds "$inflight" \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$calls_summary"
+```
+
+Each agent verifies two initial query pairs before the ten agents start
+together. Each sends its full set of single requests on one connection
+before reading replies. The default run must save artifacts in its fresh
+runtime directory and finish with an idle writer, no dropped saves and no store errors.
+The control explicitly disables the store. Both use `mcp --indexed` with
+zero embedded editor or native sessions.
+
+The `singleOperation` gate takes the nearest-rank p95 of all 50 or 400
+warm calls per arm across five alternating pairs. Only the indexed p95
+must be at most 300 ms. Each trial retains its absolute p50 and p95 and
+its ratios to shared gopls. A missing pair blocks the pooled result.
+A failed call fails the recording. The batch comparison for #228 and the
+LSP memory comparison each require their own recording.
 
 ## Corpora
 
@@ -86,6 +261,45 @@ from both arms.
 - The #239 snapshots for the scenarios that their child issues assign to
   #251, each as a separate cell. A new corpus never replaces the Ptah
   denominator.
+
+On December 17, 2026, before any candidate timing on them, we added the
+#239 Tailscale and Kubernetes snapshots to the saved-worktree and
+ten-to-eleven cells of #251. Their overlays,
+`research/qualification/tailscale-corpus.json` and
+`research/qualification/kubernetes-corpus.json`, pin the snapshot revision,
+two definition and references probes, the body and API patches and the
+per-agent divergence edits. The engine, SDK and baseline pins stay those of
+the Ptah plan. Tailscale is the single root module. Kubernetes is the
+36-module `go.work` workspace with workspace vendoring (`-mod=vendor`),
+tests excluded as in the base profile. Both API patches add a variadic
+parameter to the probed function, so every caller still builds while the
+package's export data changes.
+
+A new corpus has no historical threshold. Its gates use a budget frozen per
+corpus and platform in `research/qualification/engine-budgets/` before the
+candidate is timed on that corpus. The budget comes from a calibration
+that runs only the baseline arm: five saved ten-worktree observations and
+five ten-to-eleven rounds with `--arms shared-gopls`. The limits are the
+ratios in [Budgets](#budgets); the calibration records the baseline's
+memory, first answers and incremental CPU, so a later paired run shows
+whether its own baseline drifted. Without a budget for the recorded
+platform, both reducers leave the memory, first-answer and CPU gates
+BLOCKED.
+
+```sh
+python3 scripts/scale_steady_mix.py manifest tailscale --output "$work/tailscale.json"
+export GOPLSD_QUALIFICATION_MANIFEST="$work/tailscale.json"
+# Prepare the fixture and oracle as for Ptah, then calibrate the baseline:
+python3 scripts/scale_indexed_mcp.py tailscale ... --arms shared-gopls --contexts 10 \
+  --extended --scenarios saved --rounds 8 --repeats 5 --output "$calibration_nav"
+python3 scripts/scale_indexed_boundary.py tailscale ... --arms shared-gopls --repeats 5 \
+  --output "$calibration_boundary"
+python3 scripts/engine_corpus_budget.py tailscale --platform linux-amd64 \
+  --navigation "$calibration_nav" --boundary "$calibration_boundary" \
+  --output research/qualification/engine-budgets/tailscale-linux-amd64.json
+```
+
+Commit the budget before timing the candidate on that corpus and platform.
 
 ## Mixed development schedule
 
@@ -692,3 +906,19 @@ including queueing and freshness proofs. Bind each result to the candidate
 SHA, fork tag, baseline backend, SDK and compiler, profile, corpus
 revision, host and load, and cache state, and report PASS, FAIL or BLOCKED
 per cell under the #240 evidence contract.
+
+The navigation and 10-to-11 drivers collect disk activity on the existing
+background sampling schedule, outside the request and CPU measurement code.
+On Linux, `sampledResources` reports peak PSS, descriptor count and the
+highest sampled tree sums of [procfs I/O counters](https://man7.org/linux/man-pages/man5/proc_pid_io.5.html).
+The counters include waited-for children, so adding successive samples would
+count the same work more than once. A missing counter or an unstable process
+identity discards the disk sample. Check `validDiskSamples` separately from
+`validProductSamples`.
+
+On macOS, `descriptorGuard` records the sum of the last observed
+`RUSAGE_INFO_V2` disk counters for each distinct process in a stable sample.
+The sampler distinguishes processes by PID and start time and publishes only
+aggregates. Both platforms can miss activity between samples, particularly
+from short-lived tools. Missing disk measurements remain null. These
+per-cell observations have no effect on CPU and latency verdicts.

@@ -6,12 +6,15 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext
 import copy
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
 import threading
 import time
 
+import acceptance_navigation
+import acceptance_runtime
 import scale
 import scale_request_path
 import scale_shared_index as shared
@@ -140,6 +143,34 @@ class IndexedMCP:
         return payload
 
 
+def indexed_engine(args):
+    return getattr(args, "engine_batch", False) or getattr(args, "engine_single", None) is not None
+
+
+def engine_options(parser):
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--engine-batch", action="store_true",
+                       help="run the Ptah batch pair with a standalone engine and no artifact store")
+    modes.add_argument("--engine-single", choices=("default", "off"), metavar="STORE",
+                       help="run one Ptah indexed operation with the standalone engine and default or off storage")
+
+
+def validate_single_schedule(parser, args, *, mac):
+    if mac:
+        valid = args.contexts == 10 and args.repetitions == 5 and not args.seed_clean_base
+    else:
+        valid = (args.contexts == [10] and args.repeats == 5 and args.extended and args.scenarios == ["saved"]
+                 and not args.shared_prepared_go_caches and args.service_request_timeout is None
+                 and args.variant == "identical" and not args.smoke and not args.index_tests and not args.analysis_target)
+    if (not valid or args.corpus != "ptah" or set(args.arms) != {INDEXED, SHARED}
+            or not args.operation or args.rounds not in (1, 8) or args.cold_build_cache or args.trace_log
+            or args.max_reference_load1 is None or not math.isfinite(args.max_reference_load1)
+            or args.max_reference_load1 < 0):
+        parser.error("--engine-single requires the Ptah indexed pair with one operation, 1 or 8 requests per agent, "
+                     "ten worktrees, five repetitions, warm caches and a load limit")
+    args.engine = True
+
+
 @contextmanager
 def product(args, env, runtime, arm, tree, registration_root):
     if arm == ENGINE:
@@ -156,6 +187,11 @@ def product(args, env, runtime, arm, tree, registration_root):
             yield
         return
 
+    if arm == INDEXED and getattr(args, "engine_single", None) == "default":
+        # scale.environment disables the store for historical comparisons.
+        # Let this daemon select its platform default in the fresh runtime.
+        env = env.copy()
+        env.pop("GOPLSD_ARTIFACT_STORE", None)
     if arm in STORE_ARMS or arm in INDEXED_ARMS and getattr(args, "experimental_artifact_store", False):
         store = runtime / "artifacts"
         # After a restart the measured service reopens the previous life's store.
@@ -301,8 +337,22 @@ def observe_query(client, probe):
     return shared.verified_latency(probe, answer, scale_worktrees.ms(started))
 
 
+def initial_queries(client, probes, started):
+    """Stop the first-result clock as soon as the first pair is verified."""
+    answers = [observe_query(client, probes[0])]
+    first_correct = scale_worktrees.ms(started)
+    answers.extend(observe_query(client, probe) for probe in probes[1:])
+    return answers, first_correct
+
+
 def burst(client, probes, rounds):
     return [observe_query(client, probes[number % len(probes)]) for number in range(rounds)]
+
+
+def warm_percentiles(warm):
+    """Nearest-rank p50 and p95 across all clients in one observation."""
+    values = sorted(query["ms"] for client in warm for query in client)
+    return values[math.ceil(.50 * len(values)) - 1], values[math.ceil(.95 * len(values)) - 1]
 
 
 def verified_operation(probe, operation, locations, elapsed, probe_index, excluded=0):
@@ -396,13 +446,49 @@ def cpu_change(before, after):
     return after - before if before is not None and after is not None and after >= before else None
 
 
-def engine_state(args, runtime, env, expected_sessions):
+def engine_state(args, runtime, env, expected_sessions, *, broker_sha256=None):
     status = scale_request_path.control(args, runtime, env, "status")
-    engine = status.get("backendProcesses")
+    engine = validate_engine_state(status.get("backendProcesses"), expected_sessions)
+    if broker_sha256 is not None:
+        digest = acceptance_navigation.embedded_binary(status.get("backend"))
+        if digest != broker_sha256:
+            raise ValueError("the running engine differs from the measured broker")
+        return dict(engine, brokerSHA256=digest)
+    return engine
+
+
+def validate_indexed_store(service, storage):
+    store = service.get("artifactStore")
+    if storage == "default":
+        valid = (isinstance(store, dict) and type(store.get("saved")) is int and store["saved"] > 0
+                 and all(type(store.get(k)) is int and store[k] == 0
+                         for k in ("pending", "dropped", "failed", "graphsFailed"))
+                 and type(service.get("storeErrors")) is int and service["storeErrors"] == 0)
+    else:
+        valid = storage == "off" and store is None and not service.get("storeErrors")
+    if not valid or service.get("artifactStoreUnavailable"):
+        raise ValueError(f"the indexed engine expected storage {storage}, but the reported store state disagrees")
+
+
+def indexed_engine_state(args, runtime, env, service, clients):
+    # Check the writer only after the timed calls and process samples.
+    storage = getattr(args, "engine_single", None) or "off"
+    if storage == "default" and (service.get("artifactStore") or {}).get("pending"):
+        wait_for_saves(args, runtime, env)
+        service.update(service_state(args, runtime, env))
+    validate_indexed_store(service, storage)
+    if service["mcpClients"] != clients:
+        raise ValueError("the indexed engine requires one indexed client per worktree")
+    return engine_state(args, runtime, env, 0, broker_sha256=args.broker_sha256)
+
+
+def validate_engine_state(engine, expected_sessions):
+    """Apply the same session check at capture and when reading raw observations."""
     if not isinstance(engine, dict) or engine.get("engine") != "embedded":
         raise ValueError("the candidate did not use the embedded engine")
     sessions = engine.get("sessions")
-    if not isinstance(sessions, dict) or sessions.get("editors") != expected_sessions or sessions.get("opened") != 0:
+    if (not isinstance(sessions, dict) or type(sessions.get("editors")) is not int
+            or type(sessions.get("opened")) is not int or sessions["editors"] != expected_sessions or sessions["opened"] != 0):
         raise ValueError("the embedded engine has an unexpected session count")
     return engine
 
@@ -514,6 +600,24 @@ def module_reconnect(args, env, runtime, tree, row, client, probe):
         raise
 
 
+class ReferenceBlocked(RuntimeError):
+    """The host or caches were not ready for a timed launch."""
+
+
+def reference_start(args, env, arm):
+    if args.max_reference_load1 is not None and args.corpus != "small":
+        def populated(key):
+            path = Path(env[key])
+            return path.is_dir() and next(path.iterdir(), None) is not None
+
+        if not populated("GOMODCACHE") or populated("GOCACHE") == args.cold_build_cache or populated("GOPLSCACHE"):
+            raise ReferenceBlocked("the prepared Go caches or empty gopls cache do not match the requested run")
+    try:
+        return list(acceptance_runtime.reference_start(args.max_reference_load1, args.timeout, arm))
+    except ValueError as exc:
+        raise ReferenceBlocked(str(exc)) from exc
+
+
 def execute_cell(args, runtime, targets, row, fixture, expected):
     env = oracle.environment(runtime, args.go, runtime, analysis_target=args.analysis_target)
     if args.workspace:
@@ -525,7 +629,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
     if args.profiles:
         env["GOPLSD_EXPERIMENT_PROFILES"] = str(args.profiles)
     if not args.shared_prepared_go_caches:
-        shared.seed_caches(args.prepared, runtime)
+        shared.seed_caches(args.prepared, runtime, build=not args.cold_build_cache)
     registration_root = args.prepared / "repository"
     if args.save_body or args.save_variant or args.reconnect_module:
         checkout = runtime / "checkout"
@@ -538,7 +642,9 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
         # Same runtime directory, environment, and caches: the index profile
         # covers them, and a restarted daemon keeps them.
         row["previousLife"] = previous_life(args, env, runtime, arm, targets, registration_root)
-    with shared.ProductTree(pss_by_role=args.pss_by_role) as tree:
+    if ENGINE in args.arms or indexed_engine(args):
+        row["referenceLoadBefore"] = reference_start(args, env, arm)
+    with shared.ProductTree(pss_by_role=args.pss_by_role, resources=True) as tree:
         try:
             started = time.monotonic_ns()
             with product(args, env, runtime, arm, tree, registration_root):
@@ -556,9 +662,9 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             started = time.monotonic_ns()
                             client = stack.enter_context(agent(args, env, runtime, arm, probes[0].root, tree))
                             handshake, ready = client.initialize()
-                            initial = [observe_query(client, probe) for probe in probes]
+                            initial, first_correct = initial_queries(client, probes, started)
                             clients.append(client)
-                            attached = {"elapsedMs": scale_worktrees.ms(started),
+                            attached = {"elapsedMs": scale_worktrees.ms(started), "firstCorrectMs": first_correct,
                                         "initializeMs": handshake, "workspaceReadyMs": ready,
                                         "pairs": initial}
                             if args.operation:
@@ -597,7 +703,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             deltas = {key + "Delta": warm_state_after[key] - warm_state_before[key]
                                       for key in counters}
                             deltas["indexedInventoryScanDelta"] = deltas.pop("indexedInventoryScansDelta")
-                            if arm in STORE_ARMS:
+                            if arm in STORE_ARMS or getattr(args, "engine_single", None) == "default":
                                 # Saves run in the background after a publication;
                                 # these show whether they overlapped the warm phase.
                                 row["artifactStoreAroundWarm"] = {
@@ -620,10 +726,14 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                             }
                         row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
                         if arm == ENGINE:
-                            row["engine"] = engine_state(args, runtime, env, len(clients) + int(view is not None))
+                            row["engine"] = engine_state(
+                                args, runtime, env, len(clients) + int(view is not None), broker_sha256=args.broker_sha256,
+                            )
                         if arm in INDEXED_ARMS:
                             state = service_state(args, runtime, env)
                             row["service"] = state
+                            if indexed_engine(args):
+                                row["engine"] = indexed_engine_state(args, runtime, env, state, len(clients))
                             requested = len(targets)
                             expected_editor_sessions = int(view is not None)
                             if (state["indexedContexts"] != requested or state["mcpClients"] != len(client_targets)
@@ -652,6 +762,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
             memory = [sample["pssBytes"] for sample in row.get("steady", [])]
             peaks = [value for value in (tree.peak, *memory) if value is not None]
             row["peakPSSBytes"] = max(peaks) if peaks else None
+            row["sampledResources"] = tree.resources
 
 
 def target_probes(args, expected, fixture, count):
@@ -665,7 +776,8 @@ def target_probes(args, expected, fixture, count):
 def evaluate(args):
     prepared = oracle.verify_prepared(args.prepared, args.corpus, args.analysis_target, go=args.go)
     if args.worktree_state == "diverged":
-        with oracle.diverged_worktrees(args.prepared, args.go, prepared["revision"], max(args.contexts)) as roots:
+        with oracle.diverged_worktrees(args.prepared, args.go, prepared["revision"], max(args.contexts),
+                                        corpus=args.corpus) as roots:
             return evaluate_prepared(args, prepared, roots)
     return evaluate_prepared(args, prepared)
 
@@ -676,6 +788,8 @@ def resume_observations(path, header):
     # always carried it alongside the divergence description.
     result.setdefault("worktreeState", "identical")
     if (any(key not in result or result[key] != value for key, value in header.items())
+            or result.get("engineBatch", False) is not header.get("engineBatch", False)
+            or result.get("engineSingle") != header.get("engineSingle")
             or result.get("divergedChanges") != header.get("divergedChanges")):
         raise ValueError("resume requires the same tools and workload")
     return result
@@ -720,24 +834,35 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
               "variant": args.variant, "worktreeState": args.worktree_state,
               "smoke": args.smoke, "limits": "extended" if args.extended else "default",
               "serviceRequestTimeoutSeconds": args.service_request_timeout, "indexTests": args.index_tests}
+    if args.cold_build_cache:
+        header["cache"]["goBuild"] = "empty per cell"
+    engine_run = ENGINE in args.arms or indexed_engine(args)
+    if getattr(args, "engine_batch", False):
+        header["engineBatch"] = True
+    if getattr(args, "engine_single", None):
+        header["engineSingle"] = args.engine_single
+    if engine_run:
+        args.broker_sha256 = header["brokerSHA256"]
+        profile = dict(oracle.manifest()["profile"]["environment"])
+        if args.analysis_target:
+            profile["GOOS"], profile["GOARCH"] = args.analysis_target.split("/")
+        if args.workspace:
+            profile.pop("GOWORK", None)
+        header.update(host=scale.host_info(), analysisProfile=profile, oracleSmoke=expected.get("smoke", False),
+                      maxReferenceLoad1Before=args.max_reference_load1)
     if getattr(args, "after_restart", False):
         header["afterRestart"] = True
     if args.trace_log:
         header["trace"] = {"profiles": bool(args.profiles)}
+    header["samples"]["samplerSHA256"] = scale.digest(Path(shared.__file__))
     if args.pss_by_role:
         header["samples"]["pssByRole"] = True
-        header["samples"]["samplerSHA256"] = scale.digest(Path(shared.__file__))
     if args.save_body or args.save_variant:
         header["saveVariant"] = args.save_variant or "body"
     if args.reconnect_module:
         header["saveVariant"] = "module-comment-reconnect"
     if diverged_roots is not None:
-        header["divergedChanges"] = {
-            "modifiedFiles": [relative for relative, _ in oracle.DIVERGED_FILES],
-            "newFile": oracle.DIVERGED_NEW_FILE,
-            "uniquePerWorktree": True,
-            "fixtureBuilderSHA256": scale.digest(Path(oracle.__file__)),
-        }
+        header["divergedChanges"] = oracle.diverged_changes(args.corpus, len(diverged_roots))
     cgroup = scale_worktrees.CGROUP
     if (cgroup / "cpu.max").exists():
         header["cgroup"] = {name: (cgroup / name).read_text().strip()
@@ -746,7 +871,7 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
     if args.resume:
         result = resume_observations(args.output, header)
     completed = {(row["repeat"], row["scenario"], row["contexts"], row["arm"])
-                 for row in result["observations"] if row["complete"]}
+                 for row in result["observations"] if row["complete"] or engine_run}
     for repeat in range(args.repeats):
         start = repeat % len(args.arms)
         arms = args.arms[start:] + args.arms[:start]
@@ -764,12 +889,17 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
                     row = {"repeat": repeat, "scenario": scenario, "contexts": count, "arm": arm, "initial": []}
                     print(f"run {repeat + 1}/{args.repeats} {scenario} {count} {arm}", flush=True)
                     before_oom = shared.oom()
+                    load_before = os.getloadavg() if engine_run else None
                     with tempfile.TemporaryDirectory(prefix="sim-") as scratch:
                         try:
                             execute_cell(args, Path(scratch).resolve(), targets, row, fixture, expected["variants"])
+                        except ReferenceBlocked as exc:
+                            row.update(failurePhase="reference-preflight", failure=str(exc))
                         except scale.MEASUREMENT_ERRORS as exc:
                             row.update(scale_worktrees.failure(exc))
                     after_oom = shared.oom()
+                    if load_before is not None:
+                        row.update(hostLoadBefore=list(load_before), hostLoadAfter=list(os.getloadavg()))
                     row["oomKills"] = after_oom - before_oom if before_oom is not None and after_oom is not None else None
                     row["complete"] = ("failure" not in row and len(row["initial"]) == count * args.clients_per_worktree
                                        and not row["oomKills"])
@@ -778,6 +908,9 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
                     scale.dump(temporary, result)
                     temporary.replace(args.output)
                     print(f"complete={row['complete']}", flush=True)
+                    if row.get("failurePhase") == "reference-preflight":
+                        print(f"BLOCKED: {row['failure']}", flush=True)
+                        raise SystemExit(3)
     succeeded = {(row["repeat"], row["scenario"], row["contexts"], row["arm"])
                  for row in result["observations"] if row["complete"]}
     return len(succeeded) == args.repeats * len(args.arms) * len(args.contexts) * len(args.scenarios)
@@ -798,6 +931,7 @@ def main():
     parser.add_argument("--go", default="go")
     parser.add_argument("--arms", nargs="+", choices=(*ARMS, INDEXED_BATCH, INDEXED_SNAPSHOT, *STORE_ARMS, ENGINE),
                         default=list(ARMS))
+    engine_options(parser)
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     parser.add_argument("--contexts", nargs="+", type=int, default=[1, 5, 10])
     parser.add_argument("--clients-per-worktree", type=int, default=1, metavar="N",
@@ -810,6 +944,7 @@ def main():
     parser.add_argument("--operation", choices=oracle.OPERATIONS,
                         help="measure this one operation; --rounds requests are sent concurrently per agent")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--max-reference-load1", type=float, help="frozen starting load limit for a shared-engine comparison")
     parser.add_argument("--service-request-timeout", type=int,
                         help="override the measured service's end-to-end request budget in seconds")
     parser.add_argument("--extended", action="store_true")
@@ -820,8 +955,11 @@ def main():
     parser.add_argument("--pss-by-role", action="store_true", help="attribute steady process-tree PSS to roots and descendants")
     parser.add_argument("--memory-settle-seconds", type=float,
                         help="override the pre-sampling memory settle interval")
-    parser.add_argument("--shared-prepared-go-caches", action="store_true",
+    caches = parser.add_mutually_exclusive_group()
+    caches.add_argument("--shared-prepared-go-caches", action="store_true",
                         help="reuse prepared Go build and module cache paths across cells")
+    caches.add_argument("--cold-build-cache", action="store_true",
+                        help="copy only the prepared offline module cache into each new cell")
     parser.add_argument("--after-restart", action="store_true",
                         help="run and stop one unmeasured service in each indexed cell before the measured one")
     parser.add_argument("--index-tests", action="store_true",
@@ -837,6 +975,18 @@ def main():
     variants = fixture["variants"]
     if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
         parser.error(f"context counts must be between 1 and {maximum}; repeats, rounds, and timeout must be positive")
+    if args.engine_single:
+        validate_single_schedule(parser, args, mac=False)
+    elif args.engine_batch:
+        if (args.corpus != "ptah" or set(args.arms) != {INDEXED_BATCH, SHARED} or args.scenarios != ["saved"]
+                or args.contexts != [10] or (args.rounds, args.repeats) != (8, 5) or not args.extended
+                or args.max_reference_load1 is None or args.cold_build_cache or args.shared_prepared_go_caches
+                or args.service_request_timeout is not None or args.variant != "identical" or args.smoke
+                or args.index_tests or args.analysis_target):
+            parser.error("--engine-batch requires the extended Ptah batch pair with warm caches and a load limit")
+        args.engine = True
+    elif args.max_reference_load1 is not None and ENGINE not in args.arms:
+        parser.error("--max-reference-load1 requires a shared-engine comparison")
     if args.service_request_timeout is not None and args.service_request_timeout <= 0:
         parser.error("service request timeout must be positive")
     if args.memory_settle_seconds is not None and args.memory_settle_seconds < 0:
@@ -859,9 +1009,9 @@ def main():
         parser.error("select a new output file or use --resume")
     if args.shared_prepared_go_caches and any(not (args.prepared / name).is_dir() for name in ("gocache", "modcache")):
         parser.error("shared prepared Go caches require prepared gocache and modcache directories")
-    if args.worktree_state == "diverged" and (args.corpus != "ptah" or args.variant != "identical"
+    if args.worktree_state == "diverged" and (args.corpus not in oracle.ATTACH_EDITS or args.variant != "identical"
                                              or args.save_body or args.save_variant or args.reconnect_module):
-        parser.error("diverged worktrees require the primary corpus without a single-worktree variant or edit trial")
+        parser.error("diverged worktrees require a frozen edit plan and no single-worktree variant or edit trial")
     if (args.save_body or args.save_variant or args.reconnect_module) and (args.contexts != [1] or args.variant != "identical"):
         parser.error("an edit trial starts from one unchanged checkout")
     save_variant = args.save_variant or ("body" if args.save_body else None)
