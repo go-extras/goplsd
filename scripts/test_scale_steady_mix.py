@@ -21,6 +21,10 @@ ENGINE_ID = "embedded:github.com/go-extras/golang-tools/gopls@v0.24.0-goplsd.14:
 SOURCE = "package api\n\nfunc N0() {}\n\nfunc use() { N0() }\n"
 DEFINITION = [["api/n0.go", 2, 5, 2, 7]]
 REFERENCES = [["api/n0.go", 2, 5, 2, 7], ["api/n0.go", 4, 13, 4, 15]]
+# Absolute paths that need not exist. A Windows path needs a drive to be
+# absolute and to have a file URI.
+FAKE_ROOT = Path(os.path.abspath(os.sep))
+GOROOT = FAKE_ROOT / "sdk" / "go"
 
 
 def location(root, line, start, end, name="api/n0.go"):
@@ -137,7 +141,7 @@ class Fixture(unittest.TestCase):
         (self.root / "api/n0.go").write_text(SOURCE, encoding="utf-8")
         self.other = self.root.with_name("w01")
         self.expectations = {
-            "placeholders": {"<goroot>": "/sdk/go"},
+            "placeholders": {"<goroot>": str(GOROOT)},
             "navigation": {"0:definition": {"selected": ["api/n0.go"], "spans": DEFINITION},
                            "0:references": {"selected": ["api/n0.go"], "spans": REFERENCES}},
             "text": {"search:0": {"mode": "exact", "answer": "N0 in <root>/api/n0.go"},
@@ -203,7 +207,7 @@ class NormalizationTests(unittest.TestCase):
                 mix.corrected_rename_headers(invalid)
 
     def test_file_context_preserves_each_file_even_if_the_oracle_repeats_one_order(self):
-        root = Path("/work/w00")
+        root = FAKE_ROOT / "work" / "w00"
         pairs = mix.spellings({"<root>": root})
         intro = f'File `{root}/api.go` is in package "example".\n'
 
@@ -247,7 +251,7 @@ class NormalizationTests(unittest.TestCase):
                 self.assertNotEqual(answer(a, ("Server.Name", "Method", b[2]), other), expected)
 
     def test_every_spelling_of_a_root_is_replaced(self):
-        root = Path("/work/w03")
+        root = FAKE_ROOT / "work" / "w03"
         pairs = mix.spellings({"<root>": root})
         text = f"{root.as_uri()}/a.go and {root}/b.go"
         self.assertEqual(mix.normalize_text(text, pairs), "<root>-uri/a.go and <root>/b.go")
@@ -260,18 +264,18 @@ class NormalizationTests(unittest.TestCase):
         self.assertFalse(mix.matches({"mode": "exact", "answer": "a\nb"}, "b\na"))
 
     def test_text_requests_name_the_frozen_inputs(self):
-        root = Path("/work/w00")
+        root = FAKE_ROOT / "work" / "w00"
         events = {"search": {"query": 0}, "diagnostics": {"files": [0, 2]}, "file-context": {"file": 1},
                   "package-api": {"package": 0}, "symbol-references": {"symbol": 0}, "rename-proposal": {"rename": 0}}
         expected = {"search": ("search:0", "go_search", {"query": "N0"}),
                     "diagnostics": ("diagnostics:0,2", "go_diagnostics",
-                                    {"files": ["/work/w00/api/n0.go", "/work/w00/api/b.go"]}),
-                    "file-context": ("file-context:1", "go_file_context", {"file": "/work/w00/api/a.go"}),
+                                    {"files": [str(root / "api/n0.go"), str(root / "api/b.go")]}),
+                    "file-context": ("file-context:1", "go_file_context", {"file": str(root / "api/a.go")}),
                     "package-api": ("package-api:0", "go_package_api", {"packagePaths": ["example.test/api"]}),
                     "symbol-references": ("symbol-references:0", "go_symbol_references",
-                                          {"file": "/work/w00/api/n0.go", "symbol": "N0"}),
+                                          {"file": str(root / "api/n0.go"), "symbol": "N0"}),
                     "rename-proposal": ("rename-proposal:0", "go_rename_symbol",
-                                        {"file": "/work/w00/api/n0.go", "symbol": "N0", "new_name": "N1"})}
+                                        {"file": str(root / "api/n0.go"), "symbol": "N0", "new_name": "N1"})}
         for kind, fields in events.items():
             with self.subTest(kind=kind):
                 self.assertEqual(mix.text_request(workload(), dict(fields, kind=kind), root), expected[kind])
@@ -559,10 +563,10 @@ class EditorTests(Fixture):
         replies = {"textDocument/completion": {"items": [{"label": "len", "kind": 3}]},
                    "textDocument/diagnostic": {"kind": "full", "items": []},
                    "textDocument/hover": {"contents": {"kind": "markdown", "value": "func len(v Type) int"}},
-                   "textDocument/definition": [{"uri": "file:///sdk/go/src/builtin/builtin.go",
+                   "textDocument/definition": [{"uri": (GOROOT / "src/builtin/builtin.go").as_uri(),
                                                 "range": {"start": {"line": 9, "character": 5}}}]}
         peer = FakeLSP(replies)
-        session = mix.EditorSession(peer, self.root, mix.spellings({"<root>": self.root, "<goroot>": "/sdk/go"}))
+        session = mix.EditorSession(peer, self.root, mix.spellings({"<root>": self.root, "<goroot>": GOROOT}))
         answers = {}
         for minute in (0, 1):
             for event in steady_mix.editor_minute(0, minute, "editor/e.go"):
