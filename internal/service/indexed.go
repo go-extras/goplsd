@@ -432,11 +432,20 @@ type indexedSession struct {
 	snapshot         atomic.Pointer[indexedSnapshot]
 	done             chan struct{}
 	closing          chan struct{}
+	closeOnce        sync.Once
+	closeErr         error // read only after done closes
 }
 
 func (s *indexedSession) Identity() contract.Identity { return s.snapshot.Load().identity }
 func (s *indexedSession) Done() <-chan struct{}       { return s.done }
-func (s *indexedSession) Err() error                  { return nil }
+func (s *indexedSession) Err() error {
+	select {
+	case <-s.done:
+		return s.closeErr
+	default:
+		return nil
+	}
+}
 
 func (s *indexedSession) available(ctx context.Context) error {
 	select {
@@ -543,23 +552,26 @@ func (s *indexedSession) reconcileSnapshot(ctx context.Context, generation uint6
 	return nil
 }
 
+// Close starts one retirement. The manager joins Done even when its
+// Close call times out behind a reconciliation or another checkout's
+// build. The caller's deadline bounds its wait, not ownership of the
+// snapshot or the pool slot.
 func (s *indexedSession) Close(ctx context.Context) error {
+	s.closeOnce.Do(func() { go s.releaseSnapshot() })
 	select {
 	case <-s.done:
-		return nil
+		return s.closeErr
 	case <-ctx.Done():
 		return ctx.Err()
-	case s.closing <- struct{}{}:
 	}
+}
+
+func (s *indexedSession) releaseSnapshot() {
+	s.closing <- struct{}{}
 	defer func() { <-s.closing }()
-	select {
-	case <-s.done:
-		return nil
-	default:
-	}
-	if err := s.group.engine.Release(ctx, s.checkout, s.snapshot.Load().generation); err != nil {
-		return err
-	}
+	// Read the generation after acquiring the slot. A reconciliation that
+	// was already in flight can publish a successor while Close waits.
+	s.closeErr = s.group.engine.Release(context.Background(), s.checkout, s.snapshot.Load().generation)
 	p := s.pool
 	p.mu.Lock()
 	id := s.Identity().ContextID
@@ -569,5 +581,4 @@ func (s *indexedSession) Close(ctx context.Context) error {
 	p.releaseLocked(s.shard, s.group)
 	p.mu.Unlock()
 	close(s.done)
-	return nil
 }

@@ -99,7 +99,7 @@ func decodeRetainedMetadata(data []byte) ([]packageInput, error) {
 // the SDK are observed again at attachment; only the path-dependent Go package
 // graph and its immutable artifacts are reused.
 func reuseSiblingMetadata(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, bool, error) {
-	if p.validate != nil || prior == nil || prior.root == p.Root || !p.goHeaders || !prior.goHeaders ||
+	if p.validate != nil || p.inputAliases || prior == nil || prior.root == p.Root || !p.goHeaders || !prior.goHeaders ||
 		len(prior.metadata) == 0 || !slices.Equal(p.Tags, prior.tags) ||
 		!reflect.DeepEqual(prior.selection.rebase(prior.root, p.Root), p.selection.rebase(p.Root, p.Root)) {
 		return discoveredInputs{}, false, nil
@@ -228,8 +228,8 @@ func rebasePath(fromRoot, toRoot, path string) string {
 // header keeps its meaning. Full digests still key package artifacts,
 // and both checkout and external scopes are verified again before publication.
 func reuseMetadata(ctx context.Context, p publishRequest, prior *snapshot, builder *keyBuilder) (discoveredInputs, bool) {
-	if !p.goHeaders || p.inputAliases || p.validate == nil || prior == nil || len(prior.metadata) == 0 ||
-		p.previous.GoAliases || !p.previous.SameFileLinks(p.checkoutInput) || p.previous.Revision == "" || p.previous.Revision != prior.inputRevision ||
+	if !p.retainLocalMetadata() || p.validate == nil || prior == nil || len(prior.metadata) == 0 ||
+		p.previous.Revision == "" || p.previous.Revision != prior.inputRevision ||
 		!slices.Equal(p.Tags, prior.tags) {
 		return discoveredInputs{}, false
 	}

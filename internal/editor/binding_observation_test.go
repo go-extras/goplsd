@@ -64,7 +64,7 @@ func TestEditorRefreshInputsShareConcurrentObservation(t *testing.T) {
 		for range callers {
 			go func() {
 				<-start
-				_, err := s.observeInputs(t.Context(), s.inventory)
+				_, err := s.observeInputs(t.Context(), s.inventory, requestRefresh)
 				results <- err
 			}()
 		}

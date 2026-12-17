@@ -6,8 +6,9 @@ on Linux, macOS and Windows. No administrator-owned system service is installed.
 
 ## Prerequisites and release contents
 
-Use a native release for your OS and architecture. The qualified matrix is
-Linux amd64 and arm64, macOS arm64 and amd64, and Windows amd64. Native Windows
+Use a native release for your OS and architecture. The v0.1.0 release
+provides Linux amd64, macOS arm64 and amd64, and Windows amd64 packages.
+The qualification workflow also targets Linux arm64. Native Windows
 qualification uses Windows Server 2025; other Windows versions require both
 AF_UNIX and peer-process identity support and are not separately qualified by
 that run. Release qualification records the actual runner versions;
@@ -29,13 +30,14 @@ GitHub on every platform.
 ## Verify release provenance
 
 Download `qualification.intoto.jsonl` and `acceptance.json` alongside your ZIP
-from the expected GitHub release. Get the full commit SHA from the release tag
+from the expected GitHub release. Set `version` to the tag that published this bundle. The v0.1.0 release
+predates these attestations. Get the full commit SHA from the release tag
 in the repository. Use a current GitHub CLI to check the archive and inventory
 before extraction. For example, on macOS and Linux:
 
 ```sh
 revision=FULL_RELEASE_COMMIT_SHA
-archive=goplsd_v0.1.1_darwin_arm64.zip
+archive=goplsd_${version}_darwin_arm64.zip
 for asset in "$archive" acceptance.json; do
   gh attestation verify "$asset" --bundle qualification.intoto.jsonl \
     --repo go-extras/goplsd \
@@ -60,8 +62,8 @@ archive for your platform and its checksum, check the digest, and extract into
 a new directory. On Linux and macOS:
 
 ```sh
-version=v0.1.1
-target=darwin_arm64 # or darwin_amd64, linux_amd64, linux_arm64
+version=v0.1.0
+target=darwin_arm64 # or darwin_amd64, linux_amd64
 base="https://github.com/go-extras/goplsd/releases/download/$version"
 curl -fsSLO "$base/goplsd_${version}_${target}.zip"
 curl -fsSLO "$base/goplsd_${version}_${target}.sha256"
@@ -72,7 +74,7 @@ unzip -q "goplsd_${version}_${target}.zip" -d "$HOME/goplsd-$version"
 On Windows, in PowerShell:
 
 ```powershell
-$version = 'v0.1.1'
+$version = 'v0.1.0'
 $base = "https://github.com/go-extras/goplsd/releases/download/$version"
 Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.zip" -OutFile goplsd.zip
 Invoke-WebRequest "$base/goplsd_${version}_windows_amd64.sha256" -OutFile goplsd.sha256
@@ -119,10 +121,14 @@ Use the published expected digest from a trusted release channel. The extractor
 rejects traversal, links, duplicates, missing files and digest mismatches. It
 does not overwrite an existing destination. Installation does not download
 packages, executables or Go toolchains; macOS's first notarization trust check
-still needs Apple network access. Source builds use `make build private-backend`; the selected Go
-compiler must satisfy the repository's documented toolchain requirements.
+still needs Apple network access. Source builds use `make build` for the shared engine. To build the private
+backend as well, run `make private-backend`. The selected Go compiler must
+satisfy the repository's documented toolchain requirements.
 
 ## Linux and macOS quickstart
+
+These commands target the released v0.1.0 bundle. For a standalone
+candidate built from this checkout, use the [embedded engine instructions](#install-the-embedded-engine).
 
 All paths below are examples; use the absolute paths to your extracted bundle
 and intended Go SDK. Installation resolves the Go launcher and records an
@@ -149,23 +155,25 @@ this installation's identity establishes readiness. The output includes its
 native service label/domain, selected immutable executable, Go launcher, runtime
 directory and configuration directory.
 
-### Install the embedded engine (experimental)
+### Install the embedded engine
 
-Use the goplsd executable and a verified Go SDK to install the embedded engine.
+The standalone candidate defaults to shared analysis on install and update.
+Use the goplsd executable and a verified Go SDK.
 The installer checks that the selected executable supports this mode before
 staging it. The installed version contains only the goplsd executable.
 
 ```sh
-/absolute/path/goplsd daemon install --engine --share-packages --go /absolute/path/go/bin/go
+/absolute/path/goplsd daemon install --go /absolute/path/go/bin/go
 /absolute/path/goplsd daemon start
 ```
 
-`--share-packages` enables shared type-check and analyzer results across
-worktrees. Pass `--engine` and the desired sharing setting again on
-`daemon update`. The update and rollback journal records the engine mode and
+Run the new executable with `daemon update` to migrate a native installation.
+For isolated analysis, pass `--share-packages=false` on install and on each
+update. Starting an existing installation preserves its saved selection.
+The update and rollback journal records the engine mode and
 sharing setting with each immutable version. A rollback to a native installation
 uses that version's retained backend and manifest. The same commands work with
-`goplsd.exe` on Windows. See the [embedded engine runtime](runtime.md#embedded-engine-experimental)
+`goplsd.exe` on Windows. See the [embedded engine runtime](runtime.md#embedded-engine)
 for the engine's behavior.
 
 `--login` is optional. Without it, explicit `daemon start` still works. On Linux,

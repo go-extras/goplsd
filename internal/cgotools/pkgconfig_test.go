@@ -27,7 +27,7 @@ func TestCurrentRevalidatesExitStatus(t *testing.T) {
 		t.Fatalf("initial call: output=%q code=%d err=%v", output, code, err)
 	}
 	call.Exit, call.Result = code, sha256.Sum256(output)
-	if err := recordObservation(journal, call, maxRecord); err != nil {
+	if err := pkgConfigJournal.record(journal, call); err != nil {
 		t.Fatal(err)
 	}
 	if current, err := PkgConfigCurrent(t.Context(), journal, launcher); !current || err != nil {

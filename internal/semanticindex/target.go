@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/go-extras/goplsd/internal/golaunch"
 )
 
 // prepareTypeSizes runs under buildSlot before loading package metadata. The
@@ -36,7 +38,7 @@ func (e *Engine) prepareTypeSizes(ctx context.Context, root string) error {
 		var stdout limitedOutput
 		stdout.max = 256
 		command.Stdout = &stdout
-		if err := command.Run(); err != nil {
+		if err := golaunch.Run(ctx, command); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

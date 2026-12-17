@@ -155,6 +155,14 @@ func (r *Registry) Open(parent context.Context, spec manager.Spec, clientName st
 	return s.run(ctx, startup, release)
 }
 
+// IdleGeneration reports the last editor generation and whether every
+// editor has finished, including startup and transport cleanup.
+func (r *Registry) IdleGeneration() (uint64, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.generation, !r.closed && len(r.sessions) == 0
+}
+
 func (r *Registry) List() []Info {
 	r.mu.Lock()
 	defer r.mu.Unlock()

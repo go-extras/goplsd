@@ -12,7 +12,7 @@ const (
 	leafCommon          = shallowAttributes | unix.ATTR_CMN_ACCESSMASK | unix.ATTR_CMN_NAME
 	dirEntryCount       = 0x2   // ATTR_DIR_ENTRYCOUNT in Darwin sys/attr.h.
 	noSymlinkComponents = 0x800 // AT_SYMLINK_NOFOLLOW_ANY in Darwin sys/fcntl.h.
-	maxLeafFiles        = 6
+	maxLeafFiles        = 16
 )
 
 func smallLeaf(node reuseManifestNode) bool {

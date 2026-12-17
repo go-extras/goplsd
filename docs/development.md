@@ -19,12 +19,50 @@ documents command examples, configuration, routing, freshness and policy limits.
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
-`serve` with a native backend sets its own garbage collection target to 50
-unless `GOGC` is set: the service keeps its indexes beside the native gopls
-processes it supervises, and the default target let its heap headroom
-dominate its memory in the etcd acceptance run. Native backends keep their
-own defaults. `serve --engine` keeps the default target, because the gopls
-core then shares the service's heap and no measurement covers that mode.
+Unless `GOGC` is set, the broker sets its garbage collection target to 50
+for foreground native backends and for the shared engine on Linux and
+macOS, including the installed shared service. This limits heap growth between
+collections while the broker holds indexes for multiple worktrees. Other
+embedded configurations and child processes keep their runtime defaults.
+On Linux and macOS, the server samples heap allocations every 8 MiB on average
+to reduce the number of allocation stacks retained between sessions.
+Set `GODEBUG=memprofilerate=524288` to select Go's usual 512 KiB rate.
+The server honors any explicit `memprofilerate` setting.
+
+An indexed session owns its retirement until any in-flight reconciliation
+finishes and the engine releases the final generation. A caller can stop
+waiting at its deadline. The session stays charged to the pool until its
+cleanup signals completion. The manager joins that signal on eviction.
+
+Once every disk context and editor session has retired, the embedded
+broker releases recent package results, decoded files and module indexes
+held in memory for future sessions. It then asks Go to return unused heap
+pages to the system. Cached files on disk, pending writes, and results
+already held by concurrent readers remain available. On a later request
+the broker can reload an index from disk. Two idle samples
+15 seconds apart must see the same generations. The broker does this once
+per idle period, outside the admission locks. Status polls alone never arm
+another collection. On Linux and macOS the broker runs one collection
+before asking Go to return pages. The next collection can then discard
+buffers cached in `sync.Pool` during the previous cycle.
+
+On macOS, the broker and embedded engine start SDK queries with
+`posix_spawn` when the required system functions are present and the
+command has ordinary streams and process settings. This avoids forking
+the analysis heap, which can prevent the OS from reclaiming released
+pages. Only one launch at a time may create its pipes and enter the
+system call. This keeps another launch from holding a copy of the write
+end until it has closed its inherited descriptors. The child processes
+can run concurrently. The embedded runner still owns group cancellation.
+Other commands use the usual Go launcher.
+
+On macOS arm64, the shared engine limits the broker to ten
+simultaneously executing Go threads unless `GOMAXPROCS` is set. This bounds
+parallel work during garbage collection and checkout scans when another
+worktree joins a busy broker. It leaves smaller limits and the environment
+of child processes alone. The shared core can reuse a relocated file set
+within a type-checking batch after the source batch finishes. The source
+file set and both workspace roots must match.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
 On Windows, `go test ./internal/service -run '^TestLinkedGoSDK$'` exercises
@@ -44,19 +82,54 @@ targets with `lineDirectives`; the default stays physical like native gopls.
 
 The shared engine of #341 uses the gopls core from the fork
 [go-extras/golang-tools](https://github.com/go-extras/golang-tools), branch
-`goplsd/v0.24.0`. The branch starts at upstream `gopls/v0.24.0` and keeps
+`goplsd/v0.25.0`. The branch starts at upstream `gopls/v0.25.0` and keeps
 the upstream history, module paths and tests. Each goplsd change is a
 separate commit: the private backend patch, the `goplsdengine` entry point,
-then the engine changes, including one to x/tools itself:
-`internal/gocommand` runs the go command found on the invocation's `PATH`,
-so each session runs its profile's Go. Releases of the branch are two tags
-of one commit, `gopls/v0.24.0-goplsd.N` for the gopls module and
-`v0.51.1-goplsd.N` for the root x/tools module. `go.mod` replaces
+then the engine changes. In x/tools, `internal/gocommand` runs the Go
+command on the profile's `PATH` and `internal/exportdata` relocates source
+paths when importing a shared package into another worktree. Each release
+uses two tags on one commit, `gopls/v0.25.0-goplsd.N` for the gopls module and
+`v0.53.1-goplsd.N` for the root x/tools module. `go.mod` replaces
 `golang.org/x/tools/gopls` with the first, from
 `github.com/go-extras/golang-tools/gopls`, and `golang.org/x/tools` with
 the second, from `github.com/go-extras/golang-tools`. The root module's
-`go.mod` must equal that of the x/tools version the gopls tag requires;
-newer x/tools releases removed internal packages that this core imports.
+`go.mod` must equal that of the x/tools version the gopls tag requires.
+For gopls v0.25.0 that is `v0.53.1-0.20261204192905-8cc1ff0a71e0`.
+Use the same revision in the broker's direct x/tools requirement.
+Each replacement must apply to every version of the upstream module.
+The fork check and release build both reject duplicate and version-specific
+rules, which could select a different source for the version being built.
+The private backend used for comparisons stays on its qualified v0.24.0
+patch. Embedded sessions apply watched file changes before serving the
+next request, even when the editor configures a debounce interval.
+With package sharing enabled, successive 64-bit type checks on one snapshot
+can borrow the last successful import graph through a weak reference.
+Each check keeps its own syntax positions. Unfiltered symbol searches
+on a single view have a 256 KiB result cache per snapshot. A metadata
+load detaches that cache. Neither cache follows edits into a new snapshot.
+The fork tests `TestSnapshotImports`, `TestSnapshotImportsRetryAfterFailure`
+and `TestSnapshotSymbolSearches` cover these boundaries.
+
+When a hybrid native context joins an indexed context on the same pinned
+checkout scope, the manager uses the indexed inventory as a seed and proves
+it current under the native scope. A different root, filter or configuration
+scope gets its own scan. `nativeInventorySeeds` reports successful seeded
+observations; it does not count bytes saved or include unsaved editor buffers.
+The first watch registration can borrow a full scan plan until the keeper
+opens. It checks the files again before acknowledging the registration and
+keeps its own baseline for subsequent notifications. The session factory
+releases an unused plan on both success and failure.
+Periodic keeper maintenance takes one retained observation for the
+registered patterns and the inventory check. When it sends notifications,
+it checks the inventory again after delivery. A change during delivery
+stays pending for the next poll.
+The embedded hybrid catalog carries v0.25's read-only annotations.
+Edit proposals still pass through the edit guard. The editor contract
+accounts for the removal of the excluded Move Type action. Its settings
+tests send both boolean values of `moveType` and `moveDeclaration` through
+`workspace/configuration`. The private backend accepts each value and the
+embedded core must identify the obsolete setting by name. The differential
+test compares semantic tokens in order and ignores their per-response ID.
 `make fork-check`, which CI runs, verifies both tags, their origin and
 commit, and that `go.mod`. To change the core, commit to the fork branch,
 run the fork's tests with an isolated module cache, push both tags and
@@ -68,6 +141,27 @@ package that another session already type-checked when both worktrees
 hold it identically, and reads that package's analyzer results instead of
 running the analyzers again; the measurements are in the
 [architecture page](shared-engine-architecture.md#shared-analysis).
+
+The shared engine can run the keeper's independent package
+check during initialization for a watched pure-Go module with `GOWORK=off`.
+This requires a core that confirms a complete, error-free source list for
+the same module on its original snapshot. The broker still waits for the
+initial load. If the concurrent check failed, the load needed compiler
+inputs, or the core lacks that confirmation, the broker runs the check
+after initialization. Later barriers always run a new check. The manager
+compares checkout revisions before publishing the session in either case.
+
+On Go 1.27.4 and 1.27.5, an explicit `-mod=readonly` profile with the
+local toolchain can use `go list work` for that concurrent check. With
+`GOWORK=off` this selects the main module. The experimental shared loader
+can also use `work` for the whole-module and `builtin` query without
+overlays. This avoids a second serial import of each directory. The Go
+command can omit a directory whose only source has a malformed build
+constraint. The loader checks uncovered source directories with the
+original filesystem patterns and `go list -find`. An error or an extra
+package discards the shortcut and repeats the original load. A successful
+probe alone never admits a session. Later barriers use `go list ./...`.
+
 `engine.Factory` implements `manager.Factory` on the engine: each session is
 a keeper on an in-process `net.Pipe`, initialized without a backend
 adapter, and its native MCP tools come from the core's MCP server over an
@@ -125,6 +219,34 @@ earlier search candidates, and `TestEngineCgoPkgConfigRevalidatesSelectedFiles`
 checks headers and libraries when the observed flags remain unchanged.
 `TestEngineCgoEditorRefreshesAnExternalHeader` exercises both editor LSP and
 editor-bound MCP, with a saved C input change and an unsaved `import "C"`.
+The compiler journal can retain up to 1,024 distinct observations per
+compiler, with a 1 MiB record limit and a 128 MiB aggregate limit. Verification
+rechecks the aggregate after concurrent appends. A failed append leaves the
+journal incomplete and prevents reuse of a partial observation. The separate
+`pkg-config` journal retains up to 128 records of at most 64 KiB each.
+The Go tool identifies the compiler by invoking the first word of the
+compiler command. The private adapter forwards that exact probe without
+opening a compilation record. On Linux, an initial shared cgo load can
+overlap up to two build actions per processor, capped at twelve. This is
+limited to the private compiler adapter on hosts with three to eleven
+available processors. An explicit parallelism setting takes precedence.
+
+For native GNU C on Linux, a compiler action can use GCC's dependency
+listing and an object observation in place of another expanded translation
+unit. The broker binds literal include and existence checks to their
+candidate names, and requires the actual dependency file from compilation.
+`TestCompilerInlineAssemblyReport` covers the separate GNU assembler
+report. An ambiguous report or another assembler input requires object
+replay. `TestCompilerSearchProof` covers changed search results before the
+first request and after reuse, including a header seen by `__has_include`
+without an actual include. If the compiler cannot produce a complete search
+record for one command, the verifier reruns that command on every check and
+checks the other commands' retained inputs before and after the replay.
+The test includes a failing preamble whose diagnostic changes while its
+output, exit code and dependency list stay the same. A new or changed
+journal entry requires fresh verification. Repeated checks run at most four
+workers per compiler and join them before returning.
+
 See [cgo inputs](shared-engine-architecture.md#cgo-inputs) for the observation
 and cache rules.
 `TestEngineNativeDiagnosticsFollowEmbeddedFiles` (#395) starts a keeper while
@@ -132,9 +254,8 @@ a `go:embed` pattern matches nothing, then requires native diagnostics to
 drop and restore `no matching files found` as the file is created and
 deleted, and an unselected file in the same directory to keep the keeper.
 `TestEmbeddedInputChangeRebuildsNativeKeeper` in `internal/manager` checks the
-same split between rebuild and source-only reconciliation. `serve
---engine` selects the engine in production (see the
-[runtime guide](runtime.md#embedded-engine-experimental)); a backend restart
+same split between rebuild and source-only reconciliation. `serve` starts
+the [shared engine](runtime.md#embedded-engine) by default. A backend restart
 drains the shard and starts a new epoch with a fresh engine.
 `TestEmbeddedBuildIdentity` and `TestEmbeddedCacheMigration` check the
 [cache boundary](shared-engine-architecture.md#cache-compatibility-across-updates)
@@ -142,7 +263,20 @@ for the embedded engine. The MCP store tests use the same factory identity
 as the production service.
 To build and extract a standalone candidate, follow the
 [engine package checks](releases.md#standalone-engine-candidates).
-`daemon install --engine` and `daemon update --engine` stage just the broker.
+
+Use the [mixed development schedule](shared-engine-qualification.md#mixed-development-schedule)
+to compare that candidate with the same broker serving a private gopls.
+`scripts/scale_steady_mix.py` freezes answers and a seeded workload before
+timing. It separately exercises attachment, concurrent agent and editor
+requests, edits, an eleventh worktree and recovery. Each run records the
+client operations and the resources of the whole process tree.
+`scripts/scale_steady_mix_report.py` checks five alternating pairs for
+one workload and host. Keep every failure and the original freeze. A
+source build can establish performance for that revision. Package checks
+also require the archive and its expected SHA-256.
+
+`daemon install` and `daemon update` stage just the broker by default.
+Passing a backend and manifest selects the private backend explicitly.
 `TestNativeInstalledEngineWithoutBackend` covers the installed engine's MCP
 path and checks that update and rollback restore the selected sharing mode. Release
 bundles accept exactly the module-version replacements in `go.mod`, never a
@@ -160,6 +294,9 @@ serves every entry that the contract marks missing.
 
 The opt-in `mcp --hybrid` route shares the indexed navigation implementation
 and borrows a native keeper only for an eligible fallback or native tool call.
+If closing the request's client times out, the bridge retains the first
+cleanup timeout for shutdown. Later calls can still use the connection
+and acquire their own leases. Other release failures remain terminal.
 Run the [unified MCP](unified-mcp-contract.md) integration tests with
 `GOPLSD_TEST_PRIVATE_GOPLS` set to the qualified backend and
 `go test ./internal/service -run '^TestNative(Hybrid|SavedNavigation)'`.
@@ -453,6 +590,12 @@ After `prepare-source`, select a profile from
 python3 scripts/shared_index_oracle.py prepare-profile --prepared "$source" \
   --profile tools --go "$go" --directory "$profile" --timeout 600
 ```
+
+New campaign profiles pin the analysis SDK to Go 1.27.5. Prepare fresh
+scopes and capture their oracles with that SDK before calibration. The
+profile digest includes this pin. Older results retain their original
+SDK, profile, and oracle digests. Source manifests still describe the
+toolchain declarations in the pinned repositories.
 
 The command requires the profile's pinned SDK and creates a module cache in
 the new profile directory. It records the selected main module directories,
@@ -1176,6 +1319,17 @@ memory` disables it. These are separate cells. `--runtime-parent` (default
 keep both on a local disk, since tmpfs counts as memory. SIGTERM and SIGHUP
 stop the clients and remove the worktrees and their branches; an interrupted
 run is BLOCKED. The result records the host's memory and filesystem.
+
+To run the soak on an embedded build, supply `--engine --archive FILE
+--sha256 DIGEST --oracle-backend GOPLS --oracle-backend-manifest MANIFEST`
+in place of the three executable options in the native example below.
+The driver extracts the standalone broker into its own directory. Each
+sample checks the active binary against the archive and looks for unexpected
+gopls processes. A missing observation blocks qualification. A different
+binary or any native delegation fails it. Each store mode needs a separate
+reference for the same archive, SDK, oracle, and workload. The package smoke
+test covers startup, sampling, and shutdown in both modes. Only the complete
+two-hour run and its idle period provide evidence of sustained operation.
 
 Memory, process and snapshot series are judged per 30-minute cycle against an
 envelope frozen by `--write-envelope` from a reference run of the same plan
@@ -2326,6 +2480,23 @@ python3 scripts/acceptance_go_ethereum.py --prepared "$prepared" \
   --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
 ```
 
+To qualify the embedded engine on the same three profiles, replace the
+`--broker`, `--backend`, and `--backend-manifest` line in **both** commands
+with the following options.
+
+```sh
+  --engine --archive "$archive" --sha256 "$sha256" \
+  --oracle-backend "$backend" --oracle-backend-manifest "$backend_manifest" \
+```
+
+The driver verifies a clean standalone package and runs its broker in a
+directory of its own. Only the independent oracle uses the private gopls.
+The `engineChecks` records bind the running broker to the archive and check
+for a gopls child at the start and end of both service lifetimes. Strict
+indexing must still refuse both cgo profiles. Hybrid navigation must report
+`goplsd-engine` for their accepted probes and `shared-index` for pure Go.
+Freeze a new budget for this broker before measuring it.
+
 `scripts/acceptance_cilium.py` (#247) checks Cilium's vendored dependency
 graph and committed generated Go in one owned service. Pass the `linux-vendor`
 scope and oracle pair, prepared with `--native-preflight`. The profile is
@@ -2705,11 +2876,35 @@ literal paths lets the scanner verify a fully included subtree with directory
 attributes in bulk. It still traverses the ancestors of the included paths and
 verifies each subtree's directory identity and membership. A mismatch or a
 file in the recent modification window takes the ordinary filtered traversal.
+
+On macOS, a single unfiltered indexed checkout can repair its inventory
+after a save. On the first mismatch, one worker can hash a regular Go file
+of up to 1 MiB through its checked parent, within the remaining inventory
+budget. The scanner then checks the entire proposed inventory again,
+including the original directory identities and the new file contents
+under the usual recent-file rule. Only a successful second pass can reuse
+the tree layout. Other changes, including another changed source, take
+the ordinary scan. Run `TestCheckoutRechecksOneSavedSource` and
+`TestCheckoutEdit` on APFS to exercise both paths.
+
+On macOS, the first scan of a single read root can walk sibling entries
+concurrently. After the first 32 entries, up to six readers including the
+caller share the file and byte limits. Each reader checks files through the
+open parent directory. The caller waits for child reads before rechecking
+and closing their parent and combines all results before scanning explicit
+configuration paths. Run `BenchmarkScanExistingTreeCold` with
+`GOPLSD_WATCH_BENCH_ROOT` pointing to a disposable checkout to measure
+this step separately from Go package loading.
+
 Unfiltered checkouts with aliases can use the same bulk proof for ordinary
 subtrees. The scanner follows and verifies aliases through the usual rooted
 resolver. Large inventories can verify independent subtrees concurrently
 within a fixed worker limit. An unfiltered directory already covered by a
 deep read does not need a second traversal when named as an explicit input.
+The process parks at most 512 APFS directory descriptors across all
+checkouts. It reserves at least 1,024 slots from the soft limit. Each
+SDK launch briefly copies the table, so even descriptors closed on exec
+have a cost. A walk that cannot park a cursor closes it as usual.
 Before accepting a parked APFS directory descriptor, the scanner rechecks
 the live child name against its device, inode and metadata. If that check
 fails, it drops the other idle descriptors for this checkout. This avoids
@@ -2735,6 +2930,23 @@ go test ./internal/service -run SourceLinks
 
 `TestIndexedMCPSourceLinksMatchNative` in the last command compares definitions
 and references with gopls and skips without `GOPLSD_TEST_PRIVATE_GOPLS`.
+
+Requests using the same project registry wait in a local queue before
+acquiring the interprocess file lock. Each binding check reloads the
+registration under that lock. The transaction deadline covers both waits.
+
+A burst of indexed reads on one indexed or hybrid MCP connection can share
+one binding check. Serial calls can skip enrollment. Each read still has its
+own deadline, admission, and result validation. Native fallback verifies
+its own binding. `TestHybridBridgeSharesOnlyTheCurrentIndexCheck` covers the
+boundary between bursts and independent `go_*` calls.
+
+A client can refill its eight-call MCP window immediately after reading a
+response. The response ID is free by then, but the manager keeps its delivery
+pin until the write returns. The bridge waits for a free delivery slot under
+the new request's original deadline. The reader can still accept cancellation.
+`TestRefillDeliveryWindow` holds the write open after the client reads the
+response and checks both refill and cancellation.
 
 The registration digest binds project directory filters to retained routing
 evidence. An explicitly configured vendored workspace can also reuse routing
@@ -2776,10 +2988,17 @@ Dependencies and the Go SDK are observed when a context attaches and when
 `go.mod`, `go.sum`, or `go.work` changes. They are not scanned on every semantic
 request. Configuration changes create a new binding before a result can be
 published. A compatible source-only successor retains the qualified package
-graph and rebuilds only the affected package delta. If eager observation
-publishes that successor while a native read-only tool is in flight, the broker
-replays the tool once under the original request deadline. Proposal tools are
-never replayed automatically.
+graph and rebuilds only the affected package delta. A native read-only call
+can race a save. The broker retries a successful call once if a compatible
+successor was published or the final check itself discovers a source-only
+change with current external inputs. Both attempts use the original deadline
+and go through full refresh and validation. When that final check detects
+a save, the broker can also recompute a successful saved-file rename preview or
+diagnostics for explicitly named files. It requires the same context, backend
+epoch, client, profile, configuration, arguments and complete input and target
+fingerprints. It compares the entire result and edit preconditions after the
+new generation passes the ordinary checks. A difference, a second save or a
+failed call cannot deliver the old preview. No edit is applied.
 
 Worktrees are modeled as a shared content base plus checkout-local replacements
 and removals. During attach, Git establishes the selected tree and its delta
@@ -2815,8 +3034,14 @@ the target, directory filters, or the `go.work` file.
 
 The retained graph can also survive changes to frontend data outside its
 Go and embed inputs. Data-only links below `testdata` do not disqualify graph
-reuse. Links to Go inputs and uncertain embed changes still require fresh
-discovery. Publishing a successor still requires a complete current checkout
+reuse. In a checkout with direct links to sibling directories, an edit to
+an unrelated Go file can reuse that checkout's in-memory graph. The scanner
+records the directory links as well as the files reached through them.
+Both observations must agree on every link and include both directories.
+Changing either tree, moving a link, following a chain, or linking a Go
+source file requires fresh discovery. These directory links never qualify a
+graph for another checkout or a restart. Uncertain embed changes still need
+fresh discovery. Publishing a successor still requires a complete current checkout
 observation. With qualified header proofs, two complete observations can
 prove the same indexed generation when their differences leave every Go and
 embed input unchanged. The final successor check uses the successor's own
@@ -3013,12 +3238,6 @@ scopes retain provider discovery and the complete digest comparison. The
 [revision-reuse report](revision-digest-reuse.md) records the five-pair product
 result and isolated digest cost.
 
-On APFS a single checkout walk normally splits a large tree across up to
-four workers. When overlapping walks at that width would exceed GOMAXPROCS,
-a new eligible walk keeps its single root together. That lets it check
-more small directories from their parent's enumeration. Only the count of
-active walks is shared. Each walk checks its own checkout and explicit inputs.
-
 The Darwin verifier uses the same descriptor for `getattrlistbulk`, relative
 child opens and the final directory check. When a worker has at least three
 adjacent siblings under one parent in an ordinary checkout, it can reuse the
@@ -3026,12 +3245,44 @@ parent stream and device check. It opens each sibling without following links
 and rechecks the live name before closing it. The first unverified sibling
 goes through individual validation. A change of parent can start a new group.
 
-For a nested directory with one to six regular files, the parent enumeration
+For a nested directory with one to sixteen regular files, the parent enumeration
 can establish membership from the saved directory identity, generation and
 entry count. The worker checks every file relative to the parent with
 symlink traversal disabled. It checks the live directory binding and
 timestamps before and after the lookups. A missing attribute, recent edit
-or mismatch sends the directory through the ordinary walk. The
+or mismatch sends the directory through the ordinary walk.
+
+The ordinary checkout walk divides the tree into up to four partitions.
+An APFS checkout with at least 256 directories can start from one open
+root if two or more of its direct children each contain at least one
+subdirectory and 16 entries including the child itself. Workers take
+subtrees of at least 16 entries. The parent keeps its directory open
+until those workers finish, then rechecks its identity and timestamps.
+This keeps small leaves in their parent's enumeration and avoids separate
+opens at partition boundaries.
+
+If a bulk record for a Go file differs, a worker can flag that file for
+the single-edit check. After joining the workers, the caller reopens the
+file through its pinned parent. The failed walk supplies no proof. A new
+revision still requires a complete check of the successor. While any
+recorded file is inside the two-second reread window, a parallel request
+uses the original partitions so a byte check stays local to one partition.
+
+The scheduler budgets one parallel walk per four processors, with a
+minimum of one walk. Each branching walk uses its share of GOMAXPROCS
+up to six workers including the caller. Additional overlapping walks and
+periodic editor polls verify an eligible single-root checkout serially.
+If a request joins the poll before its scan starts, the batch uses the
+request policy. Later callers still wait for a fresh observation.
+Only the active walk count is shared. Each observation verifies its own
+root, descendants and explicit inputs, including the fallback checks for
+recent edits.
+The worker keeps no extra descriptor between requests.
+The worker checks the device and inode against the parent enumeration,
+opens directories without following symlinks, and checks mode, size,
+modification time and change time before returning. Parked cursors still
+require a live name check. Any native mismatch or unsupported layout
+rejects the proof and runs the portable subtree verifier. The
 [single-descriptor report](darwin-bulk-fd.md) records the CPU attribution,
 isolated scanner result, and five paired ten-agent product runs.
 
@@ -3162,7 +3413,19 @@ qualification then attests the five archives, the checksums, and the acceptance
 inventory. Publication verifies that provenance and uses those exact qualified
 bytes without rebuilding or signing again. The
 [release policy](releases.md) documents setup, rotation and the retained unsigned
-provenance; `scripts/macos_release.py` owns the native signing/verification stage.
+provenance. For a standalone package, the same signing and verification
+commands require [explicit engine mode](releases.md#standalone-macos-publisher-checks)
+and check just the broker. The regular CI smoke tests use unsigned standalone
+packages. On a manual default-branch qualification with both signing
+switches enabled, the runner uses `engine_upgrade_smoke.py --retain-release`.
+It verifies Apple evidence on macOS and repeats the CLI checks on the exact
+Linux and macOS binaries before installation. The collector compares the
+broker in each standalone ZIP with its native build before signing. It
+requires all four standalone targets together. The publishing workflow
+requires a separate [explicit choice](releases.md#publishing-a-release)
+that matches the qualified inventory. The installation tests check the installed digest,
+the running identity and, for signed packages, quarantine and notarization.
+Script tests simulate Apple responses without credentials.
 
 ## Toolchain and first run
 

@@ -2,9 +2,8 @@
 
 Issue [#341](https://github.com/go-extras/goplsd/issues/341) replaces native
 gopls with a shared semantic engine. Its first step freezes what that engine
-must provide. This document describes the frozen contract. It does not claim
-that any part of the replacement exists: every editor method, admitted
-command and native MCP tool is still served by native gopls.
+must provide. The contract compares the private v0.24 backend with the
+embedded v0.25 core selected by `serve --engine`.
 
 ## Baseline
 
@@ -56,7 +55,7 @@ reason.
 | Code action kinds | 36 | 0 | 0 | 26 | 10 |
 | Code lenses | 8 | 0 | 0 | 0 | 8 |
 | Inlay hints | 8 | 0 | 0 | 8 | 0 |
-| Settings | 48 | 0 | 2 | 44 | 2 |
+| Settings | 48 | 0 | 2 | 42 | 4 |
 | Analyzer diagnostics | 1 | 0 | 0 | 1 | 0 |
 
 Most shared entries belong to `goplsd-engine`, the gopls core embedded in
@@ -92,6 +91,15 @@ contract records each reason:
 - `window/showMessageRequest` and the `telemetryPrompt` setting. The baseline
   prompts only for telemetry, and goplsd turns that off.
 - The `vulncheck` setting, which goplsd forces to `Off`.
+- `moveType` and `moveDeclaration` controlled actions whose commands
+  goplsd refuses in both modes. The v0.24 backend accepts both options.
+  The v0.25 core removed both options and the Move Type action. It still
+  advertises Move Declaration and checks client dialog support.
+
+Before enabling the embedded engine, delete both move options from profile
+settings, editor initialization options and `workspace/configuration`
+responses. Even an explicit `false` triggers an `unexpected setting`
+message naming the option. The keeper treats this as a failed load.
 
 The upstream methods that gopls v0.24.0 leaves unimplemented, such as
 `textDocument/declaration` and `completionItem/resolve`, are not part of the
@@ -100,8 +108,8 @@ contract.
 ## Conformance
 
 `TestNativeSharedEngineBaseline` in `internal/service` covers each contract
-entry through goplsd against the qualified backend. It has 130 subtests, and
-each entry's conformance list names its subtest. The test:
+entry through goplsd against the qualified backend. Each entry's
+conformance list names its case. The test:
 
 - calls every native MCP tool with all optional tools enabled and checks
   that `go_vulncheck` is refused;
@@ -155,13 +163,12 @@ and that the earlier inventories did not list:
 
 ## Limits
 
-The harness checks that each operation answers with the expected kind of
-result on a small fixture. It does not compare a shared engine's results
-with native results; that differential work belongs to the later stages of
-#341. The settings case only checks that the backend accepted the frozen
-initialization options. The behavior of each passthrough setting remains
-for the profile and settings classification in stage 5. The resource and
-latency gates of #251 are not addressed here.
+The harness checks the result of each operation on a small fixture.
+`TestDifferentialSharedEngineBaseline` compares the recorded native and
+embedded answers. The settings case checks the frozen initialization
+options and both boolean values of each removed move option. It does
+not exercise every possible setting value or measure the resource and
+latency gates of #251.
 
 ## Refreshing the baseline
 

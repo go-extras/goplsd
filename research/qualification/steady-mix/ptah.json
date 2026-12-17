@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "corpus": "ptah",
+  "profile": {"goos": "linux", "goarch": "amd64", "cgo": false},
+  "indexEligible": true,
+  "navigation": [
+    {"file": "cmd/ptah/main.go", "anchor": "root.Execute()", "token": "Execute", "includeDeclaration": true},
+    {"file": "cmd/ptah-compat/main.go", "anchor": "root.ExecuteCommand(", "token": "ExecuteCommand", "includeDeclaration": true},
+    {"file": "internal/cli/root/root.go", "anchor": "func NewRootCommand(", "token": "NewRootCommand", "includeDeclaration": true},
+    {"file": "internal/cli/root/run.go", "anchor": "func RunContext(", "token": "RunContext", "includeDeclaration": true},
+    {"file": "core/query/query.go", "anchor": "type SelectBuilder ", "token": "SelectBuilder", "includeDeclaration": true},
+    {"file": "core/query/select.go", "anchor": "type ColumnRef ", "token": "ColumnRef", "includeDeclaration": true},
+    {"file": "migration/schemadiff/database.go", "anchor": "func CompareWithDatabase(", "token": "CompareWithDatabase", "includeDeclaration": true},
+    {"file": "migration/schemadiff/diagnostics.go", "anchor": "type Diagnostics ", "token": "Diagnostics", "includeDeclaration": true},
+    {"file": "engine/comparison.go", "anchor": "func (r *Runtime) CompareObjects(", "token": "CompareObjects", "includeDeclaration": true},
+    {"file": "migration/lint/config.go", "anchor": "func LoadConfig(", "token": "LoadConfig", "includeDeclaration": true},
+    {"file": "migration/lint/analysis.go", "anchor": "type Finding ", "token": "Finding", "includeDeclaration": true},
+    {"file": "internal/fsdurable/destination.go", "anchor": "type Destination ", "token": "Destination", "includeDeclaration": true}
+  ],
+  "search": ["NewRootCommand", "CompareWithDatabase", "LoadConfig", "SelectBuilder", "CompareObjects", "ExpectAbsent"],
+  "files": ["internal/cli/root/root.go", "core/query/query.go", "migration/schemadiff/diagnostics.go", "engine/comparison.go", "migration/lint/config.go", "internal/fsdurable/destination.go"],
+  "packages": ["ptah.run/internal/cli/root", "ptah.run/core/query", "ptah.run/migration/schemadiff", "ptah.run/engine", "ptah.run/migration/lint"],
+  "symbols": [
+    {"file": "migration/lint/config.go", "symbol": "LoadConfig"},
+    {"file": "engine/comparison.go", "symbol": "Runtime.CompareObjects"},
+    {"file": "core/query/select.go", "symbol": "ColumnRef"}
+  ],
+  "renames": [
+    {"file": "migration/schemadiff/database.go", "symbol": "CompareWithDatabase", "newName": "CompareWithDatabaseRenamed"},
+    {"file": "internal/fsdurable/destination.go", "symbol": "ExpectAbsent", "newName": "ExpectAbsentRenamed"}
+  ],
+  "editorFiles": ["internal/schemacensus/agreement.go", "internal/yqlparse/comment.go", "internal/embedpg/measure.go"],
+  "sources": {
+    "repository": "stokaro/ptah", "revision": "e4bfb85d0da1aa1ca4ab3090301e0517c48b6980", "module": "ptah.run",
+    "blobs": {
+      "cmd/ptah-compat/main.go": "e52be25a883fb5ed4d9df4655c1bb42dd649e45b",
+      "cmd/ptah/main.go": "3ca19fe93d65baf70df41c33b3b0995f0bc27fab",
+      "core/query/query.go": "fa6780322f436b3fe622c79c089a67513d8e54c3",
+      "core/query/select.go": "1b035345c0653793fbb8a4e19c9e64bae8a0769e",
+      "engine/comparison.go": "51cda73c1c5fd6fb0417e1eae0faa53963434b97",
+      "go.mod": "73c02b3849b0079cafb66f13896a7508e73748be",
+      "internal/cli/root/root.go": "8b04d0107c50390e695a135a2dea54f92bd648cc",
+      "internal/cli/root/run.go": "8690a48e85092cc10c58960fab32fa9fb91ddeea",
+      "internal/embedpg/measure.go": "3a959fa6288f834cd1b7da01064ed998cdffb52f",
+      "internal/fsdurable/destination.go": "c5a84f879d9df6eecac1e426445593669ab041bb",
+      "internal/schemacensus/agreement.go": "c5726ce44866dc155282447cd19dcf945d016dce",
+      "internal/yqlparse/comment.go": "c3ab93e6dc72939aabdc169d21634f52e56c8ead",
+      "migration/lint/analysis.go": "d5c76010b865838dd88f2dd12951c00fce845f0c",
+      "migration/lint/config.go": "025e616d3e8a9483e00b2e5e0dd797c75854551b",
+      "migration/schemadiff/database.go": "4ea9a17b2e9dcc3f906b60b71b4b0baa1d23d0b9",
+      "migration/schemadiff/diagnostics.go": "ea35f8d6411fc9b05b9db6325acc848144e14a2e"
+    }
+  }
+}

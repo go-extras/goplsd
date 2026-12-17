@@ -48,6 +48,7 @@ type Spec struct {
 	Environment        []string       `json:"-"`
 	LaunchEnvironment  []string       `json:"-"`
 	GoExecutable       string         `json:"-"`
+	GoVersion          string         `json:"-"`
 	Configuration      map[string]any `json:"-"`
 }
 
@@ -183,6 +184,16 @@ func DefaultOptions() Options {
 		MaxRecoveryAttempts: 3, RecoveryBackoff: 100 * time.Millisecond}
 }
 
+// SharedOptions reserves room for the editor and agent contexts of ten
+// worktrees and the next worktree arriving while they are still active.
+// Match the limits used by the shared analysis qualification workload.
+func SharedOptions() Options {
+	opt := DefaultOptions()
+	opt.MaxContexts = 24
+	opt.MaxInitializations = 6
+	return opt
+}
+
 // Metadata describes the bound generation and its accepted disk observation.
 // Fresh means the result was verified against disk. Snapshot reads can require
 // a published version and report it without making a fresh disk observation.
@@ -245,6 +256,7 @@ type Status struct {
 	WatcherFailures       uint64          `json:"watcherFailures"`
 	IndexedInventoryScans uint64          `json:"indexedInventoryScans"`
 	IndexedInventorySeeds uint64          `json:"indexedInventorySeeds"`
+	NativeInventorySeeds  uint64          `json:"nativeInventorySeeds"`
 	IndexedProofAttempts  uint64          `json:"indexedProofAttempts"`
 	IndexedCohortWaits    uint64          `json:"indexedCohortWaits"`
 	IndexedCohortJoins    uint64          `json:"indexedCohortJoins"`

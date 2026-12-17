@@ -3,8 +3,12 @@ package manager
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -61,6 +65,80 @@ func TestNativeRefreshUsesRetainedObservationForSubscriptionFence(t *testing.T) 
 	}
 	if got := scans.Load(); got != 2 {
 		t.Fatalf("inventory observations = %d, want admission and subscription fences", got)
+	}
+}
+
+type inventoryTestSession struct {
+	Session
+	checkoutOnly bool
+	checks       atomic.Int32
+}
+
+func (s *inventoryTestSession) CheckoutOnly() bool { return s.checkoutOnly }
+
+func (s *inventoryTestSession) SnapshotCurrent(ctx context.Context) (bool, error) {
+	s.checks.Add(1)
+	return ctx.Err() == nil, ctx.Err()
+}
+
+func TestNativeAdmissionSharesOnlyCheckoutObservations(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		local bool
+		scans int32
+	}{
+		{"checkout", true, 2},
+		{"external", false, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			m := newTestManager(t, &fakeFactory{register: true}, nil)
+			lease := acquire(t, m, fixture(t, "native-preflight"), "client")
+			e := lease.entry
+			e.nativeInventory.Close()
+			var scans atomic.Int32
+			m.mu.Lock()
+			s := &inventoryTestSession{Session: e.session, checkoutOnly: tt.local}
+			e.session = s
+			inputs := e.inventory
+			e.nativeInventory = watch.NewObservation(func(context.Context) (watch.Snapshot, error) {
+				scans.Add(1)
+				return inputs, nil
+			})
+			m.mu.Unlock()
+			_, _, err := search(t, lease)
+			c.Assert(err, qt.IsNil)
+			// Both routes still validate after the native result.
+			c.Assert(scans.Load(), qt.Equals, tt.scans)
+			c.Assert(s.checks.Load(), qt.Equals, int32(2))
+		})
+	}
+}
+
+func TestNativeSweepSharesObservationUntilDelivery(t *testing.T) {
+	m := newTestManager(t, &fakeFactory{register: true}, nil)
+	lease := acquire(t, m, fixture(t, "native-sweep"), "client")
+	e := lease.entry
+	e.nativeInventory.Close()
+	var scans atomic.Int32
+	e.nativeInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+		scans.Add(1)
+		return watch.Scan(ctx, e.watchOptions)
+	})
+	m.sweep()
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("idle sweep made %d observations, want one", got)
+	}
+	if err := os.WriteFile(filepath.Join(e.spec.Root, "new.go"), []byte("package p\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.sweep()
+	if got := scans.Load(); got != 3 {
+		t.Fatalf("after a notification got %d observations, want three including the delivery fence", got)
+	}
+	m.sweep()
+	if got := scans.Load(); got != 4 {
+		t.Fatalf("unchanged sweep after delivery brought the total to %d, want four", got)
 	}
 }
 

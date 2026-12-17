@@ -594,6 +594,54 @@ func TestCallCohortFollowerRetriesCanceledLeaderCheck(t *testing.T) {
 	c.Assert(checks.Load(), qt.Equals, int32(2))
 }
 
+func TestHybridBridgeSharesOnlyTheCurrentIndexCheck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		var checks atomic.Int32
+		router := &testRouter{bindingCheck: func(context.Context) error {
+			checks.Add(1)
+			return nil
+		}}
+		session, _ := connectTest(t, router, Selection{Root: "/hybrid", Hybrid: true}, nil)
+		names := []string{"goplsd_definition", "goplsd_references", "goplsd_index_batch"}
+		results := make(chan error, maxCalls)
+		send := func(name string) {
+			_, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name})
+			results <- err
+		}
+
+		// A full burst releases immediately, even when it mixes tool names.
+		start := time.Now()
+		for i := range maxCalls {
+			go send(names[i%len(names)])
+		}
+		for range maxCalls {
+			c.Assert(<-results, qt.IsNil)
+		}
+		c.Assert(time.Since(start), qt.Equals, time.Duration(0))
+		c.Assert(checks.Load(), qt.Equals, int32(1))
+
+		// An unrelated native call in a partial burst has its own check
+		// and finishes before the navigation calls leave enrollment.
+		for _, name := range names {
+			go send(name)
+		}
+		synctest.Wait()
+		c.Assert(checks.Load(), qt.Equals, int32(1))
+		send("go_native")
+		c.Assert(<-results, qt.IsNil)
+		c.Assert(time.Since(start), qt.Equals, time.Duration(0))
+		c.Assert(checks.Load(), qt.Equals, int32(2))
+		for range names {
+			c.Assert(<-results, qt.IsNil)
+		}
+		c.Assert(time.Since(start), qt.Equals, hybridCallCohortWindow)
+		c.Assert(checks.Load(), qt.Equals, int32(3))
+		c.Assert(int(router.calls.Load()), qt.Equals, maxCalls+len(names)+1)
+	})
+}
+
 func TestIndexedBridgeRetriesBindingCheckAfterLeaderCancellation(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)

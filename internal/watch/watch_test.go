@@ -189,6 +189,48 @@ func TestInventoryBoundsFiltersNestedRootsAndSymlinks(t *testing.T) {
 	})
 }
 
+func TestStartupRegistrationRechecksPlanAndReleasesIt(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	old := time.Now().Add(-time.Hour)
+	for i := range minimumParallelReuseEntries {
+		name := filepath.Join(root, fmt.Sprintf("f%d.go", i))
+		write(t, name, "package p\n")
+		c.Assert(os.Chtimes(name, old, old), qt.IsNil)
+	}
+	options, err := Pin(testOptions(root))
+	c.Assert(err, qt.IsNil)
+	before, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	set, err := New(options)
+	c.Assert(err, qt.IsNil)
+	defer set.Close()
+	drop := set.SeedStartup(before)
+	c.Assert(set.startup != nil, qt.Equals, parallelReuseSupported())
+	drop()
+	c.Assert(set.startup, qt.IsNil)
+
+	drop = set.SeedStartup(before)
+	name := filepath.Join(root, "first.go")
+	write(t, name, "package first\n")
+	raw := json.RawMessage(`{"watchers":[{"globPattern":"**/*.go"}]}`)
+	c.Assert(set.Register("go", raw), qt.IsNil)
+	c.Assert(set.startup, qt.IsNil)
+	drop()
+	first := set.registrations["go"].baseline
+	c.Assert(first.Revision, qt.Not(qt.Equals), before.Revision)
+	if parallelReuseSupported() {
+		c.Assert(first.HashedBytes, qt.Equals, int64(len("package first\n")))
+	}
+	write(t, name, "package changed\n")
+	var got []Event
+	c.Assert(set.Poll(t.Context(), func(_ context.Context, events []Event) error {
+		got = events
+		return nil
+	}), qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []Event{{PathURI(name), Changed}})
+}
+
 func TestSubscriptionsRegisterRetryDeliveryAndUnregister(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()
@@ -224,6 +266,62 @@ func TestSubscriptionsRegisterRetryDeliveryAndUnregister(t *testing.T) {
 	calls := 0
 	c.Assert(set.Poll(t.Context(), func(context.Context, []Event) error { calls++; return nil }), qt.IsNil)
 	c.Assert(calls, qt.Equals, 0)
+}
+
+func TestPollObservedRetainsChangesMadeDuringDelivery(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	first, second := filepath.Join(root, "first.go"), filepath.Join(root, "second.go")
+	write(t, first, "package initial\n")
+	write(t, second, "package initial\n")
+	options := testOptions(root)
+	set, err := New(options)
+	c.Assert(err, qt.IsNil)
+	defer set.Close()
+	scans := 0
+	observe := func(ctx context.Context) (Snapshot, error) {
+		scans++
+		return Scan(ctx, options)
+	}
+	unexpected := func(context.Context, []Event) error { return errors.New("unexpected delivery") }
+	initial, err := set.PollObserved(t.Context(), observe, unexpected)
+	c.Assert(err, qt.IsNil)
+	c.Assert(scans, qt.Equals, 1)
+	c.Assert(initial.Revision, qt.Not(qt.Equals), "")
+	c.Assert(set.Register("go", json.RawMessage(`{"watchers":[{"globPattern":"**/*.go"}]}`)), qt.IsNil)
+	same, err := set.PollObserved(t.Context(), observe, unexpected)
+	c.Assert(err, qt.IsNil)
+	c.Assert(same.Revision, qt.Equals, initial.Revision)
+	c.Assert(scans, qt.Equals, 2)
+
+	write(t, first, "package first\n")
+	lost := errors.New("delivery failed")
+	var got []Event
+	_, err = set.PollObserved(t.Context(), observe, func(_ context.Context, events []Event) error {
+		got = events
+		return lost
+	})
+	c.Assert(err, qt.ErrorIs, lost)
+	c.Assert(got, qt.DeepEquals, []Event{{PathURI(first), Changed}})
+	c.Assert(scans, qt.Equals, 3)
+	got = nil
+	seen, err := set.PollObserved(t.Context(), observe, func(_ context.Context, events []Event) error {
+		got = events
+		write(t, second, "package second\n")
+		return nil
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []Event{{PathURI(first), Changed}})
+	c.Assert(scans, qt.Equals, 5)
+	now, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(seen.Revision, qt.Equals, now.Revision)
+	got = nil
+	c.Assert(set.Poll(t.Context(), func(_ context.Context, events []Event) error {
+		got = events
+		return nil
+	}), qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []Event{{PathURI(second), Changed}})
 }
 
 func TestSubscriptionPollSnapshotUsesSuppliedObservation(t *testing.T) {

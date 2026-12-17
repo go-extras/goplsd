@@ -368,7 +368,7 @@ class Peer:
 
 
 @contextmanager
-def process(argv, env, cwd, role, sampler, stderr_path=None):
+def process(argv, env, cwd, role, sampler, stderr_path=None, *, join_reader=None):
     log_file = stderr_path.open("w+b") if stderr_path else tempfile.TemporaryFile()
     with log_file as log, subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, start_new_session=True) as proc:
         if sampler:
@@ -382,7 +382,10 @@ def process(argv, env, cwd, role, sampler, stderr_path=None):
                 raise RuntimeError(f"{exc}; {role}: {raw.strip()}") from exc
             raise
         finally:
-            proc.stdin.close()
+            # A background reader may still be replying on stdin. Leave both
+            # pipes open until it has seen EOF and exited, even on failure.
+            if join_reader is None:
+                proc.stdin.close()
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
@@ -394,6 +397,8 @@ def process(argv, env, cwd, role, sampler, stderr_path=None):
                     proc.wait(timeout=5)
             if sampler:
                 sampler.exited(proc.pid, role)
+            if join_reader is not None:
+                join_reader()
 
 
 def stop_process(proc, force=False):
@@ -433,9 +438,11 @@ def profile(root):
 
 
 @contextmanager
-def lsp(args, env, root, mode, runtime, sampler, stderr_path=None, profile_env=None):
+def lsp(args, env, root, mode, runtime, sampler, stderr_path=None, profile_env=None, *, editor_peer=None):
     env = dict(env, **(profile(root) if profile_env is None else profile_env))
     if mode in ("transient", "retained"):
+        if editor_peer is not None:
+            raise ValueError("the background editor requires a dedicated process")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(args.timeout)
             conn.connect(str(runtime / "stock.sock"))
@@ -448,8 +455,17 @@ def lsp(args, env, root, mode, runtime, sampler, stderr_path=None, profile_env=N
     if mode == "broker":
         argv = [str(args.broker), "lsp", "--root", str(root), "--runtime-dir", str(runtime)]
         role = "client"
-    with process(argv, env, root, role, sampler, stderr_path=stderr_path) as proc:
-        peer = Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout)
+    peer = None
+
+    def join_reader():
+        if peer is not None:
+            peer.reader_thread.join(timeout=10)
+            if peer.reader_thread.is_alive():
+                raise TimeoutError("editor reader did not stop after the process exited")
+
+    with process(argv, env, root, role, sampler, stderr_path=stderr_path,
+                 join_reader=join_reader if editor_peer else None) as proc:
+        peer = (editor_peer or Peer)(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout)
         yield peer
         peer.close()
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -281,6 +282,62 @@ func TestRegistryProcessHelper(t *testing.T) {
 	p.Name = "updated"
 	_, err = r.Update(t.Context(), p.ID, p.Revision, p.Config)
 	c.Assert(err, qt.IsNil)
+}
+
+func TestRegistryHandsOffToLocalReadersWithoutPolling(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		r, _ := registryFixture(t)
+		p, err := r.Add(t.Context(), Config{Root: t.TempDir()})
+		c.Assert(err, qt.IsNil)
+
+		type lookup struct {
+			project Project
+			err     error
+		}
+		const readers = 8
+		results := make(chan lookup, readers)
+		replace := r.replace
+		r.replace = func(root *os.Root, name string) error {
+			// Park a burst of readers behind a real, unpublished update.
+			ctx, cancel := context.WithCancel(t.Context())
+			canceled := make(chan error, 1)
+			go func() {
+				_, err := r.List(ctx)
+				canceled <- err
+			}()
+			for range readers {
+				go func() {
+					current, err := r.Get(t.Context(), p.ID)
+					results <- lookup{current, err}
+				}()
+			}
+			synctest.Wait()
+			cancel()
+			synctest.Wait()
+			select {
+			case err := <-canceled:
+				c.Check(failureCode(t, err), qt.Equals, contract.CodeCancelled)
+			default:
+				t.Error("canceled reader still waiting for the writer")
+			}
+			c.Check(results, qt.HasLen, 0)
+			return replace(root, name)
+		}
+
+		p.Name = "updated"
+		start := time.Now()
+		updated, err := r.Update(t.Context(), p.ID, p.Revision, p.Config)
+		c.Assert(err, qt.IsNil)
+		for range readers {
+			got := <-results
+			c.Assert(got.err, qt.IsNil)
+			c.Assert(got.project, qt.DeepEquals, updated)
+		}
+		// In the test bubble only an actual timer wait advances the clock.
+		c.Assert(time.Since(start), qt.Equals, time.Duration(0))
+	})
 }
 
 func TestRegistryHeldLockHonorsDeadlineAndLeavesPriorState(t *testing.T) {

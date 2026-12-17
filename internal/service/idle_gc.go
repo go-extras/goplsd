@@ -1,0 +1,76 @@
+package service
+
+import (
+	"context"
+	"runtime"
+	"runtime/debug"
+	"time"
+
+	"github.com/go-extras/goplsd/internal/engine"
+)
+
+// Sample only the generation counters. Idle decisions do not require
+// copying the full set of projects or refreshing their last-use times.
+type idleGeneration struct {
+	disk, editor uint64
+}
+
+func (s *Service) idleGeneration() (idleGeneration, bool) {
+	s.mu.Lock()
+	busy := s.operations != 0 || s.upgrading || s.shutdownStarted
+	s.mu.Unlock()
+	if busy {
+		return idleGeneration{}, false
+	}
+	disk, idle := s.manager.IdleGeneration()
+	if !idle {
+		return idleGeneration{}, false
+	}
+	editors, idle := s.editors.IdleGeneration()
+	return idleGeneration{disk, editors}, idle
+}
+
+// Wait for two matching idle samples so a reconnect or a burst of short
+// sessions can reuse the heap. Idle services can stop allocating before the
+// runtime collects the last workspace. Pay for reclamation just once per
+// generation, outside every admission lock. A new request may start at any
+// time, so reclamation must be safe with live sessions.
+const idleSampleInterval = 15 * time.Second
+
+func reclaimIdleMemory(ctx context.Context, sample func() (idleGeneration, bool), release func()) {
+	ticker := time.NewTicker(idleSampleInterval)
+	defer ticker.Stop()
+	var candidate, reclaimed idleGeneration
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		now, idle := sample()
+		if !idle || now == reclaimed {
+			candidate = idleGeneration{}
+			continue
+		}
+		if now != candidate {
+			candidate = now
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		release()
+		reclaimed = now
+	}
+}
+
+func releaseIdleMemory() {
+	engine.ReleaseIdleMemory()
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		// The first collection moves cached scratch buffers into the
+		// sync.Pool victim caches. Let the collection in FreeOSMemory
+		// discard those buffers before it releases the idle pages.
+		runtime.GC()
+	}
+	debug.FreeOSMemory()
+}

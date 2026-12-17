@@ -77,6 +77,16 @@ func (s *scanner) walkResolved(parent *os.Root, name, logical, physical string, 
 	}
 	if resolver.links != links {
 		s.result.HasAliases = true
+		if !location.file || GoInputName(filepath.Base(logical)) {
+			target := ""
+			if !location.file && physical == logical && links == 0 && resolver.links == 1 &&
+				len(resolver.observations) == 2 && resolver.observations[0].name == name &&
+				resolver.observations[0].target == filepath.Base(location.physical) &&
+				filepath.Dir(logical) == filepath.Dir(location.physical) {
+				target = location.physical
+			}
+			s.result.recordGoLink(logical, target)
+		}
 		s.result.GoAliases = s.result.GoAliases || GoInputName(filepath.Base(logical)) ||
 			!location.file && !s.insideTestdata(logical)
 	}

@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "corpus": "small",
+  "profile": {"goos": "linux", "goarch": "amd64", "cgo": false},
+  "indexEligible": true,
+  "navigation": [
+    {"file": "client/client.go", "anchor": "api.Lookup(value)", "token": "Lookup", "includeDeclaration": true},
+    {"file": "other/lookup.go", "anchor": "func Lookup(", "token": "Lookup", "includeDeclaration": true}
+  ],
+  "search": ["Lookup", "Call", "Value"],
+  "files": ["api/lookup.go", "client/client.go", "other/lookup.go"],
+  "packages": ["example.test/indexfixture/api", "example.test/indexfixture/client"],
+  "symbols": [{"file": "api/lookup.go", "symbol": "Lookup"}],
+  "renames": [{"file": "other/lookup.go", "symbol": "Lookup", "newName": "LookupOther"}],
+  "editorFiles": ["tagged/selected.go"]
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/go-extras/goplsd/internal/cgocompiler"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
+	"github.com/go-extras/goplsd/internal/golaunch"
 	"github.com/go-extras/goplsd/internal/keeper"
 )
 
@@ -149,7 +150,7 @@ func checkCompiler(parent context.Context, goExecutable, root string, environmen
 	cmd := exec.CommandContext(ctx, goExecutable, "env", "-json", "CC")
 	cmd.Dir, cmd.Env = root, slices.Clone(environment)
 	cmd.WaitDelay = time.Second
-	output, err := cmd.Output()
+	output, err := golaunch.Output(ctx, cmd)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -189,6 +190,19 @@ func (b *boundedOutput) Write(data []byte) (int, error) {
 }
 
 func validatePackages(parent context.Context, goExecutable, root string, environment, flags []string, overlay string) (int, bool, error) {
+	return validatePattern(parent, goExecutable, root, environment, flags, overlay, "./...")
+}
+
+// ProbeMainModule runs the speculative check for a single pure-Go module
+// with GOWORK=off. The work selector can omit malformed packages. Its result
+// is usable only with independent confirmation of the entire local pattern
+// by the engine on the same initial snapshot.
+func ProbeMainModule(ctx context.Context, goExecutable, root string, environment []string) bool {
+	count, cgo, err := validatePattern(ctx, goExecutable, root, environment, []string{"-mod=readonly"}, "", "work")
+	return err == nil && count > 0 && !cgo
+}
+
+func validatePattern(parent context.Context, goExecutable, root string, environment, flags []string, overlay, pattern string) (int, bool, error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	args := []string{"list", "-e", "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles"}
@@ -196,7 +210,7 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 	if overlay != "" {
 		args = append(args, "-overlay="+overlay)
 	}
-	args = append(args, "./...")
+	args = append(args, pattern)
 	// #nosec G204 G702 -- The resolved profile selects an absolute Go executable;
 	// arguments are passed directly, with no shell or automatic dependency fetch.
 	cmd := exec.CommandContext(ctx, goExecutable, args...)
@@ -205,7 +219,7 @@ func validatePackages(parent context.Context, goExecutable, root string, environ
 	diagnostics := &boundedOutput{maximum: 64 << 10, cancel: cancel}
 	cmd.Stdout, cmd.Stderr = output, diagnostics
 	cmd.WaitDelay = time.Second
-	err := cmd.Run()
+	err := golaunch.Run(ctx, cmd)
 	if output.exceeded || diagnostics.exceeded {
 		return 0, false, errors.New("package loading output limit exceeded")
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
+	"github.com/go-extras/goplsd/internal/golaunch"
 	"github.com/go-extras/goplsd/internal/gosdk"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/safefs"
@@ -106,7 +107,7 @@ func runCommand(parent context.Context, executable, directory string, environmen
 	cmd.WaitDelay = time.Second
 	stdout, stderr := &boundedBuffer{limit: commandLimit}, &boundedBuffer{limit: 8192}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); err != nil {
+	if err := golaunch.Run(ctx, cmd); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

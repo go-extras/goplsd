@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/gocommandguard"
+	"github.com/go-extras/goplsd/internal/golaunch"
 	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -601,7 +602,7 @@ func runGoList(ctx context.Context, goPath, root string, environment, arguments 
 	var stderr = limitedOutput{max: 8192, truncate: slices.Contains(arguments, "-n")}
 	command.Stdout, command.Stderr = &stdout, &stderr
 	command.WaitDelay = time.Second
-	err := command.Run()
+	err := golaunch.Run(ctx, command)
 	stats.elapsed(stage, commandStart)
 	if err != nil {
 		if cancelled := ctx.Err(); cancelled != nil {

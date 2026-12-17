@@ -11,7 +11,9 @@ import (
 )
 
 const (
-	maximumRetainedCheckoutCursors  = 3072
+	// macOS copies the broker's descriptor table on each SDK launch.
+	// Balance saved openat calls against that cost across all worktrees.
+	maximumRetainedCheckoutCursors  = 512
 	checkoutCursorDescriptorReserve = 1024
 )
 

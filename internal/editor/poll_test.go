@@ -306,7 +306,7 @@ func TestEditorPollAttributesNativeFenceTimeoutWithoutLosingOverlay(t *testing.T
 	c.Assert(os.WriteFile(path, []byte("package changed\n"), 0o600), qt.IsNil)
 
 	polled := make(chan error, 1)
-	go func() { polled <- s.pollOnce(t.Context()) }()
+	go func() { polled <- s.pollOnce(t.Context(), periodicRefresh) }()
 	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "workspace/didChangeWatchedFiles")
 	fence := receive(t, f.backend, f.backendReader)
 	c.Assert(fence.Method, qt.Equals, "gopls/sessions")
@@ -362,7 +362,7 @@ func TestEditorPollReportsLinkedFilesUnderTheirLinkName(t *testing.T) {
 
 	polled := make(chan error, 1)
 	c.Assert(os.WriteFile(target, []byte("package edited\n"), 0o600), qt.IsNil)
-	go func() { polled <- s.pollOnce(t.Context()) }()
+	go func() { polled <- s.pollOnce(t.Context(), periodicRefresh) }()
 	changed := receive(t, f.backend, f.backendReader)
 	c.Assert(changed.Method, qt.Equals, "workspace/didChangeWatchedFiles")
 	var params struct {

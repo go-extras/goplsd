@@ -94,6 +94,7 @@ type compilerCall struct {
 	Generated     []compilerWorkFile
 	GeneratedDirs []string `json:",omitempty"`
 	Confirmed     bool
+	Search        [32]byte `json:",omitzero"`
 	Link          bool
 	Preprocessed  *preprocessorObservation `json:",omitempty"`
 	Assembly      *objectObservation       `json:",omitempty"`
@@ -115,20 +116,44 @@ func (f compilerFile) sizeLimit() int64 {
 	return maxCompilerInput
 }
 
+// cmd/go.gccToolID executes only the first word of CC, CXX or FC. It
+// therefore omits the adapter arguments when asking for the version.
+// A failed lookup isn't cached and is repeated for every dependent
+// package. Forward just this read-only probe to the original executable,
+// exactly as Go would, without recording a compilation.
+func compilerProbe(args []string) string {
+	if len(args) != 5 || args[0] != "-###" || args[1] != "-x" || args[3] != "-c" || args[4] != "-" {
+		return ""
+	}
+	switch args[2] {
+	case "c":
+		return "CC"
+	case "c++":
+		return "CXX"
+	case "f95":
+		return "FC"
+	}
+	return ""
+}
+
 // runCompiler handles a compiler command from a private engine build cache.
 // Preamble and translation-unit compilation actions consume a dependency
 // proof. Other calls keep their original arguments and streams.
 func runCompiler(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, bool) {
-	if len(args) < 2 || args[0] != compilerAdapter {
-		return 0, false
-	}
-	variable := args[1]
-	switch variable {
-	case "CC", "CXX", "FC":
-	case "FC-gfortran":
-		variable = "FC"
-	default:
-		return 0, false
+	variable := compilerProbe(args)
+	isProbe := variable != ""
+	if !isProbe {
+		if len(args) < 2 || args[0] != compilerAdapter {
+			return 0, false
+		}
+		variable = args[1]
+		switch variable {
+		case "CC", "CXX", "FC":
+		case "FC-gfortran":
+			variable = "FC"
+		default:
+			return 0, false
+		}
 	}
 	key := compilerKey + "_" + variable
 	setting := os.Getenv(key)
@@ -141,7 +166,7 @@ func runCompiler(ctx context.Context, args []string, stdin io.Reader, stdout, st
 		return compilerFailure(stderr), true
 	}
 	dir, err := os.Getwd()
-	if err != nil || markUsed(config.Directory) != nil {
+	if err != nil || (!isProbe && markUsed(config.Directory) != nil) {
 		return compilerFailure(stderr), true
 	}
 	environment := slices.DeleteFunc(os.Environ(), func(entry string) bool {
@@ -150,6 +175,10 @@ func runCompiler(ctx context.Context, args []string, stdin io.Reader, stdout, st
 	})
 	if config.Original != "" {
 		environment = append(environment, variable+"="+config.Original)
+	}
+	if isProbe {
+		call := compilerCall{Dir: dir, Environment: environment}
+		return compilerExit(call.command(ctx, config.Command[:1], args), stdin, stdout, stderr), true
 	}
 	call := compilerCall{Dir: dir, Args: args[2:], Environment: environment}
 	if variable == "FC" {
@@ -179,7 +208,7 @@ func runCompiler(ctx context.Context, args []string, stdin io.Reader, stdout, st
 			return compilerFailure(stderr), true
 		}
 	}
-	if call.preprocesses(config.WorkDir) {
+	if call.preprocesses(config.WorkDir, config.Command) {
 		if _, defined := os.LookupEnv("SOURCE_DATE_EPOCH"); !defined {
 			// Use the compiler action's start time for date and time
 			// macros in both its actual input and later proofs.
@@ -314,18 +343,15 @@ func (c *compilerCall) runObserved(ctx context.Context, config compilerConfig, s
 	// Keep an unconfirmed record even when the proof cannot be assembled.
 	// A failed adapter must not leave the session with an empty proof.
 	defer func() {
-		if err := recordObservation(config.Directory, c.forReplay(config.WorkDir), maxCompilerRecord); err != nil {
+		if err := compilerJournal.record(config.Directory, c.forReplay(config.WorkDir)); err != nil {
 			exit = compilerFailure(stderr)
 		}
 	}()
 	if err := c.observeDriverTools(ctx, config); err != nil {
 		return compilerFailure(stderr)
 	}
-	inputs, err := c.compilerInputs(ctx, config.Command, c.source(), config.WorkDir)
+	inputs, err := c.observeInputs(ctx, config)
 	if err != nil {
-		return compilerFailure(stderr)
-	}
-	if err := c.observeDependencies(ctx, config.WorkDir, inputs.paths); err != nil {
 		return compilerFailure(stderr)
 	}
 	// Ask the real compiler action to emit its own dependency file. A
@@ -357,7 +383,6 @@ func (c *compilerCall) runObserved(ctx context.Context, config compilerConfig, s
 	} else {
 		status = compilerExit(c.command(ctx, config.Command, flags), bytes.NewReader(c.Input), stdout, stderr)
 	}
-	c.Preprocessed = inputs.processed
 	c.Confirmed = ctx.Err() == nil && c.confirmSelection(ctx, config, path, inputs.paths, status) &&
 		workFilesCurrent(ctx, config.WorkDir, c.Generated) &&
 		c.confirmDriverTools(ctx, config.Command)
@@ -560,6 +585,9 @@ func (f compilerFile) stillBound() bool {
 		_, err := os.Stat(f.Path)
 		return errors.Is(err, os.ErrNotExist)
 	}
+	if f.Physical == f.Path && safefs.IsDirectPath(f.Path) {
+		return true
+	}
 	physical, err := filepath.EvalSymlinks(f.Path)
 	return err == nil && physical == f.Physical
 }
@@ -579,13 +607,71 @@ func (f compilerFile) current(ctx context.Context) bool {
 // for journals sharing a private Go work directory must be serialized while
 // they restore its generated inputs.
 func CompilerCurrent(ctx context.Context, directory string, compiler []string) (bool, error) {
+	return (*CompilerVerifier)(nil).Current(ctx, directory, compiler)
+}
+
+// CompilerVerifier belongs to one session's compiler. The owner serializes
+// Current with all other compiler replays that share its private work files.
+type CompilerVerifier struct {
+	proof  *compilerSelection
+	replay []string // journal records requiring a full replay even on a hit
+}
+
+// A failed preprocessor, for example, can omit its dependency report.
+// Replay each action without a complete proof on every use, independently
+// of the actions for which the input and search checks are sufficient.
+func (v *CompilerVerifier) carry(ctx context.Context, name string, call compilerCall) bool {
+	if v == nil {
+		return false
+	}
+	if !v.proof.capture(ctx, call) {
+		v.replay = append(v.replay, name)
+		return false
+	}
+	return v.proof.carried(call)
+}
+
+// Current runs the same journal and input checks as CompilerCurrent. On
+// supported filesystems it can retain verified compiler observations while
+// the toolchain, input generations and search candidates remain unchanged.
+func (v *CompilerVerifier) Current(ctx context.Context, directory string, compiler []string) (bool, error) {
 	workDir := compilerWorkDir(directory)
-	return verifyJournal(ctx, directory, func(root *os.Root, names []string) (bool, error) {
-		return compilerRecordsCurrent(ctx, root, names, compiler, workDir)
+	return compilerJournal.verify(ctx, directory, func(root *os.Root, names []string) (bool, error) {
+		var next *CompilerVerifier
+		if v != nil {
+			if v.proof != nil && v.proof.matches(ctx, root, names, compiler) {
+				if len(v.replay) == 0 {
+					return true, nil
+				}
+				// The compiler may have run for some time. Check the
+				// retained part again before accepting the entire journal.
+				ok, err := compilerRecordsCurrent(ctx, root, v.replay, compiler, workDir, nil)
+				if !ok || err != nil {
+					return false, err
+				}
+				return v.proof.matches(ctx, root, names, compiler), ctx.Err()
+			}
+			*v = CompilerVerifier{}
+			if proof := newCompilerSelection(ctx, root, names, compiler, workDir); proof != nil {
+				next = &CompilerVerifier{proof: proof}
+			}
+		}
+		ok, err := compilerRecordsCurrent(ctx, root, names, compiler, workDir, next)
+		if ok && err == nil && next != nil && len(next.replay) < len(names) {
+			if !next.proof.matches(ctx, root, names, compiler) {
+				if next.proof.requiresFence() {
+					return compilerRecordsCurrent(ctx, root, names, compiler, workDir, nil)
+				}
+				return true, nil
+			}
+			next.proof.releaseSources()
+			*v = *next
+		}
+		return ok, err
 	})
 }
 
-func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler []string, workDir string) (bool, error) {
+func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler []string, workDir string, next *CompilerVerifier) (bool, error) {
 	files := make(map[compilerFile]struct{})
 	var objectReplays []string
 	check := func(name string, deferReplay bool) (bool, error) {
@@ -603,6 +689,15 @@ func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler 
 		}
 		if deferReplay && (call.Assembly != nil || call.Fortran != nil) {
 			objectReplays = append(objectReplays, name)
+			return true, nil
+		}
+		if next.carry(ctx, name, call) {
+			for _, f := range call.DriverTools {
+				files[f] = struct{}{}
+			}
+			for _, f := range call.Dependencies {
+				files[f] = struct{}{}
+			}
 			return true, nil
 		}
 		return call.currentSelection(ctx, compiler, workDir, files)

@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,17 @@ type Selection struct {
 	Indexed       bool     `json:"indexed,omitempty"`
 	Hybrid        bool     `json:"hybrid,omitempty"`
 	Roots         []string `json:"-"`
+}
+
+// Hybrid connections also carry go_* tools. Only the broker's own tools can
+// use the shared index. Direct calls bypass the wait, and a native fallback
+// still checks its own binding in the service.
+func (s Selection) enrollCall(request mcp.Request) bool {
+	if !s.Hybrid {
+		return s.Indexed
+	}
+	params, ok := request.GetParams().(*mcp.CallToolParamsRaw)
+	return ok && params != nil && strings.HasPrefix(params.Name, "goplsd_")
 }
 
 type Binding interface {
@@ -93,6 +105,9 @@ type connection struct {
 	deferred  bool
 	changed   bool
 	wire      *Transport
+
+	// Report the first temporary lease cleanup timeout on shutdown.
+	leaseTimeout error
 }
 
 // Run serves exactly one downstream MCP connection. The pinned backend exposes
@@ -112,6 +127,8 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 	defer cancel()
 	if selection.Indexed {
 		wire.enableCallCohorts(indexedCallCohortWindow)
+	} else if selection.Hybrid {
+		wire.enableCallCohorts(hybridCallCohortWindow)
 	}
 	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
@@ -139,7 +156,7 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 			defer stop()
 			stopLifetime := context.AfterFunc(lifetime, stop)
 			defer stopLifetime()
-			if selection.Indexed && method == "tools/call" {
+			if method == "tools/call" && selection.enrollCall(request) {
 				var err error
 				if callCtx, err = wire.waitCallCohort(callCtx, request); err != nil {
 					return nil, rpcError(err)
@@ -302,12 +319,33 @@ func (c *connection) release() error {
 	c.mu.Lock()
 	c.changed = true
 	binding := c.binding
+	timeout := c.leaseTimeout
 	c.binding = nil
 	c.mu.Unlock()
 	if binding != nil {
-		return binding.Release()
+		return errors.Join(timeout, binding.Release())
 	}
-	return nil
+	return timeout
+}
+
+// releaseTemporary only owns this call's lease. An unresponsive tool can
+// time out in the embedded client's bounded Close after the handler has
+// already returned a timeout. That client is detached even on timeout,
+// and the next request gets a new lease. Keep other failures terminal.
+func (c *connection) releaseTemporary(b Binding) {
+	err := b.Release()
+	if err == nil {
+		return
+	}
+	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeTimeout {
+		c.mu.Lock()
+		if c.leaseTimeout == nil {
+			c.leaseTimeout = err
+		}
+		c.mu.Unlock()
+		return
+	}
+	c.setFailure(err)
 }
 
 func (c *connection) setFailure(err error) {
@@ -336,9 +374,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 	var temporary Binding
 	defer func() {
 		if temporary != nil {
-			if releaseErr := temporary.Release(); releaseErr != nil {
-				c.setFailure(releaseErr)
-			}
+			c.releaseTemporary(temporary)
 		}
 	}()
 	defer func() {
@@ -408,35 +444,58 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		if temporary != nil {
 			selected = temporary
 		}
-		deliveryCtx, stopDelivery := context.WithCancel(context.WithoutCancel(ctx))
-		if deadline, ok := ctx.Deadline(); ok {
-			stopDelivery()
-			deliveryCtx, stopDelivery = context.WithDeadline(context.WithoutCancel(ctx), deadline)
-		}
-		deliveryCtx, release, pinErr := selected.PinDelivery(deliveryCtx, meta)
+		deliveryCtx, release, pinErr := c.pinResult(ctx, selected, meta)
 		if pinErr != nil {
 			err = pinErr
-			stopDelivery()
 			return toolFailure(method, err)
 		}
 		leased := temporary
 		finish := func() {
 			release()
-			stopDelivery()
 			if leased != nil {
-				if releaseErr := leased.Release(); releaseErr != nil {
-					c.setFailure(releaseErr)
-				}
+				c.releaseTemporary(leased)
 			}
 		}
 		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
 			release()
-			stopDelivery()
 			return toolFailure(method, err)
 		}
 		temporary = nil
 	}
 	return result, nil
+}
+
+// The transport frees an ID before writing, so a client can refill its
+// window as soon as it sees the response. The manager still counts that
+// delivery until Write returns. Wait for a slot before pinning the next
+// result, without holding the writer lock or blocking cancellation frames.
+func (c *connection) pinResult(ctx context.Context, binding Binding, meta manager.Metadata) (context.Context, func(), error) {
+	slots := c.wire.deliverySlots
+	select {
+	case slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
+	// A handler returns before its result is written. Keep the original
+	// deadline but let the transport own cancellation during the write.
+	delivery := context.WithoutCancel(ctx)
+	var stop context.CancelFunc
+	if deadline, ok := ctx.Deadline(); ok {
+		delivery, stop = context.WithDeadline(delivery, deadline)
+	} else {
+		delivery, stop = context.WithCancel(delivery)
+	}
+	pinned, release, err := binding.PinDelivery(delivery, meta)
+	if err != nil {
+		stop()
+		<-slots
+		return nil, nil, err
+	}
+	return pinned, func() {
+		release()
+		stop()
+		<-slots
+	}, nil
 }
 
 func requestMeta(request mcp.Request) mcp.Meta {

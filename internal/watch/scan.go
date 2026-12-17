@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,6 +52,7 @@ type scanner struct {
 	linkRoot         scanRoot // Opened when a link leaves the read roots.
 	traversed        map[string]bool
 	journal          *platformSnapshotJournal
+	initial          *initialReads
 	subtrees         *reuseManifest
 	deferredSubtrees map[string]int
 	deferredEntries  int
@@ -76,7 +78,7 @@ func ScanReuse(ctx context.Context, options Options, previous Snapshot) (_ Snaps
 // ScanIndexedCheckout verifies saved checkout inputs. On macOS, one changed
 // Go source can be rehashed and checked against the entire existing manifest.
 func ScanIndexedCheckout(ctx context.Context, options Options, previous Snapshot) (Snapshot, error) {
-	return scan(ctx, options, previous, nil, reuseUnchangedSnapshot)
+	return scan(ctx, options, previous, nil, reuseCheckoutSnapshot)
 }
 
 // scanEquivalentCheckout builds a target inventory from a content-equivalent
@@ -246,6 +248,12 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		s.scopes = append(s.scopes, scanScope{path, filepath.Join(base.physical, name), base, name})
 	}
 	for index, scope := range s.scopes {
+		if runtime.GOOS == "darwin" && index == 0 && len(options.Roots) == 1 && journal == nil && s.previous == nil && !equivalent {
+			if err := s.walkInitialRoot(scope); err != nil {
+				return Snapshot{}, err
+			}
+			continue
+		}
 		forced := index >= len(options.Roots)
 		if forced && s.journal != nil {
 			s.watchDirectoriesThrough(scope.base, filepath.Dir(scope.name))
@@ -294,7 +302,8 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	// With no provider contribution, a proof of the same entries and alias
 	// bindings can retain the already computed revision and manifest.
 	if s.subtrees != nil && previous.Revision != "" && len(options.GoCandidates) == 0 &&
-		s.result.HasAliases == previous.HasAliases && s.result.fileAliases.sameTargets(previous.fileAliases) &&
+		s.result.HasAliases == previous.HasAliases && s.result.GoAliases == previous.GoAliases &&
+		maps.Equal(s.result.goLinks, previous.goLinks) && s.result.SameFileLinks(previous) &&
 		s.sameObservedEntries(previous.Entries) {
 		s.result.Entries, s.result.Revision, s.result.reuseTree = previous.Entries, previous.Revision, s.subtrees
 		return s.result, nil
@@ -317,6 +326,11 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		_, _ = hash.Write(append(record, '\n'))
 	}
 	for _, path := range paths {
+		if target, linked := s.result.goLinks[path]; linked && target != "" {
+			record = strconv.AppendQuote(append(record[:0], "directory-link:"...), path)
+			record = strconv.AppendQuote(append(record, ':'), target)
+			_, _ = hash.Write(append(record, '\n'))
+		}
 		if target := s.result.fileAliases.target(path); target != "" {
 			record = strconv.AppendQuote(append(record[:0], "alias:"...), path)
 			record = strconv.AppendQuote(append(record, ':'), target)
@@ -653,6 +667,11 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			}
 		}
 		if include {
+			if s.initial != nil {
+				if err := s.initial.reserve(0); err != nil {
+					return err
+				}
+			}
 			identity, err := directoryIdentity(directory, opened)
 			if err != nil {
 				return failure(contract.CodeUnavailableRoot, err)
@@ -664,9 +683,12 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 			}
 		}
 		walked, walkErr := s.walkBulkRoot(directory, opened, logical, physical, ancestors, forced)
-		if walked {
+		switch {
+		case walked:
 			err = walkErr
-		} else {
+		case s.initial != nil:
+			err = s.readInitialDirectory(directory, logical, physical, append(ancestors, opened))
+		default:
 			err = readDirectory(directory, func(child string) error {
 				if child == ".git" {
 					return nil
@@ -688,6 +710,9 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 
 // selects applies the directory filters to a logical path.
 func (s *scanner) selects(logical string) (include, descend bool) {
+	if len(s.filters) == 0 {
+		return true, true
+	}
 	roots := s.options.Roots
 	if s.options.FilterRoot != "" {
 		roots = []string{s.options.FilterRoot}
@@ -730,6 +755,12 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 		}
 	}
 	budget := s.options.MaxBytes - s.result.Bytes
+	if s.initial != nil {
+		if err := s.initial.reserve(info.Size()); err != nil {
+			return err
+		}
+		budget = info.Size()
+	}
 	beforeIdentity, _ := s.contentReuseIdentity(physical, info)
 	var digest [sha256.Size]byte
 	var after fs.FileInfo
@@ -751,6 +782,10 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 	if err != nil {
 		code := contract.CodeUnavailableRoot
 		switch {
+		case s.initial != nil && errors.Is(err, safefs.ErrTooLarge):
+			// The observed size fit the shared budget. The file grew
+			// between the reservation and the checked read.
+			return failure(contract.CodeNotReady, safefs.ErrChanged)
 		case errors.Is(err, safefs.ErrTooLarge):
 			code = contract.CodeResourceExhausted
 		case errors.Is(err, safefs.ErrNotRegular):
@@ -761,6 +796,9 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 			code = contextCode(s.ctx.Err())
 		}
 		return failure(code, err)
+	}
+	if s.initial != nil && after.Size() != info.Size() {
+		return failure(contract.CodeNotReady, safefs.ErrChanged)
 	}
 	if err := s.recordHashedFile(logical, physical, after, Fingerprint{
 		Digest: digest, ReuseIdentity: beforeIdentity, Size: after.Size(), Mode: after.Mode(), Modified: after.ModTime(), HeaderBytes: headerBytes,

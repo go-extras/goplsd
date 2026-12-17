@@ -54,8 +54,7 @@ func newRetainedInputs(order []packageInput) *retainedInputs {
 }
 
 func (p *retainedInputs) changedSources(before, after watch.Snapshot) (map[string]struct{}, bool) {
-	if p == nil || before.Entries == nil || after.Entries == nil || before.GoAliases || after.GoAliases ||
-		!before.SameFileLinks(after) || len(before.Roots) != len(after.Roots) {
+	if p == nil || before.Entries == nil || after.Entries == nil || len(before.Roots) != len(after.Roots) {
 		return nil, false
 	}
 	for path, root := range before.Roots {
@@ -78,14 +77,17 @@ func (p *retainedInputs) changedSources(before, after watch.Snapshot) (map[strin
 			changed[path] = struct{}{}
 			continue
 		}
-		if !p.ignorable(path, old, current, present) {
+		if before.GoAliases || !p.ignorable(path, old, current, present) {
 			return nil, false
 		}
 	}
 	for path, current := range after.Entries {
-		if _, present := before.Entries[path]; !present && !p.ignorable(path, current, watch.Fingerprint{}, false) {
+		if _, present := before.Entries[path]; !present && (before.GoAliases || !p.ignorable(path, current, watch.Fingerprint{}, false)) {
 			return nil, false
 		}
+	}
+	if !before.SameGoLinks(after, changed) {
+		return nil, false
 	}
 	return changed, true
 }

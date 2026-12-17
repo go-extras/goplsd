@@ -7,12 +7,13 @@ import (
 )
 
 type observationBatch[T any] struct {
-	done    chan struct{}
-	waiters int
-	ready   bool
-	cancel  context.CancelFunc
-	value   T
-	err     error
+	done      chan struct{}
+	waiters   int
+	ready     bool
+	requested bool
+	cancel    context.CancelFunc
+	value     T
+	err       error
 }
 
 // Observation takes one observation for the callers registered before
@@ -22,6 +23,7 @@ type observationBatch[T any] struct {
 type Observation[T any] struct {
 	mu         sync.Mutex
 	scan       func(context.Context) (T, error)
+	pollScan   func(context.Context) (T, error)
 	cleanup    func()
 	active     *observationBatch[T]
 	pending    *observationBatch[T]
@@ -43,10 +45,20 @@ func (b *Observation[T]) Observe(ctx context.Context) (T, error) {
 	return b.ObserveAfter(ctx, nil)
 }
 
+// ObservePoll enrolls a periodic check. If a request joins before the
+// scan starts, the whole batch runs at the request's parallelism.
+func (b *Observation[T]) ObservePoll(ctx context.Context) (T, error) {
+	return b.observe(ctx, nil, true)
+}
+
 // ObserveAfter enrolls a caller before it waits for its cohort. A caller that
 // has already completed its lookup can share a scan started by a ready peer.
 // The callback runs synchronously and never holds the observation lock.
 func (b *Observation[T]) ObserveAfter(ctx context.Context, ready func(context.Context) error) (T, error) {
+	return b.observe(ctx, ready, false)
+}
+
+func (b *Observation[T]) observe(ctx context.Context, ready func(context.Context) error, poll bool) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
@@ -61,6 +73,9 @@ func (b *Observation[T]) ObserveAfter(ctx context.Context, ready func(context.Co
 	}
 	batch := b.pending
 	batch.waiters++
+	if !poll {
+		batch.requested = true
+	}
 	if ready == nil {
 		batch.ready = true
 		b.scheduleStart()
@@ -170,8 +185,12 @@ func (b *Observation[T]) start() {
 	b.active = batch
 	ctx, cancel := context.WithCancel(context.Background())
 	batch.cancel = cancel
+	scan := b.scan
+	if !batch.requested && b.pollScan != nil {
+		scan = b.pollScan
+	}
 	go func() {
-		value, err := b.scan(ctx)
+		value, err := scan(ctx)
 		if err == nil {
 			err = ctx.Err()
 		}

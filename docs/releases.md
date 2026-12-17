@@ -67,7 +67,7 @@ temporary patch rationale are in the [patch ledger](backend-patch.md).
 
 ## Standalone engine candidates
 
-For an experimental build without a private backend, use a clean checkout
+For a local build without a private backend, use a clean checkout
 and the pinned Go SDK. The builder checks two builds of the broker,
 records the linked fork modules, and reproduces the ZIP before verifying
 its contents. The `goplsd-engine_` prefix and format 2 distinguish this
@@ -89,14 +89,83 @@ and then `python3 scripts/engine_cli_smoke.py`. The Linux and macOS package jobs
 run this check offline before building the private backend. The check extracts
 the reproduced archive into a temporary directory, runs the CLI's MCP and
 editor test against that executable, and verifies that the embedded core
-opened both kinds of sessions. It requires a pass with `serve --engine` and
-with `serve --engine --share-packages`. The job log records the archive digest
-and source revision before removing the temporary package.
+opened both kinds of sessions. It requires a pass with plain `serve`,
+`serve --share-packages=false`, and `serve --engine --share-packages`.
 
-Engine candidates require explicit selection at every step. The native
-record, collection, signing and publication paths still require a format 1
-archive with its private backend and provenance. Engine qualification
+The package job stages that exact ZIP and its SHA-256 for a fresh Linux
+or macOS runner. Before exercising the native release, the runner separates
+the standalone input from the release assets. It verifies the archive, target,
+version, and clean source revision. `scripts/engine_upgrade_smoke.py` then
+tests a fresh install and, where a pinned predecessor exists, updates a
+running installation to the standalone broker, restarts it, and rolls it back.
+The tests check the installed executable, the project registry, and live MCP
+answers. A missing digest for an existing predecessor blocks the check.
+Linux arm64 has no v0.1.0 package, so its upgrade is recorded as inapplicable.
+The fresh install must still pass.
+
+The runner records the archive and broker digests, revision, target, and
+test outcomes in `dist/engine-lifecycle-<target>.json`. Engine qualification
 uses an independent oracle outside the candidate installation.
+
+### Standalone macOS publisher checks
+
+The standalone archive contains one executable. A signing job must pass
+`--engine` to each of `scripts/macos_release.py sign`, `notarize`, and
+`verify`. These commands reject a mismatched archive format or host target.
+Signing preserves the reproduced ZIP as `unsigned-goplsd-engine_…`. Only
+the broker and its file inventory entry may change. The fork versions,
+dependency hashes, build identity and every other payload file must match
+the unsigned input. The final ZIP needs its own accepted Apple submission
+and a fresh check of the publisher, ticket and quarantined executable.
+Submission and log filenames include `engine-` to keep the two sets of
+evidence separate. Never reuse a native submission for this archive.
+
+For the signed candidate, use a fresh macOS runner. Keep the final ZIP, its
+unsigned input, package metadata and Apple responses together. Use the
+ZIP filename relative to the metadata or its absolute path on this runner.
+Preserve download quarantine. Run the following command with the pinned previous
+release record from the same runner.
+
+```sh
+python3 scripts/engine_upgrade_smoke.py \
+  --macos-package "$package" --macos-evidence "$directory/engine-auth.json" \
+  --version "$version" --target "$target" --previous "$previous" \
+  --output "$directory/engine-lifecycle.json"
+```
+
+This checks publisher identity, the ticket and quarantine before the CLI
+tests. The same signed broker goes through installation, update and rollback.
+Each installed engine generation must retain its download quarantine and
+publisher identity and match the tested digest. The lifecycle record binds
+the authentication record by its SHA-256. The unsigned `--stage` path
+refuses signed packages.
+
+For a manual qualification on the default branch, enable both
+`macos-signing` and `standalone-macos-signing` to include this check. The
+second switch is off by default. It requires the first switch and a full
+qualification. Each Mac signs and submits one additional ZIP to Apple.
+The build job keeps the original name and relative package metadata with
+the ZIP. The test job downloads the bundle on a fresh runner, marks the ZIP
+with download quarantine and tests the signed bytes. Its
+`standalone-publisher-<target>` artifact contains the input, signed archive,
+Apple responses and authentication and upgrade records.
+
+Normal CI uses unsigned standalone candidates. When both signing switches
+are on, the fresh runners also retain the exact standalone ZIPs for Linux
+and macOS on amd64 and arm64. They repeat all three CLI modes on the
+downloaded executables and use the same files for installation and
+migration. The regular five package checks and the semantic campaign still
+run in full.
+
+The collector binds each standalone ZIP to the same revision, SDK, source
+date and pre-signing broker bytes as the corresponding native package.
+All four standalone archives must use the same embedded modules. The
+collector checks the install and upgrade records against the archive
+digest, final executable digest and pinned previous release. On macOS
+it also verifies the separate signing input, Apple log and authentication
+record. The four additional digests become provenance subjects alongside
+the regular archives. Look in `acceptance.json` under `standalone.targets`
+for the result for each target, including the Linux arm64 upgrade skip.
 
 ## Integrity and publisher identity
 
@@ -313,6 +382,12 @@ gh run list --workflow release-qualification.yml --event workflow_dispatch --lim
 gh workflow run release.yml --ref master -f version=v0.1.0 -f qualification-run=RUN_ID
 ```
 
+For a release with standalone archives, set `standalone-macos-signing` to
+`true` in step 2 along with `macos-signing`. Set `include-standalone` to
+`true` in step 3. Both options default to `false`. A mismatch between
+the two dispatches stops staging before creating a tag or draft. The
+standalone choice adds all four `goplsd-engine_` ZIPs in one operation.
+
 The publishing workflow refuses to continue unless all of these hold:
 
 - the selected run is a successful `Release candidate qualification` started
@@ -337,9 +412,11 @@ The publishing workflow refuses to continue unless all of these hold:
   qualification workflow on the default branch at the selected revision, and
   a GitHub-hosted runner.
 
-It then uploads the five installation archives with their manifests and checksums,
-the two unsigned macOS reference ZIPs, Apple logs, native authentication records,
-`SHA256SUMS`, `acceptance.json` and `qualification.intoto.jsonl` to a draft, and publishes the draft. The tag
+It uploads the five native packages and any qualified standalone packages
+with their manifests, checksums, unsigned macOS reference ZIPs, Apple logs
+and native authentication records. The draft also includes `SHA256SUMS`,
+`acceptance.json` and `qualification.intoto.jsonl`. The workflow then
+publishes that draft. The tag
 is created at the qualified revision at that moment, so an interrupted upload
 leaves a draft and no tag. Delete such a draft before retrying. The final step
 downloads the published assets and compares them with the staged files.

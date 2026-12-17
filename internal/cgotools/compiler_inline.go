@@ -68,12 +68,48 @@ func (c compilerCall) discoversMacros(workDir string) bool {
 	return workDir != "" && observesAssembly() && len(c.Args) >= 3 && c.Args[0] == "-E" && c.Args[1] == "-dM"
 }
 
-func (c compilerCall) preprocesses(workDir string) bool {
-	return c.inlineOutput(workDir) >= 0 || c.discoversMacros(workDir)
+func (c compilerCall) preprocesses(workDir string, compiler []string) bool {
+	return c.inlineOutput(workDir) >= 0 || c.discoversMacros(workDir) ||
+		(assemblyOutput(c.Args, workDir) >= 0 && filepath.Ext(c.source()) == ".S" && gccTarget(compiler) != "")
+}
+
+// observeInputs avoids expanding large C macros a second time when the
+// native toolchain can account for the entire header search. GCC -M does
+// not cover __has_include or assembler reads by itself. Require the search
+// record and an object observation, including the actual compiler's own
+// dependency file. If any lookup cannot be pinned, use the expanded form.
+func (c *compilerCall) observeInputs(ctx context.Context, config compilerConfig) (compilerInputs, error) {
+	if c.dependencyProbe(config) {
+		probe := *c
+		paths, err := probe.listDependencies(ctx, config.Command, probe.source(), config.WorkDir)
+		if err == nil && probe.observeDependencies(ctx, config.WorkDir, paths) == nil &&
+			probe.systemAssembler(config.Command, config.WorkDir) {
+			probe.bindSearch(ctx, config)
+			if probe.Search != ([32]byte{}) {
+				*c = probe
+				return compilerInputs{paths: paths, assembly: true}, nil
+			}
+		}
+	}
+	inputs, err := c.compilerInputs(ctx, config.Command, c.source(), config.WorkDir)
+	if err != nil {
+		return compilerInputs{}, err
+	}
+	if err := c.observeDependencies(ctx, config.WorkDir, inputs.paths); err != nil {
+		return compilerInputs{}, err
+	}
+	c.Preprocessed = inputs.processed
+	c.bindSearch(ctx, config)
+	return inputs, nil
+}
+
+func (c compilerCall) dependencyProbe(config compilerConfig) bool {
+	return c.DriverPlan && len(c.DriverTools) == 2 && filepath.Ext(c.source()) == ".c" &&
+		c.inlineOutput(config.WorkDir) >= 0 && !c.discoversMacros(config.WorkDir) && gccTarget(config.Command) != ""
 }
 
 func (c compilerCall) compilerInputs(ctx context.Context, compiler []string, source, workDir string) (compilerInputs, error) {
-	if !c.preprocesses(workDir) {
+	if !c.preprocesses(workDir, compiler) {
 		paths, err := c.listDependencies(ctx, compiler, source, workDir)
 		return compilerInputs{paths: paths}, err
 	}

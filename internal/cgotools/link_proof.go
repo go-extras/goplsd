@@ -59,7 +59,7 @@ func cgoLinkOutput(args []string, workDir string) int {
 func (c compilerCall) runObservedLink(ctx context.Context, config compilerConfig, format linkFormat, output int, stdout, stderr io.Writer) (exit int) {
 	observation := compilerCall{Dir: c.Dir, Link: true}
 	defer func() {
-		if err := recordObservation(config.Directory, observation, maxCompilerRecord); err != nil {
+		if err := compilerJournal.record(config.Directory, observation); err != nil {
 			exit = compilerFailure(stderr)
 		}
 	}()

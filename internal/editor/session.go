@@ -339,11 +339,11 @@ func (s *session) poll(ctx context.Context) error {
 				if batch := s.changeSource.Drain(); batch.First == 0 {
 					continue
 				}
-				if err := s.pollOnce(ctx); err != nil {
+				if err := s.pollOnce(ctx, changeRefresh); err != nil {
 					return err
 				}
 			case <-reconcile.C:
-				if err := s.pollOnce(ctx); err != nil {
+				if err := s.pollOnce(ctx, periodicRefresh); err != nil {
 					return err
 				}
 			}
@@ -360,17 +360,19 @@ func (s *session) pollInterval(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := s.pollOnce(ctx); err != nil {
+			if err := s.pollOnce(ctx, periodicRefresh); err != nil {
 				return err
 			}
 		}
 	}
 }
 
-func (s *session) pollOnce(ctx context.Context) error {
+func (s *session) pollOnce(ctx context.Context, trigger refreshTrigger) error {
 	call, cancel := context.WithTimeout(ctx, s.registry.limits.RequestTimeout)
 	defer cancel()
-	return s.pollRefresh(call, s.observeRefresh)
+	return s.pollRefresh(call, func(ctx context.Context) (refreshObservation, error) {
+		return s.observeRefresh(ctx, trigger)
+	})
 }
 
 const (

@@ -101,9 +101,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 goplsd builds `golang.org/x/tools/gopls` and `golang.org/x/tools` from the
 fork
 [go-extras/golang-tools](https://github.com/go-extras/golang-tools): upstream
-v0.24.0, revision
-[`1f9922d1dcc5836d5c5bcb552c8fed230f885372`](https://github.com/golang/tools/tree/1f9922d1dcc5836d5c5bcb552c8fed230f885372/gopls),
-with the goplsd commits on branch `goplsd/v0.24.0`. The tags in use are the
+v0.25.0, revision
+[`ec8b6616d10668273a33b0ebd2a529832a179b65`](https://github.com/golang/tools/tree/ec8b6616d10668273a33b0ebd2a529832a179b65/gopls),
+with the goplsd commits on branch `goplsd/v0.25.0`. The tags in use are the
 replacements in [go.mod](go.mod). Upstream files remain under the license
 below, which the fork's `LICENSE` and `gopls/LICENSE` reproduce. The goplsd commits are
 original goplsd material covered by [LICENSE](LICENSE).

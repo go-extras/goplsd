@@ -123,6 +123,539 @@ incomplete result, an unexpected refusal and a timeout each fail the cell;
 a preregistered refusal is reported separately. Omitting an operation to
 gain time is a failure of the cell.
 
+`scripts/scale_steady_mix.py` runs all five steps. A corpus workload file lists the
+navigation probes, search queries, agent files, packages, symbols, rename
+targets and editor files, and the registered profile. Editor files must
+not share a package with an agent file, so saving a typed function cannot
+change a frozen agent answer. `freeze` draws the seeded schedule and computes
+every expected answer with independent private gopls before either arm is
+timed. It uses LSP for navigation, a headless `gopls mcp` for the agent
+tools, and a replay of each editor timeline at its buffer states. It asks
+each question twice and refuses an input whose answer changes, or whose
+answer changes after the editor saves.
+
+On Linux and macOS, each arm creates its own short runtime directory under
+`/tmp` for the broker and backend sockets. Worktrees and Go caches stay in
+the configured temporary directory. Both directories are removed on exit.
+
+For `go_search`, gopls can return identically named symbols from
+different files in either order. Examples include the two `Lookup`
+functions in the small fixture and two gRPC reflection methods returned
+by Ptah's `SelectBuilder` query. The harness sorts paths only within
+consecutive hits with the same displayed name, symbol kind and source
+(checkout, module cache or SDK). It compares all paths, including
+duplicates, and preserves the order of the groups. Reordering two distinct
+symbols fails even if the two oracle calls happened to disagree in that
+way. A different symbol at the 100-result cutoff also fails the comparison.
+Regenerate frozen answers after changing the comparison code.
+
+On December 16, 2026, before timing the x/tools mix, we changed the
+third search probe from `Analyzer` to `'analysis.Analyzer`. On the pinned
+checkout, repeated private gopls searches returned different files at the
+100-result cutoff. Adding the package name alone still changed the last
+hits. The leading apostrophe requests a literal substring. On the same
+checkout this returned the intended type and ten other hits consistently
+across six calls before and six after the editor saves. Both arms use the
+same query, search count, seed, ranking checks and budgets. Freeze new
+answers for both arms. Results for the old query are a separate workload.
+
+For `go_file_context`, gopls visits referenced files in map order.
+The harness compares the introduction and each file's package and
+declaration block exactly after normalizing paths. Only the order of
+whole file sections may vary. Duplicate file sections block the oracle
+or fail the measured answer.
+
+For rename proposals, gopls can return files in any order.
+The harness compares each file's unified diff
+with its own oracle diff, preserving hunk order and line order. Duplicate
+file sections and empty proposals block the oracle or fail the measured
+answer. The harness never applies the proposed edits.
+
+The pinned v0.24 oracle skips unchanged lines between edits in one hunk
+when computing the next hunk's output line ([Go issue 81453](https://github.com/golang/go/issues/81453)).
+The v0.25 engine includes the upstream fix. Before timing this arm the
+driver checks the oracle's hunk sizes and old calculation, then computes
+the expected output line from the input line and all preceding length
+changes. It leaves the captured oracle intact. The actual answer must
+match the corrected headers and every body line exactly. The native
+baseline and v0.24 engine still use the captured headers.
+
+`research/qualification/steady-mix/` holds the workloads: `small.json` for
+smoke runs, and `ptah.json` and `x-tools.json` for the frozen Ptah and
+x/tools revisions. The corpus workloads start with the frozen navigation
+queries and record the Git blob of every file they name. `check` compares
+a workload with the prepared repository without Go or gopls: the revision
+and blobs, unique anchors, declared symbols, packages inside the root
+module, and editor files that are always built and name no probed symbol.
+`freeze` and `run` repeat the check before any answer is computed or timed.
+The text oracle takes no build tags yet, so a workload refuses a profile
+with tags or test scope.
+
+Generate a manifest for `small`, `ptah` or `x-tools` before preparing the
+checkout. Keep the same manifest for both arms. It selects the original
+fixture and the boundary run's Go and private backend versions. The freeze
+validates the private build manifest and records the local executable
+digests. Both arms must use that Go executable, and the native arm must
+also use that backend and its manifest. After the last oracle call and
+after each native run, the driver hashes both files again outside the
+timed interval. A missing or changed file blocks the run. The report
+checks each native observation's `nativeBackendAfter` digests against
+the freeze. The shared engine runs without either file.
+
+Choose the idle host's one-minute
+load limit before freezing a comparison. After setup each arm waits up to
+`--timeout` seconds for the starting load to reach that limit before
+launching the broker. For a smoke test use `small`, omit
+`--max-reference-load1` and add `--worktrees 1 --minutes 1` to the freeze
+command.
+
+```sh
+workload="$PWD/research/qualification/steady-mix/$corpus.json"
+export GOPLSD_QUALIFICATION_MANIFEST="$results/manifest.json"
+python3 scripts/scale_steady_mix.py manifest "$corpus" --output "$GOPLSD_QUALIFICATION_MANIFEST"
+python3 scripts/shared_index_oracle.py prepare "$corpus" --go "$go" --prepared "$prepared"
+python3 scripts/scale_steady_mix.py check --workload "$workload" \
+  --prepared "$prepared" --output "$checked"
+python3 scripts/scale_steady_mix.py freeze --workload "$workload" \
+  --prepared "$prepared" --seed "$seed" --backend "$gopls" \
+  --backend-manifest "$gopls_manifest" --go "$go" --output "$frozen" \
+  --max-reference-load1 "$reference_load_limit"
+python3 scripts/scale_steady_mix.py run --arm native --freeze "$frozen" \
+  --workload "$workload" --prepared "$prepared" --broker "$goplsd" \
+  --backend "$gopls" --backend-manifest "$gopls_manifest" --go "$go" \
+  --output "$native"
+python3 scripts/scale_steady_mix.py run --arm shared-engine --freeze "$frozen" \
+  --workload "$workload" --prepared "$prepared" --broker "$goplsd" \
+  --go "$go" --output "$engine"
+```
+
+For all five steps, use the same `bin/goplsd` from the standalone engine
+ZIP in both arms. Set `archive` to that ZIP and `expected` to the SHA-256
+recorded by the build. The paired report verifies the archive inventory,
+clean revision, target, Go version, broker digest and both fork versions.
+An archive mismatch blocks qualification. For a local source comparison,
+omit both archive arguments. The resulting `archiveSHA256` is null and
+the comparison cannot qualify a package.
+
+### Comparing MCP attachment
+
+Run step 1 separately from the editor workload. Use the same ten-worktree
+freeze and prepared repository for each combination of 1, 5 or 10 worktrees,
+`identical` or `diverged` inputs and a `warm` or `cold` build cache. Each
+of these 12 cells needs five alternating pairs on each reference host.
+Start a new broker for each arm of each pair. A warm run gets the frozen
+build cache. A cold run verifies that its private build cache is empty
+immediately before starting the broker. Both use a private copy of the
+same prepared module cache.
+
+For example, the first pair for five diverged worktrees with a cold
+build cache uses the following commands. Give every arm a new directory.
+Reverse their order for rounds 2 and 4.
+
+```bash
+cell=(--worktrees 5 --worktree-state diverged --build-cache cold)
+inputs=(--workload "$workload" --prepared "$prepared" --go "$go"
+        --freeze "$frozen" --broker "$goplsd")
+python3 scripts/scale_steady_mix.py attach "${inputs[@]}" "${cell[@]}" \
+  --arm native --backend "$gopls" --backend-manifest "$gopls_manifest" --output "$results/n1"
+python3 scripts/scale_steady_mix.py attach "${inputs[@]}" "${cell[@]}" \
+  --arm shared-engine --output "$results/e1"
+```
+
+After the fifth pair, supply the reports in execution order.
+
+```bash
+python3 scripts/scale_steady_mix_report.py --attach 5 diverged cold \
+  --archive "$archive" --sha256 "$expected" \
+  --freeze "$frozen" --candidate-revision "$revision" --output "$results/attachment.json" \
+  "$results"/{n1,e1,e2,n2,n3,e3,e4,n4,n5,e5}/report.json
+```
+
+Ptah uses the existing per-agent edits from `diverged_worktrees`. For
+x/tools the harness appends a different private constant per worktree
+in packages, analysis, ssa and typeutil, and adds a Go file in astutil.
+These declarations leave the first probe's symbol and references in
+place. The freeze records every edited file's digest. The driver checks
+the changed paths and bytes before and after the run. Both states get
+the same wait outside the young-file window. The disposable worktrees
+leave the prepared repository untouched.
+
+Keep all earlier MCP clients connected until the final pair of replies.
+The report checks each attachment position separately against the 110%
+budget using the median of the five paired ratios. A slow first result
+cannot disappear into an average over later clients. The driver samples
+the process tree through the last attachment and takes a final observation
+while all clients remain connected. No editor starts in this phase.
+When the route is `shared-index`, report this as MCP navigation latency.
+The engine or native backend may still have zero sessions. The step 1
+verdict covers only the specified cell.
+
+### Shared inputs and process measurements
+
+Both the oracle and each replay ask the selected Go executable for
+`GOTOOLDIR`. They hash the host compiler, assembler and linker there
+before and after the workload. A profile with cgo enabled also records
+the Go `cgo` tool. The current profiles disable cgo and do not qualify a
+C compiler. Every replay must match the frozen tool digests, including
+when a tool was replaced without changing the Go launcher or its version.
+The report stores tool names and digests without local SDK paths.
+
+The oracle and each warm arm get private copies of the prepared build
+and module caches. Even offline, gopls can write a lock file to the module
+cache. The freeze records both copies' initial content digests. Each
+replay checks its copies before launching the broker. After oracle
+capture and after each replay the harness hashes the original module
+cache again. All scans run outside the timed workload.
+The paired report rejects a cache change even if all ten replays used the
+same new inputs. Only the dependency-free small fixture may have an empty
+module cache. Regenerate earlier freezes before replay.
+
+Both arms use one `goplsd mcp --hybrid` connection per agent and one
+`goplsd lsp` connection per editor. The scripted editor keeps reading
+between keystrokes and answers server requests during the oracle replay
+and both measured runs. Otherwise a progress request following `didOpen`
+or `didChange` can hold up the server until the next timed editor query.
+The freeze binds the editor peer implementation. Regenerate older freezes
+before comparing timings.
+
+Each minute, each agent sends ten definition requests and ten reference
+requests one at a time, plus ten more of each through a window that keeps
+eight requests in flight. Four atomic pairs use
+`goplsd_index_batch` in the shared-engine arm on an index-eligible profile.
+The native arm answers each pair with its two singles, timed together. The
+report keeps every operation's outcome, start delay, latency and route. It
+fails on any failed or unrun operation, and on any operation that starts
+more than five seconds late. It requires one retained native backend in the
+native arm and no backend process below the broker in the shared-engine
+arm. The harness checks broker status and the process tree before and
+after the mix. At attachment and at each subsequent status check the
+embedded engine must report the measured broker's SHA-256. A recovery
+run checks both the original and the restarted broker. The comparison
+repeats these checks for every pair. During the mix each resource sample
+also checks the executables below the broker. The report keeps the lowest and highest
+observed gopls counts and the number of valid and missing observations.
+An unreadable or changing executable makes the observation unavailable.
+On macOS this also applies to a forked child before `PROC_FLAG_EXEC` is
+set. The child can still carry the parent's executable name while
+launching `go`. Its resource use stays in the process-tree totals.
+A process that starts and exits between samples can escape detection.
+A broken baseline topology blocks the run. A candidate that breaks its
+topology fails the run. The report keeps the ledger in either case.
+
+The broker runs with 24 contexts, enough for ten indexed agent contexts and
+ten editor contexts. The run must use the same Go executable, prepared
+fixture, workload driver, sampler and ledger code as the freeze. It records
+process-tree CPU and samples memory, descriptor and disk peaks separately
+for setup and the mix. A sample that spans the boundary is discarded.
+On Linux the memory metric is PSS. On macOS the same sampler as the worktree benchmark records
+physical footprint, CPU, descriptors and disk counters. Disk counters cover
+process lifetimes, including setup, even when sampled during the mix. On
+macOS the harness also checks the identities of the broker and its descendants
+on both sides of the executable lookup. An unobservable tree cannot pass.
+A correct mix with no valid backend observation during the timed window or
+missing CPU, memory, descriptor or disk evidence is BLOCKED.
+The oracle and both arms run `go telemetry off` in their own temporary
+homes and verify that the mode is `off` before checking the SDK version. Setting
+`GOTELEMETRY=off` alone lets the pinned gopls start a second process for
+telemetry. During the mix the native arm requires exactly one gopls
+process even when the broker reports a single backend. Every replay
+checks the oracle, launch and service scripts against the freeze,
+reconstructs the schedule from the workload and seed, and checks the
+full event list before launch.
+
+During setup, the harness caches the query offsets and answer files before
+starting the broker. It then attaches one MCP client at a time, keeping
+earlier clients connected. Each entry in `attachments` measures client
+launch and initialization, tool discovery, definition and references.
+`firstCorrectMs` runs from just before launching the client through receipt
+of the second reply. The harness verifies both replies against the oracle
+after stopping the clock. Only then can it attach the next worktree.
+After the last verified pair and before the first editor connects,
+`topologyAfterAttach` records indexed contexts, their client leases,
+editors, backend processes, sessions and the embedded engine's cumulative
+work since broker startup. Each client with an admitted
+batch tool holds an index lease. A fallback borrows its lease for one
+request. The broker reports current native sessions and cumulative
+embedded session opens. The harness reads status once outside the
+attach timings and counts gopls descendants independently. When both
+replies came from `shared-index`, a native run can still have zero
+gopls processes at this point. In that case the timings describe indexed
+navigation. Starting an editor can then launch gopls. The native arm must
+have one gopls process by the start of the mix and throughout it.
+Regenerate the freeze and both arms before comparing the new reports.
+
+The private oracle advertises more tools than the broker admits. The
+freeze checks the seven default Go tools against the captured catalog
+before and after editor saves. It never calls `go_vulncheck`. Each broker
+connection must list the tools admitted by the selected Hybrid profile
+in one response with unique names. After the second navigation reply,
+the driver checks the Go schemas and the required navigation inputs.
+It records a digest of each tool's input and output schemas, a digest
+of its annotations and the value of `readOnlyHint` (`null` if absent).
+The seven Go tools must match the oracle schemas. The native arm and the
+v0.24 embedded engine must also match the oracle annotations. The v0.25
+embedded engine must report exactly `readOnlyHint: true` and
+`idempotentHint: false` for these tools, including rename proposals. The
+edit guard still checks each proposal. The paired report keeps both
+catalogs in `hybridCatalogs` and checks every connection against its arm
+across all five pairs. The broker's navigation and batch tools must match
+across both arms. The embedded module tags must identify the same fork
+release for gopls and its matching x/tools version.
+
+The report keeps both routes. Either arm may use the saved-file index.
+Only the native arm may report `native-gopls`, and only the embedded arm
+may report `goplsd-engine`. An atomic batch must use `shared-index`.
+These setup observations describe the worktrees in this run. They do
+not establish the cold and warm, clean and diverged step 1 comparison.
+
+For steps 2 through 5, `engineSetupWorkDelta` counts work between the end
+of MCP attachment and the last status check before the workload or fault.
+That interval includes editor initialization, any background work and,
+for an already attached eleventh worktree, its setup. In recovery it
+includes the warm definitions. The new broker starts its own counters,
+so the report preserves the recovery snapshot without subtracting the
+previous broker's counters.
+
+For steps 2 through 4, `engineWorkDelta` counts work during the workload.
+Each mix observation also keeps the operation counts, latency percentiles
+and routes checked against the full ledger. Missing clients, incomplete
+work samples or a reset of cumulative counters within one broker lifetime
+block comparison. The counters include syntax checks, analysis runs and
+bindings to another session's results. These process-wide counts cannot
+identify which packages were rechecked.
+
+Read `SharedCores`, `Retained` and `RetainedBytes` at each endpoint.
+They can decrease as the engine releases results. `RetainedBytes` counts
+Go source bytes for retained results. Use the process-tree samples for
+physical memory.
+
+During the mix the harness reads no checkout file except the one an editor opens,
+because client reads count as opens in the Linux snapshot journal (#242).
+Latencies cover only the protocol call. Each window records ten request
+latencies and the peak number of outstanding requests on its connection.
+Missing or invalid timings or a peak other than eight block qualification.
+The harness never substitutes the duration of a window for a request
+latency. Missing replies fail the run.
+
+### Comparing the steady workload
+
+For one host and one pinned Ptah or x/tools workload, run five pairs with
+a separate directory for each arm and round. Reverse the order every
+round. Keep the same freeze, broker binary and prepared caches throughout.
+Pass all ten reports in execution order. With the native arm first, run
+the following command after the fifth pair.
+
+```bash
+python3 scripts/scale_steady_mix_report.py --freeze "$frozen" \
+  --archive "$archive" --sha256 "$expected" \
+  --candidate-revision "$revision" --output "$results/steady-comparison.json" \
+  "$results"/{n1,e1,e2,n2,n3,e3,e4,n4,n5,e5}/report.json
+```
+
+The report checks the pinned schedule and oracle coverage. It recomputes
+request percentiles from the individual replies, preserving every pair's
+absolute measurements and ratio. It checks the broker revision, fork
+versions, host, start load, build cache digest and execution order. The
+raw reports retain every sampled memory value during the mix, with null
+for a missed observation. The steady value for this workload is the median
+of observed tree PSS on Linux or physical footprint on macOS. Setup and
+peak memory stay separate. The report retains the number of valid samples.
+A missing arm, an empty series or a zero ratio denominator blocks the
+comparison. A failed operation or a missed budget fails it.
+If an arm reports a failure, the comparison keeps that failure even
+when another arm or a ten-only control is blocked. The `problems` list
+identifies each failed or blocked run by position and includes the
+digest of each readable report with a known verdict. If a run claims
+`PASS` but fails validation, the comparison stops computing ratios and
+continues reading verdicts in both series. When another run reports
+`FAIL`, the result stays `FAIL`. The rejected run appears in `problems`
+with `status: BLOCKED`, `reportedStatus: PASS` and the validation error.
+Incomplete pairs produce no performance ratios.
+
+Only the step 2 budgets below contribute to this result. The original #44
+and #251 workloads, macOS warm batch check, attach, edit and restart
+measurements have separate verdicts. The exit codes are 0 for PASS, 1 for
+FAIL and 3 for BLOCKED.
+
+### Comparing saved edits
+
+For step 3 add `--edits` to the `freeze` command above. The
+[edit manifest](../research/qualification/steady-mix/edits.json) pins
+the file hashes, the syntax error, a caller and one diagnostic file per
+package. The original corpus supplies both patches. Before collecting
+answers, the independent oracle uses `go list -deps ./...` under the
+registered profile to verify the complete reverse dependency closure
+of the production package. The expected counts include the edited
+package and are 2 for the small fixture, 8 for Ptah and 35 for x/tools.
+A different closure or an unselected probe file blocks the freeze.
+
+Keep all ten agents and editors connected. Open the unmodified file in
+the first editor and verify the original answers. Save each change in
+turn. Derive both patches from the pristine bytes and replace the body
+variant directly with the API variant. Append the syntax error to the
+API variant and repair it by restoring that exact variant.
+
+- Pull diagnostics on the edited file first. For the API change, syntax
+  error and repair, also pull diagnostics in every reverse dependent.
+- The body change must alter the selection range at a fixed cursor and
+  preserve the caller's hover. Changing the API must change that hover.
+  A syntax error must produce a parser diagnostic. The repair must
+  reproduce every answer from the API state.
+- After each step, check that the caller in every other editor still
+  reports the original signature. These checks run outside the step's
+  latency interval. The scenario CPU measurement includes them.
+
+Time from sending `didChange` through the first diagnostic response and
+through the last requested response, including the disk write and
+`didSave`. A wrong response fails the run. No retries enter
+the distribution. Keep the two clocks separate. The 110% gates cover
+first diagnostics on each save and all required replies after the body
+change, API change and repair. The five-pair report checks every input
+hash, ordered probe, answer, sibling control and elapsed time against
+the frozen plan. These checks establish what editors observe. Measuring
+how many packages the engine actually rechecked requires separate
+evidence from its counters.
+
+```bash
+python3 scripts/scale_steady_mix.py edits --arm native --freeze "$frozen" \
+  --workload "$workload" --prepared "$prepared" --broker "$goplsd" \
+  --backend "$gopls" --backend-manifest "$gopls_manifest" --go "$go" \
+  --output "$results/n1"
+python3 scripts/scale_steady_mix.py edits --arm shared-engine --freeze "$frozen" \
+  --workload "$workload" --prepared "$prepared" --broker "$goplsd" \
+  --go "$go" --output "$results/e1"
+```
+
+Alternate the order for the next four pairs. Use a fresh output directory
+for every arm. Compare the ten reports in execution order.
+
+```bash
+python3 scripts/scale_steady_mix_report.py --edits --freeze "$frozen" \
+  --archive "$archive" --sha256 "$expected" \
+  --candidate-revision "$revision" --output "$results/edits.json" \
+  "$results"/{n1,e1,e2,n2,n3,e3,e4,n4,n5,e5}/report.json
+```
+
+### Comparing admission under load
+
+For step 4, add `--boundary` to the ten-worktree, ten-minute freeze
+command. This includes the saved edit probes and captures private gopls
+definitions and references twice at the same caller in three checkouts.
+The source is pristine in one checkout and carries the body or exported
+API patch in the other two. The freeze must finish before timing.
+
+Each arm starts a fresh service and creates the same eleven linked
+worktrees. Ten agents and ten editors replay the full step 2 schedule.
+At the five-minute mark, the driver runs one of the following actions.
+
+| Scenario | Worktree 11 before timing | Action at the midpoint |
+| --- | --- | --- |
+| `ten-only` | Clean, disconnected | Keep it disconnected |
+| `identical` | Clean, disconnected | Connect an agent and editor |
+| `body` or `api` | Patched, disconnected | Connect an agent and editor |
+| `attached-body` or `attached-api` | Clean, both clients connected and verified | Apply and save the patch |
+
+Time the foreground from launch or `didChange` through receipt of the
+last navigation reply. Check the editor probes for the selected state,
+then require fresh MCP definitions and references at the caller. For a
+new connection also report the first correct MCP pair before the editor
+connects. Both latency limits are 110% of the corresponding native time.
+Keep the clients connected through the end of the schedule. Verify
+client counts at both ends, every background reply and the engine work
+counters. The counters cover all worktrees during this interval.
+
+Run a separate comparison for each of the five scenarios with foreground
+work. Each round runs two `ten-only` controls followed by two foreground
+runs in the same arm order. Reverse the order in rounds 2 and 4. For
+example, run the first round of `body` as follows.
+
+```bash
+inputs=(--workload "$workload" --prepared "$prepared" --go "$go"
+        --freeze "$frozen" --broker "$goplsd")
+for scenario in ten-only body; do
+  mkdir -p "$results/$scenario"
+  python3 scripts/scale_steady_mix.py boundary "${inputs[@]}" --scenario "$scenario" \
+    --arm native --backend "$gopls" --backend-manifest "$gopls_manifest" \
+    --output "$results/$scenario/n1"
+  python3 scripts/scale_steady_mix.py boundary "${inputs[@]}" --scenario "$scenario" \
+    --arm shared-engine --output "$results/$scenario/e1"
+done
+```
+
+After five rounds, supply each set of reports in execution order.
+
+```bash
+python3 scripts/scale_steady_mix_report.py --freeze "$frozen" --boundary body \
+  --archive "$archive" --sha256 "$expected" \
+  --candidate-revision "$revision" --output "$results/body.json" \
+  --controls "$results"/ten-only/{n1,e1,e2,n2,n3,e3,e4,n4,n5,e5}/report.json \
+  "$results"/body/{n1,e1,e2,n2,n3,e3,e4,n4,n5,e5}/report.json
+```
+
+Subtract each arm's own control CPU from its process-tree CPU in the
+same round. A nonpositive native difference or a negative engine
+difference blocks the CPU comparison. Keep all five pairs. The median
+of their ratios must be at most 50% for identical and body cases and
+100% for API cases, including patches saved after connection. Step 2
+retains its own steady memory and latency comparison.
+
+### Comparing recovery
+
+Run step 5 as two separate cells, `restart` and `engine-kill`. Use the
+ten-worktree freeze above. Use five alternating pairs per cell on each
+reference host. Each arm starts from a fresh broker with its own registry,
+prepared Go caches and private home. The driver registers one project,
+verifies MCP attachment, then checks the first navigation probe through
+`textDocument/definition` in a live editor on every worktree. This forces
+engine work even when the index handled every MCP call. All warm editors
+close before the interruption.
+
+- In `restart`, request a clean shutdown, require a successful exit and
+  restart the broker with the original runtime and configuration.
+- In `engine-kill`, interrupt the process running the semantic engine once.
+  The native arm keeps its broker and replaces its private gopls child.
+  The harness checks the direct parent, executable and process start time
+  before signaling it. Linux also requires a PID file descriptor.
+  The embedded engine runs inside the broker, so this arm restarts the
+  broker after SIGKILL. A stale socket must be replaced before reconnecting.
+
+The driver never re-registers the project. It checks that the original
+registration survived and uses the same home and caches throughout the
+arm. SQLite remains off, as in the freeze. The artifact-store fault and
+restore tests for #254 are separate.
+
+Measure elapsed time from the shutdown request or signal through the
+first correct LSP definition on each worktree. Reconnect in the original
+order, retain the earlier editors and include their startup time in the
+later worktrees' elapsed times. Compare every returned span against the
+frozen oracle. Any refused or incorrect response fails the run. The report
+checks session counts and applies the 110% budget to each position using
+the median of five paired ratios. It also reports the new product tree's
+CPU through the final reply, or the CPU delta of the surviving native
+broker and its tree. The latency includes stopping the old process.
+The new tree's CPU excludes that old process's shutdown work.
+
+For example, start the first pair for a service restart as follows.
+Give every arm a new directory and reverse the order for rounds 2 and 4.
+
+```bash
+inputs=(--workload "$workload" --prepared "$prepared" --go "$go"
+        --freeze "$frozen" --broker "$goplsd" --fault restart)
+python3 scripts/scale_steady_mix.py recover "${inputs[@]}" --arm native \
+  --backend "$gopls" --backend-manifest "$gopls_manifest" --output "$results/n1"
+python3 scripts/scale_steady_mix.py recover "${inputs[@]}" --arm shared-engine --output "$results/e1"
+```
+
+After the fifth pair, compare the reports in execution order. For the
+other cell use `engine-kill` for both `--fault` and `--recover`.
+
+```bash
+python3 scripts/scale_steady_mix_report.py --recover restart --freeze "$frozen" \
+  --archive "$archive" --sha256 "$expected" \
+  --candidate-revision "$revision" --output "$results/restart.json" \
+  "$results"/{n1,e1,e2,n2,n3,e3,e4,n4,n5,e5}/report.json
+```
+
 ## Budgets
 
 All ratios compare the candidate with the baseline under the same schedule,

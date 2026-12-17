@@ -18,6 +18,9 @@ on:
       macos-signing:
         type: boolean
         default: false
+      standalone-macos-signing:
+        type: boolean
+        default: false
     secrets:
       APPLE_CERTIFICATE_BASE64:
         required: false
@@ -58,7 +61,7 @@ jobs:
           - os: windows-2025
             target: windows-amd64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: ${{ inputs.standalone-macos-signing && startsWith(matrix.os, 'macos-') && 100 || 75 }}
     defaults:
       run:
         shell: bash
@@ -69,6 +72,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Require guarded macOS signing for standalone publisher checks
+        if: inputs.standalone-macos-signing && !inputs.macos-signing
+        run: |
+          echo 'Standalone publisher checks require macos-signing.'
+          exit 1
       - name: Restrict signing credentials to default-branch dispatches
         if: inputs.macos-signing
         env:
@@ -116,7 +124,12 @@ jobs:
         run: go mod download
       - name: Exercise the standalone engine archive without private gopls
         if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: python scripts/engine_cli_smoke.py
+        env:
+          SIGN_ENGINE: ${{ inputs.standalone-macos-signing && runner.os == 'macOS' }}
+        run: |
+          stage=--stage
+          if [[ "$SIGN_ENGINE" == "true" ]]; then stage=--macos-stage; fi
+          python scripts/engine_cli_smoke.py --version "$CANDIDATE_VERSION" "$stage" "dist/standalone-$TARGET"
       - name: Build and qualify the pinned private backend
         run: python scripts/build-backend.py --output ".artifacts/backend-first/gopls$(go env GOEXE)"
       - name: Independently rebuild the private backend
@@ -155,6 +168,18 @@ jobs:
           NOTARY_PROFILE: ${{ steps.apple.outputs.notary-profile }}
         run: |
           python scripts/macos_release.py notarize --package "dist/package-$TARGET.json" \
+            --keychain "$SIGNING_KEYCHAIN" --profile "$NOTARY_PROFILE"
+      - name: Sign and notarize the standalone CLI input separately
+        if: inputs.macos-signing && inputs.standalone-macos-signing && runner.os == 'macOS'
+        env:
+          SIGNING_KEYCHAIN: ${{ steps.apple.outputs.keychain-path }}
+          SIGNING_IDENTITY: ${{ steps.apple.outputs.signing-identity }}
+          NOTARY_PROFILE: ${{ steps.apple.outputs.notary-profile }}
+        run: |
+          package="dist/standalone-$TARGET/package.json"
+          python scripts/macos_release.py sign --engine --package "$package" \
+            --keychain "$SIGNING_KEYCHAIN" --identity "$SIGNING_IDENTITY"
+          python scripts/macos_release.py notarize --engine --package "$package" \
             --keychain "$SIGNING_KEYCHAIN" --profile "$NOTARY_PROFILE"
       - name: Remove Apple credentials before transferring packages
         if: always() && inputs.macos-signing && runner.os == 'macOS' && steps.apple.outputs.state-path != ''
@@ -243,6 +268,9 @@ jobs:
         with:
           name: portable-input-${{ matrix.target }}
           path: dist
+      - name: Separate the standalone test input from publishable packages
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: mv "dist/standalone-$TARGET" "$RUNNER_TEMP/standalone-$TARGET"
       - name: Verify and extract in a new path with spaces and Unicode
         run: |
           python - <<'PY'
@@ -308,6 +336,43 @@ jobs:
           systemctl --user show-environment >/dev/null
           echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >>"$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" >>"$GITHUB_ENV"
+      - name: Require standalone installation, previous-release upgrade and rollback
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        env:
+          SIGN_ENGINE: ${{ inputs.standalone-macos-signing && runner.os == 'macOS' }}
+          RETAIN_ENGINE: ${{ inputs.standalone-macos-signing }}
+        run: |
+          engine="$RUNNER_TEMP/standalone-$TARGET"
+          source=(--stage "$engine")
+          if [[ "$SIGN_ENGINE" == "true" ]]; then
+            python - "$engine/package.json" <<'PY'
+          import sys, time
+          sys.path.insert(0, "scripts")
+          import macos_release, release
+          _, archive, manifest = macos_release.load_package(sys.argv[1], engine=True)
+          if manifest["signing"] == release.UNSIGNED_SIGNING:
+              raise SystemExit("Expected the signed standalone ZIP")
+          release.write_download_quarantine(archive, f"0083;{int(time.time()):x};goplsd-release;".encode())
+          PY
+            source=(--macos-package "$engine/package.json" --macos-evidence "$engine/engine-auth-$TARGET.json")
+          fi
+          if [[ "$RETAIN_ENGINE" == "true" ]]; then
+            source+=(--retain-release)
+          fi
+          python scripts/engine_upgrade_smoke.py "${source[@]}" \
+            --version "$CANDIDATE_VERSION" --target "$TARGET" \
+            --previous "dist/previous-release-$TARGET.json" --output "dist/engine-lifecycle-$TARGET.json"
+          if [[ "$SIGN_ENGINE" == "true" ]]; then
+            cp "dist/previous-release-$TARGET.json" "dist/engine-lifecycle-$TARGET.json" "$engine/"
+          fi
+      - name: Preserve the standalone macOS verification directory for inspection
+        if: inputs.standalone-macos-signing && runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standalone-publisher-${{ matrix.target }}
+          path: ${{ runner.temp }}/standalone-${{ matrix.target }}
+          if-no-files-found: error
+          retention-days: 30
       - name: Exercise packaged CLI, editor isolation, ownership, migration and native lifecycle
         env:
           GOPROXY: "off"

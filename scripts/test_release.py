@@ -20,6 +20,7 @@ import zipfile
 
 import acceptance_smoke
 import engine_cli_smoke
+import engine_upgrade_smoke as lifecycle
 import previous_release
 import release
 import release_provenance
@@ -140,16 +141,16 @@ class ReleaseTests(unittest.TestCase):
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
 
-    def engine_bundle(self, target="linux/amd64"):
-        archive, contents, manifest = self.bundle(target)
+    def engine_bundle(self, target="linux/amd64", name=None):
+        archive, contents, manifest = self.bundle(target, name)
         suffix = ".exe" if target.startswith("windows/") else ""
         for name in (f"bin/gopls{suffix}", f"bin/gopls{suffix}.manifest.json", "licenses/LICENSE.upstream"):
             del contents[name], manifest["files"][name]
         del manifest["backend"], manifest["protocols"]["privateBackend"], manifest["reproducible"]["backend"]
         manifest["format"] = 2
         manifest["engine"] = {"kind": "embedded", "modules": {
-            "github.com/go-extras/golang-tools": "v0.51.1-goplsd.14",
-            "github.com/go-extras/golang-tools/gopls": "v0.24.0-goplsd.14",
+            "github.com/go-extras/golang-tools": "v0.53.1-goplsd.1",
+            "github.com/go-extras/golang-tools/gopls": "v0.25.0-goplsd.1",
         }}
         release.write_archive(archive, contents, manifest, 1795910400)
         return archive, contents, manifest
@@ -159,21 +160,89 @@ class ReleaseTests(unittest.TestCase):
         event = {"Package": "github.com/go-extras/goplsd/internal/cli", "Test": "TestEngineCLIStdio", "Action": "pass"}
         isolated = dict(event, Test="TestEngineCLIStdio/isolated")
         shared = dict(event, Test="TestEngineCLIStdio/shared")
-        complete = [isolated, shared, event]
+        default = dict(event, Test="TestEngineCLIStdio/default")
+        complete = [default, isolated, shared, event]
         for rows, passed in [
             (complete, True),
             ([], False),
-            ([isolated, event], False),
-            ([shared, event], False),
-            ([isolated, dict(shared, Action="skip"), event], False),
-            ([isolated, shared, dict(event, Package="other")], False),
-            ([isolated, shared, dict(event, Test="TestNativeCLIStdio")], False),
+            ([isolated, shared, event], False),
+            ([default, isolated, event], False),
+            ([default, shared, event], False),
+            ([default, isolated, dict(shared, Action="skip"), event], False),
+            ([default, isolated, shared, dict(event, Package="other")], False),
+            ([default, isolated, shared, dict(event, Test="TestNativeCLIStdio")], False),
             ([*complete, shared], False),
             ([*complete, dict(event, Test="TestOther", Action="fail")], False),
         ]:
             with self.subTest(rows=rows):
                 log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
                 self.assertIs(engine_cli_smoke.passed(log), passed)
+
+    def test_standalone_lifecycle_uses_the_cli_archive_on_the_same_revision(self):
+        archive, _, manifest = self.engine_bundle()
+        checksum = release.digest(archive)
+        stage = self.root / "standalone"
+        engine_cli_smoke.stage_package(stage, archive, checksum)
+        identity = ("linux-amd64", manifest["version"], manifest["revision"])
+        report = lifecycle.candidate(stage, self.root / "extracted", *identity)
+        self.assertEqual(report["archiveSHA256"], checksum)
+        self.assertEqual(report["brokerSHA256"], manifest["files"]["bin/goplsd"]["sha256"])
+        for i, change in enumerate(("darwin-arm64", "v99.0.0", "b" * 40)):
+            different = list(identity)
+            different[i] = change
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "clean candidate"):
+                lifecycle.candidate(stage, self.root / f"changed-{i}", *different)
+        with self.assertRaises(FileExistsError):
+            engine_cli_smoke.stage_package(stage, archive, checksum)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            engine_cli_smoke.stage_package(self.root / "replaced", archive, "0" * 64)
+        (stage / "engine.zip").write_bytes(b"other package")
+        with self.assertRaises(ValueError):
+            lifecycle.candidate(stage, self.root / "corrupt", *identity)
+
+    def test_standalone_lifecycle_selects_only_the_pinned_predecessor_and_the_staged_broker(self):
+        previous = release.read_json(self.previous_release("linux-amd64"))
+        pinned = previous_release.verdict(previous_release.load(), "linux-amd64")
+        native = {"GOPLSD_TEST_BINARY": "other", "GOPLSD_TEST_GOPLSD": "other", "GOPLSD_TEST_MACOS_SIGNING": "1",
+                  "GOPLSD_TEST_PRIVATE_GOPLS": "other", "GOPLSD_TEST_PREVIOUS_UNAVAILABLE": "skip"}
+        with mock.patch.dict(os.environ, native):
+            env = lifecycle.lifecycle_env("go", self.root, previous, pinned)
+        self.assertEqual(env["GOPLSD_TEST_GOPLSD"], str(self.root / "standalone/bin/goplsd"))
+        self.assertEqual(env["GOPLSD_TEST_ENGINE_UPGRADE"], "1")
+        self.assertEqual(env["GOPLSD_TEST_PREVIOUS_PRIVATE_GOPLS"], previous["backend"])
+        self.assertFalse((set(native) - {"GOPLSD_TEST_GOPLSD"}) & env.keys())
+        with self.assertRaises(ValueError):
+            lifecycle.lifecycle_env("go", self.root, dict(previous, sha256="0" * 64), pinned)
+        missing = dict(pinned, verdict=previous_release.BLOCKED, sha256=None)
+        with self.assertRaises(ValueError):
+            lifecycle.lifecycle_env("go", self.root, missing, missing)
+
+    def test_standalone_upgrade_needs_the_engine_test_and_cannot_count_a_skip_as_a_pass(self):
+        log = self.root / "engine.jsonl"
+        previous = self.previous_release("linux-amd64")
+        pinned = previous_release.verdict(previous_release.load(), "linux-amd64")
+        installed = {"Package": lifecycle.PACKAGE, "Test": lifecycle.INSTALL, "Action": "pass"}
+        upgraded = dict(installed, Test=lifecycle.UPGRADE)
+
+        def verify(rows):
+            log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            return lifecycle.evidence(log, previous, pinned)["upgradeAndRollback"]
+
+        self.assertEqual(verify([installed, upgraded])["test"], "pass")
+        for rows in ([installed], [upgraded], [installed, installed, upgraded], [installed, upgraded, upgraded],
+                     [installed, dict(upgraded, Action="skip")], [dict(installed, Action="skip"), upgraded],
+                     [installed, dict(upgraded, Test="TestNativePreviousReleaseUpgrade")],
+                     [installed, dict(upgraded, Package="other")],
+                     [installed, upgraded, dict(upgraded, Test="unrelated", Action="fail")]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                verify(rows)
+        previous = self.previous_release("linux-arm64")
+        pinned = previous_release.verdict(previous_release.load(), "linux-arm64")
+        no_predecessor = verify([installed, dict(upgraded, Action="skip")])
+        self.assertEqual(no_predecessor["verdict"], "not_applicable")
+        self.assertEqual(no_predecessor["test"], "skip")
+        with self.assertRaises(ValueError):
+            verify([installed, upgraded])
 
     def test_engine_bundle_requires_explicit_selection(self):
         for target in sorted(release.TARGETS):
@@ -214,40 +283,44 @@ class ReleaseTests(unittest.TestCase):
                               manifest, 1795910400)
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             release.verify_archive(archive, release.digest(archive), engine=True)
-        for invalid in ("../local", "v0.24.0", "v0.24.0-goplsd.15"):
+        for invalid in ("../local", "v0.25.0", "v0.25.0-goplsd.2"):
             manifest["engine"]["modules"]["github.com/go-extras/golang-tools/gopls"] = invalid
             with self.subTest(version=invalid), self.assertRaisesRegex(ValueError, "engine"):
                 release.validate_manifest(manifest, engine=True)
 
-    def signed_bundle(self, target, name=None):
+    def signed_bundle(self, target, name=None, *, engine=False):
         """Synthetic byte bindings, not an actual Apple signature or ticket."""
         name = name or "goplsd-" + target.replace("/", "-") + ".zip"
-        unsigned, contents, original = self.bundle(target, "unsigned-" + name)
+        factory = self.engine_bundle if engine else self.bundle
+        unsigned, contents, original = factory(target, "unsigned-" + name)
+        binaries = ("bin/goplsd",) if engine else ("bin/goplsd", "bin/gopls")
         manifest = copy.deepcopy(original)
-        for binary in ("bin/goplsd", "bin/gopls"):
+        for binary in binaries:
             contents[binary] += b" synthetic signature fixture"
-        manifest["backend"]["binarySHA256"] = hashlib.sha256(contents["bin/gopls"]).hexdigest()
-        contents["bin/gopls.manifest.json"] = release.encoded(manifest["backend"])
+        if not engine:
+            manifest["backend"]["binarySHA256"] = hashlib.sha256(contents["bin/gopls"]).hexdigest()
+            contents["bin/gopls.manifest.json"] = release.encoded(manifest["backend"])
         manifest["files"] = {key: dict(original["files"][key], sha256=hashlib.sha256(data).hexdigest(), size=len(data)) for key, data in contents.items()}
         manifest["signing"] = {"status": "developer-id", "attestation": "none", "teamID": release.APPLE_TEAM_ID,
                                "identity": release.APPLE_IDENTITY, "notarization": "external-evidence-required",
                                "unsigned": {"archive": unsigned.name, "sha256": release.digest(unsigned),
                                             "manifestSHA256": hashlib.sha256(release.encoded(original)).hexdigest()}}
-        manifest["reproducible"] = {"goplsd": True, "backend": True, "scope": "unsigned-input"}
+        manifest["reproducible"] = dict(original["reproducible"], scope="unsigned-input")
         archive = self.root / name
         release.write_archive(archive, contents, manifest, 1795910400)
         checksum = release.digest(archive)
         tag = target.replace("/", "-")
         submission = "11111111-2222-3333-4444-555555555555"
-        log_path = self.root / f"notary-log-{tag}.json"
+        prefix = "engine" if engine else "macos"
+        log_path = self.root / (f"notary-log-engine-{tag}.json" if engine else f"notary-log-{tag}.json")
         log_path.write_bytes(release.encoded({"jobId": submission, "status": "Accepted", "sha256": checksum,
-                                             "archiveFilename": name, "ticketContents": [{"path": name + "/" + binary} for binary in ("bin/goplsd", "bin/gopls")]}))
+                                             "archiveFilename": name, "ticketContents": [{"path": name + "/" + binary} for binary in binaries]}))
         evidence = {"format": 1, "archive": name, "sha256": checksum, "target": target,
                     "teamID": release.APPLE_TEAM_ID, "identity": release.APPLE_IDENTITY,
                     "notarization": {"id": submission, "status": "Accepted", "log": log_path.name, "logSHA256": release.digest(log_path)},
                     "binaries": {binary: {"sha256": manifest["files"][binary]["sha256"], "publisherVerified": True,
-                                          "notarizationVerified": True, "quarantineRetained": True, "executed": True} for binary in ("bin/goplsd", "bin/gopls")}}
-        (self.root / f"macos-auth-{tag}.json").write_bytes(release.encoded(evidence))
+                                          "notarizationVerified": True, "quarantineRetained": True, "executed": True} for binary in binaries}}
+        (self.root / f"{prefix}-auth-{tag}.json").write_bytes(release.encoded(evidence))
         return archive, contents, manifest
 
     def test_extract_cli_reports_unicode_under_legacy_code_page(self):
@@ -1083,6 +1156,11 @@ class LinkedModuleTests(unittest.TestCase):
             {"Old": {"Path": "golang.org/x/tools"}, "New": {"Path": self.TOOLS[0], "Version": self.TOOLS[1]}},
         ]}
         self.assertEqual(release.replacements_from_module(module), self.ALLOWED)
+        pinned = module["Replace"][0]
+        scoped = dict(pinned, Old=dict(pinned["Old"], Version="v0.1.0"))
+        for rules in ([scoped], [scoped, pinned], [pinned, pinned]):
+            with self.subTest(rules=rules), self.assertRaises(ValueError):
+                release.replacements_from_module({"Replace": rules})
         module["Replace"].append({"Old": {"Path": "example.com/m"}, "New": {"Path": "../m"}})
         with self.assertRaises(ValueError):
             release.replacements_from_module(module)

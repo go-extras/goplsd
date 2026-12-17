@@ -15,6 +15,37 @@ import acceptance_soak as soak
 import oracle_test_scope
 
 
+@unittest.skipUnless(os.environ.get("GOPLSD_TEST_ENGINE_ARCHIVE"), "requires a standalone engine archive")
+class PackagedSoakTests(unittest.TestCase):
+    def test_soak_samples_the_broker_in_both_store_modes(self):
+        archive = Path(os.environ["GOPLSD_TEST_ENGINE_ARCHIVE"]).resolve(strict=True)
+        backend = Path(os.environ["GOPLSD_TEST_PRIVATE_GOPLS"]).resolve(strict=True)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve()
+            args = SimpleNamespace(engine=True, archive=archive, sha256=soak.scale.digest(archive), go=os.environ.get("GO", "go"),
+                                   oracle_backend=backend, oracle_backend_manifest=Path(str(backend) + ".manifest.json"),
+                                   idle_ttl=300, timeout=30)
+            result = {}
+            soak.restart.bind_candidate(args, work, result)
+            for store in ("default", "memory"):
+                with self.subTest(store=store), soak.restart.owned_runtime() as runtime:
+                    args.store, args.log_dir = store, work / store
+                    args.log_dir.mkdir()
+                    run = soak.Soak(args, work, result)
+                    run.runtime, run.env, run.store_files = runtime, run.service_env(), None
+                    with soak.churn.ProductTree(args.backend) as run.tree, run.service() as proc:
+                        self.assertEqual("--no-artifact-store" in proc.args, store == "memory")
+                        self.assertNotIn("--backend", proc.args)
+                        self.assertNotIn("--max-backends", proc.args)
+                        row = run.sample(0)
+                        self.assertEqual(row["engineCheck"], {"engine": "embedded", "backendProcesses": [],
+                                                              "candidateSHA256": result["candidateSHA256"]})
+                        self.assertEqual(row["backends"], 0)
+                        self.assertNotIn("missingEngineSample", result)
+                    self.assertEqual(result["brokerExit"], 0)
+                    self.assertFalse((runtime / "broker.sock").exists())
+
+
 class PlanTests(unittest.TestCase):
     def test_the_schedule_is_frozen_and_respects_idle_windows(self):
         first, second = soak.plan(7200, 300), soak.plan(7200, 300)
@@ -239,6 +270,57 @@ class ResourceTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(soak.resource_verdict(flat, frozen, identity())[0], "BLOCKED")
 
+    def test_engine_envelopes_require_the_same_package_and_oracle(self):
+        flat, native, _ = self.judged()
+        engine = identity(arm="shared-engine", candidateRevision="r", archiveSHA256="a", sdkSHA256="s")
+        envelope = soak.envelope_from(flat, engine, 1.25)
+        self.assertEqual(soak.resource_verdict(flat, envelope, engine), ("PASS", None))
+        self.assertEqual(soak.resource_verdict(flat, native, engine)[0], "BLOCKED")
+        self.assertEqual(soak.resource_verdict(flat, envelope, identity())[0], "BLOCKED")
+        for key in ("arm", "archiveSHA256", "candidateRevision", "candidateSHA256", "backendSHA256",
+                    "backendManifestSHA256", "sdkSHA256"):
+            with self.subTest(field=key):
+                other = dict(engine, **{key: "another"})
+                self.assertEqual(soak.resource_verdict(flat, envelope, other)[0], "BLOCKED")
+                missing = dict(engine, **{key: None})
+                with self.assertRaises(soak.Blocked):
+                    soak.envelope_from(flat, missing, 1.25)
+
+    def test_invalid_engine_samples_never_freeze_a_reference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(engine=True, store="default", duration_seconds=7200, write_envelope=work / "frozen",
+                                   envelope_margin=1.25, output=work / "result.json")
+            result = dict(REFERENCE_RESULT, arm="shared-engine", candidateRevision="r", archiveSHA256="a", sdkSHA256="s")
+            run = soak.Soak(args, work, result)
+            run.samples = [dict(row, memoryMetric="pssBytes") for row in self.series(0)]
+            run.idle_samples = self.judged()[2]
+            run.envelope = run.store_files = None
+            run.broker = SimpleNamespace(pid=42)
+            run.tree = SimpleNamespace(memory=lambda: {"metric": "pssBytes", "bytes": 1, "raw": {}}, cpu_seconds=lambda: 1)
+            result["candidateSHA256"] = "c" * 64
+            identity = "embedded:github.com/go-extras/golang-tools/gopls@v0.24.0-goplsd.14:go1.27.5:sha256:" + "c" * 64
+            run.status = lambda: {"backend": identity, "backendProcesses": {"engine": "embedded"}}
+            run.descendants = lambda: {}
+            run.sample(0)
+            run.verdict()
+            self.assertEqual(result["gates"]["engine"]["status"], "BLOCKED")
+            self.assertFalse(args.write_envelope.exists())
+            run.descendants = lambda: {42: "/bin/goplsd", 43: "/bin/gopls"}
+            self.assertEqual(run.sample(1)["backends"], 1)
+            run.ledger = soak.Ledger()
+            run.verdict()
+            self.assertEqual(result["gates"]["engine"]["status"], "FAIL")
+            self.assertIn("gopls", result["gates"]["engine"]["reason"])
+            del result["engineFailure"]
+            run.descendants = lambda: {42: "/bin/goplsd"}
+            identity = identity[:-1] + "a"
+            run.sample(2)
+            run.verdict()
+            self.assertEqual(result["gates"]["engine"]["status"], "FAIL")
+            self.assertIn("standalone archive", result["gates"]["engine"]["reason"])
+            self.assertFalse(args.write_envelope.exists())
+
     def test_the_verdict_reports_the_reference_run(self):
         flat, envelope, idle = self.judged()
         with tempfile.TemporaryDirectory() as directory:
@@ -330,6 +412,24 @@ class WorkerTests(unittest.TestCase):
         worker.root = root
         worker.scope = oracle_test_scope.Scope({"checkout": root}, {"sdk": other})
         return worker
+
+    def test_hybrid_fallback_must_match_the_selected_arm(self):
+        hybrid = soak.AGENTS.index(("ptah-current", "hybrid"))
+        owner = SimpleNamespace(projects={"ptah-current": SimpleNamespace()}, ledger=soak.Ledger())
+        worker = soak.Worker(owner, hybrid)
+        self.assertEqual(worker.cohort, "hybrid")
+        worker.arguments = lambda *_: {}
+        worker.locations = lambda value: value
+        worker.expected = lambda *_: ["ok"]
+        for embedded, label in ((True, "goplsd-engine"), (False, "native-gopls")):
+            worker.soak.args = SimpleNamespace(engine=embedded)
+            payload = {"engine": label, "locations": ["ok"]}
+            worker.recovering = lambda *_: ({"structuredContent": payload}, [])
+            worker.navigate({"id": "test"}, "definition")
+            worker.soak.args.engine = not embedded
+            with self.assertRaises(soak.Unexpected):
+                worker.navigate({"id": "test"}, "definition")
+        self.assertEqual(worker.soak.ledger.counts["hybrid:query"]["fallback"], 2)
 
     def test_a_location_in_another_worktree_is_a_cross_worktree_answer(self):
         with tempfile.TemporaryDirectory() as directory:

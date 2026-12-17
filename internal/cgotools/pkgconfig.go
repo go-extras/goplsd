@@ -107,7 +107,7 @@ func runPkgConfig(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		return adapterFailure(stderr), true
 	}
 	call.Result, call.Exit = sha256.Sum256(output), exit
-	if err := recordObservation(directory, call, maxRecord); err != nil {
+	if err := pkgConfigJournal.record(directory, call); err != nil {
 		return adapterFailure(stderr), true
 	}
 	if _, err := stdout.Write(output); err != nil {
@@ -158,7 +158,7 @@ func (o *limitedOutput) Write(data []byte) (int, error) {
 
 // PkgConfigCurrent rechecks the recorded calls and their effective results.
 func PkgConfigCurrent(ctx context.Context, directory, launcher string) (bool, error) {
-	return verifyJournal(ctx, directory, func(root *os.Root, names []string) (bool, error) {
+	return pkgConfigJournal.verify(ctx, directory, func(root *os.Root, names []string) (bool, error) {
 		for _, name := range names {
 			data, _, err := safefs.ReadFile(ctx, root, name, maxRecord)
 			if err != nil {

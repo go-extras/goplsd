@@ -57,7 +57,7 @@ func (c *bindingCall) finish() {
 func (c *bindingCall) observe(ctx context.Context, previous watch.Snapshot) (watch.Snapshot, error) {
 	c.session.unlock()
 	c.locked = false
-	snapshot, err := c.session.observeInputs(ctx, previous)
+	snapshot, err := c.session.observeInputs(ctx, previous, requestRefresh)
 	if err != nil {
 		return watch.Snapshot{}, err
 	}
@@ -181,7 +181,7 @@ func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64)
 	var observation refreshObservation
 	for attempt := 0; ; attempt++ {
 		var err error
-		observation, err = s.observeRefresh(ctx)
+		observation, err = s.observeRefresh(ctx, requestRefresh)
 		if err != nil {
 			release()
 			return nil, nil, manager.Metadata{}, watch.Snapshot{}, nil, err

@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "corpus": "x-tools",
+  "profile": {"goos": "linux", "goarch": "amd64", "cgo": false},
+  "indexEligible": true,
+  "navigation": [
+    {"file": "cmd/deadcode/deadcode.go", "anchor": "packages.Load(cfg, flag.Args()...)", "token": "Load", "includeDeclaration": true},
+    {"file": "go/packages/packages.go", "anchor": "func Load(cfg *Config, patterns ...string)", "token": "Load", "includeDeclaration": true},
+    {"file": "go/packages/packages.go", "anchor": "type Config struct", "token": "Config", "includeDeclaration": true},
+    {"file": "go/analysis/analysis.go", "anchor": "type Analyzer struct", "token": "Analyzer", "includeDeclaration": true},
+    {"file": "go/analysis/analysis.go", "anchor": "type Pass struct", "token": "Pass", "includeDeclaration": true},
+    {"file": "go/ssa/ssa.go", "anchor": "type Program struct", "token": "Program", "includeDeclaration": true},
+    {"file": "go/ssa/ssa.go", "anchor": "type BasicBlock struct", "token": "BasicBlock", "includeDeclaration": true},
+    {"file": "go/types/typeutil/map.go", "anchor": "type Map struct", "token": "Map", "includeDeclaration": true},
+    {"file": "go/ast/astutil/imports.go", "anchor": "func AddNamedImport(", "token": "AddNamedImport", "includeDeclaration": true},
+    {"file": "go/callgraph/callgraph.go", "anchor": "type Graph struct", "token": "Graph", "includeDeclaration": true}
+  ],
+  "search": ["AddNamedImport", "BasicBlock", "'analysis.Analyzer", "MakeHasher", "DeleteNamedImport", "CreateNode"],
+  "files": ["go/packages/packages.go", "go/analysis/analysis.go", "go/ssa/ssa.go", "go/types/typeutil/map.go", "go/ast/astutil/imports.go", "go/callgraph/callgraph.go"],
+  "packages": ["golang.org/x/tools/go/packages", "golang.org/x/tools/go/analysis", "golang.org/x/tools/go/ssa", "golang.org/x/tools/go/types/typeutil", "golang.org/x/tools/go/ast/astutil"],
+  "symbols": [
+    {"file": "go/types/typeutil/map.go", "symbol": "MakeHasher"},
+    {"file": "go/ast/astutil/imports.go", "symbol": "UsesImport"},
+    {"file": "go/callgraph/callgraph.go", "symbol": "AddEdge"}
+  ],
+  "renames": [
+    {"file": "go/ast/astutil/imports.go", "symbol": "DeleteNamedImport", "newName": "DeleteNamedImportRenamed"},
+    {"file": "go/callgraph/callgraph.go", "symbol": "Graph.CreateNode", "newName": "CreateNodeRenamed"}
+  ],
+  "editorFiles": ["cmd/toolstash/main.go", "cmd/html2article/conv.go", "cmd/bisect/main.go"],
+  "sources": {
+    "repository": "golang/tools", "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372", "module": "golang.org/x/tools",
+    "blobs": {
+      "cmd/bisect/main.go": "a152fbd37c7ef58753afe41f72830a06e3f33fb9",
+      "cmd/deadcode/deadcode.go": "780bbb368a32b3d4bc902021bfe5b157b99e9661",
+      "cmd/html2article/conv.go": "ae8129b284a36a913eefac2c1d94148973c318c4",
+      "cmd/toolstash/main.go": "795b13c9f37d00b1707d85f0dad49225da78fce2",
+      "go.mod": "f7ba98b329ed7bee790f0a979b6edab828c6c15c",
+      "go/analysis/analysis.go": "786c29d55de5deb0f5d9f0a8f24df0c2dcb29096",
+      "go/ast/astutil/imports.go": "6121bdd5f7e4927ecc1f04d5972a608b0ac1230f",
+      "go/callgraph/callgraph.go": "cfbe5047efd8df395d1ff79b62c953999ffaac33",
+      "go/packages/packages.go": "5dadc1b0da59e3c1b2577d392f206f3055935597",
+      "go/ssa/ssa.go": "514ba2ba1ad9fb16ca6e3793208dcb3463efbb25",
+      "go/types/typeutil/map.go": "36624572a6639edda5de4cb89ccd5a3b58860e33"
+    }
+  }
+}

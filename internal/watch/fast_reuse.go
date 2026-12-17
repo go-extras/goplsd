@@ -23,6 +23,7 @@ import (
 const (
 	minimumParallelReuseEntries = 256
 	maximumParallelReuseWorkers = 4
+	checkoutSubtreeWork         = 16
 	maximumCachedReuseRoots     = 32
 	sourceModTimeCutoff         = 2 * time.Second
 )
@@ -39,6 +40,7 @@ type reuseManifest struct {
 	shallow      []reuseShallowRoot
 	hashedBytes  int64
 	reusedBytes  int64
+	newestFile   time.Time // Upper bound on file mtimes, used only to schedule the walk.
 }
 
 type reuseManifestNode struct {
@@ -104,7 +106,8 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 			return nil
 		}
 		name := filepath.Base(path)
-		manifest.nodes[index] = reuseManifestNode{path: path, base: base, directory: -1, alias: snapshot.fileAliases.target(path) != "",
+		_, linked := snapshot.goLinks[path]
+		manifest.nodes[index] = reuseManifestNode{path: path, base: base, directory: -1, alias: linked || snapshot.fileAliases.target(path) != "",
 			nameOffset: int32(len(path) - len(name)), childStart: -1, firstChild: -1, nextSibling: -1} // #nosec G115 -- path length is bounded by the platform.
 		indexByPath[path] = index
 		if entry.Mode.IsDir() {
@@ -114,6 +117,9 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		if !entry.Mode.IsDir() {
 			if !entry.Mode.IsRegular() {
 				return nil
+			}
+			if entry.Modified.After(manifest.newestFile) {
+				manifest.newestFile = entry.Modified
 			}
 			if manifest.headersReady && (options.goHeaders != nil || entry.HeaderBytes != 0) {
 				limit := options.compactGoHeaderLimit(path, snapshot.Entries)
@@ -237,7 +243,7 @@ func reuseBase(options Options, path string) string {
 // shallow roots must gain no relevant files, and Go-provider presence remains
 // part of the same revision.
 func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
-	return reuseSnapshot(ctx, options, previous, 0)
+	return reuseSnapshot(ctx, options, previous, 0, nil)
 }
 
 // Only the amount of parallel work is shared. Each observation still owns
@@ -245,12 +251,41 @@ func reuseUnchangedSnapshot(ctx context.Context, options Options, previous Snaps
 var activeCheckoutWalks atomic.Int64
 
 func reuseCheckoutSnapshot(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+	return reuseCheckout(ctx, options, previous, false)
+}
+
+// A periodic editor poll can keep small directories in their parent's
+// bulk enumeration. It needs no parallel partitions and must not force a
+// concurrent user request to walk its entire checkout serially.
+func reusePolledCheckout(ctx context.Context, options Options, previous Snapshot) (Snapshot, bool, error) {
+	return reuseCheckout(ctx, options, previous, true)
+}
+
+func reuseCheckout(ctx context.Context, options Options, previous Snapshot, periodic bool) (Snapshot, bool, error) {
 	if !supportsShallowBulk || len(options.ShallowRoots) != 0 || !singleBulkTree(previous.reuseTree) {
 		return reuseUnchangedSnapshot(ctx, options, previous)
 	}
-	active := activeCheckoutWalks.Add(1)
-	defer activeCheckoutWalks.Add(-1)
-	return reuseSnapshot(ctx, options, previous, active)
+	tree := previous.reuseTree
+	rootWorkers := 1
+	if !periodic {
+		active := activeCheckoutWalks.Add(1)
+		defer activeCheckoutWalks.Add(-1)
+		procs := runtime.GOMAXPROCS(0)
+		if !keepCheckoutTogether(active, procs) {
+			rootWorkers = checkoutRootWorkers(tree, procs)
+		}
+	}
+	var edit *checkoutEdit
+	root := tree.nodes[tree.roots[0]]
+	if len(options.Roots) == 1 && len(options.GoCandidates) == 0 &&
+		root.path == filepath.Clean(options.Roots[0]) && root.subtreeBytes == previous.Bytes {
+		edit = &checkoutEdit{bytes: previous.Bytes}
+	}
+	snapshot, ok, err := reuseSnapshot(ctx, options, previous, rootWorkers, edit)
+	if ok || err != nil || edit == nil || edit.path == "" {
+		return snapshot, ok, err
+	}
+	return edit.verify(ctx, options, previous)
 }
 
 func singleBulkTree(tree *reuseManifest) bool {
@@ -262,11 +297,39 @@ func singleBulkTree(tree *reuseManifest) bool {
 	return root.path == root.base && root.directory >= 0 && new(bulkDirectoryProof).canMatchDeep(tree, index)
 }
 
-func reuseFrontier(tree *reuseManifest, active int64, procs int) ([]int, []int) {
+func keepCheckoutTogether(active int64, procs int) bool {
 	// Splitting a wide directory turns its small leaves into independent
 	// opens. Once concurrent walks already supply the available parallelism,
 	// keep those children in their parent's APFS enumeration instead.
-	if active > 1 && active > int64(procs/maximumParallelReuseWorkers) {
+	return active > 1 && active > int64(procs/maximumParallelReuseWorkers)
+}
+
+// Zero selects the ordinary frontier partitions. On a large, branching
+// checkout, split work below the open root so the parent enumeration can
+// still prove small leaves. A recent file needs a byte check, so keep
+// the scalar fallback local to its partition until that window passes.
+func checkoutRootWorkers(tree *reuseManifest, procs int) int {
+	if tree.directories < minimumParallelReuseEntries || tree.newestFile.After(time.Now().Add(-sourceModTimeCutoff)) {
+		return 0
+	}
+	branches := 0
+	for i := tree.nodes[tree.roots[0]].firstChild; i >= 0; i = tree.nodes[i].nextSibling {
+		node := &tree.nodes[i]
+		if node.subtreeSize >= checkoutSubtreeWork && node.subtreeSize > 1+node.childCount {
+			branches++
+			if branches == 2 {
+				// Divide the available processors among the full walks
+				// admitted by keepCheckoutTogether, including the caller.
+				walks := max(1, procs/maximumParallelReuseWorkers)
+				return min(6, procs/walks)
+			}
+		}
+	}
+	return 0
+}
+
+func reuseFrontier(tree *reuseManifest, keepRoot bool, procs int) ([]int, []int) {
+	if keepRoot {
 		return tree.roots, nil
 	}
 	return manifestFrontier(tree, min(procs, maximumParallelReuseWorkers)*4)
@@ -290,7 +353,7 @@ func (o Options) compactGoHeaderLimit(path string, entries map[string]Fingerprin
 	return limit
 }
 
-func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, active int64) (Snapshot, bool, error) {
+func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, rootWorkers int, edit *checkoutEdit) (Snapshot, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
@@ -309,7 +372,7 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, acti
 		return Snapshot{}, false, nil
 	}
 	procs := runtime.GOMAXPROCS(0)
-	frontier, prefixes := reuseFrontier(manifest, active, procs)
+	frontier, prefixes := reuseFrontier(manifest, rootWorkers > 0, procs)
 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) {
 		return Snapshot{}, false, nil
 	}
@@ -339,8 +402,11 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, acti
 		go func() {
 			defer group.Done()
 			parents := reuseParentCache{options: options, manifest: manifest, opened: make(map[string]*os.Root),
-				splitBulk: splitProofs, shared: shared}
+				splitBulk: splitProofs, shared: shared, edit: edit}
 			defer parents.close()
+			if rootWorkers > 1 {
+				parents.bulk.startWorkers(rootWorkers, edit)
+			}
 			for len(partition) != 0 {
 				if changed.Load() {
 					return
@@ -449,7 +515,13 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 		}
 		return directory.Close() == nil && valid
 	}
-	return c.validateFile(ctx, parent, name, node.path, info, entry)
+	if c.validateFile(ctx, parent, name, node.path, info, entry) {
+		return true
+	}
+	if c.edit != nil {
+		c.edit.observe(ctx, c.options, parent, name, node.path, info, entry)
+	}
+	return false
 }
 
 func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, name, path string, info fs.FileInfo, entry Fingerprint) bool {
@@ -487,6 +559,15 @@ func (c *reuseParentCache) validateRootNode(ctx context.Context, root *os.Root, 
 	}
 	if c.bulk.canMatchDeep(c.manifest, index) && c.validateBulkOpened(ctx, root, info, entries, index) {
 		return true
+	}
+	// All workers have joined. Reopen a mismatched source through its
+	// pinned parent to nominate an edit without repeating the whole walk.
+	// A hint can only reject this proof. Acceptance of an edit requires
+	// checkoutEdit.verify to check the entire successor separately.
+	if c.edit != nil {
+		if missed := c.edit.missed.Load(); missed > 0 && !c.validate(ctx, entries, int(missed)) {
+			return false
+		}
 	}
 	if !c.validateDirectory(ctx, root, info, entries, index) {
 		return false
@@ -780,6 +861,7 @@ func splitBulkProofs(manifest *reuseManifest, partitions [][]int) map[string]*sh
 }
 
 type reuseParentCache struct {
+	edit        *checkoutEdit
 	splitBulk   map[string]*sharedBulkProof
 	shared      shallowProofScan
 	bulk        bulkDirectoryProof
@@ -842,6 +924,12 @@ func (c *reuseParentCache) validate(ctx context.Context, entries map[string]Fing
 func (c *reuseParentCache) validateDirectory(ctx context.Context, directory *os.Root, info fs.FileInfo,
 	entries map[string]Fingerprint, index int,
 ) bool {
+	if c.manifest.subtrees {
+		identity, err := directoryIdentity(directory, info)
+		if err != nil || identity != entries[c.manifest.nodes[index].path].DirectoryIdentity {
+			return false
+		}
+	}
 	return validateReuseDirectory(ctx, directory, info, c.manifest, entries, index)
 }
 

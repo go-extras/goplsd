@@ -1,9 +1,7 @@
 // Package engine runs the forked gopls core inside the broker process.
 //
-// This is part of #341 (see docs/shared-engine-architecture.md). With
-// sharing enabled, a session reuses a package that another session already
-// type-checked when both worktrees hold it identically. No production route
-// uses the engine yet.
+// With sharing enabled, a session reuses a package that another session
+// already type-checked when both worktrees hold it identically.
 package engine
 
 import (
@@ -43,6 +41,10 @@ type Stats = goplsdengine.Stats
 // ReadStats returns the process-wide counters.
 func ReadStats() Stats { return goplsdengine.ReadStats() }
 
+// ReleaseIdleMemory drops package results retained solely for reuse after
+// the last active session. New arrivals can still share any live result.
+func ReleaseIdleMemory() { goplsdengine.ReleaseIdleMemory() }
+
 // New returns an engine with a new cache. Core options apply to the whole
 // process, so all engines of a process must agree on them.
 func New(options Options) *Engine {
@@ -53,7 +55,11 @@ func New(options Options) *Engine {
 		retention = goplsdengine.DefaultSharingRetentionBytes
 	}
 	goplsdengine.SetSharingRetentionBytes(max(retention, 0))
-	return &Engine{core: goplsdengine.New()}
+	core := goplsdengine.New()
+	if options.Sharing {
+		enableSourceVerification(core)
+	}
+	return &Engine{core: core}
 }
 
 // MCPServer returns a server for the native MCP tools of the session with
