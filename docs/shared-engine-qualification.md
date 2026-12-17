@@ -262,6 +262,45 @@ LSP memory comparison each require their own recording.
   #251, each as a separate cell. A new corpus never replaces the Ptah
   denominator.
 
+On December 17, 2026, before any candidate timing on them, we added the
+#239 Tailscale and Kubernetes snapshots to the saved-worktree and
+ten-to-eleven cells of #251. Their overlays,
+`research/qualification/tailscale-corpus.json` and
+`research/qualification/kubernetes-corpus.json`, pin the snapshot revision,
+two definition and references probes, the body and API patches and the
+per-agent divergence edits. The engine, SDK and baseline pins stay those of
+the Ptah plan. Tailscale is the single root module. Kubernetes is the
+36-module `go.work` workspace with workspace vendoring (`-mod=vendor`),
+tests excluded as in the base profile. Both API patches add a variadic
+parameter to the probed function, so every caller still builds while the
+package's export data changes.
+
+A new corpus has no historical threshold. Its gates use a budget frozen per
+corpus and platform in `research/qualification/engine-budgets/` before the
+candidate is timed on that corpus. The budget comes from a calibration
+that runs only the baseline arm: five saved ten-worktree observations and
+five ten-to-eleven rounds with `--arms shared-gopls`. The limits are the
+ratios in [Budgets](#budgets); the calibration records the baseline's
+memory, first answers and incremental CPU, so a later paired run shows
+whether its own baseline drifted. Without a budget for the recorded
+platform, both reducers leave the memory, first-answer and CPU gates
+BLOCKED.
+
+```sh
+python3 scripts/scale_steady_mix.py manifest tailscale --output "$work/tailscale.json"
+export GOPLSD_QUALIFICATION_MANIFEST="$work/tailscale.json"
+# Prepare the fixture and oracle as for Ptah, then calibrate the baseline:
+python3 scripts/scale_indexed_mcp.py tailscale ... --arms shared-gopls --contexts 10 \
+  --extended --scenarios saved --rounds 8 --repeats 5 --output "$calibration_nav"
+python3 scripts/scale_indexed_boundary.py tailscale ... --arms shared-gopls --repeats 5 \
+  --output "$calibration_boundary"
+python3 scripts/engine_corpus_budget.py tailscale --platform linux-amd64 \
+  --navigation "$calibration_nav" --boundary "$calibration_boundary" \
+  --output research/qualification/engine-budgets/tailscale-linux-amd64.json
+```
+
+Commit the budget before timing the candidate on that corpus and platform.
+
 ## Mixed development schedule
 
 Every arm runs the same schedule from the same fixed seed. One agent and,

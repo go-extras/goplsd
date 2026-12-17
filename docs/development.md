@@ -2739,6 +2739,11 @@ disk reads and writes alongside the admission timings.
 warm batch and single-operation recordings against the same archive. It
 accepts the Linux and macOS recording formats. It rejects a reference arm that
 started without a load1 observation or above the frozen load1 limit.
+The same two reducers accept the Tailscale and Kubernetes overlays of #251.
+Their gates use the budget that `scripts/engine_corpus_budget.py` froze for
+the corpus and platform from a baseline-only calibration; without one they
+report BLOCKED. See
+[shared-engine qualification](shared-engine-qualification.md#corpora).
 
 Add `--experimental-artifact-store` to the churn command to enable SQLite in
 the owned runtime directory. The driver samples database and WAL file sizes
