@@ -11,8 +11,11 @@ moves, and each edit must publish a successor generation. Diagnostics are
 checked against a marker that a saved edit adds and removes.
 
 After the active window every client detaches and the service idles for at
-least ten minutes and past its retention TTL. A short final sequence then
-proves reactivation, and the shutdown must leave no owned process or socket.
+least ten minutes and past its retention TTL. Three equivalent 30-minute
+cycles follow, each with the same idle, and the broker's memory after each
+idle is judged against its memory after the window's idle. A short final
+sequence then proves reactivation, and the shutdown must leave no owned
+process or socket.
 Resource series are judged against an envelope frozen from a matched run; no
 envelope means no resource verdict.
 """
@@ -27,6 +30,7 @@ import os
 from pathlib import Path
 import platform
 import random
+import shlex
 import shutil
 import signal
 import statistics
@@ -109,9 +113,14 @@ HOST_CLASS_FIELDS = ("target", "processor", "logicalCPUs", "filesystem")
 # ordinary memory variance between matched runs, is not growth.
 ABSOLUTE_FLOORS = {"memoryBytes": 64 << 20, "processes": 2, "indexSnapshots": 4}
 # Three cycle medians cannot resolve a slow leak, so the broker's own memory is
-# also compared between two equivalent idle states: after one warm-up and after
-# the window. Growth beyond this, plus what the index reports it retains, fails.
+# also compared between equivalent idle states. The Go runtime keeps span and
+# collector metadata sized for the largest heap the process has reached, so the
+# idle after the window's peak, not the idle after the warm-up, is the reference:
+# after each of STEADY_CYCLES further equivalent cycles, growth beyond this plus
+# what the index reports it retains fails. Warm-up to window ("cold to idle")
+# growth and the live heap are reported beside it.
 BROKER_RETENTION_BYTES = 32 << 20
+STEADY_CYCLES = 3
 RETAINED_INDEX_FIELDS = ("retainedGraphBytes", "retainedExternalBytes", "dependencyDeclarationCacheChargeBytes")
 
 
@@ -163,7 +172,8 @@ def plan(duration, idle_ttl, seed=SEED):
     return schedule
 
 
-def plan_summary(schedule, duration, idle_ttl, store, inputs=None):
+def plan_summary(schedule, duration, idle_ttl, store, inputs=None, steady=None):
+    """Summarize the frozen workload; steady is (cycles, cycle seconds, cycle schedule)."""
     counts = {}
     for index, events in enumerate(schedule):
         cohort = AGENTS[index][1]
@@ -175,11 +185,17 @@ def plan_summary(schedule, duration, idle_ttl, store, inputs=None):
               "apiEvery": API_EVERY, "tickSeconds": TICK_SECONDS, "cycleSeconds": CYCLE_SECONDS,
               # The corpus revisions, profiles and oracles are part of the workload.
               "inputs": inputs}
+    summary = {}
+    if steady is not None:
+        cycles, seconds, cycle = steady
+        frozen["steady"] = {"cycles": cycles, "cycleSeconds": seconds, "schedule": cycle}
+        summary = {"steadyCycles": cycles, "steadyCycleSeconds": seconds,
+                   "steadyEventsPerCycle": sum(len(events) for events in cycle)}
     digest = hashlib.sha256(json.dumps(frozen, sort_keys=True).encode()).hexdigest()
     return {"workloadSHA256": digest, "eventCounts": dict(sorted(counts.items())),
             "events": sum(len(events) for events in schedule), "limits": frozen["limits"], "seed": SEED,
             "agents": [{"corpus": corpus, "cohort": cohort} for corpus, cohort in AGENTS],
-            "editorAgent": EDITOR_AGENT, "faultInjection": False}
+            "editorAgent": EDITOR_AGENT, "faultInjection": False, **summary}
 
 
 def state_bytes(original, state, index):
@@ -389,6 +405,72 @@ def broker_retention(baseline, settled):
     return {"status": "FAIL" if after - before > allowance else "PASS", "baselineBytes": before, "idleBytes": after,
             "growthBytes": after - before, "allowedGrowthBytes": allowance,
             "indexAfterIdle": {key: (settled or {}).get(key) for key in ("indexSnapshots", "artifactEntries", "checkouts")}}
+
+
+def stop_group(process):
+    """Kill what is left of a process started in its own session, and reap the leader."""
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass  # the group has already exited
+    elif process.poll() is None:
+        process.kill()
+    process.wait()
+
+
+def steady_retention(reference, cycles, required=STEADY_CYCLES):
+    """Judge the idle after each equivalent cycle against the idle after the window."""
+    if (reference or {}).get("brokerBytes") is None:
+        return {"status": "BLOCKED", "reason": "the broker's own memory was not measured after the window's idle"}
+    rows, unmeasured = [], []
+    for number, settled in enumerate(cycles, 1):
+        row = broker_retention(reference, settled)
+        if row["status"] == "BLOCKED":
+            unmeasured.append(number)
+            rows.append({"cycle": number, "status": "BLOCKED"})
+            continue
+        rows.append({"cycle": number, **{key: row[key] for key in ("status", "idleBytes", "growthBytes",
+                                                                  "allowedGrowthBytes", "indexAfterIdle")}})
+    gate = {"baselineBytes": reference["brokerBytes"], "cycles": rows, "requiredCycles": required}
+    # A measured failure decides the gate even when a later cycle was not measured.
+    if any(row["status"] == "FAIL" for row in rows):
+        return {"status": "FAIL", **gate}
+    if unmeasured:
+        return {"status": "BLOCKED", "reason": f"the broker's own memory was not measured after cycles {unmeasured}",
+                **gate}
+    if len(rows) < required or required < 1:
+        return {"status": "BLOCKED", "reason": f"{len(rows)} of {required} equivalent cycles reached their idle", **gate}
+    return {"status": "PASS", **gate}
+
+
+def live_heap(point, settled):
+    runtime = (settled or {}).get("runtime") or {}
+    return {"point": point, "brokerBytes": (settled or {}).get("brokerBytes"),
+            **{key: runtime.get(key) for key in ("heapLiveBytes", "goroutines", "metadataBytes", "heapReleasedBytes",
+                                                 "totalBytes")}}
+
+
+def broker_memory(result, baseline_samples, window_samples):
+    """Report what the retention gate does not judge: cold-to-idle growth, peaks and the live heap.
+
+    The peaks are the highest sampled values, not process high-water marks.
+    The warm-up is sampled only at its two topology checks and its idle.
+    """
+    cold = (result.get("idleBaseline") or {}).get("settled")
+    window = result.get("idleSettled")
+    cycles = result.get("steadyCycles") or []
+    cold_to_idle = broker_retention(cold, window)
+    status = cold_to_idle.pop("status")
+    cold_to_idle["withinAllowance"] = None if status == "BLOCKED" else status == "PASS"
+    peak = lambda rows: max((row.get("brokerBytes") or 0 for row in rows), default=None) or None
+    warm_up = (result.get("topologies") or [])[:2] + list(baseline_samples)
+    points = [live_heap("warm-up idle", cold), live_heap("window idle", window),
+              *(live_heap(f"cycle {row['cycle']} idle", row.get("settled")) for row in cycles)]
+    return {"coldToIdle": cold_to_idle,
+            "sampledPeakBrokerBytes": {"warmUp": peak(warm_up), "window": peak(window_samples),
+                                       "cycles": [row.get("peakBrokerBytes") for row in cycles]},
+            "liveHeap": points}
 
 
 def reduce(gates):
@@ -850,7 +932,7 @@ class Worker:
         handlers = {"query": lambda: self.navigate(*self.next_query()), "batch": self.batch,
                     "diagnostics": self.diagnostics_event, "edit": self.edit, "branch": self.branch_event,
                     "reattach": self.reattach, "worktree": self.replace_worktree, "idle": self.idle}
-        self.planned = len(events)
+        self.planned, self.executed = len(events), 0
         for planned, kind in events:
             if self.soak.stop.wait(max(0, started + planned - time.monotonic())) or time.monotonic() >= hard_stop:
                 break
@@ -994,7 +1076,7 @@ class EditorLoop:
             raise Unexpected("stale", "the editor kept a discarded overlay")
 
     def run(self, started, duration, hard_stop):
-        self.planned = -(-int(duration) // EDITOR_SECONDS)
+        self.planned, self.executed = -(-int(duration) // EDITOR_SECONDS), 0
         moment = 0.0
         while (moment < duration and not self.soak.stop.wait(max(0, started + moment - time.monotonic()))
                and time.monotonic() < hard_stop):
@@ -1037,21 +1119,34 @@ class Soak:
         self.evictions = set()
         self.reported = set()
         self.workers = []
-        self.active_done = threading.Event()
         self.samples, self.idle_samples, self.baseline_samples = [], [], []
+        self.steady_samples = []
+        # The window's measured ledger, once the steady cycles record into their own.
+        self.window_ledger = None
         self.projects = {}
         self.write_lock = threading.Lock()
 
     def flush(self):
         with self.write_lock:
-            self.result["ledger"] = self.ledger.report(self.result.get("activeSeconds"))
-            self.result["samples"], self.result["idleSamples"] = self.samples, self.idle_samples
-            self.result["baselineSamples"] = self.baseline_samples
-            with self.ledger.lock:
-                self.result["eventLog"] = list(self.ledger.events)
+            self.collect()
             temporary = self.args.output.with_suffix(self.args.output.suffix + ".pending")
             scale.dump(temporary, self.result)
             temporary.replace(self.args.output)
+
+    def collect(self):
+        """Copy the ledgers and series into the result."""
+        window = self.window_ledger or self.ledger
+        self.result["ledger"] = window.report(self.result.get("activeSeconds"))
+        self.result["samples"], self.result["idleSamples"] = self.samples, self.idle_samples
+        self.result["baselineSamples"] = self.baseline_samples
+        with window.lock:
+            self.result["eventLog"] = list(window.events)
+        if self.window_ledger is not None:
+            seconds = sum(row.get("activeSeconds") or 0 for row in self.result.get("steadyCycles") or [])
+            self.result["steadyLedger"] = self.ledger.report(seconds)
+            self.result["steadySamples"] = self.steady_samples
+            with self.ledger.lock:
+                self.result["steadyEventLog"] = list(self.ledger.events)
 
     def status(self):
         return scale_request_path.control(self.args, self.runtime, self.env, "status")
@@ -1172,8 +1267,9 @@ class Soak:
                "cpuSeconds": self.tree.cpu_seconds(), "processes": len(processes),
                "descriptors": self.descriptors(processes) if Path("/proc/self/fd").exists()
                else (memory.get("raw") or {}).get("descriptors"),
-               # goplsd status exposes no goroutine count.
-               "goroutines": None,
+               "goroutines": (status.get("runtime") or {}).get("goroutines"),
+               # The broker's own Go runtime: live heap, metadata and released memory.
+               "runtime": status.get("runtime"),
                "loadAverage": os.getloadavg() if hasattr(os, "getloadavg") else None,
                "contexts": len(contexts), "indexedContexts": sum(bool(row.get("indexed")) for row in contexts),
                "clients": sum(row.get("clients", 0) for row in contexts),
@@ -1301,8 +1397,11 @@ class Soak:
         except Exception as error:  # host facts are recorded, never guessed.
             result["system"] = {"unavailable": f"{type(error).__name__}: {error}"}
         schedule = plan(args.duration_seconds, args.idle_ttl)
+        steady_seconds = min(CYCLE_SECONDS, args.duration_seconds)
+        steady_schedule = plan(steady_seconds, args.idle_ttl)
         result["plan"] = plan_summary(schedule, args.duration_seconds, args.idle_ttl, args.store,
-                                      inputs=result["projects"])
+                                      inputs=result["projects"],
+                                      steady=(args.steady_cycles, steady_seconds, steady_schedule))
         if args.envelope:
             self.envelope = json.loads(args.envelope.read_text(encoding="utf-8"))
             result["envelopeSHA256"] = scale.digest(args.envelope)
@@ -1333,7 +1432,7 @@ class Soak:
                     try:
                         self.ready(workers, editor)
                         result["stage"] = "baseline"
-                        seconds, baseline, problem = self.settle(workers, editor, self.baseline_samples)
+                        seconds, baseline, problem = self.settle(workers, editor, self.baseline_samples, "warm-up")
                         result["idleBaseline"] = {"seconds": seconds, "settled": baseline, "problem": problem}
                         result["stage"] = "attach"
                         self.ready(workers, editor)
@@ -1344,15 +1443,12 @@ class Soak:
                     measured.generations = self.ledger.generations
                     self.ledger = measured
                     self.flush()
-                    self.active(workers, editor, schedule)
+                    result["stage"] = "active"
+                    self.active(workers, editor, schedule, args.duration_seconds, self.samples, result)
                     self.idle(workers, editor)
+                    self.steady(workers, editor, steady_schedule, steady_seconds)
                     result["stage"] = "final"
-                    result["finalSequence"] = self.final_sequence(workers, editor)
-                    # Keepers restarted by the final sequence own new backends.
-                    result["beforeShutdown"] = self.sample(0)
-                    for worker in workers:
-                        worker.detach()
-                    editor.close()
+                    self.finish(workers, editor)
                     result["stage"] = "shutdown"
                 result["cleanup"] = self.cleanup()
         restart.verify_candidate(args, result)
@@ -1368,38 +1464,136 @@ class Soak:
                                  f"{type(error).__name__}: {error}; {traceback.format_exc(limit=5)}")
         return threading.Thread(target=body, name=name, daemon=True)
 
-    def active(self, workers, editor, schedule):
-        result = self.result
-        result["stage"] = "active"
+    def active(self, workers, editor, schedule, duration, sink, record):
+        """Run one planned period; record its active seconds and schedule in record."""
         started = time.monotonic()
-        hard_stop = started + self.args.duration_seconds + GRACE_SECONDS
+        hard_stop = started + duration + GRACE_SECONDS
+        done = threading.Event()
         actors = [self.guarded(f"agent-{worker.index}", worker.run, events, started, hard_stop)
                   for worker, events in zip(workers, schedule, strict=True)]
-        actors.append(self.guarded("editor", editor.run, started, self.args.duration_seconds, hard_stop))
-        sampler = self.guarded("sampler", self.sampler, started, self.samples, None, self.active_done)
+        actors.append(self.guarded("editor", editor.run, started, duration, hard_stop))
+        sampler = self.guarded("sampler", self.sampler, started, sink, None, done)
         threads = [*actors, sampler]
         for thread in threads:
             thread.start()
         try:
             while any(thread.is_alive() for thread in actors):
-                result["activeSeconds"] = time.monotonic() - started
+                record["activeSeconds"] = time.monotonic() - started
                 self.flush()
                 for thread in actors:
                     thread.join(timeout=FLUSH_SECONDS / len(actors))
-            result["activeSeconds"] = time.monotonic() - started
-            self.active_done.set()
+            record["activeSeconds"] = time.monotonic() - started
+            done.set()
             sampler.join()
         except BaseException:
             # Workers must stop before the clients close and the worktrees go.
             self.stop.set()
-            self.active_done.set()
+            done.set()
             for thread in threads:
                 thread.join(timeout=REQUEST_SECONDS + 30)
             raise
-        result["schedule"] = {"agents": {str(worker.index): {"planned": worker.planned, "executed": worker.executed}
+        record["schedule"] = {"agents": {str(worker.index): {"planned": worker.planned, "executed": worker.executed}
                                          for worker in workers},
                               "editor": {"planned": editor.planned, "executed": editor.executed}}
         self.flush()
+
+    def steady(self, workers, editor, schedule, seconds):
+        """Repeat one equivalent cycle after the window's idle and record the idle after each.
+
+        The cycles have their own ledger and samples, so the window's counts,
+        throughput and resource series stay those of the two-hour window.
+        """
+        self.window_ledger = self.ledger
+        steady = Ledger()
+        steady.generations = self.ledger.generations
+        self.ledger = steady
+        rows = self.result["steadyCycles"] = []
+        for number in range(1, getattr(self.args, "steady_cycles", STEADY_CYCLES) + 1):
+            self.result["stage"] = f"steady {number}"
+            row = {"cycle": number}
+            rows.append(row)
+            # A cycle that cannot attach or idle ends the cycles, not the run:
+            # the window's verdict stands, and the steady gate is BLOCKED.
+            try:
+                with self.setup_traffic():
+                    self.ready(workers, editor)
+            except (Unexpected, *scale.MEASUREMENT_ERRORS) as error:
+                self.abort_cycle(workers, editor, row, "could not reach its starting topology", error)
+                break
+            first = len(self.steady_samples)
+            self.active(workers, editor, schedule, seconds, self.steady_samples, row)
+            cycle_samples = self.steady_samples[first:]
+            for sample in cycle_samples:
+                sample["cycle"] = number
+            row["peakBrokerBytes"] = max((sample.get("brokerBytes") or 0 for sample in cycle_samples),
+                                         default=0) or None
+            row["idleSamples"] = []
+            try:
+                row["idleSeconds"], row["settled"], problem = self.settle(workers, editor, row["idleSamples"],
+                                                                         f"cycle-{number}")
+            except (Unexpected, *scale.MEASUREMENT_ERRORS) as error:
+                self.abort_cycle(workers, editor, row, "could not measure its idle", error)
+                break
+            if problem:
+                row["problem"] = problem
+                self.ledger.fail("retention", "service", "steady-idle", f"cycle {number}: {problem}")
+            self.flush()
+
+    def finish(self, workers, editor):
+        """Run the final sequence, sample the service and release the clients.
+
+        A broker that died in a steady cycle fails these steps too; they are
+        recorded, so the cleanup and the verdict still run.
+        """
+        with self.setup_traffic():
+            self.result["finalSequence"] = self.final_sequence(workers, editor)
+        # Keepers restarted by the final sequence own new backends.
+        try:
+            self.result["beforeShutdown"] = self.sample(0)
+        except (Unexpected, *scale.MEASUREMENT_ERRORS) as error:
+            self.result["beforeShutdown"] = {"error": f"{type(error).__name__}: {error}"}
+            self.ledger.fail(getattr(error, "category", "crash"), "service", "final",
+                             f"before shutdown: {type(error).__name__}: {error}")
+        for client, close in [*((worker.index, worker.detach) for worker in workers), ("editor", editor.close)]:
+            try:
+                close()
+            except (Unexpected, *scale.MEASUREMENT_ERRORS) as error:
+                self.ledger.fail(getattr(error, "category", "crash"), client, "detach",
+                                 f"{type(error).__name__}: {error}")
+        self.flush()
+
+    def abort_cycle(self, workers, editor, row, what, error):
+        """Record a steady cycle that ended early and leave no client attached."""
+        category = getattr(error, "category", "crash")
+        self.ledger.fail(category, "service", "steady", f"cycle {row['cycle']}: {type(error).__name__}: {error}")
+        row["problem"] = f"the cycle {what}: {type(error).__name__}: {error}"
+        for worker in workers:
+            try:
+                worker.detach()
+            except scale.MEASUREMENT_ERRORS:
+                pass
+        try:
+            editor.close()
+        except scale.MEASUREMENT_ERRORS:
+            pass
+        self.flush()
+
+    @contextmanager
+    def setup_traffic(self):
+        """Keep attach and warm-up traffic out of the current ledger's counts and latencies.
+
+        Its failures still count, and generation history is shared.
+        """
+        current = self.ledger
+        scratch = Ledger()
+        scratch.generations = current.generations
+        self.ledger = scratch
+        try:
+            yield
+        finally:
+            self.ledger = current
+            with scratch.lock, current.lock:
+                current.failures.extend(scratch.failures)
 
     def ready(self, workers, editor):
         """Attach every client, verify each answer once, and check the topology."""
@@ -1410,7 +1604,7 @@ class Soak:
             self.warm(worker)
         self.result.setdefault("topologies", []).append(self.topology(workers))
 
-    def settle(self, workers, editor, sink):
+    def settle(self, workers, editor, sink, label):
         """Detach everything and idle past the TTL; return the seconds, the settled sample and any retention."""
         for worker in workers:
             worker.detach()
@@ -1423,14 +1617,40 @@ class Soak:
             self.stop.wait(remaining)
         settled = self.sample(time.monotonic() - started)
         sink.append(settled)
+        self.probe(label)
         # Idle unleased keepers expire after the TTL; backend processes have no
         # documented idle exit, so they are recorded and bounded, not required to stop.
         held = settled["contexts"] or settled["editors"] or settled["pending"] or settled["active"]
         return seconds, settled, "contexts, editors or requests remained after the idle TTL" if held else None
 
+    def probe(self, label):
+        """Run the diagnostic idle probe on the broker after the settled sample; it judges nothing."""
+        template = getattr(self.args, "idle_probe", None)
+        if not template:
+            return
+        command = [part.replace("{pid}", str(self.broker.pid)) for part in template]
+        path = self.args.log_dir / f"idle-probe-{label}.txt"
+        started = time.monotonic()
+        try:
+            with path.open("xb") as output:
+                # Its own process group, so the probe's children stop with it.
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
+                                           stderr=subprocess.STDOUT, start_new_session=True)
+                try:
+                    code = process.wait(timeout=REQUEST_SECONDS)
+                except subprocess.TimeoutExpired:
+                    code = "timeout"
+                finally:
+                    # Also after a normal exit or an interrupt: a shell may leave children behind.
+                    stop_group(process)
+        except (OSError, subprocess.SubprocessError) as error:
+            code = f"{type(error).__name__}: {error}"
+        self.result.setdefault("idleProbes", []).append(
+            {"label": label, "file": path.name, "returncode": code, "seconds": round(time.monotonic() - started, 1)})
+
     def idle(self, workers, editor):
         self.result["stage"] = "idle"
-        seconds, settled, problem = self.settle(workers, editor, self.idle_samples)
+        seconds, settled, problem = self.settle(workers, editor, self.idle_samples, "window")
         self.result["idleSeconds"], self.result["idleSettled"] = seconds, settled
         if problem:
             self.ledger.fail("retention", "service", "idle", problem)
@@ -1478,8 +1698,12 @@ class Soak:
     def verdict(self):
         result = self.result
         result["stage"] = "verdict"
-        report = self.ledger.report(result.get("activeSeconds"))
+        window = self.window_ledger or self.ledger
+        report = window.report(result.get("activeSeconds"))
         failures = report["failures"]
+        if self.window_ledger is not None:
+            # A wrong answer or a refusal in a steady cycle fails the run like one in the window.
+            failures = failures + self.ledger.report(None)["failures"]
         by = {}
         for failure in failures:
             by.setdefault(failure["category"], []).append(failure)
@@ -1502,14 +1726,21 @@ class Soak:
         # The limits are the gate's detection limits; a slower drift passes it.
         gates["resources"] = {"status": status, "reason": reason, "limits": envelope.get("metrics"),
                               "reference": envelope.get("reference")}
-        gates["brokerRetention"] = broker_retention((result.get("idleBaseline") or {}).get("settled"),
-                                                    result.get("idleSettled"))
+        cycles = result.get("steadyCycles") or []
+        # Fewer cycles than the protocol's three never pass, whatever --steady-cycles asked for.
+        required = max(STEADY_CYCLES, getattr(self.args, "steady_cycles", STEADY_CYCLES))
+        gates["steadyRetention"] = steady_retention(result.get("idleSettled"),
+                                                    [row.get("settled") for row in cycles if row.get("settled")],
+                                                    required)
+        result["brokerMemory"] = broker_memory(result, self.baseline_samples, self.samples)
+        steady_idle = [sample for row in cycles for sample in row.get("idleSamples") or []]
         if result.get("arm") == navigation.ENGINE_ARM:
             if failure := result.get("engineFailure"):
                 gates["engine"] = {"status": "FAIL", "reason": failure}
             elif (result.get("missingEngineSample") or not self.samples
                   or any(not navigation.checked_engine(sample, result["candidateSHA256"])
-                         for series in (self.samples, self.idle_samples, self.baseline_samples) for sample in series)):
+                         for series in (self.samples, self.idle_samples, self.baseline_samples,
+                                        self.steady_samples, steady_idle) for sample in series)):
                 gates["engine"] = {"status": "BLOCKED", "reason": "the broker was not observed in every sample"}
             else:
                 gates["engine"] = {"status": "PASS"}
@@ -1537,8 +1768,13 @@ class Soak:
         schedule = result.get("schedule") or {}
         rows = [*(schedule.get("agents") or {}).values(), schedule.get("editor") or {"planned": 1, "executed": 0}]
         complete = bool(schedule) and all(row["executed"] == row["planned"] for row in rows)
-        gates["schedule"] = {"status": "PASS" if complete else "FAIL",
-                             "reason": None if complete else "planned events were not executed"}
+        # A steady cycle that dropped planned work cannot improve the retention verdict.
+        dropped = [row["cycle"] for row in cycles if row.get("schedule") and not all(
+            item["executed"] == item["planned"]
+            for item in [*row["schedule"]["agents"].values(), row["schedule"]["editor"]])]
+        gates["schedule"] = {"status": "PASS" if complete and not dropped else "FAIL",
+                             "reason": None if complete and not dropped else
+                             "planned events were not executed" + (f" in steady cycles {dropped}" if dropped else "")}
         # The plan spans the window, so a completed plan of a qualifying length
         # is a qualifying run; active time alone counts the sampler too.
         gates["duration"] = {"status": "PASS" if complete and self.args.duration_seconds >= QUALIFYING_SECONDS
@@ -1567,6 +1803,8 @@ def main(argv):
                         help="the default store under the runtime directory, or memory-only analysis")
     parser.add_argument("--duration-seconds", type=float, default=QUALIFYING_SECONDS)
     parser.add_argument("--idle-ttl", type=int, default=300, help="the service's --idle-ttl in seconds")
+    parser.add_argument("--steady-cycles", type=int, default=STEADY_CYCLES,
+                        help="equivalent cycles after the window's idle; fewer than %(default)s blocks steady retention")
     parser.add_argument("--envelope", type=Path, help="the resource envelope frozen from a matched run")
     parser.add_argument("--write-envelope", type=Path, help="freeze this run's resource series as an envelope")
     parser.add_argument("--envelope-margin", type=float, default=1.25)
@@ -1575,12 +1813,23 @@ def main(argv):
     parser.add_argument("--work-parent", type=Path,
                         help="a local disk for the worktrees; tmpfs would count them as memory")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--idle-probe", help="diagnostic command run on the broker at each settled idle; "
+                                             "{pid} is replaced by its process ID, and the output goes to the log directory")
     args = parser.parse_args(argv)
     corpora = sorted(project[0] for project in args.project)
     if corpora != sorted(CORPORA):
         parser.error("give --project exactly once for each of " + ", ".join(CORPORA))
     if args.duration_seconds <= 0 or args.idle_ttl <= 0 or args.timeout <= 0 or args.envelope_margin < 1:
         parser.error("durations and the timeout must be positive and the margin at least 1")
+    if args.steady_cycles < 0:
+        parser.error("--steady-cycles must not be negative")
+    if args.idle_probe is not None:
+        try:
+            args.idle_probe = shlex.split(args.idle_probe)
+        except ValueError as error:
+            parser.error(f"--idle-probe: {error}")
+        if not args.idle_probe:
+            parser.error("--idle-probe must name a command")
     if args.envelope and args.write_envelope:
         parser.error("a run either freezes an envelope or is judged by one")
     if args.output.exists() or args.write_envelope and args.write_envelope.exists():
@@ -1622,9 +1871,7 @@ def main(argv):
             subprocess.SubprocessError) as error:
         result.update(status="BLOCKED", reason=f"{type(error).__name__}: {error}")
     if soak:
-        result["ledger"] = soak.ledger.report(result.get("activeSeconds"))
-        result["samples"], result["idleSamples"], result["eventLog"] = soak.samples, soak.idle_samples, soak.ledger.events
-        result["baselineSamples"] = soak.baseline_samples
+        soak.collect()
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     pending = args.output.with_suffix(args.output.suffix + ".pending")
     pending.unlink(missing_ok=True)

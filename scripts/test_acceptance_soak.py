@@ -6,9 +6,12 @@ import math
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
+from unittest import mock
 import unittest
 
 import acceptance_soak as soak
@@ -133,6 +136,29 @@ REFERENCE_RESULT = {"startedAt": "2026-12-01T00:00:00+00:00", "plan": {"workload
                                "memoryBytes": 64 << 30, "processor": "EPYC 9454P"},
                     "candidateSHA256": "c", "candidateVersion": "goplsd v0.2.0 (revision r)", "backendSHA256": "b",
                     "backendManifestSHA256": "m", "projects": {"etcd": {"revision": "e", "base": "e"}}}
+
+
+def exited(pid, seconds=5):
+    """Whether pid is gone or a zombie within seconds; a test container may not reap orphans."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if not state or state.startswith("Z"):
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+
+
+def stop_pid(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 def identity(store="default", metric="pssBytes", **changes):
@@ -377,6 +403,189 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(soak.broker_retention(baseline, held)["status"], "PASS")
         self.assertEqual(soak.broker_retention(baseline, {"brokerBytes": None})["status"], "BLOCKED")
         self.assertEqual(soak.broker_retention(None, {"brokerBytes": 1})["status"], "BLOCKED")
+
+    def test_steady_retention_judges_each_cycle_against_the_window_idle(self):
+        mib = 1 << 20
+        window = {"brokerBytes": 240 * mib, "retainedIndexBytes": 0}
+        flat = [{"brokerBytes": (240 + growth) * mib} for growth in (6, 9, 12)]
+        gate = soak.steady_retention(window, flat)
+        self.assertEqual(gate["status"], "PASS")
+        self.assertEqual([row["growthBytes"] for row in gate["cycles"]], [6 * mib, 9 * mib, 12 * mib])
+        # Growth that accumulates across cycles fails once it passes the allowance.
+        creeping = [{"brokerBytes": (240 + growth) * mib} for growth in (14, 26, 38)]
+        gate = soak.steady_retention(window, creeping)
+        self.assertEqual(gate["status"], "FAIL")
+        self.assertEqual([row["status"] for row in gate["cycles"]], ["PASS", "PASS", "FAIL"])
+        # Memory the index reports it retains is allowed on top, as for the window.
+        held = [{"brokerBytes": 278 * mib, "retainedIndexBytes": 10 * mib}] * 3
+        self.assertEqual(soak.steady_retention(window, held)["status"], "PASS")
+        # Too few cycles, or an unmeasured idle, judge nothing.
+        self.assertEqual(soak.steady_retention(window, flat[:2])["status"], "BLOCKED")
+        self.assertEqual(soak.steady_retention(window, flat, required=0)["status"], "BLOCKED")
+        self.assertEqual(soak.steady_retention(window, [*flat[:2], {"brokerBytes": None}])["status"], "BLOCKED")
+        self.assertEqual(soak.steady_retention({"brokerBytes": None}, flat)["status"], "BLOCKED")
+        # A failed cycle is a failure even if a later one was not reached or measured.
+        self.assertEqual(soak.steady_retention(window, creeping[2:])["status"], "FAIL")
+        gate = soak.steady_retention(window, [creeping[2], {"brokerBytes": None}])
+        self.assertEqual((gate["status"], [row["status"] for row in gate["cycles"]]), ("FAIL", ["FAIL", "BLOCKED"]))
+        gate = soak.steady_retention(window, [*flat[:2], {"brokerBytes": None}])
+        self.assertEqual((gate["reason"], len(gate["cycles"])), ("the broker's own memory was not measured after cycles [3]", 3))
+
+    def test_the_steady_cycles_are_part_of_the_workload(self):
+        schedule = soak.plan(7200, 300)
+        cycle = soak.plan(soak.CYCLE_SECONDS, 300)
+        plain = soak.plan_summary(schedule, 7200, 300, "default")
+        steady = soak.plan_summary(schedule, 7200, 300, "default", steady=(3, soak.CYCLE_SECONDS, cycle))
+        fewer = soak.plan_summary(schedule, 7200, 300, "default", steady=(2, soak.CYCLE_SECONDS, cycle))
+        self.assertEqual(len({plain["workloadSHA256"], steady["workloadSHA256"], fewer["workloadSHA256"]}), 3)
+        self.assertEqual((steady["steadyCycles"], steady["steadyCycleSeconds"]), (3, soak.CYCLE_SECONDS))
+        self.assertEqual(steady["steadyEventsPerCycle"], sum(len(events) for events in cycle))
+        # Every cycle replays the same frozen plan.
+        self.assertEqual(cycle, soak.plan(soak.CYCLE_SECONDS, 300))
+
+    def test_the_verdict_reports_cold_to_idle_and_judges_the_steady_cycles(self):
+        mib = 1 << 20
+        flat, envelope, idle = self.judged()
+        settled = lambda broker, live: {"brokerBytes": broker * mib, "retainedIndexBytes": 0,
+                                        "runtime": {"heapLiveBytes": live * mib, "goroutines": 12,
+                                                    "metadataBytes": 90 * mib, "heapReleasedBytes": 0,
+                                                    "totalBytes": broker * mib}}
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(store="default", duration_seconds=7200, write_envelope=None, envelope_margin=1.25,
+                                   output=work / "result.json", steady_cycles=3)
+            result = dict(REFERENCE_RESULT, startedAt="later", idleBaseline={"settled": settled(185, 5)},
+                          idleSettled=settled(238, 6), schedule={"agents": {"0": {"planned": 2, "executed": 2}},
+                                                                 "editor": {"planned": 1, "executed": 1}})
+            complete = {"agents": {"0": {"planned": 1, "executed": 1}}, "editor": {"planned": 1, "executed": 1}}
+            result["steadyCycles"] = [{"cycle": n, "settled": settled(240 + n, 6), "peakBrokerBytes": 7000 * mib,
+                                       "schedule": complete} for n in (1, 2, 3)]
+            run = soak.Soak(args, work, result)
+            run.samples = [dict(row, memoryMetric="pssBytes") for row in self.series(0)]
+            run.idle_samples, run.envelope = idle, envelope
+            run.window_ledger, run.ledger = run.ledger, soak.Ledger()
+            run.verdict()
+            gates = result["gates"]
+            self.assertNotIn("brokerRetention", gates)
+            self.assertEqual(gates["steadyRetention"]["status"], "PASS")
+            self.assertEqual(gates["schedule"]["status"], "PASS")
+            memory = result["brokerMemory"]
+            # The warm-up to window growth is reported, not judged.
+            self.assertEqual((memory["coldToIdle"]["growthBytes"], memory["coldToIdle"]["withinAllowance"]),
+                             (53 * mib, False))
+            self.assertNotIn("status", memory["coldToIdle"])
+            self.assertEqual([row["point"] for row in memory["liveHeap"]],
+                             ["warm-up idle", "window idle", "cycle 1 idle", "cycle 2 idle", "cycle 3 idle"])
+            self.assertEqual(memory["liveHeap"][1]["heapLiveBytes"], 6 * mib)
+            self.assertEqual(memory["sampledPeakBrokerBytes"]["cycles"], [7000 * mib] * 3)
+            self.assertEqual(gates["semantic"]["status"], "PASS")
+            # Asking for fewer cycles does not lower the protocol's three.
+            run.args.steady_cycles, cycles = 1, result["steadyCycles"]
+            result["steadyCycles"] = cycles[:1]
+            run.verdict()
+            self.assertEqual((result["gates"]["steadyRetention"]["status"],
+                              result["gates"]["steadyRetention"]["requiredCycles"]), ("BLOCKED", 3))
+            run.args.steady_cycles, result["steadyCycles"] = 3, cycles
+            # A wrong answer in a steady cycle fails the run like one in the window.
+            run.ledger.fail("wrong", 2, "query", "differs from the oracle")
+            run.verdict()
+            self.assertEqual((result["gates"]["semantic"]["status"], result["gates"]["semantic"]["failures"]), ("FAIL", 1))
+            # So does a cycle that dropped planned work.
+            run.ledger = soak.Ledger()
+            result["steadyCycles"][1]["schedule"] = {"agents": {"0": {"planned": 2, "executed": 1}},
+                                                     "editor": {"planned": 1, "executed": 1}}
+            run.verdict()
+            self.assertEqual(result["gates"]["schedule"]["status"], "FAIL")
+            self.assertIn("steady cycles [2]", result["gates"]["schedule"]["reason"])
+
+    def test_the_sample_records_the_broker_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(engine=False, store="memory", output=work / "result.json", idle_ttl=300)
+            run = soak.Soak(args, work, {})
+            run.store_files = None
+            run.tree = SimpleNamespace(memory=lambda: {"metric": "pssBytes", "bytes": 1, "raw": {}}, cpu_seconds=lambda: 1)
+            run.descendants = lambda: {}
+            runtime = {"goroutines": 41, "heapLiveBytes": 7 << 20}
+            run.status = lambda: {"runtime": runtime}
+            row = run.sample(0)
+            self.assertEqual((row["goroutines"], row["runtime"]), (41, runtime))
+            run.status = lambda: {}
+            self.assertEqual((run.sample(0)["goroutines"], run.sample(0)["runtime"]), (None, None))
+
+    def test_the_idle_probe_records_its_output_beside_the_logs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(log_dir=work, idle_probe=["sh", "-c", "echo broker {pid}; exit 3"])
+            run = soak.Soak(args, work, {})
+            run.broker = SimpleNamespace(pid=4242)
+            run.probe("window")
+            self.assertEqual((work / "idle-probe-window.txt").read_text(), "broker 4242\n")
+            self.assertEqual(run.result["idleProbes"][0]["returncode"], 3)
+            # A probe is stopped with what it started, whether it outlives its
+            # budget or exits and leaves a child behind. The soak runs on POSIX
+            # hosts; Windows has no process groups to stop.
+            if os.name == "posix":
+                for label, script, code in (("cycle-1", "sleep 30 & echo $! > {child}; wait", "timeout"),
+                                            ("cycle-2", "sleep 30 & echo $! > {child}; exit 5", 5)):
+                    child_file = work / f"{label}.pid"
+                    run.args.idle_probe = ["sh", "-c", script.format(child=child_file)]
+                    with mock.patch.object(soak, "REQUEST_SECONDS", 0.5):
+                        started = time.monotonic()
+                        run.probe(label)
+                    self.assertLess(time.monotonic() - started, 10)
+                    self.assertEqual(run.result["idleProbes"][-1]["returncode"], code)
+                    child = int(child_file.read_text())
+                    self.addCleanup(stop_pid, child)
+                    self.assertTrue(exited(child), f"{label}: the probe's child {child} still runs")
+            # Without a probe nothing runs and nothing is recorded.
+            run = soak.Soak(SimpleNamespace(log_dir=work), work, {})
+            run.probe("cycle-2")
+            self.assertNotIn("idleProbes", run.result)
+
+    def test_a_failed_cycle_ends_the_cycles_and_keeps_the_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(output=work / "result.json", steady_cycles=3)
+            run = soak.Soak(args, work, {})
+            window = run.ledger
+            calls = []
+            workers = [SimpleNamespace(detach=lambda: calls.append("detach"))]
+            editor = SimpleNamespace(close=lambda: calls.append("close"))
+
+            def ready(_workers, _editor):
+                # Attach traffic counts in no ledger.
+                run.ledger.count("indexed", "query", "ok", 5)
+                raise TimeoutError("protocol response deadline")
+
+            run.ready = ready
+            run.steady(workers, editor, [], 60)
+            self.assertIs(run.window_ledger, window)
+            rows = run.result["steadyCycles"]
+            self.assertEqual(len(rows), 1)
+            self.assertIn("TimeoutError: protocol response deadline", rows[0]["problem"])
+            self.assertEqual(calls, ["detach", "close"])
+            report = run.ledger.report(None)
+            self.assertEqual(report["counts"], {})
+            self.assertEqual([row["category"] for row in report["failures"]], ["crash"])
+            self.assertEqual(window.report(None)["failures"], [])
+
+    def test_a_dead_broker_still_reaches_cleanup_and_the_verdict(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            run = soak.Soak(SimpleNamespace(output=work / "result.json"), work, {})
+            run.final_sequence = lambda _workers, _editor: [{"agent": 0, "status": "FAIL"}]
+
+            def gone():
+                raise ConnectionRefusedError("control socket refused")
+
+            run.status = gone
+            workers = [SimpleNamespace(index=0, detach=gone)]
+            run.finish(workers, SimpleNamespace(close=lambda: None))
+            self.assertIn("ConnectionRefusedError", run.result["beforeShutdown"]["error"])
+            failures = run.ledger.report(None)["failures"]
+            self.assertEqual([(row["category"], row["agent"], row["kind"]) for row in failures],
+                             [("crash", "service", "final"), ("crash", 0, "detach")])
 
     def test_reduce(self):
         self.assertEqual(soak.reduce({"a": {"status": "PASS"}, "b": {"status": "BLOCKED"}}), "BLOCKED")

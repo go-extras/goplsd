@@ -674,6 +674,13 @@ scanned data per context; the broker stores fingerprints, not all file contents.
 Use `goplsd serve --max-inventory-bytes N` to set the budget in bytes for a
 foreground service with larger inventory requirements. `goplsd status --json`
 reports the effective limit under `manager.limits.maxInventoryBytes`.
+Its `runtime` object describes the broker process's own Go runtime: the
+goroutine count, completed collections, the heap that the last collection
+marked live (`heapLiveBytes`), and the `runtime/metrics` memory classes,
+which add up to `totalBytes`. `heapReleasedBytes` has been returned to the
+operating system. `metadataBytes` (span, cache and other runtime metadata)
+mostly stays sized for the largest heap the process has reached; parts of it,
+such as the collector's work buffers, can shrink again.
 Idle unleased keepers expire after five minutes. Shards also have a cumulative
 session-creation budget and are drained to release process-global caches.
 
