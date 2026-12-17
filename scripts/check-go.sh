@@ -52,7 +52,9 @@ case "${1:-}" in
   race)
     # The process-independent internal packages run under the detector on Linux.
     # Add scoped subprocess/platform gates when those implementations exist.
-    test_groups 3m 40m "" -race ./internal/...
+    # internal/service takes 90-155 s under the detector on a hosted runner,
+    # and a slower runner has pushed it past 3 minutes with no hung test.
+    test_groups 6m 40m "" -race ./internal/...
     ;;
   private-service)
     test_groups 10m 80m "" -v -count=2 ./internal/backend ./internal/localipc ./internal/project ./internal/keeper ./internal/supervisor ./internal/service ./internal/cli ./internal/parity

@@ -3507,7 +3507,7 @@ an operating-system network sandbox.
 | --- | --- |
 | `make build` | Build the local executable with trimmed filesystem paths |
 | `make test` | Unit tests with a four-minute per-package test timeout |
-| `make test-race` | Internal package tests under the race detector, with a three-minute timeout |
+| `make test-race` | Internal package tests under the race detector, with a six-minute timeout |
 | `make smoke` | Build and run help/version; require explicit backend selection before starting `serve` |
 | `make fmt` | Apply gofmt and gci import formatting |
 | `make fmt-check` | Report formatting differences and fail without changing source files |
