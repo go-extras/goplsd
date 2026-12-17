@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 import acceptance_runtime
 from darwin_process_tree import DarwinProcessTree
@@ -205,6 +206,9 @@ def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
         except Exception:  # noqa: BLE001 -- preserve the primary benchmark failure.
             pass
     cpu_after = partial["cpuSeconds"]
+    if getattr(args, "trace_log", None):
+        # The published row keeps only a short reason; an investigation needs the cause.
+        traceback.print_exception(exc, file=sys.stderr)
     return {
         "mode": arm,
         "requestedAgentClients": len(probes),
@@ -250,6 +254,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
         if benchmark.ENGINE in getattr(args, "arms", ()) or benchmark.indexed_engine(args):
             before = benchmark.reference_start(args, env, arm)
         tree = ProductTree(args.backend)
+        failed = None
         try:
             with contextlib.ExitStack() as stack:
                 guard, start_guard = stack.enter_context(product_guard(
@@ -260,9 +265,10 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                 try:
                     stack.enter_context(benchmark.product(args, env, runtime, arm, tree, prepared / "repository"))
                 except scale.MEASUREMENT_ERRORS as exc:
-                    return failed_cell(
+                    failed = failed_cell(
                         args, arm, probes, tree, runtime, env, guard, None, [], [], [], None, "product-start", exc
                     )
+                    return failed
                 seed = None
                 if seed_probes:
                     started = time.monotonic_ns()
@@ -277,9 +283,10 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                             seed["queries"] = [benchmark.observe_query(client, probe) for probe in seed_probes]
                     except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
                         seed["elapsedMs"] = (time.monotonic_ns() - started) / 1e6
-                        return failed_cell(
+                        failed = failed_cell(
                             args, arm, probes, tree, runtime, env, guard, seed, [], [], [], None, phase, exc
                         )
+                        return failed
                     seed["elapsedMs"] = (time.monotonic_ns() - started) / 1e6
                 cpu_before = tree.read(False)["cpuSeconds"]
                 clients = []
@@ -295,10 +302,11 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                         phase = "client-query"
                         answers, first_correct = benchmark.initial_queries(client, target, started)
                     except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
-                        return failed_cell(
+                        failed = failed_cell(
                             args, arm, probes, tree, runtime, env, guard, seed, clients,
                             attaches, initial, cpu_before, phase, exc
                         )
+                        return failed
                     clients.append(client)
                     attaches.append((time.monotonic_ns() - started) / 1e6)
                     attached = {"initializeMs": handshake, "workspaceReadyMs": ready,
@@ -331,10 +339,11 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                             ]
                         warm = [job.result() for job in jobs]
                 except Exception as exc:  # noqa: BLE001 -- retain failed warm cells.
-                    return failed_cell(
+                    failed = failed_cell(
                         args, arm, probes, tree, runtime, env, guard, seed, clients,
                         attaches, initial, attach_start, "warm-query", exc
                     )
+                    return failed
                 warm_wall = (time.monotonic_ns() - started) / 1e6
                 warm_cpu = tree.read(False)["cpuSeconds"] - cpu_before
                 if track_store:
@@ -407,6 +416,15 @@ def run_cell(args, arm, probes, prepared, seed_probes):
         except scale.ResourceGuardStop as exc:
             return {"mode": arm, "failurePhase": "resource-guard", "failure": str(exc),
                     "descriptorGuard": exc.record}
+        except scale.MEASUREMENT_ERRORS as exc:
+            if failed is None:
+                raise
+            # Clients of a broker that has exited also fail to shut down. Keep
+            # the failure that ended the cell and note the cleanup failure.
+            if getattr(args, "trace_log", None):
+                traceback.print_exception(exc, file=sys.stderr)
+            failed["cleanupFailure"] = scale_worktrees.failure(exc)["failure"]
+            return failed
         if guard["validProductSamples"] == 0:
             raise RuntimeError("no owned-tree descriptor samples")
         return row

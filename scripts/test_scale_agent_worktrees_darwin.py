@@ -129,6 +129,18 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
         self.assertEqual(row["failure"], "initialize failed")
         self.assertIsNone(row["attachTreeCPUSeconds"])
 
+    def test_client_shutdown_failure_keeps_the_first_failure(self):
+        @contextlib.contextmanager
+        def agent(*_args, **_kwargs):
+            yield self.Client()
+            raise RuntimeError("protocol stream closed; client: /private/runtime/goplsd.sock")
+
+        with mock.patch.object(self, "failing_agent", agent):
+            row = self.run_failure(seed=False)
+        self.assertEqual(row["failurePhase"], "client-initialize")
+        self.assertEqual(row["failure"], "initialize failed")
+        self.assertEqual(row["cleanupFailure"], "RuntimeError")
+
     def test_product_start_failure_is_preserved_without_guard_sample(self):
         product = mock.MagicMock()
         product.__enter__.side_effect = RuntimeError("daemon exited before binding its socket")
