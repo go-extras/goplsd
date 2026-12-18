@@ -693,6 +693,11 @@ an editor that gopls waits on, for example one that sets
 `verboseWorkDoneProgress`, so gopls asks it for a progress token in every
 `didOpen` and `didChange`.
 
+The broker sees that an editor has disconnected when it next reads from it.
+With a full queue that happens only after earlier frames were forwarded, so
+the editor's handle can stay listed and attachable for that time. It is then
+retired as after any other disconnect.
+
 Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
 Use `goplsd serve --max-inventory-bytes N` to set the budget in bytes for a

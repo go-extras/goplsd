@@ -712,7 +712,9 @@ func (s *session) readDown() error {
 				continue
 			}
 		}
-		if err := s.enqueue(queuedFrame{raw: raw}); err != nil {
+		// The editor waits for a reply from here on, so the time that the
+		// frame then spends waiting for queue space counts too.
+		if err := s.enqueue(queuedFrame{raw: raw, arrived: time.Now()}); err != nil {
 			return err
 		}
 	}
@@ -764,7 +766,6 @@ func (s *session) enqueue(frame queuedFrame) error {
 		s.mu.Lock()
 		fits := len(s.queue) == 0 || s.queuedBytes+charge <= s.registry.limits.MaxQueuedBytes
 		if fits {
-			frame.arrived = time.Now()
 			s.queue = append(s.queue, frame)
 			s.queuedBytes += charge
 		}
@@ -945,7 +946,7 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 			request.inventory = s.inventory
 			s.mu.Unlock()
 		}
-		if err := s.forwardRequest(ctx, q.raw, message.ID, request); err != nil {
+		if err := s.forwardRequest(ctx, message, q.raw, request); err != nil {
 			return err
 		}
 	} else if err := s.writeUp(ctx, q.raw); err != nil {
@@ -985,26 +986,29 @@ func (s *session) refuseQueuedRequest(message envelope, cause error) error {
 
 // forwardRequest orders admission and a later cancellation with the actual
 // frame write. A queued cancellation produces one terminal response without
-// forwarding a request that the native server has never observed.
-func (s *session) forwardRequest(ctx context.Context, raw []byte, id json.RawMessage, request requestState) error {
+// forwarding a request that the native server has never observed. So does a
+// deadline that passes while another write, such as the editor's answer to a
+// callback, holds the gate. A deadline during the write itself ends the
+// session, because the native server may have received part of the frame.
+func (s *session) forwardRequest(ctx context.Context, message envelope, raw []byte, request requestState) error {
 	select {
 	case s.upWrite <- struct{}{}:
 		defer func() { <-s.upWrite }()
 	case <-ctx.Done():
-		return ctx.Err()
-	case <-s.ctx.Done():
-		return s.ctx.Err()
 	}
-	key, err := idKey(id)
-	if err != nil {
+	if err := s.ctx.Err(); err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return s.refuseQueuedRequest(message, err)
+	}
+	id := message.ID
 	s.mu.Lock()
-	cancelled := s.queuedIDs[key]
-	delete(s.queuedIDs, key)
+	cancelled := s.queuedIDs[message.key]
+	delete(s.queuedIDs, message.key)
 	if !cancelled {
 		request.id = append(json.RawMessage(nil), id...)
-		s.pending[key] = request
+		s.pending[message.key] = request
 	}
 	s.mu.Unlock()
 	if cancelled {

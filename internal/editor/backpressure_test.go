@@ -226,17 +226,77 @@ func TestEditorBacklogLongerThanTheRequestTimeout(t *testing.T) {
 		expectForwarded(t, f, 1, count, func(int) { time.Sleep(2 * timeout / count) })
 		c.Assert(time.Since(started) > timeout, qt.IsTrue)
 		c.Assert(<-burst.done, qt.IsNil)
-		refusal := receive(t, f.editor, f.editorReader)
-		c.Assert(string(refusal.ID), qt.Equals, `"late"`)
-		var failure struct {
-			Data contract.Failure `json:"data"`
-		}
-		c.Assert(json.Unmarshal(refusal.Error, &failure), qt.IsNil)
-		c.Assert(failure.Data.Code, qt.Equals, contract.CodeTimeout)
-		c.Assert(failure.Data.Retryable, qt.IsTrue)
-		send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "probe", "method": "workspace/symbol", "params": map[string]any{"query": "probe"}})
-		c.Assert(string(receive(t, f.backend, f.backendReader).ID), qt.Equals, `"probe"`)
+		expectTimeout(t, f, "late")
+	})
+}
+
+// expectTimeout reads the refusal of request id, then checks that the session
+// still forwards the next request.
+func expectTimeout(t *testing.T, f *proxyFixture, id string) {
+	t.Helper()
+	c := qt.New(t)
+	refusal := receive(t, f.editor, f.editorReader)
+	c.Assert(string(refusal.ID), qt.Equals, `"`+id+`"`)
+	var failure struct {
+		Data contract.Failure `json:"data"`
+	}
+	c.Assert(json.Unmarshal(refusal.Error, &failure), qt.IsNil)
+	c.Assert(failure.Data.Code, qt.Equals, contract.CodeTimeout)
+	c.Assert(failure.Data.Retryable, qt.IsTrue)
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "probe", "method": "workspace/symbol", "params": map[string]any{"query": "probe"}})
+	c.Assert(string(receive(t, f.backend, f.backendReader).ID), qt.Equals, `"probe"`)
+	c.Assert(f.failures, qt.HasLen, 0)
+}
+
+// The editor's wait starts when the session has read its request, not when
+// the request gets a place in the queue.
+func TestEditorRequestDeadlineIncludesTheWaitForQueueSpace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		// The queue holds one frame, whatever its size.
+		f := proxyWith(t, func(o *manager.Options) { o.MaxQueuedBytes = queuedFrameOverhead / 2 })
+		s := f.session
+		timeout := s.registry.limits.RequestTimeout
+		c.Assert(s.lock(t.Context()), qt.IsNil)
+		frames := append(sourceEdits(t, s, 2, 64),
+			frame(t, map[string]any{"jsonrpc": "2.0", "id": "late", "method": "workspace/symbol", "params": map[string]any{"query": "late"}}))
+		burst := startBurst(f.editor, frames)
+		synctest.Wait()
+		// Dispatch holds the first edit, the queue the second, and the reader
+		// the request.
+		c.Assert(burst.done, qt.HasLen, 1)
+		queued, _ := queueState(s)
+		c.Assert(queued, qt.Equals, 1)
+		// Neither wait reaches the timeout, but together they exceed it. The
+		// request enters the queue between them.
+		time.Sleep(timeout * 6 / 10)
+		s.unlock()
+		expectForwarded(t, f, 1, 2, func(version int) {
+			if version == 2 {
+				time.Sleep(timeout * 6 / 10)
+			}
+		})
+		c.Assert(<-burst.done, qt.IsNil)
+		expectTimeout(t, f, "late")
+	})
+}
+
+// A write to the native session, such as the editor's answer to a callback,
+// can hold the gate past a request's deadline. The native session has seen
+// nothing of the request, so only the request fails.
+func TestEditorRequestExpiresAtTheNativeWriteGate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		f := proxy(t)
+		s := f.session
+		s.upWrite <- struct{}{}
+		send(t, f.editor, map[string]any{"jsonrpc": "2.0", "id": "late", "method": "workspace/symbol", "params": map[string]any{"query": "late"}})
+		synctest.Wait()
+		time.Sleep(s.registry.limits.RequestTimeout)
+		synctest.Wait()
 		c.Assert(f.failures, qt.HasLen, 0)
+		<-s.upWrite
+		expectTimeout(t, f, "late")
 	})
 }
 
