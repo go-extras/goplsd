@@ -11,9 +11,10 @@ moves, and each edit must publish a successor generation. Diagnostics are
 checked against a marker that a saved edit adds and removes.
 
 After the active window every client detaches and the service idles for at
-least ten minutes and past its retention TTL. Three equivalent 30-minute
+least ten minutes and past its retention TTL. Six equivalent 30-minute
 cycles follow, each with the same idle, and the broker's memory after each
-idle is judged against its memory after the window's idle. A short final
+idle is judged against its memory after the window's idle, each taken as the
+median of the idle's last three quiet samples. A short final
 sequence then proves reactivation, and the shutdown must leave no owned
 process or socket.
 Resource series are judged against an envelope frozen from a matched run; no
@@ -120,7 +121,13 @@ ABSOLUTE_FLOORS = {"memoryBytes": 64 << 20, "processes": 2, "indexSnapshots": 4}
 # what the index reports it retains fails. Warm-up to window ("cold to idle")
 # growth and the live heap are reported beside it.
 BROKER_RETENTION_BYTES = 32 << 20
-STEADY_CYCLES = 3
+STEADY_CYCLES = 6
+# One sample of an idle can fall on periodic work that runs with no client,
+# such as the gopls file cache collector, which walks the whole cache every five
+# minutes while the process is active. The steady gate therefore judges the
+# median of an idle's last IDLE_POINT_SAMPLES samples that hold no context,
+# editor or request, for the window's idle and for each cycle's.
+IDLE_POINT_SAMPLES = 3
 RETAINED_INDEX_FIELDS = ("retainedGraphBytes", "retainedExternalBytes", "dependencyDeclarationCacheChargeBytes")
 
 
@@ -407,6 +414,24 @@ def broker_retention(baseline, settled):
             "indexAfterIdle": {key: (settled or {}).get(key) for key in ("indexSnapshots", "artifactEntries", "checkouts")}}
 
 
+def idle_point(settled, samples):
+    """Return the settled sample with the broker's memory taken as the median of the idle's last quiet samples.
+
+    Fewer than IDLE_POINT_SAMPLES quiet, attributed samples leave the point unmeasured.
+    """
+    if not settled:
+        return settled
+    quiet = [sample for sample in samples or ()
+             if not (sample.get("contexts") or sample.get("editors") or sample.get("pending") or sample.get("active"))
+             and sample.get("brokerBytes") is not None][-IDLE_POINT_SAMPLES:]
+    if len(quiet) < IDLE_POINT_SAMPLES:
+        return {**settled, "brokerBytes": None, "idleSampleSeconds": [sample.get("seconds") for sample in quiet]}
+    return {**settled, "brokerBytes": statistics.median_high(sample["brokerBytes"] for sample in quiet),
+            "retainedIndexBytes": statistics.median_high(sample.get("retainedIndexBytes") or 0 for sample in quiet),
+            "idleSampleSeconds": [sample.get("seconds") for sample in quiet],
+            "idleSampleBytes": [sample["brokerBytes"] for sample in quiet]}
+
+
 def stop_group(process):
     """Kill what is left of a process started in its own session, and reap the leader."""
     if hasattr(os, "killpg"):
@@ -431,8 +456,11 @@ def steady_retention(reference, cycles, required=STEADY_CYCLES):
             rows.append({"cycle": number, "status": "BLOCKED"})
             continue
         rows.append({"cycle": number, **{key: row[key] for key in ("status", "idleBytes", "growthBytes",
-                                                                  "allowedGrowthBytes", "indexAfterIdle")}})
-    gate = {"baselineBytes": reference["brokerBytes"], "cycles": rows, "requiredCycles": required}
+                                                                  "allowedGrowthBytes", "indexAfterIdle")},
+                     **{key: settled[key] for key in ("idleSampleSeconds", "idleSampleBytes") if key in settled}})
+    gate = {"baselineBytes": reference["brokerBytes"], "cycles": rows, "requiredCycles": required,
+            **{"baseline" + key[0].upper() + key[1:]: reference[key]
+               for key in ("idleSampleSeconds", "idleSampleBytes") if key in reference}}
     # A measured failure decides the gate even when a later cycle was not measured.
     if any(row["status"] == "FAIL" for row in rows):
         return {"status": "FAIL", **gate}
@@ -1727,10 +1755,11 @@ class Soak:
         gates["resources"] = {"status": status, "reason": reason, "limits": envelope.get("metrics"),
                               "reference": envelope.get("reference")}
         cycles = result.get("steadyCycles") or []
-        # Fewer cycles than the protocol's three never pass, whatever --steady-cycles asked for.
+        # Fewer cycles than the protocol's six never pass, whatever --steady-cycles asked for.
         required = max(STEADY_CYCLES, getattr(self.args, "steady_cycles", STEADY_CYCLES))
-        gates["steadyRetention"] = steady_retention(result.get("idleSettled"),
-                                                    [row.get("settled") for row in cycles if row.get("settled")],
+        gates["steadyRetention"] = steady_retention(idle_point(result.get("idleSettled"), self.idle_samples),
+                                                    [idle_point(row["settled"], row.get("idleSamples"))
+                                                     for row in cycles if row.get("settled")],
                                                     required)
         result["brokerMemory"] = broker_memory(result, self.baseline_samples, self.samples)
         steady_idle = [sample for row in cycles for sample in row.get("idleSamples") or []]

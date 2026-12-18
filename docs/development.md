@@ -1326,8 +1326,8 @@ descriptors where readable, contexts, clients, backends, queues, index
 snapshots and store files, and from `status` the broker's goroutines and Go
 runtime memory classes. After the window all clients detach and the
 service idles for at least ten minutes and the TTL plus two minutes. Contexts,
-editors and requests must be gone; backend processes are only recorded. Three
-equivalent steady cycles follow (`--steady-cycles`, default 3). Each one
+editors and requests must be gone; backend processes are only recorded. Six
+equivalent steady cycles follow (`--steady-cycles`, default 6). Each one
 reattaches every client, replays the same frozen 30-minute plan (the
 window's schedule generator over one cycle with the same seed, so an idle
 eviction appears only where it ends inside the cycle), and idles in the same
@@ -1376,9 +1376,12 @@ in the daemon are caught by the steady retention gate instead. After each
 steady cycle the broker process's own memory may exceed its memory after the
 window's idle by at most 32 MiB plus the growth of the index's reported
 retained bytes, so growth that accumulates across cycles fails. The backends
-are not part of it. Where the sampler cannot attribute the broker's own
-memory, or fewer than three cycles reach their idle, that gate is BLOCKED,
-even when `--steady-cycles` asked for fewer. A measured cycle above the
+are not part of it. Each idle point is the median of the idle's last three
+samples that hold no context, editor or request; the samples are a minute
+apart, so the final one is always among them. Where the sampler cannot
+attribute the broker's own memory in three such samples, or fewer than six
+cycles reach their idle, that gate is BLOCKED, even when `--steady-cycles`
+asked for fewer. A measured cycle above the
 allowance fails the gate even when a later cycle was not measured. A cycle
 that cannot attach its clients or measure its idle ends the cycles and
 records a protocol failure under its error's category (a crash when the error
@@ -1386,6 +1389,20 @@ has none); the window's gates are still judged. Attach and warm-up traffic of
 a cycle, and the final sequence, count only their failures. A broker that
 died in a cycle also fails the final sample and detaches; these are recorded
 and the cleanup and verdict still run.
+
+The first run of this gate, on candidate 5293e1f2, judged one settled sample
+per idle and three cycles (#256). The Linux broker failed on its third cycle,
+40.6 MiB above the window's idle. Two of its four judged samples fell on
+periodic work with no client attached: they showed eight or nine more
+collections, twice the live heap and 15–24 MiB more PSS than the samples a
+minute before. The pattern matches the gopls file cache collector, which walks
+the whole cache every five minutes while the process is active. Without those samples the idle still
+rose by about 7 MiB per cycle, in heap spans, profile buckets, unreturned free
+pages and stacks. A median of three quiet samples removes the collector's
+transient without lowering the allowance or subtracting any runtime class,
+and six cycles show whether the remaining growth levels off. The cold-to-idle
+growth below still compares single settled samples, so its results stay
+comparable with earlier runs.
 
 The reference is the idle after the window, not the idle after the warm-up.
 The Go runtime keeps most of its metadata, such as span structures and
