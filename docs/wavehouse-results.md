@@ -12,7 +12,7 @@ This Linux study did not reach the reported 3.5 GB per process. That does
 not disprove the report: the study did not cover macOS, long editing
 sessions or the reporter's configuration (see [Limits](#limits)). A stock
 gopls on WaveHouse is still large: about 2 GiB of PSS after one minute of navigation with
-seven files open, and 2.2–2.5 GiB with every Go file of the module open.
+seven files open, and 2.2–2.5 GiB with 330 of its Go files open.
 Its live heap after a forced collection was only 0.8–0.9 GiB. The rest is
 heap the Go runtime keeps for its collection headroom and has not returned
 to the system. Analyzers, test files, cgo and the module cache size change
@@ -111,7 +111,7 @@ where the name says 3:
 | `cgo` | `CGO_ENABLED=1` (stock only) |
 | `bigcache` | An 11 GB module cache with 1,912 module versions |
 | `nodemodules` | The output of `pnpm install --frozen-lockfile --ignore-scripts` copied into every worktree; goplsd cells add the project filter `-**/node_modules` |
-| `openall` | After the `integration` admission, all 330 Go files of the default build in the first worktree are opened, 32 at a time (`--open-batch`) |
+| `openall` | After the `integration` admission, 330 Go files of the first worktree are opened, 32 at a time (`--open-batch`): every file outside `vendor`, `testdata`, `node_modules` and hidden directories whose first 4 KiB do not contain `//go:build`. This leaves out the `integration`, `dynamobench` and `unix` files |
 
 A first pass of the matrix closed the files right after the queries, before
 gopls finished analyzing them. It understated memory for one worktree and
@@ -212,9 +212,13 @@ Those processes ranged from 0.9 to 2.2 GiB. The later ones load from the
 file cache that the first one filled; a single gopls with a warm file cache
 used 1.6 GiB.
 
-The `integration` profile starts a second stock gopls, which adds 290–400
-MiB and 2.5–3.1 CPU seconds. goplsd builds it inside the same service for
-1.6–3.0 CPU seconds and no measurable memory.
+The `integration` profile starts a second stock gopls, for 2.5–3.1 CPU
+seconds. Across that admission the PSS of the stock process trees rose by a
+net 290–400 MiB. goplsd builds the profile inside the same service for
+1.6–3.0 CPU seconds, and its net PSS changed by −230 to +10 MiB. These are
+net changes of the whole tree between two checkpoints. They include memory
+that the processes already running gained or returned in the meantime, so a
+fall does not mean that the profile used no memory.
 
 Latency under the sequence includes contention: all servers analyze their
 newly opened files while the queries run, on five CPUs. With 3 or 5
@@ -246,7 +250,7 @@ cells in the tables use the project filter.
 The `notests` cells delete every `_test.go` file, which changes the
 reference sets, so none of their answers were compared, and their
 first-answer times are for an unchecked answer. The `openall` cells finally
-open all 330 Go files of the default build in the first worktree, in
+open the 330 Go files without a build constraint in the first worktree, in
 batches of 32 with a `documentSymbol` request after each batch. Without that
 pacing goplsd disconnected the editor (#443).
 
@@ -259,7 +263,7 @@ the live heap that `gopls.mem_stats` reported after it:
 | Variant | PSS MiB | Live heap MiB | Heap in use MiB | Allocated in total GiB |
 | --- | ---: | ---: | ---: | ---: |
 | Default | 1,979–2,143 | 792 | 1,022–1,029 | 8.9 |
-| All 330 files open | 2,274–2,552 | 915 | 1,140–1,160 | 11.9 |
+| 330 files open | 2,274–2,552 | 915 | 1,140–1,160 | 11.9 |
 | Analyzers off (all 248 in `gopls api-json`) | 1,865–1,910 | 775–788 | 982–1,001 | 7.8 |
 | Test files deleted | 1,770–1,988 | 730–734 | 931–951 | 8.4–8.5 |
 | `CGO_ENABLED=1` | 1,981–2,044 | 793 | 1,014–1,017 | 8.9 |
@@ -273,7 +277,7 @@ the live heap before it collects (`GOGC=100`), and freed pages go back to
 the system slowly, so a busy gopls keeps close to its peak. In these cells PSS stayed
 within 2% of the process's peak resident size.
 
-Opening all 330 files instead of seven added about 340 MiB of PSS and
+Opening 330 files instead of seven added about 340 MiB of PSS and
 120 MiB of live heap. Edits were not measured. Each edit makes a new
 snapshot, and a long agent session can keep more of the graph live.
 Possible differences from the 3.5 GB report are such sessions, the macOS
@@ -362,8 +366,11 @@ GOBIN=/lab/bin go install golang.org/x/tools/gopls@v0.25.0
 git clone -q https://github.com/go-extras/goplsd /lab/src/goplsd
 git -C /lab/src/goplsd checkout -q --detach 93e1cce993384f4d5d6b65fe674480ad98fa4e8f
 (cd /lab/src/goplsd && go build -trimpath -o /lab/bin/goplsd ./cmd/goplsd)
+# The measured revision has no study driver; take it from a later checkout.
+git clone -q https://github.com/go-extras/goplsd /lab/src/study
 
 # Offline container: oracle, one cell, tables.
+cd /lab/src/study
 common=(--source /lab/src/wavehouse --modcache /lab/prep/modcache
         --go /usr/local/go/bin/go --gopls /lab/bin/gopls --goplsd /lab/bin/goplsd)
 python3 research/wavehouse-study/run.py oracle "${common[@]}" --work /lab/w/oracle --output oracle.json

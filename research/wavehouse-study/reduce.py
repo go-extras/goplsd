@@ -21,12 +21,12 @@ import sys
 NAME = re.compile(r"^(stock|goplsd)-(\d+)-([a-z-]+)-r(\d+)\.json$")
 
 
-def median_range(values):
+def median_range(values, digits=1):
     values = [value for value in values if value is not None]
     if not values:
         return None
-    return {"median": round(statistics.median(values), 1), "min": round(min(values), 1),
-            "max": round(max(values), 1), "n": len(values)}
+    return {"median": round(statistics.median(values), digits), "min": round(min(values), digits),
+            "max": round(max(values), digits), "n": len(values)}
 
 
 def percentile(values, share):
@@ -154,7 +154,8 @@ def group(cells):
                                        key=lambda value: (value is None, value)),
             "finalLiveHeapMiB": median_range([value for row in rows for value in row["finalLiveHeapMiB"]]),
             "engineWork": rows[0]["engineWork"],
-            "idleCPUShareAfterLoad": median_range([row["idleCPUShareAfterLoad"] for row in rows]),
+            # Shares are small; one decimal would round most of them to zero.
+            "idleCPUShareAfterLoad": median_range([row["idleCPUShareAfterLoad"] for row in rows], digits=3),
         }
         opened = [row["openAll"] for row in rows if row.get("openAll")]
         if opened:

@@ -18,7 +18,8 @@ cell      Run one arm on N worktrees of a fresh clone. Every cell starts
           open it waits for the trees to go quiet, which includes analysis,
           records memory, and closes the files. A last admission adds the
           integration profile on the first worktree. With --open-all the
-          first worktree then opens every Go file of the default build.
+          first worktree then opens its Go files without a //go:build line
+          in the first 4096 bytes.
 
 The stock arm runs one `gopls serve` per worktree, as one Claude Code
 session per worktree does. The goplsd arm runs `goplsd serve` with its
@@ -699,14 +700,19 @@ def close_files(arm, opened, record):
 
 
 def open_all(arm, client, root, record):
-    """Open every Go file of the default build in one worktree and wait for quiet."""
+    """Open every Go file of one worktree without `//go:build` in its first 4096 bytes, and wait for quiet.
+
+    Directories named vendor, testdata or node_modules, or starting with . or _, are skipped.
+    """
     skipped = {"vendor", "testdata", "node_modules"}
     files = []
     for path in sorted(root.rglob("*.go")):
         parts = path.relative_to(root).parts
         if any(part in skipped or part.startswith((".", "_")) for part in parts[:-1]):
             continue
-        if b"//go:build" in path.read_bytes()[:4096]:  # integration, dynamobench and unix files
+        # A text match, not an evaluation: it skips the integration, dynamobench
+        # and unix files, and would skip a file that only quotes the directive.
+        if b"//go:build" in path.read_bytes()[:4096]:
             continue
         files.append(path)
     started_cpu = cpu_seconds(tree(arm.roots()))
@@ -806,6 +812,9 @@ def cell(args):
         Path(args.output).write_text(json.dumps(record, indent=1) + "\n")
         if not args.keep:
             shutil.rmtree(cell_dir, ignore_errors=True)
+    # A failed cell keeps its record, but exits nonzero so that matrix.sh
+    # does not take it for a finished one.
+    return 1 if record["errors"] else 0
 
 
 def main():
@@ -830,7 +839,7 @@ def main():
     parser.add_argument("--warm", action="store_true", help="fill the file cache with one unmeasured admission")
     parser.add_argument("--overlay", help="directory copied into every worktree, such as installed node_modules")
     parser.add_argument("--open-all", action="store_true",
-                        help="finally open every default-build Go file of the first worktree")
+                        help="finally open the first worktree's Go files without //go:build in their first 4096 bytes")
     parser.add_argument("--open-batch", type=int, default=32,
                         help="files per paced --open-all batch; 0 sends them all at once")
     parser.add_argument("--directory-filters", help="project directoryFilters for the goplsd arm, as JSON")
@@ -841,8 +850,9 @@ def main():
     else:
         if not (args.oracle and args.arm):
             parser.error("cell needs --oracle and --arm")
-        cell(args)
+        return cell(args)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

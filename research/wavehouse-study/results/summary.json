@@ -5124,9 +5124,9 @@
     "RetainedBytes": 820535
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
+    "median": 0.001,
     "min": 0.0,
-    "max": 0.0,
+    "max": 0.001,
     "n": 2
    }
   },
@@ -5338,9 +5338,9 @@
     "RetainedBytes": 5202112
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
+    "median": 0.001,
     "min": 0.0,
-    "max": 0.0,
+    "max": 0.001,
     "n": 2
    }
   },
@@ -5435,9 +5435,9 @@
     "RetainedBytes": 1695277
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
+    "median": 0.001,
     "min": 0.0,
-    "max": 0.0,
+    "max": 0.001,
     "n": 2
    }
   },
@@ -5542,9 +5542,9 @@
     "RetainedBytes": 5202112
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
+    "median": 0.001,
     "min": 0.0,
-    "max": 0.0,
+    "max": 0.001,
     "n": 2
    },
    "openAll": {
@@ -5802,9 +5802,9 @@
     "RetainedBytes": 5202112
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
-    "min": 0.0,
-    "max": 0.0,
+    "median": 0.001,
+    "min": 0.001,
+    "max": 0.001,
     "n": 2
    }
   },
@@ -5933,9 +5933,9 @@
     "RetainedBytes": 8352910
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
-    "min": 0.0,
-    "max": 0.0,
+    "median": 0.001,
+    "min": 0.001,
+    "max": 0.001,
     "n": 3
    }
   },
@@ -6064,9 +6064,9 @@
     "RetainedBytes": 5202112
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
-    "min": 0.0,
-    "max": 0.0,
+    "median": 0.002,
+    "min": 0.001,
+    "max": 0.002,
     "n": 3
    }
   },
@@ -6195,9 +6195,9 @@
     "RetainedBytes": 5202112
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
-    "min": 0.0,
-    "max": 0.0,
+    "median": 0.002,
+    "min": 0.001,
+    "max": 0.002,
     "n": 2
    }
   },
@@ -6350,9 +6350,9 @@
     "RetainedBytes": 8207994
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.1,
-    "min": 0.1,
-    "max": 0.1,
+    "median": 0.117,
+    "min": 0.112,
+    "max": 0.119,
     "n": 3
    }
   },
@@ -6505,9 +6505,9 @@
     "RetainedBytes": 5202112
    },
    "idleCPUShareAfterLoad": {
-    "median": 0.1,
-    "min": 0.1,
-    "max": 0.1,
+    "median": 0.123,
+    "min": 0.111,
+    "max": 0.144,
     "n": 3
    }
   },
@@ -6606,9 +6606,9 @@
    },
    "engineWork": null,
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
+    "median": 0.001,
     "min": 0.0,
-    "max": 0.0,
+    "max": 0.001,
     "n": 2
    }
   },
@@ -6808,9 +6808,9 @@
    },
    "engineWork": null,
    "idleCPUShareAfterLoad": {
-    "median": 0.1,
-    "min": 0.1,
-    "max": 0.1,
+    "median": 0.071,
+    "min": 0.067,
+    "max": 0.075,
     "n": 2
    }
   },
@@ -7678,7 +7678,7 @@
    "idleCPUShareAfterLoad": {
     "median": 0.0,
     "min": 0.0,
-    "max": 0.1,
+    "max": 0.095,
     "n": 3
    }
   },
@@ -7926,9 +7926,9 @@
    },
    "engineWork": null,
    "idleCPUShareAfterLoad": {
-    "median": 0.0,
-    "min": 0.0,
-    "max": 0.1,
+    "median": 0.036,
+    "min": 0.001,
+    "max": 0.072,
     "n": 2
    }
   },
@@ -8076,9 +8076,9 @@
    },
    "engineWork": null,
    "idleCPUShareAfterLoad": {
-    "median": 0.1,
-    "min": 0.1,
-    "max": 0.2,
+    "median": 0.117,
+    "min": 0.068,
+    "max": 0.161,
     "n": 3
    }
   },
@@ -8225,9 +8225,9 @@
    },
    "engineWork": null,
    "idleCPUShareAfterLoad": {
-    "median": 0.1,
-    "min": 0.1,
-    "max": 0.2,
+    "median": 0.133,
+    "min": 0.073,
+    "max": 0.164,
     "n": 3
    }
   }
