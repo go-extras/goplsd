@@ -26,13 +26,17 @@ and 4.3 times less, and gave the same answers. Each further worktree cost it
 3.1–3.8 for a new gopls, and answered its first query in 0.5–0.6 s when
 identical and 0.9–1.1 s when diverged, against 1.1–1.5 s.
 
-The study found three goplsd defects, none of them in the semantic answers:
+The study found three goplsd defects, none of them in the semantic answers.
+All three are fixed after the measured revision; the numbers here are from
+before the fixes:
 
 - #442: a checkout with installed `node_modules`, which gopls skips by
-  default, exceeds goplsd's inventory budget and is refused. The project
-  filter `"directoryFilters": ["-**/node_modules"]` is the workaround.
+  default, exceeded goplsd's inventory budget and was refused. The cells
+  used the project filter `"directoryFilters": ["-**/node_modules"]`, which
+  is now the default.
 - #443: an editor that sends more than 128 notifications in a burst, such
-  as `didOpen` for many files, is disconnected with `overloaded`.
+  as `didOpen` for many files, was disconnected with `overloaded`. A full
+  queue now slows the editor down instead.
 - #440: the `goplsd lsp` and `goplsd mcp` relays keep gopls's 100 MB heap
   ballast from package initialization. Most never touch it, but 1 of 10
   idle relays and 2 of 65 relays in the cells held it in memory. The fork

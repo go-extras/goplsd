@@ -18,6 +18,13 @@ import (
 
 func fixture(t *testing.T) *session {
 	t.Helper()
+	return fixtureWith(t, nil)
+}
+
+// fixtureWith lets adjust change the default limits before the session is
+// created.
+func fixtureWith(t *testing.T, adjust func(*manager.Options)) *session {
+	t.Helper()
 	c := qt.New(t)
 	// Registry resolutions supply a physical root. Match that contract on
 	// native platforms where the temporary directory itself is an alias.
@@ -25,6 +32,9 @@ func fixture(t *testing.T) *session {
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "source.go"), []byte("package fixture\n"), 0o600), qt.IsNil)
 	options := manager.DefaultOptions()
+	if adjust != nil {
+		adjust(&options)
+	}
 	r := &Registry{limits: options, sessions: make(map[string]*session)}
 	ctx, cancel := context.WithCancel(t.Context())
 	left, right := net.Pipe()

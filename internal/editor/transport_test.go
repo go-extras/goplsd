@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/lspwire"
+	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/supervisor"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -29,8 +30,13 @@ type proxyFixture struct {
 
 func proxy(t *testing.T) *proxyFixture {
 	t.Helper()
+	return proxyWith(t, nil)
+}
+
+func proxyWith(t *testing.T, adjust func(*manager.Options)) *proxyFixture {
+	t.Helper()
 	c := qt.New(t)
-	s := fixture(t)
+	s := fixtureWith(t, adjust)
 	down, client := net.Pipe()
 	up, native := net.Pipe()
 	c.Assert(s.down.Close(), qt.IsNil)
@@ -40,7 +46,8 @@ func proxy(t *testing.T) *proxyFixture {
 	f := &proxyFixture{session: s, editor: client, backend: native, editorReader: bufio.NewReaderSize(client, lspwire.MaxHeader), backendReader: bufio.NewReaderSize(native, lspwire.MaxHeader), failures: make(chan error, 3)}
 	var workers sync.WaitGroup
 	for _, run := range []func() error{s.readDown, s.readUp, s.dispatch} {
-		workers.Go(func() { f.failures <- run() })
+		// As in session.run, the end of one loop ends the session.
+		workers.Go(func() { f.failures <- run(); s.cancel() })
 	}
 	t.Cleanup(func() {
 		s.cancel()

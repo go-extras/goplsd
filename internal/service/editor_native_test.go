@@ -152,7 +152,7 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		}
 		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: identity, Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, fixtureEngineFactory{factory})
 		c.Assert(err, qt.IsNil)
-		s.editors, err = editor.New(factory, limits, s.config.Logger)
+		s.editors, err = editor.New(loggedEditorBackend{factory, s.config.Logger}, limits, s.config.Logger)
 		c.Assert(err, qt.IsNil)
 		s.embedded = true
 		s.backendStatus = factory.Status
@@ -161,7 +161,7 @@ func newEditorFixtureWith(t *testing.T, ctx context.Context, limits manager.Opti
 		c.Assert(err, qt.IsNil)
 		s, err = New(Config{RuntimeDir: runtimeDir, ConfigDir: dirs.config, Go: testGo(t), Environment: os.Environ(), BackendIdentity: pool.Identity(), Limits: limits, Logger: newFailureLogger(t), persister: setup.persister}, &poolFactory{pool: pool})
 		c.Assert(err, qt.IsNil)
-		s.editors, err = editor.New(editor.PoolBackend(pool), limits, s.config.Logger)
+		s.editors, err = editor.New(loggedEditorBackend{editor.PoolBackend(pool), s.config.Logger}, limits, s.config.Logger)
 		c.Assert(err, qt.IsNil)
 		s.backendStatus = func() any { return pool.Status() }
 		s.backendIdentity = pool.Identity
