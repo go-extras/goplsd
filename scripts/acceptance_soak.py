@@ -1127,7 +1127,7 @@ class EditorLoop:
                 try:
                     self.open()
                 except Exception as reopen:  # recorded; the schedule gate fails.
-                    self.soak.ledger.fail("crash", "editor", "reopen", f"{type(reopen).__name__}: {reopen}")
+                    self.soak.ledger.fail("crash", "editor", "reopen", scale.failure_reason(reopen))
                     return
             self.executed += 1
             self.soak.overlay_active.clear()
