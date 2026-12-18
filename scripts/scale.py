@@ -626,6 +626,23 @@ def observation_failure(exc):
             "reason": str(exc)}
 
 
+STDERR_TAIL = 400
+
+
+def failure_reason(error):
+    """Name an error, ending with the tail of a failed command's captured stderr.
+
+    CalledProcessError and TimeoutExpired leave stderr out of their message,
+    and it often holds the only cause, such as Git's refusal.
+    """
+    reason = f"{type(error).__name__}: {error}"
+    stderr = error.stderr if isinstance(error, subprocess.SubprocessError) else None
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode(errors="replace")
+    stderr = (stderr or "").strip()
+    return f"{reason}; stderr: {stderr[-STDERR_TAIL:]}" if stderr else reason
+
+
 def one_operation(args, env, mode, root, runtime, sampler, query, expected):
     row = {"state": "failed"}
     start = time.monotonic_ns()

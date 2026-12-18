@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import random
 import socket
+import subprocess
 from tempfile import TemporaryDirectory
 import threading
 from types import SimpleNamespace
@@ -23,6 +24,21 @@ import scale_warm
 
 
 class ScaleTests(unittest.TestCase):
+    def test_failure_reason_ends_with_the_failed_commands_stderr(self):
+        refused = subprocess.CalledProcessError(128, ["git", "checkout"], stderr="fatal: 'soak-a01' is already used\n")
+        self.assertEqual(scale.failure_reason(refused),
+                         f"CalledProcessError: {refused}; stderr: fatal: 'soak-a01' is already used")
+        raw = subprocess.CalledProcessError(1, ["go"], stderr=b"x" * 500 + b"tail\xff")
+        self.assertTrue(scale.failure_reason(raw).endswith("x" * 395 + "tail\ufffd"))
+        self.assertEqual(len(scale.failure_reason(raw).split("; stderr: ")[1]), scale.STDERR_TAIL)
+        late = subprocess.TimeoutExpired(["git", "fetch"], 5, stderr=b"remote: slow\n")
+        self.assertTrue(scale.failure_reason(late).endswith("; stderr: remote: slow"))
+        uncaptured = subprocess.CalledProcessError(2, ["go"])
+        self.assertEqual(scale.failure_reason(uncaptured), f"CalledProcessError: {uncaptured}")
+        self.assertEqual(scale.failure_reason(subprocess.CalledProcessError(2, ["go"], stderr=" \n")),
+                         scale.failure_reason(uncaptured))
+        self.assertEqual(scale.failure_reason(ValueError("bad")), "ValueError: bad")
+
     def test_linux_processor_keeps_the_guest_cpu_ids(self):
         arm = ("processor\t: 0\nCPU implementer\t: 0x61\nCPU architecture: 8\n"
                "CPU variant: 0x0\nCPU part: 0x42\nCPU revision: 1\n")

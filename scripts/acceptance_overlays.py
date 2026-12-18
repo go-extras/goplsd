@@ -1160,7 +1160,7 @@ def run(args, work, result):
             result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
         except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
                 subprocess.SubprocessError, scale.RPCError) as error:
-            result["scenarios"][name] = {"status": "BLOCKED", "reason": f"{type(error).__name__}: {error}"}
+            result["scenarios"][name] = {"status": "BLOCKED", "reason": scale.failure_reason(error)}
     result.update(candidateSHA256=scale.digest(args.broker), backendSHA256=scale.digest(args.backend),
                   system=runtime.observed_system(args.go, work), artifactStore="off",
                   limits={"recoverySeconds": RECOVERY_SECONDS, "deadlineSeconds": DEADLINE_SECONDS,

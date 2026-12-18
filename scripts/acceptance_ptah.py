@@ -1920,7 +1920,7 @@ def main(argv):
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result.update(status="BLOCKED", reason=str(error))
     except Exception as error:  # A malformed reply must still leave a result file.
-        result.update(status=unexpected_status(result), reason=f"{type(error).__name__}: {error}")
+        result.update(status=unexpected_status(result), reason=scale.failure_reason(error))
     try:
         write_result(output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     except OSError as error:

@@ -1128,7 +1128,7 @@ class Scenarios:
                     except navigation.CandidateFailure as error:
                         background["error" if interrupted(error) else "wrong"] = str(error)
                     except Exception as error:  # The killed daemon may break the client in any way.
-                        background["error"] = f"{type(error).__name__}: {error}"
+                        background["error"] = scale.failure_reason(error)
                     finally:
                         background["finishedAt"] = time.monotonic()
                 worker = threading.Thread(target=read, daemon=True)

@@ -593,7 +593,7 @@ def product_phase(result):
     except (restart.Blocked, navigation.CandidateFailure):
         raise
     except Exception as error:
-        raise navigation.CandidateFailure(f"{type(error).__name__}: {error}") from error
+        raise navigation.CandidateFailure(scale.failure_reason(error)) from error
 
 
 def evidence_failure(error, result):
@@ -1328,7 +1328,7 @@ class Story:
                 return {"kind": "invalid", "message": str(error)}
             return {"kind": "error", "code": code, "message": str(error)}
         except (EOFError, OSError) as error:
-            return {"kind": "error", "code": None, "message": f"{type(error).__name__}: {error}"}
+            return {"kind": "error", "code": None, "message": scale.failure_reason(error)}
         return {"kind": "ok", "matches": answers == view.expected}
 
     def existing(self, view):
@@ -1504,7 +1504,7 @@ class Story:
             return None
         except Exception as error:
             # As in campaign-replay, an error after oracle preflight is a candidate failure.
-            reason = f"{type(error).__name__}: {error}"
+            reason = scale.failure_reason(error)
             self.cells[cell] = {"status": "FAIL", "reason": reason}
             raise navigation.CandidateFailure(f"{cell}: {reason}") from error
         if record:
@@ -1889,7 +1889,7 @@ def run(args, work, result):
     except (AttributeError, ImportError, OSError, ValueError, subprocess.SubprocessError) as error:
         # A host without POSIX resource limits, for example, still records
         # why its identity is missing before the source is checked.
-        result["system"] = {"error": f"{type(error).__name__}: {error}"}
+        result["system"] = {"error": scale.failure_reason(error)}
     recipes = check_catalog()
     source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
     if source.get("corpus") != CORPUS or source.get("revision") != REVISION:
@@ -2095,7 +2095,7 @@ def resident_until(resident, trace, accept, deadline, failure):
         except TimeoutError as error:
             raise Blocked(f"{failure}: {error}") from error
         except ValueError as error:  # scale.RPCError is a ValueError.
-            reason = f"{type(error).__name__}: {error}"[:200]
+            reason = scale.failure_reason(error)[:200]
         else:
             answered = time.monotonic_ns()
             if answered / 1e9 >= deadline:
@@ -2320,7 +2320,7 @@ def calibration_main(args):
         # Blocked and a changed checkout are ValueErrors; without a product phase every error blocks.
         result["reason"] = str(error)
     except Exception as error:  # A malformed reply must still leave a result file.
-        result["reason"] = f"{type(error).__name__}: {error}"
+        result["reason"] = scale.failure_reason(error)
     result.setdefault("candidateSHA256", safe_digest(args.broker))
     profile_catalog = safe_entry_digest(profiles.PROFILES)
     query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
@@ -2409,7 +2409,7 @@ def main(argv):
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result.update(reason=str(error), productFailure=unexpected_status(result) == "FAIL")
     except Exception as error:  # A malformed reply must still leave a result file.
-        result.update(reason=f"{type(error).__name__}: {error}", productFailure=unexpected_status(result) == "FAIL")
+        result.update(reason=scale.failure_reason(error), productFailure=unexpected_status(result) == "FAIL")
     status, criteria = reduce_cells(result["cells"])
     if result.get("productFailure"):
         status = "FAIL"

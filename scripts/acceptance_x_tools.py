@@ -1820,7 +1820,7 @@ def run_cell(result, name, function, *arguments):
     except restart.Blocked as error:
         cell["error"] = ["BLOCKED", str(error)]
     except Exception as error:  # A malformed product reply fails this cell; the other cells still run.
-        cell["error"] = ["FAIL", f"{type(error).__name__}: {error}"]
+        cell["error"] = ["FAIL", scale.failure_reason(error)]
     finish(cell)
 
 
@@ -2226,7 +2226,7 @@ def native_until(peer, lane, trace, accept, deadline, failure):
         try:
             answers = native_pass(peer, lane, trace)
         except ValueError as error:  # scale.RPCError is a ValueError.
-            answers, reason = None, f"{type(error).__name__}: {error}"[:200]
+            answers, reason = None, scale.failure_reason(error)[:200]
         else:
             reason = "earlier-state"
         if accept(answers):
@@ -2347,7 +2347,7 @@ def calibration_main(args):
         record.update(status="PASS", stage="complete")
     except Exception as error:  # Nothing a calibration observes is a candidate failure.
         known = isinstance(error, (restart.Blocked, oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS))
-        record.update(status="BLOCKED", reason=str(error) if known else f"{type(error).__name__}: {error}")
+        record.update(status="BLOCKED", reason=str(error) if known else scale.failure_reason(error))
     record["recordedAt"] = datetime.now(timezone.utc).isoformat()
     write_new(args.output, record)
     if record["status"] != "PASS":
@@ -2369,7 +2369,7 @@ def oracle_step(ctx, cells, label, function, *arguments, **keywords):
         return function(*arguments, **keywords)
     except Exception as error:  # Nothing the product did can fail an oracle step.
         expected = isinstance(error, (oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS))
-        reason = str(error) if expected else f"{type(error).__name__}: {error}"
+        reason = str(error) if expected else scale.failure_reason(error)
         for cell in cells:
             ctx.blocked.setdefault(cell, f"{label}: {reason}")
         return None
@@ -2642,7 +2642,7 @@ def main(argv):
     except (oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS) as error:
         result.update(status="BLOCKED", reason=str(error))
     except Exception as error:  # A malformed reply must still leave a result file.
-        result.update(status=unexpected_status(result), reason=f"{type(error).__name__}: {error}")
+        result.update(status=unexpected_status(result), reason=scale.failure_reason(error))
     if result["cells"] and "criteria" not in result:
         reduced = reduce_result(result, budget)
         result["criteria"] = reduced["criteria"]

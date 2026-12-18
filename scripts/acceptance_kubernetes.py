@@ -228,7 +228,7 @@ def failure_code(error):
 
 
 def describe(error):
-    return str(error) if isinstance(error, TYPED_ERRORS) else f"{type(error).__name__}: {error}"
+    return str(error) if isinstance(error, TYPED_ERRORS) else scale.failure_reason(error)
 
 
 def unexpected_status(result):

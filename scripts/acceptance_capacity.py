@@ -644,7 +644,7 @@ class Scenarios:
             raise navigation.CandidateFailure(f"the responsive profile failed {phase}: {error}") from error
         except (EOFError, OSError, TimeoutError, ValueError) as error:
             raise navigation.CandidateFailure(
-                f"the responsive profile failed {phase}: {type(error).__name__}: {error}") from error
+                f"the responsive profile failed {phase}: {scale.failure_reason(error)}") from error
         elapsed = (time.monotonic_ns() - started) / 1e6
         if record["retries"]:
             raise navigation.CandidateFailure(f"the responsive profile needed retries {phase}: {record['retries']}")
@@ -1128,7 +1128,7 @@ def run(args, work, result):
                 result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
             except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
                     subprocess.SubprocessError) as error:
-                result["scenarios"][name] = {"status": "BLOCKED", "reason": f"{type(error).__name__}: {error}"}
+                result["scenarios"][name] = {"status": "BLOCKED", "reason": scale.failure_reason(error)}
     result.update(checkout=bound.observed, corpus=bound.source["corpus"], sourceRevision=bound.source["revision"],
                   scopeSHA256=scale.digest(args.scope), oracleSHA256=scale.digest(args.oracle),
                   candidateSHA256=scale.digest(args.broker), system=runtime.observed_system(args.go, bound.repository),

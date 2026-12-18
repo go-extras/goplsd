@@ -838,7 +838,7 @@ def run(args, work, result):
     try:
         result["system"] = dict(runtime.observed_system(args.go, repository), goVersion=scale.run(args.go, "version"))
     except (AttributeError, ImportError, OSError, ValueError, subprocess.SubprocessError) as error:
-        result["system"] = {"error": f"{type(error).__name__}: {error}"}
+        result["system"] = {"error": scale.failure_reason(error)}
     recipes = check_catalog()
     git_env = verified_source(prepared, repository)
     system = result["system"]
@@ -1132,7 +1132,7 @@ def calibration_main(args):
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result["reason"] = str(error)
     except Exception as error:  # A malformed reply must still leave a result file.
-        result["reason"] = f"{type(error).__name__}: {error}"
+        result["reason"] = scale.failure_reason(error)
     result.setdefault("candidateSHA256", safe_digest(args.broker))
     profile_catalog = safe_entry_digest(profiles.PROFILES)
     query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
@@ -1218,7 +1218,7 @@ def main(argv):
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result.update(reason=str(error), productFailure=unexpected_status(result) == "FAIL")
     except Exception as error:  # A malformed reply must still leave a result file.
-        result.update(reason=f"{type(error).__name__}: {error}", productFailure=unexpected_status(result) == "FAIL")
+        result.update(reason=scale.failure_reason(error), productFailure=unexpected_status(result) == "FAIL")
     status, criteria = reduce_cells(result["cells"])
     if result.get("productFailure"):
         status = "FAIL"
