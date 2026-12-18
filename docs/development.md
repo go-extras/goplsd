@@ -1377,11 +1377,12 @@ steady cycle the broker process's own memory may exceed its memory after the
 window's idle by at most 32 MiB plus the growth of the index's reported
 retained bytes, so growth that accumulates across cycles fails. The backends
 are not part of it. Each idle point is the median of the idle's last three
-samples that hold no context, editor or request; the samples are a minute
-apart, so the final one is always among them. Where the sampler cannot
-attribute the broker's own memory in three such samples, or fewer than six
-cycles reach their idle, that gate is BLOCKED, even when `--steady-cycles`
-asked for fewer. A measured cycle above the
+samples that hold no context, editor or request and attribute the broker's own
+memory. The samples are a minute apart; the settled sample at the end of the
+idle is among them when it qualifies; otherwise the last three qualifying
+samples before it are used.
+Where fewer than three samples qualify, or fewer than six cycles reach their
+idle, that gate is BLOCKED, even when `--steady-cycles` asked for fewer. A measured cycle above the
 allowance fails the gate even when a later cycle was not measured. A cycle
 that cannot attach its clients or measure its idle ends the cycles and
 records a protocol failure under its error's category (a crash when the error
