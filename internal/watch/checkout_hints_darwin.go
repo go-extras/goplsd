@@ -28,12 +28,13 @@ type darwinHintGroup struct {
 
 type darwinCheckoutHints struct {
 	group *darwinHintGroup
-	root  string
+	scope hintScope
 	wake  chan fswatcher.Event
 	once  sync.Once
 }
 
-func openCheckoutHints(ctx context.Context, root string, snapshot Snapshot, _ int) (CheckoutHints, error) {
+func openCheckoutHints(ctx context.Context, scope hintScope, snapshot Snapshot, _ int) (CheckoutHints, error) {
+	root := scope.root
 	groupRoot := darwinHintGroupRoot(root)
 	darwinHintGroups.Lock()
 	group := darwinHintGroups.groups[groupRoot]
@@ -52,7 +53,7 @@ func openCheckoutHints(ctx context.Context, root string, snapshot Snapshot, _ in
 		darwinHintGroups.groups[groupRoot] = group
 		go group.run()
 	}
-	hints := &darwinCheckoutHints{group: group, root: root, wake: make(chan fswatcher.Event, 1)}
+	hints := &darwinCheckoutHints{group: group, scope: scope, wake: make(chan fswatcher.Event, 1)}
 	group.mu.Lock()
 	group.members[hints] = struct{}{}
 	group.mu.Unlock()
@@ -120,7 +121,7 @@ func (g *darwinHintGroup) notify(event fswatcher.Event) {
 	g.mu.Lock()
 	members := make([]*darwinCheckoutHints, 0, len(g.members))
 	for member := range g.members {
-		if event.Name == "" || checkoutHintPath(member.root, event.Name) {
+		if event.Name == "" || member.scope.includes(event.Name) {
 			members = append(members, member)
 		}
 	}
@@ -140,7 +141,7 @@ func (h *darwinCheckoutHints) Run(ctx context.Context, wake func()) {
 			return
 		case event := <-h.wake:
 			wake()
-			if event.Name == "" || event.Name == h.root && event.Op.Has(fswatcher.Rename|fswatcher.Remove) {
+			if event.Name == "" || event.Name == h.scope.root && event.Op.Has(fswatcher.Rename|fswatcher.Remove) {
 				return
 			}
 		}

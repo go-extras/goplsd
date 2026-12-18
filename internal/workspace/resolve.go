@@ -356,14 +356,21 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	}
 	resolved.EditRoots = uniquePaths(resolved.EditRoots)
 	filters := append([]string{}, config.DirectoryFilters...)
-	if value, exists := profile.Settings["directoryFilters"]; exists {
-		var profileFilters []string
-		if err := json.Unmarshal(value, &profileFilters); err != nil {
+	value, profileFilters := profile.Settings["directoryFilters"]
+	if profileFilters {
+		var configured []string
+		if err := json.Unmarshal(value, &configured); err != nil {
 			return Context{}, failure(contract.CodeInvalidConfiguration, err)
 		}
 		// Profile entries are the more specific configuration and are applied
 		// last; mandatory physical checkout boundaries are appended below.
-		filters = append(filters, profileFilters...)
+		filters = append(filters, configured...)
+	}
+	if len(config.DirectoryFilters) == 0 && !profileFilters {
+		// gopls applies its default only while no list is set. Resolution
+		// writes the default explicitly, so the checkout boundaries below
+		// cannot replace it and the inventory filters what gopls filters.
+		filters = append(filters, DefaultDirectoryFilters()...)
 	}
 	for _, checkout := range checkouts {
 		if checkout.ID != selected.ID && Contains(selected.Root, checkout.Root) && checkout.Root != selected.Root {

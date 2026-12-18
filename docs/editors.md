@@ -27,7 +27,8 @@ profile. A current `--context` ID is an alternative. The explicit root must
 match the editor's LSP initialization root; a different workspace or more than
 one workspace folder is refused. The refusal is the error response to
 `initialize`, with the typed failure in its `data`, and the connection then
-closes.
+closes. A checkout whose inventory exceeds the service's file or byte limit is
+refused the same way.
 Use a separate LSP connection for each checkout. There is no per-project port
 file. Add `--runtime-dir` to each command when the service uses a custom runtime
 directory. On Windows, use the absolute `goplsd.exe` path and native paths in
@@ -184,6 +185,7 @@ the editor reject a stale change.
 | Editor initializes the wrong root | `doctor --root ... --json` and editor command | Select the physical registered checkout in both the command and editor project |
 | `unavailable_root` after wake/mount loss | `doctor`, then `project refresh --id ...` | Restore the volume and revalidate; keep the registry |
 | Missing dependency or incompatible toolchain | `doctor` selected Go/profile and errors | Install required dependencies/toolchain separately and reconnect |
+| `initialize` fails with `resource_exhausted` naming the inventory limit | `status --json` limits; the project's `directoryFilters` | Exclude large non-Go trees with `directoryFilters` (keep `-**/node_modules` in a custom list), or restart the service with higher `--max-files` or `--max-inventory-bytes` |
 | Session budget reached with pinned editors | `status --json` | Close idle clients; reconnect editors before an explicit backend restart |
 | Backend exits during editing | Editor disconnect and expired attachment handle | Let the editor reconnect and send initialize/open documents again |
 

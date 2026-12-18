@@ -357,7 +357,7 @@ func validateOptions(o Options) error {
 		return failure(contract.CodeInvalidConfiguration, nil)
 	}
 	if len(o.GoCandidates) > o.MaxFiles {
-		return failure(contract.CodeResourceExhausted, nil)
+		return budgetFailure(nil)
 	}
 	paths := append(append(slices.Clone(o.Roots), o.Files...), o.ExcludedRoots...)
 	paths = append(paths, o.ShallowRoots...)
@@ -395,6 +395,9 @@ type directoryFilter struct {
 	include    bool
 	pattern    string
 	expression *regexp.Regexp
+	// name is set for "-**/name", which excludes every path below the
+	// filter root that has name as a component.
+	name string
 }
 
 func parseFilters(values []string) ([]directoryFilter, error) {
@@ -411,9 +414,72 @@ func parseFilters(values []string) ([]directoryFilter, error) {
 		if err != nil {
 			return nil, failure(contract.CodeInvalidConfiguration, err)
 		}
-		filters = append(filters, directoryFilter{include: value[0] == '+', pattern: pattern, expression: expression})
+		name, _ := excludedName(value)
+		filters = append(filters, directoryFilter{include: value[0] == '+', pattern: pattern, expression: expression, name: name})
 	}
 	return filters, nil
+}
+
+// excludedName returns name for a filter of the form "-**/name" where name is
+// one literal path component. gopls's default "-**/node_modules" is one.
+func excludedName(filter string) (string, bool) {
+	pattern, exclusion := strings.CutPrefix(filter, "-")
+	if !exclusion {
+		return "", false
+	}
+	name, ok := strings.CutPrefix(strings.TrimSuffix(filepath.ToSlash(pattern), "/"), "**/")
+	if !ok || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\*?[]{},`) {
+		return "", false
+	}
+	return name, true
+}
+
+// unfilteredProofs reports whether a proof against an earlier inventory of
+// this scope may run as in an unfiltered scope. That holds when every filter
+// excludes a literal name at any depth. The earlier inventory then has no path
+// with such a name below the filter root. A proof that finds one in a listing
+// fails, and the ordinary walk applies the filters. Without such a directory,
+// as in most Go checkouts, the inventory equals the unfiltered one.
+func (o Options) unfilteredProofs() bool {
+	return !slices.ContainsFunc(o.Filters, func(filter string) bool {
+		_, ok := excludedName(filter)
+		return !ok
+	})
+}
+
+// excludedNames returns the names excluded by filters that only exclude
+// literal names, or nil for any other filters.
+func (o Options) excludedNames() []string {
+	if !o.unfilteredProofs() {
+		return nil
+	}
+	names := make([]string, 0, len(o.Filters))
+	for _, filter := range o.Filters {
+		name, _ := excludedName(filter)
+		names = append(names, name)
+	}
+	return names
+}
+
+// filterByNames decides filters that each exclude one literal name. It
+// matches the general rule without a regular expression per path component.
+func filterByNames(filters []directoryFilter, relative string) (excluded, ok bool) {
+	for _, filter := range filters {
+		if filter.name == "" {
+			return false, false
+		}
+	}
+	if relative == "." {
+		return false, true
+	}
+	for part := range strings.SplitSeq(relative, "/") {
+		for _, filter := range filters {
+			if part == filter.name {
+				return true, true
+			}
+		}
+	}
+	return false, true
 }
 
 // Exclusions prune subtrees unless a later inclusion may select a descendant.
@@ -429,6 +495,9 @@ func filterPath(roots []string, filters []directoryFilter, path string) (include
 			continue
 		}
 		relative = filepath.ToSlash(relative)
+		if excluded, ok := filterByNames(filters, relative); ok {
+			return !excluded, !excluded
+		}
 		last := -1
 		for i, filter := range filters {
 			for candidate := relative; ; {
@@ -496,6 +565,12 @@ func (f Fingerprint) SameObservation(other Fingerprint) bool {
 func failure(code contract.Code, cause error) error {
 	return contract.NewError(code, contract.Identity{}, cause)
 }
+
+// budgetFailure reports an inventory above MaxFiles or MaxBytes.
+func budgetFailure(cause error) error {
+	return contract.NewInventoryBudgetError(contract.Identity{}, cause)
+}
+
 func contextCode(err error) contract.Code {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return contract.CodeTimeout

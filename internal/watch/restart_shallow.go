@@ -6,8 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-
-	"github.com/go-extras/goplsd/internal/contract"
 )
 
 // ScanWithRestartShallowDigests uses saved content only while the live
@@ -55,7 +53,7 @@ func (s *scanner) proveRestartShallowFile(parent *os.Root, name, logical, physic
 
 func (s *scanner) addReusedFile(logical string, previous Fingerprint) error {
 	if previous.Size < 0 || previous.Size > s.options.MaxBytes-s.result.Bytes {
-		return failure(contract.CodeResourceExhausted, nil)
+		return budgetFailure(nil)
 	}
 	if err := s.add(logical, previous); err != nil {
 		return err

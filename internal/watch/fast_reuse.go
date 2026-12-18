@@ -199,17 +199,18 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 }
 
 func parallelReuseLayout(options Options, snapshot Snapshot) bool {
-	return parallelReuseSupported() && !snapshot.HasAliases && len(options.ExcludedRoots) == 0 && len(options.Filters) == 0
+	return parallelReuseSupported() && !snapshot.HasAliases && len(options.ExcludedRoots) == 0 && options.unfilteredProofs()
 }
 
 // The scanner can prove unchanged subtrees alongside aliases in an unfiltered
-// checkout. A literal allowlist also permits subtree proofs, with ordinary
-// traversal of the prefixes leading to the included paths.
+// checkout, or one whose filters only exclude names. A literal allowlist also
+// permits subtree proofs, with ordinary traversal of the prefixes leading to
+// the included paths.
 func bulkSubtreeLayout(options Options, snapshot Snapshot) bool {
 	if !supportsShallowBulk || len(options.ExcludedRoots) != 0 {
 		return false
 	}
-	if len(options.Filters) == 0 {
+	if options.unfilteredProofs() {
 		return snapshot.HasAliases
 	}
 	if len(options.Filters) < 2 || options.Filters[0] != "-" {

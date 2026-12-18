@@ -10,6 +10,13 @@ import (
 	"github.com/go-extras/goplsd/internal/project"
 )
 
+// DefaultDirectoryFilters returns gopls's directoryFilters default. It applies
+// when neither the registration nor the profile sets directoryFilters; a list
+// set by either replaces it, as a client setting does in gopls. Resolution
+// writes the effective list into the profile settings, so gopls and the
+// checkout inventory apply the same filters.
+func DefaultDirectoryFilters() []string { return []string{"-**/node_modules"} }
+
 // Runner executes a bounded, read-only tool command with explicit cwd and env.
 type Runner func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error)
 

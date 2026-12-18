@@ -106,6 +106,14 @@ func NewGoSDKError(identity Identity, cause error) *Error {
 	return err
 }
 
+// NewInventoryBudgetError reports a checkout inventory above the per-context
+// file or byte limit and names the settings that change the outcome.
+func NewInventoryBudgetError(identity Identity, cause error) *Error {
+	err := NewError(CodeResourceExhausted, identity, cause)
+	err.failure.Message = "the checkout inventory exceeds the per-context file or byte limit; exclude directories with directoryFilters or raise goplsd serve --max-files or --max-inventory-bytes"
+	return err
+}
+
 // NewIndexProfileError gives a specific refusal for a saved-file profile.
 // The caller supplies a fixed diagnostic that contains no profile input.
 func NewIndexProfileError(reason string) *Error {

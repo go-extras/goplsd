@@ -191,30 +191,35 @@ func (s *session) start(ctx context.Context) error {
 	if changeErr == nil {
 		s.changeSource = changeSource
 	}
-	inventory, err := watch.Scan(ctx, options)
-	if err != nil {
-		return err
+	// A refused inventory, for example one above the file or byte limit,
+	// answers the editor's initialize request below. A closed stream alone
+	// would look like a crashed server.
+	inventory, scanErr := watch.Scan(ctx, options)
+	if scanErr == nil {
+		s.refreshInputs = watch.NewCheckoutSnapshotObservation(options, inventory, s.recordInputScan)
+		s.mu.Lock()
+		s.inventory = inventory
+		s.info.DiskSequence = 1
+		s.mu.Unlock()
 	}
-	s.refreshInputs = watch.NewCheckoutSnapshotObservation(options, inventory, s.recordInputScan)
-	s.mu.Lock()
-	s.inventory = inventory
-	s.info.DiskSequence = 1
-	s.mu.Unlock()
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := s.down.SetReadDeadline(deadline); err != nil {
-			return err
+			return errors.Join(scanErr, err)
 		}
 	}
 	raw, err := lspwire.Read(s.reader)
 	if err != nil {
-		return err
+		return errors.Join(scanErr, err)
 	}
 	message, err := parse(raw)
 	if err != nil {
-		return err
+		return errors.Join(scanErr, err)
 	}
 	if message.Method != "initialize" || len(message.ID) == 0 {
-		return s.failure(contract.CodeInvalidConfiguration, errors.New("first LSP request must initialize"))
+		return errors.Join(scanErr, s.failure(contract.CodeInvalidConfiguration, errors.New("first LSP request must initialize")))
+	}
+	if scanErr != nil {
+		return s.refuseInitialize(message.ID, scanErr)
 	}
 	if err := s.forwardInitialize(ctx, message); err != nil {
 		return s.refuseInitialize(message.ID, err)
