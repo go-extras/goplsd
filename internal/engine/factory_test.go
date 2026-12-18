@@ -84,9 +84,13 @@ func TestSavedKeeperDefersOnlyPushDiagnostics(t *testing.T) {
 }
 
 // openFailure shows the cause of a failed Open. A contract error's message
-// names only its code, which leaves a test failure without a reason.
+// names only its code, which leaves a test failure without a reason. Open
+// can join the contract error with a cleanup error, so search the tree.
 func openFailure(err error) qt.Comment {
-	return qt.Commentf("cause: %v", errors.Unwrap(err))
+	if failure, ok := errors.AsType[*contract.Error](err); ok {
+		return qt.Commentf("cause: %v", failure.Unwrap())
+	}
+	return qt.Commentf("cause: %v", err)
 }
 
 func factorySpec(t *testing.T, root string) manager.Spec {
