@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -23,7 +21,6 @@ import (
 // executable, manifest or socket is involved.
 func TestEngineServesLSPInProcess(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("GOPLSCACHE", fileCache(t))
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOFLAGS", "-mod=mod")
 	t.Setenv("GOWORK", "off")
@@ -112,27 +109,4 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.data.String()
-}
-
-// fileCache returns a private GOPLSCACHE directory. The core finishes cache
-// writes in the background after a session ends, so removal is retried.
-func fileCache(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "goplsd-engine-cache-")
-	qt.New(t).Assert(err, qt.IsNil)
-	t.Cleanup(func() {
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			err := os.RemoveAll(dir)
-			if err == nil || errors.Is(err, fs.ErrNotExist) {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Errorf("remove the engine cache: %v", err)
-				return
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-	})
-	return dir
 }

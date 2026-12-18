@@ -294,7 +294,6 @@ func prototypeEngine(t *testing.T, sharing bool) *Engine {
 
 func prototypeEngineWith(t *testing.T, options Options) *Engine {
 	t.Helper()
-	t.Setenv("GOPLSCACHE", fileCache(t))
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOFLAGS", "-mod=mod")
 	t.Setenv("GOWORK", "off")
