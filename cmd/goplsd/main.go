@@ -14,10 +14,11 @@ import (
 	"github.com/go-extras/goplsd/internal/version"
 )
 
-// Profiles of a long-running broker can keep thousands of allocation
-// stacks alive past the last workspace. Use coarser heap sampling for the
-// Linux and macOS servers. Set it once before workers start and honor GODEBUG.
-func sampleBrokerHeap(goos string, args []string, godebug string) bool {
+// Every heap profile sample with a new call stack adds a bucket that the
+// runtime never frees, so a long-running broker grows with each load cycle.
+// Nothing in the product reads a heap profile. Turn sampling off for the
+// Linux and macOS servers before workers start, unless GODEBUG sets a rate.
+func disableBrokerHeapProfile(goos string, args []string, godebug string) bool {
 	if goos != "linux" && goos != "darwin" {
 		return false
 	}
@@ -25,8 +26,8 @@ func sampleBrokerHeap(goos string, args []string, godebug string) bool {
 }
 
 func main() {
-	if sampleBrokerHeap(runtime.GOOS, os.Args[1:], os.Getenv("GODEBUG")) {
-		runtime.MemProfileRate = 8 << 20
+	if disableBrokerHeapProfile(runtime.GOOS, os.Args[1:], os.Getenv("GODEBUG")) {
+		runtime.MemProfileRate = 0
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	if code, selected := cgotools.Run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); selected {
