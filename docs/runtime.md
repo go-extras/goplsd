@@ -534,6 +534,16 @@ A project file can define several profiles:
 }
 ```
 
+`directoryFilters` follow gopls: entries apply in order, relative to the
+selected checkout. When neither the registration nor the selected profile sets
+`directoryFilters`, a context uses gopls's default, `["-**/node_modules"]`, so
+an installed JavaScript frontend is neither loaded nor charged to the inventory
+limits. A list set by either replaces the default; add `-**/node_modules` to
+keep that exclusion. An empty profile list, `"directoryFilters": []`, includes
+`node_modules`. The broker passes the effective list to gopls and applies the
+same list to the checkout inventory. An editor's own `directoryFilters` can
+narrow the backend's view, but cannot add an excluded directory back.
+
 An explicit profile overrides captured service inputs. Its explicit target,
 workspace, build flags and analysis settings belong to the keeper. Verified Go
 executable identity and incompatible launcher/cache inputs belong to the process
@@ -700,14 +710,18 @@ retired as after any other disconnect.
 
 Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
-Use `goplsd serve --max-inventory-bytes N` to set the budget in bytes for a
-foreground service with larger inventory requirements. `goplsd status --json`
-reports the effective limit under `manager.limits.maxInventoryBytes`.
-Its `runtime` object describes the broker process's own Go runtime: the
-goroutine count, completed collections, the heap that the last collection
-marked live (`heapLiveBytes`), and the `runtime/metrics` memory classes,
-which add up to `totalBytes`. `heapReleasedBytes` has been returned to the
-operating system. `metadataBytes` (span, cache and other runtime metadata)
+Directories excluded by `directoryFilters` are not scanned and do not count.
+Use `goplsd serve --max-files N` and `--max-inventory-bytes N` to raise the
+limits for a foreground service with larger inventory requirements.
+`goplsd status --json` reports the effective byte limit under
+`manager.limits.maxInventoryBytes`. A context above either limit is refused
+with `resource_exhausted`, and the message names these settings. An editor
+receives it as the error response to `initialize`.
+The `runtime` object of `status --json` describes the broker process's own Go
+runtime: the goroutine count, completed collections, the heap that the last
+collection marked live (`heapLiveBytes`), and the `runtime/metrics` memory
+classes, which add up to `totalBytes`. `heapReleasedBytes` has been returned to
+the operating system. `metadataBytes` (span, cache and other runtime metadata)
 mostly stays sized for the largest heap the process has reached; parts of it,
 such as the collector's work buffers, can shrink again.
 Idle unleased keepers expire after five minutes. Shards also have a cumulative

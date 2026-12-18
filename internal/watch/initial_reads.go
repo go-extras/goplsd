@@ -95,7 +95,7 @@ func (pool *initialReads) reserve(size int64) error {
 		return pool.err
 	}
 	if pool.files <= 0 || size < 0 || size > pool.bytes {
-		return failure(contract.CodeResourceExhausted, nil)
+		return budgetFailure(nil)
 	}
 	pool.files--
 	pool.bytes -= size

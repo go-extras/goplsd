@@ -45,10 +45,14 @@ per idle period, outside the admission locks. Status polls alone never arm
 another collection. On Linux and macOS the broker runs one collection
 before asking Go to return pages. The next collection can then discard
 buffers cached in `sync.Pool` during the previous cycle.
-The embedded engine drops the 100 MB heap ballast that standalone gopls
-allocates at startup. The ballast is never written, but it counts as live
-heap, so after an idle release Go could keep up to that many more freed
-pages resident.
+Standalone gopls allocates a 100 MB heap ballast when it creates its first
+cache. The ballast is never written, but it counts as live heap, so after an
+idle release Go could keep up to that many more freed pages resident. The
+embedded engine releases it before creating its cache. In the fork, package
+initialization no longer allocates it, so the `goplsd lsp` and `goplsd mcp`
+relays and CLI commands, which link the same packages, do not carry it
+either; with an allocation at init, about one such process in ten held it
+resident (#440).
 Stock gopls also starts a full build of the module cache index for every new
 view, and views of the same cache do not share the work. With many worktrees
 of one module cache, those builds ran concurrently and kept running after
@@ -2941,6 +2945,25 @@ attributes in bulk. It still traverses the ancestors of the included paths and
 verifies each subtree's directory identity and membership. A mismatch or a
 file in the recent modification window takes the ordinary filtered traversal.
 
+Workspace resolution writes gopls's default `directoryFilters`,
+`-**/node_modules` (`workspace.DefaultDirectoryFilters`), when neither the
+registration nor the profile sets a list, and appends nested checkout
+exclusions after it. gopls and the inventory read the same list. Filters that
+each exclude one literal name at any depth (`-**/name`) keep the proofs of an
+unfiltered scope: parallel reuse, APFS bulk subtree proofs and deferred
+subtrees, the equivalent-worktree seed, and indexed change hints. An earlier
+inventory never holds such a name below the filter root, so a proof that lists
+one fails and the ordinary walk applies the filter. A checkout without
+`node_modules` keeps its unfiltered behavior; one with it takes the ordinary
+walk when a proof meets it. Change hints drop events below an excluded name.
+The scanner matches these filters by path component instead of a regular
+expression. The saved-file index still selects packages as for any filter: it
+lists with `-e` and drops packages in unobserved directories, because `./...`
+matches Go packages below `node_modules`. `TestNameFiltersKeepUnchangedProofs` and
+`TestNameFiltersSkipLinksBelowExcludedNames` cover the proofs and pnpm-style
+links; `TestEditorInventoryExcludesNodeModulesByDefault` covers the editor
+path, including the inventory refusal that answers `initialize`.
+
 On macOS, a single unfiltered indexed checkout can repair its inventory
 after a save. On the first mismatch, one worker can hash a regular Go file
 of up to 1 MiB through its checked parent, within the remaining inventory
@@ -3247,7 +3270,9 @@ after the external inventory. The dry run supplies cached compiler archives
 only when the full graph confirms the initial package selection and the
 external listing agrees with it. Uncached packages are checked from source.
 If the parallel listing fails, the index runs the split listing. Both paths
-verify the external inputs before loading any archive.
+verify the external inputs before loading any archive. The default
+`-**/node_modules` filter makes a checkout filtered here, so this path needs
+an explicit empty `directoryFilters` list in the profile.
 
 On Darwin, an ordinary SHA-1 Git index v2 can also seed the checkout inventory
 from an identical live sibling. A narrow built-in reader compares sorted path,
@@ -3318,6 +3343,15 @@ that cell. A resumed run must keep the original limit.
 The follow-up [Darwin request-inventory report](request-inventory-optimization.md)
 documents the APFS bulk verifier, five paired before-and-after product runs,
 and the resulting warm p50 lead over the prior direct-control medians.
+
+The [WaveHouse report](wavehouse-results.md) (#431) measures a user-reported
+repository outside the acceptance matrix: one stock gopls per worktree, as
+one Claude Code session runs it, against the default embedded engine, on 1,
+3 and 5 identical or diverged Linux worktrees. `research/wavehouse-study/run.py`
+runs one cell in a prepared container, from a manifest that pins the
+revision, the probes, the divergence edits and an `integration`-tagged
+profile, and checks the answers against an independent gopls oracle.
+`reduce.py` prints the report tables from the raw cells.
 
 After an exact unchanged checkout inventory, a scope without out-of-tree Go
 package candidates preserves its already proven revision instead of

@@ -17,16 +17,18 @@ import (
 type linuxCheckoutHints struct {
 	file      *os.File
 	rootWatch int32
+	scope     hintScope
 }
 
-func openCheckoutHints(ctx context.Context, root string, snapshot Snapshot, limit int) (CheckoutHints, error) {
+func openCheckoutHints(ctx context.Context, scope hintScope, snapshot Snapshot, limit int) (CheckoutHints, error) {
+	root := scope.root
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
 		return nil, err
 	}
 	// #nosec G115 -- successful InotifyInit1 returns a nonnegative descriptor.
 	file := os.NewFile(uintptr(fd), "checkout-inotify")
-	h := &linuxCheckoutHints{file: file}
+	h := &linuxCheckoutHints{file: file, scope: scope}
 	if err := h.registerCheckoutDirs(ctx, fd, root, snapshot, limit); err != nil {
 		return nil, errors.Join(err, file.Close())
 	}
@@ -66,7 +68,7 @@ func (h *linuxCheckoutHints) registerCheckoutDirs(ctx context.Context, fd int, r
 	// directories remain covered by full request scans and periodic audits.
 	var dirs []string
 	for path, item := range snapshot.Entries {
-		if path != root && item.Mode.IsDir() && checkoutHintPath(root, path) {
+		if path != root && item.Mode.IsDir() && h.scope.includes(path) {
 			dirs = append(dirs, path)
 		}
 	}
@@ -123,7 +125,9 @@ func (h *linuxCheckoutHints) Run(ctx context.Context, wake func()) {
 			if i := slices.Index(name, byte(0)); i >= 0 {
 				name = name[:i]
 			}
-			if string(name) != ".git" {
+			// Every registered directory lies below the root, so a
+			// child that the scope ignores leaves the inventory.
+			if !h.scope.ignores(string(name)) {
 				changed = true
 			}
 			off = end

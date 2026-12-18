@@ -30,13 +30,30 @@ func OpenCheckoutHints(ctx context.Context, root string, snapshot Snapshot, opti
 	}
 	// The index currently excludes configured filters. If the supported scope
 	// broadens, keep paths outside that scope out of the eager work budget.
-	if len(options.Filters) != 0 || len(options.ExcludedRoots) != 0 {
+	// Names excluded at any depth below the root are dropped from events.
+	if !options.unfilteredProofs() || len(options.Filters) != 0 && filepath.Clean(options.FilterRoot) != filepath.Clean(root) ||
+		len(options.ExcludedRoots) != 0 {
 		return nil, errors.New("filtered checkout observation is unavailable")
 	}
-	return openCheckoutHints(ctx, root, snapshot, options.MaxRegistrations)
+	return openCheckoutHints(ctx, hintScope{root: root, excluded: options.excludedNames()}, snapshot, options.MaxRegistrations)
 }
 
-func checkoutHintPath(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && filepath.IsLocal(rel) && !slices.Contains(strings.Split(rel, string(filepath.Separator)), ".git")
+// hintScope selects the events below a checkout root that can change its
+// inventory.
+type hintScope struct {
+	root     string
+	excluded []string // Names that the directory filters exclude.
+}
+
+func (h hintScope) includes(path string) bool {
+	rel, err := filepath.Rel(h.root, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	return !slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), h.ignores)
+}
+
+// ignores reports whether a path component leaves the inventory.
+func (h hintScope) ignores(name string) bool {
+	return name == ".git" || slices.Contains(h.excluded, name)
 }

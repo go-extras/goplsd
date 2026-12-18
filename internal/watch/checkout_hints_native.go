@@ -12,10 +12,11 @@ import (
 
 type nativeCheckoutHints struct {
 	watcher *fswatcher.Watcher
-	root    string
+	scope   hintScope
 }
 
-func openCheckoutHints(ctx context.Context, root string, snapshot Snapshot, _ int) (CheckoutHints, error) {
+func openCheckoutHints(ctx context.Context, scope hintScope, snapshot Snapshot, _ int) (CheckoutHints, error) {
+	root := scope.root
 	w, err := fswatcher.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -31,7 +32,7 @@ func openCheckoutHints(ctx context.Context, root string, snapshot Snapshot, _ in
 	if err = errors.Join(err, ctx.Err()); err != nil {
 		return nil, errors.Join(err, w.Close())
 	}
-	return &nativeCheckoutHints{w, root}, nil
+	return &nativeCheckoutHints{w, scope}, nil
 }
 
 // Run drains both native channels independently of any rebuild. wake must be
@@ -45,9 +46,9 @@ func (h *nativeCheckoutHints) Run(ctx context.Context, wake func()) {
 			if !open {
 				return
 			}
-			if checkoutHintPath(h.root, event.Name) {
+			if h.scope.includes(event.Name) {
 				wake()
-				if event.Name == h.root && event.Op.Has(fswatcher.Rename|fswatcher.Remove) {
+				if event.Name == h.scope.root && event.Op.Has(fswatcher.Rename|fswatcher.Remove) {
 					return
 				}
 			}

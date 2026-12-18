@@ -28,7 +28,7 @@ func equivalentNativeSupported() bool { return true }
 // digests from the independently attested sibling snapshot.
 func scanEquivalentNative(ctx context.Context, options Options, previous Snapshot, fromRoot, toRoot string, targetIndex *gitindex.Index) (_ Snapshot, _ bool, resultErr error) {
 	if len(options.Roots) != 1 || filepath.Clean(options.Roots[0]) != filepath.Clean(toRoot) ||
-		len(options.ShallowRoots) != 0 || len(options.ExcludedRoots) != 0 || len(options.Filters) != 0 ||
+		len(options.ShallowRoots) != 0 || len(options.ExcludedRoots) != 0 || !options.unfilteredProofs() ||
 		len(options.GoCandidates) != 0 || previous.HasAliases {
 		return Snapshot{}, false, nil
 	}

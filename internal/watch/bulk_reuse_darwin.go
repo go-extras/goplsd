@@ -89,7 +89,7 @@ func (proof *bulkDirectoryProof) startWorkers(workers int, edit *checkoutEdit) {
 func (s *scanner) walkBulkRoot(directory *os.Root, opened fs.FileInfo, logical, physical string,
 	ancestors []fs.FileInfo, forced bool,
 ) (bool, error) {
-	if s.bulk.workers == nil || forced || len(ancestors) != 0 || logical != physical || len(s.filters) != 0 {
+	if s.bulk.workers == nil || forced || len(ancestors) != 0 || logical != physical || !s.options.unfilteredProofs() {
 		return false, nil
 	}
 	type result struct {

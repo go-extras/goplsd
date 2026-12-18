@@ -7,6 +7,6 @@ import (
 	"errors"
 )
 
-func openCheckoutHints(context.Context, string, Snapshot, int) (CheckoutHints, error) {
+func openCheckoutHints(context.Context, hintScope, Snapshot, int) (CheckoutHints, error) {
 	return nil, errors.New("checkout change hints unavailable on this platform")
 }
