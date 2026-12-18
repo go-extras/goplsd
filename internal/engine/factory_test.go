@@ -56,7 +56,7 @@ func TestSavedKeeperDefersOnlyPushDiagnostics(t *testing.T) {
 		t.Helper()
 		before := ReadStats()
 		opened, err := factory.Open(ctx, spec, 1, subscriptions)
-		c.Assert(err, qt.IsNil)
+		c.Assert(err, qt.IsNil, openFailure(err))
 		defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
 		c.Assert(opened.Barrier(ctx), qt.IsNil)
 		if subscriptions != nil {
@@ -81,6 +81,16 @@ func TestSavedKeeperDefersOnlyPushDiagnostics(t *testing.T) {
 	c.Assert(deferred, qt.Contains, "MissingFromDisk")
 	c.Assert(deferred, qt.Contains, "len(s)")
 	c.Assert(deferred, qt.Equals, query(nil))
+}
+
+// openFailure shows the cause of a failed Open. A contract error's message
+// names only its code, which leaves a test failure without a reason. Open
+// can join the contract error with a cleanup error, so search the tree.
+func openFailure(err error) qt.Comment {
+	if failure, ok := errors.AsType[*contract.Error](err); ok {
+		return qt.Commentf("cause: %v", failure.Unwrap())
+	}
+	return qt.Commentf("cause: %v", err)
 }
 
 func factorySpec(t *testing.T, root string) manager.Spec {
@@ -119,7 +129,7 @@ func TestFactorySessionServesNativeMCPInProcess(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	opened, err := factory.Open(ctx, factorySpec(t, root), 1, nil)
-	c.Assert(err, qt.IsNil)
+	c.Assert(err, qt.IsNil, openFailure(err))
 	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
 	c.Assert(opened.Identity(), qt.Equals, contract.Identity{ContextID: "embedded", Generation: 1, BackendEpoch: 7})
 	c.Assert(opened.Barrier(ctx), qt.IsNil)
@@ -243,7 +253,7 @@ func TestFactoryRunsTheProfileGoCommand(t *testing.T) {
 	spec.Environment = withPath(spec.Environment, filepath.Dir(wrapper))
 
 	opened, err := factory.Open(ctx, spec, 1, nil)
-	c.Assert(err, qt.IsNil)
+	c.Assert(err, qt.IsNil, openFailure(err))
 	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
 	c.Assert(opened.Barrier(ctx), qt.IsNil)
 	client, err := opened.Connect(ctx)
@@ -347,7 +357,7 @@ func TestSharedKeeperPreflight(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			defer set.Close()
 			opened, err := factory.Open(ctx, spec, 1, set)
-			c.Assert(err, qt.IsNil)
+			c.Assert(err, qt.IsNil, openFailure(err))
 			defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
 			checks := func() int {
 				data, err := os.ReadFile(log) // #nosec G304 -- the wrapper log belongs to this test.
@@ -436,7 +446,7 @@ func TestMixedOperationsReuseOneAnalysis(t *testing.T) {
 	factory, err := NewFactory(Options{Log: io.Discard, Sharing: true}, t.TempDir(), 1)
 	c.Assert(err, qt.IsNil)
 	opened, err := factory.Open(ctx, factorySpec(t, root), 1, nil)
-	c.Assert(err, qt.IsNil)
+	c.Assert(err, qt.IsNil, openFailure(err))
 	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
 	c.Assert(opened.Barrier(ctx), qt.IsNil)
 	client, err := opened.Connect(ctx)
