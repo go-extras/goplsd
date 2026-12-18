@@ -13,8 +13,7 @@ import (
 
 func TestSourceListModuleBranches(t *testing.T) {
 	c := qt.New(t)
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	c.Assert(err, qt.IsNil)
+	root := sourceTempDir(t)
 	const branches = 17
 	file := func(i int) string {
 		return filepath.Join(root, "example.org", fmt.Sprintf("owner%d", i), "m@v1.0.0", "m.go")
