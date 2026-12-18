@@ -61,11 +61,11 @@ package. The package preflight records whether any selected package reports
 
 | Client or service mode | cgo behavior | Reported engine |
 | --- | --- | --- |
-| Ordinary MCP or LSP with the default service | The qualified private gopls backend owns the Go session and runs cgo through the selected Go toolchain. | `native-gopls` for broker navigation results |
+| Ordinary MCP or LSP with the default service | The embedded gopls core handles the profile in-process; no private backend is started. | `goplsd-engine` |
 | `goplsd mcp --indexed` | Refused before index construction because the saved-file index requires `CGO_ENABLED=0`. | `unsupported_index_profile` error |
-| `goplsd mcp --hybrid` with the default service | The indexed admission is refused and the request is answered by the qualified private gopls session. | `native-gopls` |
-| MCP or LSP through `serve --engine` | The embedded gopls core handles the profile in-process; no private backend is started. | `goplsd-engine` |
-| Hybrid through `serve --engine` | The saved-file index may still refuse the profile, but the embedded engine answers the fallback. | `goplsd-engine` |
+| `goplsd mcp --hybrid` with the default service | The saved-file index refuses the profile, and the embedded engine answers the fallback. | `goplsd-engine` |
+| MCP or LSP through `serve --backend … --backend-manifest …` | The qualified private gopls backend owns the Go session and runs cgo through the selected Go toolchain. | `native-gopls` for broker navigation results |
+| Hybrid through a private backend | The indexed admission is refused and the request is answered by the qualified private gopls session. | `native-gopls` |
 
 The saved-file index is intentionally narrower than the embedded engine. It
 publishes relocatable artifacts only for its qualified cgo-disabled scope.
@@ -81,8 +81,8 @@ flowchart LR
   I -->|"yes"| X["Saved-file index"]
   I -->|"no, hybrid"| R{"Service runtime"}
   I -->|"no, strict indexed"| E["unsupported_index_profile"]
-  R -->|"default"| N["Qualified private gopls"]
-  R -->|"--engine"| C["Embedded gopls core"]
+  R -->|"default"| C["Embedded gopls core"]
+  R -->|"--backend"| N["Qualified private gopls"]
 ```
 
 ## Compiler admission
@@ -165,7 +165,7 @@ source locations require a separate tool.
 
 | Symptom | Meaning | Action |
 | --- | --- | --- |
-| `unsupported_index_profile` mentions `CGO_ENABLED=0` | A strict indexed client selected a cgo profile. | Keep the cgo profile and remove `--indexed` from `mcp` or replace it with `--hybrid`. For an embedded session, also start the broker with `serve --engine`. |
+| `unsupported_index_profile` mentions `CGO_ENABLED=0` | A strict indexed client selected a cgo profile. | Keep the cgo profile and remove `--indexed` from `mcp` or replace it with `--hybrid`. |
 | `workspace_load_failed` reports a missing C compiler | `go env CC` selected a launcher that the effective service `PATH` cannot resolve. | Set an absolute `CC`, or fix the service `PATH` and restart it; then run `doctor` with the same profile. |
 | Package metadata reports missing headers or libraries | The selected compiler exists, but its build inputs are incomplete. | Install or select the required target inputs and keep the profile flags explicit. |
 | A C name resolves into a Go cache directory | gopls returned a generated Go location, not a C source definition. | Treat it as transient generated evidence; use a C-aware tool for C navigation. |
