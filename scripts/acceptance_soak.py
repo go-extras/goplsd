@@ -1397,7 +1397,7 @@ class Soak:
                 rows.append({"agent": worker.index, "status": "PASS", "seconds": time.monotonic() - started})
             except Exception as error:  # each client gets its own verdict row.
                 rows.append({"agent": worker.index, "status": "FAIL", "reason": scale.failure_reason(error)})
-                self.ledger.fail(getattr(error, "category", "crash"), worker.index, "final", str(error))
+                self.ledger.fail(getattr(error, "category", "crash"), worker.index, "final", scale.error_text(error))
         try:
             editor.open()
             if editor.query is not None and editor.definition() != editor.worker.expected(editor.query, "definition"):
@@ -1405,7 +1405,7 @@ class Soak:
             rows.append({"agent": "editor", "status": "PASS"})
         except Exception as error:  # the editor gets its own verdict row.
             rows.append({"agent": "editor", "status": "FAIL", "reason": scale.failure_reason(error)})
-            self.ledger.fail(getattr(error, "category", "crash"), "editor", "final", str(error))
+            self.ledger.fail(getattr(error, "category", "crash"), "editor", "final", scale.error_text(error))
         return rows
 
     def run(self):

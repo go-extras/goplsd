@@ -918,7 +918,7 @@ class Scenarios:
             except navigation.CandidateFailure as error:
                 results[name] = {"status": "FAIL", "reason": str(error)}
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                results[name] = {"status": "BLOCKED", "reason": str(error)}
+                results[name] = {"status": "BLOCKED", "reason": scale.error_text(error)}
         return results
 
     def default_store_unavailable(self):
@@ -1577,7 +1577,7 @@ def run(args, work, result):
             except navigation.CandidateFailure as error:
                 states = dict.fromkeys(wanted, {"status": "FAIL", "reason": str(error)})
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                states = dict.fromkeys(wanted, {"status": "BLOCKED", "reason": str(error)})
+                states = dict.fromkeys(wanted, {"status": "BLOCKED", "reason": scale.error_text(error)})
             result["scenarios"].update({name: states[name] for name in wanted})
         for name, method in (("default-store-unavailable", scenarios.default_store_unavailable),
                              ("explicit-store-invalid", scenarios.explicit_store_invalid),
@@ -1592,7 +1592,7 @@ def run(args, work, result):
             except navigation.CandidateFailure as error:
                 result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                result["scenarios"][name] = {"status": "BLOCKED", "reason": str(error)}
+                result["scenarios"][name] = {"status": "BLOCKED", "reason": scale.error_text(error)}
         methods = {name: (lambda name=name: scenarios.crash(name)) for name in CRASHES}
         methods.update({"key-change-tags": scenarios.key_change_tags, "key-change-api": scenarios.key_change_api,
                         "key-change-workspace": scenarios.key_change_workspace, "key-change-sdk": scenarios.key_change_sdk,
@@ -1607,7 +1607,7 @@ def run(args, work, result):
             except navigation.CandidateFailure as error:
                 result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
             except (Blocked, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                result["scenarios"][name] = {"status": "BLOCKED", "reason": str(error)}
+                result["scenarios"][name] = {"status": "BLOCKED", "reason": scale.error_text(error)}
 
 
 def add_candidate_options(parser):
@@ -1701,7 +1701,7 @@ def main(argv):
             result.update(status=reduce(result["scenarios"]), stage="complete")
     except (Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, zipfile.BadZipFile,
             subprocess.SubprocessError) as error:
-        result.update(status="BLOCKED", reason=str(error))
+        result.update(status="BLOCKED", reason=scale.error_text(error))
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if result["status"] == "PASS" else 1
 

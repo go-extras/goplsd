@@ -1299,7 +1299,7 @@ class Unaffected:
             try:
                 observed = self.product.awaited(peer, tree, expected, same_context=identity)
             except Exception as error:
-                reason = str(error) if isinstance(error, navigation.CandidateFailure) else \
+                reason = scale.error_text(error) if isinstance(error, navigation.CandidateFailure) else \
                     scale.failure_reason(error)
                 row.update(reason=f"{name}: {reason}")
                 raise navigation.CandidateFailure(f"the unaffected {name} session failed during {label}: {reason}") \

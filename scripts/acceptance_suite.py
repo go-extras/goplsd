@@ -244,15 +244,15 @@ def run(args, work, profiles, frontends, excluded):
                     oracle.main(command)
                     shutil.copyfile(prepared / "source.json", evidence.parent / "source.json")
                 except ERRORS as error:
-                    source_failures[corpus] = str(error)
+                    source_failures[corpus] = scale.error_text(error)
                     raise
             scope, native, preparation = prepare_oracle(args, go, prepared, profile, work / name, evidence,
                                                          native_preflight=not args.calibrate and bool(native_frontends))
         except ERRORS as error:
             if args.calibrate:
-                calibrations[name] = {"status": "BLOCKED", "reason": str(error)}
+                calibrations[name] = {"status": "BLOCKED", "reason": scale.error_text(error)}
             else:
-                verdicts.update({key: {"status": "BLOCKED", "stage": "preflight", "reason": str(error)} for key in keys.values()})
+                verdicts.update({key: {"status": "BLOCKED", "stage": "preflight", "reason": scale.error_text(error)} for key in keys.values()})
             continue
         if args.calibrate:
             baseline = acceptance_profiles.load(native)
@@ -490,7 +490,7 @@ def run_performance(args, work, calibration, retained):
                 raise ValueError("the performance cell names a different candidate archive or host")
             records.append(performance_cell(args, plan, cell, go, args.calibration.parent, retained, calibration))
         except ERRORS as error:
-            blocked[cell["id"]] = str(error)
+            blocked[cell["id"]] = scale.error_text(error)
     result = (acceptance_verdict.reduce(plan, plan_digest, records, sources, source_digests) if plan["cells"]
               else {"candidateRevision": revision, "planSHA256": plan_digest, "cells": {}, "byCorpusProfile": []})
     for key, reason in blocked.items():
@@ -500,7 +500,7 @@ def run_performance(args, work, calibration, retained):
         try:
             recovery_results[name] = performance_recovery(args, name, pinned_controls[name], plan, go, retained, calibration, archive)
         except ERRORS as error:
-            recovery_results[name] = {"status": "BLOCKED", "reason": str(error)}
+            recovery_results[name] = {"status": "BLOCKED", "reason": scale.error_text(error)}
     statuses = {row["status"] for row in (*result["cells"].values(), *recovery_results.values())}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
     return dict(result, **bindings, status=status, recoveryControls=recovery_results, scope="frozen performance plan",
@@ -573,7 +573,7 @@ def main(argv):
             with tempfile.TemporaryDirectory(prefix="si-campaign-") as directory:
                 report = run_performance(args, Path(directory).resolve(), calibration, retained)
         except ERRORS as error:
-            report = {"scope": "frozen performance plan", "status": "BLOCKED", "reason": str(error)}
+            report = {"scope": "frozen performance plan", "status": "BLOCKED", "reason": scale.error_text(error)}
         scale.dump(args.output / "report.json", report)
         return 0 if report["status"] == "PASS" else 1
     if args.keep_prepared is not None:
@@ -591,14 +591,14 @@ def main(argv):
                 raise ValueError(f"unknown pinned corpus: {args.corpus}")
         bindings = corpus_bindings(profiles_by_corpus(profiles), pinned_digests())
     except ERRORS as error:
-        parser.error(str(error))
+        parser.error(scale.error_text(error))
     args.output.mkdir()
     frontends = args.frontend or list(FRONTENDS)
     excluded = excluded_cells(catalog, profiles, frontends)
     try:
         result = run_in_workspace(args, profiles, frontends, excluded)
     except ERRORS as error:
-        result = dict(blocked_profiles(profiles, excluded, str(error), frontends=frontends, stage="suite"),
+        result = dict(blocked_profiles(profiles, excluded, scale.error_text(error), frontends=frontends, stage="suite"),
                       host=acceptance_runtime.host_target(), controls={})
     if args.corpus is not None:
         result.update(corpus=args.corpus, selection="corpus")
@@ -988,7 +988,7 @@ def host_run(argv):
         if manifest["dirty"] or manifest["revision"] != args.revision or host != f"{manifest['goos']}/{manifest['goarch']}":
             raise ValueError("campaign archive is not the selected clean native revision")
     except ERRORS as error:
-        reason = str(error)
+        reason = scale.error_text(error)
     results = {}
     for corpus in corpora:
         if reason is None and args.stop_file is not None and args.stop_file.exists():
@@ -1011,7 +1011,7 @@ def host_run(argv):
                 raise ValueError("passing corpus report does not match the recorded invocation")
             results[corpus] = {"status": status, "exitCode": attempt.returncode, "report": f"{corpus}/report.json"}
         except ERRORS as error:
-            results[corpus] = {"status": "BLOCKED", "reason": str(error)}
+            results[corpus] = {"status": "BLOCKED", "reason": scale.error_text(error)}
     statuses = {row["status"] for row in results.values()}
     status = "FAIL" if "FAIL" in statuses else "PASS" if statuses == {"PASS"} else "BLOCKED"
     scale.dump(args.output / "host-run.json", {"status": status, "host": host, "candidateRevision": args.revision,
@@ -1045,11 +1045,11 @@ def host_report(argv):
                     scope = groups[report["corpus"]] if report.get("selection") == "corpus" else profiles
                     verify_host_evidence(path, report, scope, sources, digests["sourceManifestSHA256ByCorpus"])
                 except ERRORS as error:
-                    report["verificationError"] = str(error)
+                    report["verificationError"] = scale.error_text(error)
             reports.append(report)
         verdict = combine(args.revision, profiles, reports, digests, excluded_cells(catalog, profiles, FRONTENDS),
                           matrix_result=args.matrix_result)
     except ERRORS as error:
-        verdict = {"status": "BLOCKED", "stage": "aggregation", "reason": str(error)}
+        verdict = {"status": "BLOCKED", "stage": "aggregation", "reason": scale.error_text(error)}
     scale.dump(args.output, verdict)
     return 0 if verdict["status"] == "PASS" else 1

@@ -38,6 +38,14 @@ class ScaleTests(unittest.TestCase):
         self.assertEqual(scale.failure_reason(subprocess.CalledProcessError(2, ["go"], stderr=" \n")),
                          scale.failure_reason(uncaptured))
         self.assertEqual(scale.failure_reason(ValueError("bad")), "ValueError: bad")
+        self.assertEqual(scale.failure_reason(subprocess.SubprocessError("bare")), "SubprocessError: bare")
+
+    def test_error_text_keeps_other_messages_unchanged(self):
+        refused = subprocess.CalledProcessError(128, ["git"], stderr="fatal: refused\n")
+        self.assertEqual(scale.error_text(refused), f"{refused}; stderr: fatal: refused")
+        for error in (ValueError("bad"), OSError(2, "missing"), subprocess.SubprocessError("bare"),
+                      subprocess.CalledProcessError(1, ["go"], stderr=None)):
+            self.assertEqual(scale.error_text(error), str(error))
 
     def test_linux_processor_keeps_the_guest_cpu_ids(self):
         arm = ("processor\t: 0\nCPU implementer\t: 0x61\nCPU architecture: 8\n"

@@ -777,7 +777,7 @@ def bind_profiles(args, prepared, repository, work, system, modules):
             profile = bind_profile(args, prepared, repository, scope_path.resolve(strict=True),
                                    oracle_path.resolve(strict=True), work / f"profile-{index}", modules)
         except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
-            blocked[str(scope_path)] = {"reason": str(error)}
+            blocked[str(scope_path)] = {"reason": scale.error_text(error)}
             continue
         if profile.name in bound:
             raise ValueError(f"the profile {profile.name} was supplied twice")
@@ -1098,7 +1098,7 @@ class Story(prometheus.Story):
         try:
             report = self.control("doctor", "--root", self.client_root(REPOSITORY, registered), "--profile", registered)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            return {"error": str(error)[:300], "expected": expected}
+            return {"error": scale.error_text(error)[:300], "expected": expected}
         return {"goVersions": sorted(set(tailscale.doctor_values(report, "goVersion"))), "expected": expected,
                 "goPaths": sorted({str(Path(value).resolve()) for value in tailscale.doctor_values(report, "goPath")})}
 
@@ -1919,7 +1919,7 @@ def calibration_main(args):
         result["measured"] = calibrated_values(result["samples"])
         result.update(status="PASS", stage="complete")
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        result["reason"] = str(error)
+        result["reason"] = scale.error_text(error)
     except Exception as error:  # A malformed reply must still leave a result file.
         result["reason"] = scale.failure_reason(error)
     result.setdefault("candidateSHA256", safe_digest(args.broker))
@@ -2030,7 +2030,7 @@ def main(argv):
     except restart.Blocked as error:
         result["reason"] = str(error)
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        result.update(reason=str(error), productFailure=unexpected_status(result) == "FAIL")
+        result.update(reason=scale.error_text(error), productFailure=unexpected_status(result) == "FAIL")
     except Exception as error:  # A malformed reply must still leave a result file.
         result.update(reason=scale.failure_reason(error), productFailure=unexpected_status(result) == "FAIL")
     status, criteria = reduce_cells(result["cells"])

@@ -101,7 +101,7 @@ def main(argv):
             try:
                 results[corpus] = run_corpus(args, go, corpus, Path(temporary).resolve() / corpus)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                results[corpus] = {"status": "BLOCKED", "stage": "preparation", "reason": str(error)}
+                results[corpus] = {"status": "BLOCKED", "stage": "preparation", "reason": scale.error_text(error)}
     statuses = {row["status"] for row in results.values()}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
     report = {"status": status, "analysisTarget": args.target, "cells": results}

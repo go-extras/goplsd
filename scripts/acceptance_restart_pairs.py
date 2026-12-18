@@ -81,8 +81,8 @@ def measure(args, scenarios, result):
                 row["arms"][mode] = {"status": "FAIL", "reason": str(error)}
                 return
             except (OSError, EOFError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                result.update(status="BLOCKED", reason=str(error))
-                row["arms"][mode] = {"status": "BLOCKED", "reason": str(error)}
+                result.update(status="BLOCKED", reason=scale.error_text(error))
+                row["arms"][mode] = {"status": "BLOCKED", "reason": scale.error_text(error)}
                 return
             finally:
                 scale.dump(args.output, result)

@@ -1794,7 +1794,7 @@ def product_phase():
     except (restart.Blocked, navigation.CandidateFailure):
         raise
     except (oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS) as error:
-        raise navigation.CandidateFailure(str(error)) from error
+        raise navigation.CandidateFailure(scale.error_text(error)) from error
 
 
 def evidence_failure(error, result):
@@ -1870,7 +1870,7 @@ def root_cells(cell, args, ctx, result):
             try:
                 saved = scale_indexed_mcp.wait_for_saves(args, directory, env)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
-                saved = {"error": str(error)}
+                saved = {"error": scale.error_text(error)}
         run_cell(result, "restart", restart_phase, args, ctx, directory, env, store,
                  {"saved": saved, "runtime": deepcopy(owner.record())})
 
@@ -2347,7 +2347,7 @@ def calibration_main(args):
         record.update(status="PASS", stage="complete")
     except Exception as error:  # Nothing a calibration observes is a candidate failure.
         known = isinstance(error, (restart.Blocked, oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS))
-        record.update(status="BLOCKED", reason=str(error) if known else scale.failure_reason(error))
+        record.update(status="BLOCKED", reason=scale.error_text(error) if known else scale.failure_reason(error))
     record["recordedAt"] = datetime.now(timezone.utc).isoformat()
     write_new(args.output, record)
     if record["status"] != "PASS":
@@ -2369,7 +2369,7 @@ def oracle_step(ctx, cells, label, function, *arguments, **keywords):
         return function(*arguments, **keywords)
     except Exception as error:  # Nothing the product did can fail an oracle step.
         expected = isinstance(error, (oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS))
-        reason = str(error) if expected else scale.failure_reason(error)
+        reason = scale.error_text(error) if expected else scale.failure_reason(error)
         for cell in cells:
             ctx.blocked.setdefault(cell, f"{label}: {reason}")
         return None
@@ -2548,7 +2548,7 @@ def system_evidence(args):
     try:
         system.update(runtime.observed_system(args.go, place.resolve()))
     except (ImportError, *ENVIRONMENT_ERRORS) as error:
-        system["error"] = str(error)
+        system["error"] = scale.error_text(error)
     return system
 
 
@@ -2640,7 +2640,7 @@ def main(argv):
     except navigation.CandidateFailure as error:
         result.update(status="FAIL", reason=str(error))
     except (oracle_test_scope.TestScopeBlocked, *ENVIRONMENT_ERRORS) as error:
-        result.update(status="BLOCKED", reason=str(error))
+        result.update(status="BLOCKED", reason=scale.error_text(error))
     except Exception as error:  # A malformed reply must still leave a result file.
         result.update(status=unexpected_status(result), reason=scale.failure_reason(error))
     if result["cells"] and "criteria" not in result:

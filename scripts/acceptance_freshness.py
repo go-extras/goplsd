@@ -703,7 +703,7 @@ def main(argv):
         result.update(status=restart.reduce(result["scenarios"]), stage="complete")
     except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
             subprocess.SubprocessError) as error:
-        result["reason"] = str(error)
+        result["reason"] = scale.error_text(error)
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if result["status"] == "PASS" else 1
 

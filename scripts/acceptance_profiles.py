@@ -237,7 +237,7 @@ def prepare_native_inputs(go, repository, modules, env, offline, tags, timeout):
         if not any(counts.values()):
             raise ValueError("native package metadata is empty across the selected main modules")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        return {"status": "BLOCKED", "reason": str(error)}
+        return {"status": "BLOCKED", "reason": scale.error_text(error)}
     return {"status": "PASS", "packagesByModule": counts}
 
 
@@ -409,6 +409,6 @@ def main(argv):
         result = prepare(go, prepared, directory, load(prepared / "source.json"), args.profile, args.timeout,
                          native=args.native_preflight, warm_repeats=args.warm_repeats)
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        result = {"status": "BLOCKED", "stage": "preparation", "profile": args.profile, "reason": str(error)}
+        result = {"status": "BLOCKED", "stage": "preparation", "profile": args.profile, "reason": scale.error_text(error)}
     scale.dump(directory / "preparation.json", result)
     return 0 if result["status"] == "PASS" else 1
