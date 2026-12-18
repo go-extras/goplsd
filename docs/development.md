@@ -45,10 +45,14 @@ per idle period, outside the admission locks. Status polls alone never arm
 another collection. On Linux and macOS the broker runs one collection
 before asking Go to return pages. The next collection can then discard
 buffers cached in `sync.Pool` during the previous cycle.
-The embedded engine drops the 100 MB heap ballast that standalone gopls
-allocates at startup. The ballast is never written, but it counts as live
-heap, so after an idle release Go could keep up to that many more freed
-pages resident.
+Standalone gopls allocates a 100 MB heap ballast when it creates its first
+cache. The ballast is never written, but it counts as live heap, so after an
+idle release Go could keep up to that many more freed pages resident. The
+embedded engine releases it before creating its cache. In the fork, package
+initialization no longer allocates it, so the `goplsd lsp` and `goplsd mcp`
+relays and CLI commands, which link the same packages, do not carry it
+either; with an allocation at init, about one such process in ten held it
+resident (#440).
 Stock gopls also starts a full build of the module cache index for every new
 view, and views of the same cache do not share the work. With many worktrees
 of one module cache, those builds ran concurrently and kept running after
@@ -3315,6 +3319,15 @@ that cell. A resumed run must keep the original limit.
 The follow-up [Darwin request-inventory report](request-inventory-optimization.md)
 documents the APFS bulk verifier, five paired before-and-after product runs,
 and the resulting warm p50 lead over the prior direct-control medians.
+
+The [WaveHouse report](wavehouse-results.md) (#431) measures a user-reported
+repository outside the acceptance matrix: one stock gopls per worktree, as
+one Claude Code session runs it, against the default embedded engine, on 1,
+3 and 5 identical or diverged Linux worktrees. `research/wavehouse-study/run.py`
+runs one cell in a prepared container, from a manifest that pins the
+revision, the probes, the divergence edits and an `integration`-tagged
+profile, and checks the answers against an independent gopls oracle.
+`reduce.py` prints the report tables from the raw cells.
 
 After an exact unchanged checkout inventory, a scope without out-of-tree Go
 package candidates preserves its already proven revision instead of
