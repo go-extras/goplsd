@@ -26,7 +26,7 @@ func TestNotifyChangesReportsTheCurrentGeneration(t *testing.T) {
 	factory, err := NewFactory(Options{Log: io.Discard}, t.TempDir(), 1)
 	c.Assert(err, qt.IsNil)
 	opened, err := factory.Open(ctx, factorySpec(t, writeWorktree(t, uniqueModule(sharedModule))), 1, nil)
-	c.Assert(err, qt.IsNil)
+	c.Assert(err, qt.IsNil, openFailure(err))
 	defer func() { c.Check(opened.Close(context.Background()), qt.IsNil) }()
 	session, ok := opened.(*engineSession)
 	c.Assert(ok, qt.IsTrue)
