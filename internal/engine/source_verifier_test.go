@@ -11,12 +11,31 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"golang.org/x/sys/unix"
 )
+
+// sourceTempDir returns a resolved temporary directory, or skips the test
+// when the directory is on a filesystem that source verification does not
+// trust, such as overlayfs in a container. The verifier then declines every
+// scan, and the engine loads as without it.
+func sourceTempDir(t *testing.T) string {
+	t.Helper()
+	c := qt.New(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	fd, err := unix.Open(dir, directoryFlags, 0)
+	c.Assert(err, qt.IsNil)
+	supported := sourceFilesystem(fd)
+	c.Assert(unix.Close(fd), qt.IsNil)
+	if !supported {
+		t.Skip("TMPDIR is on a filesystem that source verification does not support")
+	}
+	return dir
+}
 
 func TestSourceListProof(t *testing.T) {
 	c := qt.New(t)
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	c.Assert(err, qt.IsNil)
+	base := sourceTempDir(t)
 	ctx := t.Context()
 	root, sdk, mod := filepath.Join(base, "repo"), filepath.Join(base, "sdk"), filepath.Join(base, "mod")
 	bin := filepath.Join(sdk, "bin")
@@ -68,8 +87,7 @@ func TestSourceListProof(t *testing.T) {
 
 func TestSourceListDownloadDirectoryFence(t *testing.T) {
 	c := qt.New(t)
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	c.Assert(err, qt.IsNil)
+	dir := sourceTempDir(t)
 	versions := filepath.Join(dir, "cache", "download", "example.com", "m", "@v")
 	c.Assert(os.MkdirAll(versions, 0o700), qt.IsNil)
 	digest := func(modules bool) sourceDigest {
@@ -99,8 +117,7 @@ func TestSourceListDownloadDirectoryFence(t *testing.T) {
 
 func TestSourceListScanLifetime(t *testing.T) {
 	c := qt.New(t)
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	c.Assert(err, qt.IsNil)
+	dir := sourceTempDir(t)
 	name := filepath.Join(dir, "x")
 	c.Assert(os.WriteFile(name, []byte("x"), 0600), qt.IsNil)
 	one, err := directoryDigest(t.Context(), sourceRoot{path: dir})
