@@ -23,13 +23,14 @@ import (
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testgopls"
 )
 
 func TestMain(m *testing.M) {
 	if code, selected := cgotools.Run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); selected {
 		os.Exit(code)
 	}
-	os.Exit(m.Run())
+	os.Exit(testgopls.RunWithCache(m))
 }
 
 // Cold rebuilds on hosted Intel Macs can outlast the ordinary service

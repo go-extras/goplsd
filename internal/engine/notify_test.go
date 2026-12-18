@@ -19,7 +19,6 @@ import (
 // the one the keeper was opened with.
 func TestNotifyChangesReportsTheCurrentGeneration(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("GOPLSCACHE", fileCache(t))
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOWORK", "off")
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)

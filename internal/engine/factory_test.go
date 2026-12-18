@@ -30,7 +30,6 @@ func TestCheckoutOnlyExcludesEvenIdleCgo(t *testing.T) {
 
 func TestSavedKeeperDefersOnlyPushDiagnostics(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("GOPLSCACHE", fileCache(t))
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("CGO_ENABLED", "0")
@@ -111,7 +110,6 @@ func searchText(t *testing.T, ctx context.Context, client manager.Client, query 
 // all in this process.
 func TestFactorySessionServesNativeMCPInProcess(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("GOPLSCACHE", fileCache(t))
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOWORK", "off")
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
@@ -231,7 +229,6 @@ func withPath(environment []string, directory string) []string {
 // executable.
 func TestFactoryRunsTheProfileGoCommand(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("GOPLSCACHE", fileCache(t))
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOWORK", "off")
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
@@ -288,7 +285,6 @@ func TestCanProbeMainModule(t *testing.T) {
 // The actual package load must decide whether that early result is usable.
 func TestSharedKeeperPreflight(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("GOPLSCACHE", fileCache(t))
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOWORK", "off")
 	t.Setenv("GOENV", "off")
@@ -431,7 +427,6 @@ func TestFactoryRefusesAGoCommandTheSessionWouldNotRun(t *testing.T) {
 // analyzers.
 func TestMixedOperationsReuseOneAnalysis(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("GOPLSCACHE", fileCache(t))
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOWORK", "off")
 	t.Cleanup(func() { New(Options{Log: io.Discard}) }) // restore the process default
