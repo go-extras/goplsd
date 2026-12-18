@@ -1318,9 +1318,17 @@ again.
 
 Samples every minute record owned footprint or PSS, CPU, processes,
 descriptors where readable, contexts, clients, backends, queues, index
-snapshots and store files. After the window all clients detach and the
+snapshots and store files, and from `status` the broker's goroutines and Go
+runtime memory classes. After the window all clients detach and the
 service idles for at least ten minutes and the TTL plus two minutes. Contexts,
-editors and requests must be gone; backend processes are only recorded. A
+editors and requests must be gone; backend processes are only recorded. Three
+equivalent steady cycles follow (`--steady-cycles`, default 3). Each one
+reattaches every client, replays the same frozen 30-minute plan (the
+window's schedule generator over one cycle with the same seed, so an idle
+eviction appears only where it ends inside the cycle), and idles in the same
+way. The cycles have their own ledger and samples, so the window's
+counts, throughput and resource series stay those of the two hours; a wrong
+answer, a refusal or a dropped event in a cycle still fails the run. A
 final sequence reattaches every client and is sampled once more. The
 shutdown must leave no owned process (matched by start time, plus anything in
 the broker's process group), no socket, and no file other than the
@@ -1359,13 +1367,42 @@ value for each series. Anything less is BLOCKED; such a run freezes no
 envelope, and its other gates still decide its status. The envelope's limits
 are recorded with the verdict as the detection limits: with three cycle
 medians, a drift below roughly 2% of the plateau per hour passes. Slow leaks
-in the daemon are caught by a second gate instead: the broker process's own
-memory after the final idle may exceed the baseline idle by at most 32 MiB
-plus the growth of the index's reported retained bytes. The backends are not
-part of it. Where the sampler cannot attribute the broker's own memory, that
-gate is BLOCKED. A run without `--envelope`, a run shorter than two hours, or
-one that never verified an overlay check and an idle eviction is BLOCKED, not
-PASS.
+in the daemon are caught by the steady retention gate instead. After each
+steady cycle the broker process's own memory may exceed its memory after the
+window's idle by at most 32 MiB plus the growth of the index's reported
+retained bytes, so growth that accumulates across cycles fails. The backends
+are not part of it. Where the sampler cannot attribute the broker's own
+memory, or fewer than three cycles reach their idle, that gate is BLOCKED,
+even when `--steady-cycles` asked for fewer. A measured cycle above the
+allowance fails the gate even when a later cycle was not measured. A cycle
+that cannot attach its clients or measure its idle ends the cycles and
+records a protocol failure under its error's category (a crash when the error
+has none); the window's gates are still judged. Attach and warm-up traffic of
+a cycle, and the final sequence, count only their failures. A broker that
+died in a cycle also fails the final sample and detaches; these are recorded
+and the cleanup and verdict still run.
+
+The reference is the idle after the window, not the idle after the warm-up.
+The Go runtime keeps most of its metadata, such as span structures and
+heap arena metadata, sized for the largest heap the process has reached; only
+parts such as the collector's work buffers shrink again. A window whose peak
+exceeds the warm-up's therefore leaves the idle broker larger without a
+leak. In the first official runs of candidate c10e7266 the idle broker grew
+53 MiB (Linux) and 87 MiB (macOS) from the warm-up to the window, while its
+live heap stayed near 5 MB (#256). The result
+therefore reports beside the gate, under `brokerMemory`, the cold-to-idle
+growth (warm-up idle to window idle, with whether it stays within the same
+allowance), the highest sampled broker memory of the warm-up (its two
+topology checks and its idle), the window and each cycle,
+and the live heap, goroutines, metadata and released bytes at every idle
+point. These are reported, not judged; nothing is subtracted from the
+measured memory. `--idle-probe COMMAND` runs a diagnostic command on the
+broker at each settled idle, after the sample, with `{pid}` replaced by its
+process ID, and stores the output in the log directory, for example
+`vmmap -summary {pid}` on macOS. The command runs in its own process group,
+which is stopped when the command exits, times out or is interrupted. A run without `--envelope`, a run shorter
+than two hours, or one that never verified an overlay check and an idle
+eviction is BLOCKED, not PASS.
 
 ```sh
 python3 scripts/acceptance_soak.py --store default \
