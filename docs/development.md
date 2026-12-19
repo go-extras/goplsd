@@ -46,6 +46,13 @@ per idle period, outside the admission locks. Status polls alone never arm
 another collection. On Linux and macOS the broker runs one collection
 before asking Go to return pages. The next collection can then discard
 buffers cached in `sync.Pool` during the previous cycle.
+Before that release, and once a minute in any case, the broker forgets
+removed worktrees: the resolution record of each context whose root is gone,
+unless a client pins it or the manager still holds it, and the resolver's
+worktree bindings for those roots. Records otherwise stayed until 4096
+accumulated. Agents that replace worktrees left about 25 KiB per removed
+worktree behind, and the scattered survivors kept whole heap spans in use
+(#256).
 Standalone gopls allocates a 100 MB heap ballast when it creates its first
 cache. The ballast is never written, but it counts as live heap, so after an
 idle release Go could keep up to that many more freed pages resident. The

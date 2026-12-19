@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -303,6 +305,34 @@ func TestContextCachePreservesResidentAndAttaching(t *testing.T) {
 	_, err = s.detach(t.Context(), resident.ProjectID, "registration_removed")
 	c.Assert(err, qt.IsNil)
 	c.Assert(s.manager.Status().Contexts, qt.HasLen, 0)
+}
+
+func TestContextCacheForgetsRemovedRoots(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	s, _ := testService(t)
+	existing := t.TempDir()
+	gone := filepath.Join(t.TempDir(), "gone")
+	c.Assert(os.Mkdir(gone, 0o700), qt.IsNil)
+	resident := workspace.Context{ID: "resident", ProjectID: "project", Root: gone}
+	_, err := s.manager.Acquire(t.Context(), manager.Spec{Key: resident.ID, ContextID: resident.ID, ProjectID: resident.ProjectID, Root: resident.Root, ShardKey: "shard"}, "client", 0)
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(s.manager.Status().Contexts, qt.HasLen, 1)
+	c.Assert(s.remember(resident), qt.IsNil)
+	pinned := workspace.Context{ID: "pinned", Root: gone}
+	release, err := s.holdResolution(pinned)
+	c.Assert(err, qt.IsNil)
+	defer release()
+	c.Assert(s.remember(workspace.Context{ID: "present", Root: existing}), qt.IsNil)
+	c.Assert(s.remember(workspace.Context{ID: "removed", Root: gone}), qt.IsNil)
+	c.Assert(os.Remove(gone), qt.IsNil)
+
+	s.forgetRemovedRoots()
+	c.Assert(slices.Sorted(maps.Keys(s.contexts)), qt.DeepEquals, []string{"pinned", "present", "resident"})
+	_, err = s.selectResolution(t.Context(), bridge.Selection{ContextID: "removed"})
+	typed, ok := errors.AsType[*contract.Error](err)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(typed.Data().Code, qt.Equals, contract.CodeUnknownContext)
 }
 
 func TestContextCacheRefusesEvictingPinnedRecords(t *testing.T) {

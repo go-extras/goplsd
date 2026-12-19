@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -464,10 +465,7 @@ func (s *Service) holdResolution(resolved workspace.Context) (func(), error) {
 func (s *Service) rememberLocked(resolved workspace.Context) error {
 	record, present := s.contexts[resolved.ID]
 	if !present && len(s.contexts) >= maxContextRecords {
-		resident := make(map[string]bool)
-		for _, status := range s.manager.Status().Contexts {
-			resident[status.ContextID] = true
-		}
+		resident := s.residentContexts()
 		var oldest string
 		var when time.Time
 		for id, record := range s.contexts {
@@ -489,6 +487,51 @@ func (s *Service) rememberLocked(resolved workspace.Context) error {
 	}
 	s.contexts[resolved.ID] = record
 	return nil
+}
+
+func (s *Service) residentContexts() map[string]bool {
+	resident := make(map[string]bool)
+	for _, status := range s.manager.Status().Contexts {
+		resident[status.ContextID] = true
+	}
+	return resident
+}
+
+// forgetRemovedRoots drops what removed worktrees leave behind: the records
+// of their contexts and the resolver's bindings for their roots. A context
+// whose root is gone cannot resolve again, yet its record would otherwise
+// stay until maxContextRecords forces it out. Pinned and resident contexts
+// keep their records; the manager retires those first.
+func (s *Service) forgetRemovedRoots() {
+	type candidate struct {
+		id, root string
+		token    *recordToken
+	}
+	s.mu.Lock()
+	candidates := make([]candidate, 0, len(s.contexts))
+	for id, record := range s.contexts {
+		if record.Pins == 0 && record.Context.Root != "" {
+			candidates = append(candidates, candidate{id, record.Context.Root, record.token})
+		}
+	}
+	s.mu.Unlock()
+	var gone []candidate
+	for _, c := range candidates {
+		if _, err := os.Lstat(c.root); errors.Is(err, fs.ErrNotExist) {
+			gone = append(gone, c)
+		}
+	}
+	if len(gone) > 0 {
+		s.mu.Lock()
+		resident := s.residentContexts()
+		for _, c := range gone {
+			if record, ok := s.contexts[c.id]; ok && record.token == c.token && record.Pins == 0 && !resident[c.id] {
+				delete(s.contexts, c.id)
+			}
+		}
+		s.mu.Unlock()
+	}
+	s.resolver.ForgetRemovedRoots()
 }
 
 func (s *Service) Choices(ctx context.Context) ([]bridge.Choice, error) {

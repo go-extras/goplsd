@@ -23,3 +23,6 @@ func (r *Resolver) cachedGitCheckouts(context.Context, project.Project, string) 
 func (*gitEvidence) checkouts(context.Context, project.Project, string) ([]Checkout, bool) {
 	return nil, false
 }
+
+// ForgetRemovedRoots has nothing to forget without worktree bindings.
+func (*Resolver) ForgetRemovedRoots() {}

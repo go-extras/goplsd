@@ -67,6 +67,23 @@ func TestReclaimIdleMemory(t *testing.T) {
 	})
 }
 
+func TestForgetPeriodically(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		var calls int
+		start := time.Now()
+		forgetPeriodically(ctx, forgetInterval, func() {
+			calls++
+			if calls == 3 {
+				cancel()
+			}
+		})
+		c.Assert(calls, qt.Equals, 3)
+		c.Assert(time.Since(start), qt.Equals, 3*forgetInterval)
+	})
+}
+
 func TestIdleGenerationWaitsForAdmission(t *testing.T) {
 	c := qt.New(t)
 	s := &Service{manager: &manager.Manager{}, editors: &editor.Registry{}}
