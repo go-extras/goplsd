@@ -415,7 +415,7 @@ def product_phase(result):
     except (restart.Blocked, navigation.CandidateFailure):
         raise
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        raise navigation.CandidateFailure(f"{type(error).__name__}: {error}") from error
+        raise navigation.CandidateFailure(scale.failure_reason(error)) from error
 
 
 def evidence_failure(error, result):
@@ -1299,8 +1299,8 @@ class Unaffected:
             try:
                 observed = self.product.awaited(peer, tree, expected, same_context=identity)
             except Exception as error:
-                reason = str(error) if isinstance(error, navigation.CandidateFailure) else \
-                    f"{type(error).__name__}: {error}"
+                reason = scale.error_text(error) if isinstance(error, navigation.CandidateFailure) else \
+                    scale.failure_reason(error)
                 row.update(reason=f"{name}: {reason}")
                 raise navigation.CandidateFailure(f"the unaffected {name} session failed during {label}: {reason}") \
                     from error
@@ -1709,7 +1709,7 @@ class Campaign:
             row.update(status="BLOCKED", reason=str(error))
         except Exception as error:
             # After the oracle preflight, an unexplained error belongs to the candidate.
-            row.update(status="FAIL", reason=f"{type(error).__name__}: {error}")
+            row.update(status="FAIL", reason=scale.failure_reason(error))
         self.result["scenarios"][name] = row
 
     def check_unaffected(self, label, mutation=True):
@@ -2104,7 +2104,7 @@ def main(argv):
     except restart.Blocked as error:
         result.update(status="BLOCKED", reason=f"{result['stage']}: {error}")
     except Exception as error:  # A malformed input or reply must still leave a result file.
-        result.update(status=unexpected_status(result), reason=f"{result['stage']}: {type(error).__name__}: {error}")
+        result.update(status=unexpected_status(result), reason=f"{result['stage']}: {scale.failure_reason(error)}")
     try:
         write_result(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     except OSError as error:

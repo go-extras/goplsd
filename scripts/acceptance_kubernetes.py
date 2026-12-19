@@ -228,7 +228,7 @@ def failure_code(error):
 
 
 def describe(error):
-    return str(error) if isinstance(error, TYPED_ERRORS) else f"{type(error).__name__}: {error}"
+    return scale.error_text(error) if isinstance(error, TYPED_ERRORS) else scale.failure_reason(error)
 
 
 def unexpected_status(result):
@@ -1514,7 +1514,7 @@ def main(argv):
     except navigation.CandidateFailure as caught:
         error = {"status": "FAIL", "reason": str(caught)}
     except (restart.Blocked, *TYPED_ERRORS) as caught:
-        error = {"status": "BLOCKED", "reason": str(caught)}
+        error = {"status": "BLOCKED", "reason": scale.error_text(caught)}
     except Exception as caught:  # A malformed reply must still leave a result file.
         error = {"status": unexpected_status(result), "reason": describe(caught)}
     try:

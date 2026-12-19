@@ -145,7 +145,7 @@ def record(args, plan, cell):
         else:
             record["reason"] = result.get("reason", "a candidate probe differs from its frozen expectation")
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        record.update(status="BLOCKED", reason=str(error))
+        record.update(status="BLOCKED", reason=scale.error_text(error))
     record["finishedAt"] = datetime.now(timezone.utc).isoformat()
     if record["status"] == "PASS":
         try:

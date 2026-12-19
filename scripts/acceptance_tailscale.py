@@ -593,7 +593,7 @@ def product_phase(result):
     except (restart.Blocked, navigation.CandidateFailure):
         raise
     except Exception as error:
-        raise navigation.CandidateFailure(f"{type(error).__name__}: {error}") from error
+        raise navigation.CandidateFailure(scale.failure_reason(error)) from error
 
 
 def evidence_failure(error, result):
@@ -1328,7 +1328,7 @@ class Story:
                 return {"kind": "invalid", "message": str(error)}
             return {"kind": "error", "code": code, "message": str(error)}
         except (EOFError, OSError) as error:
-            return {"kind": "error", "code": None, "message": f"{type(error).__name__}: {error}"}
+            return {"kind": "error", "code": None, "message": scale.failure_reason(error)}
         return {"kind": "ok", "matches": answers == view.expected}
 
     def existing(self, view):
@@ -1504,7 +1504,7 @@ class Story:
             return None
         except Exception as error:
             # As in campaign-replay, an error after oracle preflight is a candidate failure.
-            reason = f"{type(error).__name__}: {error}"
+            reason = scale.failure_reason(error)
             self.cells[cell] = {"status": "FAIL", "reason": reason}
             raise navigation.CandidateFailure(f"{cell}: {reason}") from error
         if record:
@@ -1561,7 +1561,7 @@ class Story:
         try:
             report = self.control("doctor", "--root", self.repository, "--profile", registered)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            return {"error": str(error)[:300], "expected": expected}
+            return {"error": scale.error_text(error)[:300], "expected": expected}
         return {"goVersions": sorted(set(doctor_values(report, "goVersion"))), "expected": expected,
                 "goPaths": sorted({str(Path(path).resolve()) for path in doctor_values(report, "goPath")})}
 
@@ -1838,7 +1838,7 @@ def bind_profiles(args, prepared, repository, work, system):
             profile = bind_profile(args, prepared, repository, scope_path.resolve(strict=True),
                                    oracle_path.resolve(strict=True), work / f"profile-{index}")
         except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
-            blocked[str(scope_path)] = {"reason": str(error)}
+            blocked[str(scope_path)] = {"reason": scale.error_text(error)}
             continue
         if profile.name in bound:
             raise ValueError(f"the profile {profile.name} was supplied twice")
@@ -1889,7 +1889,7 @@ def run(args, work, result):
     except (AttributeError, ImportError, OSError, ValueError, subprocess.SubprocessError) as error:
         # A host without POSIX resource limits, for example, still records
         # why its identity is missing before the source is checked.
-        result["system"] = {"error": f"{type(error).__name__}: {error}"}
+        result["system"] = {"error": scale.failure_reason(error)}
     recipes = check_catalog()
     source = json.loads((prepared / "source.json").read_text(encoding="utf-8"))
     if source.get("corpus") != CORPUS or source.get("revision") != REVISION:
@@ -1945,7 +1945,7 @@ def run(args, work, result):
                     extras["failureOracle"] = oracle_failure_states(args, trees[EDITED_WORKTREE],
                                                                     bound[EDITED_PROFILE], bound[BYSTANDER])
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    extras["failureOracleReason"] = str(error)
+                    extras["failureOracleReason"] = scale.error_text(error)
             # The read-only guard reports only on exit; a change made by preflight or an oracle is not the product's.
             result["stage"] = "pre-product checks"
             if guard.snapshot_checkout(repository)["sha256"] != upstream["beforeSHA256"]:
@@ -2095,7 +2095,7 @@ def resident_until(resident, trace, accept, deadline, failure):
         except TimeoutError as error:
             raise Blocked(f"{failure}: {error}") from error
         except ValueError as error:  # scale.RPCError is a ValueError.
-            reason = f"{type(error).__name__}: {error}"[:200]
+            reason = scale.failure_reason(error)[:200]
         else:
             answered = time.monotonic_ns()
             if answered / 1e9 >= deadline:
@@ -2318,9 +2318,9 @@ def calibration_main(args):
         result.update(status="PASS", stage="complete")
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         # Blocked and a changed checkout are ValueErrors; without a product phase every error blocks.
-        result["reason"] = str(error)
+        result["reason"] = scale.error_text(error)
     except Exception as error:  # A malformed reply must still leave a result file.
-        result["reason"] = f"{type(error).__name__}: {error}"
+        result["reason"] = scale.failure_reason(error)
     result.setdefault("candidateSHA256", safe_digest(args.broker))
     profile_catalog = safe_entry_digest(profiles.PROFILES)
     query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
@@ -2407,9 +2407,9 @@ def main(argv):
         # A fixture or host limitation, such as an unusable runtime directory, blocks in either phase.
         result["reason"] = str(error)
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        result.update(reason=str(error), productFailure=unexpected_status(result) == "FAIL")
+        result.update(reason=scale.error_text(error), productFailure=unexpected_status(result) == "FAIL")
     except Exception as error:  # A malformed reply must still leave a result file.
-        result.update(reason=f"{type(error).__name__}: {error}", productFailure=unexpected_status(result) == "FAIL")
+        result.update(reason=scale.failure_reason(error), productFailure=unexpected_status(result) == "FAIL")
     status, criteria = reduce_cells(result["cells"])
     if result.get("productFailure"):
         status = "FAIL"

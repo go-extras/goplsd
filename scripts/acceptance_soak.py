@@ -976,7 +976,7 @@ class Worker:
             except Exception as error:  # every failure is recorded; the schedule goes on.
                 outcome = "unhandled"
                 self.soak.ledger.fail("unhandled", self.index, kind,
-                                      f"{type(error).__name__}: {error}; {traceback.format_exc(limit=3)}")
+                                      f"{scale.failure_reason(error)}; {traceback.format_exc(limit=3)}")
                 self.recover()
             self.executed += 1
             self.soak.ledger.event([round(planned, 3), round(begun - started, 3), self.index, kind, outcome,
@@ -994,7 +994,7 @@ class Worker:
         try:
             self.attach()
         except Exception as error:  # recorded; the next event reports the state again.
-            self.soak.ledger.fail("crash", self.index, "recover", f"{type(error).__name__}: {error}")
+            self.soak.ledger.fail("crash", self.index, "recover", scale.failure_reason(error))
 
 
 def check_native_inputs(go, root, env, tags, timeout, corpus):
@@ -1118,7 +1118,7 @@ class EditorLoop:
                 self.soak.ledger.fail(error.category, "editor", "overlay", str(error))
             except Exception as error:  # recorded; the editor reconnects.
                 outcome = "crash"
-                self.soak.ledger.fail("crash", "editor", "overlay", f"{type(error).__name__}: {error}")
+                self.soak.ledger.fail("crash", "editor", "overlay", scale.failure_reason(error))
                 self.soak.overlay_active.clear()
                 try:
                     self.close()
@@ -1127,7 +1127,7 @@ class EditorLoop:
                 try:
                     self.open()
                 except Exception as reopen:  # recorded; the schedule gate fails.
-                    self.soak.ledger.fail("crash", "editor", "reopen", f"{type(reopen).__name__}: {reopen}")
+                    self.soak.ledger.fail("crash", "editor", "reopen", scale.failure_reason(reopen))
                     return
             self.executed += 1
             self.soak.overlay_active.clear()
@@ -1349,7 +1349,7 @@ class Soak:
             try:
                 sink.append(self.sample(time.monotonic() - started))
             except Exception as error:  # a lost sample is recorded and fails the run.
-                self.ledger.fail("unhandled", "sampler", "sample", f"{type(error).__name__}: {error}")
+                self.ledger.fail("unhandled", "sampler", "sample", scale.failure_reason(error))
             (done or self.stop).wait(SAMPLE_SECONDS)
 
     def topology(self, attached):
@@ -1396,16 +1396,16 @@ class Soak:
                 worker.verify(after_change=False, budget=self.args.timeout)
                 rows.append({"agent": worker.index, "status": "PASS", "seconds": time.monotonic() - started})
             except Exception as error:  # each client gets its own verdict row.
-                rows.append({"agent": worker.index, "status": "FAIL", "reason": f"{type(error).__name__}: {error}"})
-                self.ledger.fail(getattr(error, "category", "crash"), worker.index, "final", str(error))
+                rows.append({"agent": worker.index, "status": "FAIL", "reason": scale.failure_reason(error)})
+                self.ledger.fail(getattr(error, "category", "crash"), worker.index, "final", scale.error_text(error))
         try:
             editor.open()
             if editor.query is not None and editor.definition() != editor.worker.expected(editor.query, "definition"):
                 raise Unexpected("wrong", "the reopened editor answered differently from the oracle")
             rows.append({"agent": "editor", "status": "PASS"})
         except Exception as error:  # the editor gets its own verdict row.
-            rows.append({"agent": "editor", "status": "FAIL", "reason": f"{type(error).__name__}: {error}"})
-            self.ledger.fail(getattr(error, "category", "crash"), "editor", "final", str(error))
+            rows.append({"agent": "editor", "status": "FAIL", "reason": scale.failure_reason(error)})
+            self.ledger.fail(getattr(error, "category", "crash"), "editor", "final", scale.error_text(error))
         return rows
 
     def run(self):
@@ -1423,7 +1423,7 @@ class Soak:
         try:
             result["system"] = runtime_info.observed_system(args.go, self.projects["ptah-current"].repository)
         except Exception as error:  # host facts are recorded, never guessed.
-            result["system"] = {"unavailable": f"{type(error).__name__}: {error}"}
+            result["system"] = {"unavailable": scale.failure_reason(error)}
         schedule = plan(args.duration_seconds, args.idle_ttl)
         steady_seconds = min(CYCLE_SECONDS, args.duration_seconds)
         steady_schedule = plan(steady_seconds, args.idle_ttl)
@@ -1489,7 +1489,7 @@ class Soak:
                 target(*arguments)
             except BaseException as error:  # the thread's death is evidence.
                 self.ledger.fail("unhandled", name, "thread",
-                                 f"{type(error).__name__}: {error}; {traceback.format_exc(limit=5)}")
+                                 f"{scale.failure_reason(error)}; {traceback.format_exc(limit=5)}")
         return threading.Thread(target=body, name=name, daemon=True)
 
     def active(self, workers, editor, schedule, duration, sink, record):
@@ -1579,22 +1579,22 @@ class Soak:
         try:
             self.result["beforeShutdown"] = self.sample(0)
         except (Unexpected, *scale.MEASUREMENT_ERRORS) as error:
-            self.result["beforeShutdown"] = {"error": f"{type(error).__name__}: {error}"}
+            self.result["beforeShutdown"] = {"error": scale.failure_reason(error)}
             self.ledger.fail(getattr(error, "category", "crash"), "service", "final",
-                             f"before shutdown: {type(error).__name__}: {error}")
+                             f"before shutdown: {scale.failure_reason(error)}")
         for client, close in [*((worker.index, worker.detach) for worker in workers), ("editor", editor.close)]:
             try:
                 close()
             except (Unexpected, *scale.MEASUREMENT_ERRORS) as error:
                 self.ledger.fail(getattr(error, "category", "crash"), client, "detach",
-                                 f"{type(error).__name__}: {error}")
+                                 scale.failure_reason(error))
         self.flush()
 
     def abort_cycle(self, workers, editor, row, what, error):
         """Record a steady cycle that ended early and leave no client attached."""
         category = getattr(error, "category", "crash")
-        self.ledger.fail(category, "service", "steady", f"cycle {row['cycle']}: {type(error).__name__}: {error}")
-        row["problem"] = f"the cycle {what}: {type(error).__name__}: {error}"
+        self.ledger.fail(category, "service", "steady", f"cycle {row['cycle']}: {scale.failure_reason(error)}")
+        row["problem"] = f"the cycle {what}: {scale.failure_reason(error)}"
         for worker in workers:
             try:
                 worker.detach()
@@ -1672,7 +1672,7 @@ class Soak:
                     # Also after a normal exit or an interrupt: a shell may leave children behind.
                     stop_group(process)
         except (OSError, subprocess.SubprocessError) as error:
-            code = f"{type(error).__name__}: {error}"
+            code = scale.failure_reason(error)
         self.result.setdefault("idleProbes", []).append(
             {"label": label, "file": path.name, "returncode": code, "seconds": round(time.monotonic() - started, 1)})
 
@@ -1898,7 +1898,7 @@ def main(argv):
             soak.stop.set()
     except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
             subprocess.SubprocessError) as error:
-        result.update(status="BLOCKED", reason=f"{type(error).__name__}: {error}")
+        result.update(status="BLOCKED", reason=scale.failure_reason(error))
     if soak:
         soak.collect()
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))

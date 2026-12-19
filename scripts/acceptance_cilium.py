@@ -712,7 +712,7 @@ def bind_profiles(args, prepared, repository, work, system):
             profile = bind_profile(args, prepared, repository, scope_path.resolve(strict=True),
                                    oracle_path.resolve(strict=True), work / f"profile-{index}")
         except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
-            blocked[str(scope_path)] = {"reason": str(error)}
+            blocked[str(scope_path)] = {"reason": scale.error_text(error)}
             continue
         if profile.name in bound:
             raise ValueError(f"the profile {profile.name} was supplied twice")
@@ -829,7 +829,7 @@ def oracle_states(args, profile, root, build):
         try:
             extras[f"{name}Oracle"] = capture()
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            extras[f"{name}OracleReason"] = str(error)
+            extras[f"{name}OracleReason"] = scale.error_text(error)
     return extras
 
 
@@ -1149,7 +1149,7 @@ def run(args, work, result):
     try:
         result["system"] = dict(runtime.observed_system(args.go, repository), goVersion=scale.run(args.go, "version"))
     except (AttributeError, ImportError, OSError, ValueError, subprocess.SubprocessError) as error:
-        result["system"] = {"error": f"{type(error).__name__}: {error}"}
+        result["system"] = {"error": scale.failure_reason(error)}
     recipes = check_catalog()
     git_env = verified_source(prepared, repository)
     system = result["system"]
@@ -1289,7 +1289,7 @@ def broken_until(resident, trace, expected, deadline):
             raise Blocked("the resident private gopls did not answer while the manifest was broken: "
                           f"{error}") from error
         except ValueError as error:  # scale.RPCError is a ValueError.
-            return {"failure": f"{type(error).__name__}: {error}"[:200], "keptPasses": kept}
+            return {"failure": scale.failure_reason(error)[:200], "keptPasses": kept}
         if answers != expected:
             return {"failure": "other answers", "keptPasses": kept}
         kept += 1
@@ -1409,9 +1409,9 @@ def calibration_main(args):
         result["measured"] = calibrated_values(result["samples"])
         result.update(status="PASS", stage="complete")
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        result["reason"] = str(error)
+        result["reason"] = scale.error_text(error)
     except Exception as error:  # A malformed reply must still leave a result file.
-        result["reason"] = f"{type(error).__name__}: {error}"
+        result["reason"] = scale.failure_reason(error)
     result.setdefault("candidateSHA256", safe_digest(args.broker))
     profile_catalog = safe_entry_digest(profiles.PROFILES)
     query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
@@ -1496,9 +1496,9 @@ def main(argv):
     except restart.Blocked as error:
         result["reason"] = str(error)
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        result.update(reason=str(error), productFailure=unexpected_status(result) == "FAIL")
+        result.update(reason=scale.error_text(error), productFailure=unexpected_status(result) == "FAIL")
     except Exception as error:  # A malformed reply must still leave a result file.
-        result.update(reason=f"{type(error).__name__}: {error}", productFailure=unexpected_status(result) == "FAIL")
+        result.update(reason=scale.failure_reason(error), productFailure=unexpected_status(result) == "FAIL")
     status, criteria = reduce_cells(result["cells"])
     if result.get("productFailure"):
         status = "FAIL"

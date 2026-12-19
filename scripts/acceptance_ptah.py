@@ -1452,7 +1452,7 @@ def product_phase(result):
     except (restart.Blocked, navigation.CandidateFailure):
         raise
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        raise navigation.CandidateFailure(str(error)) from error
+        raise navigation.CandidateFailure(scale.error_text(error)) from error
 
 
 def evidence_failure(error, result):
@@ -1918,9 +1918,9 @@ def main(argv):
     except navigation.CandidateFailure as error:
         result.update(status="FAIL", reason=str(error))
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        result.update(status="BLOCKED", reason=str(error))
+        result.update(status="BLOCKED", reason=scale.error_text(error))
     except Exception as error:  # A malformed reply must still leave a result file.
-        result.update(status=unexpected_status(result), reason=f"{type(error).__name__}: {error}")
+        result.update(status=unexpected_status(result), reason=scale.failure_reason(error))
     try:
         write_result(output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     except OSError as error:
