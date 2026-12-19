@@ -52,7 +52,10 @@ unless a client pins it or the manager still holds it, and the resolver's
 worktree bindings for those roots. Records otherwise stayed until 4096
 accumulated. Agents that replace worktrees left about 25 KiB per removed
 worktree behind, and the scattered survivors kept whole heap spans in use
-(#256).
+(#256). For the same reason the fork's gopls server keeps one telemetry
+counter per name: x/telemetry links every new counter into a list that lasts
+for the life of the process, and stock gopls created one per session, folder
+and settings change (#464).
 Standalone gopls allocates a 100 MB heap ballast when it creates its first
 cache. The ballast is never written, but it counts as live heap, so after an
 idle release Go could keep up to that many more freed pages resident. The
