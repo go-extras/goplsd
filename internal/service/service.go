@@ -79,6 +79,8 @@ type ContextRecord struct {
 	Used    time.Time
 	Pins    int
 	token   *recordToken
+	// refreshes counts resolutions stored in this record.
+	refreshes uint64
 }
 
 // Tokens distinguish two cache incarnations with the same context ID.

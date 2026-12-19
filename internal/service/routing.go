@@ -482,6 +482,7 @@ func (s *Service) rememberLocked(resolved workspace.Context) error {
 		delete(s.contexts, oldest)
 	}
 	record.Context, record.Used = resolved, time.Now()
+	record.refreshes++
 	if record.token == nil {
 		record.token = &recordToken{}
 	}
@@ -504,15 +505,15 @@ func (s *Service) residentContexts() map[string]bool {
 // keep their records; the manager retires those first.
 func (s *Service) forgetRemovedRoots() {
 	type candidate struct {
-		id, root string
-		token    *recordToken
-		used     time.Time
+		id, root  string
+		token     *recordToken
+		refreshes uint64
 	}
 	s.mu.Lock()
 	candidates := make([]candidate, 0, len(s.contexts))
 	for id, record := range s.contexts {
 		if record.Pins == 0 && record.Context.Root != "" {
-			candidates = append(candidates, candidate{id, record.Context.Root, record.token, record.Used})
+			candidates = append(candidates, candidate{id, record.Context.Root, record.token, record.refreshes})
 		}
 	}
 	s.mu.Unlock()
@@ -527,7 +528,7 @@ func (s *Service) forgetRemovedRoots() {
 		resident := s.residentContexts()
 		for _, c := range gone {
 			// A record resolved again after the check is kept.
-			if record, ok := s.contexts[c.id]; ok && record.token == c.token && record.Used.Equal(c.used) && record.Pins == 0 && !resident[c.id] {
+			if record, ok := s.contexts[c.id]; ok && record.token == c.token && record.refreshes == c.refreshes && record.Pins == 0 && !resident[c.id] {
 				delete(s.contexts, c.id)
 			}
 		}
