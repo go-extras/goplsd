@@ -540,13 +540,10 @@ func copySDKPart(ctx context.Context, root, duplicate, part string) error {
 			if err != nil {
 				return err
 			}
-			// Removing a read-only file on Windows clears the attribute first,
-			// which would change the original through a shared link.
-			// #nosec G122 -- Links a file of the selected SDK into this test's
-			// new private directory; nothing is written through the source.
-			if (runtime.GOOS != "windows" || info.Mode().Perm()&0o200 != 0) && os.Link(source, target) == nil {
-				return nil
-			}
+			// Copy rather than link. A hard link changes the link count and
+			// the change time of the shared SDK's files. On Linux the engine
+			// identifies its cgo tools by the change time, so engine tests
+			// running in parallel would see the go command change (#466).
 			return copyRegularFile(source, target, info.Mode().Perm())
 		default:
 			return fmt.Errorf("unsupported SDK entry %s", source)
