@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -286,15 +287,15 @@ func (r *Resolver) ForgetRemovedRoots() {
 
 func (e *gitEvidence) forgetRemovedBindings() {
 	e.mu.RLock()
-	targets := make([]string, 0, len(e.bindings))
-	for target := range e.bindings {
-		targets = append(targets, target)
-	}
+	bindings := maps.Clone(e.bindings)
 	e.mu.RUnlock()
-	for _, target := range targets {
+	for target, binding := range bindings {
 		if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
 			e.mu.Lock()
-			delete(e.bindings, target)
+			// A binding taken again after the check is kept.
+			if e.bindings[target] == binding {
+				delete(e.bindings, target)
+			}
 			e.mu.Unlock()
 		}
 	}

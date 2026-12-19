@@ -506,12 +506,13 @@ func (s *Service) forgetRemovedRoots() {
 	type candidate struct {
 		id, root string
 		token    *recordToken
+		used     time.Time
 	}
 	s.mu.Lock()
 	candidates := make([]candidate, 0, len(s.contexts))
 	for id, record := range s.contexts {
 		if record.Pins == 0 && record.Context.Root != "" {
-			candidates = append(candidates, candidate{id, record.Context.Root, record.token})
+			candidates = append(candidates, candidate{id, record.Context.Root, record.token, record.Used})
 		}
 	}
 	s.mu.Unlock()
@@ -525,7 +526,8 @@ func (s *Service) forgetRemovedRoots() {
 		s.mu.Lock()
 		resident := s.residentContexts()
 		for _, c := range gone {
-			if record, ok := s.contexts[c.id]; ok && record.token == c.token && record.Pins == 0 && !resident[c.id] {
+			// A record resolved again after the check is kept.
+			if record, ok := s.contexts[c.id]; ok && record.token == c.token && record.Used.Equal(c.used) && record.Pins == 0 && !resident[c.id] {
 				delete(s.contexts, c.id)
 			}
 		}
