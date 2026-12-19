@@ -64,6 +64,23 @@ func reclaimIdleMemory(ctx context.Context, sample func() (idleGeneration, bool)
 	}
 }
 
+// A busy service never reaches the idle release, so it forgets removed
+// worktrees on this period as well.
+const forgetInterval = time.Minute
+
+func forgetPeriodically(ctx context.Context, interval time.Duration, forget func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			forget()
+		}
+	}
+}
+
 func releaseIdleMemory() {
 	engine.ReleaseIdleMemory()
 	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {

@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -259,6 +261,44 @@ func (e *gitEvidence) checkouts(ctx context.Context, p project.Project, target s
 		return checkouts, true
 	}
 	return nil, false
+}
+
+// ForgetRemovedRoots drops the worktree bindings of roots that no longer
+// exist. Agents add and remove worktrees all day, and each binding would
+// otherwise stay with its repository's proof. A binding is only a cache:
+// a root that comes back is bound again.
+func (r *Resolver) ForgetRemovedRoots() {
+	r.gitEvidenceMu.Lock()
+	proofs := make([]*gitEvidence, 0, len(r.gitEvidence))
+	for _, entry := range r.gitEvidence {
+		select {
+		case <-entry.ready:
+			if entry.proof != nil {
+				proofs = append(proofs, entry.proof)
+			}
+		default:
+		}
+	}
+	r.gitEvidenceMu.Unlock()
+	for _, proof := range proofs {
+		proof.forgetRemovedBindings()
+	}
+}
+
+func (e *gitEvidence) forgetRemovedBindings() {
+	e.mu.RLock()
+	bindings := maps.Clone(e.bindings)
+	e.mu.RUnlock()
+	for target, binding := range bindings {
+		if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
+			e.mu.Lock()
+			// A binding taken again after the check is kept.
+			if e.bindings[target] == binding {
+				delete(e.bindings, target)
+			}
+			e.mu.Unlock()
+		}
+	}
 }
 
 func gitConfigOrigins(directory string, data []byte) ([]string, bool) {

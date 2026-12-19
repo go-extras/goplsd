@@ -4,6 +4,7 @@ package workspace
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,6 +106,39 @@ func TestGitEvidenceReusesRepositoryProofAcrossWorktrees(t *testing.T) {
 	}
 	if gitCalls != 0 {
 		t.Fatalf("cached repository proof launched Git %d times", gitCalls)
+	}
+}
+
+func TestGitEvidenceForgetsRemovedWorktrees(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := repository(t)
+	kept := filepath.Join(canonical(t, t.TempDir()), "kept")
+	removed := filepath.Join(canonical(t, t.TempDir()), "removed")
+	gitCommand(t, root, "worktree", "add", "--detach", kept, "HEAD")
+	gitCommand(t, root, "worktree", "add", "--detach", removed, "HEAD")
+	p := registration(t, root)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	primeSystemGit(t)
+	r := NewResolver("", os.Environ())
+	expected, err := r.discover(t.Context(), p, checkoutScope{target: kept, includeNested: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence := r.captureGitEvidence(t.Context(), p, kept, expected)
+	if evidence == nil {
+		t.Fatal("ordinary owned worktree layout did not produce Git evidence")
+	}
+	if _, ok := r.cachedGitCheckouts(t.Context(), p, removed); !ok {
+		t.Fatal("second worktree was not bound to the repository proof")
+	}
+	gitCommand(t, root, "worktree", "remove", "--force", removed)
+
+	r.ForgetRemovedRoots()
+	evidence.mu.RLock()
+	targets := slices.Sorted(maps.Keys(evidence.bindings))
+	evidence.mu.RUnlock()
+	if !slices.Equal(targets, []string{kept}) {
+		t.Fatalf("bindings after removal = %q; want only %q", targets, kept)
 	}
 }
 

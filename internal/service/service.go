@@ -79,6 +79,8 @@ type ContextRecord struct {
 	Used    time.Time
 	Pins    int
 	token   *recordToken
+	// refreshes counts resolutions stored in this record.
+	refreshes uint64
 }
 
 // Tokens distinguish two cache incarnations with the same context ID.
@@ -246,8 +248,15 @@ func (s *Service) serveConnections(parent context.Context, listener net.Listener
 			<-stopped
 		}
 	}()
+	s.workers.Go(func() { forgetPeriodically(ctx, forgetInterval, s.forgetRemovedRoots) })
 	if s.embedded {
-		s.workers.Go(func() { reclaimIdleMemory(ctx, s.idleGeneration, releaseIdleMemory) })
+		s.workers.Go(func() {
+			reclaimIdleMemory(ctx, s.idleGeneration, func() {
+				// Drop what removed worktrees held before the pages go back.
+				s.forgetRemovedRoots()
+				releaseIdleMemory()
+			})
+		})
 	}
 	slots := make(chan struct{}, 64)
 	for {
