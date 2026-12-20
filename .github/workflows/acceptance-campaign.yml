@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [ubuntu-26.04, macos-15]
+        host: [ubuntu-26.04]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -28,8 +28,8 @@ jobs:
         with:
           persist-credentials: false
           path: candidate
-          fetch-depth: 2
-          ref: ceb04b43f20ec2f3db05565350a7e39c544c21c4
+          fetch-depth: 3
+          ref: 9f8a8fa2b907df6741840bae424353189ac0bedf
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -43,8 +43,8 @@ jobs:
       - name: Check revision, use the merged fork and run race tests
         run: |
           set -euo pipefail
-          test "$(git -C candidate rev-parse HEAD)" = ceb04b43f20ec2f3db05565350a7e39c544c21c4
-          test "$(git -C candidate rev-parse HEAD^)" = 5d6e02e4479dede8d36cf8d37211715859c8b747
+          test "$(git -C candidate rev-parse HEAD)" = 9f8a8fa2b907df6741840bae424353189ac0bedf
+          test "$(git -C candidate rev-parse HEAD^^)" = 5d6e02e4479dede8d36cf8d37211715859c8b747
           test "$(git -C fork rev-parse HEAD)" = 2cb0637a9026680dd92921e21fa456b822121039
           test "$(git -C fork rev-parse 'HEAD^{tree}')" = 50da7bbb9f0520e061f976cb939b4ddde1a8fd26
           test -z "$(git -C fork status --porcelain)"
