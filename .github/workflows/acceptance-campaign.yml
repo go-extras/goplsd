@@ -90,12 +90,11 @@ jobs:
                   for path, data in sorted(files.items()):
                       z.writestr(path, data)
           PY
-          export GOPROXY="file://$RUNNER_TEMP/preview,https://proxy.golang.org"
           cd candidate
-          go mod download golang.org/x/tools golang.org/x/tools/gopls
-          git diff --exit-code go.mod go.sum
           test "$(go env GOVERSION)" = go1.27.5
           make private-backend
+          GOPROXY="file://$RUNNER_TEMP/preview" go mod download golang.org/x/tools golang.org/x/tools/gopls
+          git diff --exit-code go.mod go.sum
           for variant in before parallel gc100 gc150; do
             (
               case "$variant" in
