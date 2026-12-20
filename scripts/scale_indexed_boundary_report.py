@@ -109,6 +109,7 @@ def verify_answers(rows, answers, protocol, queries):
             verify(row["boundary"]["added"]["pairs"], digests[row["scenario"]])
         elif row["boundary"]["added"] is not None:
             raise ValueError("the ten-only control must not admit another worktree")
+        engine_corpus_budget.check_boundary_timing(row["boundary"])
 
 
 def summarize(raw):

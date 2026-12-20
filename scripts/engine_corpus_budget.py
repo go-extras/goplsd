@@ -132,17 +132,39 @@ def answers(samples):
     return result
 
 
+def check_admission_timing(item, pairs, elapsed, *, indexed=False):
+    """Check time to the first verified pair against the client's serial work."""
+    init = item.get("initializeMs")
+    ready = item.get("workspaceReadyMs")
+    if indexed:
+        # MCP only times the handshake. LSP readiness already includes it.
+        require("workspaceReadyMs" in item and ready is None, "unexpected indexed admission timing")
+        ready = init
+    first = item.get("firstCorrectMs")
+    times = [pair.get("ms") for pair in pairs]
+    # The remaining pairs run serially after the first-answer clock stops.
+    # Round sums to the driver's monotonic clock resolution (ns in ms).
+    require(times and all(metric(value) for value in (init, ready, first, elapsed, *times))
+            and init <= ready <= first <= elapsed and first > 0
+            and round(ready + times[0], 6) <= first
+            and round(first + sum(times[1:]), 6) <= elapsed, "inconsistent worktree admission timing")
+    return first
+
+
 def verify_worktrees(row, protocol, initial, *, mac=False, boundary=False):
     count = protocol["initialWorktrees"]
     rounds = protocol["warmRoundsPerWorktree"]
     require(len(row["initial"]) == len(row["warm"]) == count, "incomplete calibration worktree set")
+    if mac:
+        require(len(row["attachMs"]) == count, "incorrect macOS attachment count")
     for index, item in enumerate(row["initial"]):
+        pairs = item["queries" if mac else "pairs"]
         if boundary:
             require(item["scheduledOffsetMs"] == index * protocol["scheduledInitialAdmissionSpacingSeconds"] * 1000,
                     "incorrect calibration admission schedule")
         else:
-            require(metric(item["firstCorrectMs"]) and item["firstCorrectMs"] > 0, "missing first answer time")
-        require(answers(item["queries" if mac else "pairs"]) == initial, "inconsistent initial queries")
+            check_admission_timing(item, pairs, row["attachMs"][index] if mac else item.get("elapsedMs"))
+        require(answers(pairs) == initial, "inconsistent initial queries")
     warm = [initial[i % len(initial)] for i in range(rounds)]
     require(all(answers(samples) == warm for samples in row["warm"]), "incomplete or inconsistent warm queries")
 
@@ -175,6 +197,23 @@ def navigation(raw, protocol, initial, mac):
             "firstCorrectMs": [statistics.median(values) for values in zip(*attachments)]}
 
 
+def check_boundary_timing(window):
+    """Check completed controls and admissions before either arm contributes a measurement."""
+    before, after, used = (window.get(key) for key in ("cpuBeforeSeconds", "cpuAfterSeconds", "cpuSeconds"))
+    require(all(metric(value) for value in (before, after, used)) and used == after - before,
+            "invalid boundary CPU reading")
+    elapsed = window.get("elapsedMs")
+    require(metric(elapsed) and elapsed > 0, "missing boundary duration")
+    for pair in window["background"]:
+        require(metric(pair.get("ms")) and pair["ms"] <= elapsed, "invalid background query duration")
+
+    added = window["added"]
+    if added is not None:
+        check_admission_timing(added, added["pairs"], added.get("elapsedMs"))
+        require(added["elapsedMs"] <= elapsed, "worktree admission timing exceeds the boundary window")
+    return used
+
+
 def boundary(raw, protocol, initial):
     rows = baseline_rows(raw, protocol, ["ten-only", *LIMITS["incrementalCPU"]])
     count = protocol["initialWorktrees"]
@@ -189,13 +228,9 @@ def boundary(raw, protocol, initial):
             require(added is None, "ten-only calibration includes an extra worktree")
         else:
             queries = answers(added["pairs"])
-            require(len(queries) == len(initial) and queries == variants.setdefault(case, queries)
-                    and metric(added["firstCorrectMs"]) and added["firstCorrectMs"] > 0,
+            require(len(queries) == len(initial) and queries == variants.setdefault(case, queries),
                     "incomplete or inconsistent eleventh worktree")
-        before, after, used = window["cpuBeforeSeconds"], window["cpuAfterSeconds"], window["cpuSeconds"]
-        require(all(metric(value) for value in (before, after, used)) and used == after - before,
-                "invalid calibration CPU reading")
-        cpu[row["repeat"], case] = used
+        cpu[row["repeat"], case] = check_boundary_timing(window)
     result = {case: statistics.median(cpu[i, case] - cpu[i, "ten-only"] for i in range(protocol["repetitions"]))
               for case in LIMITS["incrementalCPU"]}
     return {"observations": len(rows), "incrementalCPUSeconds": result}

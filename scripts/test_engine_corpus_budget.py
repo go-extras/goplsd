@@ -133,6 +133,8 @@ class CorpusBudgetTests(unittest.TestCase):
                 ("navigation", "OOM", lambda row: row.update(oomKills=1)),
                 ("navigation", "boolean memory", lambda row: row.update(steadyPSSBytes=False)),
                 ("navigation", "incomplete admissions", lambda row: row["initial"].pop()),
+                ("navigation", "answer before readiness", lambda row: row["initial"][0].update(firstCorrectMs=0.1)),
+                ("navigation", "missing setup time", lambda row: row["initial"][0].pop("initializeMs")),
                 ("navigation", "negative latency", lambda row: row["initial"][0].update(firstCorrectMs=-1)),
                 ("navigation", "short warm sequence", lambda row: row["warm"][1].pop()),
                 ("navigation", "different warm result", lambda row: row["warm"][0][0].update(answerSHA256="0" * 64)),
@@ -140,6 +142,9 @@ class CorpusBudgetTests(unittest.TestCase):
                 ("boundary", "early start", lambda row: row["initial"][1].update(scheduledOffsetMs=0)),
                 ("boundary", "short background sequence", lambda row: row["boundary"]["background"].pop()),
                 ("boundary", "missing added pair", lambda row: row["boundary"]["added"]["pairs"].pop()),
+                ("boundary", "early answer", lambda row: row["boundary"]["added"].update(firstCorrectMs=0.001)),
+                ("boundary", "short window", lambda row: row["boundary"].update(elapsedMs=0.001)),
+                ("boundary", "missing duration", lambda row: row["boundary"]["added"]["pairs"][0].pop("ms")),
                 ("boundary", "missing CPU", lambda row: row["boundary"].update(cpuSeconds=None)),
                 ("boundary", "incorrect CPU", lambda row: row["boundary"].update(cpuSeconds=999))):
             with self.subTest(kind=kind, defect=defect):

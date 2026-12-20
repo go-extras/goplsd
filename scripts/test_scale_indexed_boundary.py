@@ -116,17 +116,25 @@ class BoundaryReportTests(unittest.TestCase):
                 return boundary.scale.digest(target)
 
             comparison = protocol["comparison"]
-            pairs = [{"answerSHA256": boundary.scale.semantic_digest(answer)} for answer in answers]
-            warm = [pairs[i % len(pairs)] for i in range(comparison["warmRoundsPerWorktree"])]
+            pairs = [{"ms": 1, "answerSHA256": boundary.scale.semantic_digest(answer)} for answer in answers]
+
+            def samples(count):
+                # Mutating one observation must leave every other measurement intact.
+                return [dict(pairs[i % len(pairs)]) for i in range(count)]
+
             arms = [(engine, (1, 2, 4, 5)), (shared, (1, 5, 5, 5))]
             rows = [
                 {"repeat": repeat, "arm": arm, "scenario": scenario, "complete": True,
                  "serviceBefore": state(10) if arm == engine else None,
                  "serviceAfter": state(10 if scenario == "ten-only" else 11) if arm == engine else None,
-                 "initial": [{"pairs": pairs, "scheduledOffsetMs": i * 11000} for i in range(10)],
-                 "warm": [warm] * comparison["initialWorktrees"],
-                 "boundary": {"cpuSeconds": value, "background": [pairs[0]] * comparison["initialWorktrees"],
-                              "added": {"firstCorrectMs": 1100 if arm == engine else 1000, "pairs": pairs}
+                 "initial": [{"pairs": samples(len(pairs)), "scheduledOffsetMs": i * 11000}
+                             for i in range(comparison["initialWorktrees"])],
+                 "warm": [samples(comparison["warmRoundsPerWorktree"]) for _ in range(comparison["initialWorktrees"])],
+                 "boundary": {"cpuBeforeSeconds": 10, "cpuAfterSeconds": 10 + value, "cpuSeconds": value,
+                              "elapsedMs": 1400,
+                              "background": [dict(pairs[0]) for _ in range(comparison["initialWorktrees"])],
+                              "added": {"initializeMs": 10, "workspaceReadyMs": 900, "elapsedMs": 1250,
+                                        "firstCorrectMs": 1100 if arm == engine else 1000, "pairs": samples(len(pairs))}
                               if scenario != "ten-only" else None}}
                 for repeat in range(5)
                 for arm, values in (arms if repeat % 2 == 0 else reversed(arms))
@@ -158,6 +166,36 @@ class BoundaryReportTests(unittest.TestCase):
             self.assertEqual(verdict["oracleAnswerGate"]["status"], "PASS")
             self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["medianRatio"], 1.1)
             self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["status"], "PASS")
+            # Controls contribute to the subtracted CPU just as the added worktrees do.
+            for index in (0, 1, 4, 5):
+                window = rows[index]["boundary"]
+                for change in (dict(cpuSeconds=2.5), dict(cpuBeforeSeconds=True), dict(cpuAfterSeconds=float("inf")),
+                               dict(cpuBeforeSeconds=-1), dict(cpuAfterSeconds=9, cpuSeconds=-1)):
+                    with self.subTest(index=index, change=change), patch.dict(window, change):
+                        with self.assertRaisesRegex(ValueError, "CPU reading"):
+                            report.qualify(raw, oracle, backend, candidate)
+                with patch.dict(window):
+                    del window["cpuAfterSeconds"]
+                    with self.assertRaisesRegex(ValueError, "CPU reading"):
+                        report.qualify(raw, oracle, backend, candidate)
+                with patch.dict(window["background"][0], ms=1500):
+                    with self.assertRaisesRegex(ValueError, "background"):
+                        report.qualify(raw, oracle, backend, candidate)
+                added = window["added"]
+                if added is None:
+                    continue
+                for change in (dict(firstCorrectMs=0.001), dict(firstCorrectMs=900.5), dict(firstCorrectMs=1250),
+                               dict(initializeMs=901), dict(workspaceReadyMs=None), dict(elapsedMs=1401),
+                               dict(elapsedMs=999), dict(firstCorrectMs=True)):
+                    with self.subTest(index=index, change=change), patch.dict(added, change):
+                        with self.assertRaisesRegex(ValueError, "admission timing"):
+                            report.qualify(raw, oracle, backend, candidate)
+                with patch.dict(added["pairs"][-1], ms=-1):
+                    with self.assertRaisesRegex(ValueError, "admission timing"):
+                        report.qualify(raw, oracle, backend, candidate)
+            with patch.dict(rows[1], complete=False, boundary=None):
+                incomplete = report.qualify(raw, oracle, backend, candidate)
+                self.assertEqual(incomplete["incrementalCPUGates"]["identical"]["status"], "BLOCKED")
             with patch.dict(raw["broker"], build=""):
                 with self.assertRaisesRegex(ValueError, "specified clean revision"):
                     report.qualify(raw, oracle, backend, candidate)
@@ -177,7 +215,7 @@ class BoundaryReportTests(unittest.TestCase):
             rows[1]["boundary"]["background"][0] = {"answerSHA256": "wrong"}
             with self.assertRaisesRegex(ValueError, "match the oracle query schedule"):
                 report.qualify(raw, oracle, backend, candidate)
-            rows[1]["boundary"]["background"][0] = pairs[0]
+            rows[1]["boundary"]["background"][0] = dict(pairs[0])
             with patch.dict(rows[0], complete=1):
                 with self.assertRaisesRegex(ValueError, "boolean completion status"):
                     report.qualify(raw, oracle, backend, candidate)
