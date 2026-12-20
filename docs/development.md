@@ -169,6 +169,14 @@ hold it identically, and reads that package's analyzer results instead of
 running the analyzers again; the measurements are in the
 [architecture page](shared-engine-architecture.md#shared-analysis).
 
+With package sharing and zero diagnostics delay, a single Go edit first
+checks the narrowest workspace package containing the open file. Completion
+can reuse the result while the server checks the rest of the workspace.
+The priority check uses the same concurrency limit as full diagnostics
+and publishes no results of its own. A nonzero delay already has an early
+diagnostics pass. In either case, a type check can reuse completed parses
+of unchanged files without starting a worker for each one.
+
 The shared engine can run the keeper's independent package
 check during initialization for a watched pure-Go module with `GOWORK=off`.
 This requires a core that confirms a complete, error-free source list for
