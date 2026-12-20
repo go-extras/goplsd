@@ -1046,6 +1046,14 @@ class NativeFixtureTests(unittest.TestCase):
         self.go = scale.resolve_go(scale.absolute_program("go"))
         self.env = dict(scale.environment(self.work, self.go, offline=True), GOFLAGS="-mod=readonly", GOWORK="off")
         Path(self.env["GOMODCACHE"]).mkdir()
+        # The Go command reads its telemetry mode from the user's config
+        # directory. Keep both that setting and any counters in this fixture.
+        home = self.work / "home"
+        self.env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"), APPDATA=str(home / "AppData"))
+        scale.run(self.go, "telemetry", "off", cwd=self.root, env=self.env)
+
+    def test_preflight_has_telemetry_disabled_in_its_own_home(self):
+        self.assertEqual(scale.run(self.go, "telemetry", cwd=self.root, env=self.env), "off")
 
     def target(self, goos, goarch, **extra):
         return dict(self.env, GOOS=goos, GOARCH=goarch, **extra)
