@@ -379,10 +379,10 @@ class CalibrationTests(unittest.TestCase):
         if budget_exists:
             budget.write_text("{}\n")
         argv = ["--calibrate", "--prepared", str(work / "prepared"), "--scope", "s", "--oracle", "o",
-                "--broker", str(broker), "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json"),
+                "--broker", str(broker), "--backend", sys.executable, "--backend-manifest", str(work / "manifest.json"),
                 "--output", str(raw), "--budget-output", str(budget)]
         product = mock.Mock(side_effect=AssertionError("the calibration reached the product"))
-        with mock.patch.object(tailscale.scale, "resolve_go", return_value=Path("/bin/sh")), \
+        with mock.patch.object(tailscale.scale, "resolve_go", return_value=Path(sys.executable)), \
                 mock.patch.object(tailscale, "calibrate", calibrate), \
                 mock.patch.object(tailscale, "run", product), mock.patch.object(tailscale, "Story", product), \
                 mock.patch.object(tailscale.scale_request_path, "serve", product), \
@@ -899,7 +899,7 @@ class EditTests(unittest.TestCase):
 
 class ParsingTests(unittest.TestCase):
     def base(self):
-        return ["--prepared", "p", "--scope", "s", "--oracle", "o", "--broker", "/bin/sh", "--backend", "/bin/sh",
+        return ["--prepared", "p", "--scope", "s", "--oracle", "o", "--broker", sys.executable, "--backend", sys.executable,
                 "--backend-manifest", "m", "--output", "out", "--log-dir", "logs"]
 
     def test_scopes_and_oracles_pair_up(self):
@@ -1006,7 +1006,7 @@ class MainTests(unittest.TestCase):
             (work / "manifest.json").write_text("{}\n")
             output = work / "result.json"
             code = tailscale.main(["--prepared", str(prepared), "--scope", "s", "--oracle", "o",
-                                   "--broker", "/bin/sh", "--backend", "/bin/sh",
+                                   "--broker", sys.executable, "--backend", sys.executable,
                                    "--backend-manifest", str(work / "manifest.json"), "--go", "go",
                                    "--output", str(output), "--log-dir", str(work / "logs")])
             result = json.loads(output.read_text())
@@ -1613,7 +1613,7 @@ class MainStatusTests(unittest.TestCase):
                     "--broker", str(work / "broker"), "--backend", str(work / "broker"),
                     "--backend-manifest", str(work / "manifest.json"),
                     "--output", str(output), "--log-dir", str(work / "logs")]
-            with mock.patch.object(tailscale.scale, "resolve_go", return_value=Path("/bin/sh")), \
+            with mock.patch.object(tailscale.scale, "resolve_go", return_value=Path(sys.executable)), \
                     mock.patch.object(tailscale, "run", behavior):
                 code = tailscale.main(argv)
             return code, json.loads(output.read_text())
@@ -1668,13 +1668,13 @@ class MainStatusTests(unittest.TestCase):
                 work = Path(directory)
                 (work / "manifest.json").write_text("{}\n")
                 (work / "result.json").write_text("earlier")
-                argv = ["--prepared", str(work / "prepared"), "--scope", "s", "--oracle", "o", "--broker", "/bin/sh",
-                        "--backend", "/bin/sh", "--backend-manifest", str(work / "manifest.json"),
+                argv = ["--prepared", str(work / "prepared"), "--scope", "s", "--oracle", "o", "--broker", sys.executable,
+                        "--backend", sys.executable, "--backend-manifest", str(work / "manifest.json"),
                         "--output", str(work / "result.json")]
                 argv += ["--log-dir", str(work / "logs")] if mode == "run" else \
                     ["--calibrate", "--budget-output", str(work / "budget.json")]
                 with mock.patch.multiple(tailscale, run=passing, calibrate=calibrate), \
-                        mock.patch.object(tailscale.scale, "resolve_go", return_value=Path("/bin/sh")), \
+                        mock.patch.object(tailscale.scale, "resolve_go", return_value=Path(sys.executable)), \
                         mock.patch("acceptance_ptah.os.fdopen", full), redirect_stderr(io.StringIO()) as stderr:
                     self.assertEqual(tailscale.main(argv), 1)
                 self.assertIn("no result was written for this PASS run: no space left", stderr.getvalue())
