@@ -138,12 +138,17 @@ func TestSiblingSourceBranchLimits(t *testing.T) {
 	before, err := directoryDigest(t.Context(), sourceRoot{path: root, checkout: true})
 	c.Assert(err, qt.IsNil)
 	c.Assert(before.files, qt.DeepEquals, expected)
-	for range 3 {
-		c.Assert(scan(len(expected), bytesUsed), qt.DeepEquals, before)
+	verify := func(got sourceDigest, want sourceFiles) {
+		t.Helper()
+		c.Assert(got.inputs, qt.Equals, before.inputs)
+		c.Assert(got.fence, qt.Equals, before.fence)
+		c.Assert(got.files, qt.DeepEquals, want)
 	}
-	before.files = nil
-	c.Assert(scan(len(expected)-1, bytesUsed), qt.DeepEquals, before)
-	c.Assert(scan(len(expected), bytesUsed-1), qt.DeepEquals, before)
+	for range 3 {
+		verify(scan(len(expected), bytesUsed), expected)
+	}
+	verify(scan(len(expected)-1, bytesUsed), nil)
+	verify(scan(len(expected), bytesUsed-1), nil)
 	// An unsupported child has the same effect even when the remaining
 	// siblings and the second parent can supply complete inventories.
 	path := filepath.Join(root, "left", "d7", "x")
