@@ -27,6 +27,14 @@ func (l *labelProbe) examine(line []byte) {
 			l.symbols++
 		} else {
 			l.other++
+			if diagFile524 != nil {
+				kind := p[:min(116, len(p))]
+				if !bytes.ContainsAny(kind, "/\\") && bytes.Count(kind, []byte(`"`)) >= 2 {
+					log524("asm-shape", string(kind[:bytes.LastIndexByte(kind, '"')+1]))
+				} else {
+					log524("asm-shape", string(kind[:min(31, bytes.IndexByte(append(bytes.Clone(kind), '"'), '"')+1)]))
+				}
+			}
 			if l.reason == "" {
 				switch {
 				case bytes.Contains(p[:min(24, len(p))], []byte("volatile")):

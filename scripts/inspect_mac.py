@@ -1,4 +1,5 @@
 # Only used on the disposable macOS diagnostic branch. No release evidence.
+import re
 import json
 import os
 from pathlib import Path
@@ -47,10 +48,22 @@ for fn in Path("/tmp").glob("replay524-*.txt"):
         continue
     groups=Counter()
     probes=Counter()
+    shapes=Counter()
+    stages=Counter()
     for line in fn.read_text().splitlines():
         if line.startswith("probe "):
             parts=line.split()
             probes[tuple(parts[1:])]+=1
+            continue
+        if line.startswith('asm-shape '):
+            shapes[line[10:]]+=1
+            continue
+        if line.startswith('stages '):
+            _,a,sz,dep,driver,obj,cpp=line.split()
+            stages[a,'driver']+=int(driver)
+            stages[a,'obj']+=int(obj)
+            stages[a,'cpp']+=int(cpp)
+            stages[a,'count']+=1
             continue
         if line.startswith("call "):
             fields=line.split()
@@ -60,6 +73,10 @@ for fn in Path("/tmp").glob("replay524-*.txt"):
                 print("TIME calls",sum(groups.values()),len(groups),groups.most_common(9))
                 groups.clear()
             print("TIME",line[:130])
+    print("COST",stages)
+    for shape,count in shapes.most_common(24):
+        safe=set("asm asm__ __volatile__ volatile memory r w x cc _ __volatile nop yield isb dsb dmb msr mrs mov add b ldr str".split())
+        print('SHAPE',count,ascii(re.sub(r'[A-Za-z0-9_]+',lambda m:m[0] if m[0] in safe else "?",shape)))
     print("PROBES",len(probes))
     for key,count in probes.most_common():
         print("PROBE",count," ".join(key))

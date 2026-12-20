@@ -532,13 +532,20 @@ func (c compilerCall) replay(ctx context.Context, compiler []string, workDir str
 			}
 		}
 	}
+	start := elapsed524()
+	var driver, object int64
+	defer func() {
+		log524("stages", c.Assembly != nil, len(c.Input), len(c.Dependencies), driver, object, elapsed524()-start-driver-object)
+	}()
 	if err := c.verifyDriverPlan(ctx, compiler, source); err != nil {
 		return nil, err
 	}
 	if c.Assembly != nil {
+		driver = elapsed524() - start
 		if err := c.replayAssembly(ctx, compiler, workDir); err != nil {
 			return nil, err
 		}
+		object = elapsed524() - start - driver
 		if _, observed := dependencyFlags(c.Args, workDir); !observed {
 			return nil, nil // raw assembly has no preprocessor dependency report
 		}
