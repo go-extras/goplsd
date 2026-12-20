@@ -5,11 +5,48 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 )
+
+func baselineAPICommand(t *testing.T, ctx context.Context, backend string) *exec.Cmd {
+	t.Helper()
+	command := exec.CommandContext(ctx, backend, "api-json") // #nosec G204 G702 -- the test runs the backend that the developer selected.
+	home := t.TempDir()
+	command.Dir = t.TempDir()
+	command.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, "USERPROFILE="+home,
+		"APPDATA="+home, "GOFLAGS=", "GOENV=off", "GOTOOLCHAIN=local")
+
+	// The telemetry monitor can outlive api-json and race temporary home cleanup.
+	// Go reads its mode from the configuration directory even with GOTELEMETRY=off.
+	disable := exec.CommandContext(ctx, "go", "telemetry", "off")
+	disable.Dir, disable.Env = command.Dir, command.Env
+	output, err := disable.CombinedOutput()
+	qt.New(t).Assert(err, qt.IsNil, qt.Commentf("go telemetry off: %s", output))
+	return command
+}
+
+func TestBaselineAPIProbeDisablesTelemetryInItsOwnHome(t *testing.T) {
+	c := qt.New(t)
+	parent := t.TempDir()
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "USERPROFILE", "APPDATA"} {
+		t.Setenv(name, parent)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	probe := baselineAPICommand(t, ctx, "gopls")
+	mode := exec.CommandContext(ctx, "go", "telemetry")
+	mode.Dir, mode.Env = probe.Dir, probe.Env
+	output, err := mode.Output()
+	c.Assert(err, qt.IsNil)
+	c.Assert(strings.TrimSpace(string(output)), qt.Equals, "off")
+	entries, err := os.ReadDir(parent)
+	c.Assert(err, qt.IsNil)
+	c.Assert(entries, qt.HasLen, 0)
+}
 
 // The reduced api-json fixture is what the qualified backend reports. The
 // initialize capabilities are compared through goplsd by
@@ -23,9 +60,7 @@ func TestNativeBaselineAPIMatchesTheBackend(t *testing.T) {
 	contract := load(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, backend, "api-json") // #nosec G204 G702 -- the test runs the backend that the developer selected.
-	command.Env = append(os.Environ(), "HOME="+t.TempDir(), "GOFLAGS=", "GOTOOLCHAIN=local")
-	command.Dir = t.TempDir()
+	command := baselineAPICommand(t, ctx, backend)
 	output, err := command.Output()
 	c.Assert(err, qt.IsNil)
 	var api struct {
