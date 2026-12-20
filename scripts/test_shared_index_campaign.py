@@ -690,7 +690,7 @@ class CampaignVerdictTests(unittest.TestCase):
                   "gitBlobs": {"go.mod": "4" * 40, "LICENSE": "5" * 40}, "queryPoints": points, **counts}
         report = {"host": identity["host"], "archiveSHA256": identity["archiveSHA256"],
                   "candidateSHA256": identity["candidateSHA256"], "backendSHA256": identity["backendSHA256"],
-                  "candidateRevision": self.revision, "controls": {}}
+                  "candidateRevision": self.revision, "selection": "pinned", "sdkSHA256": identity["sdkSHA256"], "controls": {}}
         with tempfile.TemporaryDirectory(prefix="acceptance-host-audit-") as directory:
             root = Path(directory).resolve()
             queries_path, profiles_path = root / "queries.json", root / "profiles.json"
@@ -789,11 +789,12 @@ class CampaignVerdictTests(unittest.TestCase):
                     verify()
                 scale.dump(preparation_path, preparation)
                 verify()
-                report.update(selection="corpus", sdkSHA256="f" * 64)
-                with self.assertRaisesRegex(ValueError, "different native archive"):
+                for selection in ("pinned", "corpus"):
+                    report.update(selection=selection, sdkSHA256="f" * 64)
+                    with self.subTest(selection=selection), self.assertRaisesRegex(ValueError, "different native archive"):
+                        verify()
+                    report["sdkSHA256"] = identity["sdkSHA256"]
                     verify()
-                report["sdkSHA256"] = identity["sdkSHA256"]
-                verify()
                 for altered in (dict(native, testExcludedProof=None), dict(native, testExcludedProof=dict(proof, removedTests=[])),
                                 dict(native, checkouts={"source": checkout})):
                     with self.subTest(altered=altered), self.assertRaisesRegex(ValueError, "test-free mirror"):
@@ -882,6 +883,30 @@ class CampaignVerdictTests(unittest.TestCase):
                     scale.dump(oracle_path, native)
                     with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, "pinned definition file"):
                         acceptance_suite.verify_frozen_scope(root, scope_path, oracle_path, cell)
+
+    def test_host_evidence_binds_recovery_to_the_same_sdk_as_the_suite(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scale.dump(root / "plan.json", dict(self.plan, cells=[]))
+            (root / "controls").mkdir()
+            path = root / "controls/repair.json"
+            proof = {"control": "repair", "status": "PASS", "candidateSHA256": self.digest, "sourceRevision": "c" * 40,
+                     "backend": {"backendSHA256": self.digest, "sdkSHA256": self.digest}}
+            scale.dump(path, proof)
+            report = {"candidateRevision": self.revision, "candidateSHA256": self.digest, "backendSHA256": self.digest,
+                      "cells": {}, "controls": {"repair": {"status": "PASS", "sha256": scale.digest(path)}}}
+
+            def verify():
+                acceptance_suite.verify_host_evidence(root / "report.json", report, [], self.source, self.source_digests)
+
+            with (patch.object(acceptance_suite, "controls_for", return_value={"repair": {"corpus": "fixture"}}),
+                  patch.object(acceptance_control, "verify_passing_control", return_value=True)):
+                for selection in ("pinned", "corpus"):
+                    report.update(selection=selection, sdkSHA256=self.digest)
+                    verify()
+                    report["sdkSHA256"] = "d" * 64
+                    with self.subTest(selection=selection), self.assertRaisesRegex(ValueError, "passing mutation control"):
+                        verify()
 
     def test_performance_requires_frozen_budget_and_actual_measurement(self):
         self.case["performanceRequired"] = True
@@ -1147,7 +1172,7 @@ class PackagedCellTests(unittest.TestCase):
               patch.object(acceptance_navigation, "native_tools", return_value=tools)):
             self.assertEqual(acceptance_cell.package_identity(args, plan, identity, Path("go")),
                              dict(tools, candidateSHA256="c" * 64))
-            verify.assert_called_once_with(args.archive, identity["archiveSHA256"])
+            verify.assert_called_once_with(args.archive, identity["archiveSHA256"], engine=False)
             mismatches = {"revision": "0" * 40, "backend": {"binarySHA256": "0" * 64},
                           "files": {"bin/goplsd": {"sha256": "0" * 64}}}
             for field, value in mismatches.items():
@@ -1552,6 +1577,14 @@ class PackagedCellTests(unittest.TestCase):
             proof["phases"][phase] = {"patched": observation(native, number * 2 + 2),
                                        "restored": observation(initial, number * 2 + 3), "typeChecks": 2}
         self.assertTrue(acceptance_control.verify_passing_control(proof, control))
+        accepted = {"engineCheck": {"engine": "embedded", "backendProcesses": [], "admission": "accepted",
+                                    "candidateSHA256": "c" * 64}}
+        engine = dict(proof, arm="shared-engine", mode="indexed", candidateSHA256="c" * 64,
+                      residentRuntime=accepted, restartRuntime=accepted)
+        self.assertTrue(acceptance_control.verify_passing_control(engine, control))
+        self.assertFalse(acceptance_control.verify_passing_control(dict(engine, candidateSHA256="d" * 64), control))
+        for field in ("residentRuntime", "restartRuntime"):
+            self.assertFalse(acceptance_control.verify_passing_control(dict(engine, **{field: {}}), control))
         omitted = next(query["id"] for query in positives if query["id"] != generated)
         for key in ("oracle", "repaired checkout", "generation", "cache", "fixture", "missing probe", "missing operation", "catalog"):
             with self.subTest(key=key):
@@ -1627,6 +1660,15 @@ class PackagedCellTests(unittest.TestCase):
                  "mutatedFileSHA256": replacement["invalidSHA256"], "restoredFileSHA256": replacement["originalSHA256"],
                  "residentRefusal": refusal, "residentAnswers": answers, "oracleAnswers": answers, "restoredAnswers": answers}
         self.assertTrue(acceptance_control.verify_passing_control(proof, control))
+        accepted = {"engineCheck": {"engine": "embedded", "backendProcesses": [], "admission": "accepted",
+                                    "candidateSHA256": "c" * 64}}
+        refused = {"engineCheck": dict(accepted["engineCheck"], admission="refused")}
+        engine = dict(proof, arm="shared-engine", mode="indexed", candidateSHA256="c" * 64,
+                      residentRuntime=accepted, invalidRuntime=refused, runtime=accepted)
+        self.assertTrue(acceptance_control.verify_passing_control(engine, control))
+        self.assertFalse(acceptance_control.verify_passing_control(dict(engine, candidateSHA256="d" * 64), control))
+        for field, invalid in (("invalidRuntime", accepted), ("runtime", refused), ("residentRuntime", {})):
+            self.assertFalse(acceptance_control.verify_passing_control(dict(engine, **{field: invalid}), control))
         for field, altered in (("residentRefusal", {"outcome": "ACCEPTED"}), ("invalidStateCode", "timeout"),
                                ("mutatedFileSHA256", "0" * 64), ("restoredFileSHA256", "0" * 64),
                                ("residentAnswers", {}), ("restoredAnswers", {}),
@@ -1659,6 +1701,21 @@ class PackagedCellTests(unittest.TestCase):
             def verify(load=(0.5, 0.4, 0.3)):
                 return acceptance_control.verify_recovery_plan(plan, baseline, identity, candidate, started, load)
 
+            def engine_replay():
+                return acceptance_control.verify_recovery_plan(plan, baseline, identity, candidate, started, [0.5, 0.4, 0.3], engine=True)
+
+            with self.assertRaisesRegex(ValueError, "selected arm"):
+                engine_replay()
+            scale.dump(plan, dict(frozen, arm="shared-engine"))
+            self.assertEqual(engine_replay()["baselineFirstCorrectAfterRestoreMs"], 120)
+            with self.assertRaisesRegex(ValueError, "selected arm"):
+                verify()
+            scale.dump(baseline, dict(native, arm="shared-engine"))
+            scale.dump(plan, dict(frozen, arm="shared-engine", baselineSHA256=scale.digest(baseline)))
+            with self.assertRaisesRegex(ValueError, "independent oracle"):
+                engine_replay()
+            scale.dump(baseline, native)
+            scale.dump(plan, frozen)
             self.assertEqual(verify()["baselineFirstCorrectAfterRestoreMs"], 120)
             self.assertEqual(verify()["maxFirstCorrectAfterRestoreMs"], 150)
             self.assertEqual(verify()["maxReferenceLoad1Before"], 2.0)
@@ -1705,9 +1762,12 @@ class PackagedCellTests(unittest.TestCase):
 
     def test_native_host_runner_keeps_sibling_results_and_stops_between_corpora(self):
         revision, digest, host = "a" * 40, "b" * 64, "darwin/arm64"
-        manifest = {"goos": "darwin", "goarch": "arm64", "revision": revision, "dirty": False}
+        manifest = {"goos": "darwin", "goarch": "arm64", "revision": revision, "dirty": False,
+                    "files": {"bin/goplsd": {"sha256": "c" * 64}, "bin/gopls": {"sha256": "d" * 64}}}
         with tempfile.TemporaryDirectory(prefix="acceptance-host-run-") as temporary:
             root = Path(temporary)
+            go = root / "go"
+            go.write_bytes(b"selected SDK")
             profiles, stop_file = root / "profiles.json", root / "stop"
             scale.dump(profiles, {"corpora": {"bravo": {}, "charlie": {}, "alpha": {}}})
             for stop in (False, True):
@@ -1721,22 +1781,29 @@ class PackagedCellTests(unittest.TestCase):
                         corpus = command[command.index("--corpus") + 1]
                         destination = Path(command[command.index("--output") + 1])
                         self.assertEqual(destination, output / corpus)
+                        self.assertEqual(command[command.index("--go") + 1], str(go))
                         self.assertIn("campaign-suite", command)
                         seen.append(corpus)
                         destination.mkdir()
                         status = "FAIL" if corpus == "bravo" else "PASS"
                         scale.dump(destination / "report.json", {"status": status, "host": host, "selection": "corpus",
-                                                                  "corpus": corpus, "candidateRevision": revision, "archiveSHA256": digest})
+                                                                  "corpus": corpus, "candidateRevision": revision, "archiveSHA256": digest,
+                                                                  "candidateSHA256": "c" * 64, "backendSHA256": "d" * 64,
+                                                                  "sdkSHA256": scale.digest(go)})
                         if stop:
                             stop_file.touch()
                         return SimpleNamespace(returncode=0 if status == "PASS" else 1)
 
                     with (patch.object(acceptance_profiles, "PROFILES", profiles),
                           patch.object(acceptance_runtime, "host_target", return_value=host),
+                          patch.object(scale, "resolve_go", return_value=go),
                           patch.object(acceptance_suite.release, "verify_archive", return_value=manifest),
                           patch.object(acceptance_suite.subprocess, "run", side_effect=run)):
                         self.assertEqual(shared_index_oracle.main(["campaign-host-run", *args]), 1)
                     verdict = acceptance_profiles.load(output / "host-run.json")
+                    self.assertEqual(verdict["sdkSHA256"], scale.digest(go))
+                    self.assertEqual(verdict["candidateSHA256"], "c" * 64)
+                    self.assertEqual(verdict["backendSHA256"], "d" * 64)
                     self.assertEqual(seen, ["alpha"] if stop else ["alpha", "bravo", "charlie"])
                     self.assertEqual(verdict["status"], "BLOCKED" if stop else "FAIL")
                     self.assertEqual(verdict["corpora"]["alpha"]["status"], "PASS")
@@ -1754,8 +1821,9 @@ class PackagedCellTests(unittest.TestCase):
         pinned = ["x-tools-current/tools"]
         cells = {f"{pinned[0]}/{frontend}": {"status": "PASS"} for frontend in acceptance_suite.FRONTENDS}
         reports = [{"host": host, "archiveSHA256": "d" * 64, "candidateRevision": revision, "selection": "pinned",
+                    "candidateSHA256": "1" * 64, "backendSHA256": "2" * 64, "sdkSHA256": str(index) * 64,
                     "cells": deepcopy(cells), **deepcopy(digests)}
-                   for host in acceptance_suite.CAMPAIGN_HOSTS]
+                   for index, host in enumerate(acceptance_suite.CAMPAIGN_HOSTS)]
 
         def result(observations):
             return acceptance_suite.combine(revision, pinned, observations, digests)["status"]
@@ -1763,6 +1831,9 @@ class PackagedCellTests(unittest.TestCase):
         self.assertEqual(result(reports), "PASS")
         combined = acceptance_suite.combine(revision, pinned, reports, digests)
         self.assertEqual({field: combined[field] for field in digests}, digests)
+        for report in reports:
+            for key in ("candidateSHA256", "backendSHA256", "sdkSHA256"):
+                self.assertEqual(combined["hosts"][report["host"]][key], report[key])
         for job_result in ("failure", "cancelled", "skipped", "abandoned"):
             with self.subTest(job_result=job_result):
                 verdict = acceptance_suite.combine(revision, pinned, reports, digests, matrix_result=job_result)
@@ -1773,7 +1844,8 @@ class PackagedCellTests(unittest.TestCase):
         self.assertEqual(result([*reports, reports[0]]), "BLOCKED")
         changed = [(field, {"x-tools-current": "f" * 64}) for field in digests]
         for field, wrong in (("candidateRevision", "e" * 40), *changed, ("sourceManifestSHA256ByCorpus", None),
-                             ("selection", "partial"), ("cells", {})):
+                             ("selection", "partial"), ("cells", {}), ("sdkSHA256", ""), ("backendSHA256", None),
+                             ("candidateSHA256", "invalid")):
             with self.subTest(field=field):
                 self.assertEqual(result([reports[0], dict(reports[1], **{field: wrong})]), "BLOCKED")
         reports[1]["cells"][f"{pinned[0]}/indexed"] = {"status": "FAIL", "reason": "incorrect definition"}

@@ -19,22 +19,27 @@ def load(path):
 
 
 def package_identity(args, plan, identity, go):
-    manifest = release.verify_archive(args.archive, identity["archiveSHA256"])
+    engine = getattr(args, "engine", False)
+    if identity.get("arm") != (acceptance_navigation.ENGINE_ARM if engine else None):
+        raise ValueError("the candidate arm differs from the frozen package")
+    manifest = release.verify_archive(args.archive, identity["archiveSHA256"], engine=engine)
     suffix = ".exe" if manifest["goos"] == "windows" else ""
     broker = scale.digest(args.broker)
+    # In the shared-engine arm the backend is the independent oracle's, not part
+    # of the candidate, so only the broker is bound to the package.
     tools = acceptance_navigation.native_tools(go, args.backend, args.backend_manifest)
     if (manifest["dirty"] or manifest["revision"] != plan["candidateRevision"]
             or manifest["files"]["bin/goplsd" + suffix]["sha256"] != broker
-            or manifest["backend"]["binarySHA256"] != tools["backendSHA256"]
+            or not engine and manifest["backend"]["binarySHA256"] != tools["backendSHA256"]
             or manifest["goos"] + "/" + manifest["goarch"] != identity["host"]):
         raise ValueError("candidate executables or revision differ from the pinned native package")
     return {"candidateSHA256": broker, "backendSHA256": tools["backendSHA256"], "sdkSHA256": tools["sdkSHA256"]}
 
 
-def observed_probes(result, expected):
+def observed_probes(result, expected, engine_arm=False):
     if result["check"] == "tool-catalog":
         return {"tool-catalog": {"outcome": "ACCEPTED", "oracleMatch": True, "answerCount": len(result["toolCatalog"]),
-                                 "engine": "native-gopls", "fallback": False}}
+                                 "engine": acceptance_navigation.fallback_engine(engine_arm), "fallback": False}}
     if result["check"] == "profile-admission":
         return result["refusals"]
     engine = result["context"]["engine"]
@@ -78,6 +83,19 @@ def verify_baseline(path, plan, cell, system, reference, repeats):
     return digest
 
 
+def replay_invocation(args, go, load_limit=None):
+    """Return the campaign-replay arguments for one candidate cell."""
+    invocation = ["campaign-replay", "--frontend", args.frontend, "--prepared", str(args.prepared), "--scope", str(args.scope),
+                  "--oracle", str(args.oracle), "--broker", str(args.broker), "--backend", str(args.backend),
+                  "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
+                  "--output", str(args.raw)]
+    if load_limit is not None:
+        invocation.extend(("--max-reference-load1", str(load_limit)))
+    if getattr(args, "engine", False):
+        invocation.append("--engine")
+    return invocation
+
+
 def record(args, plan, cell):
     source_path = args.prepared / "source.json"
     sources = load(oracle.ACCEPTANCE_SOURCES)
@@ -119,21 +137,23 @@ def record(args, plan, cell):
         if performance:
             baseline = verify_baseline(getattr(args, "baseline", None), plan, cell, system, args.oracle, spec.get("warmRepeats", 0))
             record["baselineSHA256"] = baseline
-        invocation = ["campaign-replay", "--frontend", args.frontend, "--prepared", str(args.prepared), "--scope", str(args.scope),
-                      "--oracle", str(args.oracle), "--broker", str(args.broker), "--backend", str(args.backend),
-                      "--backend-manifest", str(args.backend_manifest), "--go", str(go), "--timeout", str(args.timeout),
-                      "--output", str(args.raw)]
-        if performance:
-            invocation.extend(("--max-reference-load1", str(cell["budget"]["maxReferenceLoad1Before"])))
+        invocation = replay_invocation(args, go, cell["budget"]["maxReferenceLoad1Before"] if performance else None)
         oracle.main(invocation)
         result = load(args.raw)
+        if result.get("arm") != identity.get("arm"):
+            raise ValueError("the replay arm differs from the frozen package")
         record.update(system=system, seed=cell["seed"], command=["python3", "scripts/shared_index_oracle.py", *invocation],
                       rawSHA256=scale.digest(args.raw), status=result["status"])
         if performance:
             record.update({key: result[key] for key in ("referenceLoadBefore", "referenceLoadAfter") if key in result})
         if result.get("check"):
-            record["probes"] = observed_probes(result, expected)
+            record["probes"] = observed_probes(result, expected, getattr(args, "engine", False))
         if result["status"] == "PASS":
+            if identity.get("arm") == acceptance_navigation.ENGINE_ARM:
+                admission = "refused" if result.get("check") == "profile-admission" else "accepted"
+                if (result.get("candidateSHA256") != identity["candidateSHA256"]
+                        or not acceptance_navigation.checked_engine(result.get("runtime"), identity["candidateSHA256"], admission)):
+                    raise ValueError("the replay lacks evidence from the selected engine binary")
             counts = acceptance_verdict.probe_counts(cell["probes"], record["probes"])
             if counts["failed"]:
                 record.update(status="FAIL", reason="probe results do not satisfy the frozen expectation")
@@ -166,7 +186,10 @@ def main(argv):
     parser.add_argument("--baseline", type=Path, help="frozen independent calibration JSON for a performance cell")
     parser.add_argument("--frontend", choices=("native", "indexed", "hybrid", "lsp"), required=True)
     parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
+    parser.add_argument("--backend", type=scale.absolute_program, required=True,
+                        help="private gopls; with --engine only the independent oracle's")
+    parser.add_argument("--engine", action="store_true",
+                        help="run the broker with the embedded shared engine and no backend (#341)")
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)

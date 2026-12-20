@@ -98,8 +98,9 @@ def probe_counts(expected, actual):
                    and type(result.get("answerCount")) is int and result["answerCount"] > 0
                    and (not fallback or want.get("allowFallback") is True))
         if want["outcome"] == "NATIVE_ONLY":
-            correct = correct and result.get("engine") == "native-gopls"
-        if "engine" in want:
+            engine = want.get("engine", "native-gopls")
+            correct = correct and engine in ("native-gopls", "goplsd-engine") and result.get("engine") == engine
+        elif "engine" in want:
             correct = correct and result.get("engine") == want["engine"]
         counts["accepted" if correct else "failed"] += 1
     return dict(counts, total=len(expected))

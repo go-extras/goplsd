@@ -774,7 +774,7 @@ python3 scripts/shared_index_oracle.py campaign-host-run --archive "$archive" \
   --sha256 "$archive_sha256" --revision "$revision" --go "$go" --output "$results"
 ```
 
-The host run verifies the exact native archive and runs each corpus in a
+The host run verifies the archive for the current host and runs each corpus in a
 separate suite process. Each corpus leaves its `report.json`, plan, and
 per-profile evidence under the new results directory. Its owned source,
 cache, and runtime directories are removed before the next corpus starts.
@@ -789,6 +789,39 @@ Go, and output arguments for one complete corpus. Use `campaign-suite
 --profile x-tools-current/tools --frontend indexed` for a partial selection.
 These commands cover semantic agreement on the running host. Performance
 budgets and native multi-host qualification require separate evidence.
+
+For a standalone archive, add the same three options to
+`campaign-host-run`, `campaign-suite`, the calibration and the frozen replay.
+The private gopls supplies the independent answers. The candidate runs from
+a directory containing only the broker. The verifier checks the digest
+reported by the service and looks for a gopls process below it on both
+accepted and refused sessions.
+
+```sh
+python3 scripts/shared_index_oracle.py campaign-host-run \
+  --archive "$engine_archive" --sha256 "$engine_sha256" --revision "$revision" \
+  --engine --oracle-backend "$gopls" --oracle-backend-manifest "$gopls.manifest.json" \
+  --go "$go" --output "$results"
+```
+
+For a single `campaign-cell` or `campaign-replay`, keep the existing
+`--backend` and `--backend-manifest` arguments for the independent oracle
+and add `--engine`. Use `campaign-host-report --engine` to combine the host
+records. It checks the arm on both hosts and requires all corpora on each
+host to agree on the archive, broker, oracle and SDK. Each platform has
+its own executables. The reports record `arm: shared-engine` and use
+`backendSHA256` for the separate oracle. Omitting `--engine` selects the
+native campaign throughout.
+
+The Linux acceptance smoke job builds an unsigned standalone archive and
+exercises all four frontends, repair, an unexpected admission and frozen
+performance replay on a small local module. To run just these checks, set
+`GOPLSD_TEST_ENGINE_ARCHIVE` to the ZIP and `GOPLSD_TEST_PRIVATE_GOPLS`
+to a qualified backend beside its manifest. Run
+`python3 -m unittest discover -v -s scripts -p test_campaign_engine_package.py`.
+The fixture's deliberately high and zero limits test the verdict logic.
+Only the pinned corpus runs count toward the release measurements.
+
 The raw records include request durations and samples of the owned process
 tree. Use `--calibrate` to run only the independent private gopls oracle with
 five additional identical navigation rounds. Its report records baseline

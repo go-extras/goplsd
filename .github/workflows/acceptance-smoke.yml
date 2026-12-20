@@ -17,6 +17,9 @@ on:
       - tools/versions.env
       - Makefile
       - scripts/acceptance_*.py
+      - scripts/test_acceptance_engine.py
+      - scripts/test_campaign_engine_package.py
+      - scripts/release.py
       - scripts/build-backend.py
       - scripts/check-go.sh
       - scripts/oracle_test_scope.py
@@ -70,6 +73,15 @@ jobs:
             --corpus tailscale --target windows/amd64 \
             --output .artifacts/acceptance-smoke/windows-amd64.json || rc=$?
           exit "$rc"
+      - name: Verify the standalone campaign against a separate oracle on a local fixture
+        run: |
+          make engine-package RELEASE_VERSION=v0.0.0-smoke
+          archives=(dist/goplsd-engine_*.zip)
+          test "${#archives[@]}" -eq 1
+          test -f "${archives[0]}"
+          export GOPLSD_TEST_ENGINE_ARCHIVE="$PWD/${archives[0]}"
+          export GOPLSD_TEST_PRIVATE_GOPLS="$PWD/.tools/private-gopls/gopls"
+          python3 -m unittest discover -v -s scripts -p test_campaign_engine_package.py
       - name: Preserve smoke evidence including unsuccessful cells
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

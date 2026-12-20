@@ -26,6 +26,7 @@ import shared_index_oracle as oracle
 FRONTENDS = {"indexed": "shared-index", "hybrid": "shared-index", "lsp": "native-gopls", "native": "native-gopls"}
 ENGINE_ARM = acceptance_navigation.ENGINE_ARM
 CAMPAIGN_HOSTS = ("linux/amd64", "darwin/arm64")
+HOST_DIGESTS = ("archiveSHA256", "candidateSHA256", "backendSHA256", "sdkSHA256")
 ERRORS = (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError)
 
 
@@ -159,6 +160,10 @@ def run_controls(args, go, work, profiles):
         path.parent.mkdir(exist_ok=True)
         invocation = control_invocation(args, go, name, path, args.warm_repeats)
         invocation.extend(["--calibrate"] if args.calibrate else ["--broker", str(args.broker)])
+        # Calibration always talks directly to the independent oracle.
+        engine = getattr(args, "engine", False) and not args.calibrate
+        if engine:
+            invocation.append("--engine")
         if args.calibrate and (limit := getattr(args, "max_reference_load1", None)) is not None:
             invocation.extend(("--max-reference-load1", str(limit)))
         local = work / control["corpus"] / "source" / "repository"
@@ -168,6 +173,8 @@ def run_controls(args, go, work, profiles):
             invocation.extend(("--source", str(args.sources / control["corpus"])))
         acceptance_control.main(invocation)
         record = acceptance_profiles.load(path)
+        if record.get("arm") != (ENGINE_ARM if engine else None):
+            raise ValueError(f"the mutation control used a different campaign arm: {name}")
         results[name] = {"status": record["status"], "sha256": scale.digest(path)}
     return results
 
@@ -223,6 +230,7 @@ def unpack_candidate(args, work):
 
 def run(args, work, profiles, frontends, excluded):
     revision, go, system, archive = unpack_candidate(args, work)
+    engine = getattr(args, "engine", False)
     host = archive["host"]
     plan_path = args.output / "plan.json"
     plan = {"format": 1, "candidateRevision": revision, "cells": []}
@@ -241,7 +249,7 @@ def run(args, work, profiles, frontends, excluded):
         for frontend, key in keys.items():
             probe_ids = ["tool-catalog"] if frontend == "native" else [query["id"] for query in queries]
             expected_cells[key] = {"identity": {"corpus": corpus, "profile": profile},
-                                   "probes": expected_probes(probe_ids, frontend, recipe)}
+                                   "probes": expected_probes(probe_ids, frontend, recipe, engine)}
         try:
             if corpus in source_failures:
                 raise ValueError(source_failures[corpus])
@@ -292,18 +300,21 @@ def run(args, work, profiles, frontends, excluded):
             commands[key] = SimpleNamespace(archive=args.archive, broker=args.broker, backend=args.backend, go=go,
                                            backend_manifest=args.backend_manifest, timeout=args.timeout,
                                            prepared=prepared, scope=scope, oracle=native, frontend=frontend,
-                                           raw=evidence / (frontend + "-replay.json"), plan=plan_path)
+                                           raw=evidence / (frontend + "-replay.json"), plan=plan_path, engine=engine)
     if args.calibrate:
         recovery = run_controls(args, go, work, profiles)
         statuses = {row["status"] for row in (*calibrations.values(), *recovery.values())}
         if statuses == {"PASS"} and args.keep_prepared and (plan["cells"] or recovery):
+            if engine:
+                # A recovery-only replay has no navigation cell to pin these inputs.
+                plan.update(archive)
             plan["recoveryControls"] = {name: {"baselineSHA256": row["sha256"], "maxFirstCorrectAfterRestoreMs": None,
                                                "maxReferenceLoad1Before": None}
                                         for name, row in recovery.items()}
             scale.dump(args.output / "performance-plan.template.json", plan)
         return {"status": "PASS" if statuses == {"PASS"} else "BLOCKED",
-                "scope": "independent oracle calibration", "host": host, "warmRepeats": args.warm_repeats,
-                "candidateRevision": revision, "archiveSHA256": args.sha256,
+                "scope": "independent oracle calibration", "warmRepeats": args.warm_repeats,
+                "candidateRevision": revision, **archive,
                 "profiles": profiles, "system": system, "baselines": calibrations, "recoveryBaselines": recovery}
     plan["frozenAt"] = datetime.now(timezone.utc).isoformat()
     scale.dump(plan_path, plan)
@@ -321,11 +332,14 @@ def run(args, work, profiles, frontends, excluded):
     controls = run_controls(args, go, work, profiles) if "indexed" in frontends else {}
     statuses = ({row["status"] for row in verdicts.values()} - {"NOT APPLICABLE"}) | {row["status"] for row in controls.values()}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses or not statuses else "PASS"
-    return {"status": status, "scope": "pinned semantic profiles", "candidateRevision": revision, "host": host,
-            "archiveSHA256": args.sha256, "candidateSHA256": archive["candidateSHA256"], "backendSHA256": archive["backendSHA256"],
-            "sdkSHA256": archive["sdkSHA256"], "profiles": profiles,
-            "frontends": frontends, "cells": verdicts, "controls": controls,
-            "byCorpusProfile": acceptance_verdict.profile_summaries(expected_cells, verdicts)}
+    result = {"status": status, "scope": "pinned semantic profiles", "candidateRevision": revision, "host": host,
+              "archiveSHA256": args.sha256, "candidateSHA256": archive["candidateSHA256"], "backendSHA256": archive["backendSHA256"],
+              "sdkSHA256": archive["sdkSHA256"], "profiles": profiles,
+              "frontends": frontends, "cells": verdicts, "controls": controls,
+              "byCorpusProfile": acceptance_verdict.profile_summaries(expected_cells, verdicts)}
+    if engine:
+        result["arm"] = ENGINE_ARM
+    return result
 
 
 def run_in_workspace(args, profiles, frontends, excluded):
@@ -391,7 +405,7 @@ def performance_cell(args, plan, cell, go, root, retained, calibration):
     invocation = SimpleNamespace(archive=args.archive, broker=args.broker, backend=args.backend, go=go,
                                  backend_manifest=args.backend_manifest, timeout=args.timeout, prepared=prepared,
                                  scope=saved_scope, oracle=saved_reference, baseline=saved_reference,
-                                 frontend=frontend, raw=raw, plan=args.output / "plan.json")
+                                 frontend=frontend, raw=raw, plan=args.output / "plan.json", engine=getattr(args, "engine", False))
     record = acceptance_cell.record(invocation, plan, cell)
     if record["status"] == "PASS":
         verify_passing_replay(acceptance_profiles.load(raw), native, cell, record, profile=scope_spec, main_modules=main_modules)
@@ -420,14 +434,19 @@ def performance_recovery(args, name, control, plan, go, retained, calibration, a
     evidence.mkdir(parents=True)
     baseline, frozen, raw = (evidence / (file + ".json") for file in ("baseline", "plan", "result"))
     shutil.copyfile(reference, baseline)
-    scale.dump(frozen, {"format": 1, "candidateSHA256": archive["candidateSHA256"], "baselineSHA256": digest,
-                        "frozenAt": plan["frozenAt"], "maxFirstCorrectAfterRestoreMs": limit, "maxReferenceLoad1Before": load_limit})
+    budget = {"format": 1, "candidateSHA256": archive["candidateSHA256"], "baselineSHA256": digest,
+              "frozenAt": plan["frozenAt"], "maxFirstCorrectAfterRestoreMs": limit, "maxReferenceLoad1Before": load_limit}
     invocation = control_invocation(args, go, name, raw, calibration["warmRepeats"])
+    engine = getattr(args, "engine", False)
+    if engine:
+        budget["arm"] = ENGINE_ARM
+        invocation.append("--engine")
+    scale.dump(frozen, budget)
     invocation.extend(("--broker", str(args.broker), "--source", str(repository), "--baseline", str(baseline),
                        "--recovery-plan", str(frozen)))
     acceptance_control.main(invocation)
     proof = acceptance_profiles.load(raw)
-    if (proof["control"] != name or proof["status"] not in ("PASS", "FAIL", "BLOCKED")
+    if (proof.get("arm") != archive.get("arm") or proof["control"] != name or proof["status"] not in ("PASS", "FAIL", "BLOCKED")
             or acceptance_verdict.parse_timestamp(proof["recordedAt"]) <= acceptance_verdict.parse_timestamp(proof["startedAt"])):
         raise ValueError("the recovery result does not match its control")
     status = {"status": proof["status"], "rawSHA256": scale.digest(raw)}
@@ -436,7 +455,7 @@ def performance_recovery(args, name, control, plan, go, retained, calibration, a
     if proof["status"] == "PASS" or "recoveryVerdict" in proof:
         identity = proof["recoveryIdentity"]
         budget = acceptance_control.verify_recovery_plan(frozen, baseline, identity, archive["candidateSHA256"],
-                                                         proof["startedAt"], proof.get("referenceLoadBefore"))
+                                                         proof["startedAt"], proof.get("referenceLoadBefore"), engine=engine)
         if not acceptance_verdict.load_observation(proof.get("referenceLoadAfter")):
             raise ValueError("missing reference host load after candidate recovery")
         if (proof["candidateSHA256"] != archive["candidateSHA256"] or identity["system"]["target"] != archive["host"]
@@ -477,6 +496,9 @@ def run_performance(args, work, calibration, retained):
     if acceptance_verdict.parse_timestamp(plan["frozenAt"]) >= datetime.now(timezone.utc):
         raise ValueError("a performance budget must be frozen before replay")
     revision, go, _, archive = unpack_candidate(args, work)
+    if (plan.get("arm") != archive.get("arm") or calibration.get("arm") != archive.get("arm")
+            or archive.get("arm") == ENGINE_ARM and any(plan.get(k) != v or calibration.get(k) != v for k, v in archive.items())):
+        raise ValueError("the performance plan and calibration must name the same arm, package, oracle, and SDK")
     if (plan["candidateRevision"] != revision or calibration.get("candidateRevision") != revision
             or calibration.get("archiveSHA256") != args.sha256 or calibration.get("host") != archive["host"]
             or not covers(calibration, bindings)
@@ -495,7 +517,8 @@ def run_performance(args, work, calibration, retained):
                 raise ValueError("missing frozen performance baseline or budget")
             if not acceptance_verdict.metric(budget.get("maxReferenceLoad1Before")):
                 raise ValueError("missing or invalid frozen reference host load1 limit")
-            if any(cell["identity"][key] != value for key, value in archive.items()):
+            if (cell["identity"].get("arm") != archive.get("arm")
+                    or any(cell["identity"][key] != value for key, value in archive.items())):
                 raise ValueError("the performance cell names a different candidate archive or host")
             records.append(performance_cell(args, plan, cell, go, args.calibration.parent, retained, calibration))
         except ERRORS as error:
@@ -513,7 +536,7 @@ def run_performance(args, work, calibration, retained):
     statuses = {row["status"] for row in (*result["cells"].values(), *recovery_results.values())}
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
     return dict(result, **bindings, status=status, recoveryControls=recovery_results, scope="frozen performance plan",
-                host=archive["host"], archiveSHA256=args.sha256)
+                **archive)
 
 
 def add_engine_options(parser):
@@ -550,9 +573,11 @@ def main(argv):
     parser.add_argument("--performance-plan", type=Path, help="frozen plan for replaying retained calibration inputs")
     parser.add_argument("--calibration", type=Path, help="campaign-suite calibration report for the performance plan")
     parser.add_argument("--warm-repeats", type=int, help="additional identical navigation rounds, from zero to twenty")
+    add_engine_options(parser)
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args(argv)
+    validate_engine_options(parser, args)
     if args.warm_repeats is None:
         args.warm_repeats = 5 if args.calibrate else 0
     if args.timeout <= 0 or args.frontend and len(args.frontend) != len(set(args.frontend)):
@@ -583,6 +608,8 @@ def main(argv):
                 report = run_performance(args, Path(directory).resolve(), calibration, retained)
         except ERRORS as error:
             report = {"scope": "frozen performance plan", "status": "BLOCKED", "reason": scale.error_text(error)}
+        if args.engine:
+            report["arm"] = ENGINE_ARM
         scale.dump(args.output / "report.json", report)
         return 0 if report["status"] == "PASS" else 1
     if args.keep_prepared is not None:
@@ -609,12 +636,22 @@ def main(argv):
     except ERRORS as error:
         result = dict(blocked_profiles(profiles, excluded, scale.error_text(error), frontends=frontends, stage="suite"),
                       host=acceptance_runtime.host_target(), controls={})
+    if args.engine:
+        result["arm"] = ENGINE_ARM
     if args.corpus is not None:
         result.update(corpus=args.corpus, selection="corpus")
     else:
         result["selection"] = "partial" if args.profile or args.frontend else "pinned"
     scale.dump(args.output / "report.json", dict(result, **bindings))
     return 0 if result["status"] == "PASS" else 1
+
+
+def host_identity(report):
+    """Keep the package, oracle, and SDK together within a host, across all its corpora."""
+    identity = {key: report.get(key) for key in HOST_DIGESTS}
+    if all(isinstance(value, str) and acceptance_verdict.DIGEST.fullmatch(value) for value in identity.values()):
+        return identity
+    return {}
 
 
 def summarize_host(report, profiles, revision, digests, excluded, selection):
@@ -624,9 +661,10 @@ def summarize_host(report, profiles, revision, digests, excluded, selection):
         return blocked_profiles(profiles, excluded, error, stage=stage)
     cells = report.get("cells", {})
     bindings = corpus_bindings(profiles_by_corpus(profiles), digests)
+    identity = host_identity(report)
     if (report.get("candidateRevision") != revision or report.get("selection") != selection
             or any(report.get(field) != values for field, values in bindings.items())
-            or not acceptance_verdict.DIGEST.fullmatch(report.get("archiveSHA256", "")) or cells.keys() != expected_cells):
+            or not identity or cells.keys() != expected_cells):
         return blocked_profiles(profiles, excluded, "host evidence does not cover the frozen candidate and profile matrix")
     statuses = {cell.get("status") for cell in cells.values()}
     actual_exclusions = {name: cell for name, cell in cells.items() if cell.get("status") == "NOT APPLICABLE"}
@@ -634,7 +672,7 @@ def summarize_host(report, profiles, revision, digests, excluded, selection):
         return blocked_profiles(profiles, excluded, "host evidence contains an unknown semantic verdict")
     statuses.update(row["status"] for row in report.get("controls", {}).values())
     status = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
-    return {"status": status, "cells": cells, "archiveSHA256": report["archiveSHA256"]}
+    return {"status": status, "cells": cells, **identity}
 
 
 def summarize_corpora(rows, profiles, revision, digests, excluded):
@@ -642,7 +680,6 @@ def summarize_corpora(rows, profiles, revision, digests, excluded):
     if any(row.get("selection") != "corpus" or row.get("corpus") not in groups for row in rows):
         return blocked_profiles(profiles, excluded, "host evidence mixes corpus reports with unknown or whole-host evidence")
     corpora, cells, identities = {}, {}, set()
-    identity_keys = ("archiveSHA256", "candidateSHA256", "backendSHA256", "sdkSHA256")
     for name, pinned in groups.items():
         matching = [row for row in rows if row["corpus"] == name]
         exclusions = {key: value for key, value in excluded.items() if key.startswith(name + "/")}
@@ -650,9 +687,8 @@ def summarize_corpora(rows, profiles, revision, digests, excluded):
             summary = blocked_profiles(pinned, exclusions, "missing or repeated corpus evidence")
         else:
             report = matching[0]
-            identity = tuple(report.get(key, "") for key in identity_keys)
-            if all(isinstance(digest, str) and acceptance_verdict.DIGEST.fullmatch(digest) for digest in identity):
-                identities.add(identity)
+            if identity := host_identity(report):
+                identities.add(tuple(identity.items()))
             elif not report.get("verificationError"):
                 report = dict(report, verificationError="corpus evidence lacks an archive, executable, or SDK digest")
             summary = summarize_host(report, pinned, revision, digests, exclusions, "corpus")
@@ -662,7 +698,7 @@ def summarize_corpora(rows, profiles, revision, digests, excluded):
     result = {"status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS",
               "cells": cells, "corpora": corpora}
     if len(identities) == 1:
-        result["archiveSHA256"] = next(iter(identities))[0]
+        result.update(next(iter(identities)))
     elif len(identities) > 1:
         result["reason"] = "corpus reports use different archive, executable, or SDK digests on the same host"
         if result["status"] == "PASS":
@@ -670,13 +706,15 @@ def summarize_corpora(rows, profiles, revision, digests, excluded):
     return result
 
 
-def combine(revision, profiles, observations, digests, excluded=None, *, matrix_result=None):
+def combine(revision, profiles, observations, digests, excluded=None, *, matrix_result=None, engine=False):
     if not acceptance_verdict.REVISION.fullmatch(revision):
         raise ValueError("the host verdict requires an exact candidate revision")
     bindings = corpus_bindings(profiles_by_corpus(profiles), digests)
     excluded, hosts = excluded or {}, {}
+    arm = ENGINE_ARM if engine else None
     for host in CAMPAIGN_HOSTS:
-        rows = [report for report in observations if report.get("host") == host]
+        rows = [report if report.get("arm") == arm else dict(report, verificationError="unexpected campaign arm")
+                for report in observations if report.get("host") == host]
         if any(report.get("selection") == "corpus" for report in rows):
             hosts[host] = summarize_corpora(rows, profiles, revision, digests, excluded)
         elif len(rows) != 1:
@@ -686,6 +724,8 @@ def combine(revision, profiles, observations, digests, excluded=None, *, matrix_
     statuses = {report["status"] for report in hosts.values()}
     result = {"scope": "native host semantic matrix", "status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS",
               "candidateRevision": revision, "hosts": hosts, **bindings}
+    if engine:
+        result.update(arm=ENGINE_ARM, scope="shared-engine host semantic matrix")
     if matrix_result is not None:
         result["matrixJobResult"] = matrix_result
         if matrix_result != "success" and result["status"] == "PASS":
@@ -698,9 +738,6 @@ def verify_host_evidence(path, report, profiles, sources, source_digests):
     plan_path = root / "plan.json"
     plan = acceptance_profiles.load(plan_path)
     valid_ids = {f"{profile}/{frontend}" for profile in profiles for frontend in FRONTENDS}
-    digests = ("archiveSHA256", "candidateSHA256", "backendSHA256")
-    if report.get("selection") == "corpus":
-        digests += ("sdkSHA256",)
     fixtures = {fixture["id"]: fixture for fixture in sources["corpora"]}
     fixture_digests, records = {}, []
     for cell in plan["cells"]:
@@ -710,8 +747,10 @@ def verify_host_evidence(path, report, profiles, sources, source_digests):
         identity = cell["identity"]
         if key != f"{identity['corpus']}/{identity['profile']}/{cell['frontend']}":
             raise ValueError(f"the packed cell id differs from its profile and frontend: {key}")
-        if identity["host"] != report["host"] or any(identity[key] != report[key] for key in digests):
-            raise ValueError(f"the packed cell uses a different native archive: {key}")
+        if identity.get("arm") not in (None, ENGINE_ARM) or identity.get("arm") != report.get("arm"):
+            raise ValueError(f"the packed cell uses a different engine arm: {key}")
+        if identity["host"] != report["host"] or any(identity[field] != report.get(field) for field in HOST_DIGESTS):
+            raise ValueError(f"the packed cell uses a different native archive, executable, or SDK: {key}")
         directory, frontend = key.rsplit("/", 1)
         cell_path = (root / directory / (frontend + "-cell.json")).resolve(strict=True)
         if not cell_path.is_relative_to(root):
@@ -764,12 +803,13 @@ def verify_host_evidence(path, report, profiles, sources, source_digests):
         if not path.is_relative_to(root) or scale.digest(path) != row["sha256"]:
             raise ValueError(f"missing or changed mutation control evidence for {name}")
         proof = acceptance_profiles.load(path)
-        if (row["status"] not in ("PASS", "FAIL", "BLOCKED") or proof["status"] != row["status"] or proof["control"] != name):
+        if (row["status"] not in ("PASS", "FAIL", "BLOCKED") or proof["status"] != row["status"] or proof["control"] != name
+                or proof.get("arm") != report.get("arm")):
             raise ValueError(f"the mutation control does not match the host report: {name}")
         if row["status"] == "PASS":
             if (proof["candidateSHA256"] != report["candidateSHA256"] or proof["sourceRevision"] != revisions[control["corpus"]]
                     or proof["backend"]["backendSHA256"] != report["backendSHA256"]
-                    or report.get("selection") == "corpus" and proof["backend"]["sdkSHA256"] != report["sdkSHA256"]
+                    or proof["backend"]["sdkSHA256"] != report.get("sdkSHA256")
                     or not acceptance_control.verify_passing_control(proof, control)):
                 raise ValueError(f"the passing mutation control does not prove the frozen error and restoration: {name}")
 
@@ -857,11 +897,12 @@ def verify_frozen_scope(root, scope_file, reference, cell):
     target = identity["host"] if recipe["target"] == "host" else recipe["target"]
     query_ids = [query["id"] for query in queries]
     corpus = identity["corpus"]
+    engine = identity.get("arm") == ENGINE_ARM
     if (scope["profileID"] != identity["profile"]
             or scope["profileManifestSHA256"] != scale.manifest_entry_digest(acceptance_profiles.PROFILES, corpus)
             or scope["target"] != target or identity["target"] != target or any(scope.get(key) != recipe.get(key) for key in fields)
             or scope.get("hybridIndexAvailable", True) is not (not bool(recipe.get("indexedAdmission")))
-            or cell["probes"] != expected_probes(["tool-catalog"] if cell["frontend"] == "native" else query_ids, cell["frontend"], recipe)):
+            or cell["probes"] != expected_probes(["tool-catalog"] if cell["frontend"] == "native" else query_ids, cell["frontend"], recipe, engine)):
         raise ValueError(f"the passing scope differs from its pinned profile: {cell['id']}")
     preparation_path = contained_path(root, (scope_file.parent / "preparation.json").relative_to(root))
     preparation = acceptance_profiles.load(preparation_path)
@@ -922,6 +963,12 @@ def verify_passing_replay(replay, native, cell, record, *, profile, main_modules
         check = "tool-catalog"
     elif cell["probes"].keys() == {"profile-admission"}:
         check = "profile-admission"
+    engine = identity.get("arm") == ENGINE_ARM
+    if replay.get("arm") != identity.get("arm"):
+        raise ValueError(f"the raw replay uses a different engine arm: {cell['id']}")
+    admission = "refused" if check == "profile-admission" else "accepted"
+    if engine and not acceptance_navigation.checked_engine(replay.get("runtime"), identity["candidateSHA256"], admission):
+        raise ValueError(f"the raw replay lacks its embedded engine check: {cell['id']}")
     if (replay["check"] != check or replay["corpus"] != identity["corpus"]
             or replay["analysisTarget"] != identity["target"] or replay["differences"] != {}):
         raise ValueError(f"the raw replay differs from the passing cell: {cell['id']}")
@@ -935,7 +982,8 @@ def verify_passing_replay(replay, native, cell, record, *, profile, main_modules
         raise ValueError(f"the raw replay package membership differs from the oracle for the passing cell: {cell['id']}")
     if check == "navigation" and cell["frontend"] in ("indexed", "hybrid"):
         context = replay.get("context")
-        acceptance_navigation.verify_navigation_context(profile, cell["frontend"], context)
+        acceptance_navigation.verify_navigation_context(profile, cell["frontend"], context,
+                                                          acceptance_navigation.fallback_engine(engine))
         reported = context["scope"].get("mainModules")
         if main_modules is not None and (type(reported) is not int or reported != main_modules):
             raise ValueError(f"the raw replay main-module count differs from the frozen cell: {cell['id']}")
@@ -948,7 +996,7 @@ def verify_passing_replay(replay, native, cell, record, *, profile, main_modules
         raise ValueError(f"the raw replay has invalid probe data for the passing cell: {cell['id']}")
     if check == "navigation":
         verify_refusal_operations(replay["refusals"], profile.get(cell["frontend"] + "Refusals", {}), identity["corpus"])
-    if acceptance_cell.observed_probes(replay, native) != record["probes"]:
+    if acceptance_cell.observed_probes(replay, native, engine) != record["probes"]:
         raise ValueError(f"the raw replay probes differ from the passing cell: {cell['id']}")
     if cell.get("performanceRequired"):
         measured = acceptance_runtime.navigation_metrics(replay["runtime"], native["answers"], profile.get("warmRepeats", 0))
@@ -971,7 +1019,8 @@ def verify_refusal_operations(refusals, expected_codes, corpus):
 
 
 def host_run(argv):
-    parser = argparse.ArgumentParser(description="Run the native semantic campaign one corpus at a time")
+    parser = argparse.ArgumentParser(description="Run the semantic campaign one corpus at a time")
+    add_engine_options(parser)
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--revision", required=True, help="exact candidate source revision")
@@ -981,6 +1030,7 @@ def host_run(argv):
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=120, help="deadline for individual preparation or protocol operations")
     args = parser.parse_args(argv)
+    validate_engine_options(parser, args)
     if (args.timeout <= 0 or not acceptance_verdict.REVISION.fullmatch(args.revision)
             or not acceptance_verdict.DIGEST.fullmatch(args.sha256)):
         parser.error("a positive timeout, full candidate revision, and SHA-256 archive digest are required")
@@ -988,14 +1038,26 @@ def host_run(argv):
     args.output.mkdir(parents=True)
     host = acceptance_runtime.host_target()
     command = [sys.executable, str(Path(oracle.__file__).resolve()), "campaign-suite", "--archive", str(args.archive),
-               "--sha256", args.sha256, "--go", args.go, "--timeout", str(args.timeout)]
+               "--sha256", args.sha256, "--timeout", str(args.timeout)]
     if args.sources:
         command.extend(("--sources", str(args.sources)))
     reason = None
+    expected = {"host": host, "selection": "corpus", "candidateRevision": args.revision, "archiveSHA256": args.sha256}
     try:
-        manifest = release.verify_archive(args.archive, args.sha256)
+        manifest = release.verify_archive(args.archive, args.sha256, engine=args.engine)
         if manifest["dirty"] or manifest["revision"] != args.revision or host != f"{manifest['goos']}/{manifest['goarch']}":
             raise ValueError("campaign archive is not the selected clean native revision")
+        # Pin the resolved SDK once, before independent suite processes start.
+        go = scale.resolve_go(scale.absolute_program(args.go))
+        command.extend(("--go", str(go)))
+        suffix = ".exe" if manifest["goos"] == "windows" else ""
+        expected.update(sdkSHA256=scale.digest(go), candidateSHA256=manifest["files"][f"bin/goplsd{suffix}"]["sha256"])
+        if args.engine:
+            command.extend(("--engine", "--oracle-backend", str(args.oracle_backend),
+                            "--oracle-backend-manifest", str(args.oracle_backend_manifest)))
+            expected["backendSHA256"] = scale.digest(args.oracle_backend)
+        else:
+            expected["backendSHA256"] = manifest["files"][f"bin/gopls{suffix}"]["sha256"]
     except ERRORS as error:
         reason = scale.error_text(error)
     results = {}
@@ -1014,22 +1076,26 @@ def host_run(argv):
             expected_exit = 0 if status == "PASS" else 1
             if status not in {"PASS", "FAIL", "BLOCKED"} or attempt.returncode != expected_exit:
                 raise ValueError(f"corpus report does not match process exit {attempt.returncode}")
-            if status == "PASS" and (report.get("host") != host or report.get("selection") != "corpus"
-                                     or report.get("corpus") != corpus or report.get("candidateRevision") != args.revision
-                                     or report.get("archiveSHA256") != args.sha256):
+            if report.get("arm") != (ENGINE_ARM if args.engine else None):
+                raise ValueError("corpus report uses a different campaign arm")
+            if status == "PASS" and (report.get("corpus") != corpus or any(report.get(k) != v for k, v in expected.items())):
                 raise ValueError("passing corpus report does not match the recorded invocation")
             results[corpus] = {"status": status, "exitCode": attempt.returncode, "report": f"{corpus}/report.json"}
         except ERRORS as error:
             results[corpus] = {"status": "BLOCKED", "reason": scale.error_text(error)}
     statuses = {row["status"] for row in results.values()}
     status = "FAIL" if "FAIL" in statuses else "PASS" if statuses == {"PASS"} else "BLOCKED"
-    scale.dump(args.output / "host-run.json", {"status": status, "host": host, "candidateRevision": args.revision,
-                                              "archiveSHA256": args.sha256, "corpora": results})
+    summary = {"status": status, "host": host, "candidateRevision": args.revision, "archiveSHA256": args.sha256, "corpora": results}
+    summary.update(host_identity(expected))
+    if args.engine:
+        summary["arm"] = ENGINE_ARM
+    scale.dump(args.output / "host-run.json", summary)
     return 0 if status == "PASS" else 1
 
 
 def host_report(argv):
-    parser = argparse.ArgumentParser(description="Reduce the required native host semantic reports")
+    parser = argparse.ArgumentParser(description="Reduce the required host semantic reports")
+    parser.add_argument("--engine", action="store_true", help="require shared-engine evidence on both hosts")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--report", type=Path, action="append", default=[])
     parser.add_argument("--matrix-result", help="CI result of the required native semantic matrix job")
@@ -1057,7 +1123,7 @@ def host_report(argv):
                     report["verificationError"] = scale.error_text(error)
             reports.append(report)
         verdict = combine(args.revision, profiles, reports, digests, excluded_cells(catalog, profiles, FRONTENDS),
-                          matrix_result=args.matrix_result)
+                          matrix_result=args.matrix_result, engine=args.engine)
     except ERRORS as error:
         verdict = {"status": "BLOCKED", "stage": "aggregation", "reason": scale.error_text(error)}
     scale.dump(args.output, verdict)

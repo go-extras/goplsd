@@ -1,0 +1,189 @@
+"""Exercise calibration and frozen replay with a real standalone broker and oracle."""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import acceptance_control
+import acceptance_navigation
+import acceptance_profiles
+import acceptance_runtime
+import acceptance_suite
+import scale
+import shared_index_oracle as oracle
+
+
+def write_fixture(root, go):
+    """Meet the campaign's minimum coverage with a dependency-free local module."""
+    source = root / "sources" / "mini"
+    source.mkdir(parents=True)
+    (source / "go.mod").write_text("module example.test/mini\n\ngo 1.27.0\n", encoding="utf-8")
+    queries = []
+    for package in range(4):
+        directory = source / f"p{package}"
+        directory.mkdir()
+        lines = [f"package p{package}"]
+        for index in range(3):
+            token = f"Value{index}"
+            anchor = f"return {token}()"
+            lines.extend([f"func {token}() int {{ return {index} }}", f"func Read{index}() int {{ {anchor} }}"])
+            queries.append({"id": f"q{package}{index}", "file": f"p{package}/a.go", "anchor": anchor, "token": token,
+                            "scope": "workspace", "module": ".", "operations": ["definition", "references"],
+                            "includeDeclaration": True})
+        (directory / "a.go").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    env = scale.environment(root, go, offline=True)
+    Path(env["HOME"]).mkdir()
+    scale.git(source, "init", "--quiet", env=env)
+    scale.git(source, "add", ".", env=env)
+    scale.git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Fixture", env=env)
+    fixture = {"id": "mini", "revision": scale.git(source, "rev-parse", "HEAD", env=env), "licenseFiles": [],
+               "rootModule": {"gitBlob": scale.git(source, "rev-parse", "HEAD:go.mod", env=env)},
+               "sourceCounts": {"trackedFiles": 5, "trackedGoFiles": 4}}
+    scale.dump(root / "sources.json", {"format": 1, "corpora": [fixture]})
+    scale.dump(root / "queries.json", {"format": 1, "corpora": {"mini": {"queries": queries}}})
+    defaults = {"target": "host", "sdk": scale.run(go, "env", "GOVERSION"), "moduleMode": "readonly",
+                "indexTests": True, "tags": [], "cgo": False}
+    scope = {"root": ".", "workspace": "off", "selection": "main-modules"}
+    scale.dump(root / "profiles.json", {"format": 1, "defaults": defaults, "corpora": {"mini": {"root": scope}}})
+    error = acceptance_profiles.load(acceptance_control.CONTROLS)["controls"]["x-tools-analysis-type-error"]
+    control = dict(error, corpus="mini", profile="root", query="q00")
+    scale.dump(root / "controls.json", {"format": 1, "controls": {"mini-error": control}})
+
+
+@unittest.skipUnless(os.environ.get("GOPLSD_TEST_ENGINE_ARCHIVE"), "requires a standalone engine archive")
+class EnginePackageReplayTests(unittest.TestCase):
+    @contextmanager
+    def calibrated(self):
+        archive = Path(os.environ["GOPLSD_TEST_ENGINE_ARCHIVE"]).resolve(strict=True)
+        backend = Path(os.environ["GOPLSD_TEST_PRIVATE_GOPLS"]).resolve(strict=True)
+        go = scale.resolve_go(scale.absolute_program(os.environ.get("GO", "go")))
+        args = ["--archive", str(archive), "--sha256", scale.digest(archive), "--go", str(go), "--engine",
+                "--oracle-backend", str(backend), "--oracle-backend-manifest", str(backend) + ".manifest.json"]
+        scratch = tempfile.TemporaryDirectory(prefix="engine-budget-")
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name).resolve()
+        write_fixture(root, go)
+        calibration = root / "calibration"
+        with (patch.object(oracle, "ACCEPTANCE_SOURCES", root / "sources.json"),
+              patch.object(oracle, "ACCEPTANCE_QUERIES", root / "queries.json"),
+              patch.object(acceptance_profiles, "PROFILES", root / "profiles.json"),
+              patch.object(acceptance_control, "CONTROLS", root / "controls.json")):
+            code = acceptance_suite.main([*args, "--calibrate", "--sources", str(root / "sources"), "--warm-repeats", "1",
+                                          "--keep-prepared", str(root / "prepared"), "--output", str(calibration)])
+            self.assertEqual(code, 0, acceptance_profiles.load(calibration / "report.json").get("reason"))
+            yield args, root, calibration
+
+    def test_standalone_answers_on_all_frontends_and_rejection_of_another_archive(self):
+        with self.calibrated() as (args, root, calibration):
+            output = root / "semantics"
+            code = acceptance_suite.main([*args, "--sources", str(root / "sources"), "--corpus", "mini",
+                                          "--output", str(output)])
+            report = acceptance_profiles.load(output / "report.json")
+            self.assertEqual((code, report["status"]), (0, "PASS"), report.get("reason", report.get("cells")))
+            self.assertEqual(report["arm"], "shared-engine")
+            profile = output / "mini" / "root"
+            for frontend in ("indexed", "hybrid", "lsp", "native"):
+                row = acceptance_profiles.load(profile / (frontend + "-replay.json"))
+                self.assertEqual(row["arm"], report["arm"])
+                self.assertTrue(acceptance_navigation.checked_engine(
+                    row["runtime"], report["candidateSHA256"], "accepted"))
+                self.assertEqual(row["status"], "PASS")
+            plan = acceptance_profiles.load(output / "plan.json")
+            for cell in plan["cells"]:
+                self.assertEqual(cell["identity"]["arm"], report["arm"])
+                for key in acceptance_suite.HOST_DIGESTS:
+                    self.assertEqual(cell["identity"][key], report[key])
+            fixtures = acceptance_profiles.load(oracle.ACCEPTANCE_SOURCES)
+            digests = scale.manifest_entry_digests(oracle.ACCEPTANCE_SOURCES)
+            acceptance_suite.verify_host_evidence(output / "report.json", report, ["mini/root"], fixtures, digests)
+            with self.assertRaisesRegex(ValueError, "different native archive"):
+                acceptance_suite.verify_host_evidence(output / "report.json", dict(report, archiveSHA256="0" * 64),
+                                                      ["mini/root"], fixtures, digests)
+
+    def test_unexpected_index_admission_preserves_the_comparison(self):
+        with self.calibrated() as (_, root, calibration):
+            baseline = acceptance_profiles.load(calibration / "report.json")
+            inputs = baseline["baselines"]["mini/root"]["replayInputs"]
+            archive = Path(os.environ["GOPLSD_TEST_ENGINE_ARCHIVE"]).resolve(strict=True)
+            backend = Path(os.environ["GOPLSD_TEST_PRIVATE_GOPLS"]).resolve(strict=True)
+            candidate = SimpleNamespace(engine=True, archive=archive, sha256=scale.digest(archive),
+                                        go=os.environ.get("GO", "go"), oracle_backend=backend,
+                                        oracle_backend_manifest=Path(str(backend) + ".manifest.json"))
+            _, go, _, identity = acceptance_suite.unpack_candidate(candidate, root)
+            # Deliberately expect a refusal for an eligible package. A real
+            # acceptance must fail on the expectation and keep the evidence.
+            profile = acceptance_profiles.load(root / "prepared" / inputs["scope"])
+            native = acceptance_profiles.load(calibration / inputs["oracle"])
+            scope, reference, output = root / "scope.json", root / "reference.json", root / "observed.json"
+            scale.dump(scope, dict(profile, indexedAdmission="unsupported_index_profile"))
+            scale.dump(reference, dict(native, scopeSHA256=scale.digest(scope)))
+            invocation = [
+                "--frontend", "indexed", "--engine", "--broker", str(candidate.broker),
+                "--prepared", str(root / "prepared" / inputs["prepared"]), "--scope", str(scope),
+                "--oracle", str(reference), "--backend", str(backend), "--go", str(go),
+                "--backend-manifest", str(candidate.backend_manifest), "--output", str(output),
+            ]
+            code = oracle.campaign_replay(invocation)
+            result = acceptance_profiles.load(output)
+            self.assertEqual((code, result["status"]), (1, "FAIL"))
+            self.assertEqual(result.get("check"), "profile-admission", result.get("reason"))
+            difference = result["differences"]["profile-admission"]
+            self.assertEqual(difference["expected"]["errorCode"], "unsupported_index_profile")
+            self.assertEqual(difference["actual"]["outcome"], "ACCEPTED")
+            self.assertEqual(result["refusals"]["profile-admission"], difference["actual"])
+            observed = result["runtime"]["engineCheck"]
+            self.assertEqual(observed["candidateSHA256"], identity["candidateSHA256"])
+            self.assertEqual(observed["admission"], "accepted")
+            self.assertNotIn("reason", result)
+
+            # Restore the matching profile. A trace from a different build
+            # still fails even when every query answer matches the oracle.
+            scale.dump(scope, profile)
+            scale.dump(reference, native)
+            record = acceptance_runtime.Trace.record
+
+            def substituted(trace):
+                row = record(trace)
+                if "engineCheck" in row:
+                    row["engineCheck"] = dict(row["engineCheck"], candidateSHA256="0" * 64)
+                return row
+
+            with patch.object(acceptance_runtime.Trace, "record", substituted):
+                code = oracle.campaign_replay(invocation)
+            result = acceptance_profiles.load(output)
+            self.assertEqual((code, result["status"]), (1, "FAIL"))
+            self.assertIn("engine trace", result["reason"])
+            self.assertEqual(result["differences"], {})
+            self.assertEqual(result["answers"], native["answers"])
+
+    def test_correct_answers_and_repair_are_subject_to_both_limits(self):
+        with self.calibrated() as (args, root, calibration):
+            plan = root / "plan.json"
+            template = acceptance_profiles.load(calibration / "performance-plan.template.json")
+            # Extremes exercise both verdicts. Neither limit qualifies a reference host.
+            for expected, limit in (("PASS", 120000), ("FAIL", 0)):
+                with self.subTest(expected=expected):
+                    template["cells"][0]["budget"].update(maxReferenceLoad1Before=10000, max={"firstCorrectAnswerMs": limit})
+                    template["recoveryControls"]["mini-error"].update(maxReferenceLoad1Before=10000, maxFirstCorrectAfterRestoreMs=limit)
+                    template["frozenAt"] = datetime.now(timezone.utc).isoformat()
+                    scale.dump(plan, template)
+                    output = root / expected
+                    code = acceptance_suite.main([*args, "--calibration", str(calibration / "report.json"),
+                                                  "--performance-plan", str(plan), "--output", str(output)])
+                    report = acceptance_profiles.load(output / "report.json")
+                    self.assertEqual(report["status"], expected, report.get("reason"))
+                    self.assertEqual(code, 0 if expected == "PASS" else 1)
+                    cell = report["cells"]["mini/root/indexed"]
+                    self.assertEqual(cell["probes"]["accepted"], 12)
+                    self.assertEqual(cell["status"], expected)
+                    recovery = report["recoveryControls"]["mini-error"]
+                    self.assertEqual(recovery["status"], expected)
+                    self.assertGreater(recovery["firstCorrectAfterRestoreMs"], 0)
+                    if expected == "FAIL":
+                        self.assertEqual(cell["reason"], "performance limit exceeded")

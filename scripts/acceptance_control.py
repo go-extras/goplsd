@@ -32,7 +32,7 @@ def control_digest(name):
     return scale.manifest_entry_digest(CONTROLS, name, collection="controls")
 
 
-def verify_recovery_plan(path, baseline_path, identity, candidate_digest, started, load_before):
+def verify_recovery_plan(path, baseline_path, identity, candidate_digest, started, load_before, *, engine=False):
     require = acceptance_verdict.require
     require(path is not None and baseline_path is not None, "recovery qualification needs a frozen plan and oracle baseline")
     plan_bytes, baseline_bytes = path.read_bytes(), baseline_path.read_bytes()
@@ -41,6 +41,8 @@ def verify_recovery_plan(path, baseline_path, identity, candidate_digest, starte
     baseline_digest = hashlib.sha256(baseline_bytes).hexdigest()
     require(plan["format"] == 1 and plan["candidateSHA256"] == candidate_digest and plan["baselineSHA256"] == baseline_digest,
             "the recovery plan names different candidate or baseline bytes")
+    require(plan.get("arm") == (acceptance_navigation.ENGINE_ARM if engine else None) and "arm" not in baseline,
+            "the recovery plan must name the selected arm and use an independent oracle baseline")
     maximum = plan["maxFirstCorrectAfterRestoreMs"]
     require(acceptance_verdict.metric(maximum), "the frozen recovery budget must be nonnegative and finite")
     require(baseline["status"] == "PASS" and baseline["mode"] == "calibration" and baseline["recoveryIdentity"] == identity,
@@ -148,7 +150,30 @@ def refuse_resident_definition(peer, root, query):
     return {"outcome": "REFUSED", "errorCode": raw.get("_meta", {}).get(scale_indexed_mcp.ERROR_META, {}).get("code")}
 
 
+def indexed_candidate(args, go, **options):
+    candidate = SimpleNamespace(go=go, broker=args.broker, frontend="indexed", timeout=args.timeout,
+                                extended=False, mode="wall", engine=args.engine, **options)
+    if args.engine:
+        candidate.candidate_sha256 = scale.digest(args.broker)
+        candidate.engine_checks = []
+    else:
+        candidate.backend, candidate.manifest = args.backend, args.backend_manifest
+    return candidate
+
+
 def verify_passing_control(proof, control):
+    if proof.get("arm") == acceptance_navigation.ENGINE_ARM:
+        if "editPhases" in control:
+            checks = {"residentRuntime": "accepted", "restartRuntime": "accepted"}
+        else:
+            checks = {"invalidRuntime": "refused", "runtime": "accepted"}
+            if control.get("replace"):
+                checks["residentRuntime"] = "accepted"
+        if proof.get("mode") != "indexed" or not all(
+            acceptance_navigation.checked_engine(proof.get(key), proof.get("candidateSHA256"), admission)
+            for key, admission in checks.items()
+        ):
+            return False
     if "editPhases" in control:
         import acceptance_edits
 
@@ -241,9 +266,9 @@ def run(args, work, result):
         result["candidateSHA256"] = scale.digest(args.broker)
         if args.recovery_plan is not None or args.baseline is not None:
             budget = verify_recovery_plan(args.recovery_plan, args.baseline, identity,
-                                          result["candidateSHA256"], result["startedAt"], result["referenceLoadBefore"])
-        candidate = SimpleNamespace(go=go, backend=args.backend, manifest=args.backend_manifest, broker=args.broker,
-                                    frontend="indexed", timeout=args.timeout, extended=False, mode="wall")
+                                          result["candidateSHA256"], result["startedAt"], result["referenceLoadBefore"],
+                                          engine=args.engine)
+        candidate = indexed_candidate(args, go)
     execution = work / "execution"
     execution.mkdir()
     base, fixed = oracle.campaign_environment(go, spec, execution, args.timeout)
@@ -289,6 +314,8 @@ def run(args, work, result):
                             result["invalidStateCode"] = None
                     except scale.RPCError as error:
                         result["invalidStateCode"] = error.failure
+                if args.engine:
+                    result["invalidRuntime"] = trace.record()
                 if result["invalidStateCode"] != control["indexedError"]:
                     raise acceptance_navigation.CandidateFailure("the intentional failure returned an unexpected indexed admission result")
         finally:
@@ -338,6 +365,7 @@ def main(argv):
     parser.add_argument("--source", type=Path)
     parser.add_argument("--go", default="go")
     parser.add_argument("--broker", type=scale.absolute_program)
+    parser.add_argument("--engine", action="store_true", help="use private gopls only for the oracle and run the embedded broker")
     parser.add_argument("--calibrate", action="store_true", help="measure repaired navigation using independent private gopls")
     parser.add_argument("--max-reference-load1", type=float, help="starting load limit before calibration of the recovery scenario")
     parser.add_argument("--recovery-plan", type=Path, help="frozen candidate and recovery budget JSON")
@@ -354,8 +382,12 @@ def main(argv):
         parser.error("--max-reference-load1 requires calibration and a nonnegative, finite load limit")
     if args.calibrate and (args.broker or args.recovery_plan or args.baseline) or not args.calibrate and not args.broker:
         parser.error("calibration takes only oracle inputs and indexed replay requires --broker")
+    if args.engine and args.calibrate:
+        parser.error("calibration runs the independent oracle without a candidate")
     result = {"status": "BLOCKED", "stage": "preflight", "control": args.control,
               "mode": "calibration" if args.calibrate else "indexed", "startedAt": datetime.now(timezone.utc).isoformat()}
+    if args.engine:
+        result["arm"] = acceptance_navigation.ENGINE_ARM
     try:
         with tempfile.TemporaryDirectory(prefix="si-control-") as directory:
             record_load = args.calibrate or args.recovery_plan is not None or args.baseline is not None
