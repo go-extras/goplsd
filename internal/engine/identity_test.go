@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -26,8 +27,25 @@ func TestEmbeddedBuildIdentity(t *testing.T) {
 
 	id := new(Factory).Identity()
 	c.Assert(id, qt.Contains, runtime.Version())
+	c.Assert(id, qt.Not(qt.Contains), "@(devel)")
 	c.Assert(id, qt.Contains, fmt.Sprintf("%x", h.Sum(nil)))
 	c.Assert(id, qt.Equals, Identity())
+}
+
+func TestLocalEngineReplacementsOmitTheirPath(t *testing.T) {
+	c := qt.New(t)
+	const gopls = "golang.org/x/tools/gopls"
+	dep := &debug.Module{Path: gopls, Version: "v0.25.0"}
+	deps := []*debug.Module{dep}
+	c.Assert(coreModuleIdentity(deps), qt.Equals, "embedded:"+gopls+"@v0.25.0")
+
+	dep.Replace = &debug.Module{Path: "../private/gopls"}
+	c.Assert(coreModuleIdentity(deps), qt.Equals, "embedded")
+	dep.Replace.Version = "(devel)"
+	c.Assert(coreModuleIdentity(deps), qt.Equals, "embedded")
+
+	dep.Replace = &debug.Module{Path: "example.org/fork/gopls", Version: "v0.25.0-fork.1"}
+	c.Assert(coreModuleIdentity(deps), qt.Equals, "embedded:example.org/fork/gopls@v0.25.0-fork.1")
 }
 
 func TestEmbeddedCacheMigration(t *testing.T) {
