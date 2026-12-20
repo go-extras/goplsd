@@ -73,6 +73,15 @@ and records the archive digest and fork versions. The driver checks the
 running broker's digest and editor count on both sides of each measured
 admission. Historical reports from Git builds retain their original
 revision and clean-tree checks.
+
+For each completed round the reducer checks both arms, including the
+ten-worktree controls. The reported CPU must equal the change in the
+process tree's CPU counters. The first answer must allow time for workspace
+readiness and the first verified query pair. All remaining pairs must fit
+in the admission time, and the admission and each concurrent background
+query must fit in the measured window. The same checks apply when freezing
+a new corpus budget.
+
 The reducer reports the idle-load gate separately from the numerical
 results. A recording without a frozen per-cell load limit leaves that
 gate blocked.
