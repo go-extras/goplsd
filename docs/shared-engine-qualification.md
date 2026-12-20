@@ -35,6 +35,14 @@ same round, divides the engine increment by the retained-gopls increment,
 and reports the median of those paired ratios. An invalid or missing pair
 leaves the median empty. The full mixed workload below has its own schedule.
 
+The qualification report lists `engineWork` for every completed engine
+trial by repeat and scenario, including ten-only controls. Each delta
+covers all worktrees during the interval, including background requests
+from the ten existing clients. A missing sample or a decrease in a
+cumulative counter makes the record invalid. Shared cores, retained
+entries and retained bytes can decrease, so the report gives both
+readings for these gauges. The CPU and first-answer limits stay fixed.
+
 For the Ptah boundary run, set `GOPLSD_QUALIFICATION_MANIFEST` to
 `research/qualification/shared-engine-ptah.json`. This manifest pins the
 original Ptah fixture by hash and requires Go 1.27.5 and private gopls

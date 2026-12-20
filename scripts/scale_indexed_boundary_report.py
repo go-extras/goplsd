@@ -14,6 +14,7 @@ import engine_corpus_budget
 import release
 import scale
 import scale_indexed_boundary as boundary
+import steady_admission
 
 
 ENGINE_CPU_LIMITS = {"identical": 0.50, "body": 0.50, "api": 1.00}
@@ -148,15 +149,26 @@ def summarize(raw):
     return result
 
 
-def verify_sessions(raw, rows, initial):
+def verified_engine_work(raw, rows, initial):
+    """Report broker-wide work between the two session checks, including the ten-only control."""
+    samples = []
     for row in rows:
         if not row["complete"] or row["arm"] != boundary.benchmark.ENGINE:
             continue
-        after = initial + int(row["scenario"] != "ten-only")
-        for field, count in (("serviceBefore", initial), ("serviceAfter", after)):
+        after_count = initial + int(row["scenario"] != "ten-only")
+        for field, count in (("serviceBefore", initial), ("serviceAfter", after_count)):
             state = boundary.benchmark.validate_engine_state(row.get(field), count)
             if raw["format"] == 2 and state.get("brokerSHA256") != raw["broker"]["sha256"]:
                 raise ValueError("the engine observation must identify the measured broker")
+        before, after = row["serviceBefore"], row["serviceAfter"]
+        samples.append({
+            "repeat": row["repeat"],
+            "scenario": row["scenario"],
+            "delta": steady_admission.work_delta(before, after),
+            "gaugesBefore": {key: before["work"][key] for key in steady_admission.GAUGES},
+            "gaugesAfter": {key: after["work"][key] for key in steady_admission.GAUGES},
+        })
+    return samples
 
 
 def verify_inputs(raw, oracle_path, backend_manifest):
@@ -266,7 +278,7 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
         raise ValueError("each observation must report a boolean completion status")
     if any(row["complete"] and ("failure" in row or "failurePhase" in row) for row in rows):
         raise ValueError("a completed observation cannot also report a failure")
-    verify_sessions(raw, rows, protocol["initialWorktrees"])
+    engine_work = verified_engine_work(raw, rows, protocol["initialWorktrees"])
     verify_answers(rows, answers, protocol, source["queries"])
     completed = sum(row.get("complete", False) for row in rows)
     cpu_limits, first_limit, budget = ENGINE_CPU_LIMITS, FIRST_ANSWER_LIMIT, None
@@ -288,6 +300,7 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
         "harnessSHA256": raw["harnessSHA256"],
         "cellsExpected": len(expected_cells),
         "cellsCompleted": completed,
+        "engineWork": engine_work,
         "referenceLoadGate": reference_load_gate(raw, rows, len(expected_cells)),
         "oracleAnswerGate": {"status": "PASS" if completed == len(expected_cells) else "BLOCKED"},
         "incrementalCPUGates": {
