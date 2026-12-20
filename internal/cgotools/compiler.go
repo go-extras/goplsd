@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -635,6 +636,9 @@ func (v *CompilerVerifier) carry(ctx context.Context, name string, call compiler
 // supported filesystems it can retain verified compiler observations while
 // the toolchain, input generations and search candidates remain unchanged.
 func (v *CompilerVerifier) Current(ctx context.Context, directory string, compiler []string) (bool, error) {
+	t0 := elapsed524()
+	log524("current", t0)
+	defer func() { log524("took", elapsed524()-t0) }()
 	workDir := compilerWorkDir(directory)
 	return compilerJournal.verify(ctx, directory, func(root *os.Root, names []string) (bool, error) {
 		var next *CompilerVerifier
@@ -672,6 +676,7 @@ func (v *CompilerVerifier) Current(ctx context.Context, directory string, compil
 }
 
 func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler []string, workDir string, next *CompilerVerifier) (bool, error) {
+	log524("records", len(names), elapsed524())
 	files := make(map[compilerFile]struct{})
 	var objectReplays []string
 	check := func(name string, deferReplay bool) (bool, error) {
@@ -722,6 +727,7 @@ func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler 
 			}
 		}
 	}
+	log524("unique files", len(files), elapsed524())
 	// Verify the file observations after all dependency lookups. The same
 	// file may have been selected by several compiler actions.
 	for file := range files {
@@ -733,6 +739,10 @@ func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler 
 }
 
 func (c compilerCall) currentSelection(ctx context.Context, compiler []string, workDir string, files map[compilerFile]struct{}) (bool, error) {
+	t0 := elapsed524()
+	defer func() {
+		log524("call", c.Assembly != nil, c.Link, c.Preprocessed != nil, len(c.Input), len(c.Dependencies), len(c.Generated), elapsed524()-t0)
+	}()
 	for _, file := range c.DriverTools {
 		files[file] = struct{}{}
 	}
@@ -828,4 +838,19 @@ func dependencyPath(dir, name string) string {
 		return filepath.Clean(name)
 	}
 	return filepath.Join(dir, name)
+}
+
+var diagFile524 *os.File
+var diag524Start = time.Now()
+
+func init() {
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		diagFile524, _ = os.CreateTemp("/tmp", "replay524-*.txt")
+	}
+}
+func elapsed524() int64 { return time.Since(diag524Start).Milliseconds() }
+func log524(a ...any) {
+	if diagFile524 != nil {
+		fmt.Fprintln(diagFile524, a...)
+	}
 }

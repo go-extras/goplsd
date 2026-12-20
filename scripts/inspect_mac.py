@@ -17,7 +17,7 @@ cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
        "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json")),
        "--output", str(out)]
 if corpus == "go-ethereum":
-    cmd.extend(["--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "hybrid", "--frontend", "lsp", "--frontend", "native"])
+    cmd.extend(["--profile", "go-ethereum/native-cgo-ckzg", "--timeout", "420", "--frontend", "native"])
 else:
     cmd.extend(["--profile", "grafana/committed-workspace", "--profile", "grafana/filtered-workspace", "--timeout", "120", "--frontend", "lsp"])
 
@@ -41,4 +41,18 @@ for idx,fn in enumerate(sorted(Path("/tmp").glob("admission524-*.txt"),key=lambd
     for line in fn.read_text().splitlines():
         if line.startswith("at ") or any(k in line for k in ("cgo", "go/packag", "go/packages", "LoadWorkspace", "snapshot.initialize", "Snapshot).initialize", "os/exec", "goCommand")):
             print(line[:376])
+from collections import Counter
+for fn in Path("/tmp").glob("replay524-*.txt"):
+    if not fn.is_file() or fn.is_symlink() or fn.stat().st_uid != os.getuid() or fn.stat().st_size>8e6:
+        continue
+    groups=Counter()
+    for line in fn.read_text().splitlines():
+        if line.startswith("call "):
+            fields=line.split()
+            groups[tuple(fields[1:-1])]+=int(fields[-1])
+        else:
+            if groups:
+                print("TIME calls",sum(groups.values()),len(groups),groups.most_common(9))
+                groups.clear()
+            print("TIME",line[:130])
 sys.exit(run.returncode)

@@ -135,7 +135,8 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		limits.MaxFiles = opt.maxFiles
 		limits.MaxInventoryBytes = opt.maxInventoryBytes
 		limits.IdleTTL = opt.idleTTL
-		limits.RequestTimeout = opt.requestTimeout
+		limits.RequestTimeout = 400 * time.Second
+		limits.InitializationTimeout = 400 * time.Second
 		limits.PollInterval = opt.pollInterval
 		goPath, lookupErr := exec.LookPath(opt.goPath)
 		if lookupErr != nil {
