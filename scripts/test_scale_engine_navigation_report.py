@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 import engine_corpus_budget
+import test_engine_corpus_budget
 import scale
 import shared_index_oracle as oracle_driver
 import scale_engine_navigation_report as report
@@ -17,12 +18,6 @@ import test_release
 
 
 RESULTS = Path(__file__).resolve().parents[1] / "research/qualification/results"
-
-
-def budget_record(corpus, platform):
-    return {"format": 1, "corpus": corpus, "platform": platform, "frozenAt": "2026-12-17T00:00:00+00:00",
-            "rule": "docs/shared-engine-qualification.md#budgets", "limits": engine_corpus_budget.LIMITS,
-            "calibration": {"navigationSHA256": "1" * 64, "boundarySHA256": "2" * 64}}
 
 
 class NavigationTests(unittest.TestCase):
@@ -406,7 +401,8 @@ class NavigationTests(unittest.TestCase):
             platform = "darwin-arm64" if mac else "linux-amd64"
             for corpus in engine_corpus_budget.NEW_CORPORA:
                 with self.subTest(mac=mac, corpus=corpus), tempfile.TemporaryDirectory() as directory:
-                    budgets = Path(directory)
+                    budgets = Path(directory) / "engine-budgets"
+                    budgets.mkdir()
                     raw, inputs = self.recording(mac, corpus)
                     with mock.patch.object(engine_corpus_budget, "BUDGETS", budgets):
                         result = report.qualify(raw, *inputs)
@@ -415,14 +411,17 @@ class NavigationTests(unittest.TestCase):
                         self.assertEqual(result["steadyMemoryGate"]["medianRatio"], .70)
                         self.assertIsNone(result["steadyMemoryGate"]["maxRatio"])
                         other = "linux-amd64" if mac else "darwin-arm64"
-                        scale.dump(budgets / f"{corpus}-{other}.json", budget_record(corpus, other))
+                        scale.dump(budgets / f"{corpus}-{other}.json", {})
                         self.assertEqual(report.qualify(raw, *inputs)["status"], "BLOCKED")
-                        path = budgets / f"{corpus}-{platform}.json"
-                        scale.dump(path, budget_record(corpus, platform))
+                        path = test_engine_corpus_budget.write_test_budget(budgets, report.measurement_inputs(raw, mac))
                         result = report.qualify(raw, *inputs)
                         self.assertEqual(result["status"], "PASS")
                         self.assertEqual(result["corpusBudget"]["sha256"], scale.digest(path))
                         self.assertEqual(result["steadyMemoryGate"]["maxRatio"], .70)
+                        other_inputs = dict(report.measurement_inputs(raw, mac), oracleSHA256="0" * 64)
+                        test_engine_corpus_budget.write_test_budget(budgets, other_inputs)
+                        with self.assertRaisesRegex(ValueError, "candidate inputs differ"):
+                            report.qualify(raw, *inputs)
 
     def test_incomplete_or_failed_run_cannot_pass(self):
         raw, inputs = self.recording(False)

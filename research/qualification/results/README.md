@@ -16,6 +16,17 @@ Filesystem caches are uncontrolled. The idle macOS batch retest enforces
 a starting load limit before each observation. Other workloads may run
 without a load limit. Raw files retain incomplete and failed observations.
 
+## Shared-engine baseline calibrations for #251
+
+The [eight compressed recordings](calibration-251/) support the four
+[Tailscale and Kubernetes budgets](../engine-budgets/) on Linux amd64 and
+macOS arm64. They come from `3fab2a94` and contain only `shared-gopls`
+observations. Each pair covers five navigation rounds and five sets of four
+boundary scenarios. These files preserve the original bytes after decompression,
+including the Go module build information and macOS kernel version recorded
+by the harness. See the [reproduction steps](../../../docs/shared-engine-qualification.md#corpora).
+The paired candidate measurements are separate.
+
 ## Evidence map
 
 | Workload | Platform | Raw observations | Validated reducer output |

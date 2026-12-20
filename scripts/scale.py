@@ -61,8 +61,12 @@ def digest(path):
 
 def read_manifest(path):
     """Parse a shared JSON manifest, refusing repeated fields and non-finite numbers."""
-    name = Path(path).name
+    path = Path(path)
+    return parse_manifest(path.read_text(encoding="utf-8"), path.name)
 
+
+def parse_manifest(data, name):
+    """Apply the same JSON checks to data already read for hashing."""
     def pairs(items):
         result = {}
         for key, value in items:
@@ -74,7 +78,7 @@ def read_manifest(path):
     def constant(value):
         raise ValueError(f"{name} contains the non-finite number {value}")
 
-    return json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=pairs, parse_constant=constant)
+    return json.loads(data, object_pairs_hook=pairs, parse_constant=constant)
 
 
 def manifest_entry_digests(path, collection="corpora"):

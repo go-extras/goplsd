@@ -275,16 +275,16 @@ tests excluded as in the base profile. Both API patches add a variadic
 parameter to the probed function, so every caller still builds while the
 package's export data changes.
 
-A new corpus has no historical threshold. Its gates use a budget frozen per
-corpus and platform in `research/qualification/engine-budgets/` before the
-candidate is timed on that corpus. The budget comes from a calibration
-that runs only the baseline arm: five saved ten-worktree observations and
-five ten-to-eleven rounds with `--arms shared-gopls`. The limits are the
-ratios in [Budgets](#budgets); the calibration records the baseline's
-memory, first answers and incremental CPU, so a later paired run shows
-whether its own baseline drifted. Without a budget for the recorded
-platform, both reducers leave the memory, first-answer and CPU gates
-BLOCKED.
+Freeze a separate budget for each new corpus and platform before timing the
+candidate. The [limits](#budgets) are fixed ratios. The calibration records
+the baseline's memory, first answers and incremental CPU so a later run can
+show whether its own baseline drifted.
+
+Run only `shared-gopls`. Record five saved ten-worktree observations and five
+complete sets of `ten-only`, `identical`, `body` and `api` boundary observations.
+Both recordings must use the same platform, pinned fixture, Go executable,
+private gopls binary and manifest, and oracle. The baseline does not start
+the broker. Its build can differ from the later candidate.
 
 ```sh
 python3 scripts/scale_steady_mix.py manifest tailscale --output "$work/tailscale.json"
@@ -299,7 +299,25 @@ python3 scripts/engine_corpus_budget.py tailscale --platform linux-amd64 \
   --output research/qualification/engine-budgets/tailscale-linux-amd64.json
 ```
 
-Commit the budget before timing the candidate on that corpus and platform.
+Preserve both JSON files exactly, including whitespace. The budget records
+the SHA-256 of each uncompressed file. The freezer accepts either plain JSON
+or a gzip file with the `.gz` suffix. For the Linux example above, store the
+controls alongside the budget using these names.
+
+```sh
+controls=research/qualification/results/calibration-251
+mkdir -p "$controls"
+gzip -nc "$calibration_nav" > "$controls/calib-tailscale-nav-linux-amd64.json.gz"
+gzip -nc "$calibration_boundary" > "$controls/calib-tailscale-boundary-linux-amd64.json.gz"
+```
+
+Check the controls for private data and commit them with the budget before
+timing the candidate. Keep the original freeze time. Both reducers rebuild
+the budget from those files and check the candidate's analysis inputs against
+the controls. A missing budget leaves the corresponding gates BLOCKED. If a
+committed budget lacks its controls or fails verification, reduction stops.
+To verify all four published pairs offline, run
+`(cd scripts && python3 -m unittest test_engine_corpus_budget.CorpusBudgetTests.test_all_four_original_budgets_reproduce)`.
 
 ## Mixed development schedule
 

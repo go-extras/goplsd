@@ -254,7 +254,7 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
     cpu_limits, first_limit, budget = ENGINE_CPU_LIMITS, FIRST_ANSWER_LIMIT, None
     if corpus in engine_corpus_budget.NEW_CORPORA:
         # A new corpus has no historical threshold; a missing budget blocks its verdict.
-        limits, budget = engine_corpus_budget.frozen_limits(corpus, raw["platform"])
+        limits, budget = engine_corpus_budget.frozen_limits(corpus, raw["platform"], inputs=raw)
         cpu_limits = dict.fromkeys(ENGINE_CPU_LIMITS) if limits is None else limits["incrementalCPU"]
         first_limit = None if limits is None else limits["firstCorrect"]
     result = {
