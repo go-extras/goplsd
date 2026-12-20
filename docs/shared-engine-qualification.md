@@ -391,6 +391,17 @@ across six calls before and six after the editor saves. Both arms use the
 same query, search count, seed, ranking checks and budgets. Freeze new
 answers for both arms. Results for the old query are a separate workload.
 
+On the pinned Ptah checkout, the fuzzy query `CompareWithDatabase`
+returned two different functions at rank 100 in 40 repeated calls to the
+private gopls oracle on Linux amd64. The first 99 matches were identical.
+The second Ptah probe now uses the literal substring
+`'CompareWithDatabase`. All 58 diagnostic calls returned the same 75 hits,
+with the function in `migration/schemadiff/database.go` first. The calls
+included checks before and after the editor saved changes. The schedule
+still has 1,200 searches across ten agents and ten minutes. Regenerate
+the Ptah freeze for both arms. The schedule digest includes the workload,
+so a recording for the fuzzy query cannot qualify the literal query.
+
 For `go_file_context`, gopls visits referenced files in map order.
 The harness compares the introduction and each file's package and
 declaration block exactly after normalizing paths. Only the order of
