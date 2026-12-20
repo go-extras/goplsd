@@ -43,6 +43,9 @@ func TestClangAssemblyProbe(t *testing.T) {
 				if n, err := probe.Write([]byte(chunk)); err != nil || n != len(chunk) {
 					t.Fatalf("write returned %d and %v", n, err)
 				}
+				if probe.possible && probe.pending != nil {
+					t.Fatal("kept preprocessor output after choosing object comparison")
+				}
 				if len(probe.pending) > maxAsmSuffix+3 {
 					t.Fatalf("retained %d bytes between writes", len(probe.pending))
 				}

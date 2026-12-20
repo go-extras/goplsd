@@ -71,6 +71,7 @@ func (p *clangAssemblyProbe) scan(buf []byte, final bool) {
 			return
 		}
 		if !plainAsm.Match(rest[:min(len(rest), maxAsmSuffix)]) {
+			p.pending = nil
 			p.possible = true
 			return
 		}
