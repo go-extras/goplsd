@@ -1,7 +1,7 @@
 """Tests for the shared-engine arm of the acceptance campaign (#341)."""
 
 from contextlib import redirect_stderr
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 from pathlib import Path
 import subprocess
@@ -555,14 +555,19 @@ class EngineSuiteTests(unittest.TestCase):
               patch.object(acceptance_suite.oracle, "main", side_effect=prepare),
               patch.object(acceptance_suite, "prepare_oracle", side_effect=capture),
               patch.object(acceptance_control.os, "getloadavg", return_value=(0, 0, 0), create=True),
+              patch.object(acceptance_control, "datetime") as clock,
               patch.object(acceptance_control, "run", side_effect=control) as run):
+            # The mocked control can start and finish in the same clock tick.
+            # Put calibration, freeze and replay strictly in order.
+            frozen_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+            clock.now.side_effect = [frozen_at + timedelta(seconds=i) for i in (-2, -1, 1, 2)]
             self.assertEqual(acceptance_suite.main(options + ["--calibrate", "--profile", profile, "--keep-prepared",
                                                              str(retained), "--output", str(calibration)]), 0)
             plan = load(calibration / "performance-plan.template.json")
             self.assertEqual(plan["arm"], "shared-engine")
             self.assertEqual(plan["backendSHA256"], scale.digest(oracle))
             self.assertEqual(plan["cells"][0]["identity"]["arm"], plan["arm"])
-            plan["frozenAt"] = datetime.now(timezone.utc).isoformat()
+            plan["frozenAt"] = frozen_at.isoformat()
             plan["cells"][0]["budget"].update(max={"firstCorrectAnswerMs": 100}, maxReferenceLoad1Before=1)
             plan["recoveryControls"][name].update(maxFirstCorrectAfterRestoreMs=120, maxReferenceLoad1Before=1)
             frozen = root / "frozen.json"
@@ -575,7 +580,8 @@ class EngineSuiteTests(unittest.TestCase):
                 self.assertTrue(cell.call_args.args[0].engine)
             result = load(root / "both/report.json")
             self.assertEqual(result["arm"], "shared-engine")
-            self.assertEqual(result["recoveryControls"][name]["status"], "FAIL")
+            self.assertEqual(result["recoveryControls"][name]["status"], "FAIL", result["recoveryControls"][name])
+            self.assertEqual(result["recoveryControls"][name]["reason"], "candidate error")
             self.assertEqual(run.call_count, 2)
             plan["cells"] = []
             for field in ("arm", "sdkSHA256", "backendSHA256", "candidateSHA256", "archiveSHA256"):
