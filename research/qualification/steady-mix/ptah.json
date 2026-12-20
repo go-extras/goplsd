@@ -17,7 +17,7 @@
     {"file": "migration/lint/analysis.go", "anchor": "type Finding ", "token": "Finding", "includeDeclaration": true},
     {"file": "internal/fsdurable/destination.go", "anchor": "type Destination ", "token": "Destination", "includeDeclaration": true}
   ],
-  "search": ["NewRootCommand", "CompareWithDatabase", "LoadConfig", "SelectBuilder", "CompareObjects", "ExpectAbsent"],
+  "search": ["NewRootCommand", "'CompareWithDatabase", "LoadConfig", "SelectBuilder", "CompareObjects", "ExpectAbsent"],
   "files": ["internal/cli/root/root.go", "core/query/query.go", "migration/schemadiff/diagnostics.go", "engine/comparison.go", "migration/lint/config.go", "internal/fsdurable/destination.go"],
   "packages": ["ptah.run/internal/cli/root", "ptah.run/core/query", "ptah.run/migration/schemadiff", "ptah.run/engine", "ptah.run/migration/lint"],
   "symbols": [

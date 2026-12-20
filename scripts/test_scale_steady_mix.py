@@ -1279,6 +1279,21 @@ class WorkloadFileTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "build manifest"):
                     mix.freeze_inputs(args, work, small)
 
+    def test_ptah_literal_search_requires_new_answers_without_rescheduling(self):
+        path = mix.oracle.BASE_MANIFEST.parents[1] / "qualification/steady-mix/ptah.json"
+        current = mix.load(path)
+        old = mix.load(path)
+        old["search"][1] = "CompareWithDatabase"
+        before, after = (steady_mix.schedule(item, 8675309, 10, 10) for item in (old, current))
+        self.assertEqual(before["events"], after["events"])
+        searches = [e for e in after["events"] if e["kind"] == "search"]
+        self.assertEqual(len(searches), 1200)
+        probe = next(e for e in searches if e["query"] == 1)
+        self.assertEqual(mix.text_request(current, probe, Path(".")),
+                         ("search:1", "go_search", {"query": "'CompareWithDatabase"}))
+        self.assertNotEqual(before["workloadSHA256"], after["workloadSHA256"])
+        self.assertNotEqual(before["scheduleSHA256"], after["scheduleSHA256"])
+
     def test_corpus_workloads_bind_the_frozen_pins_and_queries(self):
         repository = Path(__file__).resolve().parents[1]
         experiment = mix.load(repository / "research/shared-index/experiment.json")["corpora"]["ptah"]
