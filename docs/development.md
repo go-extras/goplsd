@@ -274,6 +274,14 @@ output, exit code and dependency list stay the same. A new or changed
 journal entry requires fresh verification. Repeated checks run at most four
 workers per compiler and join them before returning.
 
+On macOS, the verifier can replay up to four independent Clang
+preprocessing commands at once. Each must have a successful preprocessor
+observation, a single Clang frontend, and a named input, standard input,
+or a distinct cgo preamble in the private directory. Commands that restore
+generated work directories, replay objects, or check link plans remain
+serial. The verifier joins the batch on failure or cancellation and checks
+the observed files again before accepting the journal.
+
 See [cgo inputs](shared-engine-architecture.md#cgo-inputs) for the observation
 and cache rules.
 `TestEngineNativeDiagnosticsFollowEmbeddedFiles` (#395) starts a keeper while

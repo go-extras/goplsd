@@ -751,6 +751,10 @@ func (c compilerCall) currentSelection(ctx context.Context, compiler []string, w
 	if c.Fortran != nil {
 		return c.fortranCurrent(ctx, compiler, workDir, files)
 	}
+	return c.dependenciesCurrent(ctx, compiler, workDir)
+}
+
+func (c compilerCall) dependenciesCurrent(ctx context.Context, compiler []string, workDir string) (bool, error) {
 	if _, observed := dependencyFlags(c.Args, workDir); !observed && c.Assembly == nil {
 		return false, errors.New("invalid cgo compiler observation")
 	}

@@ -66,8 +66,7 @@ func (b *clangReaders) run(ctx context.Context, compiler []string, workDir strin
 	var errs [maxClangReaders]error
 	for i, call := range *b {
 		wg.Go(func() {
-			// Only Fortran replays can discover additional tracked files.
-			ok[i], errs[i] = call.currentSelection(ctx, compiler, workDir, nil)
+			ok[i], errs[i] = call.dependenciesCurrent(ctx, compiler, workDir)
 		})
 	}
 	wg.Wait()

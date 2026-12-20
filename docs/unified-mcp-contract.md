@@ -80,6 +80,12 @@ limits. A hybrid client that never uses a native tool or fallback holds no
 native context lease. Native access uses a saved-file keeper independent of
 editor sessions and their overlays.
 
+On macOS the embedded engine prepares the native keeper for a
+cgo-enabled hybrid profile within the initialization deadline. This
+profile has no indexed route. Release the startup lease before returning
+the binding. The same admission and request limits apply to subsequent
+calls, including any restart after idle eviction.
+
 Bracket the native read with the existing disk and binding checks. Convert
 the offset using input bytes from that checked worktree. Reject publication
 if the source revision, route authority, selected registration, or backend
