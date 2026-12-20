@@ -830,7 +830,9 @@ def campaign_oracle(argv):
         try:
             result = capture_campaign_oracle(args, spec, prepared, queries, go, Path(scratch).resolve())
         except (EOFError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-            result = {"status": "BLOCKED", "reason": str(error)}
+            import traceback
+            stages = [[(Path(x.filename).name, x.name, x.lineno) for x in traceback.extract_tb(exc.__traceback__)] for exc in (error, error.__cause__, error.__context__) if exc is not None]
+            result = {"status": "BLOCKED", "reason": str(error), "diag": stages}
     scale.dump(args.output, dict(result, corpus=source["corpus"], sourceRevision=source["revision"],
                                  queryCatalogSHA256=source["queryCatalogSHA256"], scopeSHA256=scale.digest(args.scope),
                                  queries=args.query, recordedAt=datetime.now(timezone.utc).isoformat()))
