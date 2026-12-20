@@ -674,6 +674,7 @@ func (v *CompilerVerifier) Current(ctx context.Context, directory string, compil
 func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler []string, workDir string, next *CompilerVerifier) (bool, error) {
 	files := make(map[compilerFile]struct{})
 	var objectReplays []string
+	var batch clangReaders
 	check := func(name string, deferReplay bool) (bool, error) {
 		data, _, err := safefs.ReadFile(ctx, root, name, maxCompilerRecord)
 		if err != nil {
@@ -691,12 +692,19 @@ func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler 
 			objectReplays = append(objectReplays, name)
 			return true, nil
 		}
+		for _, f := range call.DriverTools {
+			files[f] = struct{}{}
+		}
+		for _, f := range call.Dependencies {
+			files[f] = struct{}{}
+		}
 		if next.carry(ctx, name, call) {
-			for _, f := range call.DriverTools {
-				files[f] = struct{}{}
-			}
-			for _, f := range call.Dependencies {
-				files[f] = struct{}{}
+			return true, nil
+		}
+		if batch.canAdd(call, compiler, workDir) {
+			batch = append(batch, call)
+			if len(batch) == maxClangReaders {
+				return batch.run(ctx, compiler, workDir)
 			}
 			return true, nil
 		}
@@ -706,6 +714,9 @@ func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler 
 		if current, err := check(name, true); !current || err != nil {
 			return false, err
 		}
+	}
+	if current, err := batch.run(ctx, compiler, workDir); !current || err != nil {
+		return false, err
 	}
 	if len(objectReplays) != 0 {
 		// Check data generations cheaply before replaying objects. A
@@ -733,12 +744,6 @@ func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler 
 }
 
 func (c compilerCall) currentSelection(ctx context.Context, compiler []string, workDir string, files map[compilerFile]struct{}) (bool, error) {
-	for _, file := range c.DriverTools {
-		files[file] = struct{}{}
-	}
-	for _, file := range c.Dependencies {
-		files[file] = struct{}{}
-	}
 	if c.Link {
 		err := c.verifyLinkDriverPlan(ctx, compiler, workDir)
 		return err == nil, ctx.Err()
@@ -746,6 +751,10 @@ func (c compilerCall) currentSelection(ctx context.Context, compiler []string, w
 	if c.Fortran != nil {
 		return c.fortranCurrent(ctx, compiler, workDir, files)
 	}
+	return c.dependenciesCurrent(ctx, compiler, workDir)
+}
+
+func (c compilerCall) dependenciesCurrent(ctx context.Context, compiler []string, workDir string) (bool, error) {
 	if _, observed := dependencyFlags(c.Args, workDir); !observed && c.Assembly == nil {
 		return false, errors.New("invalid cgo compiler observation")
 	}

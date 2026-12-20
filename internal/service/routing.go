@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -109,7 +110,12 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	if specErr != nil {
 		return nil, specErr
 	}
-	if hybrid != nil && !spec.Indexed {
+	// A cold build for a macOS cgo profile can outlast an ordinary
+	// tool call. This profile has no indexed route, so initialize its
+	// embedded keeper under the connection's startup deadline.
+	nativeOnly := hybrid != nil && !spec.Indexed
+	warmCgo := initializing && s.embedded && runtime.GOOS == "darwin" && resolved.Profile.CGO == "1"
+	if nativeOnly && !warmCgo {
 		return hybrid, nil
 	}
 	var lease *manager.Lease
@@ -124,6 +130,14 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	binding := &checkedBinding{service: s, resolved: *resolved, lease: lease, indexed: spec.Indexed}
 	if err := binding.check(ctx); err != nil {
 		return nil, errors.Join(err, lease.Release(), s.manager.Remove(ctx, spec.Key))
+	}
+	if nativeOnly {
+		// The catalog holds no lease. Calls borrow their own checked
+		// lease, even when the keeper is still warm.
+		if err := lease.Release(); err != nil {
+			return nil, err
+		}
+		return hybrid, nil
 	}
 	if hybrid != nil {
 		hybrid.index = binding

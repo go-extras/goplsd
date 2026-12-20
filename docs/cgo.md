@@ -67,6 +67,13 @@ package. The package preflight records whether any selected package reports
 | MCP or LSP through `serve --backend … --backend-manifest …` | The qualified private gopls backend owns the Go session and runs cgo through the selected Go toolchain. | `native-gopls` for broker navigation results |
 | Hybrid through a private backend | The indexed admission is refused and the request is answered by the qualified private gopls session. | `native-gopls` |
 
+On macOS, a hybrid client using the embedded engine and a cgo-enabled
+profile starts the saved-file session during initialization. A cold build
+can take longer than a tool call allows. The client releases that first
+lease before it receives the catalog. Each call still uses the configured
+request deadline and verifies its inputs, even if the session is warm.
+An idle session can expire between calls.
+
 The saved-file index is intentionally narrower than the embedded engine. It
 publishes relocatable artifacts only for its qualified cgo-disabled scope.
 The embedded engine is the gopls core and accepts the same profile contract as
