@@ -860,7 +860,8 @@ def running_service(args, directory, environment, store, trace):
     with tempfile.TemporaryFile() as log, \
             scale_request_path.serve(options(args, store), directory, environment, log) as daemon, \
             trace.own(daemon.pid, "broker"):
-        yield daemon
+        with navigation.engine_lifetime(args, daemon, directory, environment, "ptah"):
+            yield daemon
 
 
 def profile_settings(tree, gowork, tests):
@@ -1056,7 +1057,7 @@ def refusal(peer, tree, query, frontend):
         code = (response.get("_meta") or {}).get(scale_indexed_mcp.ERROR_META, {}).get("code")
         refused = response.get("isError") is True and not payload.get("locations")
         rows[operation] = {"outcome": "REFUSED" if refused else "ACCEPTED", "errorCode": code,
-                           "fallback": payload.get("engine") == "native-gopls"}
+                           "fallback": payload.get("engine") in (navigation.NATIVE_ENGINE, navigation.EMBEDDED_ENGINE)}
     outcome = next(iter(rows.values()))
     if any(row != outcome for row in rows.values()):
         outcome = {"outcome": "MIXED", "errorCode": None, "fallback": any(row["fallback"] for row in rows.values())}
@@ -1887,14 +1888,13 @@ def parse_args(argv):
     for key, module in NESTED.items():
         parser.add_argument(f"--{module}-scope", dest=key + "_scope", type=Path, required=True,
                             help=f"scope.json of the prepared {module} profile, next to its preparation.json")
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    restart.add_candidate_options(parser)
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    restart.check_workspace_options(parser, args)
     return args
 
 
@@ -1912,9 +1912,8 @@ def main(argv):
             if problem is not None:
                 print(f"{Path(__file__).name}: error: {problem}", file=sys.stderr)
                 return 2
-            args.go = scale.resolve_go(scale.absolute_program(args.go))
-            args.manifest = args.manifest.resolve(strict=True)
-            run(args, work, result)
+            with restart.workspace_candidate(args, work, result):
+                run(args, work, result)
     except navigation.CandidateFailure as error:
         result.update(status="FAIL", reason=str(error))
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:

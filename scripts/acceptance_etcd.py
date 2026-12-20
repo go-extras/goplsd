@@ -1327,7 +1327,7 @@ def project_config(repository, base):
 @contextmanager
 def lifetime(args, directory, env, store, label):
     """One daemon over the shared runtime and store; logs go to --log-dir when it is given."""
-    log = (args.log_dir / f"broker-{label}.log").open("w+b") if args.log_dir else tempfile.TemporaryFile()
+    log = (args.log_dir / f"broker-{label}.log").open("x+b" if args.engine else "w+b") if args.log_dir else tempfile.TemporaryFile()
     options = SimpleNamespace(**vars(args), artifact_store=store)
     # A daemon that did not unlink its socket would pass for the new one.
     stale = restart.socket_identity(directory / "broker.sock")
@@ -1335,7 +1335,8 @@ def lifetime(args, directory, env, store, label):
         with scale_request_path.serve(options, directory, env, log) as daemon, trace.own(daemon.pid, "broker"):
             if stale is not None:
                 restart.await_rebind(directory / "broker.sock", stale, daemon, args.timeout)
-            yield daemon, trace
+            with navigation.engine_lifetime(args, daemon, directory, env, label):
+                yield daemon, trace
 
 
 # The scenarios.
@@ -2053,9 +2054,7 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("prepared", "scope", "oracle", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    restart.add_candidate_options(parser)
     parser.add_argument("--go", default="go")
     parser.add_argument("--budget", type=Path, help="frozen performance budget for this candidate")
     parser.add_argument("--log-dir", type=Path, help="keep the daemon logs of both lifetimes here")
@@ -2083,6 +2082,7 @@ def parse_args(argv):
         destination = getattr(args, name)
         if destination is not None and destination.resolve().is_relative_to(repository):
             parser.error(f"--{name.replace('_', '-')} must be outside the prepared checkout")
+    restart.check_workspace_options(parser, args)
     return args
 
 
@@ -2093,12 +2093,12 @@ def main(argv):
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               **({"mode": "calibration"} if args.calibrate else {"scenarios": {}})}
     try:
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
-        args.manifest = args.manifest.resolve(strict=True)
-        if args.log_dir:
-            args.log_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="si-etcd-") as directory:
-            run(args, Path(directory).resolve(), result)
+            work = Path(directory).resolve()
+            with restart.workspace_candidate(args, work, result):
+                if args.log_dir:
+                    args.log_dir.mkdir(parents=True, exist_ok=True)
+                run(args, work, result)
     except navigation.CandidateFailure as error:
         result.update(status="FAIL", reason=str(error))
     except restart.Blocked as error:
