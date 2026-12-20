@@ -62,6 +62,50 @@ func TestNavigateSavedRefusesConcurrentSaveAndDoesNotConnectMCP(t *testing.T) {
 	c.Assert(factory.snapshot().connects, qt.Equals, 0)
 }
 
+func TestClosingContextDuringStartupRejectsItsWaiters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		started := make(chan struct{})
+		factory := &fakeFactory{onOpen: func(ctx context.Context) error {
+			select {
+			case <-started:
+				return nil // Only a new acquisition may get here.
+			default:
+				close(started)
+				<-ctx.Done()
+				return ctx.Err()
+			}
+		}}
+		m := newTestManager(t, factory, nil)
+		spec := fixture(t, "closed-during-load")
+		ctx := t.Context()
+		wait := func(acquire func(context.Context, Spec, string, int64) (*Lease, error), client string) <-chan error {
+			result := make(chan error, 1)
+			go func() {
+				lease, err := acquire(ctx, spec, client, 0)
+				if lease != nil {
+					err = errors.Join(err, lease.Release())
+				}
+				result <- err
+			}()
+			return result
+		}
+		request := wait(m.AcquireForRequest, "hybrid")
+		<-started
+		attach := wait(m.AcquireInitialization, "second")
+		synctest.Wait()
+		c.Assert(m.Remove(ctx, spec.Key), qt.IsNil)
+		code(t, <-request, contract.CodeStaleGeneration)
+		code(t, <-attach, contract.CodeStaleGeneration)
+		c.Assert(factory.snapshot().opens, qt.Equals, 1)
+
+		lease, err := m.AcquireForRequest(ctx, spec, "fresh", 0)
+		c.Assert(err, qt.IsNil)
+		c.Assert(lease.Release(), qt.IsNil)
+		c.Assert(factory.snapshot().opens, qt.Equals, 2)
+	})
+}
+
 func TestAcquireForRequestCancelsAbandonedStartup(t *testing.T) {
 	c := qt.New(t)
 	started, stopped := make(chan struct{}), make(chan error, 1)

@@ -324,6 +324,10 @@ serves every entry that the contract marks missing.
 
 The opt-in `mcp --hybrid` route shares the indexed navigation implementation
 and borrows a native keeper only for an eligible fallback or native tool call.
+If an operator closes the context while the keeper is starting, requests
+and attachments already waiting for that keeper get `stale_generation`.
+A new attachment can recreate the context. A canceled caller that leaves
+a startup without waiters still allows the next caller to retry.
 If closing the request's client times out, the bridge retains the first
 cleanup timeout for shutdown. Later calls can still use the connection
 and acquire their own leases. Other release failures remain terminal.
