@@ -1085,7 +1085,7 @@ checks the running executable for each service lifetime and for an expected
 startup refusal.
 
 `scripts/acceptance_capacity.py` (#255) checks bounded overload with one
-owned daemon. A prepared profile, bound to its oracle in the same way,
+owned daemon per scenario. A prepared profile, bound to its oracle in the same way,
 must answer correctly at the start, during and after each scenario. Each
 answer must arrive within the default 30-second request budget without a
 transient retry. Small owned Git fixtures fill the configured capacity.
@@ -1160,6 +1160,23 @@ client that stops reading.
 python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \
   --oracle "$oracle" --main-modules 1 --broker "$broker" --backend "$backend" \
   --backend-manifest "$backend_manifest" --go "$go" --output "$result"
+```
+
+To check the standalone archive, use the same prepared profile and oracle.
+The oracle's private gopls and manifest identify the reference answers.
+Only the extracted broker serves the workload. For every selected scenario,
+`engineChecks` records the service name, phase and broker digest before
+the first client connects and after the last client disconnects. Both
+checks require the embedded engine and zero gopls descendants. The
+runner rechecks the ZIP, broker, reference tools and Go SDK before
+reporting a pass. These checks cover overload behavior, separate from
+the paired latency and memory measurements.
+
+```sh
+python3 scripts/acceptance_capacity.py --prepared "$prepared" --scope "$scope" \
+  --oracle "$oracle" --main-modules 1 --engine --archive "$archive" --sha256 "$expected" \
+  --oracle-backend "$backend" --oracle-backend-manifest "$backend_manifest" \
+  --go "$go" --output "$result"
 ```
 
 `scripts/acceptance_freshness.py` (#253) checks latest-answer freshness on

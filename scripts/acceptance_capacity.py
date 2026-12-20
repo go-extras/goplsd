@@ -655,7 +655,8 @@ class Scenarios:
         """Yield an owned daemon with the responsive profile attached and answering."""
         with restart.owned_runtime() as directory, runtime.Trace() as trace, \
                 daemon(self.args, directory, self.env, contexts, trace, self.bound.spec.get("maxInventoryBytes"),
-                       request_timeout) as proc, ExitStack() as stack:
+                       request_timeout) as proc, \
+                navigation.engine_lifetime(self.args, proc, directory, self.env, self.name), ExitStack() as stack:
             self.register(directory, self.root, responsive=True)
             responsive = self.client(stack, directory, self.root, responsive=True)
             if (code := responsive.open()) is not None:
@@ -1118,7 +1119,9 @@ def run(args, work, result):
                    "oversized-frame": scenarios.oversized_frame, "cold-start-retry": scenarios.cold_start_retry,
                    "multi-project-search": scenarios.multi_project_search}
         for name in args.scenario or SCENARIOS:
-            result["stage"] = name
+            result["stage"] = scenarios.name = name
+            if args.engine:
+                start = len(args.engine_checks)
             try:
                 result["scenarios"][name] = methods[name]()
             except navigation.CandidateFailure as error:
@@ -1126,19 +1129,23 @@ def run(args, work, result):
             except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
                     subprocess.SubprocessError) as error:
                 result["scenarios"][name] = {"status": "BLOCKED", "reason": scale.failure_reason(error)}
+            row = result["scenarios"][name]
+            if args.engine and row["status"] == "PASS":
+                expected = [{"service": name, "phase": phase, "engine": "embedded", "backendProcesses": [],
+                             "candidateSHA256": args.candidate_sha256} for phase in ("start", "finish")]
+                if args.engine_checks[start:] != expected:
+                    row.update(status="BLOCKED", reason="missing or inconsistent engine lifetime checks")
     result.update(checkout=bound.observed, corpus=bound.source["corpus"], sourceRevision=bound.source["revision"],
                   scopeSHA256=scale.digest(args.scope), oracleSHA256=scale.digest(args.oracle),
                   candidateSHA256=scale.digest(args.broker), system=runtime.observed_system(args.go, bound.repository),
                   limits={"defaultContexts": DEFAULT_CONTEXTS, "raisedContexts": args.raised_contexts})
 
 
-def main(argv):
+def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("prepared", "scope", "oracle", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    restart.add_candidate_options(parser)
     parser.add_argument("--main-modules", type=int, required=True, help="main modules the responsive profile selects")
     parser.add_argument("--raised-contexts", type=int, default=12, help="the recorded raised --max-contexts value")
     parser.add_argument("--scenario", choices=SCENARIOS, action="append")
@@ -1152,13 +1159,19 @@ def main(argv):
     if "cold-start-retry" in (args.scenario or SCENARIOS) and args.timeout < INITIALIZATION_SECONDS + 60:
         parser.error(f"cold-start-retry needs --timeout of at least {INITIALIZATION_SECONDS + 60} seconds, "
                      "so the client outwaits the initialization deadline")
-    args.go = scale.resolve_go(scale.absolute_program(args.go))
-    args.manifest = args.manifest.resolve(strict=True)
+    restart.check_workspace_options(parser, args)
     args.frontend, args.extended, args.mode = "indexed", False, "wall"
+    return args
+
+
+def main(argv):
+    args = parse_args(argv)
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(), "scenarios": {}}
     try:
         with tempfile.TemporaryDirectory(prefix="si-capacity-") as directory:
-            run(args, Path(directory).resolve(), result)
+            work = Path(directory).resolve()
+            with restart.workspace_candidate(args, work, result):
+                run(args, work, result)
         result.update(status=restart.reduce(result["scenarios"]), stage="complete")
     except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
             subprocess.SubprocessError) as error:
