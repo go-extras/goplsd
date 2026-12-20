@@ -169,6 +169,32 @@ hold it identically, and reads that package's analyzer results instead of
 running the analyzers again; the measurements are in the
 [architecture page](shared-engine-architecture.md#shared-analysis).
 
+With package sharing and zero diagnostics delay, a single Go edit first
+checks the narrowest workspace package containing the open file. Completion
+can reuse the result while the server checks the rest of the workspace.
+The priority check uses the same concurrency limit as full diagnostics
+and publishes no results of its own. A nonzero delay already has an early
+diagnostics pass. In either case, a type check can reuse completed parses
+of unchanged files without starting a worker for each one.
+
+An in-source line directive can change the name or position reported by
+the Go parser. Files that might contain one stay local to their checkout.
+A double-slash directive must start at the beginning of a line, so a
+mention in a quoted message or after a comment prefix no longer prevents
+the package and its importers from sharing. Block directives can start
+inside a line and still require the local path.
+
+On Linux, two sibling worktrees can use the same initial package list
+when the source driver, build settings, SDK and module cache agree. The
+first load must have a stable tree before and after the go command. The
+second checkout needs matching relative names and contents, including
+embedded data. Up to eight ordinary Go files may differ after the package
+and imports if their build directives also match. Each session still
+parses and checks its own changes. Local replacements, cgo, overlays,
+symlinks, incomplete observations and ambiguous changes fall back to a
+local load. The comparison is limited to 16,384 entries and 64 MiB in
+total, with a 4 MiB limit on individual files.
+
 The shared engine can run the keeper's independent package
 check during initialization for a watched pure-Go module with `GOWORK=off`.
 This requires a core that confirms a complete, error-free source list for

@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/sys/unix"
+	"golang.org/x/tools/gopls/goplsdengine"
 
 	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -27,40 +29,66 @@ type sourceVerifier struct {
 type sourceRoot struct {
 	path        string
 	moduleCache bool
+	checkout    bool
 }
 
 type sourceDigest struct {
 	inputs, fence [sha256.Size]byte
+	files         sourceFiles
 }
+
+type sourceFiles map[string][sha256.Size]byte
 
 type sourceScan struct {
 	observation *watch.Observation[sourceDigest]
 	users       int
 }
 
-func enableSourceVerification(core any) {
-	if c, ok := core.(interface {
-		SetSourceVerifier(func(context.Context, string, string, string) (inputs, fence [sha256.Size]byte, ok bool))
-	}); ok {
-		v := &sourceVerifier{scans: make(map[sourceRoot]*sourceScan)}
-		c.SetSourceVerifier(v.verify)
+func enableSourceVerification(core *goplsdengine.Engine) {
+	v := &sourceVerifier{scans: make(map[sourceRoot]*sourceScan)}
+	if runtime.GOOS == "linux" {
+		core.SetModuleVerifier(v.verifyModule, readModuleSource)
+		return
 	}
+	core.SetSourceVerifier(v.verify)
 }
 
 // verify runs on cold module loads only. A complete walk also sees
 // directories that didn't contain packages last time, missing modules
 // that became available, and new files selected by embed patterns.
 func (v *sourceVerifier) verify(ctx context.Context, root, sdk, modcache string) (inputs, fence [sha256.Size]byte, ok bool) {
+	sum, _, ok := v.verifyAll(ctx, root, sdk, modcache, false)
+	return sum.inputs, sum.fence, ok
+}
+
+func readModuleSource(ctx context.Context, root, name string) ([]byte, bool) {
+	if !filepath.IsLocal(name) || ctx.Err() != nil {
+		return nil, false
+	}
+	r, err := safefs.OpenRoot(root)
+	if err != nil {
+		return nil, false
+	}
+	data, _, err := safefs.ReadFile(ctx, r, name, 1<<20)
+	return data, r.Close() == nil && err == nil
+}
+
+func (v *sourceVerifier) verifyModule(ctx context.Context, root, sdk, modcache string) ([32]byte, [32]byte, [32]byte, map[string][32]byte, bool) {
+	sum, external, ok := v.verifyAll(ctx, root, sdk, modcache, true)
+	return sum.inputs, sum.fence, external, sum.files, ok
+}
+
+func (v *sourceVerifier) verifyAll(ctx context.Context, root, sdk, modcache string, collect bool) (sourceDigest, [sha256.Size]byte, bool) {
 	var zero [sha256.Size]byte
 	goPath, err := exec.LookPath("go")
 	if err != nil || goPath != filepath.Join(sdk, "bin", "go") {
-		return zero, zero, false
+		return sourceDigest{}, zero, false
 	}
-	scopes := [...]sourceRoot{{path: root}, {path: sdk}, {path: modcache, moduleCache: true}}
+	scopes := [...]sourceRoot{{path: root, checkout: collect}, {path: sdk}, {path: modcache, moduleCache: true}}
 	for _, scope := range scopes {
 		path := scope.path
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == "/" {
-			return zero, zero, false
+			return sourceDigest{}, zero, false
 		}
 	}
 	// Enroll simultaneous loads in the common SDK and module-cache
@@ -81,16 +109,26 @@ func (v *sourceVerifier) verify(ctx context.Context, root, sdk, modcache string)
 	}
 	workers.Wait()
 	if scan.Err() != nil || !selfContainedModule(ctx, root) {
-		return zero, zero, false
+		return sourceDigest{}, zero, false
 	}
 	h, guard := sha256.New(), sha256.New()
 	for _, sum := range results {
 		h.Write(sum.inputs[:])
 		guard.Write(sum.fence[:])
 	}
-	h.Sum(inputs[:0])
-	guard.Sum(fence[:0])
-	return inputs, fence, true
+	sum := sourceDigest{files: results[0].files}
+	h.Sum(sum.inputs[:0])
+	guard.Sum(sum.fence[:0])
+	// A sibling has its own checkout identity. The SDK and module
+	// cache, including lookup candidates, must still match exactly.
+	var external [sha256.Size]byte
+	if sum.files != nil {
+		h.Reset()
+		h.Write(results[1].inputs[:])
+		h.Write(results[2].inputs[:])
+		h.Sum(external[:0])
+	}
+	return sum, external, true
 }
 
 // Local replacements can put candidate import providers outside all
@@ -146,6 +184,7 @@ func (v *sourceVerifier) observe(ctx context.Context, path sourceRoot) (sourceDi
 }
 
 type sourceTree struct {
+	files sourceFiles
 	sourceTraversal
 	h, guard    hash.Hash
 	moduleCache bool
@@ -178,6 +217,9 @@ func directoryDigest(ctx context.Context, scope sourceRoot) (sourceDigest, error
 		guard:       sha256.New(),
 		moduleCache: scope.moduleCache,
 	}
+	if scope.checkout {
+		tree.files = make(sourceFiles)
+	}
 	tree.write([]byte(path), &root, -1)
 	if !tree.walk(ctx, unix.AT_FDCWD, path, &root, 0) {
 		return sum, os.ErrInvalid
@@ -186,6 +228,7 @@ func directoryDigest(ctx context.Context, scope sourceRoot) (sourceDigest, error
 	if err != nil || p != path {
 		return sum, os.ErrInvalid
 	}
+	sum.files = tree.files
 	tree.h.Sum(sum.inputs[:0])
 	tree.guard.Sum(sum.fence[:0])
 	return sum, nil
@@ -217,7 +260,7 @@ func (t *sourceTree) write(name []byte, st *unix.Stat_t, depth int) {
 	t.h.Write(name)
 }
 
-func sameDirectory(a, b *unix.Stat_t) bool {
+func sameSourceStat(a, b *unix.Stat_t) bool {
 	return a.Dev == b.Dev && a.Ino == b.Ino && a.Mode == b.Mode && a.Size == b.Size && a.Mtim == b.Mtim && a.Ctim == b.Ctim
 }
 
@@ -235,10 +278,10 @@ func (t *sourceTree) walk(ctx context.Context, parent int, name string, want *un
 	f := sourceHandle(fd, name)
 	var st unix.Stat_t
 	ok := (depth != 0 || sourceFilesystem(fd)) &&
-		unix.Fstat(fd, &st) == nil && sameDirectory(&st, want) &&
+		unix.Fstat(fd, &st) == nil && sameSourceStat(&st, want) &&
 		t.read(ctx, f, fd, want, depth) &&
-		unix.Fstat(fd, &st) == nil && sameDirectory(&st, want) &&
-		unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && sameDirectory(&st, want)
+		unix.Fstat(fd, &st) == nil && sameSourceStat(&st, want) &&
+		unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && sameSourceStat(&st, want)
 	t.buffer[0] = 0
 	t.h.Write(t.buffer[:1])
 	return f.Close() == nil && ok
