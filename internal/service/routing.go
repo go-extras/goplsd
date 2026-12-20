@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -110,6 +111,19 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 		return nil, specErr
 	}
 	if hybrid != nil && !spec.Indexed {
+		// On macOS a cold cgo build can outlast an ordinary tool call.
+		// This profile has no indexed route. Start the selected keeper
+		// inside the connection's initialization deadline and release the
+		// lease immediately. Calls still borrow their own checked lease.
+		if initializing && runtime.GOOS == "darwin" && resolved.Profile.CGO == "1" {
+			warm, err := s.manager.AcquireInitialization(ctx, spec, clientID, 0)
+			if err != nil {
+				return nil, err
+			}
+			if err := warm.Release(); err != nil {
+				return nil, err
+			}
+		}
 		return hybrid, nil
 	}
 	var lease *manager.Lease
