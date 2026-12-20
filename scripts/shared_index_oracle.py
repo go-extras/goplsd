@@ -858,6 +858,19 @@ def campaign_oracle(argv):
     return 0 if result["status"] == "PASS" else 1
 
 
+def allow_workspace_startup(args, corpus, spec):
+    """Match the broker startup budget to the cold Grafana semantic check."""
+    import acceptance_profiles
+
+    if (args.frontend in {"native", "lsp"} and args.max_reference_load1 is None
+            and not spec.get("warmRepeats")
+            and acceptance_profiles.mac_grafana_workspace(corpus, spec.get("profileID"), spec["target"])):
+        if args.timeout > 120:
+            args.service_initialization_timeout = min(360, args.timeout)
+        if args.timeout > 30:
+            args.service_request_timeout = min(360, args.timeout)
+
+
 def campaign_replay(argv):
     import acceptance_guard
     import acceptance_navigation
@@ -913,6 +926,7 @@ def campaign_replay(argv):
         refusal_codes = spec.get(args.frontend + "Refusals", {}) if args.frontend in ("indexed", "hybrid") else {}
         admission = spec.get("indexedAdmission") if args.frontend == "indexed" else None
         refusal_queries = []
+        allow_workspace_startup(args, source["corpus"], spec)
         if refusal_codes:
             if args.frontend == "indexed" and refusal_codes.keys() & expected["answers"].keys():
                 raise ValueError("a frozen query cannot be both positive and refused in the same profile")
@@ -995,6 +1009,10 @@ def campaign_replay(argv):
         result = {"status": "BLOCKED", "reason": str(error)}
     if args.engine:
         result["arm"] = acceptance_navigation.ENGINE_ARM
+    if getattr(args, "service_initialization_timeout", None):
+        result["serviceInitializationTimeoutSeconds"] = args.service_initialization_timeout
+    if getattr(args, "service_request_timeout", None):
+        result["serviceRequestTimeoutSeconds"] = args.service_request_timeout
     scale.dump(args.output, dict(result, frontend=args.frontend, nativeOracleSHA256=scale.digest(args.oracle),
                                  runtime=trace.record() if trace else None, **reference))
     return 0 if result["status"] == "PASS" else 1

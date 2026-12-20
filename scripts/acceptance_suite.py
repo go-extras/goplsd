@@ -234,8 +234,8 @@ def unpack_candidate(args, work):
 
 def profile_options(args, host, name):
     """Allow a cold Grafana workspace graph and private oracle to finish on Apple silicon."""
-    if (getattr(args, "default_deadline", False) and host == "darwin/arm64"
-            and name in {"grafana/committed-workspace", "grafana/filtered-workspace"}):
+    if (getattr(args, "default_deadline", False)
+            and acceptance_profiles.mac_grafana_workspace(*name.split("/"), host)):
         return SimpleNamespace(**(vars(args) | {"timeout": 360}))
     return args
 

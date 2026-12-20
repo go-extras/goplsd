@@ -61,6 +61,8 @@ serve uses the embedded gopls core and shares package analysis by default.
 selects the private backend explicitly. --go PATH and --config-dir PATH select
 the SDK and registry. --no-artifact-store disables persistent artifacts.
 --max-inventory-bytes sets the per-context inventory budget in bytes.
+--initialization-timeout sets the cold startup budget (default 2m).
+--request-timeout sets the per-request budget (default 30s).
 daemon --help describes optional login services.
 Documentation: https://github.com/go-extras/goplsd/tree/master/docs
 `
@@ -79,7 +81,7 @@ type options struct {
 	revision                                                                                                    uint64
 	maxInventoryBytes                                                                                           int64
 	offset, limit, maxBackends, maxContexts, maxInitializing, maxPending, maxConcurrent, maxFiles               int
-	idleTTL, requestTimeout, pollInterval                                                                       time.Duration
+	idleTTL, requestTimeout, initializationTimeout, pollInterval                                                time.Duration
 }
 
 func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, build version.Info) int {
@@ -135,6 +137,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		limits.MaxFiles = opt.maxFiles
 		limits.MaxInventoryBytes = opt.maxInventoryBytes
 		limits.IdleTTL = opt.idleTTL
+		limits.InitializationTimeout = opt.initializationTimeout
 		limits.RequestTimeout = opt.requestTimeout
 		limits.PollInterval = opt.pollInterval
 		goPath, lookupErr := exec.LookPath(opt.goPath)
@@ -297,6 +300,7 @@ func parse(operation string, args []string) (options, error) {
 	fs.IntVar(&opt.maxConcurrent, "max-concurrent", 8, "maximum dispatched requests")
 	fs.IntVar(&opt.maxFiles, "max-files", 100000, "maximum inventory files per context")
 	if operation == "serve" {
+		fs.DurationVar(&opt.initializationTimeout, "initialization-timeout", manager.DefaultOptions().InitializationTimeout, "context and client initialization budget")
 		fs.Int64Var(&opt.maxInventoryBytes, "max-inventory-bytes", manager.DefaultOptions().MaxInventoryBytes, "maximum inventory bytes per context")
 	}
 	fs.DurationVar(&opt.idleTTL, "idle-ttl", 5*time.Minute, "unleased keeper TTL")
@@ -325,6 +329,9 @@ func parse(operation string, args []string) (options, error) {
 				opt.maxInitializing = min(opt.maxContexts, shared.MaxInitializations)
 			}
 		}
+	}
+	if operation == "serve" && opt.initializationTimeout <= 0 {
+		return opt, errors.New("--initialization-timeout must be positive")
 	}
 	if operation == "serve" && (opt.maxInventoryBytes <= 0 || opt.maxInventoryBytes == math.MaxInt64) {
 		return opt, errors.New("--max-inventory-bytes must be positive and below the maximum signed 64-bit integer")
