@@ -145,7 +145,7 @@ func (c compilerCall) inspectTranslationUnit(ctx context.Context, compiler []str
 		io.Writer
 		needsObject() bool
 	} = &assemblyProbe{}
-	if runtime.GOOS == "darwin" && c.clangC() {
+	if runtime.GOOS == "darwin" && c.clangC(compiler) {
 		source = &clangAssemblyProbe{}
 	}
 	digest, diagnostic := sha256.New(), sha256.New()

@@ -72,18 +72,47 @@ func TestClangCRequiresOneFrontend(t *testing.T) {
 		{"-Wa,-I/usr/include f.c", false},
 		{"-Xclang f.c", false},
 		{"-fplugin=test f.c", false},
+		{"-fpass-plugin=test.dylib f.c", false},
+		{"--config=compiler.cfg f.c", false},
+		{"-mllvm -load test.dylib f.c", false},
 		{"@file f.c", false},
 	} {
 		call.Args = strings.Fields(row.argv)
-		if got := call.clangC(); got != row.eligible {
+		if got := call.clangC([]string{"/usr/bin/clang"}); got != row.eligible {
 			t.Fatalf("%s, got %t", row.argv, got)
 		}
 	}
 	call.Args = []string{"f.c"}
 	for _, tools := range [][]compilerFile{nil, {{Physical: "/usr/bin/cc1"}}, {{Physical: "/usr/bin/clang"}, {Physical: "/usr/bin/as"}}} {
 		call.DriverTools = tools
-		if call.clangC() {
+		if call.clangC([]string{"/usr/bin/clang"}) {
 			t.Fatal("unexpectedly eligible driver")
+		}
+	}
+}
+
+func TestClangConfiguredOptions(t *testing.T) {
+	call := compilerCall{
+		DriverPlan: true, DriverTools: []compilerFile{{Physical: "/usr/bin/clang"}},
+		Args: []string{"-c", "file.c"},
+	}
+	for _, row := range []struct {
+		command  string
+		eligible bool
+	}{
+		{"clang -isysroot /SDK -O2", true},
+		{"clang -Xclang -load -Xclang pass.dylib", false},
+		{"clang -fpass-plugin=pass.dylib", false},
+		{"clang -fplugin=pass.dylib", false},
+		{"clang -Xassembler -I", false},
+		{"clang -Wa,-I.", false},
+		{"clang -xc++", false},
+		{"clang @driver.rsp", false},
+		{"clang --config=local.cfg", false},
+		{"", false},
+	} {
+		if got := call.clangC(strings.Fields(row.command)); got != row.eligible {
+			t.Errorf("CC %q, got %t, want %t", row.command, got, row.eligible)
 		}
 	}
 }

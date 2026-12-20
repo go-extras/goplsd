@@ -10,15 +10,22 @@ import (
 // Use the narrower test only for C actions with a single observed
 // Clang frontend. Separate assemblers, plugins and other languages
 // retain the original object comparison.
-func (c compilerCall) clangC() bool {
+func (c compilerCall) clangC(compiler []string) bool {
 	if !c.DriverPlan || len(c.DriverTools) != 1 || filepath.Base(c.DriverTools[0].Physical) != "clang" ||
 		len(c.Args) == 0 || (c.source() != "-" && filepath.Ext(c.source()) != ".c") {
 		return false
 	}
-	for _, arg := range c.Args {
+	// command prepends options from CC to the individual action flags.
+	return len(compiler) != 0 && plainClangOptions(compiler[1:]) && plainClangOptions(c.Args)
+}
+
+func plainClangOptions(args []string) bool {
+	for _, arg := range args {
 		if strings.HasPrefix(arg, "-Wa,") || strings.HasPrefix(arg, "-Xassembler") ||
 			strings.HasPrefix(arg, "-Xclang") || strings.HasPrefix(arg, "-fplugin") ||
-			strings.HasPrefix(arg, "@") || (strings.HasPrefix(arg, "-x") && arg != "-xc") {
+			strings.HasPrefix(arg, "-fpass-plugin") || strings.HasPrefix(arg, "-mllvm") ||
+			strings.HasPrefix(arg, "--config") || strings.HasPrefix(arg, "@") ||
+			(strings.HasPrefix(arg, "-x") && arg != "-xc") {
 			return false
 		}
 	}
