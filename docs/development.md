@@ -2959,6 +2959,22 @@ backend's negotiated file-watch subscription remains a separate input fence;
 its post-backend-current poll diffs the same retained observation instead of
 walking the identical scope independently.
 
+For a single in-place Linux save, the directory events must all name
+one file and the fanotify events must identify its recorded inode.
+Only a settled private observation can advance. The broker rejects
+aliases, hard links, provider discovery, shallow roots and files larger
+than 1 MiB on this path. It charges the other files against the byte
+limit, hashes the changed file under a read lease, copies the previous
+inventory, and computes the same revision as a fresh walk. The other
+opens, root bindings and mount table still need their usual checks.
+Any uncertainty discards the journal. `SnapshotJournal.Current` keeps
+its unchanged-only contract. On a supported Linux filesystem,
+exercise the save and fallback paths with this command.
+
+```sh
+go test ./internal/watch -run '^TestCheckoutSave' -bench '^BenchmarkCheckoutSave$'
+```
+
 The Linux file journals share a fanotify group. Journals that track at
 least one common file take turns revalidating pending opens so they can
 distinguish their own verification reads. Waiting consumes the request's

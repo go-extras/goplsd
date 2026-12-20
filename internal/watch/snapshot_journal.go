@@ -9,8 +9,8 @@ import (
 const checkoutProofCohortWindow = 5 * time.Millisecond
 
 // SnapshotJournal is a fail-closed kernel observation established around a
-// complete inventory scan. It proves only that no selected filesystem change
-// has been reported since that scan; it never reconstructs changed content.
+// complete inventory scan. Current only proves that no selected change has
+// been reported. A private observation can also re-read a proven save.
 type SnapshotJournal struct {
 	platform *platformSnapshotJournal
 }
@@ -119,8 +119,14 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 		return Snapshot{}, context.Canceled
 	}
 	if s.journal != nil {
-		current, err := s.journal.Current(ctx)
+		updated, current, err := s.journal.platform.observe(ctx, s.options, s.previous)
 		if err == nil && current {
+			if updated.Entries != nil {
+				s.previous = updated
+				if s.onScan != nil {
+					s.onScan(updated)
+				}
+			}
 			return s.previous, nil
 		}
 		if closeErr := s.journal.Close(); closeErr != nil {

@@ -444,17 +444,26 @@ directory and file coverage remains complete and it has observed no selected
 change, queue overflow, watch loss, mount change, or binding change. For a
 symbolic link, the journal also watches every directory that the link passes. A
 link that leaves the checkout's read roots ends the journal. The
-journal proves only the absence of a selected change since the baseline scan;
-it never reconstructs changed content. An open without a change event is not
-a change: the request verifies each opened file's recorded content under a
-read lease, at most 64 files at a time, and verifies again any file opened
-while it works. Reading many checkout files, as a build, a search or an
-editor does, therefore costs a check of those files rather than a traversal.
+public journal only proves the absence of changes.
+
+A retained observation can also refresh one regular file of up to 1 MiB
+after an in-place save. Linux must report a single name through inotify
+and the corresponding inode through fanotify. The broker reads that file
+under a fresh lease, checks the remaining coverage, and computes a new
+revision. Replacement by rename, ambiguous names, another changed file
+or lost events still require a complete scan.
+
+For opens without a change event, the request verifies each opened
+file's recorded content under a read lease, at most 64 files at a time.
+It checks a file again if it was reopened during verification.
+A build, search or editor that reads many checkout files therefore incurs
+only the cost of checking those files.
 The verification budget covers the initial set of opened files plus one
 retry per watched file in total, with a minimum budget of 64. Exhausting
-that budget, a change event, a lost lease or a content difference forces a
-complete scan. If Linux cannot remove 4,096 file marks from a shared
-fanotify group after paths move, the broker invalidates the remaining
+that budget, a change during verification, a lost lease or a content
+difference forces a complete scan. If Linux cannot remove 4,096 file
+marks from a shared fanotify group after paths move, the broker
+invalidates the remaining
 journals and closes the group immediately. Their next checks rescan the
 affected scopes. Unsupported filesystems and every coverage or validation
 failure fall back to a complete worktree traversal.
