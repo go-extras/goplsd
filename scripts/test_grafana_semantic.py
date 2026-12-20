@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import acceptance_runtime
 import acceptance_suite as suite
 import scale_request_path
 import shared_index_oracle as oracle
@@ -42,11 +43,14 @@ class SemanticDeadlines(unittest.TestCase):
                 self.assertEqual(suite.profile_options(args, "darwin/arm64", name).timeout, seconds)
 
     def test_workspace_startup_reaches_only_cold_native_mcp_and_editor(self):
-        def run(*, engine=False, corpus="grafana", name="committed-workspace", target="darwin/arm64",
+        def run(*, engine=False, corpus="grafana", name="committed-workspace", host="darwin/arm64",
                 timeout=360, frontend="lsp", warm=0, maximum=None):
             options = SimpleNamespace(backend="gopls", broker="goplsd", manifest="backend.json", go="go",
                                       engine=engine, frontend=frontend, timeout=timeout, max_reference_load1=maximum)
-            oracle.allow_workspace_startup(options, corpus, dict(profileID=name, target=target, warmRepeats=warm))
+            # Both macOS Grafana workspaces analyze a frozen Linux graph.
+            spec = dict(profileID=name, target="linux/amd64", warmRepeats=warm)
+            with patch.object(acceptance_runtime, "host_target", return_value=host):
+                oracle.allow_workspace_startup(options, corpus, spec)
             return scale_request_path.serve_command(options, Path("runtime"))
 
         for arm in (True, False):
@@ -61,7 +65,7 @@ class SemanticDeadlines(unittest.TestCase):
         self.assertNotIn("--initialization-timeout", run(timeout=90))
         self.assertIn("90s", run(timeout=90))
         for kw in (dict(frontend="indexed"), dict(frontend="hybrid"), dict(maximum=1.5), dict(warm=8),
-                   dict(target="linux/amd64"), dict(name="logger-module"), dict(corpus="other"), dict(timeout=12)):
+                   dict(host="linux/amd64"), dict(name="logger-module"), dict(corpus="other"), dict(timeout=12)):
             with self.subTest(**kw):
                 command = run(**kw)
                 self.assertNotIn("--initialization-timeout", command)

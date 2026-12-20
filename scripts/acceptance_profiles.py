@@ -10,6 +10,7 @@ import sys
 import time
 
 import acceptance_guard
+import acceptance_runtime
 import oracle_test_scope
 import scale
 import shared_index_oracle as oracle
@@ -220,8 +221,9 @@ def prepare_module_metadata(go, directory, root, repository, modules, env, offli
     return sum(1 for _ in oracle_test_scope.go_json(go, command, root, offline, timeout, "offline module metadata"))
 
 
-def mac_grafana_workspace(corpus, name, target):
-    return (target == "darwin/arm64" and corpus == "grafana"
+def mac_grafana_workspace(corpus, name, *, host):
+    # The frozen analysis target is linux/amd64 on both hosts.
+    return (host == "darwin/arm64" and corpus == "grafana"
             and name in {"committed-workspace", "filtered-workspace"})
 
 
@@ -331,7 +333,8 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
         metadata_modules = prepare_module_metadata(go, directory, root, repository, modules, env, offline, timeout,
                                                    test_excluded=not tests)
         if native:
-            cold = not warm_repeats and mac_grafana_workspace(source["corpus"], name, target)
+            cold = not warm_repeats and mac_grafana_workspace(
+                source["corpus"], name, host=acceptance_runtime.host_target())
             native_preflight = prepare_native_inputs(go, repository, modules, env, offline, tags, timeout,
                                                       offline_limit=timeout if cold else 30)
         graph = oracle_test_scope.graph(go, root, offline, patterns, tags, timeout, tests=tests)

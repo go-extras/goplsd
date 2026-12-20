@@ -861,10 +861,12 @@ def campaign_oracle(argv):
 def allow_workspace_startup(args, corpus, spec):
     """Match the broker startup budget to the cold Grafana semantic check."""
     import acceptance_profiles
+    import acceptance_runtime
 
     if (args.frontend in {"native", "lsp"} and args.max_reference_load1 is None
             and not spec.get("warmRepeats")
-            and acceptance_profiles.mac_grafana_workspace(corpus, spec.get("profileID"), spec["target"])):
+            and acceptance_profiles.mac_grafana_workspace(
+                corpus, spec.get("profileID"), host=acceptance_runtime.host_target())):
         if args.timeout > 120:
             args.service_initialization_timeout = min(360, args.timeout)
         if args.timeout > 30:
