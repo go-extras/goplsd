@@ -17,7 +17,7 @@ cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
        "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json")),
        "--output", str(out)]
 if corpus == "go-ethereum":
-    cmd.extend(["--profile", "go-ethereum/native-cgo-ckzg", "--timeout", "420", "--frontend", "native"])
+    cmd.extend(["--profile", "go-ethereum/native-cgo-ckzg", "--timeout", "198", "--frontend", "native"])
 else:
     cmd.extend(["--profile", "grafana/committed-workspace", "--profile", "grafana/filtered-workspace", "--timeout", "120", "--frontend", "lsp"])
 
@@ -46,7 +46,12 @@ for fn in Path("/tmp").glob("replay524-*.txt"):
     if not fn.is_file() or fn.is_symlink() or fn.stat().st_uid != os.getuid() or fn.stat().st_size>8e6:
         continue
     groups=Counter()
+    probes=Counter()
     for line in fn.read_text().splitlines():
+        if line.startswith("probe "):
+            parts=line.split()
+            probes[tuple(parts[1:])]+=1
+            continue
         if line.startswith("call "):
             fields=line.split()
             groups[tuple(fields[1:-1])]+=int(fields[-1])
@@ -55,4 +60,7 @@ for fn in Path("/tmp").glob("replay524-*.txt"):
                 print("TIME calls",sum(groups.values()),len(groups),groups.most_common(9))
                 groups.clear()
             print("TIME",line[:130])
+    print("PROBES",len(probes))
+    for key,count in probes.most_common():
+        print("PROBE",count," ".join(key))
 sys.exit(run.returncode)

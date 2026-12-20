@@ -141,9 +141,14 @@ func (c compilerCall) inspectTranslationUnit(ctx context.Context, compiler []str
 	flags = append(flags, "-E", "-o", "-", "-MD", "-MF", path, "-MT", dependencyTarget, input)
 	cmd := c.command(ctx, compiler, flags)
 	var source assemblyProbe
+	var labels labelProbe
 	digest, diagnostic := sha256.New(), sha256.New()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(c.Input), io.MultiWriter(&source, digest), diagnostic
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(c.Input), io.MultiWriter(&source, digest, &labels), diagnostic
 	runErr := cmd.Run()
+	if diagFile524 != nil && c.Assembly != nil {
+		labels.examine(labels.tail)
+		log524("probe", len(c.Input), len(c.Dependencies), labels.symbols, labels.other, labels.oversized, labels.reason)
+	}
 	observation := &preprocessorObservation{}
 	copy(observation.Output[:], digest.Sum(nil))
 	if runErr != nil {
