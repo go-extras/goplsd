@@ -1240,8 +1240,9 @@ python3 scripts/acceptance_freshness.py --broker "$broker" --backend "$backend" 
 
 `scripts/acceptance_overlays.py` (#252) checks editor overlays, guarded edit
 proposals and hybrid fallback on small owned Git modules, with one owned
-daemon per scenario. Scripted LSP editors connect through `goplsd lsp
---client-name`, native MCP clients attach with `--editor-session`, and
+daemon per scenario or interruption case. Scripted LSP editors connect
+through `goplsd lsp --client-name`. MCP clients attach with
+`--editor-session`, and
 saved-file agents use `--indexed` or `--hybrid`. Expected answers follow
 from the files and from the unsaved text the harness sends. A successful
 answer that differs fails at once. Transient errors are tolerated for the
@@ -1287,26 +1288,38 @@ answer that differs fails at once. Transient errors are tolerated for the
   new connection gets a new backend epoch.
 - `hybrid-fallback` compares a supported definition, which must stay
   indexed, with references from a constraint method, which the index refuses.
-  With tests included, the native answer must equal a native LSP session's
-  answer, with and without the declaration, and report the profile's test
-  scope and target. With tests excluded and test files present, the explicit
+  With tests included, the fallback must agree with the same service's LSP
+  session, with and without the declaration. It must report the profile's
+  test scope, target, and expected engine (`goplsd-engine` or `native-gopls`).
+  With tests excluded and test files present, the explicit
   `unsupported_index_query` must remain.
 - `hybrid-interruptions` holds the fallback keeper's package load with the
-  go barrier. The scenario then cancels the request, lets an eight-second
-  service deadline expire, or kills the owned service's backend process
-  under the same deadline. The service restarts a killed backend, and the
-  barrier holds its load again. None may return a result, including a late
-  one after the barrier opens. The deadline must report `timeout`, and the
-  backend kill must report `backend_failure` or `timeout`. The request must
-  be released, and a later fallback must recover.
+  Go barrier. Both modes test cancellation and an eight-second service
+  deadline that must report `timeout`. The native mode also kills the owned
+  backend process under the same deadline. The barrier holds the replacement
+  backend's load again. A kill must return `backend_failure` or `timeout`.
+  The embedded engine has no separate process to kill, so the third case
+  closes the loading context. The held request and the old client's next
+  call must return `stale_generation`. A fresh client must recover. In every
+  case the pending work must be released, no success may arrive after the
+  barrier opens, and a later fallback must return the two expected references.
 - `strict-batch` sends a strict batch that mixes a supported and an
   unsupported query through hybrid and through `--indexed`. Each batch must
   fail as a whole with a typed error. A hybrid client that only uses the
   index must hold no native context.
 
-Real LSP clients on the pinned Ptah, x/tools or Tailscale corpora, completion,
-hover and diagnostics comparisons, and native-fallback residency measurements
-are not covered yet.
+For a standalone build, the driver verifies the archive, starts the isolated
+broker with package sharing, and checks its executable digest and process
+tree before and after each of the nine service lifetimes. The saved files
+and scripted editor buffers supply the expected answers. These fixtures
+do not qualify a real repository or measure fallback residency.
+
+```sh
+python3 scripts/acceptance_overlays.py --engine --archive "$archive" \
+  --sha256 "$sha256" --go "$go" --output "$engine_result"
+```
+
+For the native control, supply both private backend files.
 
 ```sh
 python3 scripts/acceptance_overlays.py --broker "$broker" --backend "$backend" \

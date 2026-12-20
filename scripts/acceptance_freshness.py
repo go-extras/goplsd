@@ -670,7 +670,14 @@ def run(args, work, result):
                "snapshot-token": scenarios.snapshot_token, "batch-generation": scenarios.batch_generation,
                "worktree-reuse": scenarios.worktree_reuse, "local-replacement": scenarios.local_replacement,
                "nested-checkout": scenarios.nested_checkout}
-    for name in args.scenario or SCENARIOS:
+    run_scenarios(args, result, methods)
+    result.update(system=runtime.observed_system(args.go, work), artifactStore="off",
+                  limits={"recoverySeconds": RECOVERY_SECONDS, "youngSeconds": YOUNG_SECONDS})
+
+
+def run_scenarios(args, result, methods, *, lifetimes=None):
+    """Keep the per-scenario verdict and require every expected daemon lifetime."""
+    for name in args.scenario or methods:
         result["stage"] = name
         if args.engine:
             args.engine_checks = []
@@ -684,12 +691,11 @@ def run(args, work, result):
         if args.engine:
             row = result["scenarios"][name]
             row["engineChecks"] = args.engine_checks
-            if row["status"] == "PASS" and [c["phase"] for c in args.engine_checks] != ["start", "finish"]:
+            expected = ["start", "finish"] * (lifetimes or {}).get(name, 1)
+            if row["status"] == "PASS" and [c["phase"] for c in args.engine_checks] != expected:
                 row.update(status="BLOCKED", reason="missing engine lifetime evidence")
     if not args.engine:
         result.update(candidateSHA256=scale.digest(args.broker), backendSHA256=scale.digest(args.backend))
-    result.update(system=runtime.observed_system(args.go, work), artifactStore="off",
-                  limits={"recoverySeconds": RECOVERY_SECONDS, "youngSeconds": YOUNG_SECONDS})
 
 
 @contextmanager
@@ -707,8 +713,9 @@ def fixture_candidate(args, work, result):
             raise restart.Blocked(f"the scenario input changed during replay ({key})")
 
 
-def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__)
+def fixture_main(argv, description, prefix, scenarios, recovery_seconds, run):
+    """Run an owned fixture against either a standalone ZIP or the private backend."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--broker", type=scale.absolute_program)
     parser.add_argument("--backend", type=scale.absolute_program)
@@ -716,12 +723,12 @@ def main(argv):
     parser.add_argument("--engine", action="store_true")
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--sha256")
-    parser.add_argument("--scenario", choices=SCENARIOS, action="append")
+    parser.add_argument("--scenario", choices=scenarios, action="append")
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=300)
     args = parser.parse_args(argv)
-    if args.timeout <= RECOVERY_SECONDS or args.scenario and len(args.scenario) != len(set(args.scenario)):
-        parser.error(f"--timeout must exceed {RECOVERY_SECONDS} seconds and each scenario must be unique")
+    if args.timeout <= recovery_seconds or args.scenario and len(args.scenario) != len(set(args.scenario)):
+        parser.error(f"--timeout must exceed {recovery_seconds} seconds and each scenario must be unique")
     native = (args.broker, args.backend, args.manifest)
     if args.engine:
         if any(native) or not args.archive or not args.sha256:
@@ -738,7 +745,7 @@ def main(argv):
             parser.error("--output must not name an input file")
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(), "scenarios": {}}
     try:
-        with tempfile.TemporaryDirectory(prefix="si-fresh-") as directory:
+        with tempfile.TemporaryDirectory(prefix=prefix) as directory:
             work = Path(directory).resolve()
             with fixture_candidate(args, work, result):
                 run(args, work, result)
@@ -748,6 +755,10 @@ def main(argv):
         result["reason"] = scale.error_text(error)
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
     return 0 if result["status"] == "PASS" else 1
+
+
+def main(argv):
+    return fixture_main(argv, __doc__, "si-fresh-", SCENARIOS, RECOVERY_SECONDS, run)
 
 
 if __name__ == "__main__":

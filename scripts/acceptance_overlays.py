@@ -10,14 +10,12 @@ sees which text before and after a save, a discard, overlay creation and
 removal, editor reconnects and a backend restart. It requests rename and
 extract-to-new-file proposals, applies them only in the harness, and checks
 an out-of-scope and a stale proposal. Through hybrid it compares an indexed
-query and a preregistered native fallback with a native LSP session, then
+query and a preregistered fallback with the same service's LSP session, then
 interrupts fallback while its keeper loads. See docs/editors.md and
 docs/unified-mcp-contract.md for the contracts.
 """
 
-import argparse
 from contextlib import contextmanager
-from datetime import datetime, timezone
 import hashlib
 import os
 from pathlib import Path
@@ -528,6 +526,15 @@ def hybrid_answer(outcome, root):
             "locations": sorted(freshness.normalize(location, root) for location in content.get("locations") or [])}
 
 
+def recovered_fallback(answer, engine):
+    """The BASE fixture has one Read declaration and a call through its constraint."""
+    return bool(answer and answer.get("kind") == "ok" and answer.get("generation")
+                and answer.get("engine") == navigation.fallback_engine(engine)
+                and answer.get("coverage") == "native-workspace"
+                and (answer.get("scope") or {}).get("testScope") == "included"
+                and answer.get("locations") == [("api.go", 4, 1), ("api.go", 7, 61)])
+
+
 class Checks:
     """Named expectations; a scenario fails on the first unmet one it reports."""
 
@@ -568,9 +575,10 @@ class Scenarios(freshness.Scenarios):
 
     @contextmanager
     def service(self, request_timeout=None):
-        with restart.owned_runtime() as directory, runtime.Trace() as trace, \
-                capacity.daemon(self.args, directory, self.env, capacity.DEFAULT_CONTEXTS, trace,
-                                request_timeout=request_timeout):
+        with (restart.owned_runtime() as directory, runtime.Trace() as trace,
+              capacity.daemon(self.args, directory, self.env, capacity.DEFAULT_CONTEXTS, trace,
+                              request_timeout=request_timeout) as proc,
+              navigation.engine_lifetime(self.args, proc, directory, self.env, "overlays")):
             owned = []
             try:
                 yield directory, owned, trace
@@ -1025,7 +1033,8 @@ class Scenarios(freshness.Scenarios):
                                       answer.get("code") == "unsupported_index_query", answer)
                         continue
                     checks.expect(f"{label}: fallback matches native references (include={include})",
-                                  answer.get("engine") == "native-gopls" and answer.get("coverage") == "native-workspace"
+                                  answer.get("engine") == navigation.fallback_engine(self.args.engine)
+                                  and answer.get("coverage") == "native-workspace"
                                   and answer.get("locations") == native[include]
                                   and answer["scope"].get("testScope") == scope
                                   and answer["scope"].get("goos") == goos and answer.get("generation"),
@@ -1035,21 +1044,23 @@ class Scenarios(freshness.Scenarios):
                     "runtime": trace.record()}
 
     def hybrid_interruptions(self):
-        """Cancellation, a deadline and backend failure while fallback loads native state end the request; no retry."""
+        """Interrupt a loading fallback, then verify the exact references on a live context."""
         if os.name == "nt":
             raise Blocked("the go barrier needs a POSIX shell")
         rows, checks = {}, Checks()
-        for case in ("cancel", "deadline", "backend-failure"):
+        interruption = "context-close" if self.args.engine else "backend-failure"
+        for case in ("cancel", "deadline", interruption):
             barrier = capacity.Barrier(self.work / f"barrier-{case}", self.args.go, self.env, hold="-deps=true")
             tree = self.tree(BASE)
+            drained = None
             held, closed, outcome, killed, late = False, True, ("none", None, None), None, None
             # A killed backend is restarted and its load held again, so that case also needs a short deadline.
             timeout = DEADLINE_SECONDS if case in ("deadline", "backend-failure") else None
             with self.service(request_timeout=timeout) as (directory, owned, trace):
                 try:
                     self.register(directory, tree.root, tests=True, go=barrier.go)
-                    hybrid, _ = self.agent(directory, owned, tree.root,
-                                           ["--root", tree.root, "--hybrid", "--profile", "default"])
+                    selection = ["--root", tree.root, "--hybrid", "--profile", "default"]
+                    hybrid, _ = self.agent(directory, owned, tree.root, selection)
                     name, arguments = navigation_request(tree.root, USE_READ, references=True)
                     number = capacity.send_request(hybrid.peer, "tools/call", {"name": name, "arguments": arguments})
                     deadline = time.monotonic() + RECOVERY_SECONDS
@@ -1058,6 +1069,8 @@ class Scenarios(freshness.Scenarios):
                     held = bool(barrier.held())
                     if case == "cancel":
                         hybrid.peer.send(method="notifications/cancelled", params={"requestId": number, "reason": "acceptance"})
+                    elif case == "context-close":
+                        drained = self.close_fallback(directory)
                     elif case == "backend-failure":
                         killed = self.kill_backends(directory)
                         if not killed:
@@ -1068,33 +1081,58 @@ class Scenarios(freshness.Scenarios):
                 finally:
                     barrier.release()
                 released = not closed and capacity.await_released(self.args, directory, self.env, RECOVERY_SECONDS)
-                follow = None
+                follow, retired = None, None
                 if not closed:
                     # Keep watching the interrupted request: a late success must not go unseen.
                     again = capacity.send_request(hybrid.peer, "tools/call", {"name": name, "arguments": arguments})
                     replies, closed = capacity.await_replies(hybrid.peer, [again], self.args.timeout, watched=[number])
-                    if number in replies and outcome[0] == "none":
+                    if number in replies:
                         late = capacity.classify(replies[number])
                     follow = hybrid_answer(capacity.classify(replies[again]) if again in replies else ("none", None, None),
                                            tree.root)
+                    if case == "context-close":
+                        # Closing the context also retires the indexed binding on this stream.
+                        retired = follow
+                        fresh, _ = self.agent(directory, owned, tree.root, selection)
+                        follow = hybrid_answer(fresh.tool(name, arguments)[0], tree.root)
                 rows[case] = {"heldLoads": held, "outcome": outcome[:2], "late": late and late[:2], "released": released,
                               "killedBackends": killed,
-                              "followUp": {key: follow.get(key) for key in ("kind", "engine", "code")} if follow else None,
+                              "followUp": follow,
                               "listCalls": loads, "runtime": trace.record()}
+                if drained is not None:
+                    rows[case]["closedContext"] = drained
+                    rows[case]["retiredClient"] = retired
             checks.expect(f"{case}: the keeper load was held", held)
             checks.expect(f"{case}: no result was returned", outcome[0] != "ok" and (late or ("none",))[0] != "ok",
                           {"outcome": outcome[:2], "late": late and late[:2]})
             if case == "deadline":
                 checks.expect("deadline: the request failed with a typed timeout", outcome[1] == "timeout", outcome[:2])
+            if case == "context-close":
+                checks.expect("context-close: the pending request belongs to a stale generation",
+                              drained and outcome[:2] == ("error", "stale_generation"), outcome[:2])
+                checks.expect("context-close: the retired client cannot query the new context",
+                              (retired or {}).get("code") == "stale_generation", retired)
             if case == "backend-failure":
                 checks.expect("backend-failure: a typed backend failure or timeout",
                               outcome[0] == "error" and outcome[1] in ("backend_failure", "timeout"), outcome[:2])
             checks.expect(f"{case}: the stream stayed open", not closed)
             checks.expect(f"{case}: the request was released", released)
-            checks.expect(f"{case}: a later fallback recovers", (follow or {}).get("engine") == "native-gopls", follow)
+            checks.expect(f"{case}: a later fallback recovers", recovered_fallback(follow, self.args.engine), follow)
         status, reason = checks.verdict()
         return {"status": status, "reason": reason, "checks": checks.items, "cases": rows,
                 "limits": {"requestSeconds": DEADLINE_SECONDS}}
+
+    def close_fallback(self, directory):
+        """Close the one embedded fallback context while its initial load is held."""
+        control = scale_request_path.control
+        manager = control(self.args, directory, self.env, "status")["manager"]
+        contexts = [row for row in manager.get("contexts") or [] if not row.get("indexed")]
+        if len(contexts) != 1 or not contexts[0].get("contextId"):
+            raise Blocked("expected one embedded context during fallback")
+        action = control(self.args, directory, self.env, "context", "close", "--id", contexts[0]["contextId"])
+        if action.get("action") != "drained":
+            raise Blocked("the embedded context was not drained")
+        return contexts[0]["contextId"]
 
     def kill_backends(self, directory):
         """Kill the owned service's direct backend children, found from its own process tree."""
@@ -1152,46 +1190,14 @@ def run(args, work, result):
                "edit-scope": scenarios.edit_scope, "reconnect": scenarios.reconnect,
                "hybrid-fallback": scenarios.hybrid_fallback, "hybrid-interruptions": scenarios.hybrid_interruptions,
                "strict-batch": scenarios.strict_batch}
-    for name in args.scenario or SCENARIOS:
-        result["stage"] = name
-        try:
-            result["scenarios"][name] = methods[name]()
-        except navigation.CandidateFailure as error:
-            result["scenarios"][name] = {"status": "FAIL", "reason": str(error)}
-        except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
-                subprocess.SubprocessError, scale.RPCError) as error:
-            result["scenarios"][name] = {"status": "BLOCKED", "reason": scale.failure_reason(error)}
-    result.update(candidateSHA256=scale.digest(args.broker), backendSHA256=scale.digest(args.backend),
-                  system=runtime.observed_system(args.go, work), artifactStore="off",
+    freshness.run_scenarios(args, result, methods, lifetimes={"hybrid-interruptions": 3})
+    result.update(system=runtime.observed_system(args.go, work), artifactStore="off",
                   limits={"recoverySeconds": RECOVERY_SECONDS, "deadlineSeconds": DEADLINE_SECONDS,
                           "staleAttempts": STALE_ATTEMPTS})
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
-    parser.add_argument("--scenario", choices=SCENARIOS, action="append")
-    parser.add_argument("--go", default="go")
-    parser.add_argument("--timeout", type=int, default=300)
-    args = parser.parse_args(argv)
-    if args.timeout <= RECOVERY_SECONDS or args.scenario and len(args.scenario) != len(set(args.scenario)):
-        parser.error(f"--timeout must exceed {RECOVERY_SECONDS} seconds and each scenario must be unique")
-    args.go = scale.resolve_go(scale.absolute_program(args.go))
-    args.manifest = args.manifest.resolve(strict=True)
-    result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
-              "scenarios": {}}
-    try:
-        with tempfile.TemporaryDirectory(prefix="si-overlay-") as directory:
-            run(args, Path(directory).resolve(), result)
-        result.update(status=restart.reduce(result["scenarios"]), stage="complete")
-    except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
-            subprocess.SubprocessError) as error:
-        result["reason"] = scale.error_text(error)
-    scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
-    return 0 if result["status"] == "PASS" else 1
+    return freshness.fixture_main(argv, __doc__, "si-overlay-", SCENARIOS, RECOVERY_SECONDS, run)
 
 
 if __name__ == "__main__":
