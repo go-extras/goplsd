@@ -12,33 +12,90 @@ permissions:
 
 jobs:
   diagnose:
-    name: Observe ${{ matrix.corpus }} on macOS
+    name: Go-ethereum ${{ matrix.arm }}
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        corpus: [go-ethereum]
+        arm: [native, standalone]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
-      CORPUS: ${{ matrix.corpus }}
+      ARM: ${{ matrix.arm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: 7b3b6b40ea776fde70c224750d7819d1359f4929
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             patches/gopls-v0.24.0-private-mcp.patch
-      - name: Build a diagnostic package
+      - name: Build and verify the submitted tree
         run: |
+          test "$(git rev-parse HEAD)" = 7b3b6b40ea776fde70c224750d7819d1359f4929
+          test -z "$(git status --porcelain)"
           mkdir "$RUNNER_TEMP/diagnostics"
           make private-backend
-          python3 scripts/release.py build --version v0.0.0-diagnostic --engine \
+          options=(--backend "$PWD/.tools/private-gopls/gopls")
+          if [ "$ARM" = standalone ]; then options=(--engine); fi
+          python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
             --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
-      - name: Record compiler replays in the native tool initialization
+      - name: Check Clang selection, split writes, file reads and C macro selection
+        if: matrix.arm == 'standalone'
         run: |
-          python3 -u scripts/inspect_mac.py
+          go test -race -v -p 2 -count=1 -run '^Test(Clang|CompilerAssemblyReplaysBinaryIncludes)' ./internal/cgotools
+      - name: Replay Go-ethereum across all profiles and frontends
+        run: |
+          python3 -u - <<'PY'
+          # Only used on the disposable macOS diagnostic branch. No release evidence.
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import time
+
+          package = Path(os.environ["RUNNER_TEMP"])
+          meta = json.loads((package / "diag.json").read_text())
+          archive = package / "diagnostics" / Path(meta["archive"]).name
+          oracle = Path(".tools/private-gopls/gopls").resolve()
+          out = package / "mac-probes"
+          cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
+                 "--archive", str(archive), "--sha256", meta["sha256"],
+                 "--output", str(out), "--corpus", "go-ethereum"]
+          if os.environ["ARM"] == "standalone":
+              cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
+          start = time.monotonic()
+          run = subprocess.Popen(cmd)
+          seen = set()
+          while True:
+              try:
+                  run.wait(timeout=15)
+              except subprocess.TimeoutExpired:
+                  pass
+              for path in sorted(out.rglob("*-replay.json")):
+                  if path not in seen:
+                      try:
+                          cell = json.loads(path.read_text())
+                      except (ValueError, OSError):
+                          continue
+                      seen.add(path)
+                      print("Replay", path.parent.name, path.name, cell.get("status"), cell.get("serviceRequestTimeoutSeconds"), round(time.monotonic()-start))
+              if run.returncode is not None:
+                  break
+          print("elapsed", round(time.monotonic()-start), "exit", run.returncode)
+          for path in sorted(out.rglob("*.json")):
+              if path.name not in ("oracle.json","report.json","preparation.json") and not path.name.endswith("-replay.json"):
+                  continue
+              record = json.loads(path.read_text())
+              print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
+              for entry in record.get("runtime",{}).get("operations",[])[:4]:
+                  print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
+              for key,cell in record.get("cells",{}).items():
+                  print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
+          sys.exit(run.returncode)
+          PY
