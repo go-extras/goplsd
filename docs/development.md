@@ -195,6 +195,14 @@ symlinks, incomplete observations and ambiguous changes fall back to a
 local load. The comparison is limited to 16,384 entries and 64 MiB in
 total, with a 4 MiB limit on individual files.
 
+The Linux source verifier can divide sibling directories among up to three
+readers per tree. A worker never assigns its own children to more readers.
+The checkout, SDK and module cache have independent walks. Within a walk
+the readers share the entry limit and, for the checkout, the inventory
+limits above. The parent stays open until the children finish. Their
+digests enter the result in directory order before the final check of
+the descriptor and its name.
+
 The shared engine can run the keeper's independent package
 check during initialization for a watched pure-Go module with `GOWORK=off`.
 This requires a core that confirms a complete, error-free source list for
@@ -3198,9 +3206,9 @@ the tree layout. Other changes, including another changed source, take
 the ordinary scan. Run `TestCheckoutRechecksOneSavedSource` and
 `TestCheckoutEdit` on APFS to exercise both paths.
 
-On macOS, the first scan of a single read root can walk sibling entries
-concurrently. After the first 32 entries, up to six readers including the
-caller share the file and byte limits. Each reader checks files through the
+On Linux and macOS, the first scan of a single read root without a change
+journal can walk sibling entries concurrently. After the first 32 entries, up
+to six readers including the caller share the file and byte limits. Each reader checks files through the
 open parent directory. The caller waits for child reads before rechecking
 and closing their parent and combines all results before scanning explicit
 configuration paths. Run `BenchmarkScanExistingTreeCold` with

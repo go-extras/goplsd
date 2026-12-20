@@ -184,6 +184,7 @@ func (v *sourceVerifier) observe(ctx context.Context, path sourceRoot) (sourceDi
 }
 
 type sourceTree struct {
+	sourceReaders
 	files sourceFiles
 	sourceTraversal
 	h, guard    hash.Hash
@@ -219,6 +220,7 @@ func directoryDigest(ctx context.Context, scope sourceRoot) (sourceDigest, error
 	}
 	if scope.checkout {
 		tree.files = make(sourceFiles)
+		tree.inventory = new(sourceInventoryBudget)
 	}
 	tree.write([]byte(path), &root, -1)
 	if !tree.walk(ctx, unix.AT_FDCWD, path, &root, 0) {

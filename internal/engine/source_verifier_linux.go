@@ -11,10 +11,7 @@ import (
 )
 
 type sourceTraversal struct {
-	prefix    string
-	total     int64
-	scratch   []byte
-	remaining int
+	scratch []byte
 }
 
 func sourceHandle(fd int, name string) *os.File {
@@ -35,12 +32,17 @@ func sourceFilesystem(fd int) bool {
 }
 
 func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Stat_t, depth int) bool {
+	// Split below the top-level source directories of a checkout or
+	// SDK, and below each module host (including its download cache).
+	// Only the root reader can split, regardless of inventory eligibility.
+	split := t.budget == nil && (depth == 1 && (!t.moduleCache || t.top[0] != "cache") ||
+		t.moduleCache && depth == 3 && t.top == [2]string{"cache", "download"})
+	var branches []sourceBranch
 	for ctx.Err() == nil {
 		names, err := f.Readdirnames(128)
 		for _, name := range names {
 			var st unix.Stat_t
-			t.remaining--
-			if t.remaining < 0 || unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Dev != dir.Dev {
+			if !t.takeSource() || unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || st.Dev != dir.Dev {
 				return false
 			}
 			t.write([]byte(name), &st, depth)
@@ -50,6 +52,16 @@ func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Sta
 			switch st.Mode & unix.S_IFMT {
 			case unix.S_IFREG:
 			case unix.S_IFDIR:
+				if split {
+					branches = append(branches, sourceBranch{name: name, stat: st})
+					if len(branches) == 32 {
+						if !t.visitBranches(ctx, fd, depth+1, branches) {
+							return false
+						}
+						branches = branches[:0]
+					}
+					continue
+				}
 				previous := t.prefix
 				if t.files != nil {
 					t.prefix += name + "/"
@@ -63,7 +75,7 @@ func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Sta
 			}
 		}
 		if err != nil {
-			return errors.Is(err, io.EOF)
+			return errors.Is(err, io.EOF) && (len(branches) == 0 || t.visitBranches(ctx, fd, depth+1, branches))
 		}
 	}
 	return false
@@ -72,7 +84,7 @@ func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Sta
 // record binds names in the checkout to the file data observed through
 // their parent descriptors. A miss only disables cross-checkout use.
 func (t *sourceTree) record(dir int, name string, st *unix.Stat_t) (ok bool) {
-	if len(t.files) >= 16384 || len(t.prefix)+len(name) > 1024 {
+	if t.inventory.entries.Add(1) > 16384 || len(t.prefix)+len(name) > 1024 {
 		return false
 	}
 	if t.prefix == "" && name == ".git" {
@@ -88,7 +100,7 @@ func (t *sourceTree) record(dir int, name string, st *unix.Stat_t) (ok bool) {
 		t.files[t.prefix+name+"/"] = [32]byte{}
 		return true
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size < 0 || st.Size > 4<<20 || t.total+st.Size > 64<<20 {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size < 0 || st.Size > 4<<20 || t.inventory.bytes.Add(st.Size) > 64<<20 {
 		return false
 	}
 	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
@@ -115,7 +127,6 @@ func (t *sourceTree) record(dir int, name string, st *unix.Stat_t) (ok bool) {
 		unix.Fstatat(dir, name, &got, unix.AT_SYMLINK_NOFOLLOW) != nil || !sameSourceStat(&got, st) {
 		return false
 	}
-	t.total += st.Size
 	t.files[t.prefix+name] = sha256.Sum256(data)
 	return true
 }

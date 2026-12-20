@@ -249,7 +249,7 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		s.scopes = append(s.scopes, scanScope{path, filepath.Join(base.physical, name), base, name})
 	}
 	for index, scope := range s.scopes {
-		if runtime.GOOS == "darwin" && index == 0 && len(options.Roots) == 1 && journal == nil && s.previous == nil && !equivalent {
+		if (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && index == 0 && len(options.Roots) == 1 && journal == nil && s.previous == nil && !equivalent {
 			if err := s.walkInitialRoot(scope); err != nil {
 				return Snapshot{}, err
 			}

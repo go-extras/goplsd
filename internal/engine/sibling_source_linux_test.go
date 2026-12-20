@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,4 +95,61 @@ func TestSiblingSourceProof(t *testing.T) {
 	_, ok = readModuleSource(canceled, first, name)
 	c.Assert(ok, qt.IsFalse)
 	c.Assert(v.scans, qt.HasLen, 0)
+}
+
+// Cross-checkout inventories are optional. A budget miss in any one
+// reader must disable the entire inventory without losing a valid key
+// for the original checkout.
+func TestSiblingSourceBranchLimits(t *testing.T) {
+	c := qt.New(t)
+	root := sourceTempDir(t)
+	const dirs = 42 // exercise a second batch on the same parent
+	const size = 1024
+	expected := sourceFiles{}
+	for _, prefix := range []string{"left", "right"} {
+		expected[prefix+"/"] = [32]byte{}
+		for i := range dirs {
+			name := fmt.Sprintf("%s/d%d/", prefix, i)
+			dir := filepath.Join(root, name)
+			c.Assert(os.MkdirAll(dir, 0700), qt.IsNil)
+			data := bytes.Repeat([]byte{byte(i)}, size)
+			c.Assert(os.WriteFile(filepath.Join(dir, "x"), data, 0600), qt.IsNil)
+			expected[name] = [32]byte{}
+			expected[name+"x"] = sha256.Sum256(data)
+		}
+	}
+	const bytesUsed = 2 * dirs * size
+	scan := func(files int, capacity int64) sourceDigest {
+		t.Helper()
+		var st unix.Stat_t
+		c.Assert(unix.Lstat(root, &st), qt.IsNil)
+		tree := sourceTree{remaining: len(expected), h: sha256.New(), guard: sha256.New(),
+			inventory: new(sourceInventoryBudget), files: make(sourceFiles)}
+		tree.inventory.entries.Store(16384 - int64(files))
+		tree.inventory.bytes.Store((64 << 20) - capacity)
+		tree.write([]byte(root), &st, -1)
+		c.Assert(tree.walk(t.Context(), unix.AT_FDCWD, root, &st, 0), qt.IsTrue)
+		c.Assert(tree.remaining, qt.Equals, 0)
+		got := sourceDigest{files: tree.files}
+		tree.h.Sum(got.inputs[:0])
+		tree.guard.Sum(got.fence[:0])
+		return got
+	}
+	before, err := directoryDigest(t.Context(), sourceRoot{path: root, checkout: true})
+	c.Assert(err, qt.IsNil)
+	c.Assert(before.files, qt.DeepEquals, expected)
+	for range 3 {
+		c.Assert(scan(len(expected), bytesUsed), qt.DeepEquals, before)
+	}
+	before.files = nil
+	c.Assert(scan(len(expected)-1, bytesUsed), qt.DeepEquals, before)
+	c.Assert(scan(len(expected), bytesUsed-1), qt.DeepEquals, before)
+	// An unsupported child has the same effect even when the remaining
+	// siblings and the second parent can supply complete inventories.
+	path := filepath.Join(root, "left", "d7", "x")
+	c.Assert(os.Truncate(path, 4<<20+1), qt.IsNil)
+	got, err := directoryDigest(t.Context(), sourceRoot{path: root, checkout: true})
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.files, qt.IsNil)
+	c.Assert(got.inputs, qt.Not(qt.Equals), before.inputs)
 }
