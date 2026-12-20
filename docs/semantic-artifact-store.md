@@ -29,6 +29,20 @@ The `GOPLSD_ARTIFACT_STORE=off` environment setting also disables the default
 for a foreground service and lets benchmark harnesses run older brokers
 with the same environment.
 
+In memory-only mode an index engine with package reuse keeps a short history
+of checked packages after their last snapshot goes away. On a branch switch
+the engine computes the full package key again. A match can save a type check
+for the changed package and for each importer that returns to the same inputs.
+The engine keeps the most recently dropped artifacts, up to the number of
+live artifact entries or 4,096 per engine, whichever is smaller. This limits
+the entry count. The bytes depend on package size. The last checkout release
+clears the history. Engines with a store continue to restore from disk.
+
+In the index section of `goplsd status --json`, `artifactEntries` counts live
+entries and `recentArtifacts` counts additional entries in this history.
+`recentHits` counts reuses from the history and is included in `artifactHits`.
+A hit still requires the usual checkout and dependency checks before publication.
+
 The existing custom-directory flag overrides the default location. Windows
 supports this explicit setting on a best-effort basis.
 

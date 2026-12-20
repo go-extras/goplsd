@@ -358,6 +358,13 @@ compare answers after a restore, a damaged payload, a failing store, and an
 edit between lifetimes. A store with a byte quota covers the bounded chunks
 of a save, the retry of refused artifacts after a later successful commit,
 and their release when their engine is dropped.
+
+`TestMemoryOnlyBranchSwitches` changes the API of one package with eight
+importers. It checks lookup positions and type-check counts after each
+switch and after the last checkout closes.
+`TestIndexedMCPReusesRecentPackageAfterReconcile` exercises the same
+memory-only reuse through a live indexed MCP session.
+
 `scripts/scale_editor_index_lookup.py` measures the floor of an editor fast
 path for #125. It attaches one editor through goplsd and times definition and
 references on the open corpus, then times the same probes through an indexed

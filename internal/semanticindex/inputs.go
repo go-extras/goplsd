@@ -117,9 +117,13 @@ type Work struct {
 	Misses          int `json:"cacheMisses"`
 	// Store counts cover memory misses looked up in a persister's store. A
 	// store hit is also counted in Hits.
-	StoreHits   int              `json:"storeHits"`
-	StoreMisses int              `json:"storeMisses"`
-	StoreErrors int              `json:"storeErrors"`
+	StoreHits   int `json:"storeHits"`
+	StoreMisses int `json:"storeMisses"`
+	StoreErrors int `json:"storeErrors"`
+	// RecentHits counts packages found among the artifacts that an engine
+	// without a persister kept after pruning them. They are also counted
+	// in Hits.
+	RecentHits  int              `json:"recentHits"`
 	FactBytes   int64            `json:"encodedFactBytes"`
 	SerialBytes int64            `json:"serializedBytes"`
 	StageNanos  map[string]int64 `json:"stageNanos"`
