@@ -435,11 +435,8 @@ class Barrier:
 @contextmanager
 def daemon(args, directory, env, contexts, trace, inventory_bytes=None, request_timeout=None):
     """Run one owned service with an explicit context limit."""
-    command = [args.broker, "serve", "--runtime-dir", directory, "--config-dir", directory / "config",
-               "--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go,
-               "--max-contexts", str(contexts)]
-    if inventory_bytes is not None:
-        command.extend(("--max-inventory-bytes", str(inventory_bytes)))
+    command = scale_request_path.serve_command(args, directory, inventory_bytes=inventory_bytes)
+    command.extend(("--max-contexts", str(contexts)))
     if request_timeout is not None:
         command.extend(("--request-timeout", f"{request_timeout}s"))
     with tempfile.TemporaryFile() as log:

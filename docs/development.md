@@ -1212,6 +1212,20 @@ not a typed error.
 The real-corpus profiles, `go.work` membership changes, checksum repair,
 symlink aliases, and the Linux journal lanes are not covered yet.
 
+For a standalone build, the driver verifies the ZIP and extracts the broker
+into its own directory. The fixtures supply the expected answers, so this
+run needs no external gopls. Each of the seven scenarios checks the running
+engine digest and its process tree before attaching clients and after they
+disconnect. The report binds the archive, broker, revision and SDK.
+Persistence stays off in both modes.
+
+```sh
+python3 scripts/acceptance_freshness.py --engine --archive "$archive" \
+  --sha256 "$sha256" --go "$go" --output "$engine_result"
+```
+
+For the native control, supply both private backend files.
+
 ```sh
 python3 scripts/acceptance_freshness.py --broker "$broker" --backend "$backend" \
   --backend-manifest "$backend_manifest" --go "$go" --output "$result"

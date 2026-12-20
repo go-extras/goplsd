@@ -25,6 +25,7 @@ import acceptance_capacity as capacity
 import acceptance_navigation as navigation
 import acceptance_restart as restart
 import acceptance_runtime as runtime
+import acceptance_suite
 import scale
 import scale_indexed_mcp as indexed_scale
 import scale_request_path
@@ -361,8 +362,9 @@ class Scenarios:
 
     @contextmanager
     def service(self):
-        with restart.owned_runtime() as directory, runtime.Trace() as trace, \
-                capacity.daemon(self.args, directory, self.env, capacity.DEFAULT_CONTEXTS, trace) as proc:
+        with (restart.owned_runtime() as directory, runtime.Trace() as trace,
+              capacity.daemon(self.args, directory, self.env, capacity.DEFAULT_CONTEXTS, trace) as proc,
+              navigation.engine_lifetime(self.args, proc, directory, self.env, "freshness")):
             clients = []
             try:
                 yield directory, proc, clients, trace
@@ -670,6 +672,8 @@ def run(args, work, result):
                "nested-checkout": scenarios.nested_checkout}
     for name in args.scenario or SCENARIOS:
         result["stage"] = name
+        if args.engine:
+            args.engine_checks = []
         try:
             result["scenarios"][name] = methods[name]()
         except navigation.CandidateFailure as error:
@@ -677,29 +681,67 @@ def run(args, work, result):
         except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
                 subprocess.SubprocessError) as error:
             result["scenarios"][name] = {"status": "BLOCKED", "reason": scale.failure_reason(error)}
-    result.update(candidateSHA256=scale.digest(args.broker), backendSHA256=scale.digest(args.backend),
-                  system=runtime.observed_system(args.go, work), artifactStore="off",
+        if args.engine:
+            row = result["scenarios"][name]
+            row["engineChecks"] = args.engine_checks
+            if row["status"] == "PASS" and [c["phase"] for c in args.engine_checks] != ["start", "finish"]:
+                row.update(status="BLOCKED", reason="missing engine lifetime evidence")
+    if not args.engine:
+        result.update(candidateSHA256=scale.digest(args.broker), backendSHA256=scale.digest(args.backend))
+    result.update(system=runtime.observed_system(args.go, work), artifactStore="off",
                   limits={"recoverySeconds": RECOVERY_SECONDS, "youngSeconds": YOUNG_SECONDS})
+
+
+@contextmanager
+def fixture_candidate(args, work, result):
+    """These fixtures derive answers from their files and need no external oracle."""
+    if not args.engine:
+        yield
+        return
+    revision, args.go, _, identity = acceptance_suite.unpack_broker(args, work)
+    args.candidate_sha256 = identity["candidateSHA256"]
+    result.update(identity, candidateRevision=revision)
+    yield
+    for key, path in (("archiveSHA256", args.archive), ("candidateSHA256", args.broker), ("sdkSHA256", args.go)):
+        if scale.digest(path) != identity[key]:
+            raise restart.Blocked(f"the scenario input changed during replay ({key})")
 
 
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    parser.add_argument("--broker", type=scale.absolute_program)
+    parser.add_argument("--backend", type=scale.absolute_program)
+    parser.add_argument("--backend-manifest", dest="manifest", type=Path)
+    parser.add_argument("--engine", action="store_true")
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--sha256")
     parser.add_argument("--scenario", choices=SCENARIOS, action="append")
     parser.add_argument("--go", default="go")
     parser.add_argument("--timeout", type=int, default=300)
     args = parser.parse_args(argv)
     if args.timeout <= RECOVERY_SECONDS or args.scenario and len(args.scenario) != len(set(args.scenario)):
         parser.error(f"--timeout must exceed {RECOVERY_SECONDS} seconds and each scenario must be unique")
-    args.go = scale.resolve_go(scale.absolute_program(args.go))
-    args.manifest = args.manifest.resolve(strict=True)
+    native = (args.broker, args.backend, args.manifest)
+    if args.engine:
+        if any(native) or not args.archive or not args.sha256:
+            parser.error("--engine requires --archive and --sha256 and takes no native executables")
+    elif not all(native) or args.archive is not None or args.sha256 is not None:
+        parser.error("native runs require --broker, --backend and --backend-manifest and take no archive")
+    launcher = scale.absolute_program(args.go)
+    args.go = scale.resolve_go(launcher)
+    if not args.engine:
+        args.manifest = args.manifest.resolve(strict=True)
+    for path in (launcher, args.go, args.archive, *native):
+        if path and (args.output.resolve() == path.resolve() or
+                     (args.output.exists() and path.exists() and args.output.samefile(path))):
+            parser.error("--output must not name an input file")
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(), "scenarios": {}}
     try:
         with tempfile.TemporaryDirectory(prefix="si-fresh-") as directory:
-            run(args, Path(directory).resolve(), result)
+            work = Path(directory).resolve()
+            with fixture_candidate(args, work, result):
+                run(args, work, result)
         result.update(status=restart.reduce(result["scenarios"]), stage="complete")
     except (restart.Blocked, EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError,
             subprocess.SubprocessError) as error:
