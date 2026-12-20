@@ -31,6 +31,7 @@ The paired candidate measurements are separate.
 
 | Workload | Platform | Raw observations | Validated reducer output |
 | --- | --- | --- | --- |
+| Ptah, editor completion under the ten-worktree schedule (#492) | Linux amd64 | [Three compressed ledgers](ptah-completion/) | [Recompute the distributions](ptah-completion/README.md#recheck-the-observations) |
 | Ptah, ten diverged worktrees, idle host retest of #228 | macOS arm64 | [JSON](ptah-batch-bbf181ce-darwin-arm64.json.gz), [oracle](ptah-batch-bbf181ce-darwin-arm64-oracle.json.gz), [backend](ptah-batch-bbf181ce-darwin-arm64-backend.json) | [Paired results](../../../docs/indexed-vendor-results.md#warm-batch-retest-on-the-idle-macos-host), [calculation](#reproduce-the-idle-macos-batch-result) |
 | Ptah, ten clean worktrees, indexed batch versus shared and independent gopls | macOS arm64 | [JSON](ptah-direct-darwin-arm64.json) | [JSON](ptah-direct-darwin-arm64-summary.json), [SVG](ptah-direct-darwin-arm64.svg) |
 | Ptah, ten clean worktrees, indexed batch versus shared gopls | Linux arm64 | [JSON](ptah-main-linux-arm64.json) | [JSON](ptah-main-linux-arm64-summary.json) |
