@@ -2,6 +2,7 @@ package cli
 
 import (
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 )
@@ -32,5 +33,19 @@ func TestEngineMode(t *testing.T) {
 			c.Assert(opt.maxContexts, qt.Equals, tc.contexts)
 			c.Assert(opt.maxInitializing, qt.Equals, tc.initializations)
 		})
+	}
+}
+
+func TestInitializationTimeout(t *testing.T) {
+	c := qt.New(t)
+	defaults, err := parse("serve", nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(defaults.initializationTimeout, qt.Equals, 2*time.Minute)
+	c.Assert(defaults.requestTimeout, qt.Equals, 30*time.Second)
+	for _, args := range [][]string{{"--engine"}, {"--backend", "private-gopls", "--backend-manifest", "gopls.manifest.json"}} {
+		options, err := parse("serve", append(args, "--initialization-timeout", "6m"))
+		c.Assert(err, qt.IsNil)
+		c.Assert(options.initializationTimeout, qt.Equals, 6*time.Minute)
+		c.Assert(options.requestTimeout, qt.Equals, defaults.requestTimeout)
 	}
 }

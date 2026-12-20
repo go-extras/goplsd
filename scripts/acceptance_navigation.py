@@ -252,11 +252,15 @@ def product_session(args, profile, environment, root, trace):
               scale_request_path.serve(args, runtime, environment, log, inventory_bytes=budget) as daemon,
               trace.own(daemon.pid, "broker"),
               engine_lifetime(args, daemon, runtime, environment, "navigation", trace=trace) as check):
-            if budget is not None:
+            startup = getattr(args, "service_initialization_timeout", None)
+            if budget is not None or startup is not None:
                 limits = scale_request_path.control(args, runtime, environment, "status")["manager"]["limits"]
-                trace.inventory_limit_bytes = limits["maxInventoryBytes"]
-                if trace.inventory_limit_bytes != budget:
-                    raise ValueError("broker inventory limit differs from the frozen profile")
+                if startup is not None and limits.get("initializationTimeout") != startup * 1_000_000_000:
+                    raise ValueError("broker startup limit differs from the requested deadline")
+                if budget is not None:
+                    trace.inventory_limit_bytes = limits["maxInventoryBytes"]
+                    if trace.inventory_limit_bytes != budget:
+                        raise ValueError("broker inventory limit differs from the frozen profile")
             scale_request_path.control(args, runtime, environment, "project", "add", "--config", config)
             lsp = args.frontend == "lsp"
             command = [args.broker, "lsp" if lsp else "mcp", "--root", root, "--runtime-dir", runtime]

@@ -792,6 +792,17 @@ corpora `BLOCKED` after the active corpus finishes.
 The report retains cells blocked in preparation or oracle collection. A
 closed oracle protocol stream yields `BLOCKED`, and a closed candidate
 protocol stream during replay yields `FAIL`.
+The semantic campaign allows 120 seconds per preparation or protocol
+operation. On macOS arm64, Grafana's committed and filtered workspaces
+allow 360 seconds for cold graph construction, the offline native package
+check, the independent gopls handshake and replay operations. An explicit
+`--timeout` takes precedence. The native MCP and LSP semantic checks for
+these workspaces set the service's initialization and request timeouts to
+the operation budget, capped at 360 seconds, when the default would end
+sooner. A replay checks the running broker's initialization limit through
+`status` and records both overrides. The service defaults, calibration
+runs and frozen performance budgets are unchanged.
+
 Use `campaign-suite --corpus x-tools-current` with the same archive, digest,
 Go, and output arguments for one complete corpus. Use `campaign-suite
 --profile x-tools-current/tools --frontend indexed` for a partial selection.

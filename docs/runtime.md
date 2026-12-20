@@ -751,7 +751,14 @@ queued for the same worktree, a reader waits at most 100 ms for their
 immutable lookups. A ready group can start its checkout proof immediately.
 Callers that arrive during an active proof share the next observation.
 
-Tune explicit startup limits, for example:
+On large workspaces, a cold module load may take longer than the default
+two minutes. Use `goplsd serve --initialization-timeout 6m` to allow a
+longer context or client initialization. This does not change the separate
+30-second budget for individual requests, including editor requests during
+startup. Adjust `--request-timeout` separately if needed. The client also
+needs to allow enough time for the response.
+
+The following example sets explicit limits for a busy service.
 
 ```sh
 goplsd serve --backend /path/to/gopls --backend-manifest /path/to/gopls.manifest.json \

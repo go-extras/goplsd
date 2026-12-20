@@ -10,6 +10,7 @@ import sys
 import time
 
 import acceptance_guard
+import acceptance_runtime
 import oracle_test_scope
 import scale
 import shared_index_oracle as oracle
@@ -220,7 +221,13 @@ def prepare_module_metadata(go, directory, root, repository, modules, env, offli
     return sum(1 for _ in oracle_test_scope.go_json(go, command, root, offline, timeout, "offline module metadata"))
 
 
-def prepare_native_inputs(go, repository, modules, env, offline, tags, timeout):
+def mac_grafana_workspace(corpus, name, *, host):
+    # The frozen analysis target is linux/amd64 on both hosts.
+    return (host == "darwin/arm64" and corpus == "grafana"
+            and name in {"committed-workspace", "filtered-workspace"})
+
+
+def prepare_native_inputs(go, repository, modules, env, offline, tags, timeout, *, offline_limit=30):
     """Prepare and independently check the whole-module native load barrier."""
     command = ["list", "-json=ImportPath,Error,DepsErrors,Incomplete", "-tags=" + ",".join(tags), "./..."]
     try:
@@ -228,7 +235,7 @@ def prepare_native_inputs(go, repository, modules, env, offline, tags, timeout):
         for module in modules:
             root = repository / module
             list(oracle_test_scope.go_json(go, command, root, env, timeout, "native package inputs"))
-            packages = list(oracle_test_scope.go_json(go, command, root, offline, min(timeout, 30), "offline native package inputs"))
+            packages = list(oracle_test_scope.go_json(go, command, root, offline, min(timeout, offline_limit), "offline native package inputs"))
             if any(not row.get("ImportPath") or row.get("Error") or row.get("DepsErrors")
                    or row.get("Incomplete") for row in packages):
                 raise ValueError(f"native package metadata is incomplete for main module {module}")
@@ -326,7 +333,10 @@ def prepare(go, prepared, directory, source, name, timeout, *, native=False, war
         metadata_modules = prepare_module_metadata(go, directory, root, repository, modules, env, offline, timeout,
                                                    test_excluded=not tests)
         if native:
-            native_preflight = prepare_native_inputs(go, repository, modules, env, offline, tags, timeout)
+            cold = not warm_repeats and mac_grafana_workspace(
+                source["corpus"], name, host=acceptance_runtime.host_target())
+            native_preflight = prepare_native_inputs(go, repository, modules, env, offline, tags, timeout,
+                                                      offline_limit=timeout if cold else 30)
         graph = oracle_test_scope.graph(go, root, offline, patterns, tags, timeout, tests=tests)
         if packages := recipe.get("cgoCompilePackages"):
             cgo_compile = compile_cgo(go, directory, root, offline, tags, packages, timeout)

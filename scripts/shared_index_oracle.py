@@ -665,6 +665,28 @@ def verify_mirror(argv):
     return 0
 
 
+@contextmanager
+def oracle_session(args, env, root, work, trace, options):
+    # A slow initialization may leave the server alive during cleanup.
+    # On macOS killpg can then fail, masking the original RPC deadline.
+    timeout = None
+    try:
+        with scale.lsp(args, env, root, "independent", work, trace.tree, profile_env={}) as peer:
+            try:
+                trace.call("initialize", peer.initialize, root, options=options)
+            except TimeoutError as error:
+                timeout = error
+                raise
+            yield peer
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        if timeout is None:
+            raise
+        reason = f"independent gopls initialization hit the {args.timeout} s protocol deadline"
+        if error is not timeout:
+            reason += f". Shutdown also failed ({type(error).__name__})"
+        raise ValueError(reason) from error
+
+
 def capture_campaign_oracle(args, spec, prepared, queries, go, work):
     import acceptance_guard
     import acceptance_navigation
@@ -713,8 +735,7 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
             before = acceptance_runtime.reference_start(getattr(args, "max_reference_load1", None), args.timeout, "calibration")
             calibration = {"system": system, "cacheStates": acceptance_runtime.CACHE_STATES, "loadBefore": before}
         with (acceptance_runtime.Trace() as trace,
-              scale.lsp(args, measured_env, roots["checkout"], "independent", work, trace.tree, profile_env={}) as peer):
-            trace.call("initialize", peer.initialize, roots["checkout"], options=build_options)
+              oracle_session(args, measured_env, roots["checkout"], work, trace, build_options) as peer):
 
             def navigation():
                 return {query["id"]: acceptance_navigation.query(peer, roots["checkout"], query, scope, files, trace)
@@ -837,6 +858,21 @@ def campaign_oracle(argv):
     return 0 if result["status"] == "PASS" else 1
 
 
+def allow_workspace_startup(args, corpus, spec):
+    """Match the broker startup budget to the cold Grafana semantic check."""
+    import acceptance_profiles
+    import acceptance_runtime
+
+    if (args.frontend in {"native", "lsp"} and args.max_reference_load1 is None
+            and not spec.get("warmRepeats")
+            and acceptance_profiles.mac_grafana_workspace(
+                corpus, spec.get("profileID"), host=acceptance_runtime.host_target())):
+        if args.timeout > 120:
+            args.service_initialization_timeout = min(360, args.timeout)
+        if args.timeout > 30:
+            args.service_request_timeout = min(360, args.timeout)
+
+
 def replay_service_timeout(args, corpus, spec):
     """Cover one cold cgo build within the existing semantic RPC deadline."""
     if (corpus == "go-ethereum" and spec.get("target") == "darwin/arm64"
@@ -903,6 +939,7 @@ def campaign_replay(argv):
         refusal_codes = spec.get(args.frontend + "Refusals", {}) if args.frontend in ("indexed", "hybrid") else {}
         admission = spec.get("indexedAdmission") if args.frontend == "indexed" else None
         refusal_queries = []
+        allow_workspace_startup(args, source["corpus"], spec)
         if refusal_codes:
             if args.frontend == "indexed" and refusal_codes.keys() & expected["answers"].keys():
                 raise ValueError("a frozen query cannot be both positive and refused in the same profile")
@@ -985,6 +1022,8 @@ def campaign_replay(argv):
         result = {"status": "BLOCKED", "reason": str(error)}
     if args.engine:
         result["arm"] = acceptance_navigation.ENGINE_ARM
+    if getattr(args, "service_initialization_timeout", None):
+        result["serviceInitializationTimeoutSeconds"] = args.service_initialization_timeout
     if getattr(args, "service_request_timeout", None):
         result["serviceRequestTimeoutSeconds"] = args.service_request_timeout
     scale.dump(args.output, dict(result, frontend=args.frontend, nativeOracleSHA256=scale.digest(args.oracle),

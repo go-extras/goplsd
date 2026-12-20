@@ -42,6 +42,8 @@ def serve_command(args, runtime, *, inventory_bytes=None):
         command.extend(("--backend", args.backend, "--backend-manifest", args.manifest, "--go", args.go))
     if inventory_bytes is not None:
         command.extend(("--max-inventory-bytes", str(inventory_bytes)))
+    if startup := getattr(args, "service_initialization_timeout", None):
+        command.extend(("--initialization-timeout", f"{startup}s"))
     if timeout := getattr(args, "service_request_timeout", None):
         command.extend(("--request-timeout", f"{timeout}s"))
     if idle := getattr(args, "service_idle_ttl", None):
