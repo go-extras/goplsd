@@ -14,6 +14,7 @@ import scale
 import scale_indexed_boundary_report as boundary_report
 import scale_steady_mix as mix
 import steady_admission
+from steady_admission import work_delta
 import steady_edits
 import steady_mix
 
@@ -156,13 +157,6 @@ def check_connected_clients(row, count):
                 "unexpected clients or editors during " + key)
         if row["arm"] == mix.ENGINE:
             require(observed["sessions"]["editors"] == count, "unexpected embedded editor count")
-
-
-def work_delta(start, end):
-    """Subtract only cumulative counters from the same broker lifetime."""
-    before, after = start.get("work"), end.get("work")
-    steady_admission.check_work(before, after)
-    return {name: after[name] - before[name] for name in steady_admission.COUNTERS}
 
 
 def check_recovery(row, expected, fault, count):
