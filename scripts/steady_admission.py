@@ -69,6 +69,13 @@ def check_work(before, after):
     require(all(before[k] <= after[k] for k in COUNTERS), "engine counters reset within a broker lifetime")
 
 
+def work_delta(start, end):
+    """Subtract only cumulative counters from the same broker lifetime."""
+    before, after = start.get("work"), end.get("work")
+    check_work(before, after)
+    return {name: after[name] - before[name] for name in COUNTERS}
+
+
 def check_attachment(sample, number, row, allowed_routes):
     require(sample["catalogSHA256"] == steady_mix.digest(row["hybridCatalog"]), "different tool catalog at attach")
     phases = [sample[k] for k in ("initializeMs", "catalogMs", "definitionMs", "referencesMs")]

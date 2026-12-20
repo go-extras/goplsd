@@ -53,6 +53,49 @@ class BoundaryVerdictTests(unittest.TestCase):
         for key in ("incrementalCPUGates", "firstCorrectAnswerGates"):
             self.assertEqual([gate["status"] for gate in verdict[key].values()], ["FAIL"] * 3)
 
+    def first_engine_cell(self):
+        return next(row for row in self.raw["observations"] if row["arm"] == "shared-engine")
+
+    def test_invalid_engine_work_rejects_the_record_even_if_cpu_already_failed(self):
+        row = self.first_engine_cell()
+        for field in ("serviceBefore", "serviceAfter"):
+            state = row[field]
+            sample = state.pop("work")
+            with self.subTest(field=field, problem="missing sample"):
+                self.run_report(2)
+            for key, value in (("RetainedBytes", True), ("SharedCores", -1), ("Parses", 1.5)):
+                state["work"] = dict(sample, **{key: value})
+                with self.subTest(field=field, problem=key):
+                    self.run_report(2)
+            state["work"] = sample.copy()
+            del state["work"]["SharedBinds"]
+            with self.subTest(field=field, problem="missing counter"):
+                self.run_report(2)
+            state["work"] = sample
+        row["serviceBefore"]["work"]["SyntaxChecks"] = row["serviceAfter"]["work"]["SyntaxChecks"] + 1
+        self.run_report(2)
+
+    def test_work_must_span_one_engine_epoch(self):
+        row = self.first_engine_cell()
+        after = row["serviceAfter"]
+        del after["epoch"]
+        self.run_report(2)
+        after["epoch"] = row["serviceBefore"]["epoch"] + 1
+        self.run_report(2)
+        for invalid in (0, True, 2.5):
+            with self.subTest(epoch=invalid):
+                row["serviceBefore"]["epoch"] = after["epoch"] = invalid
+                self.run_report(2)
+        row["serviceBefore"]["epoch"], after["epoch"] = 1, True
+        self.run_report(2)
+
+    def test_unfinished_engine_cell_needs_no_work_samples(self):
+        row = self.first_engine_cell()
+        self.raw["observations"] = [dict(row, complete=False, failurePhase="reference-preflight",
+                                         serviceBefore=None, serviceAfter=None)]
+        result = self.run_report(3)
+        self.assertEqual(result["engineWork"], [])
+
     def test_missing_cells_block_qualification(self):
         self.raw["observations"] = self.raw["observations"][:2]
         verdict = self.run_report(3)
