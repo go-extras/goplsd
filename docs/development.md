@@ -2963,6 +2963,14 @@ which packages the Go command finds. Only such a link, and not one like
 listing.
 
 A native context retains one snapshot observation after its initial load.
+On Linux a saved-file keeper can enroll in the indexed checkout's
+observation when the pinned roots, filters, links and budgets match.
+The keeper requests a fresh check for every call and poll. A check that
+already started cannot supply the result. The indexed context owns its
+watches. If it retires during the request, the keeper checks its own
+scope. Other observation errors still propagate. This shares no session,
+editor overlay, subscription or initial load barrier.
+
 Request admission and result delivery still take their separate checkout
 freshness fences, but an authoritative unchanged journal lets both fences reuse
 the last complete snapshot instead of walking the checkout again. An unsupported
