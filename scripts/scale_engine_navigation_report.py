@@ -127,6 +127,29 @@ def check_single_queries(initial, warm, single, expected):
                 "invalid single-operation latency")
 
 
+def steady_memory(row, mac):
+    key = "physicalFootprintBytes" if mac else "pssBytes"
+    samples = row["steady"]
+    require(len(samples) == 5, "expected five full process-tree samples")
+    memory = []
+    for sample in samples:
+        value = sample[key]
+        # ProductTree marks both counters unavailable if any member could
+        # not be sampled. A partial sum would understate the tree's cost.
+        if not mac and value is None:
+            require("descriptors" in sample and sample["descriptors"] is None, "inconsistent missing PSS sample")
+            continue
+        require(metric(value) and value > 0, "invalid process-tree memory sample")
+        memory.append(value)
+    steady = statistics.median(memory) if len(memory) == 5 else None
+    peak = row["sampledPeakPhysicalFootprintBytes" if mac else "peakPSSBytes"]
+    reported = row["steadyPhysicalFootprintBytes" if mac else "steadyPSSBytes"]
+    require((reported is None if steady is None else metric(reported) and reported == steady)
+            and ((not memory and peak is None) or (metric(peak) and peak > 0 and all(v <= peak for v in memory))),
+            "memory totals disagree with process-tree samples")
+    return steady
+
+
 def observation(row, arm, mac, digests, broker, limit, *, contexts, batch, single, operations):
     require_reference_start(row.get("referenceLoadBefore"), limit, arm)
     require(load_observation(row.get("hostLoadAfter")), "missing host load after the measurement")
@@ -156,12 +179,7 @@ def observation(row, arm, mac, digests, broker, limit, *, contexts, batch, singl
         indexed.validate_engine_samples(row, contexts, broker)
     else:
         require(all(indexed.process_sample_matches(s, 1) for s in row["steady"]), "missing shared gopls process")
-    memory = [s["physicalFootprintBytes" if mac else "pssBytes"] for s in row["steady"]]
-    require(len(memory) == 5 and all(metric(v) and v > 0 for v in memory), "expected five full process-tree samples")
-    steady = statistics.median(memory)
-    require(steady == row["steadyPhysicalFootprintBytes" if mac else "steadyPSSBytes"]
-            and max(memory) <= row["sampledPeakPhysicalFootprintBytes" if mac else "peakPSSBytes"],
-            "memory totals disagree with process-tree samples")
+    steady = steady_memory(row, mac)
     return {"steadyBytes": steady, "firstCorrectMs": first, "loadBefore": row["referenceLoadBefore"],
             "loadAfter": row["hostLoadAfter"]}
 
@@ -242,6 +260,12 @@ def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_
             continue
         cell = observation(row, arm, mac, digests, broker, limit, contexts=contexts,
                            batch=batch, single=single, operations=operations)
+        if cell["steadyBytes"] is None:
+            blocked.append({"repeat": repeat, "arm": arm, "reason": "missing Linux process-tree PSS"})
+            # First answers are independent of memory. Operation and batch
+            # comparisons require a complete trial before pooling any data.
+            if single or batch:
+                continue
         trials[repeat]["cells"][arm] = cell
         if single:
             p50, p95 = benchmark.warm_percentiles(row["warm"])
