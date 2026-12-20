@@ -518,6 +518,8 @@ class ReleaseTests(unittest.TestCase):
         args = argparse.Namespace(archive=archive, sha256=release.digest(archive), tests=[log], soak=soak, output=report)
         self.smoke_reports(archive, manifest)
         args.previous_release = self.previous_release(tag, log=log)
+        with log.open("a", encoding="utf-8") as output:
+            output.write(json.dumps({"Action": "pass", "Package": release.USERDAEMON}) + "\n")
         if signed:
             args.macos_evidence = self.root / f"macos-auth-{tag}.json"
         release.record_evidence(args)
@@ -538,6 +540,19 @@ class ReleaseTests(unittest.TestCase):
             with log.open("a", encoding="utf-8") as output:
                 output.write(json.dumps({"Action": "pass" if selected["verdict"] == previous_release.READY else "skip", "Package": package, "Test": test}) + "\n")
         return path
+
+    def test_require_complete_userdaemon_package(self):
+        _, log, _ = self.evidence("darwin/amd64")
+        package = "github.com/go-extras/goplsd/internal/userdaemon"
+        rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        tests = [event for event in rows if event.get("Test") or event["Package"] != package]
+        passed = {"Action": "pass", "Package": package}
+        for label, ending in (("absent", []), ("skipped", [dict(passed, Action="skip")]),
+                              ("duplicate", [passed, passed]), ("unfinished retry", [passed, dict(passed, Action="start")])):
+            with self.subTest(label=label):
+                log.write_text("".join(json.dumps(event) + "\n" for event in tests + ending), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "userdaemon"):
+                    release.test_evidence([log])
 
     def test_complete_candidate_and_missing_platform_failed_job_digest_drift(self):
         paths = [self.evidence(target) for target in sorted(release.TARGETS)]
@@ -647,7 +662,7 @@ class ReleaseTests(unittest.TestCase):
         package, test = release.PREVIOUS_RELEASE_TEST
         events = [event for event in map(json.loads, log.read_text(encoding="utf-8").splitlines()) if event.get("Test") != test]
         if action:
-            events.append({"Action": action, "Package": package, "Test": test})
+            events.insert(-1, {"Action": action, "Package": package, "Test": test})
         log.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
 
     def test_ready_previous_release_requires_a_passing_upgrade_test(self):

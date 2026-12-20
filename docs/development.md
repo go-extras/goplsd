@@ -3737,7 +3737,13 @@ On Intel macOS, cold cgo rebuilds can exceed the standard fixture deadline.
 The cgo fixtures use longer request and sequence deadlines on that platform
 and the packaged cgo group has a 75-minute limit.
 
-A packaged CLI can be selected with `GOPLSD_TEST_BINARY`; native lifecycle
+The packaged workflow runs the user-daemon tests in a separate Go process.
+`scripts/run_native_lifecycle.py` drains its JSON stream through EOF and
+checks the exit status before the soak starts. Both this step and the
+release recorder require one final package pass for `internal/userdaemon`.
+Individual test results alone leave an interrupted run unqualified.
+
+A packaged CLI can be selected with `GOPLSD_TEST_BINARY`. The native lifecycle
 requires `GOPLSD_TEST_PLATFORM_LIFECYCLE=1`. The same opt-in runs
 `TestNativeLifecycleRefusalAndRecovery`: a mismatched backend manifest and a
 registry in an unsupported format must change nothing, and one refused start
