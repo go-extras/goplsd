@@ -1120,7 +1120,7 @@ class Story(prometheus.Story):
                 "defaultProfile": next(iter(self.bound)), "profiles": registered}
 
     @contextmanager
-    def service(self, number):
+    def _service(self, number):
         """One daemon with the profiles' inventory budget and the driver's idle TTL, both checked in its status."""
         options = SimpleNamespace(**vars(self.args), artifact_store=self.store, service_idle_ttl=self.args.idle_ttl)
         with (self.args.log_dir / f"service-{number}.log").open("xb") as log, \
@@ -1178,9 +1178,11 @@ class Story(prometheus.Story):
         status = self.control("status")
         manager = status.get("manager") or {}
         contexts = manager.get("contexts") or []
+        backends = (self.engine_status(status, "service sample")["backendProcesses"]
+                    if getattr(self.args, "engine", False) else status.get("backendProcesses") or [])
         return {"seconds": round(seconds, 1), "contexts": len(contexts),
                 "clients": sum(row.get("clients", 0) for row in contexts), "editors": len(status.get("editors") or []),
-                "backends": len(status.get("backendProcesses") or []), "pending": manager.get("pending"),
+                "backends": len(backends), "pending": manager.get("pending"),
                 "active": manager.get("active"), "queued": manager.get("queued"), "closing": manager.get("closing"),
                 "lastEviction": manager.get("lastEviction")}
 
@@ -1853,7 +1855,6 @@ def calibrated_values(samples):
 
 
 def calibrate(args, work, result):
-    result["candidateSHA256"] = scale.digest(args.broker)
     prepared = args.prepared.resolve(strict=True)
     repository = (prepared / "repository").resolve(strict=True)
     result["system"] = dict(runtime.observed_system(args.go, repository), goVersion=scale.run(args.go, "version"))
@@ -1909,13 +1910,11 @@ def calibration_main(args):
               "scope": "independent private gopls calibration", "startedAt": datetime.now(timezone.utc).isoformat(),
               "samples": {}}
     try:
-        result["inputs"] = tailscale.input_digests(args)
         if args.budget_output.exists() or not args.budget_output.parent.is_dir():
             raise Blocked("--budget-output must name a new file in an existing directory; "
                           "a frozen budget is never replaced")
-        args.manifest = args.manifest.resolve(strict=True)
-        with tempfile.TemporaryDirectory(prefix="si-grafana-calibration-", ignore_cleanup_errors=True) as directory:
-            calibrate(args, Path(directory).resolve(), result)
+        with tailscale.bound_candidate(args, result) as work:
+            calibrate(args, work, result)
         result["measured"] = calibrated_values(result["samples"])
         result.update(status="PASS", stage="complete")
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -1949,10 +1948,7 @@ def parse_args(argv):
                         help="a prepared profile's scope.json; repeat once per profile")
     parser.add_argument("--oracle", type=Path, action="append", required=True,
                         help="the campaign-oracle result for the --scope in the same position")
-    parser.add_argument("--broker", type=scale.absolute_program, required=True,
-                        help="the candidate goplsd; with --calibrate only its digest is recorded")
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    restart.add_candidate_options(parser)
     parser.add_argument("--go", default="go")
     parser.add_argument("--budget", type=Path, help="a performance budget frozen for this candidate")
     parser.add_argument("--calibrate", action="store_true",
@@ -1981,49 +1977,26 @@ def parse_args(argv):
             parser.error("--calibrate needs --budget-output, a file other than --output")
     elif args.budget_output or args.log_dir is None:
         parser.error("--budget-output needs --calibrate, and a candidate run needs --log-dir")
-    overwritten = prometheus.overwritten_inputs(args)
-    overwritten.extend(sdk_destinations(args, scale.absolute_program(args.go)))
-    if overwritten:
-        parser.error(", ".join("--" + name.replace("_", "-") for name in overwritten) + " must not name an input file")
-    repository = (args.prepared / "repository").resolve()
-    for name in ("output", "budget_output", "log_dir"):
-        destination = getattr(args, name)
-        if destination is not None and destination.resolve().is_relative_to(repository):
-            parser.error(f"--{name.replace('_', '-')} must be outside the prepared checkout")
+    tailscale.check_profile_options(parser, args)
     return args
-
-
-def sdk_destinations(args, executable):
-    return [name for name in ("output", "budget_output") if getattr(args, name) is not None
-            and getattr(args, name).resolve() == executable.resolve()]
 
 
 def main(argv):
     args = parse_args(argv)
-    try:
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"cannot resolve the analysis SDK: {error}", file=sys.stderr)
-        return 2
-    overwritten = sdk_destinations(args, args.go)
-    if overwritten:
-        print(", ".join("--" + name.replace("_", "-") for name in overwritten) +
-              " must not name the analysis SDK executable", file=sys.stderr)
+    if not tailscale.resolve_profile_sdk(args):
         return 2
     if args.calibrate:
         return calibration_main(args)
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               "cells": {}}
     try:
-        result["inputs"] = tailscale.input_digests(args)
-        args.manifest = args.manifest.resolve(strict=True)
-        args.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
-        if args.budget is not None and args.budget.get("noisePlan") != plan_summary(noise_plan(), args.noise_interval_ms):
-            raise Blocked("the frozen budget was calibrated for a different noise plan or interval")
-        args.log_dir.mkdir(parents=True)
-        args.frontend, args.extended, args.mode = "indexed", True, "wall"
-        with tempfile.TemporaryDirectory(prefix="si-grafana-", ignore_cleanup_errors=True) as directory:
-            run(args, Path(directory).resolve(), result)
+        with tailscale.bound_candidate(args, result) as work:
+            args.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
+            if args.budget is not None and args.budget.get("noisePlan") != plan_summary(noise_plan(), args.noise_interval_ms):
+                raise Blocked("the frozen budget was calibrated for a different noise plan or interval")
+            args.log_dir.mkdir(parents=True)
+            args.frontend, args.extended, args.mode = "indexed", True, "wall"
+            run(args, work, result)
         result["stage"] = "complete"
     except navigation.CandidateFailure as error:
         result.update(reason=str(error), productFailure=True)
@@ -2040,8 +2013,9 @@ def main(argv):
         status = "BLOCKED"
     profile_catalog = safe_entry_digest(profiles.PROFILES)
     query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
+    result.setdefault("candidateSHA256", safe_digest(args.broker))
     result.update(status=status, criteria=criteria, corpus=CORPUS, sourceRevision=REVISION,
-                  candidateSHA256=safe_digest(args.broker), driverSHA256=safe_digest(Path(__file__)),
+                  driverSHA256=safe_digest(Path(__file__)),
                   profileCatalogSHA256=profile_catalog, queryCatalogSHA256=query_catalog)
     return 0 if tailscale.save_result(args.output, result) and status == "PASS" else 1
 

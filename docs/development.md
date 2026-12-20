@@ -2123,6 +2123,31 @@ python3 scripts/acceptance_kubernetes.py --prepared "$prepared" \
   --go "$go" --log-dir "$logs" --output "$result"
 ```
 
+**Standalone profile runs.** Tailscale, Prometheus, Hugo, go-ethereum,
+Cilium, and Grafana accept the same candidate options. In each example
+below, replace the `--broker`, `--backend`, and `--backend-manifest` arguments
+in both the calibration and the product command with these arguments.
+
+```sh
+  --engine --archive "$archive" --sha256 "$sha256" \
+  --oracle-backend "$backend" --oracle-backend-manifest "$backend_manifest" \
+```
+
+Use a clean standalone ZIP for the host and a separate private gopls for
+the oracle. Calibration verifies the package and measures the oracle
+without starting the product. Freeze a new budget for this broker before
+the product run. The driver starts the isolated broker with
+`serve --engine --share-packages`. At the start and end of both service
+lifetimes, `engineChecks` records the running binary digest and checks
+for gopls descendants. Grafana also checks during its process samples.
+The driver rechecks the ZIP, broker, SDK, oracle, and oracle manifest
+before reporting success or publishing a budget. In a `shared-engine`
+record, `backendSHA256` identifies the oracle.
+
+The packaged smoke test exercises startup and restart on all six paths.
+A full verdict still needs each project's prepared sources, independent
+answers, frozen limits, and complete scenario results.
+
 `scripts/acceptance_tailscale.py` (#248) checks platform and feature-profile
 isolation on the pinned Tailscale source in one owned service. Pass one
 `--scope` and `--oracle` pair per prepared profile: `linux-amd64`,
@@ -2580,20 +2605,7 @@ python3 scripts/acceptance_go_ethereum.py --prepared "$prepared" \
   --go "$go" --budget "$budget" --log-dir "$logs" --output "$result"
 ```
 
-To qualify the embedded engine on the same three profiles, replace the
-`--broker`, `--backend`, and `--backend-manifest` line in **both** commands
-with the following options.
-
-```sh
-  --engine --archive "$archive" --sha256 "$sha256" \
-  --oracle-backend "$backend" --oracle-backend-manifest "$backend_manifest" \
-```
-
-The driver verifies a clean standalone package and runs its broker in a
-directory of its own. Only the independent oracle uses the private gopls.
-The `engineChecks` records bind the running broker to the archive and check
-for a gopls child at the start and end of both service lifetimes. Strict
-indexing must still refuse both cgo profiles. Hybrid navigation must report
+With the standalone profile options above, strict indexing must still refuse both cgo profiles. Hybrid navigation must report
 `goplsd-engine` for their accepted probes and `shared-index` for pure Go.
 Freeze a new budget for this broker before measuring it.
 

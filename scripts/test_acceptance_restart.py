@@ -175,7 +175,7 @@ class RefusedStartTests(unittest.TestCase):
 
     def test_a_replaced_program_blocks_scenario_evidence(self):
         names = {"broker": "candidateSHA256", "backend": "backendSHA256",
-                 "manifest": "backendManifestSHA256", "go": "sdkSHA256"}
+                 "manifest": "backendManifestSHA256", "go": "sdkSHA256", "archive": "archiveSHA256"}
         args = SimpleNamespace(engine=True)
         result = {}
         for name, key in names.items():
