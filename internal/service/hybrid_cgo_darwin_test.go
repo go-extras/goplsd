@@ -29,6 +29,10 @@ func TestEngineHybridCgoPreparesKeeperAtStartup(t *testing.T) {
 	const source = "package fixture\n\n// #define N 7\nimport \"C\"\n\nvar Size [C.N]byte\nvar Copy = Size\n"
 	path := filepath.Join(f.root, "api.go")
 	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
+	// The request may spell the macOS temporary directory as /var.
+	// Navigation returns the physical URI beneath /private/var.
+	physical, err := filepath.EvalSymlinks(path)
+	c.Assert(err, qt.IsNil)
 	hybrid, closeHybrid := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Hybrid: true})
 	defer closeHybrid()
 	// Check before even asking for the catalog. A call must not pay
@@ -38,7 +42,7 @@ func TestEngineHybridCgoPreparesKeeperAtStartup(t *testing.T) {
 	keeper := contexts[0]
 	c.Assert(keeper.Indexed, qt.IsFalse)
 	c.Assert(keeper.Clients, qt.Equals, 0)
-	_, err := hybrid.ListTools(ctx, nil)
+	_, err = hybrid.ListTools(ctx, nil)
 	c.Assert(err, qt.IsNil)
 	for range 2 {
 		result, err := hybrid.CallTool(ctx, &mcp.CallToolParams{Name: hybridDefinition, Arguments: map[string]any{
@@ -49,7 +53,7 @@ func TestEngineHybridCgoPreparesKeeperAtStartup(t *testing.T) {
 		nav := navigationPayload(t, result)
 		c.Assert(nav.Engine, qt.Equals, "goplsd-engine")
 		c.Assert(nav.Locations, qt.HasLen, 1)
-		c.Assert(nav.Locations[0].URI, qt.Equals, watch.PathURI(path))
+		c.Assert(nav.Locations[0].URI, qt.Equals, watch.PathURI(physical))
 		c.Assert(nav.Locations[0].Range.Start, qt.Equals, indexPoint{Line: 5, Character: 4})
 		waitNoHybridLease(t, ctx, f.s, keeper.ContextID)
 		contexts = f.s.manager.Status().Contexts
