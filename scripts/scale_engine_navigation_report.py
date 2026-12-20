@@ -263,7 +263,7 @@ def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_
         corpus = raw["fixture"]["corpus"]
         if corpus in engine_corpus_budget.NEW_CORPORA:
             # A new corpus has no historical threshold; a missing budget blocks its verdict.
-            limits, gates["corpusBudget"] = engine_corpus_budget.frozen_limits(corpus, raw["platform"])
+            limits, gates["corpusBudget"] = engine_corpus_budget.frozen_limits(corpus, raw["platform"], inputs=inputs)
         if limits is None:
             memory = dict(paired_gate(trials, "steadyBytes", None), status="BLOCKED", maxRatio=None)
             latency = [dict(paired_gate(trials, "firstCorrectMs", None, i), status="BLOCKED", maxRatio=None)

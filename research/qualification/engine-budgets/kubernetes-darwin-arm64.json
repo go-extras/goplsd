@@ -1,0 +1,47 @@
+{
+  "calibration": {
+    "boundary": {
+      "incrementalCPUSeconds": {
+        "api": 189.57580937500006,
+        "body": 191.50007774999995,
+        "identical": 190.6516517916666
+      },
+      "observations": 20
+    },
+    "boundarySHA256": "9b74e219db33ed682bb09ff52364e139c45161c0883741bbf3bd8da8259d592b",
+    "brokerStarted": false,
+    "navigation": {
+      "contexts": 10,
+      "firstCorrectMs": [
+        20683.577625,
+        21901.084625,
+        23376.615292,
+        25108.415584,
+        26507.466,
+        26773.570625,
+        28291.052292,
+        28185.211708,
+        27652.342959,
+        28210.373583
+      ],
+      "memoryMetric": "physicalFootprintBytes",
+      "observations": 5,
+      "steadyMemoryBytes": 21683913288
+    },
+    "navigationSHA256": "60ea31113f09a9b7174a02e3d55bbdd1425d9952d19e5a379269d0cb45502085"
+  },
+  "corpus": "kubernetes",
+  "format": 1,
+  "frozenAt": "2026-12-17T23:23:34.071152+00:00",
+  "limits": {
+    "firstCorrect": 1.1,
+    "incrementalCPU": {
+      "api": 1.0,
+      "body": 0.5,
+      "identical": 0.5
+    },
+    "steadyMemory": 0.7
+  },
+  "platform": "darwin-arm64",
+  "rule": "docs/shared-engine-qualification.md#budgets"
+}

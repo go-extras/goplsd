@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import engine_corpus_budget
+import test_engine_corpus_budget
 import scale_indexed_boundary as boundary
 import scale_indexed_boundary_report as report
 import test_release
@@ -55,12 +56,8 @@ class BoundaryReportTests(unittest.TestCase):
                 self.check_qualification(corpus)
         for corpus in engine_corpus_budget.NEW_CORPORA:
             with self.subTest(corpus=corpus), tempfile.TemporaryDirectory() as directory:
-                budgets = Path(directory)
-                record = {"format": 1, "corpus": corpus, "platform": "linux-amd64",
-                          "frozenAt": "2026-12-17T00:00:00+00:00", "rule": "docs/shared-engine-qualification.md#budgets",
-                          "limits": engine_corpus_budget.LIMITS,
-                          "calibration": {"navigationSHA256": "1" * 64, "boundarySHA256": "2" * 64}}
-                boundary.scale.dump(budgets / f"{corpus}-linux-amd64.json", record)
+                budgets = Path(directory) / "engine-budgets"
+                budgets.mkdir()
                 with patch.object(engine_corpus_budget, "BUDGETS", budgets):
                     self.check_qualification(corpus)
 
@@ -104,12 +101,12 @@ class BoundaryReportTests(unittest.TestCase):
             source = protocol["corpora"][corpus]
             backend = path / "backend.json"
             backend.write_text(json.dumps(dict(pin["qualification"]["backendManifest"], format=1,
-                                              binarySHA256="backend", goVersion="go version go1.27.5 darwin/arm64")))
-            tools = {"goVersion": "go1.27.5", "goExecutableSHA256": "sdk", "backendExecutableSHA256": "backend",
+                                              binarySHA256="7" * 64, goVersion="go version go1.27.5 darwin/arm64")))
+            tools = {"goVersion": "go1.27.5", "goExecutableSHA256": "8" * 64, "backendExecutableSHA256": "7" * 64,
                      "backendManifestSHA256": boundary.scale.digest(backend)}
             oracle = path / "oracle.json"
             fixture = {"corpus": corpus, "manifestSHA256": boundary.scale.digest(manifest_path),
-                       "revision": source["revision"], "goExecutableSHA256": "sdk"}
+                       "revision": source["revision"], "goExecutableSHA256": "8" * 64}
             answers = [{"definition": [[query["file"], 1, 0, 1, 2]], "references": []}
                        for query in source["queries"]]
             variants = {case: {"answers": answers.copy()} for case in report.ENGINE_CPU_LIMITS}
@@ -148,6 +145,11 @@ class BoundaryReportTests(unittest.TestCase):
                     "queryWorkers", "warmRoundsPerWorktree", "scheduledInitialAdmissionSpacingSeconds",
                 )},
             }
+            if corpus in engine_corpus_budget.NEW_CORPORA:
+                test_engine_corpus_budget.write_test_budget(engine_corpus_budget.BUDGETS, dict(raw, oracleSHA256="0" * 64))
+                with self.assertRaisesRegex(ValueError, "candidate inputs differ"):
+                    report.qualify(raw, oracle, backend, candidate)
+                test_engine_corpus_budget.write_test_budget(engine_corpus_budget.BUDGETS, raw)
             with patch.object(boundary.oracle, "MANIFEST", path / "absent.json"):
                 verdict = report.qualify(raw, oracle, backend, candidate)
             self.assertEqual(verdict["cellsCompleted"], 40)

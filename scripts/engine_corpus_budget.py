@@ -14,11 +14,16 @@ whether its own baseline drifted from the frozen one.
 
 import argparse
 from datetime import datetime, timezone
+import gzip
+import hashlib
 import json
 from pathlib import Path
 import statistics
+import zlib
 
 import scale
+import shared_index_oracle as oracle
+from acceptance_verdict import DIGEST, metric, parse_timestamp, require
 
 NEW_CORPORA = ("tailscale", "kubernetes")
 PLATFORMS = ("linux-amd64", "darwin-arm64")
@@ -39,81 +44,192 @@ def platform_name(recorded):
             ("darwin", "arm64"): "darwin-arm64"}.get((system.lower(), machine))
 
 
-def frozen_limits(corpus, recorded):
+def frozen_limits(corpus, recorded, *, inputs=None):
     """Return the limits for a new corpus and the budget record to publish with the verdict.
 
     The limits are None when no budget was frozen for the corpus on this platform.
     """
     platform = platform_name(recorded)
-    budget = load(corpus, platform) if platform else None
+    budget = load(corpus, platform, inputs=inputs) if platform else None
     if budget is None:
         return None, {"status": "BLOCKED", "reason": f"no frozen {corpus} budget for {platform or recorded}"}
     return budget["limits"], {"status": "PASS", "sha256": budget["sha256"], "frozenAt": budget["frozenAt"],
                               "calibration": budget["calibration"]}
 
 
-def load(corpus, platform):
-    """Return the frozen budget with its digest, or None when none was committed."""
+def load(corpus, platform, *, inputs=None):
+    """Rebuild the budget from its retained controls before trusting any limit."""
+    require(corpus in NEW_CORPORA and platform in PLATFORMS, "unknown calibration corpus or platform")
     path = budget_path(corpus, platform)
     if not path.is_file():
         return None
-    data = scale.read_manifest(path)
-    calibration = data.get("calibration")
-    if (data.get("format") != 1 or data.get("corpus") != corpus or data.get("platform") != platform
-            or data.get("limits") != LIMITS or not isinstance(data.get("frozenAt"), str)
-            or not isinstance(calibration, dict) or not calibration.get("navigationSHA256")
-            or not calibration.get("boundarySHA256")):
-        raise ValueError(f"invalid frozen budget for {corpus} on {platform}")
-    return dict(data, sha256=scale.digest(path))
+    folder = BUDGETS.parent / "results/calibration-251"
+    controls = [folder / f"calib-{corpus}-{kind}-{platform}.json.gz" for kind in ("nav", "boundary")]
+    try:
+        content = path.read_bytes()
+        data = scale.parse_manifest(content.decode("utf-8"), path.name)
+        expected = freeze(corpus, platform, *controls, now=parse_timestamp(data["frozenAt"]), inputs=inputs)
+        # Preserve the distinction between boolean and numeric fields.
+        require(scale.semantic_digest(data) == scale.semantic_digest(expected),
+                "record disagrees with the retained calibration")
+    except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"invalid frozen budget for {corpus} on {platform}: {exc}") from exc
+    return dict(data, sha256=hashlib.sha256(content).hexdigest())
 
 
-def baseline_rows(raw, key):
-    rows = [row for row in raw["observations"] if row.get(key) == BASELINE]
-    if not rows or len(rows) != len(raw["observations"]):
-        raise ValueError("a calibration records only the baseline")
-    if any("failure" in row or row.get("complete") is False or row.get("oomKills") for row in rows):
-        raise ValueError("a calibration observation failed")
+def recording(path):
+    data = path.read_bytes()
+    if path.suffix == ".gz":
+        try:
+            data = gzip.decompress(data)
+        except (OSError, EOFError, zlib.error) as exc:
+            raise ValueError(f"invalid compressed calibration {path.name}") from exc
+    return scale.parse_manifest(data.decode("utf-8"), path.name), hashlib.sha256(data).hexdigest()
+
+
+def identity(raw, platform, *, darwin_navigation=False):
+    """Compare the analysis inputs only. The baseline never starts the broker."""
+    require(platform_name(raw["platform"]) == platform, "a calibration recorded a different platform")
+    tools = raw["tools"]
+    if darwin_navigation:
+        version = tools["go"]["version"].split()[2]
+        sdk, backend = tools["go"]["sha256"], tools["backend"]["sha256"]
+        answers = tools["oracleSHA256"]
+    else:
+        version = tools["goVersion"]
+        sdk, backend = tools["goExecutableSHA256"], tools["backendExecutableSHA256"]
+        answers = raw["oracleSHA256"]
+        require(tools["backendManifestSHA256"] == raw["backendManifestSHA256"],
+                "inconsistent calibration backend manifest")
+    manifest = tools["backendManifestSHA256"]
+    require(all(DIGEST.fullmatch(value) for value in (sdk, backend, answers, manifest)),
+            "incomplete calibration tool or oracle digests")
+    require(raw["fixture"]["goExecutableSHA256"] == sdk, "inconsistent fixture SDK")
+    return raw["fixture"], version, backend, manifest, answers
+
+
+def baseline_rows(raw, protocol, scenarios, *, mac=False):
+    count = protocol["repetitions"]
+    key = "mode" if mac else "arm"
+    require(raw["format"] == 1 and raw["arms"] == [BASELINE]
+            and raw["repetitions" if mac else "repeats"] == count
+            and (mac or raw["scenarios"] == scenarios), "expected the full baseline-only schedule")
+    rows = raw["observations"]
+    expected = {(repeat, case) for repeat in range(count) for case in scenarios}
+    for row in rows:
+        require(row[key] == BASELINE and "failure" not in row and not row.get("oomKills")
+                and row.get("complete", mac) is True, "a calibration observation failed or used another arm")
+        cell = row["repeat"], "saved" if mac else row["scenario"]
+        require(type(cell[0]) is int and cell in expected, "duplicate or unexpected calibration observation")
+        expected.remove(cell)
+    require(not expected, "missing calibration observations")
     return rows
 
 
-def navigation(raw):
-    mac = "mode" in raw["observations"][0]
-    rows = baseline_rows(raw, "mode" if mac else "arm")
+def answers(samples):
+    result = [sample["answerSHA256"] for sample in samples]
+    require(all(DIGEST.fullmatch(value) for value in result), "missing calibration answer digest")
+    return result
+
+
+def verify_worktrees(row, protocol, initial, *, mac=False, boundary=False):
+    count = protocol["initialWorktrees"]
+    rounds = protocol["warmRoundsPerWorktree"]
+    require(len(row["initial"]) == len(row["warm"]) == count, "incomplete calibration worktree set")
+    for index, item in enumerate(row["initial"]):
+        if boundary:
+            require(item["scheduledOffsetMs"] == index * protocol["scheduledInitialAdmissionSpacingSeconds"] * 1000,
+                    "incorrect calibration admission schedule")
+        else:
+            require(metric(item["firstCorrectMs"]) and item["firstCorrectMs"] > 0, "missing first answer time")
+        require(answers(item["queries" if mac else "pairs"]) == initial, "inconsistent initial queries")
+    warm = [initial[i % len(initial)] for i in range(rounds)]
+    require(all(answers(samples) == warm for samples in row["warm"]), "incomplete or inconsistent warm queries")
+
+
+def navigation(raw, protocol, initial, mac):
+    rows = baseline_rows(raw, protocol, ["saved"], mac=mac)
+    count, rounds = protocol["initialWorktrees"], protocol["warmRoundsPerWorktree"]
+    require(raw["worktreeState"] == "identical", "unexpected calibration worktree state")
+    if mac:
+        require(raw["contexts"] == count and raw["clientsPerContext"] == 1 and raw["roundsPerContext"] == rounds
+                and raw["operation"] is None, "unexpected macOS navigation schedule")
+    else:
+        require(raw["requestedContexts"] == [count] and raw["variant"] == "identical"
+                and raw["smoke"] is False and raw["indexTests"] is False,
+                "unexpected navigation schedule")
+    for row in rows:
+        if mac:
+            require(row["editors"] == 0 and row["agentClients"] == row["requestedAgentClients"] == count
+                    and row["verifiedQueryPairs"] == count * (len(initial) + rounds),
+                    "incomplete macOS navigation calibration")
+        else:
+            require(row["contexts"] == count and row["oomKills"] == 0, "incomplete navigation calibration")
+        verify_worktrees(row, protocol, initial, mac=mac)
     memory = [row["steadyPhysicalFootprintBytes" if mac else "steadyPSSBytes"] for row in rows]
+    require(all(metric(value) and value > 0 for value in memory), "missing calibration memory reading")
     attachments = [[item["firstCorrectMs"] for item in row["initial"]] for row in rows]
-    if len({len(item) for item in attachments}) != 1:
-        raise ValueError("calibration observations admitted different worktree counts")
-    return {"observations": len(rows), "contexts": len(attachments[0]),
+    return {"observations": len(rows), "contexts": count,
             "memoryMetric": "physicalFootprintBytes" if mac else "pssBytes",
             "steadyMemoryBytes": statistics.median(memory),
             "firstCorrectMs": [statistics.median(values) for values in zip(*attachments)]}
 
 
-def boundary(raw):
-    rows = baseline_rows(raw, "arm")
-    cpu = {(row["repeat"], row["scenario"]): row["boundary"].get("cpuSeconds") for row in rows}
-    result = {}
-    for scenario in LIMITS["incrementalCPU"]:
-        increments = []
-        for repeat in sorted({repeat for repeat, _ in cpu}):
-            before, after = cpu.get((repeat, "ten-only")), cpu.get((repeat, scenario))
-            if not all(type(value) in (int, float) and value >= 0 for value in (before, after)):
-                raise ValueError("a calibration round lacks a CPU reading")
-            increments.append(after - before)
-        result[scenario] = statistics.median(increments)
+def boundary(raw, protocol, initial):
+    rows = baseline_rows(raw, protocol, ["ten-only", *LIMITS["incrementalCPU"]])
+    count = protocol["initialWorktrees"]
+    require(raw["initialContexts"] == raw["backgroundPairs"] == count, "unexpected boundary worktree count")
+    cpu, variants = {}, {"identical": initial}
+    for row in rows:
+        verify_worktrees(row, protocol, initial, boundary=True)
+        window, case = row["boundary"], row["scenario"]
+        require(answers(window["background"]) == [initial[0]] * count, "incomplete background queries")
+        added = window["added"]
+        if case == "ten-only":
+            require(added is None, "ten-only calibration includes an extra worktree")
+        else:
+            queries = answers(added["pairs"])
+            require(len(queries) == len(initial) and queries == variants.setdefault(case, queries)
+                    and metric(added["firstCorrectMs"]) and added["firstCorrectMs"] > 0,
+                    "incomplete or inconsistent eleventh worktree")
+        before, after, used = window["cpuBeforeSeconds"], window["cpuAfterSeconds"], window["cpuSeconds"]
+        require(all(metric(value) for value in (before, after, used)) and used == after - before,
+                "invalid calibration CPU reading")
+        cpu[row["repeat"], case] = used
+    result = {case: statistics.median(cpu[i, case] - cpu[i, "ten-only"] for i in range(protocol["repetitions"]))
+              for case in LIMITS["incrementalCPU"]}
     return {"observations": len(rows), "incrementalCPUSeconds": result}
 
 
-def freeze(corpus, platform, navigation_path, boundary_path, now=None):
-    nav, edge = (json.loads(path.read_text(encoding="utf-8")) for path in (navigation_path, boundary_path))
-    for raw in (nav, edge):
-        if raw["fixture"]["corpus"] != corpus:
-            raise ValueError("a calibration recorded a different corpus")
+def freeze(corpus, platform, navigation_path, boundary_path, now=None, *, inputs=None):
+    require(corpus in NEW_CORPORA and platform in PLATFORMS, "unknown calibration corpus or platform")
+    nav, nav_digest = recording(navigation_path)
+    edge, edge_digest = recording(boundary_path)
+    pin = oracle.engine_manifest(corpus)
+    plan = oracle.qualification_protocol(pin)
+    protocol, source = plan["comparison"], plan["corpora"][corpus]
+    mac = platform == "darwin-arm64"
+    try:
+        frozen = identity(nav, platform, darwin_navigation=mac)
+        fixture, version = frozen[:2]
+        require(fixture["corpus"] == corpus and edge["fixture"]["corpus"] == corpus, "wrong calibration corpus")
+        require(fixture["revision"] == source["revision"] and version == pin["qualification"]["goVersion"]
+                and fixture["manifestSHA256"] == hashlib.sha256(oracle.engine_manifest_bytes(pin)).hexdigest(),
+                "calibration does not match the pinned corpus or Go version")
+        require(identity(edge, platform) == frozen, "calibration inputs disagree")
+        if inputs is not None:
+            require(identity(inputs, platform) == frozen, "candidate inputs differ from the calibration")
+        initial = answers(nav["observations"][0]["initial"][0]["queries" if mac else "pairs"])
+        require(len(initial) == len(source["queries"]), "incomplete calibration query set")
+        navigation_result = navigation(nav, protocol, initial, mac)
+        boundary_result = boundary(edge, protocol, initial)
+    except (KeyError, AttributeError, IndexError, TypeError, OverflowError) as exc:
+        raise ValueError(f"malformed calibration: {exc}") from exc
     return {"format": 1, "corpus": corpus, "platform": platform,
             "frozenAt": (now or datetime.now(timezone.utc)).isoformat(),
             "rule": "docs/shared-engine-qualification.md#budgets", "limits": LIMITS,
-            "calibration": {"navigationSHA256": scale.digest(navigation_path), "navigation": navigation(nav),
-                            "boundarySHA256": scale.digest(boundary_path), "boundary": boundary(edge),
+            "calibration": {"navigationSHA256": nav_digest, "navigation": navigation_result,
+                            "boundarySHA256": edge_digest, "boundary": boundary_result,
                             "brokerStarted": False}}
 
 
@@ -125,7 +241,10 @@ def main():
     parser.add_argument("--boundary", type=Path, required=True, help="baseline-only ten-to-eleven recording")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    budget = freeze(args.corpus, args.platform, args.navigation, args.boundary)
+    try:
+        budget = freeze(args.corpus, args.platform, args.navigation, args.boundary)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     with args.output.open("x", encoding="utf-8") as output:
         output.write(json.dumps(budget, indent=2, sort_keys=True) + "\n")
 
