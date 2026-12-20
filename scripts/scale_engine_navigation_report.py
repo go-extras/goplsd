@@ -261,7 +261,9 @@ def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_
         cell = observation(row, arm, mac, digests, broker, limit, contexts=contexts,
                            batch=batch, single=single, operations=operations)
         if cell["steadyBytes"] is None:
-            blocked.append({"repeat": repeat, "arm": arm, "reason": "missing Linux process-tree PSS"})
+            missing = [i for i, sample in enumerate(row["steady"]) if sample["pssBytes"] is None]
+            blocked.append({"repeat": repeat, "arm": arm, "reason": "missing Linux process-tree PSS",
+                            "missingSampleIndexes": missing})
             # First answers are independent of memory. Operation and batch
             # comparisons require a complete trial before pooling any data.
             if single or batch:

@@ -2989,7 +2989,8 @@ warm batch and single-operation recordings against the same archive. It
 accepts the Linux and macOS recording formats. It rejects a reference arm that
 started without a load1 observation or above the frozen load1 limit.
 If Linux cannot read the full process tree for a steady PSS sample, the
-report identifies the blocked arm and repeat. It keeps first-answer timings
+report identifies the blocked arm, repeat and zero-based sample indexes
+in `blockedCells`. It keeps first-answer timings
 but leaves the five-pair memory ratio unavailable. A missing sample also
 blocks an indexed operation or batch comparison. Rerun all five pairs.
 On macOS, a failed navigation attempt retains its original phase and error

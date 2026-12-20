@@ -467,7 +467,8 @@ class NavigationTests(unittest.TestCase):
                     self.assertEqual(result["status"], "BLOCKED")
                     self.assertEqual(result["cellsCompleted"], 9)
                     self.assertEqual(result["blockedCells"], [
-                        {"arm": arm, "repeat": 1, "reason": "missing Linux process-tree PSS"}])
+                        {"arm": arm, "repeat": 1, "reason": "missing Linux process-tree PSS",
+                         "missingSampleIndexes": [1]}])
                     memory = result["steadyMemoryGate" if contexts == 10 else "steadyMemoryComparison"]
                     self.assertIsNone(memory["medianRatio"])
                     self.assertEqual([p["repeat"] for p in memory["pairs"] if p["ratio"] is None], [1])
@@ -501,13 +502,14 @@ class NavigationTests(unittest.TestCase):
                 row.update(steadyPSSBytes=None, peakPSSBytes=None)
                 result = report.qualify(raw, *inputs, **options)
                 self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["blockedCells"][0]["missingSampleIndexes"], list(range(5)))
                 if batch:
                     self.assertIsNone(result["pairedWarmBatch"]["p95"]["medianRatio"])
                 else:
                     self.assertNotIn("pooledMs", result["singleOperation"])
 
     def test_missing_pss_still_requires_consistent_evidence(self):
-        for case in ("median", "peak", "sample", "topology", "descriptors", "mac"):
+        for case in ("median", "peak", "sample", "topology", "descriptors", "missing counter", "mac"):
             with self.subTest(case=case):
                 raw, inputs = self.recording(case == "mac")
                 row = raw["observations"][0]
@@ -526,6 +528,8 @@ class NavigationTests(unittest.TestCase):
                         row["steady"][1]["rootProcessCount"] = 0
                     if case == "descriptors":
                         row["steady"][1]["descriptors"] = 12
+                    if case == "missing counter":
+                        del row["steady"][1]["descriptors"]
                 with self.assertRaises(ValueError):
                     report.qualify(raw, *inputs)
 
