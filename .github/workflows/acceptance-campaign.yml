@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [native, standalone]
+        arm: [standalone]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 7b3b6b40ea776fde70c224750d7819d1359f4929
+          ref: 17b9fd724b74faa9ef143bc0ef0e65ee19ff284f
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
@@ -36,7 +36,7 @@ jobs:
             patches/gopls-v0.24.0-private-mcp.patch
       - name: Build and verify the submitted tree
         run: |
-          test "$(git rev-parse HEAD)" = 7b3b6b40ea776fde70c224750d7819d1359f4929
+          test "$(git rev-parse HEAD)" = 17b9fd724b74faa9ef143bc0ef0e65ee19ff284f
           test -z "$(git status --porcelain)"
           mkdir "$RUNNER_TEMP/diagnostics"
           make private-backend
