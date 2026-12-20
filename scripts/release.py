@@ -41,11 +41,12 @@ DOWNLOAD_QUARANTINE = "com.apple.quarantine"
 MAX_FILES = 64
 MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
+USERDAEMON = "github.com/go-extras/goplsd/internal/userdaemon"
 REQUIRED_TESTS = {
     "github.com/go-extras/goplsd/internal/supervisor": {"TestPrivateBackendIsolationLifecycle"},
     "github.com/go-extras/goplsd/internal/service": {"TestNativeSharedWorktrees", "TestNativeEditorIsolation", "TestNativeEditorSurvivesDiskIdleEviction", "TestNativeCrossProjectSearch"},
     "github.com/go-extras/goplsd/internal/cli": {"TestNativeCLIStdio"},
-    "github.com/go-extras/goplsd/internal/userdaemon": {"TestNativeUserDaemonLifecycle", "TestNativeLifecycleRefusalAndRecovery"},
+    USERDAEMON: {"TestNativeUserDaemonLifecycle", "TestNativeLifecycleRefusalAndRecovery"},
     "github.com/go-extras/goplsd/internal/project": {"TestRegistryMigrationAndCorruptionPreserveAcceptedBytes", "TestRegistryProcessCrashRecovery"},
 }
 
@@ -646,7 +647,7 @@ def build_bundle(args):
         print(json.dumps({"archive": str(archive), "sha256": checksum, "target": identity["GOOS"] + "/" + identity["GOARCH"]}))
 
 
-def test_outcomes(paths):
+def test_outcomes(paths, *, require_userdaemon=False):
     """Map (package, test) to its pass, fail and skip actions in Go JSON logs."""
     results = {}
     failures = []
@@ -656,15 +657,19 @@ def test_outcomes(paths):
                 event = strict_json(line)
                 action = event.get("Action")
                 key = (event.get("Package"), event.get("Test"))
+                if require_userdaemon and key[0] == USERDAEMON and (USERDAEMON, None) in results:
+                    raise ValueError("Unexpected userdaemon event after its package result")
                 if action in {"pass", "fail", "skip"}:
                     if action == "fail":
                         failures.append(key)
                     results.setdefault(key, []).append(action)
+    if require_userdaemon and results.get((USERDAEMON, None)) != ["pass"]:
+        raise ValueError("Missing or unsuccessful userdaemon package result")
     return results, failures
 
 
 def test_evidence(paths, require_soak=False):
-    results, failures = test_outcomes(paths)
+    results, failures = test_outcomes(paths, require_userdaemon=True)
     missing = []
     required = {package: set(names) for package, names in REQUIRED_TESTS.items()}
     if require_soak:
@@ -681,7 +686,7 @@ def test_evidence(paths, require_soak=False):
 
 # The upgrade from the pinned previous release is required only where that
 # release published a package whose digest is pinned; see previous_release.py.
-PREVIOUS_RELEASE_TEST = ("github.com/go-extras/goplsd/internal/userdaemon", "TestNativePreviousReleaseUpgrade")
+PREVIOUS_RELEASE_TEST = (USERDAEMON, "TestNativePreviousReleaseUpgrade")
 PREVIOUS_RELEASE_FIELDS = {"format", "target", "version", "revision", "archive", "sha256", "reason", "verdict"}
 PREVIOUS_RELEASE_RECORD = "research/qualification/previous-release.json"
 

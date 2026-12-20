@@ -427,18 +427,13 @@ jobs:
           if [[ "$status" != 0 ]]; then
             python scripts/report-native-test-failure.py "dist/native-$TARGET.jsonl" || tail -100 "dist/native-$TARGET.jsonl" || true
           fi
-          # The previous-release step passed this test a package or the reason
-          # it has none; the requirement turns a lost selection into a failure.
-          daemon_status=0
-          GOPLSD_TEST_PREVIOUS_REQUIRED=1 go test "${race[@]}" -json -count=1 -timeout=25m ./internal/userdaemon >"dist/native-userdaemon-$TARGET.jsonl" || daemon_status=$?
-          if [[ "$daemon_status" != 0 ]]; then
-            python scripts/report-native-test-failure.py "dist/native-userdaemon-$TARGET.jsonl" || tail -100 "dist/native-userdaemon-$TARGET.jsonl" || true
-          fi
-          if [[ "$status" != 0 ]]; then
-            exit "$status"
-          fi
-          if [[ "$daemon_status" != 0 ]]; then
-            exit "$daemon_status"
+          # Keep the step alive until the lifecycle writer closes its pipe and
+          # the package passes. Windows also needs the sampler's EXIT trap.
+          lifecycle=(python scripts/run_native_lifecycle.py "dist/native-userdaemon-$TARGET.jsonl" --prior-status "$status" "${race[@]}")
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            "${lifecycle[@]}"
+          else
+            exec "${lifecycle[@]}"
           fi
       - name: Preserve Windows backend observations
         if: ${{ always() && runner.os == 'Windows' && env.GOPLSD_NATIVE_PROBE_SAMPLES != '' }}
