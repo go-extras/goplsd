@@ -161,6 +161,10 @@ def verified_engine_work(raw, rows, initial):
             if raw["format"] == 2 and state.get("brokerSHA256") != raw["broker"]["sha256"]:
                 raise ValueError("the engine observation must identify the measured broker")
         before, after = row["serviceBefore"], row["serviceAfter"]
+        # A new engine can run the same binary and already have higher counters.
+        epoch = before.get("epoch")
+        if type(epoch) is not int or epoch <= 0 or type(after.get("epoch")) is not int or after["epoch"] != epoch:
+            raise ValueError("the work samples must come from the same engine epoch")
         samples.append({
             "repeat": row["repeat"],
             "scenario": row["scenario"],

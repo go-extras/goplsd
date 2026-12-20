@@ -92,7 +92,7 @@ class BoundaryReportTests(unittest.TestCase):
             work = dict.fromkeys(steady_admission.COUNTERS, clients)
             work.update(dict.fromkeys(steady_admission.GAUGES, 20 - clients))
             return {"engine": "embedded", "sessions": {"editors": clients, "opened": 0},
-                    "brokerSHA256": broker, "work": work}
+                    "brokerSHA256": broker, "work": work, "epoch": 7}
 
         engine, shared = boundary.benchmark.ENGINE, boundary.benchmark.SHARED
         with tempfile.TemporaryDirectory() as directory:

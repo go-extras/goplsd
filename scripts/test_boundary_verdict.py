@@ -75,6 +75,20 @@ class BoundaryVerdictTests(unittest.TestCase):
         row["serviceBefore"]["work"]["SyntaxChecks"] = row["serviceAfter"]["work"]["SyntaxChecks"] + 1
         self.run_report(2)
 
+    def test_work_must_span_one_engine_epoch(self):
+        row = self.first_engine_cell()
+        after = row["serviceAfter"]
+        del after["epoch"]
+        self.run_report(2)
+        after["epoch"] = row["serviceBefore"]["epoch"] + 1
+        self.run_report(2)
+        for invalid in (0, True, 2.5):
+            with self.subTest(epoch=invalid):
+                row["serviceBefore"]["epoch"] = after["epoch"] = invalid
+                self.run_report(2)
+        row["serviceBefore"]["epoch"], after["epoch"] = 1, True
+        self.run_report(2)
+
     def test_unfinished_engine_cell_needs_no_work_samples(self):
         row = self.first_engine_cell()
         self.raw["observations"] = [dict(row, complete=False, failurePhase="reference-preflight",
