@@ -1,4 +1,4 @@
-name: Compare cold x/tools attachment costs
+name: Isolate first-answer costs on x/tools
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare startup across four builds on ${{ matrix.host }}
+    name: Time the first three answers on ${{ matrix.host }}
     runs-on: ${{ matrix.host }}
     timeout-minutes: 30
     strategy:
@@ -95,15 +95,32 @@ jobs:
           make private-backend
           GOPROXY="file://$RUNNER_TEMP/preview" go mod download golang.org/x/tools golang.org/x/tools/gopls
           git diff --exit-code go.mod go.sum
-          for variant in before parallel gc100 gc150; do
+          go mod vendor
+          cache=vendor/golang.org/x/tools/gopls/internal/cache
+          mkdir "$RUNNER_TEMP/original"
+          cp "$cache"/{analysis,load,symbols}.go "$RUNNER_TEMP/original/"
+          for variant in gc100 gc200 gc300 lazy100 gentle100 both100; do
             (
+              cp "$RUNNER_TEMP/original/"*.go "$cache/"
+              percent=${variant//[a-z]/}
+              sed -i "s/^const serviceGCPercent = [0-9][0-9]*$/const serviceGCPercent = $percent/" internal/service/gc.go
               case "$variant" in
-                before) cd ../baseline ;;
-                gc100|gc150) sed -i "s/^const serviceGCPercent = [0-9][0-9]*$/const serviceGCPercent = ${variant#gc}/" internal/service/gc.go ;;
+                lazy*|both*)
+                  sed -i 's/warmSymbols := !s.initialized/warmSymbols := false \&\& !s.initialized/' "$cache/load.go"
+                  sed -i 's/serial := shared/serial := false \&\& shared/' "$cache/symbols.go"
+                  grep 'warmSymbols := false' "$cache/load.go"
+                  grep 'serial := false' "$cache/symbols.go"
+                  ;;
+              esac
+              case "$variant" in
+                gentle*|both*)
+                  sed -i '/limiter := make(chan unit, runtime.GOMAXPROCS(0))/a\  if pkgs == nil { limiter = make(chan unit, 1) }' "$cache/analysis.go"
+                  grep 'if pkgs == nil { limiter' "$cache/analysis.go"
+                  ;;
               esac
               grep '^const serviceGCPercent' internal/service/gc.go
               mkdir "$RUNNER_TEMP/$variant"
-              go build -p 3 -trimpath -buildvcs=false -o "$RUNNER_TEMP/$variant/goplsd" ./cmd/goplsd
+              go build -mod=vendor -p 3 -trimpath -buildvcs=false -o "$RUNNER_TEMP/$variant/goplsd" ./cmd/goplsd
             )
           done
       - name: Prepare the x/tools fixture and the independent private gopls oracle
@@ -136,7 +153,7 @@ jobs:
           export GOPLSD_QUALIFICATION_MANIFEST="$RUNNER_TEMP/x-tools.json" GOPROXY=off
           sdk=$(command -v go)
           be="$PWD/.tools/private-gopls/gopls"
-          for name in before parallel gc100 gc150 gc150 gc100 parallel before; do
+          for name in gc100 gc200 gc300 lazy100 gentle100 both100 both100 gentle100 lazy100 gc300 gc200 gc100; do
             tag="$RUNNER_TEMP/$name"
             result=$(mktemp -d "$RUNNER_TEMP/trial.XXXXXXXX")/point.json
             echo "Testing $name"
