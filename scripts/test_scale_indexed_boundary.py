@@ -15,6 +15,7 @@ import engine_corpus_budget
 import test_engine_corpus_budget
 import scale_indexed_boundary as boundary
 import scale_indexed_boundary_report as report
+import steady_admission
 import test_release
 
 
@@ -88,7 +89,10 @@ class BoundaryReportTests(unittest.TestCase):
         package = {"archive": archive, "sha256": report.release.digest(archive)}
 
         def state(clients):
-            return {"engine": "embedded", "sessions": {"editors": clients, "opened": 0}, "brokerSHA256": broker}
+            work = dict.fromkeys(steady_admission.COUNTERS, clients)
+            work.update(dict.fromkeys(steady_admission.GAUGES, 20 - clients))
+            return {"engine": "embedded", "sessions": {"editors": clients, "opened": 0},
+                    "brokerSHA256": broker, "work": work, "epoch": 7}
 
         engine, shared = boundary.benchmark.ENGINE, boundary.benchmark.SHARED
         with tempfile.TemporaryDirectory() as directory:
@@ -166,6 +170,15 @@ class BoundaryReportTests(unittest.TestCase):
             self.assertEqual(verdict["oracleAnswerGate"]["status"], "PASS")
             self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["medianRatio"], 1.1)
             self.assertEqual(verdict["firstCorrectAnswerGates"]["api"]["status"], "PASS")
+            samples = verdict["engineWork"]
+            self.assertEqual([(item["repeat"], item["scenario"]) for item in samples],
+                             [(row["repeat"], row["scenario"]) for row in rows if row["arm"] == engine])
+            for item in samples:
+                step = int(item["scenario"] != "ten-only")
+                self.assertEqual(item["delta"], dict.fromkeys(steady_admission.COUNTERS, step))
+                self.assertEqual(item["gaugesBefore"], dict.fromkeys(steady_admission.GAUGES, 10))
+                self.assertEqual(item["gaugesAfter"], dict.fromkeys(steady_admission.GAUGES, 10 - step))
+
             # Controls contribute to the subtracted CPU just as the added worktrees do.
             for index in (0, 1, 4, 5):
                 window = rows[index]["boundary"]
