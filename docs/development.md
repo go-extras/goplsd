@@ -1341,7 +1341,10 @@ again.
 Samples every minute record owned footprint or PSS, CPU, processes,
 descriptors where readable, contexts, clients, backends, queues, index
 snapshots and store files, and from `status` the broker's goroutines and Go
-runtime memory classes. After the window all clients detach and the
+runtime memory classes. Samples distinguish live artifacts, recent artifacts
+and hits from recent history when the broker reports those counters. Recent
+artifacts cannot exceed live entries. They add no memory allowance.
+After the window all clients detach and the
 service idles for at least ten minutes and the TTL plus two minutes. Contexts,
 editors and requests must be gone; backend processes are only recorded. Six
 equivalent steady cycles follow (`--steady-cycles`, default 6). Each one

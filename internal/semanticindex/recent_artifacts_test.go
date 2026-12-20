@@ -1,12 +1,15 @@
 package semanticindex
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // A switch changes both the exported API and the position of F. Releasing
@@ -151,4 +154,37 @@ func TestRecentArtifactsRequireMemoryOnlyReuse(t *testing.T) {
 			c.Assert(engine.Release(ctx, "workspace", second.Generation), qt.IsNil)
 		})
 	}
+}
+
+func TestRecentArtifactsSurviveRejectedSuccessor(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	const first = "package fixture\nfunc F() {}\n"
+	writeDeclarationFixture(t, root, "go.mod", "module example.test/toggle\n\ngo 1.27.5\n")
+	writeDeclarationFixture(t, root, "fixture.go", first)
+	engine := persistEngine(t, nil)
+	original, err := engine.Attach(ctx, "workspace", root, nil)
+	c.Assert(err, qt.IsNil)
+	writeDeclarationFixture(t, root, "fixture.go", "package fixture\nfunc G() {}\n")
+	changed, err := engine.Update(ctx, "workspace", original.Generation, nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(engine.Release(ctx, "workspace", original.Generation), qt.IsNil)
+	writeDeclarationFixture(t, root, "fixture.go", first)
+	inputs, err := watch.Scan(ctx, watch.Options{Roots: []string{root}, MaxFiles: 10, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	c.Assert(err, qt.IsNil)
+	reconcile := func(validation error) (Publication, error) {
+		return engine.Reconcile(ctx, "workspace", changed.Generation, watch.Snapshot{}, inputs, ExternalObservation{},
+			nil, func(context.Context, watch.SnapshotInputProof) error { return validation })
+	}
+	_, err = reconcile(ErrInputsChanged)
+	c.Assert(err, qt.ErrorIs, ErrInputsChanged)
+	c.Assert(engine.Ownership().RecentArtifacts, qt.Equals, 1)
+	c.Assert(engine.Ownership().RecentHits, qt.Equals, 0)
+	returned, err := reconcile(nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(returned.Work.RecentHits, qt.Equals, 1)
+	c.Assert(returned.Work.TypeChecks, qt.Equals, 0)
+	c.Assert(engine.Release(ctx, "workspace", returned.Generation), qt.IsNil)
 }

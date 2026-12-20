@@ -531,6 +531,33 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(result["gates"]["schedule"]["status"], "FAIL")
             self.assertIn("steady cycles [2]", result["gates"]["schedule"]["reason"])
 
+    def test_memory_only_sample_tracks_recent_packages_separately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = SimpleNamespace(engine=False, store="memory", output=work / "result.json", idle_ttl=300)
+            run = soak.Soak(args, work, {})
+            run.store_files = None
+            run.tree = SimpleNamespace(memory=lambda: {"metric": "pssBytes", "bytes": 1, "raw": {}}, cpu_seconds=lambda: 1)
+            run.descendants = lambda: {}
+            index = {"artifactEntries": 9, "recentArtifacts": 9, "recentHits": 27}
+            run.status = lambda: {"index": index}
+            row = run.sample(0)
+            self.assertEqual({key: row[key] for key in index}, index)
+            self.assertEqual(row["retainedIndexBytes"], 0)
+            self.assertFalse(run.ledger.failures)
+            index.update(artifactEntries=0, recentArtifacts=0)
+            settled = dict(run.sample(1), brokerBytes=1)
+            gate = soak.broker_retention({"brokerBytes": 1}, settled)
+            self.assertEqual(gate["indexAfterIdle"]["recentArtifacts"], 0)
+            self.assertFalse(run.ledger.failures)
+            index.update(recentArtifacts=1)
+            run.sample(2)
+            self.assertEqual(run.ledger.failures[0]["category"], "retention")
+            index.clear()
+            row = run.sample(3)
+            self.assertIsNone(row["recentArtifacts"])
+            self.assertIsNone(row["recentHits"])
+
     def test_the_sample_records_the_broker_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
