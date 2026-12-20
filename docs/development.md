@@ -19,6 +19,11 @@ documents command examples, configuration, routing, freshness and policy limits.
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
+The embedded engine uses the broker's verified executable digest to
+initialize the gopls file cache. A conflicting identity limits saved index
+reuse to this process. A verified module load can check its source tree a
+second time while building snapshot metadata. No other session can reuse
+the package list until both checks agree.
 Unless `GOGC` is set, the broker sets its garbage collection target to 50
 when supervising native backends or running the shared engine on macOS.
 The shared engine on Linux uses the Go default. This leaves more space
