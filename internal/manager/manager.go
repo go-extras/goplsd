@@ -23,6 +23,7 @@ type entry struct {
 	startupCancel    context.CancelFunc
 	startupWaiters   int
 	startupAbandoned bool
+	removed          bool // explicitly closed, even if a replacement now owns the key
 	hintsDone        chan struct{}
 	hintQueued       bool
 	hintPending      bool
@@ -198,12 +199,13 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 	if err != nil {
 		return nil, err
 	}
+	var previous *entry
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeCancelled, err)
 		}
 		m.mu.Lock()
-		if m.closed {
+		if m.closed || previous != nil && previous.removed {
 			m.mu.Unlock()
 			return nil, requestError(ctx, contract.Identity{}, contract.CodeStaleGeneration, nil)
 		}
@@ -242,6 +244,10 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 			}
 			m.workers.Go(func() { m.initialize(startup, e) })
 		}
+		// Internal retirement can retry admission. Remember the entry across
+		// those retries so an explicit close also wins during failed startup
+		// cleanup. Only a later acquisition may open the context again.
+		previous = e
 		ready := e.ready
 		tracked := e.startupCancel != nil && !abandoned
 		if tracked {
@@ -1143,6 +1149,7 @@ func (m *Manager) Remove(ctx context.Context, key string) error {
 	var entries []*entry
 	for e := range m.retiring {
 		if e.spec.Key == key {
+			e.removed = true
 			entries = append(entries, e)
 		}
 	}
