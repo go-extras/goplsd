@@ -1,4 +1,4 @@
-name: Check default service limits for a cold cgo request
+name: Measure remaining cold Clang work on macOS
 on:
   workflow_dispatch:
     inputs:
@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   diagnose:
-    name: Check native-cgo-ckzg and the hybrid keeper lifecycle
+    name: Check the distribution of ckzg compiler work
     runs-on: macos-15
-    timeout-minutes: 42
+    timeout-minutes: 39
     strategy:
       fail-fast: false
       matrix:
@@ -27,46 +27,82 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: d2e2c6e9543062fd845fd84ab26b7698b573d9ed
+          ref: 352add105a42b7ad5765b8b458f735fca6f0e262
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             patches/gopls-v0.24.0-private-mcp.patch
-      - name: Build and verify the submitted tree
+      - name: Build a local timing probe on the exact checkout
         run: |
-          test "$(git rev-parse HEAD)" = d2e2c6e9543062fd845fd84ab26b7698b573d9ed
+          test "$(git rev-parse HEAD)" = 17b9fd724b74faa9ef143bc0ef0e65ee19ff284f
           test -z "$(git status --porcelain)"
           mkdir "$RUNNER_TEMP/diagnostics"
           make private-backend
+          python3 -B - <<'PY'
+          from pathlib import Path
+          src = Path("internal/cgotools/compiler.go")
+          s = src.read_text()
+          def add(needle, text):
+              global s
+              assert s.count(needle) == 1, needle
+              s = s.replace(needle,needle + text)
+          add('"encoding/json"', '\n    "fmt"')
+          add("func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler []string, workDir string, next *CompilerVerifier) (bool, error) {",'''
+              start := time.Now()
+              defer func(){cost19("total",len(names),time.Since(start).Microseconds())}()
+              if len(names) != 0 {cost19("tool", len(compiler), compiler[0]=="/usr/bin/clang",compiler[0]=="/usr/bin/cc", filepath.Base(compiler[0])=="clang",filepath.Base(compiler[0])=="cc")}
+          ''')
+          add("func (c compilerCall) currentSelection(ctx context.Context, compiler []string, workDir string, files map[compilerFile]struct{}) (bool, error) {",'''
+              start := time.Now()
+              defer func(){
+                  kind:="named"
+                  switch {
+                  case c.Link:kind="link"
+                  case c.Assembly!=nil:kind="asm"
+                  case c.Fortran!=nil:kind="fortran"
+                  case len(c.Generated)>0:kind="generated"
+                  case c.source()=="-":kind="stdin"
+                  case !c.namedSource(workDir):kind="preamble"
+                  }
+                  ok := c.Preprocessed!=nil&&c.Preprocessed.Status==0
+                  cost19("record",kind,c.clangC(compiler),ok,time.Since(start).Microseconds())
+              }()
+          ''')
+          for call in ('verifyDriverPlan','replayAssembly','compilerInputs'):
+              line = next(l for l in s[s.index('func (c compilerCall) replay('):].splitlines() if 'c.'+call+'(ctx, compiler,' in l)
+              assert s.count(line) == 1,(call,line)
+              if line.endswith('{'):
+                  orig=line.split('err := ')[1].split(';')[0]
+                  s=s.replace(line, 't'+call+':=time.Now()\nerr'+call+' := '+orig+'\ncost19("stage","'+call+'",time.Since(t'+call+').Microseconds())\nif err:=err'+call+'; err!=nil {')
+              else:
+                  s=s.replace(line, 't'+call+':=time.Now()\n'+line+'\ncost19("stage","'+call+'",time.Since(t'+call+').Microseconds())')
+          s+='''
+          var trace19 *os.File
+          func init() {
+            if len(os.Args)>1 && os.Args[1]=="serve" {
+               trace19,_=os.CreateTemp("/tmp","timing-compiler19-*.txt")
+            }
+          }
+          func cost19(v ...any) {
+            if trace19!=nil {fmt.Fprintln(trace19,v...)}
+          }
+          '''
+          s=s.replace('return batch.run(ctx, compiler, workDir)','t:=time.Now(); ok,err:=batch.run(ctx,compiler,workDir);cost19("batch","parallel",time.Since(t).Microseconds());return ok,err')
+          add('if batch.canAdd(call, compiler, workDir) {','\n cost19("parallel",call.namedSource(workDir),0)')
+          add('if len(objectReplays) != 0 {','\n defer func(t time.Time){cost19("phase","objectsAndFiles",time.Since(t).Microseconds())}(time.Now())')
+          add('// file may have been selected by several compiler actions.','\n defer func(t time.Time){cost19("phase","file",time.Since(t).Microseconds())}(time.Now())')
+          src.write_text(s)
+          PY
+          gofmt -w internal/cgotools/compiler.go
+          git add internal/cgotools/compiler.go
+          git -c user.name="Measurement" -c user.email="measurement@localhost.invalid" commit -m "Instrument compiler calls for local diagnosis only"
           options=(--backend "$PWD/.tools/private-gopls/gopls")
           if [ "$ARM" = standalone ]; then options=(--engine); fi
           python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
             --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
-      - name: Check keeper lifetime, cancellation, and header selection
-        run: |
-          set -euo pipefail
-          helper="$RUNNER_TEMP/adapter"
-          go build -p 2 -o "$helper" ./cmd/goplsd
-          export GOPLSD_TEST_CGO_ADAPTER="$helper"
-          go test -race -v -p 2 -count=1 -run '^Test(ClangReaders.*|EngineHybridCgoPreparesKeeperAtStartup|EngineHybridKeepsIndexAndBorrowsOnDemand)$' ./internal/cgotools ./internal/service | tee "$RUNNER_TEMP/recheck"
-          grep -q '^--- PASS: TestClangReadersRecheckPreambles' "$RUNNER_TEMP/recheck"
-          grep -q '^--- PASS: TestEngineHybridCgoPreparesKeeperAtStartup' "$RUNNER_TEMP/recheck"
-          grep -q '^--- PASS: TestEngineHybridKeepsIndexAndBorrowsOnDemand' "$RUNNER_TEMP/recheck"
-      - name: Replay a cold go-ethereum hybrid definition with default service limits
-        run: |
-          set -eu
-          git diff --exit-code HEAD -- internal cmd
-          python3 -B - <<'PY'
-          from pathlib import Path
-          path = Path("scripts/shared_index_oracle.py")
-          src = path.read_text()
-          only = 'args.service_request_timeout = replay_service_timeout(args, source["corpus"], spec)'
-          assert src.count(only) == 1
-          path.write_text(src.replace(only, "args.service_request_timeout = None"))
-          PY
-      - name: Collect diagnostics for the production default
+      - name: Observe the Clang work in one go-ethereum catalog operation
         run: |
           python3 -u - <<'PY'
           # Only used on the disposable macOS diagnostic branch. No release evidence.
@@ -84,7 +120,7 @@ jobs:
           out = package / "mac-probes"
           cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
                  "--archive", str(archive), "--sha256", meta["sha256"],
-                 "--output", str(out), "--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "hybrid"]
+                 "--output", str(out), "--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "native", "--timeout", "240"]
           if os.environ["ARM"] == "standalone":
               cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
           start = time.monotonic()
@@ -111,15 +147,30 @@ jobs:
                   continue
               record = json.loads(path.read_text())
               print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
-              for entry in record.get("runtime",{}).get("operations",[]):
+              for entry in record.get("runtime",{}).get("operations",[])[:4]:
                   print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
               for key,cell in record.get("cells",{}).items():
                   print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
-          [cell] = [json.loads(p.read_bytes()) for p in out.rglob("hybrid-replay.json")]
-          assert not cell.get("serviceRequestTimeoutSeconds")
-          assert cell["status"] in ("PASS", "FAIL")
-          print("Observed", cell["status"], "with the installed service defaults")
-          if run.returncode == 0:
-              assert cell["status"] == "PASS"
+          from collections import Counter
+          for path in Path("/tmp").glob("timing-compiler19-*.txt"):
+              if not path.is_file() or path.is_symlink() or path.stat().st_uid != os.getuid() or path.stat().st_size>8e6:
+                  continue
+              count, duration = Counter(), Counter()
+              for line in path.read_text().splitlines():
+                  bits=line.split()
+                  if bits[0]=="tool":
+                      print("Tool flags",bits[1:])
+                      continue
+                  key=' '.join(bits[:-1])
+                  count[key]+=1
+                  duration[key]+=int(bits[-1])
+                  if bits[0]=="total" and len(count)>1:
+                      for k,v in duration.most_common():
+                          print("Group",k,count[k],round(v/1000))
+                      count, duration=Counter(), Counter()
+              if any(k.startswith("record") for k in count):
+                  for k,v in duration.most_common():
+                      print("Partial",k,count[k],round(v/1000))
+              path.unlink()
           sys.exit(run.returncode)
           PY
