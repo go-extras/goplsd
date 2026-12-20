@@ -64,6 +64,24 @@ python3 scripts/scale_indexed_boundary_report.py "$result" --candidate "$commit"
   --oracle "$oracle" --backend-manifest "$backend_manifest" --output "$report"
 ```
 
+With `--candidate`, read the report's `status` or check the command's
+exit code. A full pass requires the load and oracle checks, all CPU and
+first-answer comparisons, and any required corpus budget.
+
+| Exit | Result | Meaning |
+| --- | --- | --- |
+| 0 | PASS | Every required check passed. |
+| 1 | FAIL | A measurement failed or a measured ratio exceeded its limit. |
+| 2 | Invalid input | The command could not validate the evidence or write the report. |
+| 3 | BLOCKED | No check failed, but the evidence cannot establish a full pass. |
+
+A failure takes precedence over a missing comparison. The report keeps
+the individual checks and the digest of the input recording for PASS,
+FAIL and BLOCKED. A load check that stops the run before the next
+measurement leaves it incomplete. After resuming, the report uses all
+recorded measurements. Without `--candidate`, a successful command
+produces a descriptive summary with no qualification verdict.
+
 For a [standalone engine archive](releases.md#standalone-engine-candidates),
 set `broker` to the extracted `bin/goplsd` and add
 `--archive "$archive" --sha256 "$expected"` to the report command.
