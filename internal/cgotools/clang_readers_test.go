@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/go-extras/goplsd/internal/safefs"
 )
@@ -70,6 +72,86 @@ func TestClangReadersIndependentFiles(t *testing.T) {
 	if !active.independent(stdin, compiler, work) {
 		t.Fatal("rejected standard input")
 	}
+}
+
+func TestClangReadersTakeTheNextRecord(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const n = maxClangQueue
+		first, later := errors.New("first"), errors.New("later")
+		slow, rest := make(chan struct{}), make(chan struct{})
+		started := make(chan int, n)
+		done := make(chan struct{})
+		var ok bool
+		var err error
+		go func() {
+			defer close(done)
+			ok, err = runClangChecks(t.Context(), n, func(i int) (bool, error) {
+				started <- i
+				if i == 0 {
+					<-slow
+					return false, first
+				}
+				if i == 1 {
+					<-rest
+					return false, later
+				}
+				<-rest
+				return true, nil
+			})
+		}()
+		synctest.Wait()
+		if got := len(started); got != maxClangReaders {
+			t.Errorf("started with %d busy readers, want %d", got, maxClangReaders)
+		}
+		close(rest)
+		synctest.Wait()
+		if got := len(started); got != n {
+			t.Errorf("slow first action held up the queue after %d records", got)
+		}
+		select {
+		case <-done:
+			t.Error("verification returned before the slow reader finished")
+		default:
+		}
+		close(slow)
+		<-done
+		if ok || !errors.Is(err, first) {
+			t.Errorf("out-of-order completion returned %t, %v", ok, err)
+		}
+		close(started)
+		var seen [n]bool
+		for i := range started {
+			if seen[i] {
+				t.Errorf("record %d replayed twice", i)
+			}
+			seen[i] = true
+		}
+	})
+}
+
+func TestClangReadersCancelQueuedWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		started := make(chan struct{}, maxClangQueue)
+		done := make(chan error, 1)
+		go func() {
+			_, err := runClangChecks(ctx, maxClangQueue, func(_ int) (bool, error) {
+				started <- struct{}{}
+				<-ctx.Done()
+				return false, ctx.Err()
+			})
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("verification error %v", err)
+		}
+		if got := len(started); got != maxClangReaders {
+			t.Errorf("started %d actions, want only the %d already running", got, maxClangReaders)
+		}
+	})
 }
 
 func TestClangReadersRecheckPreambles(t *testing.T) {

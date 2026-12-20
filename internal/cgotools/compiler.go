@@ -675,6 +675,7 @@ func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler 
 	files := make(map[compilerFile]struct{})
 	var objectReplays []string
 	var batch clangReaders
+	var queuedBytes int
 	check := func(name string, deferReplay bool) (bool, error) {
 		data, _, err := safefs.ReadFile(ctx, root, name, maxCompilerRecord)
 		if err != nil {
@@ -703,7 +704,9 @@ func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler 
 		}
 		if batch.canAdd(call, compiler, workDir) {
 			batch = append(batch, call)
-			if len(batch) == maxClangReaders {
+			queuedBytes += len(data)
+			if len(batch) == maxClangQueue || queuedBytes > clangQueueWatermark {
+				queuedBytes = 0
 				return batch.run(ctx, compiler, workDir)
 			}
 			return true, nil

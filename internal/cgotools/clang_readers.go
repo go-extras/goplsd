@@ -8,11 +8,15 @@ import (
 	"sync"
 )
 
-// A compiler record is bounded to 1 MiB. Keep at most four pending
-// records, with a private preprocessor output directory for each call.
-// Only the caller writes the map of file inputs and it checks them
-// after all batches and serial replays have finished.
-const maxClangReaders = 4
+// Keep at most four preprocessors active. A worker can take the next
+// independent input as soon as it finishes. Reserve room for one more
+// full record before decoding it, so the queue and that record still
+// represent at most four MiB of journal data.
+const (
+	maxClangReaders     = 4
+	maxClangQueue       = 32
+	clangQueueWatermark = (maxClangReaders - 1) * maxCompilerRecord
+)
 
 type clangReaders []compilerCall
 
@@ -61,19 +65,40 @@ func (b *clangReaders) run(ctx context.Context, compiler []string, workDir strin
 		return true, nil
 	}
 	defer func() { clear(*b); *b = (*b)[:0] }()
+	return runClangChecks(ctx, len(*b), func(i int) (bool, error) {
+		return (*b)[i].dependenciesCurrent(ctx, compiler, workDir)
+	})
+}
+
+// runClangChecks joins every reader before returning. Results are owned
+// by index so a faster worker cannot change the order of reported errors.
+func runClangChecks(ctx context.Context, count int, check func(int) (bool, error)) (bool, error) {
 	var wg sync.WaitGroup
-	var ok [maxClangReaders]bool
-	var errs [maxClangReaders]error
-	for i, call := range *b {
+	var ok [maxClangQueue]bool
+	var errs [maxClangQueue]error
+	jobs := make(chan int, count)
+	for i := range count {
+		jobs <- i
+	}
+	close(jobs)
+	for range min(maxClangReaders, count) {
 		wg.Go(func() {
-			ok[i], errs[i] = call.dependenciesCurrent(ctx, compiler, workDir)
+			for i := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				ok[i], errs[i] = check(i)
+			}
 		})
 	}
 	wg.Wait()
-	for i := range *b {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	for i := range count {
 		if !ok[i] || errs[i] != nil {
 			return false, errs[i]
 		}
 	}
-	return ctx.Err() == nil, ctx.Err()
+	return true, nil
 }
