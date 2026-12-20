@@ -117,18 +117,24 @@ class BoundaryReportTests(unittest.TestCase):
 
             comparison = protocol["comparison"]
             pairs = [{"ms": 1, "answerSHA256": boundary.scale.semantic_digest(answer)} for answer in answers]
-            warm = [pairs[i % len(pairs)] for i in range(comparison["warmRoundsPerWorktree"])]
+
+            def samples(count):
+                # Mutating one observation must leave every other measurement intact.
+                return [dict(pairs[i % len(pairs)]) for i in range(count)]
+
             arms = [(engine, (1, 2, 4, 5)), (shared, (1, 5, 5, 5))]
             rows = [
                 {"repeat": repeat, "arm": arm, "scenario": scenario, "complete": True,
                  "serviceBefore": state(10) if arm == engine else None,
                  "serviceAfter": state(10 if scenario == "ten-only" else 11) if arm == engine else None,
-                 "initial": [{"pairs": pairs, "scheduledOffsetMs": i * 11000} for i in range(10)],
-                 "warm": [warm] * comparison["initialWorktrees"],
+                 "initial": [{"pairs": samples(len(pairs)), "scheduledOffsetMs": i * 11000}
+                             for i in range(comparison["initialWorktrees"])],
+                 "warm": [samples(comparison["warmRoundsPerWorktree"]) for _ in range(comparison["initialWorktrees"])],
                  "boundary": {"cpuBeforeSeconds": 10, "cpuAfterSeconds": 10 + value, "cpuSeconds": value,
-                              "elapsedMs": 1400, "background": [pairs[0]] * comparison["initialWorktrees"],
+                              "elapsedMs": 1400,
+                              "background": [dict(pairs[0]) for _ in range(comparison["initialWorktrees"])],
                               "added": {"initializeMs": 10, "workspaceReadyMs": 900, "elapsedMs": 1250,
-                                        "firstCorrectMs": 1100 if arm == engine else 1000, "pairs": pairs}
+                                        "firstCorrectMs": 1100 if arm == engine else 1000, "pairs": samples(len(pairs))}
                               if scenario != "ten-only" else None}}
                 for repeat in range(5)
                 for arm, values in (arms if repeat % 2 == 0 else reversed(arms))
@@ -209,7 +215,7 @@ class BoundaryReportTests(unittest.TestCase):
             rows[1]["boundary"]["background"][0] = {"answerSHA256": "wrong"}
             with self.assertRaisesRegex(ValueError, "match the oracle query schedule"):
                 report.qualify(raw, oracle, backend, candidate)
-            rows[1]["boundary"]["background"][0] = pairs[0]
+            rows[1]["boundary"]["background"][0] = dict(pairs[0])
             with patch.dict(rows[0], complete=1):
                 with self.assertRaisesRegex(ValueError, "boolean completion status"):
                     report.qualify(raw, oracle, backend, candidate)

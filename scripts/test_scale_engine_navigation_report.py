@@ -93,10 +93,11 @@ class NavigationTests(unittest.TestCase):
                 queries = [{"ms": 2, "answerSHA256": digest} for digest in digests]
                 sample = {"rootProcessCount": roots, "processCount": roots + 1,
                           "physicalFootprintBytes" if mac else "pssBytes": memory}
-                initial = [{"queries" if mac else "pairs": queries, "firstCorrectMs": 110 if engine else 100,
+                initial = [{"queries" if mac else "pairs": copy.deepcopy(queries),
+                            "firstCorrectMs": 110 if engine else 100,
                             "initializeMs": 10, "workspaceReadyMs": 95, "elapsedMs": 140} for _ in range(contexts)]
                 row = dict(repeat=repeat, referenceLoadBefore=[1, 2, 3], hostLoadAfter=[2, 3, 4], initial=initial,
-                           warm=[copy.deepcopy(queries) * 4 for _ in range(contexts)],
+                           warm=[[dict(q) for q in queries * 4] for _ in range(contexts)],
                            steady=[dict(sample) for _ in range(5)])
                 if engine:
                     row["engine"] = dict(engine="embedded", sessions={"editors": contexts, "opened": 0}, brokerSHA256=broker)
