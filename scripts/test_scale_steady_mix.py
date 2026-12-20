@@ -879,6 +879,47 @@ class PackagedMixTests(unittest.TestCase):
                     self.assertEqual(row["topologyAfter"]["editorSessions"], 10 if case == "ten-only" else 11)
                     self.assertEqual(row["admissionWindow"]["result"] is None, case == "ten-only")
 
+    def test_interrupted_mix_and_client_shutdown_preserve_measured_answers(self):
+        # Limit the injected failures to one real call on the prepared fixture.
+        run, editor = steady_mix.run, mix.editor_lsp
+
+        @contextmanager
+        def broken_close(*args, **kwargs):
+            with editor(*args, **kwargs) as session:
+                yield session
+            raise BrokenPipeError("editor shutdown")
+
+        with self.fixture() as (root, package, _, frozen, common, _):
+            schedule = mix.load(frozen / "schedule.json")
+            event = next(e for e in schedule["events"] if e["kind"] == "definition")
+            broker = package / "bin/goplsd"
+
+            def one_answer(plan, executors, ledger, **options):
+                result = run(dict(plan, events=[dict(event, at=0)]), executors, ledger, **options)
+                if phase == "workload":
+                    raise mix.Blocked("interrupted workload")
+                return result
+
+            for phase, status, connection in (("workload", "BLOCKED", editor), ("shutdown", "FAIL", broken_close)):
+                with (self.subTest(phase=phase), patch.object(steady_mix, "run", one_answer),
+                      patch.object(mix, "editor_lsp", connection)):
+                    output = root / phase
+                    code = mix.main(["run", *common, "--arm", mix.ENGINE, "--freeze", str(frozen),
+                                     "--broker", str(broker), "--output", str(output)])
+                    row = mix.load(output / "report.json")
+                    self.assertEqual(code, 1)
+                    self.assertEqual(row["status"], status, row)
+                    self.assertIn(phase, row["reason"])
+                    self.assertEqual(row["brokerSHA256"], mix.scale.digest(broker))
+                    self.assertEqual(row["scheduleSHA256"], schedule["scheduleSHA256"])
+                    answer, = row["ledger"]
+                    self.assertEqual((answer["id"], answer["outcome"]), (event["id"], "correct"))
+                    if phase == "workload":
+                        self.assertNotIn("mix", row)
+                        self.assertNotIn("mixCPUSeconds", row)
+                    else:
+                        self.assertEqual(row["mix"]["status"], "FAIL")
+
     def test_one_minute_per_arm(self):
         with self.fixture() as (root, package, prepared, frozen, common, oracle):
             events = mix.load(frozen / "schedule.json")["events"]
@@ -1087,7 +1128,7 @@ class RunGuardTests(unittest.TestCase):
             mix.scale.dump(directory / "expectations.json", expected)
             with patch.object(mix.oracle, "verify_prepared", return_value={"manifestSHA256": "a"}), \
                     self.assertRaisesRegex(mix.Blocked, "seeded workload"):
-                mix.run_arm(args)
+                mix.run_arm(args, {})
 
     def test_topology_problems_keep_the_ledger_and_name_the_responsible_arm(self):
         broken = mix.Blocked("the shared-engine arm runs 1 backend processes or no embedded engine")
@@ -1358,6 +1399,30 @@ class SourceCheckTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+    def test_late_guard_error_overrides_success_without_discarding_the_result(self):
+        @contextmanager
+        def interrupted():
+            yield
+            raise BrokenPipeError("guard exit")
+
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "result"
+            complete = {"status": "PASS", "arm": mix.ENGINE, "ledger": [{"id": "p1"}]}
+
+            def measured(args, report):
+                report.update(complete)
+
+            with (patch.object(mix, "descriptor_guard", interrupted),
+                  patch.object(mix, "run_arm", measured)):
+                code = mix.main(["run", "--workload", work, "--prepared", work, "--arm", mix.ENGINE,
+                                 "--go", sys.executable, "--freeze", work, "--broker", sys.executable,
+                                 "--output", str(output)])
+            row = mix.load(output / "report.json")
+            self.assertEqual(code, 1)
+            self.assertEqual(row["status"], "FAIL")
+            self.assertEqual(row["reason"], "BrokenPipeError: guard exit")
+            self.assertEqual(row["ledger"], complete["ledger"])
+
     def test_arguments_bind_backends_to_the_right_arms(self):
         with tempfile.TemporaryDirectory(prefix="steady-cli-") as temporary:
             root = Path(temporary)
