@@ -45,12 +45,16 @@ func coreIdentity() string {
 	if !ok {
 		return "embedded"
 	}
-	for _, dep := range info.Deps {
+	return coreModuleIdentity(info.Deps)
+}
+
+func coreModuleIdentity(deps []*debug.Module) string {
+	for _, dep := range deps {
 		if dep.Path != "golang.org/x/tools/gopls" {
 			continue
 		}
 		if dep.Replace != nil {
-			if dep.Replace.Version == "" {
+			if dep.Replace.Version == "" || dep.Replace.Version == "(devel)" {
 				return "embedded" // A local replacement's path is private.
 			}
 			dep = dep.Replace
