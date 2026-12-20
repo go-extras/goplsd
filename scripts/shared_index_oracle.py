@@ -852,6 +852,8 @@ def campaign_replay(argv):
     parser.add_argument("--broker", type=scale.absolute_program, required=True)
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    parser.add_argument("--engine", action="store_true",
+                        help="serve the broker with its embedded shared engine; --backend then names only the oracle's")
     parser.add_argument("--go", default="go")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=600)
@@ -874,6 +876,9 @@ def campaign_replay(argv):
             raise ValueError("the independent oracle is not qualified for this cell")
         source, queries = read_campaign_queries(prepared, expected["queries"])
         tools = acceptance_navigation.native_tools(args.go, args.backend, args.manifest)
+        if args.engine:
+            args.candidate_sha256 = scale.digest(args.broker)
+            args.engine_checks = []
         scope_digest = scale.digest(args.scope)
         if (expected["corpus"] != source["corpus"] or expected["sourceRevision"] != source["revision"]
                 or expected["queryCatalogSHA256"] != source["queryCatalogSHA256"]
@@ -957,10 +962,18 @@ def campaign_replay(argv):
                   "analysisTarget": spec["target"], "candidateSHA256": scale.digest(args.broker),
                   "check": check, "checkout": observed, "embeddedInputs": embeds, "packageMembership": membership,
                   "answers": answers, "refusals": refusals, "differences": differences, "toolCatalog": catalog, "context": provenance}
+        if args.engine:
+            # Compare the trace with what initialize actually did. A difference
+            # from the frozen admission policy already fails the probe above.
+            observed_admission = refusals["profile-admission"]["outcome"].lower() if admission else "accepted"
+            if not acceptance_navigation.checked_engine(trace.record(), result["candidateSHA256"], observed_admission):
+                result.update(status="FAIL", reason="the engine trace disagrees with the broker or observed admission")
     except acceptance_navigation.CandidateFailure as error:
         result = {"status": "FAIL", "reason": str(error)}
     except (OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result = {"status": "BLOCKED", "reason": str(error)}
+    if args.engine:
+        result["arm"] = acceptance_navigation.ENGINE_ARM
     scale.dump(args.output, dict(result, frontend=args.frontend, nativeOracleSHA256=scale.digest(args.oracle),
                                  runtime=trace.record() if trace else None, **reference))
     return 0 if result["status"] == "PASS" else 1

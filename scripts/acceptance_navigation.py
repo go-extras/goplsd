@@ -204,7 +204,7 @@ def product_peer(args, profile, environment, root, trace):
 
 
 @contextmanager
-def engine_lifetime(args, daemon, directory, env, name):
+def engine_lifetime(args, daemon, directory, env, name, *, trace=None):
     """Check a standalone candidate before clients attach and after they disconnect."""
     if not getattr(args, "engine", False):
         yield
@@ -221,10 +221,13 @@ def engine_lifetime(args, daemon, directory, env, name):
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             raise CandidateFailure(f"{name} {phase}: {error}") from error
         args.engine_checks.append(dict(observed, service=name, phase=phase))
+        return observed
 
     check("start")
-    yield
-    check("finish")
+    yield check
+    observation = check("finish")
+    if trace is not None:
+        trace.engine_check = dict(observation, admission="accepted")
 
 
 @contextmanager
@@ -248,7 +251,7 @@ def product_session(args, profile, environment, root, trace):
         with (tempfile.TemporaryFile() as log,
               scale_request_path.serve(args, runtime, environment, log, inventory_bytes=budget) as daemon,
               trace.own(daemon.pid, "broker"),
-              engine_lifetime(args, daemon, runtime, environment, "navigation")):
+              engine_lifetime(args, daemon, runtime, environment, "navigation", trace=trace) as check):
             if budget is not None:
                 limits = scale_request_path.control(args, runtime, environment, "status")["manager"]["limits"]
                 trace.inventory_limit_bytes = limits["maxInventoryBytes"]
@@ -261,7 +264,13 @@ def product_session(args, profile, environment, root, trace):
                 command.append("--" + args.frontend)
             with scale.process(command, environment, root, "campaign-" + args.frontend, trace.tree) as proc:
                 peer = scale.Peer(proc.stdout.fileno(), proc.stdin.fileno(), args.timeout, lsp=lsp)
-                trace.call("initialize", peer.initialize, root)
+                try:
+                    trace.call("initialize", peer.initialize, root)
+                except scale.RPCError:
+                    # An intentional refusal is a measured outcome too.
+                    if check is not None:
+                        trace.engine_check = dict(check("refusal"), admission="refused")
+                    raise
                 try:
                     yield peer, runtime
                 finally:
@@ -435,6 +444,7 @@ def product_answers(args, profile, environment, scope, selected, root, queries, 
         except scale.RPCError as error:
             admission = {"outcome": "REFUSED", "errorCode": error.failure, "fallback": False}
         return {}, None, None, {"profile-admission": admission}
+    fallback = fallback_engine(getattr(args, "engine", False))
     with product_peer(args, profile, environment, root, trace) as peer:
         if args.frontend == "lsp":
             def navigation():
@@ -442,13 +452,13 @@ def product_answers(args, profile, environment, scope, selected, root, queries, 
 
             answers = navigation()
             repeat_navigation(profile.get("warmRepeats", 0), trace, answers, navigation)
-            return answers, None, {"engine": "native-gopls"}, {}
+            return answers, None, {"engine": fallback}, {}
         listed = trace.call("tools/list", peer.call, "tools/list", {})
         catalog = verify_mcp_catalog(listed, profile, args.frontend, native_reference)
         if args.frontend == "native":
             return None, catalog, None, {}
         def navigation():
-            return mcp_answers(peer, profile, args.frontend, scope, selected, root, queries, trace)
+            return mcp_answers(peer, profile, args.frontend, scope, selected, root, queries, trace, fallback)
 
         answers, provenance = navigation()
         repeat_navigation(profile.get("warmRepeats", 0), trace, (answers, provenance), navigation)

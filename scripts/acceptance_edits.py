@@ -427,16 +427,15 @@ def run(args, work, result, control):
         budget = None
         if args.recovery_plan is not None or args.baseline is not None:
             budget = acceptance_control.verify_recovery_plan(args.recovery_plan, args.baseline, identity,
-                                                              result["candidateSHA256"], result["startedAt"], result["referenceLoadBefore"])
+                                                              result["candidateSHA256"], result["startedAt"], result["referenceLoadBefore"],
+                                                              engine=args.engine)
         result["stage"] = "candidate baseline"
         store = work / "store"
         store.mkdir(mode=0o700)
-        candidate = SimpleNamespace(go=go, backend=args.backend, manifest=args.backend_manifest, broker=args.broker,
-                                    artifact_store=store, frontend="indexed", timeout=args.timeout, warm_repeats=args.warm_repeats,
-                                    extended=False, mode="wall")
+        candidate = acceptance_control.indexed_candidate(args, go, artifact_store=store, warm_repeats=args.warm_repeats)
         indexed = prepare_worktree(work / "indexed", repository, source, spec, go, args.timeout)
         replay(candidate, indexed, spec, control, baseline, renamed, patches, result)
-        if not verify_passing_edits(result, control):
+        if not acceptance_control.verify_passing_control(result, control):
             raise navigation.CandidateFailure("the saved edits and restart did not prove the frozen scenario")
         phases = result["phases"]
     worst = max(phases[phase]["restored"]["elapsedAfterRestoreMs"] for phase in PHASES)

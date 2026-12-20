@@ -526,6 +526,7 @@ class CorpusBindingTests(unittest.TestCase):
             excluded = acceptance_suite.excluded_cells(catalog, selected, acceptance_suite.FRONTENDS)
             keys = (f"{profile}/{frontend}" for profile in selected for frontend in acceptance_suite.FRONTENDS)
             row = {"candidateRevision": revision, "selection": selection, "archiveSHA256": archive,
+                   "candidateSHA256": "1" * 64, "backendSHA256": "2" * 64, "sdkSHA256": "3" * 64,
                    "cells": {key: excluded.get(key, {"status": "PASS"}) for key in keys},
                    **acceptance_suite.corpus_bindings(acceptance_suite.profiles_by_corpus(selected),
                                                       acceptance_suite.pinned_digests())}
