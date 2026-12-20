@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 3eb9744296710c7be40d0d6f4702430b1d3cd773
+          ref: d2e2c6e9543062fd845fd84ab26b7698b573d9ed
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
@@ -36,7 +36,7 @@ jobs:
             patches/gopls-v0.24.0-private-mcp.patch
       - name: Build and verify the submitted tree
         run: |
-          test "$(git rev-parse HEAD)" = 3eb9744296710c7be40d0d6f4702430b1d3cd773
+          test "$(git rev-parse HEAD)" = d2e2c6e9543062fd845fd84ab26b7698b573d9ed
           test -z "$(git status --porcelain)"
           mkdir "$RUNNER_TEMP/diagnostics"
           make private-backend
