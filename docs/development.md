@@ -20,10 +20,10 @@ Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
 Unless `GOGC` is set, the broker sets its garbage collection target to 50
-for foreground native backends and for the shared engine on Linux and
-macOS, including the installed shared service. This limits heap growth between
-collections while the broker holds indexes for multiple worktrees. Other
-embedded configurations and child processes keep their runtime defaults.
+when supervising native backends or running the shared engine on macOS.
+The shared engine on Linux uses the Go default. This leaves more space
+between collections while loading multiple worktrees. The setting affects
+only the broker. Child processes keep their own defaults.
 On Linux and macOS, the server does not sample heap allocations for
 profiles. Each sampled call stack keeps a bucket for the life of the
 process, so the buckets grew with every load cycle while nothing read them.
@@ -194,6 +194,10 @@ parses and checks its own changes. Local replacements, cgo, overlays,
 symlinks, incomplete observations and ambiguous changes fall back to a
 local load. The comparison is limited to 16,384 entries and 64 MiB in
 total, with a 4 MiB limit on individual files.
+
+When a second worktree opens, background preparation of dependency facts
+checks one package at a time. Foreground analysis keeps its usual worker
+limit. A request can reuse the facts as soon as they are available.
 
 The Linux source verifier can divide sibling directories among up to three
 readers per tree. A worker never assigns its own children to more readers.
