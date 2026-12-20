@@ -833,7 +833,7 @@ def native_smoke_evidence(directory, manifest, archive_sha):
             raise ValueError(f"Invalid native smoke evidence {name}: {error}") from error
     if len(sdk) != 1:
         raise ValueError("Native smoke evidence uses different SDK executables on one host")
-    return records
+    return records, sdk.pop()
 
 
 def record_evidence(args):
@@ -878,7 +878,7 @@ def record_evidence(args):
         if soak.get("backendVersion") != manifest["backend"]["variant"]:
             raise ValueError("Soak backend differs from packaged backend")
         report["soak"] = {"file": Path(args.soak).name, "sha256": digest(args.soak), "durationSeconds": soak["durationSeconds"], "seed": soak["seed"]}
-        report["semanticSmoke"] = native_smoke_evidence(archive.parent, manifest, args.sha256)
+        report["semanticSmoke"], _ = native_smoke_evidence(archive.parent, manifest, args.sha256)
     Path(args.output).write_bytes(encoded(report))
     print(args.output)
 
@@ -935,10 +935,21 @@ def standalone_evidence(directory, native, previous, supporting):
     return record, checksum, manifest["engine"]
 
 
+def read_campaign(path):
+    data = Path(path).read_bytes()
+    summary = strict_json(data.decode("utf-8"))
+    if not isinstance(summary, dict):
+        raise ValueError("Expected a semantic campaign report")
+    return summary, {"file": Path(path).name, "sha256": hashlib.sha256(data).hexdigest()}
+
+
 def collect_evidence(directory, jobs, expected_revision, require_macos_signing=False, windows_publisher_subject=None,
-                     campaign=None, *, include_standalone=False):
+                     campaign=None, *, include_standalone=False, engine_campaign=None):
     if include_standalone and not require_macos_signing:
         raise ValueError("Standalone distribution requires authenticated macOS packages")
+    if engine_campaign is not None and not include_standalone:
+        raise ValueError("A standalone semantic campaign requires standalone distribution")
+    native_packages = {}
     standalone = {}
     engine_archives = {}
     engine_identity = None
@@ -1026,7 +1037,13 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
             raise ValueError("Soak platform differs from packaged target")
         if soak.get("backendVersion") != manifest["backend"]["variant"] or soak["durationSeconds"] != soak_ref.get("durationSeconds") or soak["seed"] != soak_ref.get("seed"):
             raise ValueError("Soak workload/backend evidence differs from candidate")
-        observed_smoke = native_smoke_evidence(directory, manifest, report["sha256"])
+        observed_smoke, sdk = native_smoke_evidence(directory, manifest, report["sha256"])
+        if report["target"] in standalone:
+            native_packages[report["target"]] = {
+                "archiveSHA256": report["sha256"], "sdkSHA256": sdk,
+                "candidateSHA256": manifest["files"]["bin/goplsd"]["sha256"],
+                "backendSHA256": manifest["files"]["bin/gopls"]["sha256"],
+            }
         if report.get("semanticSmoke") != observed_smoke:
             raise ValueError("Native smoke evidence digest mismatch")
         semantic_smoke[report["target"]] = observed_smoke
@@ -1042,18 +1059,24 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
             raise ValueError("Expected distinct standalone archives for every Linux and macOS target")
         accepted["standalone"] = {"engine": engine_identity, "targets": standalone}
         accepted["artifacts"].update(engine_archives)
+        if campaign is None or engine_campaign is None or Path(campaign).name == Path(engine_campaign).name:
+            raise ValueError("Standalone distribution requires both semantic campaign reports")
     if campaign is not None:
-        campaign_bytes = Path(campaign).read_bytes()
-        summary = json.loads(campaign_bytes)
+        summary, accepted["semanticCampaign"] = read_campaign(campaign)
         hosts = {"linux/amd64", "darwin/arm64"}
         observed = summary.get("hosts", {})
         archives = {report["target"]: report["sha256"] for report in reports}
         if (summary.get("scope") != "native host semantic matrix" or summary.get("status") != "PASS"
                 or summary.get("matrixJobResult") != "success" or summary.get("candidateRevision") != expected_revision or not isinstance(observed, dict) or observed.keys() != hosts
-                or any(row.get("status") != "PASS" or row.get("archiveSHA256") != archives[host] or not row.get("cells")
+                or any(not isinstance(row, dict) or row.get("status") != "PASS"
+                       or row.get("archiveSHA256") != archives[host] or not row.get("cells")
                        for host, row in observed.items())):
             raise ValueError("Semantic campaign evidence differs from the qualified release archives")
-        accepted["semanticCampaign"] = {"file": Path(campaign).name, "sha256": hashlib.sha256(campaign_bytes).hexdigest()}
+        if include_standalone:
+            import acceptance_release
+
+            engine, accepted["standalone"]["semanticCampaign"] = read_campaign(engine_campaign)
+            acceptance_release.verify_pair(summary, engine, expected_revision, native_packages, standalone, engine_archives)
     return accepted
 
 
@@ -1093,10 +1116,14 @@ def stage_release(directory, acceptance_path, version, revision, changelog, outp
     accepted = read_json(acceptance_path)
     # Recompute the inventory from the retained evidence instead of trusting
     # the stored summary: logs, soak reports and archives are checked again.
+    if include_standalone != ("standalone" in accepted):
+        raise ValueError("Stored acceptance inventory differs from the requested distribution")
     campaign = sibling(directory, accepted["semanticCampaign"]["file"]) if "semanticCampaign" in accepted else None
+    engine = accepted.get("standalone", {}).get("semanticCampaign")
+    engine_campaign = sibling(directory, engine["file"]) if engine is not None else None
     recomputed = collect_evidence(directory, {"native": {"result": "success"}, "quality": {"result": "success"}},
                                   revision, require_macos_signing, windows_publisher_subject, campaign,
-                                  include_standalone=include_standalone)
+                                  include_standalone=include_standalone, engine_campaign=engine_campaign)
     if accepted != recomputed:
         raise ValueError("Stored acceptance inventory differs from the retained qualification evidence")
     if accepted["version"] != version:
@@ -1202,6 +1229,7 @@ def main():
     collect.add_argument("--include-standalone", action="store_true")
     collect.add_argument("--windows-publisher-subject")
     collect.add_argument("--campaign")
+    collect.add_argument("--engine-campaign", help="standalone semantic matrix from the same qualification run")
     stage = commands.add_parser("stage")
     stage.add_argument("--directory", required=True)
     stage.add_argument("--acceptance", required=True)
@@ -1228,7 +1256,7 @@ def main():
     else:
         result = collect_evidence(args.directory, json.loads(args.jobs_json), args.revision,
                                   args.require_macos_signing, args.windows_publisher_subject, args.campaign,
-                                  include_standalone=args.include_standalone)
+                                  include_standalone=args.include_standalone, engine_campaign=args.engine_campaign)
         Path(args.output).write_bytes(encoded(result))
         print(json.dumps(result))
 

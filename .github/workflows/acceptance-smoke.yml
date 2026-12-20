@@ -81,6 +81,11 @@ jobs:
           test -f "${archives[0]}"
           export GOPLSD_TEST_ENGINE_ARCHIVE="$PWD/${archives[0]}"
           export GOPLSD_TEST_PRIVATE_GOPLS="$PWD/.tools/private-gopls/gopls"
+          make release-package RELEASE_VERSION=v0.0.0-smoke RELEASE_BACKEND="$GOPLSD_TEST_PRIVATE_GOPLS"
+          native=(dist/goplsd_*.zip)
+          test "${#native[@]}" -eq 1
+          test -f "${native[0]}"
+          export GOPLSD_TEST_RELEASE_ARCHIVE="$PWD/${native[0]}"
           python3 -m unittest discover -v -s scripts -p test_campaign_engine_package.py
       - name: Preserve smoke evidence including unsuccessful cells
         if: always()

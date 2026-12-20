@@ -57,11 +57,15 @@ def excluded_cells(catalog, profiles, frontends):
     return excluded
 
 
+def campaign_manifests():
+    return {"sourceManifestSHA256ByCorpus": oracle.ACCEPTANCE_SOURCES,
+            "queryCatalogSHA256ByCorpus": oracle.ACCEPTANCE_QUERIES,
+            "profileManifestSHA256ByCorpus": acceptance_profiles.PROFILES}
+
+
 def pinned_digests():
     """Return each pinned manifest's per-corpus digests, keyed by the field that records them."""
-    return {"sourceManifestSHA256ByCorpus": scale.manifest_entry_digests(oracle.ACCEPTANCE_SOURCES),
-            "queryCatalogSHA256ByCorpus": scale.manifest_entry_digests(oracle.ACCEPTANCE_QUERIES),
-            "profileManifestSHA256ByCorpus": scale.manifest_entry_digests(acceptance_profiles.PROFILES)}
+    return {field: scale.manifest_entry_digests(path) for field, path in campaign_manifests().items()}
 
 
 def corpus_bindings(corpora, digests):
