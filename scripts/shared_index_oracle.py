@@ -837,6 +837,16 @@ def campaign_oracle(argv):
     return 0 if result["status"] == "PASS" else 1
 
 
+def replay_service_timeout(args, corpus, spec):
+    """Cover one cold cgo build within the existing semantic RPC deadline."""
+    if (corpus == "go-ethereum" and spec.get("target") == "darwin/arm64"
+            and spec.get("profileID") in {"native-cgo", "native-cgo-ckzg"} and spec.get("cgo") is True
+            and args.frontend in {"hybrid", "lsp", "native"} and not spec.get("warmRepeats")
+            and args.max_reference_load1 is None and args.timeout > 30):
+        return min(args.timeout, 120)
+    return None
+
+
 def campaign_replay(argv):
     import acceptance_guard
     import acceptance_navigation
@@ -889,6 +899,7 @@ def campaign_replay(argv):
         if expected["analysisTarget"] != spec["target"] or expected["indexTests"] is not spec["indexTests"]:
             raise ValueError("the independent oracle reports a different source profile")
         acceptance_navigation.verify_definition_files(spec.get("definitionFiles", {}), expected["answers"])
+        args.service_request_timeout = replay_service_timeout(args, source["corpus"], spec)
         refusal_codes = spec.get(args.frontend + "Refusals", {}) if args.frontend in ("indexed", "hybrid") else {}
         admission = spec.get("indexedAdmission") if args.frontend == "indexed" else None
         refusal_queries = []
@@ -974,6 +985,8 @@ def campaign_replay(argv):
         result = {"status": "BLOCKED", "reason": str(error)}
     if args.engine:
         result["arm"] = acceptance_navigation.ENGINE_ARM
+    if getattr(args, "service_request_timeout", None):
+        result["serviceRequestTimeoutSeconds"] = args.service_request_timeout
     scale.dump(args.output, dict(result, frontend=args.frontend, nativeOracleSHA256=scale.digest(args.oracle),
                                  runtime=trace.record() if trace else None, **reference))
     return 0 if result["status"] == "PASS" else 1

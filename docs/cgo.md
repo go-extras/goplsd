@@ -131,6 +131,13 @@ The engine checks actual invocations as well as the resolved profile.
   and lookup results still match. This covers literal header existence
   tests even when the file is never included. Unsupported flags and
   unresolved include expressions cause a replay.
+- On macOS, a C action with a single Clang frontend may contain symbol
+  labels from system headers or empty assembly templates used as compiler
+  barriers. The broker still compares the expanded source, selected
+  headers, compiler plan and tool files. If every assembly spelling
+  consists only of simple symbol names or an empty template, there is
+  no assembly input to fetch. Directives such as `.incbin` and `.include`,
+  escaped strings and uncertain forms still require the object check.
 - Native GNU ld and Apple ld invocations verify the selected libraries
   and earlier search candidates. A successful link requires evidence of
   its inputs. GNU thin archives also verify their referenced members.
