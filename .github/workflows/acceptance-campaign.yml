@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   diagnose:
-    name: First hybrid request without a service timeout override
+    name: Check native-cgo-ckzg and the hybrid keeper lifecycle
     runs-on: macos-15
     timeout-minutes: 42
     strategy:
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 46b3d2f6f61a7f5ffa72e9b53f6bed62f410a35e
+          ref: 3eb9744296710c7be40d0d6f4702430b1d3cd773
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
@@ -36,7 +36,7 @@ jobs:
             patches/gopls-v0.24.0-private-mcp.patch
       - name: Build and verify the submitted tree
         run: |
-          test "$(git rev-parse HEAD)" = 46b3d2f6f61a7f5ffa72e9b53f6bed62f410a35e
+          test "$(git rev-parse HEAD)" = 3eb9744296710c7be40d0d6f4702430b1d3cd773
           test -z "$(git status --porcelain)"
           mkdir "$RUNNER_TEMP/diagnostics"
           make private-backend
@@ -44,6 +44,16 @@ jobs:
           if [ "$ARM" = standalone ]; then options=(--engine); fi
           python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
             --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
+      - name: Check keeper lifetime, cancellation, and header selection
+        run: |
+          set -euo pipefail
+          helper="$RUNNER_TEMP/adapter"
+          go build -p 2 -o "$helper" ./cmd/goplsd
+          export GOPLSD_TEST_CGO_ADAPTER="$helper"
+          go test -race -v -p 2 -count=1 -run '^Test(ClangReaders.*|EngineHybridCgoPreparesKeeperAtStartup|EngineHybridKeepsIndexAndBorrowsOnDemand)$' ./internal/cgotools ./internal/service | tee "$RUNNER_TEMP/recheck"
+          grep -q '^--- PASS: TestClangReadersRecheckPreambles' "$RUNNER_TEMP/recheck"
+          grep -q '^--- PASS: TestEngineHybridCgoPreparesKeeperAtStartup' "$RUNNER_TEMP/recheck"
+          grep -q '^--- PASS: TestEngineHybridKeepsIndexAndBorrowsOnDemand' "$RUNNER_TEMP/recheck"
       - name: Replay a cold go-ethereum hybrid definition with default service limits
         run: |
           set -eu
@@ -74,7 +84,7 @@ jobs:
           out = package / "mac-probes"
           cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
                  "--archive", str(archive), "--sha256", meta["sha256"],
-                 "--output", str(out), "--profile", "go-ethereum/native-cgo", "--frontend", "hybrid"]
+                 "--output", str(out), "--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "hybrid"]
           if os.environ["ARM"] == "standalone":
               cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
           start = time.monotonic()
@@ -101,7 +111,7 @@ jobs:
                   continue
               record = json.loads(path.read_text())
               print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
-              for entry in record.get("runtime",{}).get("operations",[])[:4]:
+              for entry in record.get("runtime",{}).get("operations",[]):
                   print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
               for key,cell in record.get("cells",{}).items():
                   print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
