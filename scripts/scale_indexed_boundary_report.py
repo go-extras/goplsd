@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 import re
 import statistics
+import zipfile
 
 import acceptance_runtime
 import acceptance_verdict
@@ -214,6 +215,20 @@ def reference_load_gate(raw, rows, expected):
             "observations": len(observed)}
 
 
+def overall_status(result, rows):
+    """Missing observations cannot hide a failure in a completed comparison."""
+    gates = [result["referenceLoadGate"], result["oracleAnswerGate"],
+             *result["incrementalCPUGates"].values(), *result["firstCorrectAnswerGates"].values()]
+    if "corpusBudget" in result:
+        gates.append(result["corpusBudget"])
+    # The driver records a preflight stop separately and can resume it. A
+    # measurement that started but failed stays in the observation list.
+    failed = any(not row["complete"] and row.get("failurePhase") != "reference-preflight" for row in rows)
+    if failed or any(gate["status"] == "FAIL" for gate in gates):
+        return "FAIL"
+    return "PASS" if all(gate["status"] == "PASS" for gate in gates) else "BLOCKED"
+
+
 def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=None, sha256=None):
     answers, protocol, source = verify_inputs(raw, oracle_path, backend_manifest)
     fixture = raw["fixture"]
@@ -248,6 +263,8 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
 
     if any(type(row.get("complete")) is not bool for row in rows):
         raise ValueError("each observation must report a boolean completion status")
+    if any(row["complete"] and ("failure" in row or "failurePhase" in row) for row in rows):
+        raise ValueError("a completed observation cannot also report a failure")
     verify_sessions(raw, rows, protocol["initialWorktrees"])
     verify_answers(rows, answers, protocol, source["queries"])
     completed = sum(row.get("complete", False) for row in rows)
@@ -285,6 +302,7 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
         result["corpusBudget"] = budget
     if "resourceSamplerSHA256" in raw:
         result["resourceSamplerSHA256"] = raw["resourceSamplerSHA256"]
+    result["status"] = overall_status(result, rows)
     return result
 
 
@@ -300,16 +318,24 @@ def main():
     args = parser.parse_args()
     if (args.archive is not None or args.sha256 is not None) and not (args.archive and args.sha256 and args.candidate):
         parser.error("--archive and --sha256 must be supplied together with --candidate")
-    if any((args.candidate, args.oracle, args.backend_manifest)) and not all((args.candidate, args.oracle, args.backend_manifest)):
+    inputs = (args.candidate, args.oracle, args.backend_manifest)
+    if any(value is not None for value in inputs) and not all(inputs):
         parser.error("--candidate, --oracle, and --backend-manifest must be supplied together")
-    raw = scale.read_manifest(args.input)
+    try:
+        data = args.input.read_bytes()
+        raw = scale.parse_manifest(data, args.input.name)
+        if args.candidate:
+            result = qualify(raw, args.oracle, args.backend_manifest, args.candidate, archive=args.archive, sha256=args.sha256)
+        else:
+            result = summarize(raw)
+        result["observationSHA256"] = hashlib.sha256(data).hexdigest()
+        scale.dump(args.output, result)
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, ArithmeticError, OSError, zipfile.BadZipFile) as exc:
+        parser.error(str(exc))
     if args.candidate:
-        result = qualify(raw, args.oracle, args.backend_manifest, args.candidate, archive=args.archive, sha256=args.sha256)
-    else:
-        result = summarize(raw)
-    result["observationSHA256"] = scale.digest(args.input)
-    scale.dump(args.output, result)
+        return {"PASS": 0, "FAIL": 1, "BLOCKED": 3}[result["status"]]
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
