@@ -232,6 +232,14 @@ def unpack_candidate(args, work):
     return revision, go, system, archive
 
 
+def profile_options(args, host, name):
+    """Allow a cold Grafana workspace graph and private oracle to finish on Apple silicon."""
+    if (getattr(args, "default_deadline", False) and host == "darwin/arm64"
+            and name in {"grafana/committed-workspace", "grafana/filtered-workspace"}):
+        return SimpleNamespace(**(vars(args) | {"timeout": 360}))
+    return args
+
+
 def run(args, work, profiles, frontends, excluded):
     revision, go, system, archive = unpack_candidate(args, work)
     engine = getattr(args, "engine", False)
@@ -267,7 +275,8 @@ def run(args, work, profiles, frontends, excluded):
                 except ERRORS as error:
                     source_failures[corpus] = scale.error_text(error)
                     raise
-            scope, native, preparation = prepare_oracle(args, go, prepared, profile, work / name, evidence,
+            options = profile_options(args, host, name)
+            scope, native, preparation = prepare_oracle(options, go, prepared, profile, work / name, evidence,
                                                          native_preflight=not args.calibrate and bool(native_frontends))
         except ERRORS as error:
             if args.calibrate:
@@ -302,7 +311,7 @@ def run(args, work, profiles, frontends, excluded):
             case = freeze_case(archive, prepared, scope, profile, frontend, key, seed, expected_cells[key]["probes"])
             plan["cells"].append(case)
             commands[key] = SimpleNamespace(archive=args.archive, broker=args.broker, backend=args.backend, go=go,
-                                           backend_manifest=args.backend_manifest, timeout=args.timeout,
+                                           backend_manifest=args.backend_manifest, timeout=options.timeout,
                                            prepared=prepared, scope=scope, oracle=native, frontend=frontend,
                                            raw=evidence / (frontend + "-replay.json"), plan=plan_path, engine=engine)
     if args.calibrate:
@@ -579,9 +588,12 @@ def main(argv):
     parser.add_argument("--warm-repeats", type=int, help="additional identical navigation rounds, from zero to twenty")
     add_engine_options(parser)
     parser.add_argument("--go", default="go")
-    parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--timeout", type=int, help="override the per-operation deadline for every selected profile")
     args = parser.parse_args(argv)
     validate_engine_options(parser, args)
+    args.default_deadline = args.timeout is None and not (args.calibrate or args.performance_plan or args.warm_repeats)
+    if args.timeout is None:
+        args.timeout = 120
     if args.warm_repeats is None:
         args.warm_repeats = 5 if args.calibrate else 0
     if args.timeout <= 0 or args.frontend and len(args.frontend) != len(set(args.frontend)):
@@ -1032,17 +1044,19 @@ def host_run(argv):
     parser.add_argument("--sources", type=Path, help="optional directory of local repositories named after corpus IDs")
     parser.add_argument("--stop-file", type=Path, help="stop after the current corpus when this file exists")
     parser.add_argument("--go", default="go")
-    parser.add_argument("--timeout", type=int, default=120, help="deadline for individual preparation or protocol operations")
+    parser.add_argument("--timeout", type=int, help="override the per-operation deadline for every corpus")
     args = parser.parse_args(argv)
     validate_engine_options(parser, args)
-    if (args.timeout <= 0 or not acceptance_verdict.REVISION.fullmatch(args.revision)
+    if ((args.timeout is not None and args.timeout <= 0) or not acceptance_verdict.REVISION.fullmatch(args.revision)
             or not acceptance_verdict.DIGEST.fullmatch(args.sha256)):
         parser.error("a positive timeout, full candidate revision, and SHA-256 archive digest are required")
     corpora = sorted(acceptance_profiles.load(acceptance_profiles.PROFILES)["corpora"])
     args.output.mkdir(parents=True)
     host = acceptance_runtime.host_target()
     command = [sys.executable, str(Path(oracle.__file__).resolve()), "campaign-suite", "--archive", str(args.archive),
-               "--sha256", args.sha256, "--timeout", str(args.timeout)]
+               "--sha256", args.sha256]
+    if args.timeout is not None:
+        command.extend(("--timeout", str(args.timeout)))
     if args.sources:
         command.extend(("--sources", str(args.sources)))
     reason = None

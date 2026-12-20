@@ -1777,7 +1777,14 @@ class PackagedCellTests(unittest.TestCase):
                     args = ["--archive", str(root / "candidate.zip"), "--revision", revision, "--sha256", digest,
                             "--output", str(output), "--stop-file", str(stop_file)]
 
+                    if stop:
+                        args.extend(("--timeout", "97"))
+
                     def run(command):
+                        if stop:
+                            self.assertEqual(command[command.index("--timeout") + 1], "97")
+                        else:
+                            self.assertNotIn("--timeout", command)
                         corpus = command[command.index("--corpus") + 1]
                         destination = Path(command[command.index("--output") + 1])
                         self.assertEqual(destination, output / corpus)

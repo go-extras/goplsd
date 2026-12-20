@@ -665,6 +665,28 @@ def verify_mirror(argv):
     return 0
 
 
+@contextmanager
+def oracle_session(args, env, root, work, trace, options):
+    # A slow initialization may leave the server alive during cleanup.
+    # On macOS killpg can then fail, masking the original RPC deadline.
+    timeout = None
+    try:
+        with scale.lsp(args, env, root, "independent", work, trace.tree, profile_env={}) as peer:
+            try:
+                trace.call("initialize", peer.initialize, root, options=options)
+            except TimeoutError as error:
+                timeout = error
+                raise
+            yield peer
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        if timeout is None:
+            raise
+        reason = f"independent gopls initialization hit the {args.timeout} s protocol deadline"
+        if error is not timeout:
+            reason += f". Shutdown also failed ({type(error).__name__})"
+        raise ValueError(reason) from error
+
+
 def capture_campaign_oracle(args, spec, prepared, queries, go, work):
     import acceptance_guard
     import acceptance_navigation
@@ -713,8 +735,7 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
             before = acceptance_runtime.reference_start(getattr(args, "max_reference_load1", None), args.timeout, "calibration")
             calibration = {"system": system, "cacheStates": acceptance_runtime.CACHE_STATES, "loadBefore": before}
         with (acceptance_runtime.Trace() as trace,
-              scale.lsp(args, measured_env, roots["checkout"], "independent", work, trace.tree, profile_env={}) as peer):
-            trace.call("initialize", peer.initialize, roots["checkout"], options=build_options)
+              oracle_session(args, measured_env, roots["checkout"], work, trace, build_options) as peer):
 
             def navigation():
                 return {query["id"]: acceptance_navigation.query(peer, roots["checkout"], query, scope, files, trace)
