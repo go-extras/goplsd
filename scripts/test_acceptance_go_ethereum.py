@@ -4,7 +4,6 @@ from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
 import io
 import json
-import os
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
@@ -536,8 +535,8 @@ class EmbeddedTests(unittest.TestCase):
         story.daemon = SimpleNamespace(pid=77, args=["broker", "serve", "--engine", "--share-packages"])
         build = "embedded:github.com/go-extras/golang-tools/gopls@v0.25.0-goplsd.2:go1.27.5:sha256:" + "c" * 64
         status = {"backend": build, "backendProcesses": {"engine": "embedded"}}
-        with patch.object(geth.prometheus.Story, "service"), \
-                patch.object(geth.scale_request_path, "control", return_value=status), \
+        with patch.object(geth.prometheus.Story, "_service"), \
+                patch.object(geth.tailscale.scale_request_path, "control", return_value=status), \
                 patch.object(geth.navigation, "process_tree", return_value=[]) as children:
             with story.service(1):
                 pass
@@ -567,7 +566,7 @@ class EmbeddedTests(unittest.TestCase):
         with patch.object(geth.scale, "resolve_go", side_effect=lambda path: path), \
                 patch.object(geth.runtime, "observed_system", return_value={"target": "linux/amd64"}):
             with self.assertRaisesRegex(geth.restart.Blocked, "candidateSHA256"):
-                with geth.bound_candidate(args, result):
+                with geth.tailscale.bound_candidate(args, result):
                     self.assertEqual(result["arm"], "shared-engine")
                     self.assertEqual(result["candidateSHA256"], manifest["files"]["bin/goplsd"]["sha256"])
                     self.assertEqual(result["backendSHA256"], geth.scale.digest(Path(sys.executable)))
@@ -577,32 +576,6 @@ class EmbeddedTests(unittest.TestCase):
         for extra in (["--backend", sys.executable], ["--output", str(archive)], ["--output", __file__]):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 geth.parse_args([*argv, *extra])
-
-
-@unittest.skipUnless(os.environ.get("GOPLSD_TEST_ENGINE_ARCHIVE"), "requires a standalone engine archive")
-class PackagedRoutingTests(unittest.TestCase):
-    def test_both_lifetimes_serve_the_same_archive_without_gopls(self):
-        archive = Path(os.environ["GOPLSD_TEST_ENGINE_ARCHIVE"]).resolve(strict=True)
-        backend = Path(os.environ["GOPLSD_TEST_PRIVATE_GOPLS"]).resolve(strict=True)
-        args = geth.parse_args([
-            "--prepared", str(archive.parent), "--scope", "scope.json", "--oracle", "oracle.json",
-            "--engine", "--archive", str(archive), "--sha256", geth.scale.digest(archive),
-            "--oracle-backend", str(backend), "--oracle-backend-manifest", str(backend) + ".manifest.json",
-            "--go", os.environ.get("GO", "go"), "--log-dir", "logs", "--output", "result.json",
-        ])
-        result = {"cells": {}}
-        with geth.bound_candidate(args, result) as work, geth.restart.owned_runtime() as runtime:
-            args.mode, args.extended, args.log_dir = "wall", True, work / "logs"
-            args.log_dir.mkdir()
-            story = geth.Story(args, work, work, {}, {}, {}, result)
-            story.directory = runtime
-            for n in (1, 2):
-                with story.service(n):
-                    pass
-        self.assertEqual(len(result["engineChecks"]), 4)
-        for check in result["engineChecks"]:
-            self.assertEqual(check["candidateSHA256"], result["candidateSHA256"])
-            self.assertEqual(check["backendProcesses"], [])
 
 
 class ParsingTests(unittest.TestCase):

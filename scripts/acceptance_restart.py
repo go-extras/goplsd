@@ -1655,7 +1655,7 @@ def verify_candidate(args, result):
     inputs = [("candidateSHA256", args.broker), ("backendSHA256", args.backend),
               ("backendManifestSHA256", args.manifest)]
     if args.engine:
-        inputs.append(("sdkSHA256", args.go))
+        inputs.extend([("sdkSHA256", args.go), ("archiveSHA256", args.archive)])
     for key, path in inputs:
         if result[key] != scale.digest(path):
             raise Blocked(f"the scenario input changed during the run ({key})")

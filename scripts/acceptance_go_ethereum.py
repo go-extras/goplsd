@@ -27,7 +27,7 @@ inputs and freezes the performance budget for the candidate digest.
 """
 
 import argparse
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -36,7 +36,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from types import SimpleNamespace
@@ -55,7 +54,6 @@ import acceptance_verdict
 import oracle_test_scope
 import scale
 import scale_indexed_mcp
-import scale_request_path
 import shared_index_oracle as oracle
 
 
@@ -759,26 +757,6 @@ def oracle_header_states(args, root, profile, work):
 
 class Story(prometheus.Story):
     """One daemon serving pure-go through the index and both cgo profiles through hybrid routing."""
-
-    def check_engine(self, lifetime, phase):
-        try:
-            navigation.require_engine_command(self.daemon.args)
-            status = scale_request_path.control(self.args, self.directory, self.env, "status")
-            check = navigation.verify_engine_session(status, navigation.process_tree(self.daemon.pid))
-            if check["candidateSHA256"] != self.args.candidate_sha256:
-                raise ValueError("the running engine differs from the standalone archive")
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            raise navigation.CandidateFailure(f"lifetime {lifetime} {phase}: {error}") from error
-        self.result.setdefault("engineChecks", []).append(dict(check, lifetime=lifetime, phase=phase))
-
-    @contextmanager
-    def service(self, number):
-        with super().service(number) as owner:
-            if self.args.engine:
-                self.check_engine(number, "start")
-            yield owner
-            if self.args.engine:
-                self.check_engine(number, "finish")
 
     # Views and clients.
 
@@ -1590,7 +1568,7 @@ def calibration_main(args):
         if args.budget_output.exists() or not args.budget_output.parent.is_dir():
             raise Blocked("--budget-output must name a new file in an existing directory; "
                           "a frozen budget is never replaced")
-        with bound_candidate(args, result) as work:
+        with tailscale.bound_candidate(args, result) as work:
             calibrate(args, work, result)
         result["measured"] = calibrated_values(result["samples"])
         result.update(status="PASS", stage="complete")
@@ -1647,46 +1625,20 @@ def parse_args(argv):
             parser.error("--calibrate needs --budget-output, a file other than --output")
     elif args.budget_output or args.log_dir is None:
         parser.error("--budget-output needs --calibrate, and a candidate run needs --log-dir")
-    restart.check_candidate_flags(parser, args)
-    inputs = args
-    if args.engine:
-        inputs = SimpleNamespace(**vars(args))
-        inputs.broker, inputs.backend, inputs.manifest = args.archive, args.oracle_backend, args.oracle_backend_manifest
-    overwritten = prometheus.overwritten_inputs(inputs)
-    if overwritten:
-        parser.error(", ".join("--" + name.replace("_", "-") for name in overwritten) + " must not name an input file")
-    repository = (args.prepared / "repository").resolve()
-    for name in ("output", "budget_output", "log_dir"):
-        destination = getattr(args, name)
-        if destination is not None and destination.resolve().is_relative_to(repository):
-            parser.error(f"--{name.replace('_', '-')} must be outside the prepared checkout")
+    tailscale.check_profile_options(parser, args)
     return args
-
-
-@contextmanager
-def bound_candidate(args, result):
-    """Keep the isolated broker alive through the final integrity check, including during calibration."""
-    with tempfile.TemporaryDirectory(prefix="si-geth-", ignore_cleanup_errors=True) as directory:
-        work = Path(directory).resolve()
-        if not args.engine:
-            result["inputs"] = tailscale.input_digests(args)
-            args.go = scale.resolve_go(scale.absolute_program(args.go))
-            args.manifest = args.manifest.resolve(strict=True)
-        restart.bind_candidate(args, work, result)
-        if args.engine:
-            result["inputs"] = tailscale.input_digests(args)
-        yield work
-        restart.verify_candidate(args, result)
 
 
 def main(argv):
     args = parse_args(argv)
+    if not tailscale.resolve_profile_sdk(args):
+        return 2
     if args.calibrate:
         return calibration_main(args)
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               "cells": {}}
     try:
-        with bound_candidate(args, result) as work:
+        with tailscale.bound_candidate(args, result) as work:
             args.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
             args.log_dir.mkdir(parents=True)
             args.frontend, args.extended, args.mode = "indexed", True, "wall"

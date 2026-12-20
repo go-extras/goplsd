@@ -632,6 +632,60 @@ def input_digests(args):
             "budget": safe_digest(args.budget)}
 
 
+def check_profile_options(parser, args):
+    """Protect inputs in both modes, even when a result records a blocked run."""
+    restart.check_candidate_flags(parser, args)
+    programs = ((args.archive, args.oracle_backend, args.oracle_backend_manifest) if args.engine
+                else (args.broker, args.backend, args.manifest))
+    inputs = {path.resolve() for path in (*args.scope, *args.oracle, *programs, args.prepared / "source.json",
+                                         scale.absolute_program(args.go))}
+    if alternate := getattr(args, "alternate_go", None):
+        inputs.add(scale.absolute_program(alternate).resolve())
+    if args.budget:
+        inputs.add(args.budget.resolve())
+    repository = (args.prepared / "repository").resolve()
+    for name in ("output", "budget_output", "log_dir"):
+        destination = getattr(args, name)
+        if destination is None:
+            continue
+        path = destination.resolve()
+        flag = "--" + name.replace("_", "-")
+        if path in inputs:
+            parser.error(f"{flag} must not name an input file")
+        if path.is_relative_to(repository):
+            parser.error(f"{flag} must be outside the prepared checkout")
+
+
+def resolve_profile_sdk(args):
+    """A wrapper may select a different program. Check it before any result can be written."""
+    try:
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"cannot resolve the analysis SDK: {error}", file=sys.stderr)
+        return False
+    for name in ("output", "budget_output"):
+        path = getattr(args, name)
+        if path is not None and path.resolve() == args.go.resolve():
+            print(f"--{name.replace('_', '-')} must not name the analysis SDK executable", file=sys.stderr)
+            return False
+    return True
+
+
+@contextmanager
+def bound_candidate(args, result):
+    """Keep the isolated broker through the final integrity check, including during calibration."""
+    with tempfile.TemporaryDirectory(prefix="si-profile-", ignore_cleanup_errors=True) as directory:
+        work = Path(directory).resolve()
+        if not args.engine:
+            result["inputs"] = input_digests(args)
+            args.manifest = args.manifest.resolve(strict=True)
+        restart.bind_candidate(args, work, result)
+        if args.engine:
+            result["inputs"] = input_digests(args)
+        yield work
+        restart.verify_candidate(args, result)
+
+
 def native_preflight(go, root, env, tags, timeout, *, scratch, tests=True):
     """Check offline that goplsd's attach preflight can load this target and tags.
 
@@ -1354,7 +1408,7 @@ class Story:
             code = (response.get("_meta") or {}).get(scale_indexed_mcp.ERROR_META, {}).get("code")
             refused = response.get("isError") is True and not payload.get("locations")
             rows[operation] = {"outcome": "REFUSED" if refused else "ACCEPTED", "errorCode": code,
-                               "fallback": payload.get("engine") == "native-gopls"}
+                               "fallback": payload.get("engine") in (navigation.NATIVE_ENGINE, navigation.EMBEDDED_ENGINE)}
         outcome = next(iter(rows.values()))
         if any(row != outcome for row in rows.values()):
             outcome = {"outcome": "MIXED", "errorCode": None, "fallback": any(row["fallback"] for row in rows.values())}
@@ -1473,8 +1527,30 @@ class Story:
         scale.dump(config, self.registration())
         self.project = self.control("project", "add", "--config", config)
 
+    def engine_status(self, status, phase):
+        try:
+            navigation.require_engine_command(self.daemon.args)
+            check = navigation.verify_engine_session(status, navigation.process_tree(self.daemon.pid))
+            if check["candidateSHA256"] != self.args.candidate_sha256:
+                raise ValueError("the running engine differs from the standalone archive")
+            return check
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            raise navigation.CandidateFailure(f"{phase}: {error}") from error
+
+    def check_engine(self, number, phase):
+        if getattr(self.args, "engine", False):
+            check = self.engine_status(self.control("status"), f"lifetime {number} {phase}")
+            self.result.setdefault("engineChecks", []).append(dict(check, lifetime=number, phase=phase))
+
     @contextmanager
     def service(self, number):
+        with self._service(number) as owner:
+            self.check_engine(number, "start")
+            yield owner
+            self.check_engine(number, "finish")
+
+    @contextmanager
+    def _service(self, number):
         options = SimpleNamespace(**vars(self.args), artifact_store=self.store)
         with (self.args.log_dir / f"service-{number}.log").open("xb") as log, \
                 runtime.Trace() as owner, \
@@ -2220,7 +2296,6 @@ def load_average():
 
 def calibrate(args, work, result):
     """Measure the budgeted metrics with each profile's independent private gopls; goplsd is never started."""
-    result["candidateSHA256"] = scale.digest(args.broker)
     prepared = args.prepared.resolve(strict=True)
     repository = (prepared / "repository").resolve(strict=True)
     result["system"] = dict(runtime.observed_system(args.go, repository), goVersion=scale.run(args.go, "version"))
@@ -2305,15 +2380,12 @@ def calibration_main(args):
               "scope": "independent private gopls calibration", "startedAt": datetime.now(timezone.utc).isoformat(),
               "samples": {}}
     try:
-        result["inputs"] = input_digests(args)
         # Check where the budget goes before anything is measured.
         if args.budget_output.exists() or not args.budget_output.parent.is_dir():
             raise Blocked("--budget-output must name a new file in an existing directory; "
                           "a frozen budget is never replaced")
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
-        args.manifest = args.manifest.resolve(strict=True)
-        with tempfile.TemporaryDirectory(prefix="si-tailscale-calibration-", ignore_cleanup_errors=True) as directory:
-            calibrate(args, Path(directory).resolve(), result)
+        with bound_candidate(args, result) as work:
+            calibrate(args, work, result)
         result["measured"] = calibrated_values(result["samples"])
         result.update(status="PASS", stage="complete")
     except (EOFError, OSError, KeyError, TypeError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
@@ -2346,10 +2418,7 @@ def parse_args(argv):
                         help="a prepared profile's scope.json; repeat once per profile")
     parser.add_argument("--oracle", type=Path, action="append", required=True,
                         help="the campaign-oracle result for the --scope in the same position")
-    parser.add_argument("--broker", type=scale.absolute_program, required=True,
-                        help="the candidate goplsd; with --calibrate only its digest is recorded")
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    restart.add_candidate_options(parser)
     parser.add_argument("--go", default="go")
     parser.add_argument("--alternate-go", help="a second verified Go SDK for the SDK-identity cell")
     parser.add_argument("--budget", type=Path, help="a performance budget frozen for this candidate")
@@ -2375,31 +2444,24 @@ def parse_args(argv):
             parser.error("--calibrate needs --budget-output, a file other than --output")
     elif args.budget_output or args.log_dir is None:
         parser.error("--budget-output needs --calibrate, and a candidate run needs --log-dir")
-    # The checkout guard ends before the results are written, so it could not report these files.
-    repository = (args.prepared / "repository").resolve()
-    for name in ("output", "budget_output", "log_dir"):
-        destination = getattr(args, name)
-        if destination is not None and destination.resolve().is_relative_to(repository):
-            parser.error(f"--{name.replace('_', '-')} must be outside the prepared checkout")
+    check_profile_options(parser, args)
     return args
 
 
 def main(argv):
     args = parse_args(argv)
+    if not resolve_profile_sdk(args):
+        return 2
     if args.calibrate:
         return calibration_main(args)
     result = {"status": "BLOCKED", "stage": "preflight", "startedAt": datetime.now(timezone.utc).isoformat(),
               "cells": {}}
     try:
-        result["inputs"] = input_digests(args)
-        # Resolve a wrapper to the real SDK before anything is timed.
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
-        args.manifest = args.manifest.resolve(strict=True)
-        args.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
-        args.log_dir.mkdir(parents=True)
-        args.frontend, args.extended, args.mode = "indexed", True, "wall"
-        with tempfile.TemporaryDirectory(prefix="si-tailscale-", ignore_cleanup_errors=True) as directory:
-            run(args, Path(directory).resolve(), result)
+        with bound_candidate(args, result) as work:
+            args.budget = json.loads(args.budget.read_text(encoding="utf-8")) if args.budget else None
+            args.log_dir.mkdir(parents=True)
+            args.frontend, args.extended, args.mode = "indexed", True, "wall"
+            run(args, work, result)
         result["stage"] = "complete"
     except navigation.CandidateFailure as error:
         result.update(reason=str(error), productFailure=True)
@@ -2417,8 +2479,9 @@ def main(argv):
         status = "BLOCKED"
     profile_catalog = safe_entry_digest(profiles.PROFILES)
     query_catalog = safe_entry_digest(oracle.ACCEPTANCE_QUERIES)
+    result.setdefault("candidateSHA256", safe_digest(args.broker))
     result.update(status=status, criteria=criteria, corpus=CORPUS, sourceRevision=REVISION,
-                  candidateSHA256=safe_digest(args.broker), driverSHA256=safe_digest(Path(__file__)),
+                  driverSHA256=safe_digest(Path(__file__)),
                   profileCatalogSHA256=profile_catalog, queryCatalogSHA256=query_catalog)
     return 0 if save_result(args.output, result) and status == "PASS" else 1
 
