@@ -133,6 +133,8 @@ class CorpusBudgetTests(unittest.TestCase):
                 ("navigation", "OOM", lambda row: row.update(oomKills=1)),
                 ("navigation", "boolean memory", lambda row: row.update(steadyPSSBytes=False)),
                 ("navigation", "incomplete admissions", lambda row: row["initial"].pop()),
+                ("navigation", "answer before readiness", lambda row: row["initial"][0].update(firstCorrectMs=0.1)),
+                ("navigation", "missing setup time", lambda row: row["initial"][0].pop("initializeMs")),
                 ("navigation", "negative latency", lambda row: row["initial"][0].update(firstCorrectMs=-1)),
                 ("navigation", "short warm sequence", lambda row: row["warm"][1].pop()),
                 ("navigation", "different warm result", lambda row: row["warm"][0][0].update(answerSHA256="0" * 64)),

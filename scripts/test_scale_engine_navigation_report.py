@@ -90,13 +90,13 @@ class NavigationTests(unittest.TestCase):
                 roots = contexts + 1 if engine else 1
                 # Median of the five ratios is .70. Ratio of the medians is .90.
                 memory = ([50, 60, 700, 900, 90] if engine else [100, 100, 1000, 1000, 100])[repeat]
-                queries = [{"answerSHA256": digest} for digest in digests]
+                queries = [{"ms": 2, "answerSHA256": digest} for digest in digests]
                 sample = {"rootProcessCount": roots, "processCount": roots + 1,
                           "physicalFootprintBytes" if mac else "pssBytes": memory}
                 initial = [{"queries" if mac else "pairs": queries, "firstCorrectMs": 110 if engine else 100,
-                            "elapsedMs": 140} for _ in range(contexts)]
+                            "initializeMs": 10, "workspaceReadyMs": 95, "elapsedMs": 140} for _ in range(contexts)]
                 row = dict(repeat=repeat, referenceLoadBefore=[1, 2, 3], hostLoadAfter=[2, 3, 4], initial=initial,
-                           warm=[queries * 4 for _ in range(contexts)],
+                           warm=[copy.deepcopy(queries) * 4 for _ in range(contexts)],
                            steady=[dict(sample) for _ in range(5)])
                 if engine:
                     row["engine"] = dict(engine="embedded", sessions={"editors": contexts, "opened": 0}, brokerSHA256=broker)
@@ -110,6 +110,35 @@ class NavigationTests(unittest.TestCase):
                                steadyPSSBytes=memory, peakPSSBytes=memory)
                 raw["observations"].append(row)
         return raw, (oracle, backend, manifest["revision"], archive, scale.digest(archive))
+
+    def test_attachment_time_includes_readiness_and_queries(self):
+        for mac in (False, True):
+            for count in (1, 5, 10):
+                raw, inputs = self.recording(mac, contexts=count)
+                for row in raw["observations"][:2]:
+                    attached = row["initial"][-1]
+                    arm = row["mode" if mac else "arm"]
+                    for change in (dict(firstCorrectMs=0.1), dict(firstCorrectMs=96), dict(firstCorrectMs=139),
+                                   dict(workspaceReadyMs=None), dict(initializeMs=96), dict(initializeMs=False)):
+                        with self.subTest(mac=mac, count=count, arm=arm, change=change):
+                            with mock.patch.dict(attached, change), self.assertRaisesRegex(ValueError, "admission timing"):
+                                report.qualify(raw, *inputs, contexts=count)
+                    pair = attached["queries" if mac else "pairs"][-1]
+                    with mock.patch.dict(pair), self.assertRaisesRegex(ValueError, "admission timing"):
+                        del pair["ms"]
+                        report.qualify(raw, *inputs, contexts=count)
+
+    def test_indexed_attachment_only_reports_the_handshake(self):
+        for mac in (False, True):
+            raw, inputs = self.batch_recording(mac)
+            arm = "mode" if mac else "arm"
+            attached = next(row["initial"][0] for row in raw["observations"]
+                            if row[arm] == report.benchmark.INDEXED_BATCH)
+            platform = "darwin" if mac else "Linux"
+            for change in (dict(firstCorrectMs=11), dict(workspaceReadyMs=95)):
+                with self.subTest(mac=mac, change=change), mock.patch.dict(attached, change):
+                    with self.assertRaisesRegex(ValueError, "admission timing"):
+                        report.qualify(raw, *inputs, batch_platform=platform)
 
     def test_attachment_controls_do_not_substitute_for_ten_worktrees(self):
         for mac in (False, True):
@@ -137,6 +166,8 @@ class NavigationTests(unittest.TestCase):
         key = "mode" if mac else "arm"
         for row in raw["observations"]:
             if row[key] == report.ENGINE:
+                for attached in row["initial"]:
+                    attached["workspaceReadyMs"] = None
                 row[key] = batch
                 row["engine"]["sessions"]["editors"] = 0
                 row["service"] = dict(indexedContexts=10, mcpClients=10, editorSessions=0,

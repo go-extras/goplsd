@@ -132,6 +132,7 @@ def observation(row, arm, mac, digests, broker, limit, *, contexts, batch, singl
     require(load_observation(row.get("hostLoadAfter")), "missing host load after the measurement")
     if mac:
         darwin.validate_guard(row, 224)
+        require(len(row["attachMs"]) == contexts, "incorrect macOS attachment count")
         require(row["agentClients"] == contexts and row["editors"] == 0 and not row.get("seed")
                 and row["verifiedQueryPairs"] == contexts * (len(digests) + (0 if single else 8))
                 and (not single or row.get("verifiedOperations") == contexts * single.rounds), "unexpected macOS workload")
@@ -146,10 +147,9 @@ def observation(row, arm, mac, digests, broker, limit, *, contexts, batch, singl
             check_single_queries(initial, warm, single, operations)
         else:
             require([q["answerSHA256"] for q in warm] == digests * 4, "answers differ from the frozen oracle")
-        elapsed = row["attachMs"][index] if mac else initial["elapsedMs"]
-        value = initial["firstCorrectMs"]
-        require(metric(value) and metric(elapsed) and 0 < value <= elapsed, "invalid first correct pair latency")
-        first.append(value)
+        elapsed = row["attachMs"][index] if mac else initial.get("elapsedMs")
+        first.append(engine_corpus_budget.check_admission_timing(
+            initial, queries, elapsed, indexed=arm in benchmark.INDEXED_ARMS))
     if batch or single:
         indexed.validate_indexed_engine(row, arm, broker, single=single.storage if single else None)
     elif arm == ENGINE:
