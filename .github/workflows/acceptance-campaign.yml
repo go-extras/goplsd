@@ -9,9 +9,18 @@ on:
       release-artifacts:
         type: boolean
         default: false
+      standalone:
+        description: Run the retained standalone archive with the native package as its oracle
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  CAMPAIGN_PREFIX: ${{ inputs.standalone && 'acceptance-engine' || 'acceptance-campaign' }}
+  CAMPAIGN_REPORT: ${{ inputs.standalone && 'engine-campaign-report.json' || 'campaign-report.json' }}
+  STANDALONE: ${{ inputs.standalone == true }}
 
 jobs:
   semantic:
@@ -40,14 +49,14 @@ jobs:
           cache-dependency-path: |
             go.sum
             patches/gopls-v0.24.0-private-mcp.patch
-      - name: Fetch this release candidate's exact native archive
+      - name: Fetch the release candidate packages for this host
         if: inputs.release-artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: portable-candidate-${{ matrix.target }}
           path: ${{ runner.temp }}/campaign-package
       - name: Build an unsigned archive for this campaign revision
-        if: ${{ !inputs.release-artifacts }}
+        if: ${{ !inputs.release-artifacts && !inputs.standalone }}
         run: |
           package="$RUNNER_TEMP/campaign-package"
           mkdir "$package"
@@ -61,6 +70,10 @@ jobs:
             # The full Grafana dependency scope can open more than 4096
             # descriptors at once on Linux.
             ulimit -n 16384
+          fi
+          if [ "$STANDALONE" = true ]; then
+            exec python3 scripts/acceptance_release.py --directory "$RUNNER_TEMP/campaign-package" \
+              --target "$TARGET" --revision "$(git rev-parse HEAD)" --output "campaign-evidence/$TARGET"
           fi
           python3 - <<'PY'
           import json, os, pathlib, subprocess, sys
@@ -77,13 +90,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: acceptance-campaign-${{ matrix.target }}
+          name: ${{ env.CAMPAIGN_PREFIX }}-${{ matrix.target }}
           path: campaign-evidence/
           if-no-files-found: warn
           retention-days: 90
 
   aggregate:
-    name: Verify the native semantic matrix
+    name: Verify the semantic matrix
     needs: semantic
     if: always()
     runs-on: ubuntu-26.04
@@ -95,7 +108,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         continue-on-error: true
         with:
-          pattern: acceptance-campaign-*
+          pattern: ${{ env.CAMPAIGN_PREFIX }}-*
           path: host-evidence
       - name: Require each host and reject mismatched or incomplete evidence
         env:
@@ -106,8 +119,11 @@ jobs:
           revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-host-report",
                      "--revision", revision, "--matrix-result", os.environ["MATRIX_RESULT"],
-                     "--output", "campaign-report.json"]
-          for report in sorted(pathlib.Path("host-evidence").glob("acceptance-campaign-*/*/*/report.json")):
+                     "--output", os.environ["CAMPAIGN_REPORT"]]
+          if os.environ["STANDALONE"] == "true":
+              command.append("--engine")
+          prefix = os.environ["CAMPAIGN_PREFIX"]
+          for report in sorted(pathlib.Path("host-evidence").glob(f"{prefix}-*/*/*/report.json")):
               command.extend(("--report", str(report)))
           subprocess.run(command, check=True)
           PY
@@ -115,7 +131,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: acceptance-campaign-report
-          path: campaign-report.json
+          name: ${{ env.CAMPAIGN_PREFIX }}-report
+          path: ${{ env.CAMPAIGN_REPORT }}
           if-no-files-found: error
           retention-days: 90

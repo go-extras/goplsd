@@ -817,7 +817,9 @@ The Linux acceptance smoke job builds an unsigned standalone archive and
 exercises all four frontends, repair, an unexpected admission and frozen
 performance replay on a small local module. To run just these checks, set
 `GOPLSD_TEST_ENGINE_ARCHIVE` to the ZIP and `GOPLSD_TEST_PRIVATE_GOPLS`
-to a qualified backend beside its manifest. Run
+to a qualified backend beside its manifest. Set
+`GOPLSD_TEST_RELEASE_ARCHIVE` to the matching native ZIP to exercise the
+release package selection and the isolated oracle as well. Run
 `python3 -m unittest discover -v -s scripts -p test_campaign_engine_package.py`.
 The fixture's deliberately high and zero limits test the verdict logic.
 Only the pinned corpus runs count toward the release measurements.
@@ -915,7 +917,17 @@ applicable cells as `BLOCKED`. Missing host and corpus reports also produce
 explicit `BLOCKED` cells. Pinned exclusions remain `NOT APPLICABLE`.
 Release candidate qualification reuses this workflow with the archives
 from the native package jobs. The release inventory records the semantic
-matrix report's digest after matching both archive hashes. The native
+matrix report's digest after matching both archive hashes. When standalone
+distribution is selected, a second pair of jobs runs
+`scripts/acceptance_release.py` on the retained packages and reduces the
+results with `campaign-host-report --engine`. Keep the native
+`campaign-report.json` and the separate `engine-campaign-report.json`.
+Both are required for `release.py collect --include-standalone` via
+`--campaign` and `--engine-campaign`. Collection and staging bind each report
+to the manifests at the qualified revision. See the [release
+procedure](releases.md) for the corresponding workflow inputs.
+
+The native
 qualification jobs also replay
 short Ptah, Tailscale, and x/tools probes from each of the five extracted
 packages and run the existing sustained workload. The release inventory

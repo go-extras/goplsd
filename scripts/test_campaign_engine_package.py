@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -12,8 +13,11 @@ from unittest.mock import patch
 import acceptance_control
 import acceptance_navigation
 import acceptance_profiles
+import acceptance_release
 import acceptance_runtime
 import acceptance_suite
+import engine_upgrade_smoke
+import release
 import scale
 import shared_index_oracle as oracle
 
@@ -105,6 +109,36 @@ class EnginePackageReplayTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "different native archive"):
                 acceptance_suite.verify_host_evidence(output / "report.json", dict(report, archiveSHA256="0" * 64),
                                                       ["mini/root"], fixtures, digests)
+
+    @unittest.skipUnless(os.environ.get("GOPLSD_TEST_RELEASE_ARCHIVE"), "requires the matching native archive")
+    def test_release_uses_the_retained_standalone_zip_and_native_oracle(self):
+        with self.calibrated() as (_, root, _):
+            native = Path(os.environ["GOPLSD_TEST_RELEASE_ARCHIVE"])
+            engine = Path(os.environ["GOPLSD_TEST_ENGINE_ARCHIVE"])
+            package = root / "package"
+            package.mkdir()
+            for archive in (native, engine):
+                shutil.copyfile(archive, package / archive.name)
+            manifest = release.verify_archive(native, release.digest(native))
+            target = manifest["goos"] + "/" + manifest["goarch"]
+            tag = target.replace("/", "-")
+            revision = manifest["revision"]
+            scale.dump(package / f"qualification-{tag}.json", {"target": target, "revision": revision,
+                       "archive": native.name, "sha256": release.digest(native)})
+            checksum = release.digest(engine)
+            lifecycle = engine_upgrade_smoke.candidate_report(release.verify_archive(engine, checksum, engine=True),
+                                                               checksum, tag, manifest["version"], revision)
+            scale.dump(package / f"engine-lifecycle-{tag}.json", lifecycle)
+            output = root / "released"
+            with acceptance_release.engine_options(package, target, revision) as options:
+                code = acceptance_suite.main([*options, "--sources", str(root / "sources"), "--corpus", "mini",
+                                              "--output", str(output)])
+            report = acceptance_profiles.load(output / "report.json")
+            self.assertEqual((code, report["status"]), (0, "PASS"), report.get("reason", report.get("cells")))
+            self.assertEqual(report["arm"], "shared-engine")
+            self.assertEqual(report["archiveSHA256"], checksum)
+            self.assertEqual(report["candidateSHA256"], lifecycle["brokerSHA256"])
+            self.assertEqual(report["backendSHA256"], manifest["files"]["bin/gopls"]["sha256"])
 
     def test_unexpected_index_admission_preserves_the_comparison(self):
         with self.calibrated() as (_, root, calibration):

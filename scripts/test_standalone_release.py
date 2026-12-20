@@ -3,10 +3,13 @@
 import copy
 import hashlib
 import json
+from pathlib import Path
 import subprocess
 import unittest
 from unittest import mock
 
+import acceptance_release
+import acceptance_suite as suite
 import engine_cli_smoke
 import engine_upgrade_smoke as lifecycle
 import release
@@ -20,6 +23,13 @@ REVISION = "a" * 40
 
 class StandaloneAssets(unittest.TestCase):
     def setUp(self):
+        def read_at_revision(revision, path):
+            self.assertEqual(revision, REVISION)
+            return path.read_bytes()
+
+        pin = mock.patch.object(acceptance_release, "manifest_bytes", side_effect=read_at_revision)
+        pin.start()
+        self.addCleanup(pin.stop)
         self.fixture = test_release.ReleaseTests()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
@@ -52,13 +62,165 @@ class StandaloneAssets(unittest.TestCase):
             lifecycle.retain_package(archive, manifest, result, self.root, proof=proof)
             (self.root / f"engine-lifecycle-{tag}.json").write_bytes(release.encoded(result))
 
+    def campaign(self, engine):
+        catalog = suite.acceptance_profiles.load(suite.acceptance_profiles.PROFILES)
+        profiles = suite.matrix(catalog, None)
+        groups = suite.profiles_by_corpus(profiles)
+        excluded = suite.excluded_cells(catalog, profiles, suite.FRONTENDS)
+        digests = suite.pinned_digests()
+        reports = []
+        for host in suite.CAMPAIGN_HOSTS:
+            tag = host.replace("/", "-")
+            native = release.read_json(self.root / f"qualification-{tag}.json")
+            oracle = self.root / native["archive"]
+            backend = release.read_json(oracle.with_suffix(".manifest.json"))["files"]["bin/gopls"]
+            archive = self.root / release.standalone_name(VERSION, host) if engine else oracle
+            manifest = release.read_json(archive.with_suffix(".manifest.json"))
+            for corpus, selected in groups.items():
+                cells = {f"{profile}/{frontend}": {"status": "PASS"} for profile in selected for frontend in suite.FRONTENDS}
+                cells.update({key: value for key, value in excluded.items() if key in cells})
+                row = {"host": host, "corpus": corpus, "selection": "corpus", "candidateRevision": REVISION,
+                       "cells": cells, "archiveSHA256": release.digest(archive), "backendSHA256": backend["sha256"],
+                       "candidateSHA256": manifest["files"]["bin/goplsd"]["sha256"], "sdkSHA256": "1" * 64,
+                       **suite.corpus_bindings([corpus], digests)}
+                if engine:
+                    row["arm"] = suite.ENGINE_ARM
+                reports.append(row)
+        summary = suite.combine(REVISION, profiles, reports, digests, excluded, matrix_result="success", engine=engine)
+        self.assertEqual(summary["status"], "PASS")
+        path = self.root / ("engine-campaign-report.json" if engine else "campaign-report.json")
+        path.write_bytes(release.encoded(summary))
+        return path
+
     def collect(self):
         return release.collect_evidence(self.root, self.jobs, REVISION, require_macos_signing=True,
-                                        include_standalone=True)
+                                        include_standalone=True, campaign=self.campaign(False), engine_campaign=self.campaign(True))
 
     def stage(self, **kwargs):
         return release.stage_release(self.root, self.inventory, VERSION, REVISION, self.notes, self.root / "staged",
                                      require_macos_signing=True, **kwargs)
+
+    def test_standalone_collection_requires_both_semantic_reports(self):
+        self.add_inputs()
+        native, engine = self.campaign(False), self.campaign(True)
+        for missing in ({}, {"campaign": native}, {"engine_campaign": engine},
+                        {"campaign": native, "engine_campaign": native}):
+            with self.subTest(reports=missing), self.assertRaisesRegex(ValueError, "both semantic"):
+                release.collect_evidence(self.root, self.jobs, REVISION, require_macos_signing=True,
+                                         include_standalone=True, **missing)
+        with self.assertRaisesRegex(ValueError, "requires standalone distribution"):
+            release.collect_evidence(self.root, self.jobs, REVISION, campaign=native, engine_campaign=engine)
+
+    def test_release_campaign_selects_the_lifecycle_zip_and_unpackaged_oracle(self):
+        self.add_inputs()
+        output = self.root / "host"
+        for host in suite.CAMPAIGN_HOSTS:
+            tag = host.replace("/", "-")
+            engine = self.root / release.standalone_name(VERSION, host)
+            native = release.read_json(self.root / f"qualification-{tag}.json")
+            package = self.root / native["archive"]
+            files = release.read_json(package.with_suffix(".manifest.json"))["files"]
+
+            def capture(command):
+                def option(flag):
+                    return command[command.index(flag) + 1]
+
+                self.assertIn("--engine", command)
+                self.assertEqual(option("--archive"), str(engine))
+                self.assertEqual(option("--sha256"), release.digest(engine))
+                self.assertEqual(option("--revision"), REVISION)
+                for flag in ("--oracle-backend", "--oracle-backend-manifest"):
+                    path = Path(option(flag))
+                    self.assertFalse(path.is_relative_to(self.root))
+                    self.assertEqual(release.digest(path), files["bin/" + path.name]["sha256"])
+                return 1
+
+            with self.subTest(host=host), mock.patch.object(suite, "host_run", side_effect=capture) as run:
+                self.assertEqual(acceptance_release.run_engine(self.root, host, REVISION, output), 1)
+                args = run.call_args.args[0]
+                self.assertFalse(Path(args[args.index("--oracle-backend") + 1]).exists())
+                with self.assertRaises(ValueError):
+                    acceptance_release.run_engine(self.root, host, "b" * 40, output)
+                path = self.root / f"engine-lifecycle-{tag}.json"
+                record = release.read_json(path)
+                path.write_bytes(release.encoded(dict(record, brokerSHA256="0" * 64)))
+                with self.assertRaisesRegex(ValueError, "lifecycle record"):
+                    acceptance_release.run_engine(self.root, host, REVISION, output)
+                run.assert_called_once()
+
+    def test_release_campaign_rejects_substitutions_and_incomplete_verdicts(self):
+        self.add_inputs()
+        native = self.campaign(False)
+        engine = self.campaign(True)
+        initial = release.read_json(engine)
+        host = "linux/amd64"
+        row = initial["hosts"][host]
+        cell = next(key for key, value in row["cells"].items() if value["status"] == "PASS")
+        excluded = next(key for key, value in row["cells"].items() if value["status"] == "NOT APPLICABLE")
+        corpus = cell.split("/")[0]
+        changes = [
+            ("arm", None), ("candidateRevision", "b" * 40), ("scope", "native host semantic matrix"),
+            ("matrixJobResult", "failure"), ("status", "BLOCKED"), ("hosts", {host: row}),
+            ("sourceManifestSHA256ByCorpus", {}), ("queryCatalogSHA256ByCorpus", {}),
+            ("profileManifestSHA256ByCorpus", {}), ("hosts", host, "status", "FAIL"),
+            ("hosts", host, "corpora", corpus, "sdkSHA256", "0" * 64),
+            ("hosts", host, "corpora", corpus, "status", "FAIL"),
+            ("hosts", host, "cells", cell, "status", "BLOCKED"),
+            ("hosts", host, "cells", excluded, {"status": "PASS"}),
+            ("hosts", host, "cells", {cell: {"status": "PASS"}}),
+        ]
+        for change in changes:
+            with self.subTest(path=change[:-1]):
+                report = copy.deepcopy(initial)
+                target = report
+                for field in change[:-2]:
+                    target = target[field]
+                target[change[-2]] = change[-1]
+                engine.write_bytes(release.encoded(report))
+                with self.assertRaises(ValueError):
+                    release.collect_evidence(self.root, self.jobs, REVISION, require_macos_signing=True,
+                                             include_standalone=True, campaign=native, engine_campaign=engine)
+
+        for key in suite.HOST_DIGESTS:
+            with self.subTest(identity=key):
+                report = copy.deepcopy(initial)
+                changed = report["hosts"][host]
+                for part in [changed, *changed["corpora"].values()]:
+                    part[key] = "0" * 64
+                engine.write_bytes(release.encoded(report))
+                with self.assertRaisesRegex(ValueError, "host identity"):
+                    release.collect_evidence(self.root, self.jobs, REVISION, require_macos_signing=True,
+                                             include_standalone=True, campaign=native, engine_campaign=engine)
+
+    def test_agreeing_reports_cannot_substitute_the_sdk_used_in_native_smoke(self):
+        self.add_inputs()
+        native = self.campaign(False)
+        engine = self.campaign(True)
+        for path in (native, engine):
+            report = release.read_json(path)
+            row = report["hosts"]["darwin/arm64"]
+            for part in [row, *row["corpora"].values()]:
+                part["sdkSHA256"] = "0" * 64
+            path.write_bytes(release.encoded(report))
+        with self.assertRaisesRegex(ValueError, "host identity"):
+            release.collect_evidence(self.root, self.jobs, REVISION, require_macos_signing=True,
+                                     include_standalone=True, campaign=native, engine_campaign=engine)
+
+    def test_stage_recomputes_both_campaign_digests(self):
+        self.add_inputs()
+        accepted = self.collect()
+        self.inventory.write_bytes(release.encoded(accepted))
+        for item in (accepted, accepted["standalone"]):
+            evidence = item["semanticCampaign"]
+            path = self.root / evidence["file"]
+            self.assertEqual(release.digest(path), evidence["sha256"])
+            data = path.read_bytes()
+            # Equivalent JSON is still a different report.
+            path.write_bytes(data + b"\n")
+            with self.assertRaisesRegex(ValueError, "inventory differs"):
+                self.stage(include_standalone=True)
+            self.assertFalse((self.root / "staged").exists())
+            path.write_bytes(data)
 
     def test_exact_native_and_standalone_subjects(self):
         self.add_inputs()

@@ -162,6 +162,21 @@ downloaded executables and use the same files for installation and
 migration. The regular five package checks and the semantic campaign still
 run in full.
 
+Standalone distribution requires two complete semantic campaigns on Linux
+amd64 and macOS arm64. The first runs the native package. The second runs
+the exact standalone ZIP retained by the lifecycle job. It extracts the
+native package separately so an independent gopls can supply the expected
+answers. The service runs without a backend in that second campaign.
+
+Both campaigns must cover every pinned profile and frontend with the same
+source, query and profile manifests. Each host must use the same SDK and
+oracle across the two campaigns. The collector checks the ZIP and broker
+digests separately for each package. The two report digests appear in
+`acceptance.json` under `semanticCampaign` and `standalone.semanticCampaign`.
+Staging downloads both reports from the selected run and checks them again
+before creating a tag. A qualification that lacks either report cannot
+supply standalone assets.
+
 The collector binds each standalone ZIP to the same revision, SDK, source
 date and pre-signing broker bytes as the corresponding native package.
 All four standalone archives must use the same embedded modules. The
