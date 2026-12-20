@@ -22,4 +22,7 @@ func (*platformSnapshotJournal) watchFile(context.Context, *os.Root, string, str
 func (*platformSnapshotJournal) current(context.Context) (bool, error) {
 	return false, nil
 }
+func (*platformSnapshotJournal) observe(context.Context, Options, Snapshot) (Snapshot, bool, error) {
+	return Snapshot{}, false, nil
+}
 func (*platformSnapshotJournal) close() error { return nil }

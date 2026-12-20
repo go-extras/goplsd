@@ -310,6 +310,12 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		return s.result, nil
 	}
 	s.materializeSubtrees()
+	return s.finishInventory(providers)
+}
+
+// The revision and reuse plan must agree for a complete walk and an
+// observation that has refreshed a single tracked file.
+func (s *scanner) finishInventory(providers []string) (Snapshot, error) {
 	paths := make([]string, 0, len(s.result.Entries))
 	for path := range s.result.Entries {
 		paths = append(paths, path)

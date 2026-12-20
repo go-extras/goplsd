@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -409,7 +410,7 @@ func (j *platformSnapshotJournal) hasCoverage() bool {
 func (j *platformSnapshotJournal) current(ctx context.Context) (bool, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.currentLocked(ctx, true)
+	return j.currentLocked(ctx, true, nil)
 }
 
 // settleIdleOpens verifies the opens that were queued while no request
@@ -427,12 +428,12 @@ func (j *platformSnapshotJournal) settleIdleOpens() {
 	if !j.settled {
 		return
 	}
-	_, _ = j.currentLocked(context.Background(), false) //nolint:errcheck // A failed check has already marked the journal dirty for the next request.
+	_, _ = j.currentLocked(context.Background(), false, nil) //nolint:errcheck // A failed check has already marked the journal dirty for the next request.
 }
 
 // currentLocked checks the journal. Without waitForPeers it returns false
 // and leaves the journal as it was when an overlapping peer is verifying.
-func (j *platformSnapshotJournal) currentLocked(ctx context.Context, waitForPeers bool) (current bool, resultErr error) {
+func (j *platformSnapshotJournal) currentLocked(ctx context.Context, waitForPeers bool, edit *journalWrite) (current bool, resultErr error) {
 	if j.dirty || j.closed {
 		return false, nil
 	}
@@ -460,12 +461,20 @@ func (j *platformSnapshotJournal) currentLocked(ctx context.Context, waitForPeer
 			}
 		}
 	}
-	opens, changed, err := j.drain(ctx)
-	if err != nil {
+	opens, changed, err := j.drainEvents(ctx, edit)
+	if changed || err != nil {
 		return false, err
 	}
-	if changed {
-		return false, nil
+	if edit != nil && edit.name != "" {
+		if len(opens) != 0 || !j.refreshFile(ctx, edit) {
+			return false, nil
+		}
+		// Check the directory again after reading the file. The ordinary
+		// file checks below also cover every open queued during the read.
+		opens, changed, err = j.drain(ctx)
+		if changed || err != nil {
+			return false, err
+		}
 	}
 	if j.files != nil {
 		pending, changed, err := j.files.pending(ctx)
@@ -667,6 +676,10 @@ func revalidateSnapshotOpens[K comparable](ctx context.Context, opens map[K]int,
 // either conflicts with the short read lease, emits a definite event, or
 // changes the exact content proof.
 func (j *platformSnapshotJournal) drain(ctx context.Context) (map[int32]int, bool, error) {
+	return j.drainEvents(ctx, nil)
+}
+
+func (j *platformSnapshotJournal) drainEvents(ctx context.Context, edit *journalWrite) (map[int32]int, bool, error) {
 	opens := make(map[int32]int)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -681,9 +694,10 @@ func (j *platformSnapshotJournal) drain(ctx context.Context) (map[int32]int, boo
 				mask := binary.NativeEndian.Uint32(j.buffer[offset+4 : offset+8])
 				length := int(binary.NativeEndian.Uint32(j.buffer[offset+12 : offset+16]))
 				if mask&^uint32(unix.IN_OPEN) != 0 {
-					if directory, filtered := j.filtered[watch]; filtered && offset+unix.SizeofInotifyEvent+length <= count {
+					directory, filtered := j.filtered[watch]
+					if (filtered || edit != nil) && offset+unix.SizeofInotifyEvent+length <= count {
 						name := strings.TrimRight(string(j.buffer[offset+unix.SizeofInotifyEvent:offset+unix.SizeofInotifyEvent+length]), "\x00")
-						if transientDownload(directory, mask, name) {
+						if (filtered && transientDownload(directory, mask, name)) || (edit != nil && edit.accept(watch, mask, name)) {
 							offset += unix.SizeofInotifyEvent + length
 							continue
 						}
@@ -705,17 +719,24 @@ func (j *platformSnapshotJournal) drain(ctx context.Context) (map[int32]int, boo
 	}
 }
 
+func openSnapshotFile(proof snapshotFileProof) (*os.File, error) {
+	// #nosec G304 -- The journal retained this pathname inside a checked inventory root and compares the reopened inode before reading.
+	fd, err := unix.Open(proof.path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	// #nosec G115 -- A successfully opened Linux file descriptor is nonnegative.
+	return os.NewFile(uintptr(fd), proof.path), nil
+}
+
 func (j *platformSnapshotJournal) verifyOpenedFile(ctx context.Context, proof snapshotFileProof) (leased *os.File, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	// #nosec G304 -- The journal retained this pathname inside a checked inventory root and compares the reopened inode before reading.
-	fd, err := unix.Open(proof.path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	file, err := openSnapshotFile(proof)
 	if err != nil {
 		return nil, nil
 	}
-	// #nosec G115 -- A successfully opened Linux file descriptor is nonnegative.
-	file := os.NewFile(uintptr(fd), proof.path)
 	defer func() {
 		if leased == nil {
 			resultErr = errors.Join(resultErr, file.Close())
@@ -752,28 +773,39 @@ func (j *platformSnapshotJournal) verifyFileContent(ctx context.Context, file *o
 		if fingerprint.HeaderBytes > 0 {
 			length = int64(fingerprint.HeaderBytes)
 		}
-		digest := sha256.New()
-		remaining := length
-		for remaining > 0 {
-			if err := ctx.Err(); err != nil {
-				return false, err
-			}
-			chunk := min(int64(len(j.buffer)), remaining)
-			read, readErr := file.Read(j.buffer[:chunk])
-			if read > 0 {
-				_, _ = digest.Write(j.buffer[:read])
-				remaining -= int64(read)
-			}
-			if readErr != nil || read == 0 {
-				return false, nil
-			}
+		digest, err := j.hashFile(ctx, file, length)
+		if err != nil {
+			return false, ctx.Err()
 		}
-		if [sha256.Size]byte(digest.Sum(nil)) != fingerprint.Digest {
+		if digest != fingerprint.Digest {
 			return false, nil
 		}
 	}
 	after, err := file.Stat()
 	return err == nil && sameSnapshotFile(before, after), nil
+}
+
+func (j *platformSnapshotJournal) hashFile(ctx context.Context, file *os.File, length int64) ([sha256.Size]byte, error) {
+	digest := sha256.New()
+	remaining := length
+	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return [sha256.Size]byte{}, err
+		}
+		chunk := min(int64(len(j.buffer)), remaining)
+		read, readErr := file.Read(j.buffer[:chunk])
+		if read > 0 {
+			_, _ = digest.Write(j.buffer[:read])
+			remaining -= int64(read)
+		}
+		if readErr != nil {
+			return [sha256.Size]byte{}, readErr
+		}
+		if read == 0 {
+			return [sha256.Size]byte{}, io.ErrUnexpectedEOF
+		}
+	}
+	return [sha256.Size]byte(digest.Sum(nil)), nil
 }
 
 func (j *platformSnapshotJournal) close() error {

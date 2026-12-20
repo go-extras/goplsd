@@ -655,16 +655,6 @@ func TestFanotifyGroupReadsItsQueueBetweenDrains(t *testing.T) {
 // tracked file reaches only the journals that track it.
 func TestFanotifyDeliverReachesEveryJournalWhenItCannotAttributeAnEvent(t *testing.T) {
 	key := fanotifyFileKey{fsid: [2]int32{7, 9}, handleType: 1, handle: "handle01"}
-	// identified encodes an event with the file identifier of key's file
-	// system and type and an eight-byte handle.
-	identified := func(mask uint64, handle string) []byte {
-		info := binary.NativeEndian.AppendUint16([]byte{unix.FAN_EVENT_INFO_TYPE_FID, 0}, 28)
-		info = binary.NativeEndian.AppendUint32(info, 7)
-		info = binary.NativeEndian.AppendUint32(info, 9)
-		info = binary.NativeEndian.AppendUint32(info, 8)
-		info = binary.NativeEndian.AppendUint32(info, 1)
-		return fanotifyTestEvent(mask, append(info, handle...))
-	}
 	for _, tc := range []struct {
 		name      string
 		data      []byte
@@ -672,18 +662,18 @@ func TestFanotifyDeliverReachesEveryJournalWhenItCannotAttributeAnEvent(t *testi
 		everyone  bool
 		trackerOp int
 	}{
-		{name: "open of a tracked file", data: identified(unix.FAN_OPEN, key.handle), trackerOp: 1},
-		{name: "write to a tracked file", data: identified(unix.FAN_MODIFY, key.handle), trackerOp: -1},
-		{name: "open of an untracked file", data: identified(unix.FAN_OPEN, "handle02")},
+		{name: "open of a tracked file", data: identifiedFanotifyEvent(unix.FAN_OPEN, key.handle), trackerOp: 1},
+		{name: "write to a tracked file", data: identifiedFanotifyEvent(unix.FAN_MODIFY, key.handle), trackerOp: -1},
+		{name: "open of an untracked file", data: identifiedFanotifyEvent(unix.FAN_OPEN, "handle02")},
 		{name: "overflow", data: fanotifyTestEvent(unix.FAN_Q_OVERFLOW, nil), everyone: true},
 		{name: "event without a file identifier", data: fanotifyTestEvent(unix.FAN_OPEN, nil), everyone: true},
 		{name: "short metadata", data: fanotifyTestEvent(unix.FAN_OPEN, nil)[:10], err: true, everyone: true},
 		{name: "unknown metadata version", data: func() []byte {
-			event := identified(unix.FAN_OPEN, key.handle)
+			event := identifiedFanotifyEvent(unix.FAN_OPEN, key.handle)
 			event[4]++
 			return event
 		}(), err: true, everyone: true},
-		{name: "event longer than the read", data: identified(unix.FAN_OPEN, key.handle)[:30], err: true, everyone: true},
+		{name: "event longer than the read", data: identifiedFanotifyEvent(unix.FAN_OPEN, key.handle)[:30], err: true, everyone: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -833,6 +823,16 @@ func TestFanotifyLastCloseEndsWhileEventsKeepArriving(t *testing.T) {
 	default:
 		t.Fatal("the last close returned before the reader")
 	}
+}
+
+// identifiedFanotifyEvent encodes a file event with an eight-byte handle.
+func identifiedFanotifyEvent(mask uint64, handle string) []byte {
+	info := binary.NativeEndian.AppendUint16([]byte{unix.FAN_EVENT_INFO_TYPE_FID, 0}, 28)
+	info = binary.NativeEndian.AppendUint32(info, 7)
+	info = binary.NativeEndian.AppendUint32(info, 9)
+	info = binary.NativeEndian.AppendUint32(info, 8)
+	info = binary.NativeEndian.AppendUint32(info, 1)
+	return fanotifyTestEvent(mask, append(info, handle...))
 }
 
 // fanotifyTestEvent encodes one event without a descriptor, followed by info.

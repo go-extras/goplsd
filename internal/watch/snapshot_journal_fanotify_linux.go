@@ -36,6 +36,10 @@ type fanotifyFileJournal struct {
 	// journal. The group mutex guards them and revalidating.
 	opens   map[fanotifyFileKey]int
 	changed bool
+	// A nonzero written key identifies the only changed inode, and only
+	// if all its events were ordinary writes. Loss of coverage clears it.
+	written       fanotifyFileKey
+	multiplePaths bool
 	// revalidating protects this journal's own verification opens, which
 	// it must count, from being settled by another journal. Closing the
 	// channel wakes waiting checks that share at least one tracked file.
@@ -182,7 +186,10 @@ func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path strin
 	if group.retired {
 		return false
 	}
-	if _, exists := j.proofs[key]; exists {
+	if previous, exists := j.proofs[key]; exists {
+		if previous.path != path {
+			j.multiplePaths = true
+		}
 		return true
 	}
 	if len(j.proofs) >= j.maximum {
@@ -335,14 +342,14 @@ func (j *fanotifyFileJournal) fileKey(file *os.File, info fs.FileInfo) (fanotify
 // its descriptor, and a busy queue could still contain a change.
 func (j *fanotifyFileJournal) pumpLocked(ctx context.Context) error {
 	if j.group.retired {
-		j.changed = true
+		j.invalidateChanges()
 		return nil
 	}
 	if err := j.group.pump(ctx); err != nil {
 		if !errors.Is(err, errFanotifyQueueBusy) {
 			return err
 		}
-		j.changed = true
+		j.invalidateChanges()
 	}
 	return nil
 }
@@ -373,7 +380,7 @@ func (j *fanotifyFileJournal) drain(ctx context.Context, leased []leasedSnapshot
 		}
 	}
 	opens, changed := j.opens, j.changed
-	j.opens, j.changed = make(map[fanotifyFileKey]int), false
+	j.opens, j.changed, j.written = make(map[fanotifyFileKey]int), false, fanotifyFileKey{}
 	return opens, changed, nil
 }
 
@@ -544,19 +551,28 @@ func (g *fanotifyGroup) deliver(data []byte) error {
 			continue
 		}
 		for member := range g.tracking[key] {
-			if mask&^uint64(unix.FAN_OPEN) != 0 {
-				member.changed = true
-			} else {
+			switch {
+			case mask == unix.FAN_OPEN:
 				member.opens[key]++
+			case mask&(unix.FAN_MODIFY|unix.FAN_CLOSE_WRITE) != 0 &&
+				mask&^uint64(unix.FAN_OPEN|unix.FAN_MODIFY|unix.FAN_CLOSE_WRITE) == 0 &&
+				(!member.changed || member.written == key):
+				member.changed, member.written = true, key
+			default:
+				member.invalidateChanges()
 			}
 		}
 	}
 	return nil
 }
 
+func (j *fanotifyFileJournal) invalidateChanges() {
+	j.changed, j.written = true, fanotifyFileKey{}
+}
+
 func (g *fanotifyGroup) everyone() {
 	for member := range g.members {
-		member.changed = true
+		member.invalidateChanges()
 	}
 }
 
