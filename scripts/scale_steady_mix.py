@@ -1327,7 +1327,7 @@ class Admission:
         return admit
 
 
-def run_arm(args):
+def run_arm(args, report):
     started_at = datetime.now(timezone.utc).isoformat()
     frozen = load(args.freeze / "schedule.json")
     expectations = load(args.freeze / "expectations.json")
@@ -1340,10 +1340,9 @@ def run_arm(args):
     if expectations.get("oracleCatalog") != default_catalog():
         raise Blocked("the oracle catalog differs from the frozen default tool contract")
     args.engine = args.arm == ENGINE
-    report = {"format": FORMAT, "arm": args.arm, "scheduleSHA256": frozen["scheduleSHA256"],
-              "startedAt": started_at, "host": scale.host_info(),
-              "brokerSHA256": scale.digest(args.broker), "expectationsSHA256": scale.digest(args.freeze / "expectations.json"),
-              **harness_digests()}
+    report.update(format=FORMAT, arm=args.arm, scheduleSHA256=frozen["scheduleSHA256"],
+                  startedAt=started_at, host=scale.host_info(), brokerSHA256=scale.digest(args.broker),
+                  expectationsSHA256=scale.digest(args.freeze / "expectations.json"), **harness_digests())
     attach = args.command == "attach"
     recovery = args.command == "recover"
     edits = args.command == "edits"
@@ -1476,15 +1475,19 @@ def run_arm(args):
                     def during(origin):
                         report["admissionWindow"] = steady_admission.during_mix(origin, frozen["minutes"], action)
 
-                    report["mix"] = steady_mix.run(frozen, executors, ledger, during=during if boundary else None)
-                    report["mixWallMs"] = (time.monotonic_ns() - started) / 1e6
-                    report["sampledPeakMemoryBytes"], report["sampledResources"] = restart_sampling(tree)
-                    cpu_after = tree.cpu_seconds()
-                    if boundary:
-                        report.update(cpuBeforeSeconds=cpu_before, cpuAfterSeconds=cpu_after)
-                    report["loadAfterMix"] = list(os.getloadavg())
-                    report["mixCPUSeconds"] = None if None in (cpu_before, cpu_after) else cpu_after - cpu_before
-                    report["ledger"] = sorted(ledger.rows.values(), key=lambda row: row["id"])
+                    try:
+                        report["mix"] = steady_mix.run(frozen, executors, ledger, during=during if boundary else None)
+                        report["mixWallMs"] = (time.monotonic_ns() - started) / 1e6
+                        report["sampledPeakMemoryBytes"], report["sampledResources"] = restart_sampling(tree)
+                        cpu_after = tree.cpu_seconds()
+                        if boundary:
+                            report.update(cpuBeforeSeconds=cpu_before, cpuAfterSeconds=cpu_after)
+                        report["loadAfterMix"] = list(os.getloadavg())
+                        report["mixCPUSeconds"] = None if None in (cpu_before, cpu_after) else cpu_after - cpu_before
+                    finally:
+                        # A descriptor guard can interrupt even the worker join.
+                        with ledger.lock:
+                            report["ledger"] = sorted(ledger.rows.values(), key=lambda row: row["id"])
                     report["topologyAfter"] = checked_topology(args, runtime, env, daemon.pid, problems)
 
             if recovery:
@@ -1525,7 +1528,6 @@ def run_arm(args):
         report.update(status="BLOCKED", reason="the Go toolchain changed during replay")
     if report["status"] == "PASS" and report["goModuleAfterSHA256"] != report["cacheState"]["goModuleSHA256"]:
         report.update(status="BLOCKED", reason="the prepared module cache changed during replay")
-    return report
 
 
 def read_definitions(args, env, runtime, agents, stack, tree, started):
@@ -1745,21 +1747,23 @@ def main(argv=None):
     if args.command in ("run", "attach", "recover", "edits", "boundary") and args.arm == ENGINE and (args.backend or args.manifest):
         parser.error("the shared-engine arm takes no backend")
     args.output.mkdir()
+    # Keep completed measurements visible to the error handlers while clients unwind.
+    report = {}
     try:
         with descriptor_guard():
             if args.command == "freeze":
                 frozen, expectations = freeze(args)
             else:
-                report = run_arm(args)
+                run_arm(args, report)
         if args.command == "freeze":
             scale.dump(args.output / "schedule.json", frozen)
             scale.dump(args.output / "expectations.json", expectations)
             return 0
     except Blocked as error:
-        report = {"status": "BLOCKED", "reason": str(error)}
+        report.update(status="BLOCKED", reason=str(error))
     except scale.MEASUREMENT_ERRORS as error:
-        report = {"status": "FAIL" if args.command in ("run", "attach", "recover", "edits", "boundary") else "BLOCKED",
-                  "reason": f"{type(error).__name__}: {error}"}
+        report.update(status="BLOCKED" if args.command == "freeze" else "FAIL",
+                      reason=f"{type(error).__name__}: {error}")
     scale.dump(args.output / "report.json", report)
     return 0 if report["status"] == "PASS" else 1
 

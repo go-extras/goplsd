@@ -297,6 +297,9 @@ to compare that candidate with the same broker serving a private gopls.
 timing. It separately exercises attachment, concurrent agent and editor
 requests, edits, an eleventh worktree and recovery. Each run records the
 client operations and the resources of the whole process tree.
+If a client fails at shutdown or a guard interrupts the mix, the failed or
+blocked report retains the operations recorded so far. Use these rows to
+diagnose the run. Only a complete run can qualify.
 `scripts/scale_steady_mix_report.py` checks five alternating pairs for
 one workload and host. Keep every failure and the original freeze. A
 source build can establish performance for that revision. Package checks
