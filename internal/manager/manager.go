@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -363,14 +364,50 @@ func (m *Manager) watchOptions(spec Spec) watch.Options {
 func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {
 	m.mu.Lock()
 	options, previous, indexed, nativeInventory := e.watchOptions, e.inventory, e.spec.Indexed, e.nativeInventory
+	// The keeper has its own subscriptions and post-load fence. Only the
+	// saved checkout observation can come from an indexed peer. Do not
+	// hold a reference between calls or hold m.mu during filesystem I/O.
+	var peer *watch.Observation[watch.Snapshot]
+	if runtime.GOOS == "linux" && !indexed && nativeInventory != nil {
+		peer = m.indexedPeerLocked(options)
+	}
 	m.mu.Unlock()
 	if indexed {
 		return watch.ScanIndexedCheckout(ctx, options, previous)
+	}
+	if peer != nil {
+		// There is no indexed lookup cohort to wait for. Enroll a new
+		// observer and signal readiness immediately. An observation already
+		// underway cannot satisfy this call.
+		snapshot, err := peer.ObserveAfter(ctx, func(context.Context) error { return nil })
+		if !errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return snapshot, err
+		}
+		// The peer may have retired during enrollment. Recheck under the
+		// keeper's own bindings before returning anything.
 	}
 	if nativeInventory != nil {
 		return nativeInventory.Observe(ctx)
 	}
 	return watch.ScanReuse(ctx, options, previous)
+}
+
+// indexedPeerLocked requires m.mu. Closing ready publishes watchOptions
+// and indexedInventory. An entry still loading cannot supply either.
+func (m *Manager) indexedPeerLocked(options watch.Options) *watch.Observation[watch.Snapshot] {
+	for _, peer := range m.entries {
+		if !peer.spec.Indexed || m.draining[peer.spec.ShardKey] {
+			continue
+		}
+		select {
+		case <-peer.ready:
+			if peer.indexedInventory != nil && options.SamePinnedScope(peer.watchOptions) {
+				return peer.indexedInventory
+			}
+		default:
+		}
+	}
+	return nil
 }
 
 // A load failure may depend on a file outside the workspace inventory.
