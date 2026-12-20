@@ -1465,6 +1465,37 @@ python3 scripts/acceptance_soak.py --store default \
   --go "$go" --envelope "$envelope" --log-dir "$logs" --output "$result"
 ```
 
+**Standalone candidates for the ten prepared scenarios.** Ptah, etcd,
+x/tools, Kubernetes, Tailscale, Prometheus, Hugo, go-ethereum, Cilium,
+and Grafana all accept the same candidate options. In the examples below,
+replace the `--broker`, `--backend`, and `--backend-manifest` arguments in
+the product command and any corresponding `--calibrate` command with
+these arguments.
+
+```sh
+  --engine --archive "$archive" --sha256 "$sha256" \
+  --oracle-backend "$backend" --oracle-backend-manifest "$backend_manifest" \
+```
+
+Use a clean standalone ZIP for the host and a separate private gopls for
+the oracle. Keep the scope files, preregistered refusals, and independent
+answers. Where the driver supports calibration, it verifies the package
+and measures the oracle without starting the product. Freeze new budgets
+for this broker before timing it. For Kubernetes, use navigation and
+recovery plans bound to the extracted broker digest and give each
+run a fresh log directory. The driver starts the isolated broker with
+`serve --engine --share-packages`. At the start and end of each service
+lifetime, `engineChecks` records the running binary digest and checks
+for gopls descendants. Kubernetes includes the live edit and restart
+checks. Grafana also checks during its process samples.
+The driver rechecks the ZIP, broker, SDK, oracle, and oracle manifest
+before reporting success or publishing a budget. In a `shared-engine`
+record, `backendSHA256` identifies the oracle.
+
+The packaged smoke test exercises startup and restart on all ten paths.
+A full verdict still needs each project's prepared sources, independent
+answers, frozen limits, and complete scenario results.
+
 `scripts/acceptance_ptah.py` (#241) checks Ptah's released and local
 nested-module workspaces. It takes the prepared Ptah source, the `released`
 profile's scope and oracle, and the prepared scopes of the `provider-sdk`
@@ -2122,31 +2153,6 @@ python3 scripts/acceptance_kubernetes.py --prepared "$prepared" \
   --navigation-plan "$navigation_plan" --recovery-plan "$recovery_plan" --baseline "$recovery_baseline" \
   --go "$go" --log-dir "$logs" --output "$result"
 ```
-
-**Standalone profile runs.** Tailscale, Prometheus, Hugo, go-ethereum,
-Cilium, and Grafana accept the same candidate options. In each example
-below, replace the `--broker`, `--backend`, and `--backend-manifest` arguments
-in both the calibration and the product command with these arguments.
-
-```sh
-  --engine --archive "$archive" --sha256 "$sha256" \
-  --oracle-backend "$backend" --oracle-backend-manifest "$backend_manifest" \
-```
-
-Use a clean standalone ZIP for the host and a separate private gopls for
-the oracle. Calibration verifies the package and measures the oracle
-without starting the product. Freeze a new budget for this broker before
-the product run. The driver starts the isolated broker with
-`serve --engine --share-packages`. At the start and end of both service
-lifetimes, `engineChecks` records the running binary digest and checks
-for gopls descendants. Grafana also checks during its process samples.
-The driver rechecks the ZIP, broker, SDK, oracle, and oracle manifest
-before reporting success or publishing a budget. In a `shared-engine`
-record, `backendSHA256` identifies the oracle.
-
-The packaged smoke test exercises startup and restart on all six paths.
-A full verdict still needs each project's prepared sources, independent
-answers, frozen limits, and complete scenario results.
 
 `scripts/acceptance_tailscale.py` (#248) checks platform and feature-profile
 isolation on the pinned Tailscale source in one owned service. Pass one

@@ -22,7 +22,7 @@ import test_release
 STORIES = (tailscale, prometheus, hugo, cilium, grafana, geth)
 
 
-class ProfileCandidateTests(unittest.TestCase):
+class ArchiveFixture(unittest.TestCase):
     def setUp(self):
         fixture = test_release.ReleaseTests()
         self.addCleanup(fixture.doCleanups)
@@ -45,6 +45,8 @@ class ProfileCandidateTests(unittest.TestCase):
             stub.start()
             self.addCleanup(stub.stop)
 
+
+class ProfileCandidateTests(ArchiveFixture):
     def argv(self, module, options, *, calibration=False):
         folder = self.root / module.CORPUS
         folder.mkdir(exist_ok=True)

@@ -1630,6 +1630,55 @@ def check_candidate_flags(parser, args):
         parser.error("native runs require --broker, --backend and --backend-manifest and take no archive")
 
 
+def check_workspace_options(parser, args):
+    """Protect inputs before even a failed preflight can publish a result."""
+    check_candidate_flags(parser, args)
+    if not args.engine:
+        return
+    # The x/tools calibration writes --budget. The etcd calibration writes --budget-output.
+    destinations = {"output", "budget_output", "log_dir"}
+    if getattr(args, "calibrate", False) and not hasattr(args, "budget_output"):
+        destinations.add("budget")
+    inputs = {path.resolve() for key, path in vars(args).items() if isinstance(path, Path) and key not in destinations}
+    if isinstance(args.scope, dict):
+        inputs.update(path.resolve() for path in args.scope.values())
+    inputs.add((args.prepared / "source.json").resolve())
+    try:
+        sdk = scale.absolute_program(args.go)
+        inputs.update((sdk.resolve(), scale.resolve_go(sdk).resolve()))
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        parser.error(f"cannot resolve the analysis SDK: {error}")
+    for key in destinations:
+        path = getattr(args, key, None)
+        if path is None:
+            continue
+        if path.resolve() in inputs or (path.exists() and any(item.exists() and path.samefile(item) for item in inputs)):
+            parser.error(f"--{key.replace('_', '-')} must not name an input file")
+
+
+@contextmanager
+def workspace_candidate(args, work, result):
+    """Keep the isolated executable through the final integrity check, including for calibration."""
+    if not args.engine:
+        args.go = scale.resolve_go(scale.absolute_program(args.go))
+        args.manifest = args.manifest.resolve(strict=True)
+        args.backend_manifest = args.manifest
+        yield
+        return
+
+    # Keep the original digests separate from the driver's mutable report.
+    identity = {}
+    bind_candidate(args, work, identity)
+    result.update(identity)
+    args.engine_checks = result["engineChecks"] = []
+    yield
+    verify_candidate(args, identity)
+    if any(result.get(key) != value for key, value in identity.items()):
+        raise Blocked("the measured candidate identity differs from the standalone archive")
+    if getattr(args, "calibrate", False) and args.engine_checks:
+        raise Blocked("the oracle calibration started a candidate")
+
+
 def validate_candidate_options(parser, args):
     check_candidate_flags(parser, args)
     if not args.engine:

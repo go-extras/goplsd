@@ -804,13 +804,14 @@ def daemon(args, directory, env, trace, name, record):
     the processes could not be checked, orphanProcesses stays None and
     processCheck says why, which blocks the result.
     """
-    log = (args.log_dir / f"{name}.log").open("w+b") if args.log_dir else tempfile.TemporaryFile()
+    log = (args.log_dir / f"{name}.log").open("x+b" if args.engine else "w+b") if args.log_dir else tempfile.TemporaryFile()
     owned, orphans = None, None
     try:
         with log, scale_request_path.serve(SimpleNamespace(**vars(args), artifact_store=None), directory, env, log) as service, \
                 trace.own(service.pid, "broker"):
             try:
-                yield service
+                with navigation.engine_lifetime(args, service, directory, env, name):
+                    yield service
             finally:
                 owned = daemon_processes(service.pid, record)
     finally:
@@ -912,7 +913,7 @@ def first_read(trace, ask, deadline):
         time.sleep(.2)
 
 
-def lane_answers(peer, lane, tree, frontend, trace, timeout, repeats=0):
+def lane_answers(peer, lane, tree, frontend, trace, timeout, repeats=0, *, engine=False):
     """Check the catalog, answer the positives with optional warm rounds, and ask the preregistered refusals."""
     listed = trace.call("tools/list", peer.call, "tools/list", {})
     navigation.verify_mcp_catalog(listed, lane.spec, frontend)
@@ -920,7 +921,8 @@ def lane_answers(peer, lane, tree, frontend, trace, timeout, repeats=0):
     positives = [query for query in tree.queries if query["id"] not in codes]
 
     def answer():
-        return navigation.mcp_answers(peer, lane.spec, frontend, tree.scope, tree.files, tree.root, positives, trace)
+        return navigation.mcp_answers(peer, lane.spec, frontend, tree.scope, tree.files, tree.root, positives, trace,
+                                      navigation.fallback_engine(engine))
 
     (answers, context), retries = first_read(trace, answer, time.monotonic() + timeout)
     navigation.repeat_navigation(repeats, trace, (answers, context), answer)
@@ -1157,7 +1159,8 @@ def root_lifetime(args, work, plan, lanes, trees, repository, result):
                     if hybrid is None:
                         raise navigation.CandidateFailure(
                             f"no hybrid attach completed: {[item['code'] for item in attempts]}")
-                    found = lane_answers(hybrid, excluded, other, "hybrid", trace, args.timeout)
+                    found = lane_answers(hybrid, excluded, other, "hybrid", trace, args.timeout,
+                                         engine=args.engine)
                 finish_lane(row, "hybridTestExcluded", excluded, trace.record(), found, plan)
 
             result["stage"] = "hybrid test-excluded lane"
@@ -1294,6 +1297,10 @@ def edits_stage(args, work, plan, lane, oracle_tree, product_tree, prepared, sou
     candidate = SimpleNamespace(go=args.go, backend=args.backend, manifest=args.manifest, broker=args.broker,
                                 artifact_store=store, frontend="indexed", timeout=args.timeout,
                                 warm_repeats=args.warm_repeats, extended=False, mode="wall")
+    if getattr(args, "engine", False):
+        candidate.engine = True
+        candidate.candidate_sha256 = args.candidate_sha256
+        candidate.engine_checks = args.engine_checks
     result["stage"] = "edit replay"
     with product_phase(result):
         try:
@@ -1465,9 +1472,7 @@ def parse_args(argv):
     for name in ("test-excluded", "narrowed"):
         parser.add_argument(f"--{name}-scope", type=Path)
         parser.add_argument(f"--{name}-oracle", type=Path)
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    restart.add_candidate_options(parser)
     parser.add_argument("--go", default="go")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--log-dir", type=Path, help="existing directory for the daemon logs")
@@ -1495,6 +1500,7 @@ def parse_args(argv):
         destination = getattr(args, name)
         if destination is not None and destination.resolve().is_relative_to(repository):
             parser.error(f"--{name.replace('_', '-')} must be outside the prepared checkout")
+    restart.check_workspace_options(parser, args)
     return args
 
 
@@ -1505,12 +1511,12 @@ def main(argv):
               "sections": {}, "lifetimes": {}}
     plan = error = None
     try:
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
-        args.manifest = args.manifest.resolve(strict=True)
-        preflight(args, result)
-        plan = load_plan()
         with tempfile.TemporaryDirectory(prefix="si-k8s-") as directory:
-            run(args, Path(directory).resolve(), plan, result)
+            work = Path(directory).resolve()
+            with restart.workspace_candidate(args, work, result):
+                preflight(args, result)
+                plan = load_plan()
+                run(args, work, plan, result)
     except navigation.CandidateFailure as caught:
         error = {"status": "FAIL", "reason": str(caught)}
     except (restart.Blocked, *TYPED_ERRORS) as caught:

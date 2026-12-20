@@ -1448,7 +1448,8 @@ def service(args, directory, env, name, trace, store=None):
             trace.own(daemon.pid, "broker"):
         if stale is not None:
             restart.await_rebind(directory / "broker.sock", stale, daemon, args.timeout)
-        yield daemon
+        with navigation.engine_lifetime(args, daemon, directory, env, name):
+            yield daemon
 
 
 def service_env(lane, work, *, discover_workspace=False):
@@ -1716,7 +1717,7 @@ def tool_outcome(peer, name, arguments):
     code = ((response.get("_meta") or {}).get(scale_indexed_mcp.ERROR_META) or {}).get("code") if kind == "error" else None
     rejected = response.get("isError") is True and not payload.get("locations") and not payload.get("results")
     return {"kind": kind, "outcome": "REFUSED" if rejected else "ACCEPTED", "errorCode": code,
-            "fallback": payload.get("engine") == "native-gopls", "locations": len(payload.get("locations") or []),
+            "fallback": payload.get("engine") in (navigation.NATIVE_ENGINE, navigation.EMBEDDED_ENGINE), "locations": len(payload.get("locations") or []),
             "results": len(payload.get("results") or []), "engine": payload.get("engine")}
 
 
@@ -1773,13 +1774,13 @@ def hybrid_single(peer, lane, query):
             "references": [list(span) for span in locations]}
 
 
-def hybrid_verdict(rows, refused_ids, expected):
+def hybrid_verdict(rows, refused_ids, expected, *, embedded=False):
     """Supported singles stay on the index; preregistered refusals use only the native-workspace fallback."""
     for name, row in rows.items():
-        engine = "native-gopls" if name in refused_ids else "shared-index"
+        engine = navigation.fallback_engine(embedded) if name in refused_ids else "shared-index"
         if row.get("kind") != "ok" or row.get("engine") != engine:
             return "FAIL", f"hybrid {name} did not answer through {engine}: {row}"
-        if engine == "native-gopls" and row.get("coverage") != "native-workspace":
+        if name in refused_ids and row.get("coverage") != "native-workspace":
             return "FAIL", f"hybrid {name} fell back outside the native workspace"
         if row["references"] != expected[name]["references"]:
             return "FAIL", f"hybrid {name} differs from the independent oracle"
@@ -2141,11 +2142,12 @@ def method_phase(cell, args, ctx):
             refusals = {query["id"]: refusal(indexed, lane.root, query, "indexed") for query in method.refused}
             cell["checks"]["indexedRefusals"] = list(refusal_verdict(refusals, {code}, "method boundary"))
             singles = {query["id"]: hybrid_single(hybrid, lane, query) for query in method.supported + method.refused}
-            cell["checks"]["hybridFallback"] = list(hybrid_verdict(singles, {query["id"] for query in method.refused},
-                                                                   method.answers))
+            refused_ids = {query["id"] for query in method.refused}
+            cell["checks"]["hybridFallback"] = list(hybrid_verdict(
+                singles, refused_ids, method.answers, embedded=getattr(args, "engine", False)))
     cell["checks"]["oracle"] = [worst([cell["checks"]["supported"][0], cell["checks"]["hybridFallback"][0]]),
                                 cell["checks"]["hybridFallback"][1]]
-    fallback = sum(row.get("engine") == "native-gopls" for row in singles.values())
+    fallback = sum(row.get("engine") in (navigation.NATIVE_ENGINE, navigation.EMBEDDED_ENGINE) for row in singles.values())
     cell.update(first=first, refusals=refusals, hybrid=singles, runtime=deepcopy(trace.record()),
                 coverage=coverage(expected, refusals, fallback))
 
@@ -2333,13 +2335,12 @@ def calibration_main(args):
               "tool": {"driver": "scripts/acceptance_x_tools.py", "driverSHA256": scale.digest(Path(__file__)),
                        "mode": "calibrate", "python": platform.python_version()}}
     try:
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
-        record["identity"] = input_digests(args)
-        record["system"] = system_evidence(args)
-        args.manifest = args.manifest.resolve(strict=True)
-        args.backend_manifest = args.manifest
         with tempfile.TemporaryDirectory(prefix="si-x-tools-calibration-") as directory:
-            calibrate(args, Path(directory).resolve(), record)
+            work = Path(directory).resolve()
+            with restart.workspace_candidate(args, work, record):
+                record["identity"] = input_digests(args)
+                record["system"] = system_evidence(args)
+                calibrate(args, work, record)
         record["metrics"] = budget_observations(record["cells"])
         missing = unmeasured(record["metrics"])
         if missing:
@@ -2572,9 +2573,7 @@ def parse_args(argv):
     parser.add_argument("--prepared", type=Path, required=True, help="prepare-source directory for x-tools-current")
     parser.add_argument("--scope", type=scope_argument, action="append", required=True,
                         help="PROFILE=PATH of a prepared scope.json; give tools, tools-without-tests and gopls-source")
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend", type=scale.absolute_program, required=True)
-    parser.add_argument("--backend-manifest", dest="manifest", type=Path, required=True)
+    restart.add_candidate_options(parser)
     parser.add_argument("--go", default="go")
     parser.add_argument("--calibrate", action="store_true",
                         help="time only the independent private gopls, write the raw record to --output and freeze "
@@ -2612,6 +2611,7 @@ def parse_args(argv):
     if len(names) != len(set(names)):
         parser.error("each --scope profile must be unique")
     args.scope = dict(args.scope)
+    restart.check_workspace_options(parser, args)
     return args
 
 
@@ -2623,19 +2623,18 @@ def main(argv):
               "startedAt": datetime.now(timezone.utc).isoformat(), "cells": {}}
     budget = None
     try:
-        args.go = scale.resolve_go(scale.absolute_program(args.go))
-        result["identity"] = input_digests(args)
-        result["system"] = system_evidence(args)
-        args.manifest = args.manifest.resolve(strict=True)
-        args.backend_manifest = args.manifest
-        args.extended, args.mode = False, "wall"
-        if args.budget is not None:
-            budget = json.loads(args.budget.read_text(encoding="utf-8"))
-            if not isinstance(budget, dict):
-                raise Blocked("--budget is not a JSON object")
-        args.log_dir.mkdir(parents=True)
         with tempfile.TemporaryDirectory(prefix="si-x-tools-") as directory:
-            run(args, Path(directory).resolve(), result)
+            work = Path(directory).resolve()
+            with restart.workspace_candidate(args, work, result):
+                result["identity"] = input_digests(args)
+                result["system"] = system_evidence(args)
+                args.extended, args.mode = False, "wall"
+                if args.budget is not None:
+                    budget = json.loads(args.budget.read_text(encoding="utf-8"))
+                    if not isinstance(budget, dict):
+                        raise Blocked("--budget is not a JSON object")
+                args.log_dir.mkdir(parents=True)
+                run(args, work, result)
         result.update(reduce_result(result, budget), stage="complete")
     except navigation.CandidateFailure as error:
         result.update(status="FAIL", reason=str(error))

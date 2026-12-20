@@ -204,6 +204,30 @@ def product_peer(args, profile, environment, root, trace):
 
 
 @contextmanager
+def engine_lifetime(args, daemon, directory, env, name):
+    """Check a standalone candidate before clients attach and after they disconnect."""
+    if not getattr(args, "engine", False):
+        yield
+        return
+    import scale_request_path
+
+    def check(phase):
+        try:
+            require_engine_command(daemon.args)
+            status = scale_request_path.control(args, directory, env, "status")
+            observed = verify_engine_session(status, process_tree(daemon.pid))
+            if observed["candidateSHA256"] != args.candidate_sha256:
+                raise ValueError("the running engine differs from the standalone archive")
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            raise CandidateFailure(f"{name} {phase}: {error}") from error
+        args.engine_checks.append(dict(observed, service=name, phase=phase))
+
+    check("start")
+    yield
+    check("finish")
+
+
+@contextmanager
 def product_session(args, profile, environment, root, trace):
     import scale_request_path
 
@@ -223,7 +247,8 @@ def product_session(args, profile, environment, root, trace):
         budget = profile.get("maxInventoryBytes")
         with (tempfile.TemporaryFile() as log,
               scale_request_path.serve(args, runtime, environment, log, inventory_bytes=budget) as daemon,
-              trace.own(daemon.pid, "broker")):
+              trace.own(daemon.pid, "broker"),
+              engine_lifetime(args, daemon, runtime, environment, "navigation")):
             if budget is not None:
                 limits = scale_request_path.control(args, runtime, environment, "status")["manager"]["limits"]
                 trace.inventory_limit_bytes = limits["maxInventoryBytes"]
@@ -394,7 +419,7 @@ def navigation_refusals(peer, scope, selected, root, queries, profile, frontend,
             meta = response.get("_meta", {})
             responses[operation] = {"outcome": "REFUSED" if response.get("isError") is True and not payload.get("locations") else "ACCEPTED",
                                     "errorCode": meta.get(scale_indexed_mcp.ERROR_META, {}).get("code"),
-                                    "fallback": payload.get("engine") == "native-gopls"}
+                                    "fallback": payload.get("engine") in (NATIVE_ENGINE, EMBEDDED_ENGINE)}
         outcome = next(iter(responses.values()))
         if any(response != outcome for response in responses.values()):
             outcome = {"outcome": "MIXED", "errorCode": None, "fallback": any(row["fallback"] for row in responses.values())}
