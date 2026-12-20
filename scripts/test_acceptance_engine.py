@@ -176,27 +176,33 @@ class EngineSessionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "started a backend process: " + name.replace(".", r"\.")):
                     acceptance_navigation.verify_engine_session(status, [(11, "go"), (13, name)])
 
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "the live campaign runs on macOS and Linux")
     def test_process_tree_lists_live_descendants(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-engine-tree-") as temporary:
             ready = Path(temporary) / "ready"
-            # The child starts a grandchild and reports when it runs.
-            script = (f"import pathlib, subprocess, time\n"
-                      f"child = subprocess.Popen(['sleep', '30'])\n"
-                      f"pathlib.Path({str(ready)!r}).write_text(str(child.pid))\n"
-                      f"child.wait()\n")
-            parent = subprocess.Popen([sys.executable, "-c", script])
-            try:
+            # Let the parent reap its own child even if enumeration fails.
+            script = """
+import pathlib, subprocess, sys
+ready = pathlib.Path(sys.argv[1])
+with subprocess.Popen(["sleep", "30"]) as child:
+    try:
+        temporary = ready.with_suffix(".tmp")
+        temporary.write_text(str(child.pid))
+        temporary.replace(ready)
+        sys.stdin.read()
+    finally:
+        child.terminate()
+"""
+            with subprocess.Popen([sys.executable, "-c", script, str(ready)], stdin=subprocess.PIPE) as parent:
                 deadline = time.monotonic() + 20
-                while not ready.exists() and time.monotonic() < deadline:
+                while not ready.exists() and parent.poll() is None and time.monotonic() < deadline:
                     time.sleep(.05)
+                self.assertTrue(ready.is_file(), "the test child did not report its PID")
                 grandchild = int(ready.read_text())
                 tree = acceptance_navigation.process_tree(parent.pid)
                 self.assertIn((grandchild, "sleep"), tree)
                 self.assertNotIn(parent.pid, [pid for pid, _ in tree])
-            finally:
-                for pid, _ in acceptance_navigation.process_tree(parent.pid):
-                    subprocess.run(["kill", str(pid)], check=False)
-                parent.wait(timeout=20)
+            self.assertEqual(parent.returncode, 0)
 
 
 class EnginePackageTests(unittest.TestCase):
@@ -548,6 +554,7 @@ class EngineSuiteTests(unittest.TestCase):
               patch.object(acceptance_suite.acceptance_runtime, "reference_start", return_value=[0, 0, 0]),
               patch.object(acceptance_suite.oracle, "main", side_effect=prepare),
               patch.object(acceptance_suite, "prepare_oracle", side_effect=capture),
+              patch.object(acceptance_control.os, "getloadavg", return_value=(0, 0, 0), create=True),
               patch.object(acceptance_control, "run", side_effect=control) as run):
             self.assertEqual(acceptance_suite.main(options + ["--calibrate", "--profile", profile, "--keep-prepared",
                                                              str(retained), "--output", str(calibration)]), 0)
