@@ -184,6 +184,10 @@ mention in a quoted message or after a comment prefix no longer prevents
 the package and its importers from sharing. Block directives can start
 inside a line and still require the local path.
 
+When a module loads, the engine still records dependency files for
+directory watches. It prepares declaration tables for the module tree
+and builds tables for other files on the first workspace symbol search.
+
 On Linux, two sibling worktrees can use the same initial package list
 when the source driver, build settings, SDK and module cache agree. The
 first load must have a stable tree before and after the go command. The
