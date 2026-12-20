@@ -47,6 +47,7 @@ import acceptance_runtime as runtime_info
 import acceptance_navigation as navigation
 import acceptance_overlays as overlays
 import acceptance_restart as restart
+import acceptance_tailscale as tailscale
 import acceptance_verdict
 import oracle_test_scope
 import scale
@@ -356,6 +357,8 @@ def envelope_problem(envelope):
 
 
 def envelope_from(observed, identity, margin):
+    if not acceptance_verdict.metric(margin) or margin < 1:
+        raise Blocked("the envelope margin must be finite and at least one")
     problem = series_problem(observed) or unbound(identity)
     if problem:
         raise Blocked(f"the matched run cannot freeze an envelope: {problem}")
@@ -499,6 +502,18 @@ def broker_memory(result, baseline_samples, window_samples):
             "sampledPeakBrokerBytes": {"warmUp": peak(warm_up), "window": peak(window_samples),
                                        "cycles": [row.get("peakBrokerBytes") for row in cycles]},
             "liveHeap": points}
+
+
+def schedule_complete(schedule, agent_events):
+    """Every agent and the editor must account for their scheduled operations."""
+    agents = (schedule or {}).get("agents") or {}
+    if set(agents) != {str(index) for index in range(len(AGENTS))}:
+        return False
+    for row in [*agents.values(), schedule.get("editor")]:
+        if (not row or type(row.get("planned")) is not int or type(row.get("executed")) is not int
+                or row["planned"] < 0 or row["planned"] != row["executed"]):
+            return False
+    return sum(row["planned"] for row in agents.values()) == agent_events
 
 
 def reduce(gates):
@@ -1431,7 +1446,7 @@ class Soak:
                                       inputs=result["projects"],
                                       steady=(args.steady_cycles, steady_seconds, steady_schedule))
         if args.envelope:
-            self.envelope = json.loads(args.envelope.read_text(encoding="utf-8"))
+            self.envelope = scale.read_manifest(args.envelope)
             result["envelopeSHA256"] = scale.digest(args.envelope)
         else:
             self.envelope = None
@@ -1480,7 +1495,6 @@ class Soak:
                     result["stage"] = "shutdown"
                 result["cleanup"] = self.cleanup()
         restart.verify_candidate(args, result)
-        self.verdict()
 
     def guarded(self, name, target, *arguments):
         """A thread whose body dies is a recorded failure, never a quiet early stop."""
@@ -1773,16 +1787,6 @@ class Soak:
                 gates["engine"] = {"status": "BLOCKED", "reason": "the broker was not observed in every sample"}
             else:
                 gates["engine"] = {"status": "PASS"}
-        if self.args.write_envelope and gates.get("engine", {}).get("status", "PASS") == "PASS":
-            # A refusal is this gate's verdict; it must not discard the others.
-            try:
-                frozen = envelope_from(observed, identity, self.args.envelope_margin)
-            except Blocked as error:
-                gates["resources"] = {"status": "BLOCKED", "reason": str(error)}
-            else:
-                scale.dump(self.args.write_envelope, frozen)
-                gates["resources"] = {"status": "BLOCKED", "reason": "this run froze an envelope and judges nothing",
-                                      "reference": identity}
         cleanup = result.get("cleanup") or {}
         leaks = cleanup.get("aliveProcesses") or cleanup.get("sockets") or cleanup.get("unexpectedFiles")
         gates["shutdown"] = {"status": "FAIL" if leaks or cleanup.get("brokerExit") != 0 else "PASS"}
@@ -1794,13 +1798,10 @@ class Soak:
         exercised = isolation > 0 and evictions > 0
         gates["coverage"] = {"status": "PASS" if exercised else "BLOCKED", "overlayIsolationChecks": isolation,
                              "verifiedIdleEvictions": evictions}
-        schedule = result.get("schedule") or {}
-        rows = [*(schedule.get("agents") or {}).values(), schedule.get("editor") or {"planned": 1, "executed": 0}]
-        complete = bool(schedule) and all(row["executed"] == row["planned"] for row in rows)
-        # A steady cycle that dropped planned work cannot improve the retention verdict.
-        dropped = [row["cycle"] for row in cycles if row.get("schedule") and not all(
-            item["executed"] == item["planned"]
-            for item in [*row["schedule"]["agents"].values(), row["schedule"]["editor"]])]
+        workload = result.get("plan") or {}
+        complete = schedule_complete(result.get("schedule"), workload.get("events"))
+        dropped = [row["cycle"] for row in cycles
+                   if not schedule_complete(row.get("schedule"), workload.get("steadyEventsPerCycle"))]
         gates["schedule"] = {"status": "PASS" if complete and not dropped else "FAIL",
                              "reason": None if complete and not dropped else
                              "planned events were not executed" + (f" in steady cycles {dropped}" if dropped else "")}
@@ -1808,8 +1809,28 @@ class Soak:
         # is a qualifying run; active time alone counts the sampler too.
         gates["duration"] = {"status": "PASS" if complete and self.args.duration_seconds >= QUALIFYING_SECONDS
                              else "BLOCKED", "activeSeconds": result.get("activeSeconds")}
+        # A reference cannot judge itself. Every other gate must pass before
+        # another run can use this reference's limits.
+        if self.args.write_envelope:
+            gates["resources"] = self.freeze_reference(gates, observed, identity)
         result["gates"] = gates
         result["status"] = reduce(gates)
+
+    def freeze_reference(self, gates, observed, identity):
+        failed = [key for key, gate in gates.items() if key != "resources" and gate["status"] != "PASS"]
+        if failed:
+            return {"status": "BLOCKED", "reason": "cannot freeze with nonpassing gates: " + ", ".join(failed)}
+        try:
+            frozen = envelope_from(observed, identity, self.args.envelope_margin)
+            if problem := envelope_problem(frozen):
+                raise Blocked(f"cannot freeze this envelope: {problem}")
+            tailscale.write_budget(self.args.write_envelope, frozen)
+        except Blocked as error:
+            return {"status": "BLOCKED", "reason": str(error)}
+        except OSError as error:
+            return {"status": "BLOCKED", "reason": f"cannot publish the resource envelope: {error.strerror}"}
+        return {"status": "BLOCKED", "reason": "this run froze an envelope and judges nothing",
+                "reference": identity}
 
 
 def project_argument(text):
@@ -1848,6 +1869,8 @@ def main(argv):
     corpora = sorted(project[0] for project in args.project)
     if corpora != sorted(CORPORA):
         parser.error("give --project exactly once for each of " + ", ".join(CORPORA))
+    if not math.isfinite(args.duration_seconds) or not math.isfinite(args.envelope_margin):
+        parser.error("duration and margin must be finite")
     if args.duration_seconds <= 0 or args.idle_ttl <= 0 or args.timeout <= 0 or args.envelope_margin < 1:
         parser.error("durations and the timeout must be positive and the margin at least 1")
     if args.steady_cycles < 0:
@@ -1861,7 +1884,11 @@ def main(argv):
             parser.error("--idle-probe must name a command")
     if args.envelope and args.write_envelope:
         parser.error("a run either freezes an envelope or is judged by one")
-    if args.output.exists() or args.write_envelope and args.write_envelope.exists():
+    pending = args.output.with_suffix(args.output.suffix + ".pending")
+    envelope = args.write_envelope or args.envelope
+    if envelope and envelope.resolve() in (args.output.resolve(), pending.resolve()):
+        parser.error("the envelope, result and pending result must use distinct paths")
+    if args.output.exists() or pending.exists() or args.write_envelope and args.write_envelope.exists():
         parser.error("select new output files")
     restart.validate_candidate_options(parser, args)
     args.log_dir.mkdir(parents=True)
@@ -1891,6 +1918,8 @@ def main(argv):
             restart.bind_candidate(args, work, result)
             soak = Soak(args, work, result)
             soak.run()
+        # Removing the temporary checkout is also required before a reference can publish.
+        soak.verdict()
     except KeyboardInterrupt:
         # #240 knows no interrupted verdict; an interrupted run qualifies nothing.
         result.update(status="BLOCKED", reason="the run was interrupted")
@@ -1902,7 +1931,6 @@ def main(argv):
     if soak:
         soak.collect()
     scale.dump(args.output, dict(result, recordedAt=datetime.now(timezone.utc).isoformat()))
-    pending = args.output.with_suffix(args.output.suffix + ".pending")
     pending.unlink(missing_ok=True)
     return 0 if result["status"] == "PASS" else 1
 

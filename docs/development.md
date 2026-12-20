@@ -1368,7 +1368,15 @@ two-hour run and its idle period provide evidence of sustained operation.
 
 Memory, process and snapshot series are judged per 30-minute cycle against an
 envelope frozen by `--write-envelope` from a reference run of the same plan
-and the same release candidate. Each limit adds an absolute floor of 64 MiB,
+and the same release candidate. A reference can publish its envelope only
+after cleanup, when every gate except resources has passed. All ten agents
+and the editor must account for their work in the main window and each
+steady cycle. A successful freeze leaves the resource verdict BLOCKED because
+the reference cannot judge itself. The driver publishes the entire file
+atomically and refuses to replace an existing envelope. Use separate paths
+for the envelope, result and the result's `.pending` file.
+
+Each limit adds an absolute floor of 64 MiB,
 two processes or four snapshots, so ordinary variance between runs is not
 growth. The envelope records its reference run: start time, store mode,
 workload digest, memory metric, host facts, the broker's `version` output, the

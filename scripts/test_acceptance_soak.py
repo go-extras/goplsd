@@ -382,14 +382,94 @@ class ResourceTests(unittest.TestCase):
             self.assertEqual(gates["resources"]["status"], "BLOCKED")
             self.assertIn("cannot freeze", gates["resources"]["reason"])
             self.assertFalse(target.exists())
-            run = soak.Soak(args, work, dict(REFERENCE_RESULT))
-            run.envelope = None
-            run.samples = [dict(row, memoryMetric="pssBytes") for row in self.series(0)]
-            run.idle_samples = idle
+
+    @staticmethod
+    def complete_schedule():
+        return {"agents": {str(i): {"planned": 2, "executed": 2} for i in range(len(soak.AGENTS))},
+                "editor": {"planned": 1, "executed": 1}}
+
+    def reference(self, root):
+        _, _, idle = self.judged()
+        args = SimpleNamespace(store="default", duration_seconds=7200, write_envelope=root / "envelope.json",
+                               envelope_margin=1.25, output=root / "result.json", steady_cycles=6)
+        complete = self.complete_schedule()
+        samples = [dict(row, seconds=t, brokerBytes=50 << 20) for row, t in zip(idle, (481, 541, 601))]
+        cycles = [{"cycle": n, "schedule": copy.deepcopy(complete), "settled": samples[-1],
+                   "idleSamples": samples} for n in range(1, 7)]
+        result = dict(REFERENCE_RESULT, idleSettled=samples[-1], steadyCycles=cycles, schedule=complete,
+                      cleanup={"brokerExit": 0}, finalSequence=[{"status": "PASS"}])
+        result["plan"] = dict(result["plan"], events=20, steadyEventsPerCycle=20)
+        run = soak.Soak(args, root, result)
+        run.samples = [dict(row, memoryMetric="pssBytes") for row in self.series(0)]
+        run.idle_samples = samples
+        run.envelope = None
+        run.ledger.count("editor", "isolation", "ok")
+        run.ledger.count("indexed", "idle", "evicted")
+        return run
+
+    def test_only_a_complete_reference_can_freeze(self):
+        for gate, status, change in (
+                ("semantic", "FAIL", lambda run: run.ledger.fail("wrong", 1, "query", "wrong definition")),
+                ("coverage", "BLOCKED", lambda run: run.ledger.counts.clear()),
+                ("steadyRetention", "BLOCKED", lambda run: run.result["steadyCycles"].pop()),
+                ("shutdown", "FAIL", lambda run: run.result["cleanup"].update(aliveProcesses=[1234])),
+                ("reactivation", "FAIL", lambda run: run.result.update(finalSequence=[])),
+                ("schedule", "FAIL", lambda run: run.result["plan"].update(events=21)),
+                ("schedule", "FAIL", lambda run: run.result["schedule"]["agents"].pop("5")),
+                ("schedule", "FAIL", lambda run: run.result["steadyCycles"][0].pop("schedule")),
+                ("schedule", "FAIL", lambda run: run.result["schedule"]["agents"]["5"].update(executed=1)),
+                ("schedule", "FAIL", lambda run: run.result["steadyCycles"][1]["schedule"]["editor"].update(executed=0))):
+            with self.subTest(gate=gate), tempfile.TemporaryDirectory() as directory:
+                run = self.reference(Path(directory))
+                change(run)
+                run.verdict()
+                self.assertEqual(run.result["status"], status)
+                self.assertEqual(run.result["gates"][gate]["status"], status)
+                self.assertFalse(run.args.write_envelope.exists())
+                resources = run.result["gates"]["resources"]
+                self.assertEqual(resources["status"], "BLOCKED")
+                self.assertIn(gate, resources["reason"])
+
+    def test_publication_preserves_the_original_limits_and_never_replaces_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = self.reference(root)
             run.verdict()
-            frozen = json.loads(target.read_text(encoding="utf-8"))
-            self.assertEqual(frozen["reference"], identity())
-            self.assertEqual(run.result["gates"]["resources"]["reference"], identity())
+            resources = run.result["gates"]["resources"]
+            self.assertEqual(run.result["status"], "BLOCKED")
+            self.assertEqual(resources["reference"], identity())
+            self.assertIn("froze an envelope", resources["reason"])
+            target = run.args.write_envelope
+            original = target.read_bytes()
+            self.assertEqual(json.loads(original), self.judged()[1])
+            # Another writer publishes after the preflight but before this run finishes.
+            later = self.reference(root)
+            later.args.envelope_margin = 1.5
+            later.verdict()
+            self.assertEqual(target.read_bytes(), original)
+            resources = later.result["gates"]["resources"]
+            self.assertEqual(resources["status"], "BLOCKED")
+            self.assertIn("cannot publish", resources["reason"])
+            self.assertNotIn("reference", resources)
+            self.assertEqual(list(root.iterdir()), [target])
+
+    def test_invalid_freeze_options_are_refused_before_starting(self):
+        projects = [arg for name in soak.CORPORA for arg in ("--project", f"{name}=a,b,c")]
+        for flag, value, reason in (("--write-envelope", "run.json", "distinct"),
+                                    ("--write-envelope", "run.json.pending", "distinct"),
+                                    ("--envelope-margin", "nan", "finite"),
+                                    ("--envelope-margin", "inf", "finite"),
+                                    ("--duration-seconds", "nan", "finite")):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                if flag == "--write-envelope":
+                    value = str(root / value)
+                with mock.patch("sys.stderr") as stderr, self.assertRaises(SystemExit) as caught:
+                    soak.main([*projects, "--output", str(root / "run.json"), "--log-dir", str(root / "log"),
+                               "--store", "default", flag, value])
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn(reason, stderr.write.call_args.args[0])
+                self.assertEqual(list(root.iterdir()), [])
 
     def test_broker_retention_compares_two_idle_states(self):
         self.assertEqual(soak.broker_bytes({"pssByRoleBytes": {"broker": 5, "broker-descendants": 900}}), 5)
@@ -479,9 +559,9 @@ class ResourceTests(unittest.TestCase):
             args = SimpleNamespace(store="default", duration_seconds=7200, write_envelope=None, envelope_margin=1.25,
                                    output=work / "result.json", steady_cycles=6)
             result = dict(REFERENCE_RESULT, startedAt="later", idleBaseline={"settled": settled(185, 5)},
-                          idleSettled=settled(238, 6), schedule={"agents": {"0": {"planned": 2, "executed": 2}},
-                                                                 "editor": {"planned": 1, "executed": 1}})
-            complete = {"agents": {"0": {"planned": 1, "executed": 1}}, "editor": {"planned": 1, "executed": 1}}
+                          idleSettled=settled(238, 6), schedule=self.complete_schedule())
+            complete = self.complete_schedule()
+            result["plan"] = dict(result["plan"], events=20, steadyEventsPerCycle=20)
             # Each idle's final sample falls on periodic work 30 MiB above the rest; the
             # gate judges the median of the last three samples, so the run passes.
             quiet = lambda broker: [{"seconds": t, "brokerBytes": (broker + (30 if t == 601 else 0)) * mib}
