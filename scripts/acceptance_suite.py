@@ -182,7 +182,8 @@ def isolate_broker(broker, directory):
     return isolated
 
 
-def unpack_candidate(args, work):
+def unpack_broker(args, work):
+    """Verify the host and isolate the candidate before selecting any independent oracle."""
     engine = getattr(args, "engine", False)
     manifest = release.verify_archive(args.archive, args.sha256, engine=engine)
     if manifest["dirty"]:
@@ -200,16 +201,24 @@ def unpack_candidate(args, work):
         if manifest["files"].get("bin/goplsd" + suffix, {}).get("sha256") != scale.digest(args.broker):
             raise ValueError("the package broker differs from its manifest")
         args.broker = isolate_broker(args.broker, work / "engine")
-        # backendSHA256 then names the oracle's private gopls, never the candidate's.
-        args.backend, args.backend_manifest = args.oracle_backend, args.oracle_backend_manifest
-    else:
-        args.backend = unpack / "bin" / ("gopls" + suffix)
-        args.backend_manifest = args.backend.with_name(args.backend.name + ".manifest.json")
     archive = {"host": host, "archiveSHA256": args.sha256, "candidateSHA256": scale.digest(args.broker),
-               "backendSHA256": scale.digest(args.backend), "sdkSHA256": scale.digest(go)}
+               "sdkSHA256": scale.digest(go)}
     if engine:
         archive["arm"] = ENGINE_ARM
     return manifest["revision"], go, system, archive
+
+
+def unpack_candidate(args, work):
+    revision, go, system, archive = unpack_broker(args, work)
+    if getattr(args, "engine", False):
+        # backendSHA256 names the oracle's private gopls in the engine arm.
+        args.backend, args.backend_manifest = args.oracle_backend, args.oracle_backend_manifest
+    else:
+        suffix = args.broker.suffix
+        args.backend = args.broker.with_name("gopls" + suffix)
+        args.backend_manifest = args.backend.with_name(args.backend.name + ".manifest.json")
+    archive["backendSHA256"] = scale.digest(args.backend)
+    return revision, go, system, archive
 
 
 def run(args, work, profiles, frontends, excluded):
