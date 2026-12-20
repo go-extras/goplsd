@@ -157,6 +157,7 @@ type Engine struct {
 	mu          sync.RWMutex
 	base        packageSet
 	artifacts   map[string]*artifact
+	recent      recentArtifacts
 	checkouts   map[string]*checkout
 	handoffs    map[*snapshot]struct{}
 	retry       *reconcileRetry // Protected by buildSlot.
@@ -580,6 +581,7 @@ func (e *Engine) publish(ctx context.Context, p publishRequest, update bool) (Pu
 	for _, pkg := range built {
 		retainArtifact(e.artifacts, pkg.artifact)
 	}
+	e.recent.forgetLive(e.artifacts)
 	if len(checked) > 0 {
 		e.persister.save(e.owner, checked)
 	}
@@ -874,6 +876,7 @@ func (e *Engine) addMetrics(stats Work) {
 	e.totals.StoreHits += stats.StoreHits
 	e.totals.StoreMisses += stats.StoreMisses
 	e.totals.StoreErrors += stats.StoreErrors
+	e.totals.RecentHits += stats.RecentHits
 	e.totals.SerialBytes += stats.SerialBytes
 	e.totals.FactBytes += stats.FactBytes
 	for reason, count := range stats.MissReasons {
@@ -1139,6 +1142,9 @@ func (e *Engine) pruneArtifacts() {
 			}
 		}
 	}
+	if e.persister == nil && e.reuse {
+		e.recent.keepDropped(e.artifacts, retained)
+	}
 	e.artifacts = retained
 }
 
@@ -1153,8 +1159,10 @@ func retainArtifact(retained map[string]*artifact, payload *artifact) {
 }
 
 // Ownership reports counts for the retained index. Artifact entries count the
-// engine lookup map. Retiring snapshots held for replacement are counted as
-// handoffs. A busy slot can be building or releasing a generation.
+// live lookup map. RecentArtifacts counts additional entries, and
+// RecentHits counts their uses, also included in ArtifactHits. Retiring snapshots
+// held for replacement are counted as handoffs. A busy slot can be building
+// or releasing a generation.
 type Ownership struct {
 	Checkouts                   int              `json:"checkouts"`
 	Snapshots                   int              `json:"snapshots"`
@@ -1177,6 +1185,8 @@ type Ownership struct {
 	StoreHits                   int              `json:"storeHits"`
 	StoreMisses                 int              `json:"storeMisses"`
 	StoreErrors                 int              `json:"storeErrors"`
+	RecentArtifacts             int              `json:"recentArtifacts"`
+	RecentHits                  int              `json:"recentHits"`
 	TypeChecks                  int              `json:"typeChecks"`
 	CompilerExportLoads         int              `json:"compilerExportLoads"`
 	CompilerExportBytes         int64            `json:"compilerExportBytes"`
@@ -1205,6 +1215,7 @@ func (e *Engine) Ownership() Ownership {
 		ExternalInputBorrows: e.totals.ExternalInputBorrows,
 		ArtifactHits:         e.totals.Hits, TypeChecks: e.totals.TypeChecks,
 		StoreHits: e.totals.StoreHits, StoreMisses: e.totals.StoreMisses, StoreErrors: e.totals.StoreErrors,
+		RecentArtifacts: len(e.recent.byKey), RecentHits: e.totals.RecentHits,
 		CompilerExportLoads: e.totals.CompilerExportLoads, CompilerExportBytes: e.totals.CompilerExportBytes,
 		StoredGraphs: e.totals.StoredGraphs, StoredGraphMisses: e.totals.StoredGraphMisses,
 		ExportsDeferred: e.totals.ExportsDeferred, ExportsListed: e.totals.ExportsListed, ExportsUncached: e.totals.ExportsUncached,
@@ -1324,6 +1335,7 @@ func (e *Engine) Stats() any {
 		"sharedBaseMetadataEstimateBytes": sharedBaseMetadata,
 		"liveUniquePayloads":              len(liveKeys), "unreferencedBasePayloads": unreferencedBase,
 		"unreferencedBaseExportBytes": unreferencedBaseExports,
+		"recentArtifacts":             len(e.recent.byKey),
 		"referencedPayloads":          referenced, "uniquePayloads": len(e.artifacts), "exportPayloadBytes": payloadBytes,
 		"pinnedSourceBytes": pinnedBytes,
 		"postingsBytes":     postings, "occurrences": occurrences, "declarations": declarations, "references": refs,

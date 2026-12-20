@@ -235,6 +235,8 @@ func (p *indexPool) status() IndexStatus {
 		status.StoreHits += owned.StoreHits
 		status.StoreMisses += owned.StoreMisses
 		status.StoreErrors += owned.StoreErrors
+		status.RecentArtifacts += owned.RecentArtifacts
+		status.RecentHits += owned.RecentHits
 		status.TypeChecks += owned.TypeChecks
 		status.CompilerExportLoads += owned.CompilerExportLoads
 		status.CompilerExportBytes += owned.CompilerExportBytes

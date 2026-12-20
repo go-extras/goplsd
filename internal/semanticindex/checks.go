@@ -421,6 +421,11 @@ func (d *dispatcher) key(i int) {
 		payload = handoffArtifact(d.handoffs, input.ImportPath, version.key)
 	}
 	if payload == nil {
+		if payload = e.recent.byKey[version.key]; payload != nil {
+			stats.RecentHits++
+		}
+	}
+	if payload == nil {
 		if data, found := d.builder.retry[version.key]; found {
 			if decoded, decodeErr := decodeArtifact(data, version.key); decodeErr == nil {
 				if err := pinRestored(d.builder, decoded, version); err != nil {

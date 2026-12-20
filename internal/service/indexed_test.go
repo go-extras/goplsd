@@ -89,6 +89,44 @@ func TestIndexedMCPReplacementRetainsPackageFacts(t *testing.T) {
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }
 
+func TestIndexedMCPReusesRecentPackageAfterReconcile(t *testing.T) {
+	c := qt.New(t)
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(stop)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/toggle\n\ngo 1.27.5\n"), 0o600), qt.IsNil)
+	const source = "package fixture\nfunc Lookup() {}\nfunc Use() { Lookup() }\n"
+	name := filepath.Join(root, "fixture.go")
+	c.Assert(os.WriteFile(name, []byte(source), 0o600), qt.IsNil)
+	s, factory, runtimeDir := serveIndexedFixture(t, ctx)
+	registration := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+		Root: root, Profiles: map[string]project.Profile{"default": {GOOS: "linux", GOARCH: "amd64", CGO: "0", GOWORK: "off"}},
+	}})
+	c.Assert(registration.Error, qt.IsNil)
+	client, _ := selectedNativeClient(t, ctx, runtimeDir, bridge.Selection{Root: root, Indexed: true})
+	lookup := func(contents string, line int) {
+		t.Helper()
+		args := map[string]any{"uri": watch.PathURI(name), "byteOffset": strings.LastIndex(contents, "Lookup")}
+		answer := callIndexedTool(t, ctx, client, indexDefinition, args)
+		c.Assert(answer.Locations, qt.HasLen, 1)
+		c.Assert(answer.Locations[0].Range.Start, qt.Equals, indexPoint{Line: line, Character: 5})
+	}
+	lookup(source, 1)
+	edited := strings.Replace(source, "func Lookup", "func Added() {}\nfunc Lookup", 1)
+	c.Assert(os.WriteFile(name, []byte(edited), 0o600), qt.IsNil)
+	lookup(edited, 2)
+	c.Assert(os.WriteFile(name, []byte(source), 0o600), qt.IsNil)
+	lookup(source, 1)
+	status := s.index.status()
+	c.Assert(status.TypeChecks, qt.Equals, 2)
+	c.Assert(status.RecentArtifacts, qt.Equals, 1)
+	c.Assert(status.RecentHits, qt.Equals, 1)
+	c.Assert(status.StoreHits, qt.Equals, 0)
+	c.Assert(status.Snapshots, qt.Equals, 1)
+	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+}
+
 func TestIndexedMCPDeclaresAndEnforcesTestScope(t *testing.T) {
 	c := qt.New(t)
 	ctx, stop := context.WithTimeout(t.Context(), time.Minute)

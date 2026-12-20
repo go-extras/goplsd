@@ -411,7 +411,8 @@ def broker_retention(baseline, settled):
     allowance = BROKER_RETENTION_BYTES + reported
     return {"status": "FAIL" if after - before > allowance else "PASS", "baselineBytes": before, "idleBytes": after,
             "growthBytes": after - before, "allowedGrowthBytes": allowance,
-            "indexAfterIdle": {key: (settled or {}).get(key) for key in ("indexSnapshots", "artifactEntries", "checkouts")}}
+            "indexAfterIdle": {key: settled.get(key) for key in (
+                "indexSnapshots", "artifactEntries", "recentArtifacts", "checkouts")}}
 
 
 def idle_point(settled, samples):
@@ -1306,6 +1307,7 @@ class Soak:
                "deliveries": manager.get("deliveries"), "closing": manager.get("closing"),
                "lastEviction": manager.get("lastEviction"),
                "indexSnapshots": index.get("snapshots"), "artifactEntries": index.get("artifactEntries"),
+               "recentArtifacts": index.get("recentArtifacts"), "recentHits": index.get("recentHits"),
                "checkouts": index.get("checkouts"), "artifactStore": index.get("artifactStore"),
                "storeFiles": self.store_files.sizes() if self.store_files else None,
                "brokerBytes": broker_bytes(memory.get("raw")),
@@ -1332,6 +1334,11 @@ class Soak:
         limits = derived_limits()
         if row["contexts"] > limits["maxContexts"] or row["backends"] > limits["maxBackends"]:
             self.ledger.fail("retention", "service", "sample", "retained contexts or backends exceed the frozen limits")
+        # Every memory-only engine limits its history to one live set. The
+        # sum across engines obeys the same bound, including after eviction.
+        recent, live = row["recentArtifacts"], row["artifactEntries"]
+        if recent is not None and (type(recent) is not int or type(live) is not int or not 0 <= recent <= live):
+            self.ledger.fail("retention", "service", "sample", "recent artifact count outside the live set limit")
         # A removed worktree's context has no client left, so the idle TTL must retire it.
         present = {item.get("contextId") for item in contexts}
         now = time.monotonic()
