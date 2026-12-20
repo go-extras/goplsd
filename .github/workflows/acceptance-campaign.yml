@@ -1,9 +1,9 @@
-name: Diagnostic for the two macOS campaigns
+name: Test admission scans on isolated checkouts
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Check standalone and native startup
+        description: Test the standalone broker
         type: boolean
         default: true
 
@@ -12,90 +12,98 @@ permissions:
 
 jobs:
   diagnose:
-    name: Go-ethereum ${{ matrix.arm }}
-    runs-on: macos-15
-    timeout-minutes: 180
+    name: Verify the directory walks on ${{ matrix.host }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        arm: [standalone]
+        host: [ubuntu-26.04, macos-15]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
-      ARM: ${{ matrix.arm }}
+      GOWORK: "off"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 17b9fd724b74faa9ef143bc0ef0e65ee19ff284f
+          path: candidate
+          fetch-depth: 2
+          ref: ceb04b43f20ec2f3db05565350a7e39c544c21c4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: fork
+          repository: go-extras/golang-tools
+          ref: 2cb0637a9026680dd92921e21fa456b822121039
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            patches/gopls-v0.24.0-private-mcp.patch
-      - name: Build and verify the submitted tree
+          go-version-file: candidate/go.mod
+          cache-dependency-path: candidate/go.sum
+      - name: Check revision, use the merged fork and run race tests
         run: |
-          test "$(git rev-parse HEAD)" = 17b9fd724b74faa9ef143bc0ef0e65ee19ff284f
-          test -z "$(git status --porcelain)"
-          mkdir "$RUNNER_TEMP/diagnostics"
-          make private-backend
-          options=(--backend "$PWD/.tools/private-gopls/gopls")
-          if [ "$ARM" = standalone ]; then options=(--engine); fi
-          python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
-            --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
-      - name: Check Clang selection, split writes, file reads and C macro selection
-        if: matrix.arm == 'standalone'
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = ceb04b43f20ec2f3db05565350a7e39c544c21c4
+          test "$(git -C candidate rev-parse HEAD^)" = 5d6e02e4479dede8d36cf8d37211715859c8b747
+          test "$(git -C fork rev-parse HEAD)" = 2cb0637a9026680dd92921e21fa456b822121039
+          test "$(git -C fork rev-parse 'HEAD^{tree}')" = 50da7bbb9f0520e061f976cb939b4ddde1a8fd26
+          test -z "$(git -C fork status --porcelain)"
+          git -C candidate worktree add --detach "$GITHUB_WORKSPACE/baseline" 5d6e02e4479dede8d36cf8d37211715859c8b747
+          for copy in baseline candidate; do
+            (
+              cd "$copy"
+              go mod edit -replace=golang.org/x/tools="$GITHUB_WORKSPACE/fork" -replace=golang.org/x/tools/gopls="$GITHUB_WORKSPACE/fork/gopls"
+              test "$(go list -m -f '{{.Dir}}' golang.org/x/tools/gopls)" = "$GITHUB_WORKSPACE/fork/gopls"
+            )
+          done
+          cd candidate
+          go test -p 2 -race -v -count=3 -run '^Test(InitialRead|SourceList|SiblingSource|SharingChecksIdenticalWorktreePackagesOnce)' ./internal/engine ./internal/watch
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: runner.os == 'Linux'
+        with:
+          repository: golang/tools
+          ref: 1f9922d1dcc5836d5c5bcb552c8fed230f885372
+          path: fixture
+          persist-credentials: false
+      - name: Compare both traversals on identical files
+        if: runner.os == 'Linux'
         run: |
-          go test -race -v -p 2 -count=1 -run '^Test(Clang|CompilerAssemblyReplaysBinaryIncludes)' ./internal/cgotools
-      - name: Replay Go-ethereum across all profiles and frontends
-        run: |
-          python3 -u - <<'PY'
-          # Only used on the disposable macOS diagnostic branch. No release evidence.
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-          import sys
-          import time
+          set -euo pipefail
+          export GOPLSD_WATCH_BENCH_ROOT="$RUNNER_TEMP/sources"
+          mkdir "$GOPLSD_WATCH_BENCH_ROOT"
+          test "$(git -C fixture rev-parse HEAD)" = 1f9922d1dcc5836d5c5bcb552c8fed230f885372
+          git -C fixture archive HEAD | tar -xf - -C "$GOPLSD_WATCH_BENCH_ROOT"
+          for copy in baseline candidate; do
+            cat >"$copy/internal/engine/first_bench_test.go" <<'GO'
+          package engine
 
-          package = Path(os.environ["RUNNER_TEMP"])
-          meta = json.loads((package / "diag.json").read_text())
-          archive = package / "diagnostics" / Path(meta["archive"]).name
-          oracle = Path(".tools/private-gopls/gopls").resolve()
-          out = package / "mac-probes"
-          cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
-                 "--archive", str(archive), "--sha256", meta["sha256"],
-                 "--output", str(out), "--corpus", "go-ethereum"]
-          if os.environ["ARM"] == "standalone":
-              cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
-          start = time.monotonic()
-          run = subprocess.Popen(cmd)
-          seen = set()
-          while True:
-              try:
-                  run.wait(timeout=15)
-              except subprocess.TimeoutExpired:
-                  pass
-              for path in sorted(out.rglob("*-replay.json")):
-                  if path not in seen:
-                      try:
-                          cell = json.loads(path.read_text())
-                      except (ValueError, OSError):
-                          continue
-                      seen.add(path)
-                      print("Replay", path.parent.name, path.name, cell.get("status"), cell.get("serviceRequestTimeoutSeconds"), round(time.monotonic()-start))
-              if run.returncode is not None:
-                  break
-          print("elapsed", round(time.monotonic()-start), "exit", run.returncode)
-          for path in sorted(out.rglob("*.json")):
-              if path.name not in ("oracle.json","report.json","preparation.json") and not path.name.endswith("-replay.json"):
-                  continue
-              record = json.loads(path.read_text())
-              print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
-              for entry in record.get("runtime",{}).get("operations",[])[:4]:
-                  print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
-              for key,cell in record.get("cells",{}).items():
-                  print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
-          sys.exit(run.returncode)
-          PY
+          import(
+           "os"
+           "runtime"
+           "path/filepath"
+           "testing"
+          )
+          func BenchmarkFirstSources(b *testing.B) {
+           for _, role:=range []string{"checkout","sdk"}{
+            b.Run(role,func(b *testing.B){
+              p:=os.Getenv("GOPLSD_WATCH_BENCH_ROOT")
+              if role=="sdk" {p=runtime.GOROOT()}
+              root,err:=filepath.EvalSymlinks(p)
+              if err!=nil{b.Fatal(err)}
+              scope:=sourceRoot{path:root,checkout:role=="checkout"}
+              one,err:=directoryDigest(b.Context(),scope)
+              if err!=nil || scope.checkout && len(one.files)==0 {b.Fatalf("unable to verify %s: %v, %d files",role,err,len(one.files))}
+              b.ReportAllocs()
+              for b.Loop() {
+                  next,err:=directoryDigest(b.Context(),scope)
+                  if err!=nil||one.inputs!=next.inputs||one.fence!=next.fence||len(next.files)!=len(one.files) {b.Fatal("inconsistent results",err)}
+              }
+            })
+           }
+          }
+          GO
+          done
+          for copy in baseline candidate candidate baseline; do
+            echo "Source tree $copy"
+            (cd "$copy" && go test -run '^$' -bench '^(BenchmarkScanExistingTreeCold|BenchmarkFirstSources)$' -benchtime=6x -count=2 -p 1 ./internal/watch ./internal/engine)
+          done
