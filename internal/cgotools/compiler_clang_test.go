@@ -1,0 +1,152 @@
+package cgotools
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestClangAssemblyProbe(t *testing.T) {
+	const label = `extern int open(void) __asm("_" "open" "$UNIX2003");`
+	const barrier = `__asm__ __volatile__("" : : "r"(p) : "memory");`
+	for _, row := range []struct {
+		input  string
+		object bool
+	}{
+		{"extern int open(void);", false},
+		{label + barrier, false},
+		{`__asm__ volatile("" ::: "memory");`, false},
+		{`asm__("" : "+r"(i));`, false},
+		{label + strings.Repeat(" ", 300) + barrier, false},
+		{label + `__asm__(".incbin \"input.bin\"");`, true},
+		{`__asm__("" ".include \"x.s\"");` + barrier, true},
+		{`asm("prefix" ".include");`, true},
+		{`asm("\x2eincbin");`, true},
+		{`asm("label.name");`, true},
+		{`asm volatile("nop");`, true},
+		{`asm volatile("" : "+r"(asm(".include")));`, true},
+		{`asm("unterminated`, true},
+		{"asm", true},
+		{"asm(" + strings.Repeat(" ", maxAsmSuffix) + `"name")`, true},
+		{"asm(\n\"name\")", true},
+		{label + barrier + `asm(".macro foo");`, true},
+	} {
+		for split := 0; split <= len(row.input); split++ {
+			var probe clangAssemblyProbe
+			for _, chunk := range []string{row.input[:split], row.input[split:]} {
+				if n, err := probe.Write([]byte(chunk)); err != nil || n != len(chunk) {
+					t.Fatalf("write returned %d and %v", n, err)
+				}
+				if len(probe.pending) > maxAsmSuffix+3 {
+					t.Fatalf("retained %d bytes between writes", len(probe.pending))
+				}
+			}
+			if got := probe.needsObject(); got != row.object {
+				t.Fatalf("split at %d in %q, got %t, want %t", split, row.input, got, row.object)
+			}
+		}
+	}
+}
+
+func TestClangCRequiresOneFrontend(t *testing.T) {
+	call := compilerCall{DriverPlan: true, DriverTools: []compilerFile{{Physical: "/usr/bin/clang"}}}
+	for _, row := range []struct {
+		argv     string
+		eligible bool
+	}{
+		{"-c f.c", true},
+		{"-xc -", true},
+		{"-c f.S", false},
+		{"-c f.cpp", false},
+		{"-xc++ f.c", false},
+		{"-Xassembler f.c", false},
+		{"-Wa,-I/usr/include f.c", false},
+		{"-Xclang f.c", false},
+		{"-fplugin=test f.c", false},
+		{"@file f.c", false},
+	} {
+		call.Args = strings.Fields(row.argv)
+		if got := call.clangC(); got != row.eligible {
+			t.Fatalf("%s, got %t", row.argv, got)
+		}
+	}
+	call.Args = []string{"f.c"}
+	for _, tools := range [][]compilerFile{nil, {{Physical: "/usr/bin/cc1"}}, {{Physical: "/usr/bin/clang"}, {Physical: "/usr/bin/as"}}} {
+		call.DriverTools = tools
+		if call.clangC() {
+			t.Fatal("unexpectedly eligible driver")
+		}
+	}
+}
+
+func TestClangHeaderBarrierStillTracksSelection(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("requires Apple Clang")
+	}
+	clang, err := exec.LookPath("/usr/bin/clang")
+	if err != nil {
+		t.Skip("Apple Clang unavailable")
+	}
+	root := t.TempDir()
+	t.Chdir(root)
+	journal := filepath.Join(root, "journal")
+	work := compilerWorkDir(journal)
+	output := filepath.Join(work, "go-build1", "b001", "output.o")
+	for _, path := range []string{journal, filepath.Dir(output), compilerPreambleDir(work)} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := `extern int helper(void) __asm("_" "helper" "$UNIX2003");
+#if __has_include("new.h")
+#define ANSWER 10
+#else
+#define ANSWER 11
+#endif
+int f(void) { __asm__ __volatile__("" ::: "memory"); return ANSWER; }
+`
+	if err := os.WriteFile("test.c", []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	compiler := []string{clang}
+	encoded, err := json.Marshal(compilerConfig{Command: compiler, Directory: journal, WorkDir: work})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(compilerKey+"_CC", string(encoded))
+	var stderr bytes.Buffer
+	args := []string{compilerAdapter, "CC", "-g", "-o", output, "-c", "test.c"}
+	if code, ok := runCompiler(t.Context(), args, bytes.NewReader(nil), io.Discard, &stderr); code != 0 || !ok {
+		t.Fatalf("compiler status %d, selected %t: %s", code, ok, stderr.String())
+	}
+	records, err := filepath.Glob(filepath.Join(journal, "*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("journal records %q, err=%v", records, err)
+	}
+	data, err := os.ReadFile(records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved compilerCall
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Assembly != nil || saved.Preprocessed == nil || !saved.Confirmed {
+		t.Fatalf("expected preprocessing without object replay, driver plan %t, tools %d", saved.DriverPlan, len(saved.DriverTools))
+	}
+	if ok, err := CompilerCurrent(t.Context(), journal, compiler); !ok || err != nil {
+		t.Fatalf("unchanged replay %t, %v", ok, err)
+	}
+	if err := os.WriteFile("new.h", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := CompilerCurrent(t.Context(), journal, compiler); ok || err != nil {
+		t.Fatalf("changed lookup %t, %v", ok, err)
+	}
+}

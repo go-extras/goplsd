@@ -745,6 +745,14 @@ shim. Before collecting navigation, they compile the crypto and KZG test
 packages offline in a separate Go build cache. A compiler or header error
 blocks preparation. Their strict indexed cells expect
 `unsupported_index_profile` at initialization.
+
+The cold semantic checks of both cgo profiles on macOS arm64 give
+hybrid, LSP and native MCP requests up to the client's existing timeout,
+capped at 120 seconds. Building KZG from source in an empty private
+cache can take longer than the 30-second service default, even with
+the separate private gopls process. The replay records this override
+in `serviceRequestTimeoutSeconds`. The normal service, measured warm
+rounds, load-controlled comparisons and performance budgets are unchanged.
 Hybrid navigation requires the native-workspace route and matches in-scope
 ranges with the direct oracle. The standard-library dependency probe expects
 `permission_denied` after the oracle confirms its target is outside the

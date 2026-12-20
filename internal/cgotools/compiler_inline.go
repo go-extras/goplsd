@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -140,9 +141,15 @@ func (c compilerCall) inspectTranslationUnit(ctx context.Context, compiler []str
 	}
 	flags = append(flags, "-E", "-o", "-", "-MD", "-MF", path, "-MT", dependencyTarget, input)
 	cmd := c.command(ctx, compiler, flags)
-	var source assemblyProbe
+	var source interface {
+		io.Writer
+		needsObject() bool
+	} = &assemblyProbe{}
+	if runtime.GOOS == "darwin" && c.clangC() {
+		source = &clangAssemblyProbe{}
+	}
 	digest, diagnostic := sha256.New(), sha256.New()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(c.Input), io.MultiWriter(&source, digest), diagnostic
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(c.Input), io.MultiWriter(source, digest), diagnostic
 	runErr := cmd.Run()
 	observation := &preprocessorObservation{}
 	copy(observation.Output[:], digest.Sum(nil))
@@ -172,7 +179,7 @@ func (c compilerCall) inspectTranslationUnit(ctx context.Context, compiler []str
 		paths = withoutSource(paths, input)
 	}
 	return compilerInputs{
-		paths: paths, assembly: source.possible && c.inlineOutput(workDir) >= 0, processed: observation,
+		paths: paths, assembly: source.needsObject() && c.inlineOutput(workDir) >= 0, processed: observation,
 	}, err
 }
 
@@ -182,6 +189,8 @@ type assemblyProbe struct {
 	tail     string
 	possible bool
 }
+
+func (p *assemblyProbe) needsObject() bool { return p.possible }
 
 func (p *assemblyProbe) Write(data []byte) (int, error) {
 	if !p.possible {
