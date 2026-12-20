@@ -1,9 +1,9 @@
-name: Measure remaining cold Clang work on macOS
+name: Isolate first-answer costs on x/tools
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Check standalone and native startup
+        description: Test the standalone broker
         type: boolean
         default: true
 
@@ -12,165 +12,173 @@ permissions:
 
 jobs:
   diagnose:
-    name: Check the distribution of ckzg compiler work
-    runs-on: macos-15
-    timeout-minutes: 39
+    name: Check the first navigation and symbol queries on ${{ matrix.host }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        arm: [standalone]
+        host: [ubuntu-26.04]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
-      ARM: ${{ matrix.arm }}
+      GOWORK: "off"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 352add105a42b7ad5765b8b458f735fca6f0e262
+          path: candidate
+          fetch-depth: 4
+          ref: adee1f3d8a537b90188e3effe90853e655bf889b
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: fork
+          repository: go-extras/golang-tools
+          ref: a5c8c9b33a50d5927a1dc0327beef7b124b9bd0e
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            patches/gopls-v0.24.0-private-mcp.patch
-      - name: Build a local timing probe on the exact checkout
+          go-version-file: candidate/go.mod
+          cache: false
+      - name: Check revision, use the merged fork and build the comparison
         run: |
-          test "$(git rev-parse HEAD)" = 17b9fd724b74faa9ef143bc0ef0e65ee19ff284f
-          test -z "$(git status --porcelain)"
-          mkdir "$RUNNER_TEMP/diagnostics"
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = adee1f3d8a537b90188e3effe90853e655bf889b
+          test "$(git -C candidate rev-parse HEAD~3)" = 5d6e02e4479dede8d36cf8d37211715859c8b747
+          test "$(git -C fork rev-parse HEAD)" = a5c8c9b33a50d5927a1dc0327beef7b124b9bd0e
+          test "$(git -C fork rev-parse 'HEAD^{tree}')" = 83f886bdf835fb664ab311323cc1d348a4f35ed6
+          test -z "$(git -C fork status --porcelain)"
+          git -C candidate worktree add --detach "$GITHUB_WORKSPACE/baseline" 5d6e02e4479dede8d36cf8d37211715859c8b747
+          python3 -B - <<'PY'
+          import hashlib, json, os, subprocess, zipfile
+          from pathlib import Path
+          from base64 import b64encode
+          from datetime import datetime, timezone
+
+          def git(*args):
+              return subprocess.check_output(["git", "-C", "fork", *args])
+
+          root = Path("fork")
+          sums = (Path("candidate") / "go.sum").read_text().splitlines()
+          paths = git("ls-files", "-z").decode().strip("\0").split("\0")
+          stamp = datetime.fromtimestamp(int(git("log", "-1", "--format=%ct")), timezone.utc)
+          def check(version, contents):
+              summed = hashlib.sha256()
+              for path in sorted(contents):
+                  dig = hashlib.sha256(contents[path]).hexdigest()
+                  summed.update((dig + "  " + path + "\n").encode())
+              pin = f"{module} {version} h1:" + b64encode(summed.digest()).decode()
+              assert pin in sums, pin
+              print("Verified", pin)
+
+          for prefix, module, version in (("", "github.com/go-extras/golang-tools","v0.53.1-goplsd.17"),
+                                         ("gopls/", "github.com/go-extras/golang-tools/gopls","v0.25.0-goplsd.17")):
+              sub = tuple(x[:-6] for x in paths if x.startswith(prefix) and x.endswith("/go.mod") and x != prefix+"go.mod")
+              part = {x[len(prefix):]:(root/x).read_bytes() for x in paths
+                      if x.startswith(prefix) and not x.startswith(sub) and not (root/x).is_symlink()}
+              if prefix:
+                  part.setdefault("LICENSE", (root/"LICENSE").read_bytes())
+              files = {f"{module}@{version}/{path}":data for path,data in part.items()}
+              check(version, files)
+              check(version+"/go.mod", {"go.mod":part["go.mod"]})
+              dst = Path(os.environ["RUNNER_TEMP"])/"preview"/module/"@v"
+              dst.mkdir(parents=True, exist_ok=True)
+              (dst/(version+".mod")).write_bytes(part["go.mod"])
+              (dst/(version+".info")).write_text(json.dumps({"Version":version,"Time":stamp.strftime("%Y-%m-%dT%H:%M:%SZ")})+"\n")
+              (dst/"list").write_text(version+"\n")
+              with zipfile.ZipFile(dst/(version+".zip"),"w",zipfile.ZIP_DEFLATED) as z:
+                  for path, data in sorted(files.items()):
+                      z.writestr(path, data)
+          PY
+          cd candidate
+          test "$(go env GOVERSION)" = go1.27.5
           make private-backend
+          GOPROXY="file://$RUNNER_TEMP/preview" go mod download golang.org/x/tools golang.org/x/tools/gopls
+          git diff --exit-code go.mod go.sum
+          go mod vendor
+          cache=vendor/golang.org/x/tools/gopls/internal/cache
+          mkdir "$RUNNER_TEMP/original"
+          cp "$cache"/{load,snapshot,symbols}.go "$RUNNER_TEMP/original/"
+          for variant in eager workspace lazy; do
+            (
+              cp "$RUNNER_TEMP/original/"*.go "$cache/"
+              if [[ "$variant" = lazy ]]; then
+                sed -i 's/warmSymbols := !s.initialized/warmSymbols := false \&\& !s.initialized/' "$cache/load.go"
+                grep 'warmSymbols := false' "$cache/load.go"
+              elif [[ "$variant" = workspace ]]; then
+                sed -i 's/; warmSymbols \&\& pc/; warmSymbols \&\& s.view.root.Encloses(uri) \&\& pc/' "$cache/snapshot.go"
+                grep 'warmSymbols .*Encloses(uri)' "$cache/snapshot.go"
+              fi
+              if [[ "$variant" != eager ]]; then
+                sed -i 's/serial := shared/serial := false \&\& shared/' "$cache/symbols.go"
+                grep 'serial := false' "$cache/symbols.go"
+              fi
+              mkdir "$RUNNER_TEMP/$variant"
+              go build -mod=vendor -p 3 -trimpath -buildvcs=false -o "$RUNNER_TEMP/$variant/goplsd" ./cmd/goplsd
+            )
+          done
           python3 -B - <<'PY'
           from pathlib import Path
-          src = Path("internal/cgotools/compiler.go")
-          s = src.read_text()
-          def add(needle, text):
-              global s
-              assert s.count(needle) == 1, needle
-              s = s.replace(needle,needle + text)
-          add('"encoding/json"', '\n    "fmt"')
-          add("func compilerRecordsCurrent(ctx context.Context, root *os.Root, names, compiler []string, workDir string, next *CompilerVerifier) (bool, error) {",'''
-              start := time.Now()
-              defer func(){cost19("total",len(names),time.Since(start).Microseconds())}()
-              if len(names) != 0 {cost19("tool", len(compiler), compiler[0]=="/usr/bin/clang",compiler[0]=="/usr/bin/cc", filepath.Base(compiler[0])=="clang",filepath.Base(compiler[0])=="cc")}
-          ''')
-          add("func (c compilerCall) currentSelection(ctx context.Context, compiler []string, workDir string, files map[compilerFile]struct{}) (bool, error) {",'''
-              start := time.Now()
-              defer func(){
-                  kind:="named"
-                  switch {
-                  case c.Link:kind="link"
-                  case c.Assembly!=nil:kind="asm"
-                  case c.Fortran!=nil:kind="fortran"
-                  case len(c.Generated)>0:kind="generated"
-                  case c.source()=="-":kind="stdin"
-                  case !c.namedSource(workDir):kind="preamble"
-                  }
-                  ok := c.Preprocessed!=nil&&c.Preprocessed.Status==0
-                  cost19("record",kind,c.clangC(compiler),ok,time.Since(start).Microseconds())
-              }()
-          ''')
-          for call in ('verifyDriverPlan','replayAssembly','compilerInputs'):
-              line = next(l for l in s[s.index('func (c compilerCall) replay('):].splitlines() if 'c.'+call+'(ctx, compiler,' in l)
-              assert s.count(line) == 1,(call,line)
-              if line.endswith('{'):
-                  orig=line.split('err := ')[1].split(';')[0]
-                  s=s.replace(line, 't'+call+':=time.Now()\nerr'+call+' := '+orig+'\ncost19("stage","'+call+'",time.Since(t'+call+').Microseconds())\nif err:=err'+call+'; err!=nil {')
-              else:
-                  s=s.replace(line, 't'+call+':=time.Now()\n'+line+'\ncost19("stage","'+call+'",time.Since(t'+call+').Microseconds())')
-          s+='''
-          var trace19 *os.File
-          func init() {
-            if len(os.Args)>1 && os.Args[1]=="serve" {
-               trace19,_=os.CreateTemp("/tmp","timing-compiler19-*.txt")
-            }
-          }
-          func cost19(v ...any) {
-            if trace19!=nil {fmt.Fprintln(trace19,v...)}
-          }
-          '''
-          s=s.replace('return batch.run(ctx, compiler, workDir)','t:=time.Now(); ok,err:=batch.run(ctx,compiler,workDir);cost19("batch","parallel",time.Since(t).Microseconds());return ok,err')
-          add('if batch.canAdd(call, compiler, workDir) {','\n cost19("parallel",call.namedSource(workDir),0)')
-          add('if len(objectReplays) != 0 {','\n defer func(t time.Time){cost19("phase","objectsAndFiles",time.Since(t).Microseconds())}(time.Now())')
-          add('// file may have been selected by several compiler actions.','\n defer func(t time.Time){cost19("phase","file",time.Since(t).Microseconds())}(time.Now())')
-          src.write_text(s)
+          file = Path("scripts/scale_indexed_mcp.py")
+          start = "                        warm_state_before = service_state(args, runtime, env)"
+          src = file.read_text()
+          assert src.count(start) == 1
+          src = src.replace(start, """                        for query in ("NewProgram", "NewReplacer", "NewProgram"):
+                                      t0 = time.monotonic_ns()
+                                      found = clients[0].peer.call("workspace/symbol", {"query":query}) or []
+                                      print("Index", query, round(scale_worktrees.ms(t0)), len(found), sum(1 for sym in found if sym["name"].endswith(query)))
+                                  warm_state_before = service_state(args, runtime, env)""")
+          compile(src, str(file), "exec")
+          file.write_text(src)
           PY
-          gofmt -w internal/cgotools/compiler.go
-          git add internal/cgotools/compiler.go
-          git -c user.name="Measurement" -c user.email="measurement@localhost.invalid" commit -m "Instrument compiler calls for local diagnosis only"
-          options=(--backend "$PWD/.tools/private-gopls/gopls")
-          if [ "$ARM" = standalone ]; then options=(--engine); fi
-          python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
-            --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
-      - name: Observe the Clang work in one go-ethereum catalog operation
+      - name: Prepare the x/tools fixture and the independent private gopls oracle
+        working-directory: candidate
         run: |
-          python3 -u - <<'PY'
-          # Only used on the disposable macOS diagnostic branch. No release evidence.
-          import json
-          import os
+          set -euo pipefail
+          umask 077
+          export GOPLSD_QUALIFICATION_MANIFEST="$RUNNER_TEMP/x-tools.json"
+          PYTHONPATH=scripts python3 -B - <<'PY'
+          import hashlib, os
           from pathlib import Path
-          import subprocess
-          import sys
-          import time
-
-          package = Path(os.environ["RUNNER_TEMP"])
-          meta = json.loads((package / "diag.json").read_text())
-          archive = package / "diagnostics" / Path(meta["archive"]).name
-          oracle = Path(".tools/private-gopls/gopls").resolve()
-          out = package / "mac-probes"
-          cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
-                 "--archive", str(archive), "--sha256", meta["sha256"],
-                 "--output", str(out), "--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "native", "--timeout", "240"]
-          if os.environ["ARM"] == "standalone":
-              cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
-          start = time.monotonic()
-          run = subprocess.Popen(cmd)
-          seen = set()
-          while True:
-              try:
-                  run.wait(timeout=15)
-              except subprocess.TimeoutExpired:
-                  pass
-              for path in sorted(out.rglob("*-replay.json")):
-                  if path not in seen:
-                      try:
-                          cell = json.loads(path.read_text())
-                      except (ValueError, OSError):
-                          continue
-                      seen.add(path)
-                      print("Replay", path.parent.name, path.name, cell.get("status"), cell.get("serviceRequestTimeoutSeconds"), round(time.monotonic()-start))
-              if run.returncode is not None:
-                  break
-          print("elapsed", round(time.monotonic()-start), "exit", run.returncode)
-          for path in sorted(out.rglob("*.json")):
-              if path.name not in ("oracle.json","report.json","preparation.json") and not path.name.endswith("-replay.json"):
-                  continue
-              record = json.loads(path.read_text())
-              print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
-              for entry in record.get("runtime",{}).get("operations",[])[:4]:
-                  print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
-              for key,cell in record.get("cells",{}).items():
-                  print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
-          from collections import Counter
-          for path in Path("/tmp").glob("timing-compiler19-*.txt"):
-              if not path.is_file() or path.is_symlink() or path.stat().st_uid != os.getuid() or path.stat().st_size>8e6:
-                  continue
-              count, duration = Counter(), Counter()
-              for line in path.read_text().splitlines():
-                  bits=line.split()
-                  if bits[0]=="tool":
-                      print("Tool flags",bits[1:])
-                      continue
-                  key=' '.join(bits[:-1])
-                  count[key]+=1
-                  duration[key]+=int(bits[-1])
-                  if bits[0]=="total" and len(count)>1:
-                      for k,v in duration.most_common():
-                          print("Group",k,count[k],round(v/1000))
-                      count, duration=Counter(), Counter()
-              if any(k.startswith("record") for k in count):
-                  for k,v in duration.most_common():
-                      print("Partial",k,count[k],round(v/1000))
-              path.unlink()
-          sys.exit(run.returncode)
+          import shared_index_oracle as oracle
+          data = oracle.engine_manifest_bytes(oracle.engine_manifest("x-tools"))
+          assert hashlib.sha256(data).hexdigest() == "5d831e34cca2ff640530532e440cf3261a450bf733bf59149bd58bac01b17ea3"
+          Path(os.environ["GOPLSD_QUALIFICATION_MANIFEST"]).write_bytes(data)
           PY
+          sdk=$(command -v go)
+          be="$PWD/.tools/private-gopls/gopls"
+          opts=(x-tools --go "$sdk" --prepared "$RUNNER_TEMP/work")
+          unset GOFLAGS GOWORK GOMAXPROCS
+          python3 -B scripts/shared_index_oracle.py prepare "${opts[@]}"
+          python3 -B scripts/shared_index_oracle.py oracle "${opts[@]}" --backend "$be" --backend-manifest "$be.manifest.json" --output "$RUNNER_TEMP/oracle.json"
+      - name: Run three diverged worktree clients in both orders for diagnosis only
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          umask 077
+          ulimit -n 4096
+          unset GOFLAGS GOWORK GOMAXPROCS
+          export GOPLSD_QUALIFICATION_MANIFEST="$RUNNER_TEMP/x-tools.json" GOPROXY=off
+          sdk=$(command -v go)
+          be="$PWD/.tools/private-gopls/gopls"
+          for name in eager workspace lazy lazy workspace eager workspace eager lazy lazy eager workspace; do
+            tag="$RUNNER_TEMP/$name"
+            result=$(mktemp -d "$RUNNER_TEMP/trial.XXXXXXXX")/point.json
+            echo "Testing $name"
+            python3 -Bu scripts/scale_indexed_mcp.py x-tools --go "$sdk" --prepared "$RUNNER_TEMP/work" \
+              --broker "$tag/goplsd" --backend "$be" --manifest "$be.manifest.json" --oracle "$RUNNER_TEMP/oracle.json" \
+              --output "$result" --arms shared-engine --contexts 3 --rounds 1 --extended --scenarios saved --repeats 1 --worktree-state diverged || {
+              python3 -B - "$result" <<'PY'
+          import json,sys
+          for r in json.load(open(sys.argv[1]))['observations']:
+              print('Stopped',list(r),len(r.get('initial',[])),r.get('failure'),r.get('rpcCode'))
+          PY
+              exit 1
+            }
+            python3 -B - "$name" "$result" <<'PY'
+          import json,sys
+          [row] = json.load(open(sys.argv[2]))["observations"]
+          assert row["complete"]
+          print("Time", sys.argv[1], round(row["steadyPSSBytes"]/1e6), round(row["attachCPUSeconds"], 1), [round(x["firstCorrectMs"]) for x in row["initial"]], {k: row["engine"]["work"].get(k) for k in ("Loads","SyntaxChecks","Parses")})
+          PY
+          done
