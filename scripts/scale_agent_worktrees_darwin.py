@@ -187,16 +187,17 @@ def product_guard(tree, backend, *, start_floor=50000, stop_floor=40000, maximum
 
 
 def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
-                attaches, initial, cpu_before, phase, exc):
+                attaches, initial, attach_cpu, phase, exc):
     try:
-        partial = tree.read(True)
-    except RuntimeError:
+        # A footprint sample has no CPU counter, even when the last root exited.
+        partial = dict(tree.read(True), cpuSeconds=None)
+    except scale.MEASUREMENT_ERRORS:
         partial = {
-            "cpuSeconds": 0.0,
+            "cpuSeconds": None,
             "physicalFootprintBytes": None,
             "physicalFootprintByRoleBytes": None,
-            "processCount": 0,
-            "rootProcessCount": 0,
+            "processCount": None,
+            "rootProcessCount": None,
             "descriptors": None,
         }
     service = None
@@ -205,7 +206,6 @@ def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
             service = benchmark.service_state(args, runtime, env)
         except Exception:  # noqa: BLE001 -- preserve the primary benchmark failure.
             pass
-    cpu_after = partial["cpuSeconds"]
     if getattr(args, "trace_log", None):
         # The published row keeps only a short reason; an investigation needs the cause.
         traceback.print_exception(exc, file=sys.stderr)
@@ -216,8 +216,7 @@ def failed_cell(args, arm, probes, tree, runtime, env, guard, seed, clients,
         "editors": 0,
         "seed": seed,
         "attachMs": attaches,
-        # The tree has no CPU reading once its root process has exited.
-        "attachTreeCPUSeconds": None if cpu_before is None or cpu_after is None else cpu_after - cpu_before,
+        "attachTreeCPUSeconds": attach_cpu,
         "initial": initial,
         "steady": [partial],
         "steadyPhysicalFootprintBytes": partial["physicalFootprintBytes"],
@@ -304,7 +303,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                     except Exception as exc:  # noqa: BLE001 -- persist the failed observation.
                         failed = failed_cell(
                             args, arm, probes, tree, runtime, env, guard, seed, clients,
-                            attaches, initial, cpu_before, phase, exc
+                            attaches, initial, None, phase, exc
                         )
                         return failed
                     clients.append(client)
@@ -317,7 +316,6 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                         ]
                     initial.append(attached)
                 attach_cpu = tree.read(False)["cpuSeconds"] - cpu_before
-                attach_start = cpu_before
                 cpu_before = tree.read(False)["cpuSeconds"]
                 track_store = arm in benchmark.STORE_ARMS or (
                     arm == benchmark.INDEXED and getattr(args, "engine_single", None) == "default")
@@ -341,7 +339,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
                 except Exception as exc:  # noqa: BLE001 -- retain failed warm cells.
                     failed = failed_cell(
                         args, arm, probes, tree, runtime, env, guard, seed, clients,
-                        attaches, initial, attach_start, "warm-query", exc
+                        attaches, initial, attach_cpu, "warm-query", exc
                     )
                     return failed
                 warm_wall = (time.monotonic_ns() - started) / 1e6

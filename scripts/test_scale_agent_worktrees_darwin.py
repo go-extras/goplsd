@@ -68,6 +68,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 footprint_limit_gib=1,
                 go=prepared / "go",
                 maximum_fd_drop=100,
+                rounds=8,
                 runtime_parent=prepared,
                 start_fd_floor=100,
                 stop_fd_floor=50,
@@ -90,7 +91,8 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             patches = (
                 mock.patch.object(agent_scale, "descriptor_headroom", return_value=1000),
                 mock.patch.object(agent_scale, "ProductTree", tree or self.Tree),
-                mock.patch.object(agent_scale.threading, "Thread", side_effect=guard_thread),
+                # Stub only the sampler. Warm requests need real executor threads.
+                mock.patch.object(agent_scale, "threading", mock.Mock(wraps=threading, Thread=guard_thread)),
                 mock.patch.object(agent_scale.oracle, "environment", return_value={}),
                 mock.patch.object(agent_scale.benchmark, "product", return_value=product),
                 mock.patch.object(agent_scale.benchmark, "agent", side_effect=self.failing_agent),
@@ -128,6 +130,45 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
         self.assertEqual(row["failurePhase"], "client-initialize")
         self.assertEqual(row["failure"], "initialize failed")
         self.assertIsNone(row["attachTreeCPUSeconds"])
+
+    def test_incomplete_attachment_has_no_cpu_delta(self):
+        for fault in ("empty", "unstable", "unreadable"):
+            class MissingTree(self.Tree):
+                def read(self, memory):
+                    if not memory:
+                        return {"cpuSeconds": 3.25}
+                    if fault == "unstable":
+                        raise RuntimeError("unstable process-tree sample")
+                    if fault == "unreadable":
+                        raise OSError("secondary sampling error")
+                    return super().read(memory)
+
+            with self.subTest(fault=fault):
+                row = self.run_failure(seed=False, tree=MissingTree)
+                self.assertEqual(row["failurePhase"], "client-initialize")
+                self.assertEqual(row["failure"], "initialize failed")
+                self.assertEqual(row["agentClients"], 0)
+                self.assertIsNone(row["attachTreeCPUSeconds"])
+                self.assertIsNone(row["steady"][0]["cpuSeconds"])
+
+    def test_warm_failure_retains_the_completed_attachment_measurement(self):
+        class CountedTree(self.Tree):
+            counters = iter((3.25, 4.75, 5.0))
+
+            def read(self, memory):
+                if memory:
+                    return dict(super().read(memory), cpuSeconds=None)
+                return {"cpuSeconds": next(self.counters)}
+
+        with (mock.patch.object(self.Client, "initialize", return_value=(1, 2)),
+              mock.patch.object(agent_scale.benchmark, "initial_queries", return_value=([{}, {}], 3)),
+              mock.patch.object(agent_scale.benchmark, "burst", side_effect=RuntimeError("warm query failed"))):
+            row = self.run_failure(seed=False, tree=CountedTree)
+        self.assertEqual(row["failurePhase"], "warm-query")
+        self.assertEqual(row["failure"], "warm query failed")
+        self.assertEqual(row["agentClients"], 1)
+        self.assertEqual(row["verifiedQueryPairs"], 2)
+        self.assertEqual(row["attachTreeCPUSeconds"], 1.5)
 
     def test_client_shutdown_failure_keeps_the_first_failure(self):
         @contextlib.contextmanager

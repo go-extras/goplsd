@@ -2821,6 +2821,9 @@ disk reads and writes alongside the admission timings.
 warm batch and single-operation recordings against the same archive. It
 accepts the Linux and macOS recording formats. It rejects a reference arm that
 started without a load1 observation or above the frozen load1 limit.
+On macOS, a failed navigation attempt retains its original phase and error
+even if the process tree disappears. Attachment CPU is available only after
+the last client attaches. A later warm failure preserves that measurement.
 The same two reducers accept the Tailscale and Kubernetes overlays of #251.
 Their gates use the budget that `scripts/engine_corpus_budget.py` froze for
 the corpus and platform from a baseline-only calibration; without one they
