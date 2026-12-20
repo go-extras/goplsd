@@ -19,7 +19,7 @@ cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
 if corpus == "go-ethereum":
     cmd.extend(["--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "hybrid", "--frontend", "lsp", "--frontend", "native"])
 else:
-    cmd.extend(["--profile", "grafana/committed-workspace", "--timeout", "360", "--frontend", "lsp"])
+    cmd.extend(["--profile", "grafana/committed-workspace", "--profile", "grafana/filtered-workspace", "--timeout", "120", "--frontend", "lsp"])
 
 print(corpus, "diagnostic only")
 start = time.monotonic()

@@ -697,11 +697,13 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
         if spec.get("captureNativeCatalog"):
             if spec.get("mcpTools"):
                 raise ValueError("native catalog preflight requires the default private-backend tool settings")
-            native_catalog = acceptance_navigation.native_mcp_catalog(args, original[1], root)
+            with phase("independent-catalog"):
+                native_catalog = acceptance_navigation.native_mcp_catalog(args, original[1], root)
         if not spec["indexTests"]:
             observed["mirror"] = stack.enter_context(acceptance_guard.read_only_checkout(roots["checkout"]))
             proof = oracle_test_scope.verify(go, original, selected, fixed, spec["tags"], args.timeout)
-        packages = oracle_test_scope.graph(go, roots["checkout"], oracle_env, patterns, spec["tags"], args.timeout,
+        with phase("independent-graph"):
+            packages = oracle_test_scope.graph(go, roots["checkout"], oracle_env, patterns, spec["tags"], args.timeout,
                                            tests=spec["indexTests"])
         files = scope.selected_sources(packages, spec["indexTests"])
         embeds = oracle_test_scope.embedded_inputs(scope, packages, spec.get("embedFiles", {}))
@@ -714,7 +716,8 @@ def capture_campaign_oracle(args, spec, prepared, queries, go, work):
             calibration = {"system": system, "cacheStates": acceptance_runtime.CACHE_STATES, "loadBefore": before}
         with (acceptance_runtime.Trace() as trace,
               scale.lsp(args, measured_env, roots["checkout"], "independent", work, trace.tree, profile_env={}) as peer):
-            trace.call("initialize", peer.initialize, roots["checkout"], options=build_options)
+            with phase("independent-initialize"):
+                trace.call("initialize", peer.initialize, roots["checkout"], options=build_options)
 
             def navigation():
                 return {query["id"]: acceptance_navigation.query(peer, roots["checkout"], query, scope, files, trace)
@@ -802,6 +805,16 @@ def read_campaign_queries(prepared, names):
         raise ValueError("prepared repository is no longer at its recorded revision")
     return source, [specifications[name] for name in names]
 
+
+from contextlib import contextmanager
+@contextmanager
+def phase(name):
+    start = time.monotonic()
+    print("phase", name, "begin",flush=True)
+    try:
+        yield
+    finally:
+        print("phase", name, "end", round(time.monotonic()-start,3),flush=True)
 
 def campaign_oracle(argv):
     import acceptance_verdict

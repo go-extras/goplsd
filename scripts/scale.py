@@ -410,7 +410,11 @@ def stop_process(proc, force=False):
         if os.name == "nt":
             (proc.kill if force else proc.terminate)()
         else:
-            os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM)
+            except PermissionError:
+                print("stop_process permission error. force",force,"child",proc.poll(),flush=True)
+                raise
     except ProcessLookupError:
         pass
 

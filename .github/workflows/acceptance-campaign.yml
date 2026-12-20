@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        corpus: [go-ethereum, grafana]
+        corpus: [grafana]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -39,6 +39,6 @@ jobs:
           make private-backend
           python3 scripts/release.py build --version v0.0.0-diagnostic --engine \
             --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
-      - name: Replay native-cgo-ckzg or committed-workspace
+      - name: Trace the independent workspace preflights at 120 seconds
         run: |
           python3 -u scripts/inspect_mac.py
