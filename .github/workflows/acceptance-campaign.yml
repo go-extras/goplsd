@@ -1,9 +1,9 @@
-name: Diagnostic for the two macOS campaigns
+name: Compare cold x/tools attachment costs
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Check standalone and native startup
+        description: Test the standalone broker
         type: boolean
         default: true
 
@@ -12,90 +12,109 @@ permissions:
 
 jobs:
   diagnose:
-    name: Grafana ${{ matrix.arm }}
-    runs-on: macos-15
-    timeout-minutes: 180
+    name: Time the first three answers on ${{ matrix.host }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        arm: [native, standalone]
+        host: [ubuntu-26.04]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
-      ARM: ${{ matrix.arm }}
+      GOWORK: "off"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 384ff77366cbabda4bd10e7b1bb6b01030de13b2
+          path: candidate
+          fetch-depth: 3
+          ref: 9f8a8fa2b907df6741840bae424353189ac0bedf
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: fork
+          repository: go-extras/golang-tools
+          ref: 2cb0637a9026680dd92921e21fa456b822121039
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            patches/gopls-v0.24.0-private-mcp.patch
-      - name: Build and verify the submitted tree
+          go-version-file: candidate/go.mod
+          cache-dependency-path: candidate/go.sum
+      - name: Check revision, use the merged fork and build the comparison
         run: |
-          test "$(git rev-parse HEAD)" = 384ff77366cbabda4bd10e7b1bb6b01030de13b2
-          test -z "$(git status --porcelain)"
-          mkdir "$RUNNER_TEMP/diagnostics"
+          set -euo pipefail
+          test "$(git -C candidate rev-parse HEAD)" = 9f8a8fa2b907df6741840bae424353189ac0bedf
+          test "$(git -C candidate rev-parse HEAD~2)" = 5d6e02e4479dede8d36cf8d37211715859c8b747
+          test "$(git -C fork rev-parse HEAD)" = 2cb0637a9026680dd92921e21fa456b822121039
+          test "$(git -C fork rev-parse 'HEAD^{tree}')" = 50da7bbb9f0520e061f976cb939b4ddde1a8fd26
+          test -z "$(git -C fork status --porcelain)"
+          git -C candidate worktree add --detach "$GITHUB_WORKSPACE/baseline" 5d6e02e4479dede8d36cf8d37211715859c8b747
+          for copy in baseline candidate; do
+            (
+              cd "$copy"
+              go mod edit -replace=golang.org/x/tools="$GITHUB_WORKSPACE/fork" -replace=golang.org/x/tools/gopls="$GITHUB_WORKSPACE/fork/gopls"
+              test "$(go list -m -f '{{.Dir}}' golang.org/x/tools/gopls)" = "$GITHUB_WORKSPACE/fork/gopls"
+            )
+          done
+          cd candidate
+          test "$(go env GOVERSION)" = go1.27.5
           make private-backend
-          options=(--backend "$PWD/.tools/private-gopls/gopls")
-          if [ "$ARM" = standalone ]; then options=(--engine); fi
-          python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
-            --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
-      - name: Check startup flags and the default limits
+          for variant in before parallel gc100 gc150 symbols; do
+            (
+              case "$variant" in
+                before) cd ../baseline ;;
+                gc100|gc150) sed -i "s/^const serviceGCPercent = [0-9][0-9]*$/const serviceGCPercent = ${variant#gc}/" internal/service/gc.go ;;
+                symbols)
+                  sed -i 's/^const serviceGCPercent = 150$/const serviceGCPercent = 100/' internal/service/gc.go
+                  sed -i 's/warmSymbols := !s.initialized \&\& s.initialSymbolIndexLocked()/warmSymbols := false/' ../fork/gopls/internal/cache/load.go
+                  grep 'warmSymbols := false' ../fork/gopls/internal/cache/load.go
+                  ;;
+              esac
+              grep '^const serviceGCPercent' internal/service/gc.go
+              mkdir "$RUNNER_TEMP/$variant"
+              go build -p 3 -trimpath -buildvcs=false -o "$RUNNER_TEMP/$variant/goplsd" ./cmd/goplsd
+            )
+          done
+      - name: Prepare the x/tools fixture and the independent private gopls oracle
+        working-directory: candidate
         run: |
-          go test -p 2 -count=1 -run '^Test(InitializationTimeout|EngineMode|Run)$' ./internal/cli
-          (cd scripts && python3 -B -m unittest test_grafana_semantic)
-      - name: Replay Grafana across all profiles and frontends
-        run: |
-          python3 -u - <<'PY'
-          # Only used on the disposable macOS diagnostic branch. No release evidence.
-          import json
-          import os
+          set -euo pipefail
+          umask 077
+          export GOPLSD_QUALIFICATION_MANIFEST="$RUNNER_TEMP/x-tools.json"
+          PYTHONPATH=scripts python3 -B - <<'PY'
+          import hashlib, os
           from pathlib import Path
-          import subprocess
-          import sys
-          import time
-
-          package = Path(os.environ["RUNNER_TEMP"])
-          meta = json.loads((package / "diag.json").read_text())
-          archive = package / "diagnostics" / Path(meta["archive"]).name
-          oracle = Path(".tools/private-gopls/gopls").resolve()
-          out = package / "mac-probes"
-          cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
-                 "--archive", str(archive), "--sha256", meta["sha256"],
-                 "--output", str(out), "--corpus", "grafana"]
-          if os.environ["ARM"] == "standalone":
-              cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
-          start = time.monotonic()
-          run = subprocess.Popen(cmd)
-          seen = set()
-          while True:
-              try:
-                  run.wait(timeout=15)
-              except subprocess.TimeoutExpired:
-                  pass
-              for path in sorted(out.rglob("*-replay.json")):
-                  if path not in seen:
-                      try:
-                          cell = json.loads(path.read_text())
-                      except (ValueError, OSError):
-                          continue
-                      seen.add(path)
-                      print("Replay", path.parent.name, path.name, cell.get("status"), cell.get("serviceRequestTimeoutSeconds"), cell.get("serviceInitializationTimeoutSeconds"), round(time.monotonic()-start))
-              if run.returncode is not None:
-                  break
-          print("elapsed", round(time.monotonic()-start), "exit", run.returncode)
-          for path in sorted(out.rglob("*.json")):
-              if path.name not in ("oracle.json","report.json","preparation.json") and not path.name.endswith("-replay.json"):
-                  continue
-              record = json.loads(path.read_text())
-              print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
-              for entry in record.get("runtime",{}).get("operations",[])[:4]:
-                  print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
-              for key,cell in record.get("cells",{}).items():
-                  print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
-          sys.exit(run.returncode)
+          import shared_index_oracle as oracle
+          data = oracle.engine_manifest_bytes(oracle.engine_manifest("x-tools"))
+          assert hashlib.sha256(data).hexdigest() == "5d831e34cca2ff640530532e440cf3261a450bf733bf59149bd58bac01b17ea3"
+          Path(os.environ["GOPLSD_QUALIFICATION_MANIFEST"]).write_bytes(data)
           PY
+          sdk=$(command -v go)
+          be="$PWD/.tools/private-gopls/gopls"
+          opts=(x-tools --go "$sdk" --prepared "$RUNNER_TEMP/work")
+          unset GOFLAGS GOWORK GOMAXPROCS
+          python3 -B scripts/shared_index_oracle.py prepare "${opts[@]}"
+          python3 -B scripts/shared_index_oracle.py oracle "${opts[@]}" --backend "$be" --backend-manifest "$be.manifest.json" --output "$RUNNER_TEMP/oracle.json"
+      - name: Run three diverged worktree clients in both orders for diagnosis only
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          umask 077
+          unset GOFLAGS GOWORK GOMAXPROCS
+          export GOPLSD_QUALIFICATION_MANIFEST="$RUNNER_TEMP/x-tools.json" GOPROXY=off
+          sdk=$(command -v go)
+          be="$PWD/.tools/private-gopls/gopls"
+          for name in before parallel gc100 gc150 symbols symbols gc150 gc100 parallel before; do
+            tag="$RUNNER_TEMP/$name"
+            result=$(mktemp -d "$RUNNER_TEMP/trial.XXXXXXXX")/point.json
+            echo "Testing $name"
+            python3 -Bu scripts/scale_indexed_mcp.py x-tools --go "$sdk" --prepared "$RUNNER_TEMP/work" \
+              --broker "$tag/goplsd" --backend "$be" --manifest "$be.manifest.json" --oracle "$RUNNER_TEMP/oracle.json" \
+              --output "$result" --arms shared-engine --contexts 3 --rounds 1 --extended --scenarios saved --repeats 1 --worktree-state diverged
+            python3 -B - "$name" "$result" <<'PY'
+          import json,sys
+          [row] = json.load(open(sys.argv[2]))["observations"]
+          assert row["complete"]
+          print("Time", sys.argv[1], round(row["steadyPSSBytes"]/1e6), round(row["attachCPUSeconds"], 1), [round(x["firstCorrectMs"]) for x in row["initial"]], {k: row["engine"]["work"].get(k) for k in ("Loads","SyntaxChecks","Parses")})
+          PY
+          done
