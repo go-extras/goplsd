@@ -2,6 +2,11 @@ name: Acceptance campaign
 
 on:
   workflow_dispatch:
+    inputs:
+      standalone:
+        description: Test an unsigned standalone ZIP with private gopls as the oracle
+        type: boolean
+        default: false
   schedule:
     - cron: '41 3 * * 1'
   workflow_call:
@@ -56,22 +61,28 @@ jobs:
           name: portable-candidate-${{ matrix.target }}
           path: ${{ runner.temp }}/campaign-package
       - name: Build an unsigned archive for this campaign revision
-        if: ${{ !inputs.release-artifacts && !inputs.standalone }}
+        if: ${{ !inputs.release-artifacts }}
         run: |
           package="$RUNNER_TEMP/campaign-package"
           mkdir "$package"
           make private-backend
+          mode=(--backend .tools/private-gopls/gopls)
+          if [ "$STANDALONE" = true ]; then
+            mode=(--engine)
+          fi
           python3 scripts/release.py build --version v0.0.0-campaign \
-            --backend .tools/private-gopls/gopls --output "$package" \
+            "${mode[@]}" --output "$package" \
             >"$package/package-$TARGET.json"
       - name: Replay the frozen profiles
+        env:
+          RETAINED: ${{ inputs.release-artifacts == true }}
         run: |
           if [ "$TARGET" = linux-amd64 ]; then
             # The full Grafana dependency scope can open more than 4096
             # descriptors at once on Linux.
             ulimit -n 16384
           fi
-          if [ "$STANDALONE" = true ]; then
+          if [ "$STANDALONE" = true ] && [ "$RETAINED" = true ]; then
             exec python3 scripts/acceptance_release.py --directory "$RUNNER_TEMP/campaign-package" \
               --target "$TARGET" --revision "$(git rev-parse HEAD)" --output "campaign-evidence/$TARGET"
           fi
@@ -82,9 +93,14 @@ jobs:
           archive = directory / pathlib.Path(metadata["archive"]).name
           revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           output = pathlib.Path("campaign-evidence") / os.environ["TARGET"]
-          raise SystemExit(subprocess.call([sys.executable, "scripts/shared_index_oracle.py", "campaign-host-run",
-                                           "--archive", str(archive), "--sha256", metadata["sha256"],
-                                           "--revision", revision, "--output", str(output)]))
+          command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-host-run",
+                     "--archive", str(archive), "--sha256", metadata["sha256"],
+                     "--revision", revision, "--output", str(output)]
+          if os.environ["STANDALONE"] == "true":
+              oracle = pathlib.Path(".tools/private-gopls/gopls").resolve()
+              command.extend(("--engine", "--oracle-backend", str(oracle),
+                              "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))))
+          raise SystemExit(subprocess.call(command))
           PY
       - name: Preserve the host verdict and probe evidence
         if: always()

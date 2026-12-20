@@ -894,8 +894,16 @@ performance or recovery limits.
 
 [Acceptance campaign](../.github/workflows/acceptance-campaign.yml) runs
 the complete pinned semantic matrix on Linux amd64 and macOS arm64 on a
-schedule or by manual dispatch. Each native job uses `campaign-host-run`,
-the same sequential driver shown above. The aggregate requires
+schedule or by manual dispatch. By default it runs the native package.
+To check the embedded engine before signing, choose **Run workflow** on
+the desired branch and select **Test an unsigned standalone ZIP with
+private gopls as the oracle**. Each host builds the standalone ZIP at the
+chosen revision, runs `campaign-host-run --engine`, and uploads its evidence
+under `acceptance-engine-*`. The combined verdict is
+`acceptance-engine-report/engine-campaign-report.json`. Release qualification
+requires the retained lifecycle archives from its own run.
+
+Both paths use the sequential driver shown above. The aggregate requires
 every corpus on both hosts and checks that all reports on a host use the same
 archive, executables, SDK, and fixture manifests. Each corpus retains its
 prepared `source.json` with the checked Git blobs, file counts, fixture inputs,
