@@ -39,7 +39,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: candidate/go.mod
-          cache-dependency-path: candidate/go.sum
+          cache: false
       - name: Check revision, use the merged fork and build the comparison
         run: |
           set -euo pipefail
@@ -49,26 +49,58 @@ jobs:
           test "$(git -C fork rev-parse 'HEAD^{tree}')" = 50da7bbb9f0520e061f976cb939b4ddde1a8fd26
           test -z "$(git -C fork status --porcelain)"
           git -C candidate worktree add --detach "$GITHUB_WORKSPACE/baseline" 5d6e02e4479dede8d36cf8d37211715859c8b747
-          for copy in baseline candidate; do
-            (
-              cd "$copy"
-              go mod edit -replace=golang.org/x/tools="$GITHUB_WORKSPACE/fork" -replace=golang.org/x/tools/gopls="$GITHUB_WORKSPACE/fork/gopls"
-              test "$(go list -m -f '{{.Dir}}' golang.org/x/tools/gopls)" = "$GITHUB_WORKSPACE/fork/gopls"
-            )
-          done
+          python3 -B - <<'PY'
+          import hashlib, json, os, subprocess, zipfile
+          from pathlib import Path
+          from base64 import b64encode
+          from datetime import datetime, timezone
+
+          def git(*args):
+              return subprocess.check_output(["git", "-C", "fork", *args])
+
+          root = Path("fork")
+          sums = (Path("candidate") / "go.sum").read_text().splitlines()
+          paths = git("ls-files", "-z").decode().strip("\0").split("\0")
+          stamp = datetime.fromtimestamp(int(git("log", "-1", "--format=%ct")), timezone.utc)
+          def check(version, contents):
+              summed = hashlib.sha256()
+              for path in sorted(contents):
+                  dig = hashlib.sha256(contents[path]).hexdigest()
+                  summed.update((dig + "  " + path + "\n").encode())
+              pin = f"{module} {version} h1:" + b64encode(summed.digest()).decode()
+              assert pin in sums, pin
+              print("Verified", pin)
+
+          for prefix, module, version in (("", "github.com/go-extras/golang-tools","v0.53.1-goplsd.16"),
+                                         ("gopls/", "github.com/go-extras/golang-tools/gopls","v0.25.0-goplsd.16")):
+              sub = tuple(x[:-6] for x in paths if x.startswith(prefix) and x.endswith("/go.mod") and x != prefix+"go.mod")
+              part = {x[len(prefix):]:(root/x).read_bytes() for x in paths
+                      if x.startswith(prefix) and not x.startswith(sub) and not (root/x).is_symlink()}
+              if prefix:
+                  part.setdefault("LICENSE", (root/"LICENSE").read_bytes())
+              files = {f"{module}@{version}/{path}":data for path,data in part.items()}
+              check(version, files)
+              check(version+"/go.mod", {"go.mod":part["go.mod"]})
+              dst = Path(os.environ["RUNNER_TEMP"])/"preview"/module/"@v"
+              dst.mkdir(parents=True, exist_ok=True)
+              (dst/(version+".mod")).write_bytes(part["go.mod"])
+              (dst/(version+".info")).write_text(json.dumps({"Version":version,"Time":stamp.strftime("%Y-%m-%dT%H:%M:%SZ")})+"\n")
+              (dst/"list").write_text(version+"\n")
+              with zipfile.ZipFile(dst/(version+".zip"),"w",zipfile.ZIP_DEFLATED) as z:
+                  for path, data in sorted(files.items()):
+                      z.writestr(path, data)
+          PY
+          export GOPROXY="file://$RUNNER_TEMP/preview,https://proxy.golang.org"
           cd candidate
+          go mod download golang.org/x/tools golang.org/x/tools/gopls
+          git diff --exit-code go.mod go.sum
           test "$(go env GOVERSION)" = go1.27.5
           make private-backend
-          for variant in before parallel gc100 gc150 symbols; do
+          for variant in before parallel gc100 gc150; do
             (
               case "$variant" in
                 before) cd ../baseline ;;
                 gc100|gc150) sed -i "s/^const serviceGCPercent = [0-9][0-9]*$/const serviceGCPercent = ${variant#gc}/" internal/service/gc.go ;;
-                symbols)
-                  sed -i 's/^const serviceGCPercent = 150$/const serviceGCPercent = 100/' internal/service/gc.go
-                  sed -i 's/warmSymbols := !s.initialized \&\& s.initialSymbolIndexLocked()/warmSymbols := false/' ../fork/gopls/internal/cache/load.go
-                  grep 'warmSymbols := false' ../fork/gopls/internal/cache/load.go
-                  ;;
               esac
               grep '^const serviceGCPercent' internal/service/gc.go
               mkdir "$RUNNER_TEMP/$variant"
@@ -100,17 +132,25 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          ulimit -n 4096
           unset GOFLAGS GOWORK GOMAXPROCS
           export GOPLSD_QUALIFICATION_MANIFEST="$RUNNER_TEMP/x-tools.json" GOPROXY=off
           sdk=$(command -v go)
           be="$PWD/.tools/private-gopls/gopls"
-          for name in before parallel gc100 gc150 symbols symbols gc150 gc100 parallel before; do
+          for name in before parallel gc100 gc150 gc150 gc100 parallel before; do
             tag="$RUNNER_TEMP/$name"
             result=$(mktemp -d "$RUNNER_TEMP/trial.XXXXXXXX")/point.json
             echo "Testing $name"
             python3 -Bu scripts/scale_indexed_mcp.py x-tools --go "$sdk" --prepared "$RUNNER_TEMP/work" \
               --broker "$tag/goplsd" --backend "$be" --manifest "$be.manifest.json" --oracle "$RUNNER_TEMP/oracle.json" \
-              --output "$result" --arms shared-engine --contexts 3 --rounds 1 --extended --scenarios saved --repeats 1 --worktree-state diverged
+              --output "$result" --arms shared-engine --contexts 3 --rounds 1 --extended --scenarios saved --repeats 1 --worktree-state diverged || {
+              python3 -B - "$result" <<'PY'
+          import json,sys
+          for r in json.load(open(sys.argv[1]))['observations']:
+              print('Stopped',list(r),len(r.get('initial',[])),r.get('failure'),r.get('rpcCode'))
+          PY
+              exit 1
+            }
             python3 -B - "$name" "$result" <<'PY'
           import json,sys
           [row] = json.load(open(sys.argv[2]))["observations"]
