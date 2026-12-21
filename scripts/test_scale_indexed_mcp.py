@@ -1,5 +1,5 @@
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -129,6 +129,62 @@ class ServiceStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MemoryPressureTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.args = argparse.Namespace(output=Path(work.name) / "run.json", contexts=[1], repeats=2,
+                                       scenarios=["saved"], arms=[benchmark.shared.INDEPENDENT],
+                                       max_reference_load1=1.5, clients_per_worktree=1)
+        self.result = {"observations": []}
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(mock.patch.object(benchmark, "target_probes", return_value=[]))
+        stack.enter_context(mock.patch.object(os, "getloadavg", return_value=(0, 0, 0), create=True))
+        self.output = stack.enter_context(mock.patch("builtins.print"))
+        self.oom = stack.enter_context(mock.patch.object(benchmark.shared, "oom"))
+        self.execute = stack.enter_context(mock.patch.object(benchmark, "execute_cell", side_effect=self.attach))
+
+    @staticmethod
+    def attach(args, scratch, targets, row, fixture, variants):
+        row["initial"].append({})
+
+    def measure(self):
+        return benchmark.run_cells(self.args, self.result, {}, {}, None)
+
+    def test_stop_after_saving_the_failed_reference_and_reject_resume(self):
+        self.oom.side_effect = [2, 7, 7, 7]
+        self.execute.side_effect = BrokenPipeError()
+        self.assertFalse(self.measure())
+        self.execute.assert_called_once()
+        saved = self.args.output.read_bytes()
+        self.result = json.loads(saved)
+        row, = self.result["observations"]
+        self.assertEqual(row["oomKills"], 5)
+        self.assertEqual(row["failure"], "BrokenPipeError")
+        self.assertFalse(row["complete"])
+        self.assertIn("OOM", str(self.output.call_args))
+        self.assertFalse(self.measure())
+        self.execute.assert_called_once()
+        self.assertEqual(self.args.output.read_bytes(), saved)
+
+    def test_stop_before_the_paired_arm_even_if_the_tool_answered(self):
+        self.args.arms = [benchmark.ENGINE, benchmark.SHARED]
+        self.oom.side_effect = [0, 1] + [1] * 6
+        self.assertFalse(self.measure())
+        self.execute.assert_called_once()
+        row, = json.loads(self.args.output.read_bytes())["observations"]
+        self.assertFalse(row["complete"])
+        self.assertEqual(row["arm"], benchmark.ENGINE)
+        self.assertEqual(row["oomKills"], 1)
+
+    def test_absent_or_unchanged_counter_allows_remaining_repeats(self):
+        self.oom.side_effect = [None, None, 7, 7]
+        self.assertTrue(self.measure())
+        self.assertEqual(self.execute.call_count, 2)
+        self.assertEqual([row["oomKills"] for row in self.result["observations"]], [None, 0])
 
 
 class EngineArmTests(unittest.TestCase):
