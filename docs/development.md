@@ -311,6 +311,15 @@ the observed files again before accepting the journal.
 
 See [cgo inputs](shared-engine-architecture.md#cgo-inputs) for the observation
 and cache rules.
+
+On Apple Clang, `TestClangAssemblyProbe` checks each split of a plain
+message containing `asm`. The probe remembers whether it has seen the
+start of a simple argument or initializer string. The closing quote and
+delimiter must fit in the 256-byte lookahead. `TestClangMessageAcrossWrites`
+feeds one byte at a time. `TestCompilerAssemblyReplaysBinaryIncludes`
+checks that changing a binary input still invalidates the C object when
+a message appears before the assembly directive.
+
 `TestEngineNativeDiagnosticsFollowEmbeddedFiles` (#395) starts a keeper while
 a `go:embed` pattern matches nothing, then requires native diagnostics to
 drop and restore `no matching files found` as the file is created and

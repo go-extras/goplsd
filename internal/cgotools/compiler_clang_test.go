@@ -13,6 +13,7 @@ import (
 )
 
 func TestClangAssemblyProbe(t *testing.T) {
+	const message = `report("Failed to init asm args");`
 	const label = `extern int open(void) __asm("_" "open" "$UNIX2003");`
 	const barrier = `__asm__ __volatile__("" : : "r"(p) : "memory");`
 	for _, row := range []struct {
@@ -20,6 +21,19 @@ func TestClangAssemblyProbe(t *testing.T) {
 		object bool
 	}{
 		{"extern int open(void);", false},
+		{message, false},
+		{barrier + message + label, false},
+		{`report(1, "asm code and asm data");`, false},
+		{`const char *text = "asm";`, false},
+		{message + `__asm__(".incbin \"input.bin\"");`, true},
+		{`asm(".include \"x.s\"");` + message, true},
+		{`report("print", asm volatile ("nop"));`, true},
+		{`report("text \"with asm words");`, true},
+		{`report("asm args\n");`, true},
+		{`report("asm args" "more");`, true},
+		{`report("asm args`, true},
+		{`report("asm ` + strings.Repeat("X", maxAsmSuffix) + `");`, true},
+		{`report("asm words");` + strings.Repeat(" ", maxAsmSuffix) + "asm", true},
 		{label + barrier, false},
 		{`__asm__ volatile("" ::: "memory");`, false},
 		{`asm__("" : "+r"(i));`, false},
@@ -53,6 +67,30 @@ func TestClangAssemblyProbe(t *testing.T) {
 			if got := probe.needsObject(); got != row.object {
 				t.Fatalf("split at %d in %q, got %t, want %t", split, row.input, got, row.object)
 			}
+		}
+	}
+}
+
+func TestClangMessageAcrossWrites(t *testing.T) {
+	for _, row := range []struct {
+		end    string
+		object bool
+	}{
+		{"", false},
+		{`asm volatile(".incbin \"bytes\"");`, true},
+	} {
+		var probe clangAssemblyProbe
+		text := strings.Repeat(`report("plain asm message");`, 32) + row.end
+		for i := range len(text) {
+			if n, err := probe.Write([]byte{text[i]}); n != 1 || err != nil {
+				t.Fatalf("write returned %d and %v", n, err)
+			}
+			if len(probe.pending) > maxAsmSuffix+3 {
+				t.Fatal("lookahead exceeded the existing bound")
+			}
+		}
+		if got := probe.needsObject(); got != row.object {
+			t.Fatalf("end %q: object %t", row.end, got)
 		}
 	}
 }
@@ -141,7 +179,8 @@ func TestClangHeaderBarrierStillTracksSelection(t *testing.T) {
 #else
 #define ANSWER 11
 #endif
-int f(void) { __asm__ __volatile__("" ::: "memory"); return ANSWER; }
+extern void report(const char *);
+int f(void) { report("Failed to init asm args"); __asm__ __volatile__("" ::: "memory"); return ANSWER; }
 `
 	if err := os.WriteFile("test.c", []byte(source), 0600); err != nil {
 		t.Fatal(err)
