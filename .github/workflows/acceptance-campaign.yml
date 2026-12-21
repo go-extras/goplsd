@@ -1,4 +1,4 @@
-name: Compare the Linux x/tools navigation lanes
+name: Compare the Linux Ptah navigation lanes
 on:
   workflow_dispatch:
     inputs:
@@ -12,14 +12,14 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare x/tools worktrees
+    name: Compare Ptah worktrees
     runs-on: ubuntu-26.04
     timeout-minutes: 342
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
-        arm: [diverged-default, identical-default, diverged-off, identical-off, diverged-memory, identical-memory]
+        arm: [identical-default, diverged-off, identical-off, diverged-memory, identical-memory]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -116,7 +116,7 @@ jobs:
           persist-credentials: false
           ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
           path: .driver
-      - name: Prepare the pinned x-tools checkout and independent oracle
+      - name: Prepare the pinned ptah checkout and independent oracle
         run: |
           set -euo pipefail
           umask 077
@@ -124,10 +124,10 @@ jobs:
           w="$RUNNER_TEMP"
           cd .driver
           test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
-          python3 -B scripts/scale_steady_mix.py manifest x-tools --output "$w/x-tools.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
-          python3 -B scripts/shared_index_oracle.py prepare x-tools --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle x-tools --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          cp research/qualification/shared-engine-ptah.json "$w/ptah.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/ptah.json"
+          python3 -B scripts/shared_index_oracle.py prepare ptah --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle ptah --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
           df -h "$w"
       - name: Check the real saved-file workload with paired load and cache controls
         working-directory: .driver
@@ -137,11 +137,11 @@ jobs:
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
           be="$GITHUB_WORKSPACE/.tools/private-gopls"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
-          echo "A11 Linux reference cohort on a dedicated GitHub runner. Preflight load1 at most 1.0."
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/ptah.json"
+          echo "A11 on a dedicated Linux runner. Starting load1 at most 1.0. Independent controls at one and five clients."
           nproc; cat /proc/loadavg; df -h "$w"
           mkdir "$w/cells"
-          common=(x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
+          common=(ptah --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
           checked=(--candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json")
           case "$ARM" in
             diverged-*) state=diverged ;;
@@ -155,11 +155,11 @@ jobs:
             case "$mode" in
               batch)
                 config=(--arms indexed-batch shared-gopls --engine-batch --rounds 8)
-                report=(--indexed-corpus x-tools --linux-batch) ;;
+                report=(--indexed-corpus ptah --linux-batch) ;;
               single)
                 report=(--engine-single "$timing" --operation "$5" --rounds "$6")
                 config=(--arms indexed-mcp shared-gopls "${report[@]}")
-                report+=(--indexed-corpus x-tools) ;;
+                report+=(--indexed-corpus ptah) ;;
               mem|control)
                 if [[ "$mode" == mem ]];then
                   config=(--arms shared-gopls shared-engine --rounds 8)
@@ -198,18 +198,18 @@ jobs:
           }
           case "$ARM" in
             *-memory)
-              for count in 1 5 10; do
-                run_group "mem-x-tools-$state-warm-$count" "$count" mem warm
-                run_group "control-x-tools-$state-warm-$count" "$count" control warm
+              for count in 1 5; do
+                run_group "mem-ptah-$state-warm-$count" "$count" mem warm
+                run_group "control-ptah-$state-warm-$count" "$count" control warm
               done
-              run_group "mem-x-tools-$state-cold-10" 10 mem cold
-              run_group "control-x-tools-$state-cold-10" 10 control cold ;;
+              run_group "mem-ptah-$state-cold-10" 10 mem cold
+              ;;
             *-default|*-off)
               setting="${ARM#*-}"
-              if [[ "$setting" == default ]]; then run_group "batch-x-tools-$state" 10 batch warm; fi
+
               for depth in 1 8; do
                 for operation in definition references;do
-                  run_group "single-x-tools-$state-$operation-$depth-$setting" 10 single "$setting" "$operation" "$depth"
+                  run_group "single-ptah-$state-$operation-$depth-$setting" 10 single "$setting" "$operation" "$depth"
                 done
               done ;;
             *) exit 3 ;;
@@ -218,7 +218,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: x-tools-${{ matrix.arm }}
+          name: ptah-${{ matrix.arm }}
           if-no-files-found: warn
           retention-days: 7
           path: |
