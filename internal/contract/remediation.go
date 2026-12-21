@@ -29,7 +29,7 @@ func Remediation(code Code) string {
 	case CodeOverloaded, CodeResourceExhausted:
 		return "Inspect status limits; close idle clients or raise an explicit service budget."
 	case CodeTimeout:
-		return "Inspect load/recovery state and configured deadlines; retry only after the context is ready."
+		return "Check service load, deadlines and access to GOCACHE and GOMODCACHE. Look for an OS access prompt before retrying."
 	default:
 		return "Inspect status and the redacted support bundle; restart only the affected backend shard."
 	}
