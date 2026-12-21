@@ -6,23 +6,23 @@ and the five-second start deadline. A run can meet those checks and still
 miss the completion target, as the .13 build did. Both .16 runs
 use the same archive as the Linux [x/tools comparison](../worktrees-5d6e02e4/x-tools-linux.md).
 
-| Linux amd64, ten worktrees | [`c19d0c7f`](./c19d0c7f.json.gz) | [`7690cf3e`](./7690cf3e.json.gz) | [`022ce56c`](./022ce56c.json.gz) | [`5d6e02e4`](./5d6e02e4.json.gz) | [`5d6e02e4` (repeat)](./5d6e02e4-repeat.json.gz) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Fork suffix | .12 | .13 | .14 | .16 | .16 |
-| Correct operations | 8300 | 8300 | 8300 | 8300 | 8300 |
-| Starts over 5 s late | 123 | 0 | 0 | 41 | 1 |
-| Completion p50, ms | 46.67 | 52.61 | 14.17 | 20.03 | 25.46 |
-| Completion p95, ms | 312.2 | 378.94 | 220.93 | 319.98 | 473.37 |
-| Completion samples over 300 ms | 27 | 41 | 6 | 27 | 50 |
-| Slowest completion, ms | 675.92 | 791.63 | 1156.19 | 1424.98 | 978.71 |
-| Hover p95, ms | 9.19 | 7.53 | 2.47 | 16.49 | 24.09 |
-| Editor diagnostics p95, ms | 824.35 | 447.1 | 459.08 | 861.48 | 840.51 |
-| First workspace attachment, ms | 8486.41 | 7753.49 | 7920.88 | 9206.65 | 8107.73 |
-| Sum of ten attachments, ms | 18804.69 | 18064.7 | 18058.31 | 19595.34 | 18389.9 |
-| Workload CPU, seconds | 1154.32 | 1034.93 | 993.44 | 1057.89 | 1100.48 |
-| Steady PSS, MiB | 6479 | 6078 | 6057 | 5642 | 5871 |
-| Peak PSS during workload, MiB | 7786 | 7183 | 7485 | 7365 | 7089 |
-| Starting load, 1 minute | 1.446 | 1.346 | 1.325 | 0.995 | 1.015 |
+| Linux amd64, ten worktrees | [`c19d0c7f`](./c19d0c7f.json.gz) | [`7690cf3e`](./7690cf3e.json.gz) | [`022ce56c`](./022ce56c.json.gz) | [`5d6e02e4`](./5d6e02e4.json.gz) | [`5d6e02e4` (repeat)](./5d6e02e4-repeat.json.gz) | [`09b45cee`](./09b45cee.json.gz) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fork suffix | .12 | .13 | .14 | .16 | .16 | .18 |
+| Correct operations | 8300 | 8300 | 8300 | 8300 | 8300 | 8300 |
+| Starts over 5 s late | 123 | 0 | 0 | 41 | 1 | 11 |
+| Completion p50, ms | 46.67 | 52.61 | 14.17 | 20.03 | 25.46 | 14.88 |
+| Completion p95, ms | 312.2 | 378.94 | 220.93 | 319.98 | 473.37 | 87.94 |
+| Completion samples over 300 ms | 27 | 41 | 6 | 27 | 50 | 9 |
+| Slowest completion, ms | 675.92 | 791.63 | 1156.19 | 1424.98 | 978.71 | 733.85 |
+| Hover p95, ms | 9.19 | 7.53 | 2.47 | 16.49 | 24.09 | 11.1 |
+| Editor diagnostics p95, ms | 824.35 | 447.1 | 459.08 | 861.48 | 840.51 | 563.28 |
+| First workspace attachment, ms | 8486.41 | 7753.49 | 7920.88 | 9206.65 | 8107.73 | 8318.4 |
+| Sum of ten attachments, ms | 18804.69 | 18064.7 | 18058.31 | 19595.34 | 18389.9 | 16179.06 |
+| Workload CPU, seconds | 1154.32 | 1034.93 | 993.44 | 1057.89 | 1100.48 | 852.34 |
+| Steady PSS, MiB | 6479 | 6078 | 6057 | 5642 | 5871 | 7557 |
+| Peak PSS during workload, MiB | 7786 | 7183 | 7485 | 7365 | 7089 | 10181 |
+| Starting load, 1 minute | 1.446 | 1.346 | 1.325 | 0.995 | 1.015 | 0.621 |
 
 Each column records one ten-minute run of a standalone archive. Ten agents and
 ten editors used ten worktrees of Ptah at
@@ -79,6 +79,16 @@ immediate workspace diagnostics. A type check reuses completed parses inline.
 Other broker changes also landed between the builds. Individual runs cannot
 isolate the contribution of each change or establish the five-pair result
 against shared gopls required by [#341](https://github.com/go-extras/goplsd/issues/341).
+
+The .18 archive at [09b45cee](https://github.com/go-extras/goplsd/commit/09b45cee29c6afce0ebc5de28224d33707103bb8)
+used [b7e31ca3](https://github.com/go-extras/golang-tools/commit/b7e31ca36071c7798ecb161ab7c28e275d062f9c)
+through the same local proxy procedure. Completion p95 fell to 87.94 ms,
+but the workload failed its timing check. All eleven late starts were due
+in the first ten seconds. Three searches took over seven seconds. A symbol
+references request took 9.31 seconds. The next request in that worktree
+started 8.23 seconds late. The [load samples](./09b45cee-load.tsv) record
+zero CPU seconds in other containers throughout the run.
+See [#536](https://github.com/go-extras/goplsd/issues/536) for the initial delay.
 
 ## Recheck the observations
 
