@@ -275,7 +275,10 @@ journal entry requires fresh verification. Repeated checks run at most four
 workers per compiler and join them before returning.
 
 On macOS, the verifier can replay up to four independent Clang
-preprocessing commands at once. Each must have a successful preprocessor
+preprocessing commands at once. As each worker finishes, it takes the
+next action without waiting for a slow peer. A queue holds at most 32
+records representing up to 4 MiB of journal data.
+Each command must have a successful preprocessor
 observation, a single Clang frontend, and a named input, standard input,
 or a distinct cgo preamble in the private directory. Commands that restore
 generated work directories, replay objects, or check link plans remain
