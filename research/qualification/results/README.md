@@ -27,6 +27,11 @@ including the Go module build information and macOS kernel version recorded
 by the harness. See the [reproduction steps](../../../docs/shared-engine-qualification.md#corpora).
 The paired candidate measurements are separate.
 
+The [x/tools editor comparison on macOS](worktrees-macos-x-tools/README.md)
+retains the original and revised ten-worktree trials under both build
+cache conditions, with timings for every attachment and memory for both
+programs.
+
 ## Evidence map
 
 | Workload | Platform | Raw observations | Validated reducer output |
