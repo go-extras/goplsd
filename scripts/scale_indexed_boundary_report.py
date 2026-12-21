@@ -190,6 +190,11 @@ def verify_inputs(raw, oracle_path, backend_manifest):
     source = plan["corpora"][corpus]
     protocol = plan["comparison"]
     profile = plan["profile"]
+    # A vendored workspace discovers go.work in each checkout. Derive
+    # the expected setting from the pinned corpus, never from the run.
+    environment = dict(profile["environment"])
+    if source.get("workspace", False):
+        environment.pop("GOWORK", None)
     answers = scale.read_manifest(oracle_path)
     backend = scale.read_manifest(backend_manifest)
     tools = raw["tools"]
@@ -214,7 +219,7 @@ def verify_inputs(raw, oracle_path, backend_manifest):
         or raw.get("oracleSmoke") is not False
         or raw["indexTests"] != profile["tests"]
         or answers["indexTests"] != profile["tests"]
-        or raw["profile"] != profile["environment"]
+        or raw["profile"] != environment
     ):
         raise ValueError(f"fixture, oracle, profile, and tools must match the frozen {corpus} plan")
     return answers, protocol, source
@@ -248,6 +253,8 @@ def overall_status(result, rows):
 
 def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=None, sha256=None):
     answers, protocol, source = verify_inputs(raw, oracle_path, backend_manifest)
+    if raw.get("workspace", False) is not source.get("workspace", False):
+        raise ValueError("the boundary workspace mode differs from the frozen corpus")
     fixture = raw["fixture"]
     corpus = fixture["corpus"]
     tools = raw["tools"]

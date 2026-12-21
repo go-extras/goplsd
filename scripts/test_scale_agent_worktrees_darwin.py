@@ -378,6 +378,25 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             ):
                 yield args, run
 
+    def test_engine_header_reports_workspace_discovery(self):
+        for workspace in (False, True):
+            with self.subTest(workspace=workspace), self.comparison() as (args, run):
+                args.arms = [agent_scale.benchmark.ENGINE]
+                run.return_value = {"mode": args.arms[0], "attachMs": [1], "warmP50Ms": 1}
+                args.max_reference_load1 = 1.5
+                with (
+                    mock.patch.object(agent_scale.oracle, "query_fixture", return_value={"workspace": workspace}),
+                    mock.patch.object(agent_scale, "executable_record", return_value={"sha256": "a" * 64}),
+                    mock.patch.object(agent_scale.scale, "host_info", return_value={}),
+                ):
+                    agent_scale.evaluate(args)
+                profile = json.loads(args.output.read_text())["analysisProfile"]
+                self.assertEqual(profile["GOMAXPROCS"], "4")
+                if workspace:
+                    self.assertNotIn("GOWORK", profile)
+                else:
+                    self.assertEqual(profile["GOWORK"], "off")
+
     def test_resume_rejects_a_different_operation_and_accepts_older_batch(self):
         with self.comparison() as (args, run):
             agent_scale.evaluate(args)

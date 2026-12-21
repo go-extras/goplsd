@@ -519,8 +519,10 @@ def evaluate(args):
         )
     if engine_run:
         args.broker_sha256 = header["tools"]["broker"]["sha256"]
-        header.update(host=scale.host_info(), analysisProfile=dict(oracle.manifest()["profile"]["environment"],
-                                                                  GOMAXPROCS="4"), oracleSmoke=expected.get("smoke", False),
+        profile = dict(oracle.manifest()["profile"]["environment"], GOMAXPROCS="4")
+        if args.workspace:
+            profile.pop("GOWORK", None)
+        header.update(host=scale.host_info(), analysisProfile=profile, oracleSmoke=expected.get("smoke", False),
                       maxReferenceLoad1Before=args.max_reference_load1)
     if args.worktree_state == "diverged":
         header["divergedChanges"] = oracle.diverged_changes(args.corpus, args.contexts)

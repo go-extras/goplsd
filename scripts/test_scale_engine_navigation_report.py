@@ -54,7 +54,9 @@ class NavigationTests(unittest.TestCase):
             pin = oracle_driver.engine_manifest(corpus)
             protocol = oracle_driver.qualification_protocol(pin)
             source = protocol["corpora"][corpus]
-            original["profile"] = protocol["profile"]["environment"]
+            original["profile"] = dict(protocol["profile"]["environment"])
+            if corpus == "kubernetes":
+                del original["profile"]["GOWORK"]
             digest = hashlib.sha256(oracle_driver.engine_manifest_bytes(pin)).hexdigest()
             original["fixture"].update(corpus=corpus, revision=source["revision"], manifestSHA256=digest)
             pairs = [{"definition": [[query["file"], 1, 0, 1, 4]], "references": []} for query in source["queries"]]
@@ -436,6 +438,13 @@ class NavigationTests(unittest.TestCase):
                     budgets = Path(directory) / "engine-budgets"
                     budgets.mkdir()
                     raw, inputs = self.recording(mac, corpus)
+                    wrong = dict(raw["analysisProfile"])
+                    if corpus == "kubernetes":
+                        wrong["GOWORK"] = "off"
+                    else:
+                        del wrong["GOWORK"]
+                    with self.assertRaisesRegex(ValueError, "frozen " + corpus):
+                        report.qualify(dict(raw, analysisProfile=wrong), *inputs)
                     with mock.patch.object(engine_corpus_budget, "BUDGETS", budgets):
                         result = report.qualify(raw, *inputs)
                         self.assertEqual(result["status"], "BLOCKED")
