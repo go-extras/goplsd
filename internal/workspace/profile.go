@@ -249,7 +249,7 @@ func (r *Resolver) cachedProfileEvidence(ctx context.Context, key, root string, 
 		case <-ctx.Done():
 			return profileResolution{}, ctx.Err()
 		}
-		if entry.err == nil && entry.result.sdk != nil && entry.result.sdk.sameInputs(ctx) {
+		if entry.err == nil && entry.result.sdk != nil && hasSDKTools(entry.result.sdk.root) && entry.result.sdk.sameInputs(ctx) {
 			r.profileEvidenceHits.Add(1)
 			result := cloneProfileResolution(entry.result)
 			result.effective["GOMOD"] = filepath.Join(root, "go.mod")

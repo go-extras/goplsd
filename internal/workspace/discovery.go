@@ -87,6 +87,38 @@ func (r *Resolver) DiscoverContaining(ctx context.Context, p project.Project, ta
 	}), nil
 }
 
+// RoutingRoots lists the physical roots that may serve a session. A routing
+// check needs every ancestor, while checkout resolution needs the deepest
+// ancestor and its descendants. Never infer one list from the other.
+func (r *Resolver) RoutingRoots(ctx context.Context, p project.Project, target, profile string) ([]string, error) {
+	if profile == "" {
+		profile = p.DefaultProfile
+	}
+	configured := p.Profiles[profile]
+	reuse := p.Discovery == "git" && configured.CGO == "0" && configured.GOWORK == "off"
+	var found []Checkout
+	if reuse {
+		found, _ = r.cachedGitContaining(ctx, p, target)
+	}
+	if found == nil {
+		var err error
+		found, err = r.DiscoverContaining(ctx, p, target)
+		if err != nil {
+			return nil, err
+		}
+		// Prime only a direct, unambiguous checkout. Capture itself compares
+		// the projected exclusion boundaries with the list returned by Git.
+		if reuse && len(found) == 1 && found[0].Root == target && found[0].GitDirectory != "" {
+			r.captureGitEvidence(ctx, p, target, found)
+		}
+	}
+	roots := make([]string, len(found))
+	for i := range found {
+		roots[i] = found[i].Root
+	}
+	return roots, nil
+}
+
 type checkoutScope struct {
 	target        string
 	includeNested bool // Resolution also needs the selected checkout's exclusion boundaries.

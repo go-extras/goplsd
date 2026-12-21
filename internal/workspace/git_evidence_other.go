@@ -20,6 +20,10 @@ func (r *Resolver) cachedGitCheckouts(context.Context, project.Project, string) 
 	return nil, false
 }
 
+func (r *Resolver) cachedGitContaining(context.Context, project.Project, string) ([]Checkout, bool) {
+	return nil, false
+}
+
 func (*gitEvidence) checkouts(context.Context, project.Project, string) ([]Checkout, bool) {
 	return nil, false
 }
