@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 from unittest import mock
@@ -879,6 +880,34 @@ class WorkerTests(unittest.TestCase):
             soak.overlays.Agent = original
         self.assertEqual(len(clients), 1)
         self.assertTrue(clients[0].closed)
+
+    def test_a_failed_recovery_keeps_the_refusal_and_labels_the_next_event(self):
+        worker, clients, fake = self.attaching(["unavailable_root", None])
+        worker.soak.stop = threading.Event()
+        worker.next_query = lambda: ("query", "definition")
+        worker.navigate = lambda *_: worker.call("goplsd_index_definition", {})
+        with mock.patch.object(soak.overlays, "Agent", fake):
+            worker.recover()
+            self.assertIsNone(worker.agent)
+            started = time.monotonic()
+            worker.run([(0, "query")], started, started + 30)
+        ledger = worker.soak.ledger
+        self.assertEqual([(row["kind"], row["category"]) for row in ledger.failures],
+                         [("recover", "refusal"), ("query", "refusal")])
+        self.assertIn("unavailable_root", ledger.failures[0]["detail"])
+        self.assertIn("not attached", ledger.failures[1]["detail"])
+        self.assertEqual([row[4] for row in ledger.events], ["refusal"])
+        self.assertEqual((worker.executed, worker.planned), (1, 1))
+        self.assertTrue(clients[0].closed)
+        self.assertIs(worker.agent, clients[1])
+
+    def test_a_closed_agent_stream_is_still_a_crash(self):
+        worker, _, _ = self.attaching([])
+        worker.agent = mock.Mock()
+        worker.agent.tool.return_value = (("closed", None, None), True)
+        with self.assertRaisesRegex(soak.Unexpected, "stream closed") as raised:
+            worker.call("goplsd_index_definition", {})
+        self.assertEqual(raised.exception.category, "crash")
 
     def test_a_failed_branch_check_returns_the_worktree_to_the_base(self):
         worker, _, _ = self.attaching([])

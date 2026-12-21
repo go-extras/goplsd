@@ -795,6 +795,10 @@ class Worker:
 
     def call(self, name, arguments):
         """Send one tool call; return (kind, code, result, elapsed ms). A closed stream is a crash."""
+        if self.agent is None:
+            # A previous recovery could not attach. Fail this call and let
+            # the event loop recover for the next event without retrying it.
+            raise Unexpected("refusal", f"{name} was not sent because the {self.cohort} agent is not attached")
         started = time.monotonic()
         (kind, code, result), closed = self.agent.tool(name, arguments, REQUEST_SECONDS)
         elapsed = (time.monotonic() - started) * 1000
@@ -1009,6 +1013,8 @@ class Worker:
         self.identity = None
         try:
             self.attach()
+        except Unexpected as error:
+            self.soak.ledger.fail(error.category, self.index, "recover", str(error))
         except Exception as error:  # recorded; the next event reports the state again.
             self.soak.ledger.fail("crash", self.index, "recover", scale.failure_reason(error))
 
