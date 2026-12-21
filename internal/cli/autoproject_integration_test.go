@@ -61,10 +61,30 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c.Assert(match, qt.IsNotNil)
 	c.Check(match.Discovery, qt.Equals, "none")
 	c.Check(match.Revision, qt.Equals, uint64(1))
+
+	// A new, incomplete project must keep its own identity even when a
+	// different, healthy module is already available in the same service.
+	missing := filepath.Join(home, "incomplete")
+	c.Assert(os.Mkdir(missing, 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(missing, "go.mod"), []byte("module example.test/incomplete\n\ngo 1.26.11\n\nrequire example.test/missing v1.0.0\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(missing, "app.go"), []byte("package app\nimport _ \"example.test/missing\"\n"), 0o600), qt.IsNil)
+	t.Chdir(missing)
+	broken := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+	broker := broken.connect(t, ctx)
+	checkAutomaticStatus(t, ctx, broker, "degraded", "module_inputs_unavailable")
+	catalog, err := broker.ListTools(ctx, nil)
+	c.Assert(err, qt.IsNil)
+	for _, tool := range catalog.Tools {
+		c.Check(tool.Name, qt.Not(qt.Equals), "go_workspace")
+	}
+	c.Assert(broker.Close(), qt.IsNil)
+	broken.wait(t)
+
 	// Launching outside a Go project retains explicit broker tools only.
 	t.Chdir(home)
 	outside := startAutomaticCLI(t, ctx, runtimeDir, sdk)
 	client := outside.connect(t, ctx)
+	checkAutomaticStatus(t, ctx, client, "inactive")
 	tools, err := client.ListTools(ctx, nil)
 	c.Assert(err, qt.IsNil)
 	var names []string
@@ -76,6 +96,19 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c.Check(names, qt.Not(qt.Contains), "go_workspace")
 	c.Assert(client.Close(), qt.IsNil)
 	outside.wait(t)
+}
+
+func checkAutomaticStatus(t *testing.T, ctx context.Context, client *mcp.ClientSession, expected ...string) {
+	t.Helper()
+	c := qt.New(t)
+	res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_workspace_status", Arguments: map[string]any{}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(res.IsError, qt.IsFalse)
+	data, err := json.Marshal(res.Content)
+	c.Assert(err, qt.IsNil)
+	for _, want := range expected {
+		c.Check(string(data), qt.Contains, want)
+	}
 }
 
 type automaticLauncher struct {
@@ -97,7 +130,7 @@ func startAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk string
 	done := make(chan int, 1)
 	var stderr strings.Builder
 	go func() {
-		code := runNativeCLI(ctx, []string{"mcp", "--auto-project", "--multi", "--prepare-public", "--go", sdk, "--runtime-dir", runtimeDir}, in, out, &stderr, version.Info{})
+		code := runNativeCLI(ctx, []string{"mcp", "--auto-project", "--multi", "--resilient", "--prepare-public", "--go", sdk, "--runtime-dir", runtimeDir}, in, out, &stderr, version.Info{})
 		if err := out.Close(); err != nil {
 			code = 1
 		}

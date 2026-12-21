@@ -1,7 +1,7 @@
 {
   "automatic": {
     "command": "/absolute/path/to/goplsd",
-    "args": ["mcp", "--auto-project", "--multi"]
+    "args": ["mcp", "--auto-project", "--multi", "--resilient"]
   },
   "savedFiles": {
     "command": "/absolute/path/to/goplsd",

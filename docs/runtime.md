@@ -116,7 +116,7 @@ in every repository. Start the service first. The launcher registers a
 missing project on its first use.
 
 ```sh
-goplsd mcp --auto-project --multi
+goplsd mcp --auto-project --multi --resilient
 ```
 
 The launcher resolves its own startup directory before reading any MCP
@@ -134,7 +134,9 @@ Automatic registrations persist under `project list` with discovery set to
 profile. The launcher preserves existing registrations and never takes
 registration paths from a tool call or the MCP roots list. With `--multi`
 and no clear choice, use `goplsd_contexts` and `goplsd_dispatch` to select
-an existing context. Without `--multi`, ambiguous or absent projects stop
+an existing context. With [`--resilient`](#keep-the-connection-open-during-a-load-failure),
+call `goplsd_workspace_status` for the reason a selected project did not
+load. Without `--multi`, ambiguous or absent projects stop
 the launcher. For a fixed project or a nondefault profile, use an explicit
 selection instead of `--auto-project`.
 
@@ -145,7 +147,7 @@ cold module cache on startup, add a separate flag and use the same Go SDK
 and cache settings as the service.
 
 ```sh
-goplsd mcp --auto-project --multi --prepare-public --go /absolute/path/to/go
+goplsd mcp --auto-project --multi --resilient --prepare-public --go /absolute/path/to/go
 ```
 
 Only enable this for trusted projects whose public dependency names and
