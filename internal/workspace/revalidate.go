@@ -182,6 +182,8 @@ func (r *Resolver) Revalidate(ctx context.Context, p project.Project, previous C
 	resolve := r.Resolve
 	if previous.indexedWorkspace {
 		resolve = r.ResolveIndexed
+	} else if previous.sessionInputs {
+		resolve = r.ResolveSession
 	}
 	resolved, err := resolve(ctx, p, previous.Root, previous.Profile.Name, backend)
 	if err != nil {

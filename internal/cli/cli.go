@@ -56,6 +56,7 @@ Commands:
 Common flags: --runtime-dir PATH --json
 MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi | --indexed | --hybrid
 Use mcp --multi --resilient to diagnose and retry a failed workspace attachment.
+Automatic MCP: mcp --auto-project [--multi] [--prepare-public --go PATH]
 LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
 serve uses the embedded gopls core and shares package analysis by default.
 --share-packages=false isolates analysis. --backend PATH --backend-manifest PATH
@@ -80,6 +81,7 @@ type options struct {
 	noArtifactStore, embedded, sharePackages                                                                    bool
 	json, multi, indexed, hybrid, includePaths                                                                  bool
 	resilient                                                                                                   bool
+	autoProject, preparePublic                                                                                  bool
 	revision                                                                                                    uint64
 	maxInventoryBytes                                                                                           int64
 	offset, limit, maxBackends, maxContexts, maxInitializing, maxPending, maxConcurrent, maxFiles               int
@@ -183,6 +185,11 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		request.Config = &config
 	}
 	if operation == "mcp" || operation == "lsp" {
+		if opt.autoProject {
+			if err := autoProject(ctx, opt, &request.Selection, stderr); err != nil {
+				return fail(stderr, err, exitFailure)
+			}
+		}
 		if err := attach(ctx, opt.runtimeDir, request, stdin, stdout); err != nil {
 			return fail(stderr, err, exitFailure)
 		}
@@ -292,6 +299,8 @@ func parse(operation string, args []string) (options, error) {
 	fs.BoolVar(&opt.multi, "multi", false, "enable explicit multi-context broker tools")
 	if operation == "mcp" {
 		fs.BoolVar(&opt.resilient, "resilient", false, "retain broker tools if the selected workspace cannot load")
+		fs.BoolVar(&opt.autoProject, "auto-project", false, "select and register the launch directory's Go project")
+		fs.BoolVar(&opt.preparePublic, "prepare-public", false, "cache missing checksum-pinned public modules before automatic selection")
 	}
 	fs.BoolVar(&opt.indexed, "indexed", false, "select saved-file semantic index tools")
 	fs.BoolVar(&opt.hybrid, "hybrid", false, "select saved-file index and native navigation tools")
@@ -343,6 +352,12 @@ func parse(operation string, args []string) (options, error) {
 	}
 	if opt.resilient && !opt.multi {
 		return opt, errors.New("--resilient requires --multi")
+	}
+	if opt.autoProject && (opt.root != "" || opt.contextID != "" || opt.editorSession != "" || opt.profile != "") {
+		return opt, errors.New("--auto-project cannot be combined with --root, --context, --editor-session or --profile")
+	}
+	if opt.preparePublic && !opt.autoProject {
+		return opt, errors.New("--prepare-public requires --auto-project")
 	}
 	if opt.contextID != "" && (opt.root != "" || opt.profile != "") {
 		return opt, errors.New("--context cannot be combined with --root or --profile")

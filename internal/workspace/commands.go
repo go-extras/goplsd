@@ -98,6 +98,23 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return b.buffer.Write(p)
 }
 
+// Go list -m writes one warning per unmatched module pattern, even on
+// success. Allow the pattern and a bounded prefix and suffix for each
+// such line. Other commands keep their ordinary diagnostic limit.
+func diagnosticLimit(arguments []string) int {
+	const base = 8 << 10
+	if len(arguments) < 3 || arguments[0] != "list" || arguments[1] != "-m" {
+		return base
+	}
+	extra := 0
+	for i := len(arguments) - 1; i >= 2 && strings.HasSuffix(arguments[i], "/..."); i-- {
+		extra += len(arguments[i]) + 64
+	}
+	// With 16 KiB of pattern arguments, even a list of the shortest
+	// module names (a.b/...) fits the warning cap on Go 1.27.
+	return base + min(extra, 128<<10)
+}
+
 func runCommand(parent context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
@@ -105,7 +122,7 @@ func runCommand(parent context.Context, executable, directory string, environmen
 	cmd := exec.CommandContext(ctx, executable, arguments...)
 	cmd.Dir, cmd.Env = directory, append([]string{}, environment...)
 	cmd.WaitDelay = time.Second
-	stdout, stderr := &boundedBuffer{limit: commandLimit}, &boundedBuffer{limit: 8192}
+	stdout, stderr := &boundedBuffer{limit: commandLimit}, &boundedBuffer{limit: diagnosticLimit(arguments)}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := golaunch.Run(ctx, cmd); err != nil {
 		if ctx.Err() != nil {

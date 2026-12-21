@@ -44,11 +44,19 @@ them. Bare records are inspectable but cannot become editable checkouts. Detache
 locked and prunable states are descriptive: discovery does not repair, prune,
 remove or check out anything.
 
-On supported Darwin layouts, the resolver captures a bounded proof of the Git
+On supported macOS and Linux layouts, the resolver captures a bounded proof of the Git
 configuration, common directory, worktree registry, and selected binding during
 attach. Warm routing re-reads those files through the built-in Go reader and
 starts no system Git subprocess while the proof matches. A changed proof or an
 unfamiliar layout returns to ordinary Git discovery instead of guessing.
+
+An editor or native MCP client with explicit `gowork: "off"` and `cgo: "0"`
+can use these checks during attachment. Routing still considers all containing
+checkouts. Resolution selects the deepest one and excludes nested checkouts.
+For a regular root `go.mod` and a verified direct SDK, the resolver can reuse
+the Go environment while the executable, SDK defaults, target and profile
+inputs match. It still reads the current module declarations, checks local
+replacements and selects the vendor mode on each validation.
 
 The common Git directory is a repository grouping key. A checkout ID additionally
 depends on physical directory and Git metadata identities. Linux uses device,

@@ -3,10 +3,21 @@ package workspace
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 )
+
+func TestModuleDiagnosticBudget(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	const base = 8 << 10
+	c.Assert(diagnosticLimit([]string{"list", "./..."}), qt.Equals, base)
+	c.Assert(diagnosticLimit([]string{"list", "-m", "-json", "all"}), qt.Equals, base)
+	c.Assert(diagnosticLimit([]string{"list", "-m", "a.b/...", "c.d/..."}), qt.Equals, base+2*(64+len("a.b/...")))
+	c.Assert(diagnosticLimit([]string{"list", "-m", strings.Repeat("x", 1<<20) + "/..."}), qt.Equals, base+(128<<10))
+}
 
 func TestCommandPipeCollectionEnforcesBothOutputBudgets(t *testing.T) {
 	t.Parallel()

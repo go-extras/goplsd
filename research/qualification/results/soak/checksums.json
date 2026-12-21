@@ -1,0 +1,31 @@
+{
+  "publicSHA256": {
+    "darwin-arm64-default-blocked.json.gz": "ce5ddd86bf37e108aea3aad1542a40f3828a4b83b27d8aa0e4009a064cf23336",
+    "darwin-arm64-default-envelope.json": "c4ede9005b1c2005076794de8d0e31a9213303aad3c7bc3d3251a28b53f8e744",
+    "darwin-arm64-default-reference.json.gz": "28c8f7b773e25e3da574b21af92e3ccf7ece9a80663556470ce351d550b8a728",
+    "darwin-arm64-default-verification.json.gz": "ba3f069f4790a97aa025c60dbd9cde7abcd982ce5ea7de61feb62f412f7907ac",
+    "darwin-arm64-memory-envelope.json": "038fd882046a50474a84b0fb19f0325e479d03a55f421600d9d7038abc2cc9c1",
+    "darwin-arm64-memory-reference-failed.json.gz": "dab6323de48a9a312e811513fd73ba06a684cf8b1aa8ee592b4180fb33fd181f",
+    "darwin-arm64-memory-reference.json.gz": "1a0ba954183b9785e2365a7b97bc56f886c6a1a9fd75c7ba594600b880c2e0a7",
+    "darwin-arm64-memory-verification.json.gz": "5e59931d0a9842efc6cf6e8c1b4dffc5c2b9d70b2a4d6cec480352e61fa37fb5",
+    "inputs.json": "7c44030e0be0d85c66f76f2c562ded21dd9e96dc1245af168b96e3a02cc864a3",
+    "linux-amd64-default-envelope.json": "9dcd7cff216bf345ceaa84d896da41937ea6037aa27eace80ae15955deae9bf8",
+    "linux-amd64-default-reference.json.gz": "2a1b00cec92069b73bad517731a27d581ca7f86138e5d22da574c2d19302c1d9",
+    "linux-amd64-default-verification.json.gz": "453673465882b5e7c4894d4cabbf425af1fb801102aeffcf19fd37a7811d4d64",
+    "linux-amd64-memory-envelope.json": "0f5c111933249684553fba5c50a65af1aef0cf0ed319deaf1ba5a4cdf7be7eee",
+    "linux-amd64-memory-reference.json.gz": "69a338a886d8c2bdfaf8ba5ee8e27995b676f02e1fc931c12f2d472ab6c5703f",
+    "linux-amd64-memory-verification.json.gz": "89bc6fdacb34d4b8d74bac5dcfca61a1a9ce9fc9f7bc533fda7fa0d753af4ca9"
+  },
+  "sourceSHA256": {
+    "darwin-arm64-default-blocked.json.gz": "75fb4893d05436c925f59f36e0330c11e66e26ce81499f4819a60ab1956bc79b",
+    "darwin-arm64-default-reference.json.gz": "cfc2f8c78d0a909d0daef1843b91b1c37c4a7a997cb3b8a36b31dee33e299f83",
+    "darwin-arm64-default-verification.json.gz": "b4c22e4d9bbbd2ee3e8e7f35bb2f2ae9a3c4de17d7ddbfff47a6b815f7935b72",
+    "darwin-arm64-memory-reference-failed.json.gz": "8a7e7589bfee5176c97903fc8f026b48f6d6d0e20006c397a707f4d66a51b283",
+    "darwin-arm64-memory-reference.json.gz": "9de87b14274167341db7ba1ddd23540ae8d39a5837561b4ccc67ee1cab1d6128",
+    "darwin-arm64-memory-verification.json.gz": "14cff53bf5a51021f784611edf8f145bc9ad2fea8e9b423869be29edcdf97044",
+    "linux-amd64-default-reference.json.gz": "1b7c0cb21400dfe77b6252a7638f1997bf44759ceaef72bfd0996278429f88fe",
+    "linux-amd64-default-verification.json.gz": "224d3b26a65825c8936ea14d0f106ed5c3173d91f96f50a0721749fa13377b0c",
+    "linux-amd64-memory-reference.json.gz": "96c60a38e76a8827badb313d20cee1abefc399f0e9b208f6e4ee22ede523e2d8",
+    "linux-amd64-memory-verification.json.gz": "fb493bbee3b1c4ea5957727874458183a45ac70c3e0b930ea4b9c67062f01fc8"
+  }
+}

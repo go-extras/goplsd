@@ -42,18 +42,32 @@ type workFile struct {
 	Go      string
 }
 
+type resolutionMode uint8
+
+const (
+	resolveFresh resolutionMode = iota
+	resolveSession
+	resolveIndexed
+)
+
 // Resolve selects a checkout and Go build without creating contexts, downloading
 // modules/toolchains, changing process globals, or rewriting Go configuration.
 func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profileName, backendIdentity string) (Context, error) {
-	return r.resolve(ctx, p, root, profileName, backendIdentity, false)
+	return r.resolve(ctx, p, root, profileName, backendIdentity, resolveFresh)
+}
+
+// ResolveSession can reuse verified Git and Go command inputs during admission.
+// Each check still resolves the module graph and reads the current declarations.
+func (r *Resolver) ResolveSession(ctx context.Context, p project.Project, root, profileName, backendIdentity string) (Context, error) {
+	return r.resolve(ctx, p, root, profileName, backendIdentity, resolveSession)
 }
 
 // ResolveIndexed can retain evidence for repeated checks of a bound build.
 func (r *Resolver) ResolveIndexed(ctx context.Context, p project.Project, root, profileName, backendIdentity string) (Context, error) {
-	return r.resolve(ctx, p, root, profileName, backendIdentity, true)
+	return r.resolve(ctx, p, root, profileName, backendIdentity, resolveIndexed)
 }
 
-func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profileName, backendIdentity string, retainEvidence bool) (Context, error) {
+func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profileName, backendIdentity string, strategy resolutionMode) (Context, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	config, err := project.ValidateStored(p.Config)
@@ -75,10 +89,17 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	if err != nil || !info.IsDir() {
 		return Context{}, failure(contract.CodeUnavailableRoot, err)
 	}
+	if profileName == "" {
+		profileName = config.DefaultProfile
+	}
+	configured, ok := config.Profiles[profileName]
+	retainEvidence := strategy == resolveIndexed
+	sessionInputs := strategy == resolveSession && configured.CGO == "0" && configured.GOWORK == "off"
 	var checkouts []Checkout
-	if retainEvidence {
+	if (retainEvidence || sessionInputs) && p.Discovery == "git" {
 		checkouts, _ = r.cachedGitCheckouts(ctx, p, root)
 	}
+	discovered := checkouts == nil
 	if checkouts == nil {
 		checkouts, err = r.discover(ctx, p, checkoutScope{target: root, includeNested: true})
 		if err != nil {
@@ -89,20 +110,25 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	if selected == nil || !selected.Available {
 		return Context{}, failure(contract.CodeUnavailableRoot, nil)
 	}
-	if profileName == "" {
-		profileName = config.DefaultProfile
-	}
-	configured, ok := config.Profiles[profileName]
 	if !ok {
 		return Context{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
-	build, err := r.resolveProfile(ctx, root, profileName, backendIdentity, configured, retainEvidence)
+	build, err := r.resolveProfile(ctx, root, profileName, backendIdentity, configured, retainEvidence || sessionInputs)
 	if err != nil {
 		return Context{}, err
 	}
 	profile, effective, sdk := build.profile, build.effective, build.sdk
 	resolved := Context{ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile,
 		EditRoots: []string{selected.Root}, registrationDigest: configDigest(p.Config), registrationRoot: p.ResolvedRoot}
+	if sessionInputs {
+		resolved.sessionInputs = true
+		if discovered && p.Discovery == "git" && selected.GitDirectory != "" {
+			r.captureGitEvidence(ctx, p, root, checkouts)
+		}
+		// Native sessions have no index manager to observe declarations.
+		// Never give them the indexed binding's revalidation shortcut.
+		sdk = nil
+	}
 	if sdk != nil {
 		resolved.directGo = sdk.version
 	}
@@ -195,13 +221,13 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		return Context{}, failure(contract.CodeWorkspaceLoadFailed, errors.New("workspace repeats a module directory"))
 	}
 	seenModules := map[string]string{}
-	hasLocalReplacements := false
+	var replacementModules []string
 	// replacementPaths are the directories that go.work and go.mod name for
 	// local replacements, selected or not.
 	var replacementPaths []string
 	for _, replacement := range workspaceReplacements {
 		if replacement.New.Version == "" {
-			hasLocalReplacements = true
+			replacementModules = append(replacementModules, replacement.Old.Path)
 			path := filepath.FromSlash(replacement.New.Path)
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(workspaceDirectory, path)
@@ -238,7 +264,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		auxiliaryPaths = append(auxiliaryPaths, filepath.Join(moduleRoot, "go.sum"))
 		for _, replacement := range module.Replace {
 			if replacement.New.Version == "" {
-				hasLocalReplacements = true
+				replacementModules = append(replacementModules, replacement.Old.Path)
 				path := filepath.FromSlash(replacement.New.Path)
 				if !filepath.IsAbs(path) {
 					path = filepath.Join(moduleRoot, path)
@@ -277,8 +303,8 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 			resolved.VendorRoot = vendor
 			resolved.SourceRoots = append(resolved.SourceRoots, vendor)
 		}
-	} else if hasLocalReplacements {
-		localReplacements, err = r.selectedLocalReplacements(ctx, resolved.Profile, root)
+	} else if len(replacementModules) > 0 {
+		localReplacements, err = r.selectedLocalReplacements(ctx, resolved.Profile, root, replacementModules)
 		if err != nil {
 			return Context{}, err
 		}
@@ -299,11 +325,11 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		resolved.ConfigurationFiles = append(resolved.ConfigurationFiles, goMod)
 		auxiliaryPaths = append(auxiliaryPaths, filepath.Join(path, "go.sum"))
 	}
-	if hasLocalReplacements && moduleMode != "vendor" {
+	if len(replacementModules) > 0 && moduleMode != "vendor" {
 		// The first query discovers declarations whose paths were not known in
 		// advance. Once their digests are pinned, repeat selection inside the
 		// before/final-digest interval to reject a graph changed by that gap.
-		again, err := r.selectedLocalReplacements(ctx, resolved.Profile, root)
+		again, err := r.selectedLocalReplacements(ctx, resolved.Profile, root, replacementModules)
 		if err != nil {
 			return Context{}, failure(contract.CodeNotReady, err)
 		}

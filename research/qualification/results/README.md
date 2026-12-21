@@ -16,6 +16,14 @@ Filesystem caches are uncontrolled. The idle macOS batch retest enforces
 a starting load limit before each observation. Other workloads may run
 without a load limit. Raw files retain incomplete and failed observations.
 
+## Mixed-project soak for #256
+
+The [A16 report](soak/README.md) covers ten agents and a live editor
+working on Kubernetes, Ptah, etcd and Tailscale. Each Linux amd64 and
+macOS arm64 store mode has its own reference, limits and verification.
+The report includes the two earlier incomplete or failed attempts and
+the start delays observed during the Linux runs.
+
 ## Shared-engine baseline calibrations for #251
 
 The [eight compressed recordings](calibration-251/) support the four
@@ -26,6 +34,11 @@ boundary scenarios. These files preserve the original bytes after decompression,
 including the Go module build information and macOS kernel version recorded
 by the harness. See the [reproduction steps](../../../docs/shared-engine-qualification.md#corpora).
 The paired candidate measurements are separate.
+
+The [x/tools editor comparison on macOS](worktrees-macos-x-tools/README.md)
+retains the original and revised ten-worktree trials under both build
+cache conditions, with timings for every attachment and memory for both
+programs.
 
 ## Kubernetes on Linux
 

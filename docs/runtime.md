@@ -109,6 +109,78 @@ A failure after registry replacement also retains the published result;
 failed. Do not retry that operation using its old revision: read current state
 first. These outcomes are visible in both JSON and human-readable CLI output.
 
+## Automatic project selection
+
+For a client that starts in a trusted checkout, use the same local command
+in every repository. Start the service first. The launcher registers a
+missing project on its first use.
+
+```sh
+goplsd mcp --auto-project --multi --resilient
+```
+
+The launcher resolves its own startup directory before reading any MCP
+messages. It selects a containing `go.work` or the nearest `go.mod`, stopping
+at a Git checkout boundary, the home directory or the filesystem root.
+If the active profile sets `gowork` to `off`, automatic mode selects the
+nearest module. Otherwise, when a workspace leaves out the launch module,
+the launcher declines to select the other members. This also applies when
+`go.work` and `go.mod` share a directory.
+When started at a checkout root with neither file, it can select one
+unambiguous module or workspace in an immediate child. This check reads
+at most 257 entries and declines directories with more than 256. It skips
+hidden directories, nested checkouts, `node_modules`, `vendor` and `testdata`.
+Start in the intended module if you have several. A later `cd` in a shell
+does not move the connection.
+
+Automatic registrations persist under `project list` with discovery set to
+`none`. A linked worktree covered by a Git registration uses that project's
+profile. If discovery cannot establish a linked worktree's owner, the
+launcher leaves it unregistered. With `--multi` the broker tools remain
+available. Check `project list` and Git discovery before reconnecting.
+The launcher preserves existing registrations and never takes
+registration paths from a tool call or the MCP roots list. With `--multi`
+and no clear choice, use `goplsd_contexts` and `goplsd_dispatch` to select
+an existing context. With [`--resilient`](#keep-the-connection-open-during-a-load-failure),
+call `goplsd_workspace_status` for the reason a selected project did not
+load. Without `--multi`, ambiguous or absent projects stop
+the launcher. For a fixed project or a nondefault profile, use an explicit
+selection instead of `--auto-project`.
+
+### Optional public dependency preparation
+
+The service operates offline. To let the **local launcher** populate a
+cold module cache on startup, add a separate flag and use the same Go SDK
+and cache settings as the service.
+
+```sh
+goplsd mcp --auto-project --multi --resilient --prepare-public --go /absolute/path/to/go
+```
+
+Only enable this for trusted projects whose public dependency names and
+versions may be sent to `proxy.golang.org`. Configure `GOPRIVATE` first.
+The launcher consults Go's effective `GOPRIVATE`, `GONOPROXY` and `GONOSUMDB`
+settings, including those from `go env -w`. Service startup captures
+the SDK's cache paths before it sets `GOENV=off` for analysis. Use the
+same `GOMODCACHE` for the launcher and the service. After changing cache
+paths, restart the foreground service or run `daemon update` for a managed
+installation. Inconclusive checkout discovery disables public preparation.
+The launcher considers requirements with both archive and `go.mod` hashes
+in `go.sum` or `go.work.sum`. It downloads at most 128 missing modules in
+a private temporary module, verifies both checksums, and allows one minute.
+There is no direct VCS fallback. The launcher never runs a download in your
+checkout. Remote requests cannot trigger another preparation.
+
+Preparation skips workspace members, replacements, vendored projects,
+unrecognized hosts and profiles with custom cache or privacy settings.
+The supported public hosts are `github.com`, `golang.org`, `google.golang.org`,
+`gopkg.in`, `go.opentelemetry.io`, `go.uber.org`, `charm.land`, `modernc.org`,
+`go.mongodb.org`, `k8s.io`, `sigs.k8s.io`, `mvdan.cc`, `honnef.co` and
+`cloud.google.com`. If preparation fails, the launcher reports the problem
+on stderr and tries the original project offline. Run `goplsd doctor --root
+/absolute/path/to/repo` for the load verdict. Use your normal project
+workflow for private, unavailable or unpinned dependencies.
+
 ## MCP launcher
 
 Configure an MCP client with a command and arguments:
@@ -539,6 +611,15 @@ For a registered project, enable recovery with
 same version of the service and launcher. An ordinary `--multi --root`
 connection still fails initialization if its primary project cannot load.
 
+The first resilient attachment, including the native initialization reply,
+gets up to 30 seconds or half the remaining MCP initialization time, whichever
+is shorter. This leaves time to return the broker tools if the workspace
+times out. The host still needs to allow time for startup. Disconnecting or
+canceling initialization cancels the attempt. A late attachment is released.
+If the operating system takes time to stop a canceled operation, the status
+tool reports that the first load is still stopping. Explicit dispatch stays
+available. Retry the original workspace once that message clears.
+
 With recovery enabled, missing module inputs, missing workspace checksums,
 inventory limits and other recoverable load errors leave the broker available.
 The session advertises `goplsd_workspace_status`, `goplsd_contexts`,
@@ -564,6 +645,11 @@ edit project files. A successful retry sends `notifications/tools/list_changed`.
 Clients that cache the original catalog can still use `goplsd_dispatch`.
 If the service is unreachable or the selection itself is invalid, fix the
 connection or configuration and reconnect.
+
+For `timeout`, check service load and [access to the Go caches](install.md#cache-access-at-login).
+For example, macOS can wait for a decision about a removable volume while
+the service already accepts control requests. A timeout alone cannot tell
+you which operation was slow.
 
 ## Profiles and dependency scope
 
@@ -617,6 +703,13 @@ startup through shutdown. A missing file starts as an empty copy. If the Go
 command needs to add a checksum, attachment reports `workspace_checksum_missing`
 and leaves the original file alone. Restore the required checksums with your
 usual project tooling and retry.
+
+When a workspace declares local replacements, the resolver asks the Go SDK
+which of those modules the build selects. It uses a module pattern for each
+replacement path so that caching unrelated modules for another project does
+not trigger a checksum update. The patterns also match nested modules under
+the same prefix. For unusual paths or an oversized argument list, the resolver
+uses the full module listing. Both queries keep the same read-only guard.
 
 The managed runtime uses `fileWatcher: off`; the broker owns watch registrations
 and disk observation. Explicitly enabling gopls's server-side watcher is rejected

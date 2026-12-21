@@ -371,15 +371,15 @@ func (s *Service) selectResolution(ctx context.Context, selection bridge.Selecti
 	}
 	var candidates []candidate
 	for _, p := range projects {
-		checkouts, err := s.resolver.DiscoverContaining(ctx, p, canonical)
+		roots, err := s.resolver.RoutingRoots(ctx, p, canonical, selection.Profile)
 		if err != nil {
 			if workspace.Contains(p.ResolvedRoot, canonical) {
 				return nil, err
 			}
 			continue
 		}
-		for _, checkout := range checkouts {
-			candidates = append(candidates, candidate{p, checkout.Root})
+		for _, root := range roots {
+			candidates = append(candidates, candidate{p, root})
 		}
 	}
 	if len(candidates) == 0 {
@@ -412,7 +412,7 @@ func (s *Service) resolve(ctx context.Context, selection bridge.Selection) (*wor
 }
 
 func (s *Service) resolveTarget(ctx context.Context, selection bridge.Selection, target resolutionTarget) (*workspace.Context, error) {
-	resolve := s.resolver.Resolve
+	resolve := s.resolver.ResolveSession
 	if selection.Indexed || selection.Hybrid {
 		resolve = s.resolver.ResolveIndexed
 	}

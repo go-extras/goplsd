@@ -248,6 +248,26 @@ the frozen values with `GOENV=off`, `GOTOOLCHAIN=local`, and downloads disabled.
 Install with the intended Go SDK and run
 `goplsd doctor --root /absolute/path/project` before attaching clients.
 
+### Cache access at login
+
+The login service can have different file access from your terminal. For
+example, a Go cache on a removable volume can trigger a separate macOS
+access prompt for `goplsd`. Check that the volume is mounted and that the
+service has access before retrying. You can also use local caches.
+
+Run `/absolute/path/to/go env GOCACHE GOMODCACHE` with the SDK used for
+installation. Compare the output with the `GOCACHE=` and `GOMODCACHE=`
+entries in the installed `installation.json` file's `environment` array.
+Keep that file private. Check for project profile overrides too. A successful
+terminal command tests the terminal's access only.
+
+To select other paths for the service, export `GOCACHE` and `GOMODCACHE` in
+the shell that runs `daemon update` below. Choose writable absolute paths
+available at login. Prepare the required modules in the new module cache
+before switching. The offline service cannot populate an empty module cache.
+Run `goplsd daemon doctor --json` to check the service and
+`goplsd doctor --root /absolute/path/project --json` to check the project.
+
 ## Update, rollback and interruption
 
 Verify and extract each new bundle into a new directory. Updating never

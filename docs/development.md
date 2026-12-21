@@ -21,9 +21,17 @@ the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
 An opt-in [resilient multi-context MCP session](runtime.md#keep-the-connection-open-during-a-load-failure)
 can report a failed primary attachment and retry the original selection.
+The first attempt runs under a shorter deadline inside initialization so a
+slow SDK probe can leave the broker available. Retries use the tool deadline.
+The connection owns one initial worker and joins it at shutdown. A retry
+cannot overlap the cleanup of a timed-out load.
 The bridge publishes the binding after initialization, serializes attempts
 per connection and keeps explicit dispatch independent of the primary.
 The status tool and `doctor` share recovery advice keyed by public error code.
+The local [automatic project launcher](runtime.md#automatic-project-selection)
+can register the checkout containing its startup directory. Its optional
+public module preparation runs before IPC attachment in a temporary module.
+The broker, `doctor` and MCP tool calls retain the offline policy.
 Unless `GOGC` is set, the broker sets its garbage collection target to 50
 for foreground native backends and for the shared engine on Linux and
 macOS, including the installed shared service. This limits heap growth between
@@ -97,6 +105,11 @@ within a type-checking batch after the source batch finishes. The source
 file set and both workspace roots must match.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
+For explicit `GOWORK=off`, `CGO_ENABLED=0` profiles, a native session
+reuses verified Git and Go command inputs across admission checks. Run
+`go test ./internal/workspace -run '^$' -bench '^BenchmarkSessionAdmission$' -benchtime=1x`
+on Linux or macOS to compare the command counts for a new resolver. This
+times admission checks only. The A11 workload measures the first answer.
 On Windows, `go test ./internal/service -run '^TestLinkedGoSDK$'` exercises
 indexed attachment through a directory symlink and a junction, a switch to
 another SDK with the same executable bytes and a missing target. The test
@@ -1750,10 +1763,11 @@ baseline. Because it tolerates package errors, the fill's patterns must
 then load with `go list -deps -test -pgo=off` and the profile's tags,
 without `-e`. Those patterns cover every package the oracles and the daemon
 load in A, so a missing module is BLOCKED here rather than in an oracle.
-goplsd lists the whole module graph only to select local replacements. The
-driver therefore runs `go list -m -json -e=false -mod=readonly all` first,
-with goplsd's flags, only when `go.work` or a member `go.mod` declares a
-local replacement. The result records those files, whether the listing
+For local replacements the resolver queries the SDK's selected graph.
+In workspace mode it usually requests metadata only for the declared
+module prefixes. The fixture driver keeps the broader
+`go list -m -json -e=false -mod=readonly all` preflight whenever `go.work`
+or a member `go.mod` declares a local replacement. The result records those files, whether the listing
 ran, the digest of `go.work.sum`, and the step that wrote it.
 
 The workspace oracles and edit oracles for A read the filled union cache.
