@@ -204,6 +204,34 @@ class ResourceTests(unittest.TestCase):
         flat = soak.observed_envelope(self.series(0), idle, 4)
         return flat, soak.envelope_from(flat, identity(), 1.25), idle
 
+    def test_soak_envelope_digest_matches_the_limits_loaded(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "limits.json"
+            soak.scale.dump(path, {"limit": 1})
+            loaded = soak.scale.digest(path)
+            args = SimpleNamespace(project=[], broker=None, go=None, timeout=1, duration_seconds=7200,
+                                   idle_ttl=300, store="default", steady_cycles=6, envelope=path, runtime_parent=work)
+            run = soak.Soak(args, Path(work), {})
+            run.projects["ptah-current"] = mock.Mock(overlay=True)
+            parse = soak.scale.parse_manifest
+
+            def update_limits(data, name):
+                result = parse(data, name)
+                if name == path.name:
+                    soak.scale.dump(path, {"limit": 2})
+                return result
+
+            with (mock.patch.object(soak.scale, "parse_manifest", update_limits),
+                  mock.patch.object(soak.scale, "run", return_value="version"),
+                  mock.patch.object(soak.runtime_info, "observed_system", return_value={}),
+                  mock.patch.object(soak, "plan_summary", return_value={}),
+                  mock.patch.object(tempfile, "TemporaryDirectory", side_effect=RuntimeError("stop before launch")),
+                  self.assertRaisesRegex(RuntimeError, "stop before launch")):
+                run.run()
+            self.assertNotEqual(soak.scale.digest(path), loaded)
+            self.assertEqual(run.envelope, {"limit": 1})
+            self.assertEqual(run.result["envelopeSHA256"], loaded)
+
     def test_a_malformed_envelope_or_an_incomplete_run_is_blocked(self):
         flat, envelope, idle = self.judged()
         self.assertEqual(soak.resource_verdict(flat, envelope, identity())[0], "PASS")

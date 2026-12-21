@@ -633,11 +633,11 @@ def main():
     if args.engine_single:
         benchmark.validate_single_schedule(parser, args, mac=True)
     elif args.engine_batch:
-        if (args.corpus != "ptah" or set(args.arms) != {benchmark.INDEXED_BATCH, benchmark.SHARED}
+        if (args.corpus not in benchmark.INDEXED_CORPORA or set(args.arms) != {benchmark.INDEXED_BATCH, benchmark.SHARED}
                 or args.worktree_state != "diverged" or args.seed_clean_base or args.cold_build_cache
                 or (args.contexts, args.rounds, args.repetitions) != (10, 8, 5)
                 or args.max_reference_load1 is None or args.trace_log):
-            parser.error("--engine-batch requires the diverged Ptah batch pair with warm caches and a load limit")
+            parser.error("--engine-batch requires the diverged Ptah or x/tools batch pair with warm caches and a load limit")
     elif args.max_reference_load1 is not None and not benchmark.reference_checks(args):
         parser.error("--max-reference-load1 requires an engine comparison or independent-gopls alone")
     if args.worktree_state == "diverged" and args.corpus not in oracle.ATTACH_EDITS:

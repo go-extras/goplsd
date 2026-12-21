@@ -199,20 +199,20 @@ def verify_inputs(raw, oracle_path, backend_manifest):
     environment = dict(profile["environment"])
     if source.get("workspace", False):
         environment.pop("GOWORK", None)
-    answers = scale.read_manifest(oracle_path)
-    backend = scale.read_manifest(backend_manifest)
+    answers, oracle_digest = scale.read_manifest_with_digest(oracle_path)
+    backend, manifest_digest = scale.read_manifest_with_digest(backend_manifest)
     tools = raw["tools"]
     if (
         fixture["manifestSHA256"] not in manifests
         or fixture["revision"] != source["revision"]
-        or raw["oracleSHA256"] != scale.digest(oracle_path)
+        or raw["oracleSHA256"] != oracle_digest
         or answers["manifestSHA256"] != fixture["manifestSHA256"]
         or answers["corpus"] != fixture["corpus"]
         or answers["tools"] != tools
         or tools["goVersion"] != pin["qualification"]["goVersion"]
         or tools["goExecutableSHA256"] != fixture["goExecutableSHA256"]
         or tools["backendManifestSHA256"] != raw["backendManifestSHA256"]
-        or scale.digest(backend_manifest) != tools["backendManifestSHA256"]
+        or manifest_digest != tools["backendManifestSHA256"]
         or backend["format"] != 1
         or backend["binarySHA256"] != tools["backendExecutableSHA256"]
         or backend["goVersion"].split()[2:3] != [tools["goVersion"]]

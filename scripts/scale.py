@@ -65,6 +65,13 @@ def read_manifest(path):
     return parse_manifest(path.read_text(encoding="utf-8"), path.name)
 
 
+def read_manifest_with_digest(path):
+    """Bind the parsed JSON to its exact bytes even if the producer replaces the file."""
+    path = Path(path)
+    data = path.read_bytes()
+    return parse_manifest(data.decode("utf-8"), path.name), hashlib.sha256(data).hexdigest()
+
+
 def parse_manifest(data, name):
     """Apply the same JSON checks to data already read for hashing."""
     def pairs(items):
