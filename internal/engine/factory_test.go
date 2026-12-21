@@ -267,6 +267,21 @@ func TestFactoryRunsTheProfileGoCommand(t *testing.T) {
 	c.Assert(string(data), qt.Contains, "-compiled=")
 }
 
+func TestChecksumFlags(t *testing.T) {
+	c := qt.New(t)
+	flags, err := checksumFlags("", "private/overlay.json")
+	c.Assert(err, qt.IsNil)
+	c.Assert(flags, qt.Equals, "-overlay=private/overlay.json")
+	flags, err = checksumFlags("-mod=readonly", "owner's private/overlay.json")
+	c.Assert(err, qt.IsNil)
+	c.Assert(flags, qt.Equals, `-mod=readonly "-overlay=owner's private/overlay.json"`)
+	flags, err = checksumFlags("-mod=vendor", `private "data"/overlay.json`)
+	c.Assert(err, qt.IsNil)
+	c.Assert(flags, qt.Equals, `-mod=vendor '-overlay=private "data"/overlay.json'`)
+	_, err = checksumFlags("", `owner's "data"/overlay.json`)
+	c.Assert(err, qt.IsNotNil)
+}
+
 func TestCanProbeMainModule(t *testing.T) {
 	c := qt.New(t)
 	env := map[string]string{"GOENV": "off", "GOTOOLCHAIN": "local", "GOWORK": "off",

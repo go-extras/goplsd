@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/gocommandguard"
 	"github.com/go-extras/goplsd/internal/gosdk"
 	"github.com/go-extras/goplsd/internal/keeper"
 	"github.com/go-extras/goplsd/internal/manager"
@@ -107,6 +108,20 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 			environment[key] = value
 		}
 	}
+	// Protect the saved-file keeper from the first Go query through the last
+	// reload. The readiness check runs too late to prevent a go.work.sum
+	// write during initialization. A configuration change replaces the keeper.
+	overlay, release, err := gocommandguard.WorkspaceChecksumOverlay(ctx, f.runtimeDir, spec.Environment)
+	if err != nil {
+		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, errors.Join(err, cgo.release()))
+	}
+	if overlay != "" {
+		flags, err := checksumFlags(environment["GOFLAGS"], overlay)
+		if err != nil {
+			return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, errors.Join(err, cgo.release(), release()))
+		}
+		environment["GOFLAGS"] = flags
+	}
 	var watcher keeper.Watcher
 	if subscriptions != nil {
 		watcher = subscriptions
@@ -125,10 +140,10 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		Environment: environment, Settings: spec.Configuration, Watcher: watcher})
 	if err != nil {
 		stop()
-		return nil, errors.Join(err, server.Close(), cgo.release())
+		return nil, errors.Join(err, server.Close(), cgo.release(), release())
 	}
 	s := &engineSession{engine: engine, keeper: client, spec: spec, runtimeDir: f.runtimeDir,
-		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo}
+		identity: identity, stop: stop, served: served, closed: make(chan struct{}), cgo: cgo, releaseOverlay: release}
 	s.sessionID, err = s.initialize(ctx, f.options.Sharing && subscriptions != nil, environment)
 	if err != nil {
 		client.Abort()
@@ -137,10 +152,30 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		// with the abort, so how it ended does not matter.
 		ended := <-served
 		_ = ended
-		return nil, errors.Join(err, cgo.release())
+		return nil, errors.Join(err, cgo.release(), release())
 	}
 	f.opened.Add(1)
 	return s, nil
+}
+
+// GOFLAGS accepts quotes around a whole argument and has no escape
+// sequences. Never turn whitespace in a runtime path into a second flag.
+func checksumFlags(flags, overlay string) (string, error) {
+	arg := "-overlay=" + overlay
+	if strings.ContainsAny(arg, " \t\r\n") {
+		switch {
+		case !strings.ContainsRune(arg, '"'):
+			arg = `"` + arg + `"`
+		case !strings.ContainsRune(arg, '\''):
+			arg = "'" + arg + "'"
+		default:
+			return "", errors.New("cannot quote workspace checksum overlay in GOFLAGS")
+		}
+	}
+	if flags == "" {
+		return arg, nil
+	}
+	return flags + " " + arg, nil
 }
 
 // engineSession is a keeper on an engine session.
@@ -153,7 +188,8 @@ type engineSession struct {
 	stop       context.CancelFunc
 	served     chan error
 	// cgo is nil when disabled in the session profile.
-	cgo *cgoInputs
+	cgo            *cgoInputs
+	releaseOverlay func() error
 
 	mu       sync.Mutex
 	identity contract.Identity
@@ -399,7 +435,7 @@ func (s *engineSession) Close(ctx context.Context) error {
 			case <-cleanup.Done():
 				err = errors.Join(err, cleanup.Err())
 			}
-			s.closeErr = errors.Join(err, s.cgo.release())
+			s.closeErr = errors.Join(err, s.cgo.release(), s.releaseOverlay())
 		}()
 	})
 	select {
