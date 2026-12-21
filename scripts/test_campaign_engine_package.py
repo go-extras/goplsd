@@ -22,6 +22,9 @@ import scale
 import shared_index_oracle as oracle
 
 
+CONTROL = "mini-error"
+
+
 def write_fixture(root, go):
     """Meet the campaign's minimum coverage with a dependency-free local module."""
     source = root / "sources" / "mini"
@@ -57,7 +60,66 @@ def write_fixture(root, go):
     scale.dump(root / "profiles.json", {"format": 1, "defaults": defaults, "corpora": {"mini": {"root": scope}}})
     error = acceptance_profiles.load(acceptance_control.CONTROLS)["controls"]["x-tools-analysis-type-error"]
     control = dict(error, corpus="mini", profile="root", query="q00")
-    scale.dump(root / "controls.json", {"format": 1, "controls": {"mini-error": control}})
+    scale.dump(root / "controls.json", {"format": 1, "controls": {CONTROL: control}})
+
+
+def calibration_problem(directory, report):
+    """Keep the failed step visible when the temporary oracle reports go away."""
+    steps = []
+    for section in ("baselines", "recoveryBaselines", "cells"):
+        for name, row in report.get(section, {}).items():
+            if row["status"] == "PASS":
+                continue
+            # The recovery summary only carries the status and digest.
+            if section == "recoveryBaselines" and name == CONTROL:
+                try:
+                    detail = acceptance_profiles.load(directory / "controls" / f"{CONTROL}.json")
+                except (OSError, ValueError):
+                    detail = {}
+                if isinstance(detail, dict) and detail.get("status") == row["status"]:
+                    row = detail
+            steps.append((name, row))
+    if report.get("reason") or not steps:
+        steps.insert(0, ("calibration", report))
+    lines = []
+    for name, row in steps:
+        reason = " ".join(str(row.get("reason") or "").split()).replace(str(directory.parent), "<fixture>")
+        lines.append(" ".join(filter(None, (name, row["status"], row.get("stage"), reason[-500:]))))
+    return "\n".join(lines)
+
+
+class CalibrationProblemTests(unittest.TestCase):
+    def test_profile_and_recovery(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "calibration"
+            (path / "controls").mkdir(parents=True)
+            report = {"status": "BLOCKED", "system": "omit",
+                      "baselines": {"mini/root": {"status": "BLOCKED", "reason": f"missing {work}/a.go"}},
+                      "recoveryBaselines": {"mini-error": {"status": "FAIL", "sha256": "omit"}}}
+            control = {"status": "FAIL", "stage": "restore", "reason": "expected diagnostic missing", "tools": "omit"}
+            scale.dump(path / "controls/mini-error.json", control)
+            self.assertEqual(calibration_problem(path, report),
+                             "mini/root BLOCKED missing <fixture>/a.go\nmini-error FAIL restore expected diagnostic missing")
+
+    def test_suite_and_incomplete_control(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "calibration"
+            report = {"status": "BLOCKED", "cells": {"mini/root/lsp": {
+                "status": "BLOCKED", "stage": "suite", "reason": "fixture missing"}}}
+            self.assertEqual(calibration_problem(path, report), "mini/root/lsp BLOCKED suite fixture missing")
+            report = {"status": "BLOCKED", "baselines": {"mini/root": {"status": "PASS"}},
+                      "recoveryBaselines": {"mini-error": {"status": "BLOCKED"}}}
+            self.assertEqual(calibration_problem(path, report), "mini-error BLOCKED")
+            (path / "controls").mkdir(parents=True)
+            for content in ("{", "null", '{"status":"PASS","reason":"unrelated"}'):
+                (path / "controls/mini-error.json").write_text(content, encoding="utf-8")
+                self.assertEqual(calibration_problem(path, report), "mini-error BLOCKED")
+
+    def test_keep_the_end_of_a_command_failure(self):
+        report = {"status": "BLOCKED", "reason": "x" * 800 + "\nfailed to read the package"}
+        message = calibration_problem(Path("fixture/calibration"), report)
+        self.assertTrue(message.endswith(" failed to read the package"))
+        self.assertEqual(len(message), len("calibration BLOCKED ") + 500)
 
 
 @unittest.skipUnless(os.environ.get("GOPLSD_TEST_ENGINE_ARCHIVE"), "requires a standalone engine archive")
@@ -80,7 +142,9 @@ class EnginePackageReplayTests(unittest.TestCase):
               patch.object(acceptance_control, "CONTROLS", root / "controls.json")):
             code = acceptance_suite.main([*args, "--calibrate", "--sources", str(root / "sources"), "--warm-repeats", "1",
                                           "--keep-prepared", str(root / "prepared"), "--output", str(calibration)])
-            self.assertEqual(code, 0, acceptance_profiles.load(calibration / "report.json").get("reason"))
+            report = acceptance_profiles.load(calibration / "report.json")
+            if code != 0 or report["status"] != "PASS":
+                self.fail(f"Oracle calibration exited with {code}\n{calibration_problem(calibration, report)}")
             yield args, root, calibration
 
     def test_standalone_answers_on_all_frontends_and_rejection_of_another_archive(self):
