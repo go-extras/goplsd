@@ -26,7 +26,11 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 	if err != nil {
 		return err
 	}
-	root, err := launchRoot(ctx, selection.CWD, home)
+	projects, err := launchProjects(ctx, opt.runtimeDir)
+	if err != nil {
+		return err
+	}
+	root, err := projects.launchRoot(ctx, selection.CWD, home)
 	if err != nil {
 		return err
 	}
@@ -37,18 +41,27 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 		}
 		return errors.New("no unambiguous Go project here; start in a module directory or use --multi")
 	}
-	resolved, err := registerRoot(ctx, opt.runtimeDir, root)
+	resolved, err := projects.registerRoot(ctx, opt.runtimeDir, root)
 	if err != nil {
 		return err
+	}
+	if resolved.root == "" {
+		// Inconclusive ownership must not create a new registration that
+		// can shadow a linked checkout's private profile on the next launch.
+		if selection.Multi {
+			_, err := fmt.Fprintln(stderr, "goplsd: cannot confirm Git worktree ownership; check project discovery or select a registered context")
+			return err
+		}
+		return errors.New("cannot confirm Git worktree ownership; check project discovery")
 	}
 	selection.Root = resolved.root
 	if opt.preparePublic {
 		if !resolved.allowPreparation() {
-			_, err := fmt.Fprintln(stderr, "goplsd: using the registered profile offline; prepare its custom module cache separately")
+			_, err := fmt.Fprintln(stderr, "goplsd: using the project offline; check discovery and prepare custom profiles separately")
 			return err
 		}
 		prepare, cancel := context.WithTimeout(ctx, time.Minute)
-		err := preparePublic(prepare, root, opt.goPath)
+		err := preparePublic(prepare, resolved.root, opt.goPath)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -68,7 +81,7 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 // launchRoot never leaves the current checkout. Workspace files take
 // precedence over the nearest module. A checkout root without either marker
 // may contain a single module in an immediate subdirectory.
-func launchRoot(ctx context.Context, cwd, home string) (string, error) {
+func (projects launchRegistry) launchRoot(ctx context.Context, cwd, home string) (string, error) {
 	start, err := project.CanonicalPath(cwd)
 	if err != nil {
 		return "", err
@@ -87,12 +100,7 @@ func launchRoot(ctx context.Context, cwd, home string) (string, error) {
 			return "", err
 		}
 		if marker == "go.work" {
-			// A workspace may intentionally leave out a nested module. Do
-			// not attach to its siblings or prepare their dependencies.
-			if nearest != "" && !workspaceUses(ctx, filepath.Join(dir, marker), nearest) {
-				return "", ctx.Err()
-			}
-			return dir, nil
+			return projects.workspaceRoot(ctx, dir, nearest)
 		}
 		if nearest == "" && marker == "go.mod" {
 			nearest = dir
@@ -105,11 +113,50 @@ func launchRoot(ctx context.Context, cwd, home string) (string, error) {
 			return "", err
 		}
 		if nearest == "" && start == dir {
-			return childModule(dir)
+			child, err := childModule(dir)
+			if err != nil || child == "" {
+				return "", err
+			}
+			marker, err := launchMarker(child)
+			if err != nil || marker != "go.work" {
+				return child, err
+			}
+			return projects.workspaceRoot(ctx, child, "")
 		}
 		break
 	}
 	return nearest, nil
+}
+
+// A module profile with GOWORK=off overrides an enclosing workspace. The
+// service applies the most specific registration even for a nested root.
+func (projects launchRegistry) workspaceRoot(ctx context.Context, dir, nearest string) (string, error) {
+	if nearest == "" {
+		info, err := os.Lstat(filepath.Join(dir, "go.mod"))
+		if errors.Is(err, os.ErrNotExist) {
+			return dir, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			return "", errors.New("automatic selection requires a regular go.mod")
+		}
+		nearest = dir
+	}
+	target, err := projects.registeredRoot(ctx, nearest)
+	if err != nil {
+		return "", err
+	}
+	if target.profile.GOWORK == "off" {
+		return nearest, nil
+	}
+	// A workspace may intentionally leave out the launch module, even if
+	// go.mod and go.work are in the same directory.
+	if !workspaceUses(ctx, filepath.Join(dir, "go.work"), nearest) {
+		return "", ctx.Err()
+	}
+	return dir, nil
 }
 
 func launchMarker(dir string) (string, error) {
@@ -172,13 +219,17 @@ func childModule(dir string) (string, error) {
 }
 
 type launchTarget struct {
-	root    string
-	profile project.Profile
+	root      string
+	profile   project.Profile
+	uncertain bool
 }
 
 // Project list redacts environment values. Do not guess whether a public
 // download would respect a custom privacy rule or fill the right cache.
 func (t launchTarget) allowPreparation() bool {
+	if t.uncertain {
+		return false
+	}
 	for key := range t.profile.Env {
 		switch key {
 		case "GOENV", "GOPATH", "GOMODCACHE", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GOPROXY", "GOSUMDB", "GOWORK":
@@ -188,9 +239,9 @@ func (t launchTarget) allowPreparation() bool {
 	return t.profile.GOWORK == "" || t.profile.GOWORK == filepath.Join(t.root, "go.work")
 }
 
-func registerRoot(ctx context.Context, runtimeDir, root string) (launchTarget, error) {
-	selected, err := registeredRoot(ctx, runtimeDir, root)
-	if err != nil || selected.root != "" {
+func (projects launchRegistry) registerRoot(ctx context.Context, runtimeDir, root string) (launchTarget, error) {
+	selected, err := projects.registeredRoot(ctx, root)
+	if err != nil || selected.root != "" || (selected.uncertain && mayBeLinked(root)) {
 		return selected, err
 	}
 	// An automatic registration covers just this physical tree. It grants no
@@ -201,12 +252,17 @@ func registerRoot(ctx context.Context, runtimeDir, root string) (launchTarget, e
 		return launchTarget{}, err
 	}
 	if r.Error == nil {
-		return launchTarget{root: root}, nil
+		selected.root = root
+		return selected, nil
 	}
 	// Another client may have saved custom settings between list and add.
 	// Never update a conflicting registration.
 	if r.Conflict != nil {
-		selected, err = registeredRoot(ctx, runtimeDir, root)
+		current, err := launchProjects(ctx, runtimeDir)
+		if err != nil {
+			return launchTarget{}, err
+		}
+		selected, err = current.registeredRoot(ctx, root)
 		if err != nil || selected.root != "" {
 			return selected, err
 		}
@@ -214,50 +270,83 @@ func registerRoot(ctx context.Context, runtimeDir, root string) (launchTarget, e
 	return launchTarget{}, fmt.Errorf("register Go project: %s: %s", r.Error.Code, r.Error.Message)
 }
 
-func registeredRoot(ctx context.Context, runtimeDir, root string) (launchTarget, error) {
+// A linked Git checkout has a .git file. When the main checkout is
+// unreachable, keep standalone directories usable without claiming a
+// linked checkout as a new project.
+func mayBeLinked(root string) bool {
+	for dir := root; ; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(filepath.Join(dir, ".git"))
+		if !errors.Is(err, os.ErrNotExist) {
+			return err != nil || !info.IsDir()
+		}
+		if dir == filepath.Dir(dir) {
+			return false
+		}
+	}
+}
+
+type launchRegistry []project.Project
+
+func launchProjects(ctx context.Context, runtimeDir string) (launchRegistry, error) {
 	r, err := control(ctx, runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "project.list"})
 	if err != nil {
-		return launchTarget{}, err
+		return nil, err
 	}
 	if r.Error != nil {
-		return launchTarget{}, fmt.Errorf("list Go projects: %s: %s", r.Error.Code, r.Error.Message)
+		return nil, fmt.Errorf("list Go projects: %s: %s", r.Error.Code, r.Error.Message)
 	}
-	var projects []project.Project
+	var projects launchRegistry
 	if err := json.Unmarshal(r.Result, &projects); err != nil {
-		return launchTarget{}, err
+		return nil, err
 	}
+	return projects, nil
+}
+
+func (projects launchRegistry) registeredRoot(ctx context.Context, root string) (launchTarget, error) {
 	// Match the service's longest containing checkout rule, including linked
 	// worktrees of an existing Git registration. Never attach at the main
 	// checkout just because the selected directory is one of its worktrees.
 	resolver := workspace.NewResolver("", os.Environ())
 	var owner string
-	var profile project.Profile
+	var ambiguous bool
+	var selected launchTarget
 	for _, p := range projects {
-		if p.ResolvedRoot == root {
-			return launchTarget{root: root, profile: p.Profiles[p.DefaultProfile]}, nil
-		}
 		if p.Discovery == "none" && !workspace.Contains(p.ResolvedRoot, root) {
 			continue
+		}
+		if p.Discovery == "git" && !p.Available && mayBeLinked(root) {
+			selected.uncertain = true
 		}
 		matches, err := resolver.DiscoverContaining(ctx, p, root)
 		if err != nil {
 			if workspace.Contains(p.ResolvedRoot, root) || ctx.Err() != nil {
 				return launchTarget{}, err
 			}
+			// A linked checkout can be outside the registered root. A
+			// failed discovery cannot establish that it has no owner.
+			selected.uncertain = true
 			continue
 		}
 		for _, m := range matches {
+			if m.Root == owner {
+				ambiguous = true
+			}
 			if len(m.Root) > len(owner) {
 				owner = m.Root
-				profile = p.Profiles[p.DefaultProfile]
+				ambiguous = false
+				selected.profile = p.Profiles[p.DefaultProfile]
 			}
 		}
 	}
-	if owner == "" {
-		return launchTarget{}, nil
+	if ambiguous {
+		return launchTarget{}, errors.New("ambiguous checkout ownership; select an explicit context")
 	}
-	if owner != root && filepath.IsAbs(profile.GOWORK) && workspaceUses(ctx, profile.GOWORK, root) {
+	if owner == "" {
+		return selected, nil
+	}
+	if owner != root && filepath.IsAbs(selected.profile.GOWORK) && workspaceUses(ctx, selected.profile.GOWORK, root) {
 		root = owner
 	}
-	return launchTarget{root: root, profile: profile}, nil
+	selected.root = root
+	return selected, nil
 }

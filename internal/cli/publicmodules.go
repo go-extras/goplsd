@@ -13,6 +13,7 @@ import (
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 
+	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/safefs"
 )
 
@@ -42,7 +43,8 @@ func workspaceUses(ctx context.Context, file, moduleRoot string) bool {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(filepath.Dir(file), path)
 		}
-		if filepath.Clean(path) == moduleRoot {
+		canonical, err := project.CanonicalPath(path)
+		if err == nil && canonical == moduleRoot {
 			return true
 		}
 	}

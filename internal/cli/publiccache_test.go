@@ -176,3 +176,24 @@ func TestWorkspaceModulePins(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(missing, qt.HasLen, 0)
 }
+
+func TestPreparePublicUsesServiceCacheAndPrivatePatterns(t *testing.T) {
+	c := qt.New(t)
+	sdk, err := exec.LookPath("go")
+	c.Assert(err, qt.IsNil)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	file := filepath.Join(base, "goenv")
+	c.Assert(os.WriteFile(file, []byte("GOMODCACHE="+filepath.Join(base, "ignored")+"\nGOPRIVATE=github.com/file-only\n"), 0o600), qt.IsNil)
+	t.Setenv("GOENV", file)
+	t.Setenv("GOPATH", base)
+	t.Setenv("GOMODCACHE", "")
+	t.Setenv("GONOPROXY", "github.com/env-only")
+	t.Setenv("GOPRIVATE", "")
+	t.Setenv("GONOSUMDB", "")
+	cache, private, err := publicSettings(t.Context(), base, sdk)
+	c.Assert(err, qt.IsNil)
+	c.Check(cache, qt.Equals, filepath.Join(base, "pkg", "mod"))
+	c.Check(module.MatchPrefixPatterns(private, "github.com/file-only/repo"), qt.IsTrue)
+	c.Check(module.MatchPrefixPatterns(private, "github.com/env-only/repo"), qt.IsTrue)
+}

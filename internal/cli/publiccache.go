@@ -68,14 +68,34 @@ func prepareModules(ctx context.Context, root, goPath, proxy string) (resultErr 
 	return pins.download(ctx, dir, sdk, cache, proxy, missing)
 }
 
-// Read Go's effective private patterns (including go env -w) offline, before
-// considering a single request to a proxy. The download has its own environment.
+// The service resolves its cache with GOENV=off. Keep the more restrictive
+// union of privacy patterns from that environment and the user's go env -w
+// settings. Never use a cache override found only in the user settings file.
 func publicSettings(ctx context.Context, dir, sdk string) (string, string, error) {
+	cache, private, err := goPublicSettings(ctx, dir, sdk, append(os.Environ(), "GOENV=off"))
+	if err != nil || os.Getenv("GOENV") == "off" {
+		return cache, private, err
+	}
+	_, user, err := goPublicSettings(ctx, dir, sdk, os.Environ())
+	if err != nil {
+		return "", "", err
+	}
+	if private == "" {
+		return cache, user, nil
+	}
+	if user == "" || private == user {
+		return cache, private, nil
+	}
+	return cache, private + "," + user, nil
+}
+
+func goPublicSettings(ctx context.Context, dir, sdk string, environ []string) (string, string, error) {
 	// #nosec G204 G702 -- Only the local launcher selects the absolute SDK.
 	cmd := exec.CommandContext(ctx, sdk, "env", "-json", "GOMODCACHE", "GOPRIVATE", "GONOPROXY", "GONOSUMDB")
 	cmd.Dir = dir
 	cmd.WaitDelay = time.Second
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly", "GO111MODULE=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOVCS=*:off", "GOAUTH=off")
+	environ = append(environ, "GOFLAGS=-mod=readonly", "GO111MODULE=off", "GOWORK=off", "GOTOOLCHAIN=local", "GOPROXY=off", "GOVCS=*:off", "GOAUTH=off")
+	cmd.Env = environ
 	data, err := golaunch.Output(ctx, cmd)
 	var cfg map[string]string
 	if err != nil || json.Unmarshal(data, &cfg) != nil || !filepath.IsAbs(cfg["GOMODCACHE"]) {

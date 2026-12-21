@@ -122,9 +122,10 @@ goplsd mcp --auto-project --multi --resilient
 The launcher resolves its own startup directory before reading any MCP
 messages. It selects a containing `go.work` or the nearest `go.mod`, stopping
 at a Git checkout boundary, the home directory or the filesystem root.
-If a containing workspace leaves out the launch module, automatic mode
-declines to select the other members. Use an explicit root and a profile
-with `gowork` set to `off` for an independent module.
+If the active profile sets `gowork` to `off`, automatic mode selects the
+nearest module. Otherwise, when a workspace leaves out the launch module,
+the launcher declines to select the other members. This also applies when
+`go.work` and `go.mod` share a directory.
 When started at a checkout root with neither file, it can select one
 unambiguous module or workspace in an immediate child. This check reads
 at most 257 entries and declines directories with more than 256. It skips
@@ -134,7 +135,10 @@ does not move the connection.
 
 Automatic registrations persist under `project list` with discovery set to
 `none`. A linked worktree covered by a Git registration uses that project's
-profile. The launcher preserves existing registrations and never takes
+profile. If discovery cannot establish a linked worktree's owner, the
+launcher leaves it unregistered. With `--multi` the broker tools remain
+available. Check `project list` and Git discovery before reconnecting.
+The launcher preserves existing registrations and never takes
 registration paths from a tool call or the MCP roots list. With `--multi`
 and no clear choice, use `goplsd_contexts` and `goplsd_dispatch` to select
 an existing context. With [`--resilient`](#keep-the-connection-open-during-a-load-failure),
@@ -156,7 +160,11 @@ goplsd mcp --auto-project --multi --resilient --prepare-public --go /absolute/pa
 Only enable this for trusted projects whose public dependency names and
 versions may be sent to `proxy.golang.org`. Configure `GOPRIVATE` first.
 The launcher consults Go's effective `GOPRIVATE`, `GONOPROXY` and `GONOSUMDB`
-settings. It considers requirements with both archive and `go.mod` hashes
+settings, including those from `go env -w`. It locates the cache with
+`GOENV=off`, as the service does. Set `GOMODCACHE` in both launch
+environments if you want to use a custom path. Inconclusive checkout
+discovery disables public preparation. The launcher considers requirements
+with both archive and `go.mod` hashes
 in `go.sum` or `go.work.sum`. It downloads at most 128 missing modules in
 a private temporary module, verifies both checksums, and allows one minute.
 There is no direct VCS fallback. The launcher never runs a download in your
