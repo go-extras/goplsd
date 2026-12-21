@@ -642,7 +642,8 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
         # Same runtime directory, environment, and caches: the index profile
         # covers them, and a restarted daemon keeps them.
         row["previousLife"] = previous_life(args, env, runtime, arm, targets, registration_root)
-    if ENGINE in args.arms or indexed_engine(args):
+    engine_run = ENGINE in args.arms or indexed_engine(args)
+    if engine_run:
         row["referenceLoadBefore"] = reference_start(args, env, arm)
     with shared.ProductTree(pss_by_role=args.pss_by_role, resources=True) as tree:
         try:
@@ -724,7 +725,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                                 }
                                 for context_id, values in after_contexts.items()
                             }
-                        row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)
+                        row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree, retry_exited=engine_run)
                         if arm == ENGINE:
                             row["engine"] = engine_state(
                                 args, runtime, env, len(clients) + int(view is not None), broker_sha256=args.broker_sha256,

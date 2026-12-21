@@ -2,7 +2,10 @@
 
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -133,6 +136,101 @@ class EvidenceTests(unittest.TestCase):
                 self.assertIsNone(tree.sample()["cpuSeconds"])
             with patch.object(Path, "read_text", return_value=self.proc_stat(90)):
                 self.assertEqual(tree.sample()["cpuSeconds"], 132 / tree.ticks)
+
+    @unittest.skipUnless(Path("/proc/self/smaps_rollup").exists() and Path("/proc/self/task").is_dir(),
+                         "requires Linux procfs with process memory accounting")
+    def test_child_reaped_after_real_procfs_enumeration(self):
+        tree = measure.ProductTree(os.getpid())
+        original = Path.read_text
+        with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE) as child:
+            def read(path, *args, **kwargs):
+                data = original(path, *args, **kwargs)
+                if path.name == "children" and str(child.pid) in data.split():
+                    child.stdin.close()
+                    child.wait(timeout=10)
+                return data
+
+            try:
+                with patch.object(Path, "read_text", read):
+                    sample = tree.sample(memory=True, retry_exited=True)
+            finally:
+                child.stdin.close()
+        self.assertIn("exitedChildAttempt", sample)
+        self.assertIsNone(sample["exitedChildAttempt"]["pssBytes"])
+        self.assertGreater(sample["pssBytes"], 0)
+
+    def steady_walk(self, mode, *, retry=True):
+        # The first snapshot lists 202 just before it exits. A new snapshot
+        # sees a different child and different root memory and descriptors.
+        with patch.object(measure.os, "sysconf", return_value=100, create=True):
+            tree = measure.ProductTree(101, pss_by_role=True)
+        walks = 0
+
+        def read(path):
+            nonlocal walks
+            if path.name == "children":
+                return ("202" if walks == 1 or mode == "churn" else "303") if path.parent.name == "101" else ""
+            pid = int(path.parent.name)
+            if path.name == "stat":
+                if pid == 101:
+                    walks += 1
+                    if mode == "root":
+                        raise ProcessLookupError
+                    if mode == "changed" and walks == 2:
+                        tree.add(101, "replacement")
+                fields = self.proc_stat(0).split()
+                if mode == "reused" and pid == 101:
+                    fields[-3] = str(walks)
+                return " ".join(fields)
+            self.assertEqual(path.name, "smaps_rollup")
+            if pid == 202 and mode != "ok":
+                if mode == "empty":
+                    return ""
+                if mode == "denied":
+                    raise PermissionError
+                raise FileNotFoundError
+            return f"Pss: {walks * 10 if pid == 101 else 1} kB\n"
+
+        def paths(path):
+            if path.name == "task":
+                return [path / path.parent.name]
+            self.assertEqual(path.name, "fd")
+            return [path / str(i) for i in range(walks)]
+
+        def stat(path):
+            self.assertEqual(path.name, "202")
+            if mode != "live":
+                raise FileNotFoundError
+            return object()
+
+        with (patch.object(Path, "exists", return_value=True),
+              patch.object(Path, "read_text", read), patch.object(Path, "iterdir", paths),
+              patch.object(Path, "stat", stat)):
+            sample = tree.sample(memory=True, retry_exited=retry)
+        return walks, sample
+
+    def test_steady_sample_restarts_the_entire_walk_once_after_a_child_exits(self):
+        walks, result = self.steady_walk("exit")
+        self.assertEqual(walks, 2)
+        self.assertEqual(result["pssBytes"], 21 * 1024)
+        self.assertEqual(result["descriptors"], 4)
+        self.assertEqual(result["pssByRoleBytes"], {"product": 20 * 1024, "product-descendants": 1024})
+        self.assertEqual(result["exitedChildAttempt"], {
+            "cpuSeconds": None, "descriptors": None, "processCount": 2, "rootProcessCount": 1, "pssBytes": None,
+        })
+        walks, result = self.steady_walk("churn")
+        self.assertEqual(walks, 2)
+        self.assertIsNone(result["pssBytes"])
+        self.assertIsNone(result["descriptors"])
+        self.assertIn("exitedChildAttempt", result)
+
+    def test_steady_sample_never_replaces_a_valid_or_unreadable_tree(self):
+        for mode in ("ok", "root", "empty", "live", "denied", "changed", "reused", "no-retry"):
+            with self.subTest(mode=mode):
+                walks, result = self.steady_walk(mode, retry=mode != "no-retry")
+                self.assertEqual(walks, 2 if mode in ("changed", "reused") else 1)
+                self.assertEqual(result["pssBytes"], 11 * 1024 if mode == "ok" else None)
+                self.assertNotIn("exitedChildAttempt", result)
 
     def test_steady_uses_default_when_entrypoint_has_no_override(self):
         args = SimpleNamespace(smoke=False, corpus="ptah")

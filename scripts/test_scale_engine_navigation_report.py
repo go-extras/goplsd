@@ -464,6 +464,23 @@ class NavigationTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "candidate inputs differ"):
                             report.qualify(raw, *inputs)
 
+    def test_exited_child_retry_requires_a_missing_first_read_and_the_same_roots(self):
+        raw, inputs = self.recording(False)
+        cell = raw["observations"][0]
+        sample = cell["steady"][0]
+        prior = dict(cpuSeconds=None, descriptors=None, processCount=2,
+                     rootProcessCount=sample["rootProcessCount"], pssBytes=None)
+        sample["exitedChildAttempt"] = prior
+        self.assertEqual(report.qualify(raw, *inputs)["status"], "PASS")
+        for change in (dict(pssBytes=200), dict(descriptors=12), dict(rootProcessCount=2),
+                       dict(processCount=0), dict(exitedChildAttempt=prior.copy())):
+            with self.subTest(change=change), mock.patch.dict(prior, change):
+                with self.assertRaisesRegex(ValueError, "exited child"):
+                    report.qualify(raw, *inputs)
+        sample.update(pssBytes=None, descriptors=None)
+        cell["steadyPSSBytes"] = None
+        self.assertEqual(report.qualify(raw, *inputs)["status"], "BLOCKED")
+
     def test_missing_pss_keeps_the_first_answers_and_all_pairs(self):
         for arm in (report.SHARED, report.ENGINE):
             for contexts in (1, 5, 10):
