@@ -132,6 +132,7 @@ func TestResilientWorkspaceStartupDeadline(t *testing.T) {
 				session, closeSession := connectClientTestWithLimits(t, router,
 					Selection{Root: "/a", Multi: true, Resilient: true}, client, nil, time.Second, time.Second)
 				c.Assert(time.Since(start), qt.Equals, time.Second/2)
+				synctest.Wait()
 				c.Assert(router.released.Load(), qt.Equals, row.released)
 				tools, err := session.ListTools(t.Context(), nil)
 				c.Assert(err, qt.IsNil)
@@ -155,13 +156,71 @@ func TestResilientWorkspaceStartupDeadline(t *testing.T) {
 	}
 }
 
+func TestResilientStartupDoesNotWaitForCleanup(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &testRouter{onInitialize: func(ctx context.Context) error {
+			<-ctx.Done()
+			// A process can take longer to exit than the handshake allows.
+			time.Sleep(750 * time.Millisecond)
+			return nil
+		}}
+		client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+		start := time.Now()
+		session, closeSession := connectClientTestWithLimits(t, router,
+			Selection{Root: "/a", Multi: true, Resilient: true}, client, nil, time.Second, time.Second)
+		c.Assert(time.Since(start), qt.Equals, time.Second/2)
+		status := attachmentStatus(t, session, true)
+		c.Assert(status.State, qt.Equals, "degraded")
+		c.Assert(status.Failure.Code, qt.Equals, contract.CodeTimeout)
+		c.Assert(status.NextStep, qt.Contains, "stopping")
+		c.Assert(router.released.Load(), qt.Equals, int32(0))
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "goplsd_dispatch", Arguments: map[string]any{"contextId": "context-b", "tool": "go_native", "arguments": map[string]any{}},
+		})
+		c.Assert(err, qt.IsNil)
+		c.Assert(res.IsError, qt.IsFalse)
+		synctest.Wait()
+		c.Assert(router.released.Load(), qt.Equals, int32(1))
+		time.Sleep(750 * time.Millisecond)
+		synctest.Wait()
+		c.Assert(router.released.Load(), qt.Equals, int32(2))
+		c.Assert(attachmentStatus(t, session, true).ContextID, qt.Equals, "context-a")
+		closeSession()
+		c.Assert(router.released.Load(), qt.Equals, int32(3))
+	})
+}
+
+func TestResilientCloseJoinsLateStartup(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &testRouter{onInitialize: func(ctx context.Context) error {
+			<-ctx.Done()
+			time.Sleep(time.Second)
+			return nil
+		}}
+		conn := &connection{router: router, selection: Selection{Root: "/a", Multi: true, Resilient: true}}
+		start := time.Now()
+		_, status, err := conn.startWorkspace(t.Context(), true)
+		c.Assert(err, qt.IsNil)
+		c.Assert(status.Failure.Code, qt.Equals, contract.CodeTimeout)
+		c.Assert(time.Since(start), qt.Equals, 30*time.Second)
+		c.Assert(conn.release(), qt.IsNil)
+		c.Assert(time.Since(start), qt.Equals, 31*time.Second)
+		c.Assert(router.released.Load(), qt.Equals, int32(1))
+		c.Assert(conn.binding, qt.IsNil)
+	})
+}
+
 func TestResilientStartupRetainsRefusal(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		refusal := contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
-		router := &testRouter{onInitialize: func(ctx context.Context) error {
-			<-ctx.Done()
+		router := &testRouter{onInitialize: func(context.Context) error {
+			time.Sleep(29 * time.Second)
 			return refusal
 		}}
 		conn := &connection{router: router, selection: Selection{Root: "/a", Multi: true, Resilient: true}}
@@ -170,7 +229,7 @@ func TestResilientStartupRetainsRefusal(t *testing.T) {
 		start := time.Now()
 		_, _, err := conn.startWorkspace(ctx, true)
 		c.Assert(err, qt.ErrorIs, refusal)
-		c.Assert(time.Since(start), qt.Equals, 30*time.Second)
+		c.Assert(time.Since(start), qt.Equals, 29*time.Second)
 		c.Assert(ctx.Err(), qt.IsNil)
 		c.Assert(conn.workspace.State, qt.Equals, "")
 	})
@@ -188,6 +247,7 @@ func TestResilientStartupHonorsCancellation(t *testing.T) {
 	conn := &connection{router: router, selection: Selection{Root: "/a", Multi: true, Resilient: true}}
 	_, _, err := conn.startWorkspace(ctx, true)
 	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(conn.release(), qt.IsNil)
 	c.Assert(conn.binding, qt.IsNil)
 	c.Assert(conn.workspace.State, qt.Equals, "")
 	c.Assert(router.released.Load(), qt.Equals, int32(1))

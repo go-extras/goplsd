@@ -543,7 +543,10 @@ The first resilient attachment, including the native initialization reply,
 gets up to 30 seconds or half the remaining MCP initialization time, whichever
 is shorter. This leaves time to return the broker tools if the workspace
 times out. The host still needs to allow time for startup. Disconnecting or
-canceling initialization ends the attempt. A late attachment is released.
+canceling initialization cancels the attempt. A late attachment is released.
+If the operating system takes time to stop a canceled operation, the status
+tool reports that the first load is still stopping. Explicit dispatch stays
+available. Retry the original workspace once that message clears.
 
 With recovery enabled, missing module inputs, missing workspace checksums,
 inventory limits and other recoverable load errors leave the broker available.

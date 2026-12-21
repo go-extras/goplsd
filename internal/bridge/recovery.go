@@ -41,39 +41,92 @@ func initialAttachment(ctx context.Context) (context.Context, context.CancelFunc
 	return context.WithTimeout(ctx, budget)
 }
 
+type workspaceLoad struct {
+	binding      Binding
+	contextID    string
+	instructions string
+	err          error
+}
+
+func (c *connection) loadWorkspace(ctx context.Context, initial bool) workspaceLoad {
+	attach := c.router.Attach
+	if initial {
+		attach = c.router.AttachInitialization
+	}
+	b, err := attach(ctx, c.selection, c.clientID)
+	if err == nil && b == nil {
+		err = contract.NewError(contract.CodeNotReady, contract.Identity{}, nil)
+	}
+	if err != nil {
+		return workspaceLoad{binding: b, err: err}
+	}
+	if err := ctx.Err(); err != nil {
+		return workspaceLoad{binding: b, err: err}
+	}
+	result, meta, err := b.InitializeResult(ctx)
+	if err != nil {
+		return workspaceLoad{binding: b, err: err}
+	}
+	return workspaceLoad{binding: b, contextID: meta.Identity.ContextID, instructions: result.Instructions}
+}
+
+// A canceled SDK process may still be waiting for the OS. Only the first
+// attachment can outlive its request. The unbuffered handoff gives exactly
+// one side ownership of the binding, even if the deadline races a reply.
+func (c *connection) firstWorkspace(ctx context.Context) workspaceLoad {
+	attempt, cancel := initialAttachment(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	c.mu.Lock()
+	if c.initialDone != nil || c.changed {
+		c.mu.Unlock()
+		return workspaceLoad{err: contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)}
+	}
+	c.initialDone = done
+	c.mu.Unlock()
+	reply := make(chan workspaceLoad)
+	go func() {
+		defer close(done)
+		load := c.loadWorkspace(attempt, true)
+		if attempt.Err() == nil {
+			select {
+			case reply <- load:
+				return
+			case <-attempt.Done():
+			}
+		}
+		if load.binding != nil {
+			c.releaseTemporary(load.binding)
+		}
+	}()
+	select {
+	case load := <-reply:
+		<-done
+		if attempt.Err() != nil && load.err == nil {
+			load.err = contract.NewError(contract.CodeTimeout, contract.Identity{}, attempt.Err())
+		}
+		return load
+	case <-attempt.Done():
+		if err := ctx.Err(); err != nil {
+			return workspaceLoad{err: err}
+		}
+		return workspaceLoad{err: contract.NewError(contract.CodeTimeout, contract.Identity{}, attempt.Err())}
+	}
+}
+
 // startWorkspace publishes a lease only after both attachment and native
 // initialization succeed. Callers own the sole attempt (initial handshake or
 // the degraded -> retrying transition). Broker requests never wait under mu.
 func (c *connection) startWorkspace(ctx context.Context, initial bool) (string, workspaceAttachment, error) {
-	attach := c.router.Attach
-	attempt := ctx
+	var load workspaceLoad
 	if initial {
-		attach = c.router.AttachInitialization
-		var stop context.CancelFunc
-		attempt, stop = initialAttachment(ctx)
-		defer stop()
+		load = c.firstWorkspace(ctx)
+	} else {
+		load = c.loadWorkspace(ctx, false)
 	}
-	b, err := attach(attempt, c.selection, c.clientID)
-	if err == nil && b == nil {
-		err = contract.NewError(contract.CodeNotReady, contract.Identity{}, nil)
-	}
-	var next workspaceAttachment
-	var instructions string
-	if err == nil && attempt.Err() == nil {
-		result, meta, initErr := b.InitializeResult(attempt)
-		err = initErr
-		if err == nil {
-			next = workspaceAttachment{State: "attached", ContextID: meta.Identity.ContextID}
-			instructions = result.Instructions
-		}
-	}
-	if initial && ctx.Err() == nil && errors.Is(attempt.Err(), context.DeadlineExceeded) {
-		// A late binding must be released. Keep an explicit refusal (including
-		// a configuration or permission error) distinct from a timeout.
-		if _, typed := errors.AsType[*contract.Error](err); !typed {
-			err = contract.NewError(contract.CodeTimeout, contract.Identity{}, context.DeadlineExceeded)
-		}
-	}
+	b, err := load.binding, load.err
+	instructions := load.instructions
+	next := workspaceAttachment{State: "attached", ContextID: load.contextID}
 	if err != nil {
 		if b != nil {
 			if releaseErr := b.Release(); releaseErr != nil {
@@ -134,6 +187,15 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 	}
 	c.mu.Lock()
 	status := c.workspace
+	if status.State == "degraded" && c.initialDone != nil {
+		select {
+		case <-c.initialDone:
+		default:
+			// Don't overlap a retry with a late first attachment.
+			status.NextStep = "The initial load is still stopping. Retry after it stops. " + status.NextStep
+			retry = false
+		}
+	}
 	if retry && status.State == "degraded" {
 		c.workspace.State = "retrying"
 		c.mu.Unlock()

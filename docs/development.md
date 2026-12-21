@@ -23,6 +23,8 @@ An opt-in [resilient multi-context MCP session](runtime.md#keep-the-connection-o
 can report a failed primary attachment and retry the original selection.
 The first attempt runs under a shorter deadline inside initialization so a
 slow SDK probe can leave the broker available. Retries use the tool deadline.
+The connection owns one initial worker and joins it at shutdown. A retry
+cannot overlap the cleanup of a timed-out load.
 The bridge publishes the binding after initialization, serializes attempts
 per connection and keeps explicit dispatch independent of the primary.
 The status tool and `doctor` share recovery advice keyed by public error code.

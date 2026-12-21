@@ -108,6 +108,9 @@ type connection struct {
 	changed   bool
 	wire      *Transport
 
+	// A resilient handshake can answer before the SDK has finished stopping.
+	initialDone <-chan struct{}
+
 	// Report the first temporary lease cleanup timeout on shutdown.
 	leaseTimeout error
 }
@@ -332,6 +335,12 @@ func (c *connection) rootsChanged(_ context.Context, _ *mcp.RootsListChangedRequ
 func (c *connection) release() error {
 	c.mu.Lock()
 	c.changed = true
+	if done := c.initialDone; done != nil {
+		c.mu.Unlock()
+		// The initial worker may need mu to record a late lease error.
+		<-done
+		c.mu.Lock()
+	}
 	binding := c.binding
 	timeout := c.leaseTimeout
 	c.binding = nil
