@@ -35,6 +35,7 @@ type testRouter struct {
 	calls        atomic.Int32
 	initializing atomic.Int32
 	onInitialize func(context.Context) error
+	onAttach     func(context.Context, Selection) error
 	onCall       func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error)
 	bindingCheck func(context.Context) error
 	pinError     error
@@ -42,7 +43,12 @@ type testRouter struct {
 	attachError  error
 }
 
-func (r *testRouter) Attach(_ context.Context, selection Selection, clientID string) (Binding, error) {
+func (r *testRouter) Attach(ctx context.Context, selection Selection, clientID string) (Binding, error) {
+	if r.onAttach != nil {
+		if err := r.onAttach(ctx, selection); err != nil {
+			return nil, err
+		}
+	}
 	return r.attach(selection, clientID)
 }
 func (r *testRouter) AttachInitialization(ctx context.Context, selection Selection, clientID string) (Binding, error) {
@@ -169,7 +175,13 @@ func connectClientTestWithLimits(t *testing.T, router *testRouter, selection Sel
 	go func() {
 		done <- RunWithLimits(ctx, serverTransport, router, selection, nil, requestTimeout, initializationTimeout)
 	}()
-	session, err := client.Connect(ctx, NewTransport(right, nil), &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	var peer mcp.Transport = NewTransport(right, nil)
+	if selection.Resilient {
+		// The server transport intentionally drops client-bound notifications,
+		// including tools/list_changed. Use an ordinary stdio peer to see them.
+		peer = &mcp.IOTransport{Reader: right, Writer: right, MaxLineLength: MaxFrame}
+	}
+	session, err := client.Connect(ctx, peer, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	c.Assert(err, qt.IsNil)
 	var once sync.Once
 	closeSession := func() {

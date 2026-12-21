@@ -55,6 +55,7 @@ Commands:
 
 Common flags: --runtime-dir PATH --json
 MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi | --indexed | --hybrid
+Use mcp --multi --resilient to diagnose and retry a failed workspace attachment.
 LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
 serve uses the embedded gopls core and shares package analysis by default.
 --share-packages=false isolates analysis. --backend PATH --backend-manifest PATH
@@ -78,6 +79,7 @@ type options struct {
 	artifactStore                                                                                               string
 	noArtifactStore, embedded, sharePackages                                                                    bool
 	json, multi, indexed, hybrid, includePaths                                                                  bool
+	resilient                                                                                                   bool
 	revision                                                                                                    uint64
 	maxInventoryBytes                                                                                           int64
 	offset, limit, maxBackends, maxContexts, maxInitializing, maxPending, maxConcurrent, maxFiles               int
@@ -121,7 +123,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	if err != nil {
 		return fail(stderr, err, exitFailure)
 	}
-	selection := bridge.Selection{ContextID: opt.contextID, Root: opt.root, Profile: opt.profile, CWD: cwd, Multi: opt.multi, Indexed: opt.indexed, Hybrid: opt.hybrid, EditorSession: opt.editorSession}
+	selection := bridge.Selection{ContextID: opt.contextID, Root: opt.root, Profile: opt.profile, CWD: cwd, Multi: opt.multi, Resilient: opt.resilient, Indexed: opt.indexed, Hybrid: opt.hybrid, EditorSession: opt.editorSession}
 	if opt.root != "" {
 		selection.Root, err = filepath.Abs(opt.root)
 		if err != nil {
@@ -288,6 +290,9 @@ func parse(operation string, args []string) (options, error) {
 	fs.Uint64Var(&opt.revision, "revision", 0, "expected registration revision")
 	fs.BoolVar(&opt.json, "json", false, "versioned JSON output")
 	fs.BoolVar(&opt.multi, "multi", false, "enable explicit multi-context broker tools")
+	if operation == "mcp" {
+		fs.BoolVar(&opt.resilient, "resilient", false, "retain broker tools if the selected workspace cannot load")
+	}
 	fs.BoolVar(&opt.indexed, "indexed", false, "select saved-file semantic index tools")
 	fs.BoolVar(&opt.hybrid, "hybrid", false, "select saved-file index and native navigation tools")
 	fs.BoolVar(&opt.includePaths, "include-paths", false, "include project names and paths in support export")
@@ -335,6 +340,9 @@ func parse(operation string, args []string) (options, error) {
 	}
 	if operation == "serve" && (opt.maxInventoryBytes <= 0 || opt.maxInventoryBytes == math.MaxInt64) {
 		return opt, errors.New("--max-inventory-bytes must be positive and below the maximum signed 64-bit integer")
+	}
+	if opt.resilient && !opt.multi {
+		return opt, errors.New("--resilient requires --multi")
 	}
 	if opt.contextID != "" && (opt.root != "" || opt.profile != "") {
 		return opt, errors.New("--context cannot be combined with --root or --profile")

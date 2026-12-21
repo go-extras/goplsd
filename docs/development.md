@@ -19,6 +19,11 @@ documents command examples, configuration, routing, freshness and policy limits.
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
+An opt-in [resilient multi-context MCP session](runtime.md#keep-the-connection-open-during-a-load-failure)
+can report a failed primary attachment and retry the original selection.
+The bridge publishes the binding after initialization, serializes attempts
+per connection and keeps explicit dispatch independent of the primary.
+The status tool and `doctor` share recovery advice keyed by public error code.
 Unless `GOGC` is set, the broker sets its garbage collection target to 50
 for foreground native backends and for the shared engine on Linux and
 macOS, including the installed shared service. This limits heap growth between

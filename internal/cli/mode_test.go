@@ -36,6 +36,17 @@ func TestEngineMode(t *testing.T) {
 	}
 }
 
+func TestResilientSelection(t *testing.T) {
+	c := qt.New(t)
+	opt, err := parse("mcp", []string{"--multi", "--resilient", "--root", "here"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(opt.resilient, qt.IsTrue)
+	_, err = parse("mcp", []string{"--resilient"})
+	c.Assert(err, qt.ErrorMatches, "--resilient requires --multi")
+	_, err = parse("lsp", []string{"--resilient", "--root", "here"})
+	c.Assert(err, qt.IsNotNil)
+}
+
 func TestInitializationTimeout(t *testing.T) {
 	c := qt.New(t)
 	defaults, err := parse("serve", nil)
