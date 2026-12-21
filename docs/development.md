@@ -214,6 +214,26 @@ the keeper. A change to workspace configuration replaces the keeper and
 its overlay. The independent package check uses its own copy. With
 `GOWORK=off` neither path creates an overlay.
 
+An in-source line directive can change the name or position reported by
+the Go parser. Files that might contain one stay local to their checkout.
+A double-slash directive must start at the beginning of a line, so a
+mention in a quoted message or after a comment prefix no longer prevents
+the package and its importers from sharing. A block directive can start
+inside a line and still requires the local path.
+
+On Linux, two sibling worktrees can use the same initial package list
+when the source driver, build settings, SDK and module cache agree. The
+first load must have a stable tree before and after the Go command. The
+second checkout needs matching relative names and contents, including
+embedded data. Up to eight ordinary, non-test Go files may differ after
+the package clause and imports if their build directives also match.
+The server reads both versions again and checks their digests before
+comparing their headers. Each session still checks its own changes.
+Local replacements, cgo, overlays, symlinks, incomplete observations and
+ambiguous changes fall back to a local load. The comparison covers at
+most 16,384 entries and 64 MiB in total. Individual files are limited to
+4 MiB and the header comparison accepts changed files up to 1 MiB.
+
 The shared engine can run the keeper's independent package
 check during initialization for a watched pure-Go module with `GOWORK=off`.
 This requires a core that confirms a complete, error-free source list for
