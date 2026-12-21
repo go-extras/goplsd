@@ -6,23 +6,23 @@ and the five-second start deadline. A run can meet those checks and still
 miss the completion target, as the .13 build did. Both .16 runs
 use the same archive as the Linux [x/tools comparison](../worktrees-5d6e02e4/x-tools-linux.md).
 
-| Linux amd64, ten worktrees | [`c19d0c7f`](./c19d0c7f.json.gz) | [`7690cf3e`](./7690cf3e.json.gz) | [`022ce56c`](./022ce56c.json.gz) | [`5d6e02e4`](./5d6e02e4.json.gz) | [`5d6e02e4` (repeat)](./5d6e02e4-repeat.json.gz) | [`09b45cee`](./09b45cee.json.gz) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fork suffix | .12 | .13 | .14 | .16 | .16 | .18 |
-| Correct operations | 8300 | 8300 | 8300 | 8300 | 8300 | 8300 |
-| Starts over 5 s late | 123 | 0 | 0 | 41 | 1 | 11 |
-| Completion p50, ms | 46.67 | 52.61 | 14.17 | 20.03 | 25.46 | 14.88 |
-| Completion p95, ms | 312.2 | 378.94 | 220.93 | 319.98 | 473.37 | 87.94 |
-| Completion samples over 300 ms | 27 | 41 | 6 | 27 | 50 | 9 |
-| Slowest completion, ms | 675.92 | 791.63 | 1156.19 | 1424.98 | 978.71 | 733.85 |
-| Hover p95, ms | 9.19 | 7.53 | 2.47 | 16.49 | 24.09 | 11.1 |
-| Editor diagnostics p95, ms | 824.35 | 447.1 | 459.08 | 861.48 | 840.51 | 563.28 |
-| First workspace attachment, ms | 8486.41 | 7753.49 | 7920.88 | 9206.65 | 8107.73 | 8318.4 |
-| Sum of ten attachments, ms | 18804.69 | 18064.7 | 18058.31 | 19595.34 | 18389.9 | 16179.06 |
-| Workload CPU, seconds | 1154.32 | 1034.93 | 993.44 | 1057.89 | 1100.48 | 852.34 |
-| Steady PSS, MiB | 6479 | 6078 | 6057 | 5642 | 5871 | 7557 |
-| Peak PSS during workload, MiB | 7786 | 7183 | 7485 | 7365 | 7089 | 10181 |
-| Starting load, 1 minute | 1.446 | 1.346 | 1.325 | 0.995 | 1.015 | 0.621 |
+| Linux amd64, ten worktrees | [`c19d0c7f`](./c19d0c7f.json.gz) | [`7690cf3e`](./7690cf3e.json.gz) | [`022ce56c`](./022ce56c.json.gz) | [`5d6e02e4`](./5d6e02e4.json.gz) | [`5d6e02e4` (repeat)](./5d6e02e4-repeat.json.gz) | [`09b45cee`](./09b45cee.json.gz) | [`a0c73030`](./a0c73030.json.gz) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fork suffix | .12 | .13 | .14 | .16 | .16 | .18 | .19 |
+| Correct operations | 8300 | 8300 | 8300 | 8300 | 8300 | 8300 | 8300 |
+| Starts over 5 s late | 123 | 0 | 0 | 41 | 1 | 11 | 57 |
+| Completion p50, ms | 46.67 | 52.61 | 14.17 | 20.03 | 25.46 | 14.88 | 16.66 |
+| Completion p95, ms | 312.2 | 378.94 | 220.93 | 319.98 | 473.37 | 87.94 | 364.95 |
+| Completion samples over 300 ms | 27 | 41 | 6 | 27 | 50 | 9 | 36 |
+| Slowest completion, ms | 675.92 | 791.63 | 1156.19 | 1424.98 | 978.71 | 733.85 | 1999.46 |
+| Hover p95, ms | 9.19 | 7.53 | 2.47 | 16.49 | 24.09 | 11.1 | 107.83 |
+| Editor diagnostics p95, ms | 824.35 | 447.1 | 459.08 | 861.48 | 840.51 | 563.28 | 992.7 |
+| First workspace attachment, ms | 8486.41 | 7753.49 | 7920.88 | 9206.65 | 8107.73 | 8318.4 | 7896.89 |
+| Sum of ten attachments, ms | 18804.69 | 18064.7 | 18058.31 | 19595.34 | 18389.9 | 16179.06 | 16243.49 |
+| Workload CPU, seconds | 1154.32 | 1034.93 | 993.44 | 1057.89 | 1100.48 | 852.34 | 918.64 |
+| Steady PSS, MiB | 6479 | 6078 | 6057 | 5642 | 5871 | 7557 | 7687 |
+| Peak PSS during workload, MiB | 7786 | 7183 | 7485 | 7365 | 7089 | 10181 | 10047 |
+| Starting load, 1 minute | 1.446 | 1.346 | 1.325 | 0.995 | 1.015 | 0.621 | 1.377 |
 
 Each column records one ten-minute run of a standalone archive. Ten agents and
 ten editors used ten worktrees of Ptah at
@@ -89,6 +89,19 @@ references request took 9.31 seconds. The next request in that worktree
 started 8.23 seconds late. The [load samples](./09b45cee-load.tsv) record
 zero CPU seconds in other containers throughout the run.
 See [#536](https://github.com/go-extras/goplsd/issues/536) for the initial delay.
+
+On [a0c73030](https://github.com/go-extras/goplsd/commit/a0c73030da67272db105068720455b247b9fbb42),
+all 8,300 answers were correct. Completion p95 and the start deadline both
+failed. Of the late starts, 47 occurred in minute one, one in minute two
+and nine in minute three.
+The first three searches began within 450 ms and took 9.79 to 10.19 seconds.
+The [container samples](./a0c73030-load.tsv) record 834 CPU seconds in
+other containers in intervals ending within the run. The initial load
+was 0.42, but the competing CPU usage during the run makes it hard to
+attribute the differences to the code alone.
+
+[Rebuild the five fork previews](../worktrees-a0c73030/rebuild.md)
+from their recorded source revisions.
 
 ## Recheck the observations
 
