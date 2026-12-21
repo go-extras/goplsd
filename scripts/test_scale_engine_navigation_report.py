@@ -143,6 +143,15 @@ class NavigationTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "admission timing"):
                         report.qualify(raw, *inputs, batch_platform=platform)
 
+    def test_independent_gopls_is_a_reference_only(self):
+        for mac in (False, True):
+            with self.subTest(mac=mac):
+                raw, inputs = self.recording(mac)
+                # Even a complete set of timings cannot change the denominator.
+                raw["arms"] = ["independent-gopls"]
+                with self.assertRaisesRegex(ValueError, "requested Ptah"):
+                    report.qualify(raw, *inputs)
+
     def test_attachment_controls_do_not_substitute_for_ten_worktrees(self):
         for mac in (False, True):
             for contexts in (1, 5):

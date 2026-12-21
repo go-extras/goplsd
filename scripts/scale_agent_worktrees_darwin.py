@@ -250,7 +250,7 @@ def run_cell(args, arm, probes, prepared, seed_probes):
             GOPLSD_RESEARCH_PRISTINE_CONFIG=(prepared / "repository" / ".git" / "config").read_text(),
         )
         before = None
-        if benchmark.ENGINE in getattr(args, "arms", ()) or benchmark.indexed_engine(args):
+        if benchmark.reference_checks(args):
             before = benchmark.reference_start(args, env, arm)
         tree = ProductTree(args.backend)
         failed = None
@@ -469,11 +469,11 @@ def evaluate(args):
         raise ValueError("prepared corpus and oracle differ")
     oracle.validate_tools(args, exact=True, expected=expected["tools"])
     args.workspace = fixture.get("workspace", False)
-    engine_run = benchmark.ENGINE in args.arms or benchmark.indexed_engine(args)
+    guarded = benchmark.reference_checks(args)
     if benchmark.indexed_engine(args):
         args.engine = True
     args.cold_build_cache = getattr(args, "cold_build_cache", False)
-    args.isolated_go_caches = engine_run or args.cold_build_cache
+    args.isolated_go_caches = guarded or args.cold_build_cache
     header = {
         "format": 1,
         "platform": {"os": "darwin", "architecture": os.uname().machine},
@@ -517,7 +517,7 @@ def evaluate(args):
             goBuild="empty per observation" if args.cold_build_cache else "per-observation copy of prepared cache",
             goModule="per-observation copy of prepared offline cache",
         )
-    if engine_run:
+    if guarded:
         args.broker_sha256 = header["tools"]["broker"]["sha256"]
         profile = dict(oracle.manifest()["profile"]["environment"], GOMAXPROCS="4")
         if args.workspace:
@@ -543,7 +543,7 @@ def evaluate(args):
                 if (repeat, arm) in completed:
                     continue
                 print(f"repeat {repeat + 1}/{args.repetitions} {arm}", flush=True)
-                limit = header["maxReferenceLoad1"] if not engine_run else None
+                limit = header["maxReferenceLoad1"] if not guarded else None
                 load_before = (os.getloadavg() if limit is None else
                                acceptance_runtime.reference_start(limit, args.timeout, arm))
                 try:
@@ -551,7 +551,7 @@ def evaluate(args):
                 except benchmark.ReferenceBlocked as exc:
                     row = {"mode": arm, "failurePhase": "reference-preflight", "failure": str(exc)}
                 except scale.MEASUREMENT_ERRORS as exc:
-                    if not engine_run:
+                    if not guarded:
                         raise
                     # The recorded failure omits messages with paths; the trace log keeps them.
                     if getattr(args, "trace_log", None):
@@ -577,8 +577,8 @@ def evaluate(args):
                           f"reason={row['failure']}", flush=True)
                 else:
                     print(f"{arm} PASS attach={sum(row['attachMs']):.1f} warm={row['warmP50Ms']:.1f}", flush=True)
-    if engine_run and any("failure" in row for row in result["observations"]):
-        raise ValueError("one or more shared-engine comparison observations failed")
+    if guarded and any("failure" in row for row in result["observations"]):
+        raise ValueError("one or more worktree observations failed")
 
 
 def main():
@@ -631,8 +631,8 @@ def main():
                 or (args.contexts, args.rounds, args.repetitions) != (10, 8, 5)
                 or args.max_reference_load1 is None or args.trace_log):
             parser.error("--engine-batch requires the diverged Ptah batch pair with warm caches and a load limit")
-    elif args.max_reference_load1 is not None and benchmark.ENGINE not in args.arms:
-        parser.error("--max-reference-load1 requires a shared-engine comparison")
+    elif args.max_reference_load1 is not None and not benchmark.reference_checks(args):
+        parser.error("--max-reference-load1 requires an engine comparison or independent-gopls alone")
     if args.worktree_state == "diverged" and args.corpus not in oracle.ATTACH_EDITS:
         parser.error("diverged worktrees require a frozen edit plan")
     if args.seed_clean_base and args.worktree_state != "diverged":

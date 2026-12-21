@@ -194,6 +194,24 @@ the same oracle answers and retain the five paired measurements. The
 70% memory and 110% first-answer gates are evaluated on the ten-worktree
 recording.
 
+### Independent gopls control
+
+To see what each worktree costs with its own gopls server, repeat the
+saved-worktree run with `--arms independent-gopls` alone and a separate
+output file. Keep the prepared fixture, oracle, tools, worktree state,
+cache mode, repetitions, client count and `--max-reference-load1` limit
+from the paired run. Both drivers copy the Go caches into a fresh
+directory for each observation and check the load after setup. With
+`--cold-build-cache` they copy only the module cache. A failed preflight
+stays in the record. Use a new output file for another attempt.
+
+The broker path identifies the comparison build. The independent
+clients start gopls directly. Keep each observation's answers, server
+count, host load, first-answer timing and total physical memory alongside
+the paired report. Only the retained shared gopls server supplies the
+denominator for the engine gates. The navigation reducer rejects the
+independent control as a paired result.
+
 ### Checking the Linux warm batch
 
 For #251, run the Ptah batch pair on the idle Linux amd64 reference

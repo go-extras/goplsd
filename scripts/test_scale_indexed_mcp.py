@@ -210,6 +210,68 @@ class EngineArmTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "session count"):
                 observed()
 
+    def test_independent_reference_can_select_a_load_limit_without_the_engine(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = ["measure", "ptah", "--prepared", work, "--oracle", "oracle.json", "--output", str(Path(work) / "out"),
+                    "--broker", "broker", "--backend", "gopls", "--manifest", "manifest.json", "--extended",
+                    "--scenarios", "saved", "--contexts", "10", "--arms", "independent-gopls"]
+            with (mock.patch.object(benchmark.scale, "absolute_program", side_effect=Path),
+                  mock.patch.object(benchmark.scale, "resolve_go", side_effect=Path),
+                  mock.patch.object(benchmark, "evaluate", return_value=True) as evaluate,
+                  mock.patch("sys.argv", args)):
+                benchmark.main()
+                legacy, = evaluate.call_args.args
+                args.extend(["--max-reference-load1", "1.5"])
+                benchmark.main()
+                control, = evaluate.call_args.args
+                self.assertFalse(benchmark.reference_checks(legacy))
+                self.assertTrue(benchmark.reference_checks(control))
+                self.assertFalse(getattr(control, "engine", False))
+                for flags in (["--arms", "independent-gopls", "shared-gopls"], ["--shared-prepared-go-caches"],
+                              ["--arms", "shared-gopls"], ["--max-reference-load1", "nan"],
+                              ["--max-reference-load1", "-1"]):
+                    with self.subTest(flags=flags), mock.patch("sys.argv", args + flags), mock.patch("sys.stderr"):
+                        with self.assertRaises(SystemExit) as exc:
+                            benchmark.main()
+                        self.assertEqual(exc.exception.code, 2)
+                self.assertEqual(evaluate.call_count, 2)
+
+    def test_independent_cell_checks_the_cache_and_load_before_starting_any_server(self):
+        with tempfile.TemporaryDirectory() as work:
+            arm = benchmark.shared.INDEPENDENT
+            args = argparse.Namespace(corpus="ptah", timeout=1, max_reference_load1=1.5, prepared=Path(work),
+                                      go="go", workspace=False, trace_log=False, profiles=False, arms=[arm],
+                                      analysis_target=None, shared_prepared_go_caches=False, cold_build_cache=False,
+                                      save_body=False, save_variant=None, reconnect_module=False)
+            env = {key: str(Path(work) / key) for key in ("GOCACHE", "GOMODCACHE", "GOPLSCACHE")}
+            with (mock.patch.object(benchmark.oracle, "environment", return_value=env),
+                  mock.patch.object(benchmark.shared, "seed_caches") as seed,
+                  mock.patch.object(benchmark.shared, "ProductTree") as tree,
+                  mock.patch.object(benchmark.acceptance_runtime, "reference_start",
+                                    side_effect=ValueError("test host busy")) as load):
+                with self.assertRaisesRegex(benchmark.ReferenceBlocked, "prepared Go caches"):
+                    benchmark.execute_cell(args, Path(work), [], {"arm": arm}, {}, {})
+                load.assert_not_called()
+                for key in ("GOCACHE", "GOMODCACHE"):
+                    path = Path(env[key])
+                    path.mkdir()
+                    (path / "entry").touch()
+                with self.assertRaisesRegex(benchmark.ReferenceBlocked, "test host busy"):
+                    benchmark.execute_cell(args, Path(work), [], {"arm": arm}, {}, {})
+                seed.assert_called_with(args.prepared, Path(work), build=True)
+                load.assert_called_once_with(1.5, 1, arm)
+                tree.assert_not_called()
+
+    def test_independent_resume_cannot_drop_the_recorded_load_limit(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "record.json"
+            header = {"arms": ["independent-gopls"], "maxReferenceLoad1Before": 1.5}
+            path.write_text(json.dumps(header))
+            benchmark.resume_observations(path, header)
+            for request in ({"arms": header["arms"]}, dict(header, maxReferenceLoad1Before=2.5)):
+                with self.assertRaisesRegex(ValueError, "resume"):
+                    benchmark.resume_observations(path, request)
+
     def test_batch_uses_the_standalone_engine_only_for_the_frozen_schedule(self):
         with tempfile.TemporaryDirectory() as work:
             args = ["measure", "ptah", "--prepared", work, "--oracle", "oracle.json", "--output", str(Path(work) / "out"),

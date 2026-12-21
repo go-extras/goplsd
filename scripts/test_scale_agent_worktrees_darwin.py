@@ -226,6 +226,26 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "prepared corpus and oracle differ"):
                     agent_scale.evaluate(args)
 
+    def test_independent_reference_accepts_a_load_limit_with_no_engine(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = ["measure", "ptah", "--prepared", work, "--oracle", "oracle.json", "--output", str(Path(work) / "out"),
+                    "--broker", "broker", "--backend", "gopls", "--manifest", "manifest.json", "--go", "go",
+                    "--arms", "independent-gopls", "--max-reference-load1", "2.5"]
+            with (mock.patch.object(agent_scale.scale, "absolute_program", side_effect=Path),
+                  mock.patch.object(agent_scale.scale, "resolve_go", side_effect=Path),
+                  mock.patch.object(agent_scale.resource, "setrlimit"),
+                  mock.patch.object(agent_scale, "evaluate") as evaluate,
+                  mock.patch("sys.argv", args)):
+                agent_scale.main()
+                run, = evaluate.call_args.args
+                self.assertTrue(agent_scale.benchmark.reference_checks(run))
+                self.assertFalse(getattr(run, "engine", False))
+                with mock.patch("sys.argv", args + ["--arms", "shared-gopls"]), mock.patch("sys.stderr"):
+                    with self.assertRaises(SystemExit) as exc:
+                        agent_scale.main()
+                    self.assertEqual(exc.exception.code, 2)
+                evaluate.assert_called_once()
+
     def test_single_engine_schedule_selects_the_indexed_pair(self):
         with tempfile.TemporaryDirectory() as work:
             args = ["measure", "ptah", "--prepared", work, "--oracle", "oracle.json", "--output", str(Path(work) / "out"),
@@ -412,6 +432,28 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "resume output does not match"):
                 agent_scale.evaluate(args)
             run.assert_called_once()
+
+    def test_independent_control_isolates_go_caches_and_records_the_load_limit(self):
+        with self.comparison() as (args, run):
+            arm = "independent-gopls"
+            args.max_reference_load1 = 2.5
+            args.arms = [arm]
+            run.return_value = {"mode": arm, "referenceLoadBefore": [2.4, 2, 1], "attachMs": [2], "warmP50Ms": 1}
+            with (mock.patch.object(agent_scale.scale, "host_info", return_value={}),
+                  mock.patch.object(agent_scale, "executable_record", return_value={"sha256": "digest"})):
+                agent_scale.evaluate(args)
+                record = json.loads(args.output.read_text())
+                self.assertTrue(args.isolated_go_caches)
+                self.assertEqual(record["maxReferenceLoad1Before"], 2.5)
+                self.assertIn("per-observation copy", record["cache"]["goBuild"])
+                self.assertEqual(record["observations"][0]["referenceLoadBefore"][0], 2.4)
+                self.assertNotIn("pairedEngineFootprint", record)
+                args.resume = True
+                agent_scale.evaluate(args)
+                for args.max_reference_load1 in (None, 5):
+                    with self.assertRaisesRegex(ValueError, "resume output does not match"):
+                        agent_scale.evaluate(args)
+                run.assert_called_once()
 
     def test_reference_load_checked_before_each_cell_and_bound_on_resume(self):
         with self.comparison() as (args, run):

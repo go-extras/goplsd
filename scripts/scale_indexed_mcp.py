@@ -147,6 +147,13 @@ def indexed_engine(args):
     return getattr(args, "engine_batch", False) or getattr(args, "engine_single", None) is not None
 
 
+def reference_checks(args):
+    """Apply the same preflight when measuring independent servers on their own."""
+    arms = getattr(args, "arms", ())
+    return (ENGINE in arms or indexed_engine(args)
+            or (list(arms) == [shared.INDEPENDENT] and getattr(args, "max_reference_load1", None) is not None))
+
+
 def engine_options(parser):
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--engine-batch", action="store_true",
@@ -642,8 +649,8 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
         # Same runtime directory, environment, and caches: the index profile
         # covers them, and a restarted daemon keeps them.
         row["previousLife"] = previous_life(args, env, runtime, arm, targets, registration_root)
-    engine_run = ENGINE in args.arms or indexed_engine(args)
-    if engine_run:
+    guarded = reference_checks(args)
+    if guarded:
         row["referenceLoadBefore"] = reference_start(args, env, arm)
     with shared.ProductTree(pss_by_role=args.pss_by_role, resources=True) as tree:
         try:
@@ -725,7 +732,7 @@ def execute_cell(args, runtime, targets, row, fixture, expected):
                                 }
                                 for context_id, values in after_contexts.items()
                             }
-                        row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree, retry_exited=engine_run)
+                        row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree, retry_exited=guarded)
                         if arm == ENGINE:
                             row["engine"] = engine_state(
                                 args, runtime, env, len(clients) + int(view is not None), broker_sha256=args.broker_sha256,
@@ -789,6 +796,7 @@ def resume_observations(path, header):
     # always carried it alongside the divergence description.
     result.setdefault("worktreeState", "identical")
     if (any(key not in result or result[key] != value for key, value in header.items())
+            or result.get("maxReferenceLoad1Before") != header.get("maxReferenceLoad1Before")
             or result.get("engineBatch", False) is not header.get("engineBatch", False)
             or result.get("engineSingle") != header.get("engineSingle")
             or result.get("divergedChanges") != header.get("divergedChanges")):
@@ -837,12 +845,12 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
               "serviceRequestTimeoutSeconds": args.service_request_timeout, "indexTests": args.index_tests}
     if args.cold_build_cache:
         header["cache"]["goBuild"] = "empty per cell"
-    engine_run = ENGINE in args.arms or indexed_engine(args)
+    guarded = reference_checks(args)
     if getattr(args, "engine_batch", False):
         header["engineBatch"] = True
     if getattr(args, "engine_single", None):
         header["engineSingle"] = args.engine_single
-    if engine_run:
+    if guarded:
         args.broker_sha256 = header["brokerSHA256"]
         profile = dict(oracle.manifest()["profile"]["environment"])
         if args.analysis_target:
@@ -872,7 +880,7 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
     if args.resume:
         result = resume_observations(args.output, header)
     completed = {(row["repeat"], row["scenario"], row["contexts"], row["arm"])
-                 for row in result["observations"] if row["complete"] or engine_run}
+                 for row in result["observations"] if row["complete"] or guarded}
     for repeat in range(args.repeats):
         start = repeat % len(args.arms)
         arms = args.arms[start:] + args.arms[:start]
@@ -890,7 +898,7 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
                     row = {"repeat": repeat, "scenario": scenario, "contexts": count, "arm": arm, "initial": []}
                     print(f"run {repeat + 1}/{args.repeats} {scenario} {count} {arm}", flush=True)
                     before_oom = shared.oom()
-                    load_before = os.getloadavg() if engine_run else None
+                    load_before = os.getloadavg() if guarded else None
                     with tempfile.TemporaryDirectory(prefix="sim-") as scratch:
                         try:
                             execute_cell(args, Path(scratch).resolve(), targets, row, fixture, expected["variants"])
@@ -945,7 +953,8 @@ def main():
     parser.add_argument("--operation", choices=oracle.OPERATIONS,
                         help="measure this one operation; --rounds requests are sent concurrently per agent")
     parser.add_argument("--timeout", type=int, default=600)
-    parser.add_argument("--max-reference-load1", type=float, help="frozen starting load limit for a shared-engine comparison")
+    parser.add_argument("--max-reference-load1", type=float,
+                        help="starting load limit for an engine comparison or independent gopls control")
     parser.add_argument("--service-request-timeout", type=int,
                         help="override the measured service's end-to-end request budget in seconds")
     parser.add_argument("--extended", action="store_true")
@@ -976,6 +985,9 @@ def main():
     variants = fixture["variants"]
     if any(not 1 <= count <= maximum for count in args.contexts) or min(args.repeats, args.rounds, args.timeout) <= 0:
         parser.error(f"context counts must be between 1 and {maximum}; repeats, rounds, and timeout must be positive")
+    limit = args.max_reference_load1
+    if limit is not None and (not math.isfinite(limit) or limit < 0):
+        parser.error("--max-reference-load1 must be nonnegative and finite")
     if args.engine_single:
         validate_single_schedule(parser, args, mac=False)
     elif args.engine_batch:
@@ -986,8 +998,11 @@ def main():
                 or args.index_tests or args.analysis_target):
             parser.error("--engine-batch requires the extended Ptah batch pair with warm caches and a load limit")
         args.engine = True
-    elif args.max_reference_load1 is not None and ENGINE not in args.arms:
-        parser.error("--max-reference-load1 requires a shared-engine comparison")
+    elif args.max_reference_load1 is not None:
+        if not reference_checks(args):
+            parser.error("--max-reference-load1 requires an engine comparison or independent-gopls alone")
+        if args.arms == [shared.INDEPENDENT] and args.shared_prepared_go_caches:
+            parser.error("the independent reference requires isolated Go caches")
     if args.service_request_timeout is not None and args.service_request_timeout <= 0:
         parser.error("service request timeout must be positive")
     if args.memory_settle_seconds is not None and args.memory_settle_seconds < 0:

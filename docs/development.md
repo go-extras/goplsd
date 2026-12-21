@@ -474,6 +474,10 @@ its native oracle, and the matched broker, Go SDK, and backend. It runs independ
 gopls, retained shared gopls, and the indexed MCP CLI over the same query pairs.
 Select `--arms indexed-mcp indexed-batch independent-gopls` to compare two
 MCP calls with one batch and the same native query pair.
+For the [independent reference](shared-engine-qualification.md#independent-gopls-control),
+select `--arms independent-gopls` alone with `--max-reference-load1` on
+Linux or macOS. This checks cache isolation and records the load just
+before the first client starts. Keep the same limit on resume.
 For a separate target comparison, pass the same `--analysis-target`, such as
 `darwin/arm64`, to `shared_index_oracle.py prepare`,
 `shared_index_oracle.py oracle`, and `scale_indexed_mcp.py`. The fixture and
