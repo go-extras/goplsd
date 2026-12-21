@@ -3,6 +3,7 @@ package cgotools
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -181,4 +182,86 @@ int f(void) { __asm__ __volatile__("" ::: "memory"); return ANSWER; }
 	if ok, err := CompilerCurrent(t.Context(), journal, compiler); ok || err != nil {
 		t.Fatalf("changed lookup %t, %v", ok, err)
 	}
+}
+
+func TestClangGeneratedInputReplay(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("requires Apple Clang")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	journal := filepath.Join(root, "compiler")
+	work := compilerWorkDir(journal)
+	build := filepath.Join(work, "go-build19")
+	pkg := filepath.Join(build, "b007")
+	for _, dir := range []string{journal, pkg, "earlier"} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const header = "#define ANSWER 42\n"
+	if err := os.WriteFile(filepath.Join(pkg, "_cgo_export.h"), []byte(header), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := "#include <_cgo_export.h>\nint f(void) { return ANSWER; }\n"
+	if err := os.WriteFile("test.c", []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	compiler := []string{"/usr/bin/clang"}
+	encoded, err := json.Marshal(compilerConfig{Command: compiler, Directory: journal, WorkDir: work})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(compilerKey+"_CC", string(encoded))
+	args := []string{compilerAdapter, "CC", "-I", "earlier", "-I", pkg, "-o", filepath.Join(pkg, "a.o"), "-c", "test.c"}
+	var stderr bytes.Buffer
+	if code, ok := runCompiler(t.Context(), args, bytes.NewReader(nil), io.Discard, &stderr); code != 0 || !ok {
+		t.Fatalf("compiler status %d, selected %t: %s", code, ok, stderr.String())
+	}
+	if err := os.RemoveAll(build); err != nil {
+		t.Fatal(err)
+	}
+	records, err := filepath.Glob(filepath.Join(journal, "*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("got %d records, err=%v", len(records), err)
+	}
+	data, err := os.ReadFile(records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved compilerCall
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !saved.pairedClangReplay(compiler) {
+		t.Fatal("expected paired replay of the generated input")
+	}
+	check := func(want bool) {
+		t.Helper()
+		ok, err := CompilerCurrent(t.Context(), journal, compiler)
+		if ok != want || err != nil {
+			t.Fatalf("replay = %t, %v, want %t", ok, err, want)
+		}
+		if _, err := os.Stat(build); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("temporary build survived the replay: %v", err)
+		}
+	}
+	check(true)
+	// Identical contents still change the selected set of dependencies.
+	if err := os.WriteFile(filepath.Join("earlier", "_cgo_export.h"), []byte(header), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := os.Remove(filepath.Join("earlier", "_cgo_export.h")); err != nil {
+		t.Fatal(err)
+	}
+	// The driver plan is checked independently of preprocessing.
+	saved.DriverTools[0].Path += ".missing"
+	if ok, err := saved.dependenciesCurrent(t.Context(), compiler, work); ok || err != nil {
+		t.Fatalf("accepted a different driver tool: %t, %v", ok, err)
+	}
+	check(true)
 }

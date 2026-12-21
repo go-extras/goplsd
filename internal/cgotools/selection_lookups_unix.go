@@ -1,9 +1,12 @@
+//go:build darwin || linux
+
 package cgotools
 
 import (
 	"context"
 	"crypto/sha256"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -11,7 +14,7 @@ import (
 	"github.com/go-extras/goplsd/internal/safefs"
 )
 
-func (g *gccSearch) readHeader(ctx context.Context, file compilerFile) *headerRequests {
+func (g *compilerSearch) readHeader(ctx context.Context, file compilerFile) *headerRequests {
 	if requests, ok := g.sources[file]; ok {
 		return requests
 	}
@@ -34,7 +37,7 @@ type translatedHeader struct {
 	requests *headerRequests
 }
 
-func (g *gccSearch) headerLookups(ctx context.Context, s *compilerSelection, c compilerCall, dirs []string) bool {
+func (g *compilerSearch) headerLookups(ctx context.Context, s *compilerSelection, c compilerCall, dirs []string) bool {
 	var headers []translatedHeader
 	for _, file := range c.Dependencies {
 		if file.Physical == "" || file.Tool || file.Path != file.Physical {
@@ -82,7 +85,7 @@ func (g *gccSearch) headerLookups(ctx context.Context, s *compilerSelection, c c
 		}
 	}
 	// The driver can insert stdc-predef.h before reading the first file.
-	if !s.pinHeader(headerName{name: "stdc-predef.h"}, "", dirs) {
+	if runtime.GOOS == "linux" && !s.pinHeader(headerName{name: "stdc-predef.h"}, "", dirs) {
 		return false
 	}
 	visited := make(map[string]bool)
@@ -117,6 +120,9 @@ func (g *gccSearch) headerLookups(ctx context.Context, s *compilerSelection, c c
 }
 
 func (s *compilerSelection) pinHeader(req headerName, parent string, dirs []string) bool {
+	if !s.plan.frameworkLookup(s, req.name) {
+		return false
+	}
 	if filepath.IsAbs(req.name) {
 		return s.pinCandidate(req.name)
 	}
@@ -260,4 +266,59 @@ func simpleConditional(name string, operators map[string]bool, defines map[strin
 		}
 	}
 	return true
+}
+
+func (s *compilerSelection) retired(name string) bool {
+	if filepath.Clean(name) != name {
+		return false
+	}
+	relative, err := filepath.Rel(s.work, name)
+	if err != nil {
+		return false
+	}
+	base, ok := goWorkPath(relative)
+	return ok && (s.recording || s.missingPath(filepath.Join(s.work, base)))
+}
+
+func (g *compilerSearch) includeRoots(s *compilerSelection, c compilerCall, flags []string) ([]string, bool) {
+	var dirs []string
+	for i := 0; i < len(flags); i++ {
+		arg := flags[i]
+		if safeCFlag(arg) || simpleDefine.MatchString(arg) && !strings.Contains(arg, "__has_include") {
+			continue
+		}
+		dir, ok := strings.CutPrefix(arg, "-I")
+		if !ok {
+			return nil, false
+		}
+		if dir == "" {
+			i++
+			if i == len(flags) {
+				return nil, false
+			}
+			dir = flags[i]
+		}
+		if dir == "" || dir == "-" || strings.HasPrefix(dir, "=") || strings.HasPrefix(dir, "$") {
+			return nil, false
+		}
+		if !filepath.IsAbs(dir) {
+			dir = c.Dir + "/" + dir
+		}
+		dir = strings.TrimRight(dir, "/")
+		if strings.HasPrefix(dir, s.work+"/go-build") {
+			if !s.retired(dir) {
+				return nil, false
+			}
+			dirs = append(dirs, dir)
+			continue
+		}
+		st, ok := s.lookup(dir)
+		if !ok || st.inode != 0 && st.mode&unix.S_IFMT != unix.S_IFDIR {
+			return nil, false
+		}
+		if st.inode != 0 {
+			dirs = append(dirs, dir)
+		}
+	}
+	return append(dirs, g.includes...), true
 }

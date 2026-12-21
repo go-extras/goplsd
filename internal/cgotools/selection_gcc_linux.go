@@ -11,14 +11,21 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// gccSearch describes a native Linux C driver using its default search
+// compilerSearch describes a native Linux C driver using its default search
 // rules. New options, languages or environment overrides require replay.
-type gccSearch struct {
+type compilerSearch struct {
 	path      string
 	includes  []string
 	sources   map[compilerFile]*headerRequests
 	remaining int64
 }
+
+const lookupOpenFlag = unix.O_PATH
+
+func selectionTarget(compiler []string) string { return gccTarget(compiler) }
+
+// Linux pins each path printed by the driver in the shared lookup set.
+func (*compilerSearch) current(context.Context, string) bool { return true }
 
 func searchEnvironment(env []string) (string, bool) {
 	var path string
@@ -63,12 +70,12 @@ func (c compilerCall) gccInfo(ctx context.Context, driver string, verbose bool) 
 	return out.buffer.String(), true
 }
 
-func newGCCSearch(ctx context.Context, s *compilerSelection, c compilerCall) *gccSearch {
+func newCompilerSearch(ctx context.Context, s *compilerSelection, c compilerCall) *compilerSearch {
 	path, ok := searchEnvironment(c.Environment)
 	if !ok {
 		return nil
 	}
-	search := &gccSearch{path: path, sources: make(map[compilerFile]*headerRequests), remaining: maxCompilerSources}
+	search := &compilerSearch{path: path, sources: make(map[compilerFile]*headerRequests), remaining: maxCompilerSources}
 	dirs, ok := c.gccInfo(ctx, s.driver, false)
 	if !ok || !s.pinGCCPrograms(path, dirs) {
 		return nil
@@ -155,3 +162,5 @@ func (s *compilerSelection) pinGCCIncludes(trace string) ([]string, bool) {
 	}
 	return dirs, true
 }
+
+func (*compilerSearch) frameworkLookup(*compilerSelection, string) bool { return true }
