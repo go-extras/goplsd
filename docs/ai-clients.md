@@ -4,7 +4,19 @@ Keep the tool names your agents already use. Replace the command behind the
 `gopls` entry once per client. Each client starts a small `goplsd mcp` process
 over stdio. One service under your user account owns the Go analysis.
 
-[Codex](#codex) · [Claude Code](#claude-code) · [Cursor, Claude Desktop and other JSON clients](#clients-with-mcpservers) · [Copilot and VS Code](#copilot-and-vs-code) · [Zed](#zed) · [OpenCode and Kilo](#opencode-and-kilo) · [Troubleshooting](#troubleshooting)
+[Codex](#codex) · [Claude Code](#claude-code) · [Cursor, Claude Desktop and other JSON clients](#clients-with-mcpservers) · [Copilot and VS Code](#copilot-and-vs-code) · [Zed](#zed) · [OpenCode and Kilo](#opencode-and-kilo) · [Mistral Vibe](#mistral-vibe) · [Troubleshooting](#troubleshooting)
+
+For a client that starts in your project, the change looks like this.
+
+| Client field | Before | After |
+| --- | --- | --- |
+| Server name | `gopls` | `gopls` |
+| Executable | `gopls` | `/absolute/path/to/goplsd` |
+| Arguments | `["mcp"]` | `["mcp", "--auto-project", "--multi", "--resilient"]` |
+
+Start the service first. Then change **one** client, verify the project and
+repeat for the others. If your client starts in a fixed directory, choose a
+[workspace policy](#choose-a-workspace-policy) before copying the arguments.
 
 ## Start one service
 
@@ -131,6 +143,8 @@ your home directory. In particular, a desktop chat may have no project.
 | [Claude Desktop](https://modelcontextprotocol.io/quickstart/user) | Settings → Developer → Edit Config. On macOS this opens `~/Library/Application Support/Claude/claude_desktop_config.json`. Quit and reopen the app. |
 | [Cursor](https://cursor.com/docs/context/mcp) | `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` for one project. |
 | [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/) | User `~/.gemini/settings.json` or project `.gemini/settings.json`. |
+| [Kiro IDE and CLI](https://kiro.dev/docs/mcp/configuration/) | Both read `~/.kiro/settings/mcp.json`. Check the workspace's `.kiro/settings/mcp.json` for overrides. |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/) | User `~/.qwen/settings.json` or project `.qwen/settings.json`. |
 | [Google Antigravity](https://antigravity.google/docs/mcp/) | Under MCP Servers, use Copy Config File Path to find `~/.gemini/config/mcp_config.json`. |
 | [Windsurf / Devin Desktop](https://docs.windsurf.com/windsurf/cascade/mcp) | Open the MCP settings and edit the raw configuration for your version. Devin Local reads `~/.config/devin/mcp_config.json`. |
 | [JetBrains AI Assistant](https://www.jetbrains.com/help/ai-assistant/mcp.html) | Settings → Tools → AI Assistant → Model Context Protocol (MCP). Add a stdio server. Set Working directory to the intended checkout. |
@@ -239,6 +253,20 @@ directly under `mcp`.
     }
   }
 }
+```
+
+### Mistral Vibe
+
+Edit the existing [MCP server table](https://docs.mistral.ai/vibe/code/cli/mcp-servers)
+in your Vibe `config.toml`. Each server has its own table. Keep your
+current tool permissions.
+
+```toml
+[[mcp_servers]]
+name = "gopls"
+transport = "stdio"
+command = "/absolute/path/to/goplsd"
+args = ["mcp", "--auto-project", "--multi", "--resilient"]
 ```
 
 ## Verify the connection

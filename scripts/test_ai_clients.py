@@ -52,14 +52,23 @@ class AIClientGuideTests(unittest.TestCase):
                 forms.add(key)
         self.assertEqual(forms, {"mcpServers", "servers", "mcp", "mcp.servers", "context_servers", "dispatch"})
 
-    def test_codex(self):
-        block, = (body for lang, body in self.blocks if lang == "toml")
-        if sys.version_info >= (3, 11):
-            self.check_relay(tomllib.loads(block)["mcp_servers"]["gopls"])
-        else:
-            # Python 3.10 has no tomllib. Both relay fields use JSON syntax.
-            self.assertTrue(block.startswith("[mcp_servers.gopls]\n"))
-            self.check_relay({k: json.loads(v) for k, v in re.findall(r"^(command|args) = (.+)$", block, re.M)})
+    def test_toml(self):
+        examples = [body for lang, body in self.blocks if lang == "toml"]
+        self.assertCountEqual([body.splitlines()[0] for body in examples],
+                              ["[mcp_servers.gopls]", "[[mcp_servers]]"])
+        for block in examples:
+            with self.subTest(block=block):
+                if sys.version_info >= (3, 11):
+                    servers = tomllib.loads(block)["mcp_servers"]
+                    if isinstance(servers, list):
+                        entry, = servers
+                        self.assertEqual((entry["name"], entry["transport"]), ("gopls", "stdio"))
+                    else:
+                        entry = servers["gopls"]
+                else:
+                    # Python 3.10 has no tomllib. Both relay fields use JSON syntax.
+                    entry = {k: json.loads(v) for k, v in re.findall(r"^(command|args) = (.+)$", block, re.M)}
+                self.check_relay(entry)
 
     def test_cli_examples(self):
         clients = set()
