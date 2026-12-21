@@ -38,6 +38,10 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 procps
           fi
           dpkg-query -W gcc gcc-12 libc6-dev binutils python3 git make
+          for path in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.fork" "$GITHUB_WORKSPACE/.driver"; do
+            git config --file "$RUNNER_TEMP/source.gitconfig" --add safe.directory "$path"
+          done
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/source.gitconfig" >>"$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
