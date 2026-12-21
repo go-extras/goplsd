@@ -143,10 +143,20 @@ The engine checks actual invocations as well as the resolved profile.
   and lookup results still match. This covers literal header existence
   tests even when the file is never included. Unsupported flags and
   unresolved include expressions cause a replay.
-- On macOS, a C action with a single Clang frontend may contain symbol
-  labels from system headers or empty assembly templates used as compiler
-  barriers. The broker still compares the expanded source, selected
-  headers, compiler plan and tool files. If every assembly spelling
+- On macOS, the first check replays every recorded command. For ordinary
+  C compiled by a single Apple Clang frontend, the broker can retain the
+  verified inputs for this session. It checks the SDK, compiler search
+  order, journal contents, selected files and earlier candidates on each
+  use. For example, a new header in an earlier `-I` directory requires
+  a fresh comparison even if the old header has the same contents.
+  An expression such as `__has_include(<optional.h>)` also depends on
+  whether the name exists. If the broker cannot account for every lookup,
+  it replays that command. Other commands in the same journal can still
+  use their verified inputs.
+- A Clang C action may contain symbol labels from system headers or
+  empty assembly templates used as compiler barriers. During replay the
+  broker compares the expanded source, selected headers, compiler plan
+  and tool files. If every assembly spelling
   consists only of simple symbol names or an empty template, there is
   no assembly input to fetch. Directives such as `.incbin` and `.include`,
   escaped strings and uncertain forms still require the object check.
@@ -206,6 +216,11 @@ and unsaved overlays. The [go-ethereum acceptance story](../research/qualificati
 qualifies pure-Go, native-cgo, and native-cgo-ckzg profiles in one daemon,
 including compiler refusal, header freshness, divergent worktrees, recovery,
 and independent gopls answers.
+
+The [macOS Clang comparison](../research/cgo-study/clang-replay.md)
+measures repeat verification, definitions and references alongside a
+direct package load and a new gopls process. It also reports the initial
+verification cost and the timeouts in the original build.
 
 The [feasibility study](indexed-cgo-feasibility.md) remains the negative proof
 for cgo in the saved-file index. It does not describe the embedded engine's

@@ -289,9 +289,25 @@ output, exit code and dependency list stay the same. A new or changed
 journal entry requires fresh verification. Repeated checks run at most four
 workers per compiler and join them before returning.
 
-On macOS, the verifier can run up to four independent Clang checks
-at once. As each worker finishes, it takes the
-next action without waiting for a slow peer. A queue holds at most 32
+On macOS, the first verification runs the original Clang checks. For a
+direct Apple Clang driver, the verifier can record an ordinary C action's
+search candidates, including missing files, while that replay runs.
+It probes the driver's default search paths again on each use. It also
+rechecks the journal, compiler, SDK settings, headers and the names
+reserved for private generated inputs. Unsupported actions in the same
+journal still run. The verifier checks the retained inputs again after
+those actions finish. It releases source text after constructing the
+file and lookup checks.
+
+An SDK header link such as `pthread.h` must resolve inside the SDK
+include tree. If a quoted lookup could depend on the parent directory
+of a link, the verifier replays the action. Frameworks, unknown flags,
+indirect header expressions and unrecognized token pastes also require
+replay. `TestAppleClangSelection`, `TestAppleClangSDKAlias` and
+`TestAppleClangMixedJournal` exercise these paths with the system compiler.
+
+The verifier can run up to four independent Clang checks at once. Each
+worker takes the next action without waiting for a slow peer. A queue holds at most 32
 records representing up to 4 MiB of journal data. It accepts link plans
 that use separate placeholders and successful preprocessing actions with
 a single Clang frontend. Those actions read a named input, standard input
