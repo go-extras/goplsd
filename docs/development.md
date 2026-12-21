@@ -754,6 +754,15 @@ packages offline in a separate Go build cache. A compiler or header error
 blocks preparation. Their strict indexed cells expect
 `unsupported_index_profile` at initialization.
 
+On Linux and macOS, an embedded hybrid connection for a cgo-only
+route prepares its saved-file session during initial attachment. The
+temporary lease ends before the catalog is available. The editor uses
+the remaining startup time for the `initialized` notification and its
+session identity check. Ordinary calls retain their request deadlines.
+`TestEngineHybridCgoPreparesKeeperAtStartup` checks both the initial
+context and the leases after navigation. The `TestEditorInitialized`
+tests cover a slow initial load and exhaustion of the original budget.
+
 The cold semantic checks of both cgo profiles on macOS arm64 give
 hybrid, LSP and native MCP requests up to the client's existing timeout,
 capped at 120 seconds. Building KZG from source in an empty private

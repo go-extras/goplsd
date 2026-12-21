@@ -110,11 +110,12 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	if specErr != nil {
 		return nil, specErr
 	}
-	// A cold build for a macOS cgo profile can outlast an ordinary
+	// A cold build for a cgo profile can outlast an ordinary
 	// tool call. This profile has no indexed route, so initialize its
 	// embedded keeper under the connection's startup deadline.
 	nativeOnly := hybrid != nil && !spec.Indexed
-	warmCgo := initializing && s.embedded && runtime.GOOS == "darwin" && resolved.Profile.CGO == "1"
+	warmCgo := initializing && s.embedded && resolved.Profile.CGO == "1" &&
+		(runtime.GOOS == "linux" || runtime.GOOS == "darwin")
 	if nativeOnly && !warmCgo {
 		return hybrid, nil
 	}

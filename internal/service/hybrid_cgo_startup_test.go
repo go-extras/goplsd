@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package service
 
 import (
@@ -29,8 +31,8 @@ func TestEngineHybridCgoPreparesKeeperAtStartup(t *testing.T) {
 	const source = "package fixture\n\n// #define N 7\nimport \"C\"\n\nvar Size [C.N]byte\nvar Copy = Size\n"
 	path := filepath.Join(f.root, "api.go")
 	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
-	// The request may spell the macOS temporary directory as /var.
-	// Navigation returns the physical URI beneath /private/var.
+	// On macOS, the request may spell the temporary directory as /var.
+	// Navigation returns the physical URI.
 	physical, err := filepath.EvalSymlinks(path)
 	c.Assert(err, qt.IsNil)
 	hybrid, closeHybrid := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Hybrid: true})

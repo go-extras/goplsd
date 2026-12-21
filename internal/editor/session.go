@@ -307,7 +307,7 @@ func (s *session) refuseInitialize(id json.RawMessage, cause error) error {
 func (s *session) run(ctx, startup context.Context, initialized func()) error {
 	s.workers.Go(func() { s.sendError(s.readUp()) })
 	s.workers.Go(func() { s.sendError(s.readDown()) })
-	s.workers.Go(func() { s.sendError(s.dispatch()) })
+	s.workers.Go(func() { s.sendError(s.dispatch(startup)) })
 	select {
 	case <-s.ready:
 		initialized()
@@ -823,7 +823,7 @@ func wake(signal chan struct{}) {
 	}
 }
 
-func (s *session) dispatch() error {
+func (s *session) dispatch(startup context.Context) error {
 	for {
 		queued, err := s.dequeue()
 		if err != nil {
@@ -831,6 +831,15 @@ func (s *session) dispatch() error {
 		}
 		if queued.message, err = parse(queued.raw); err != nil {
 			return err
+		}
+		// The initialized notification ends startup only after gopls
+		// answers the session fence. A cold workspace can take longer
+		// than a request, but it gets no new initialization window.
+		if queued.message.Method == "initialized" {
+			if err := s.dispatchOne(startup, queued); err != nil {
+				return err
+			}
+			continue
 		}
 		// The editor waits for a request's reply from the moment it sent the
 		// request, so the request's deadline runs from its arrival. Nobody

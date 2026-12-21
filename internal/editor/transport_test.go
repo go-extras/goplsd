@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -35,6 +36,11 @@ func proxy(t *testing.T) *proxyFixture {
 
 func proxyWith(t *testing.T, adjust func(*manager.Options)) *proxyFixture {
 	t.Helper()
+	return newProxyFixture(t, adjust, false)
+}
+
+func newProxyFixture(t *testing.T, adjust func(*manager.Options), initializing bool) *proxyFixture {
+	t.Helper()
 	c := qt.New(t)
 	s := fixtureWith(t, adjust)
 	down, client := net.Pipe()
@@ -44,8 +50,16 @@ func proxyWith(t *testing.T, adjust func(*manager.Options)) *proxyFixture {
 	s.reader = bufio.NewReaderSize(down, lspwire.MaxHeader)
 	s.upstream = poolUpstream{&supervisor.EditorSession{Conn: up, Reader: bufio.NewReaderSize(up, lspwire.MaxHeader)}}
 	f := &proxyFixture{session: s, editor: client, backend: native, editorReader: bufio.NewReaderSize(client, lspwire.MaxHeader), backendReader: bufio.NewReaderSize(native, lspwire.MaxHeader), failures: make(chan error, 3)}
+
+	if initializing {
+		s.info.State = "initializing"
+		s.initResult = json.RawMessage(`{"capabilities":{}}`)
+		s.upstream = startingUpstream{s.upstream}
+	}
+	startup, stopStartup := context.WithTimeout(s.ctx, s.registry.limits.InitializationTimeout)
+	t.Cleanup(stopStartup)
 	var workers sync.WaitGroup
-	for _, run := range []func() error{s.readDown, s.readUp, s.dispatch} {
+	for _, run := range []func() error{s.readDown, s.readUp, func() error { return s.dispatch(startup) }} {
 		// As in session.run, the end of one loop ends the session.
 		workers.Go(func() { f.failures <- run(); s.cancel() })
 	}
@@ -331,4 +345,66 @@ func TestParameterlessShutdownAndExitKeepNativeLifecycle(t *testing.T) {
 	c.Assert(stale.Data().Code, qt.Equals, contract.CodeStaleGeneration)
 	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "exit"})
 	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "exit")
+}
+
+type startingUpstream struct{ Upstream }
+
+func (startingUpstream) Initialized(ctx context.Context, _ json.RawMessage) error {
+	return ctx.Err()
+}
+
+// Slow cold builds can hold the initialized notification's synchronization
+// request well past the time allowed for an ordinary tool call.
+func TestEditorInitializedUsesRemainingStartupTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		f, fence := beginStartupFence(t)
+		send(t, f.backend, map[string]any{"jsonrpc": "2.0", "id": fence.ID, "result": map[string]any{"currentClientID": ""}})
+		synctest.Wait()
+		select {
+		case <-f.session.ready:
+		default:
+			t.Fatal("the initialization fence did not release the session")
+		}
+		c.Assert(f.session.info.State, qt.Equals, "ready")
+	})
+}
+
+func TestEditorInitializedCannotRestartStartupClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		f, _ := beginStartupFence(t)
+		// Five seconds have elapsed since the six-second budget began.
+		time.Sleep(time.Second)
+		synctest.Wait()
+		select {
+		case err := <-f.failures:
+			c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+		default:
+			t.Fatal("the initialized notification restarted the startup clock")
+		}
+	})
+}
+
+func beginStartupFence(t *testing.T) (*proxyFixture, envelope) {
+	t.Helper()
+	c := qt.New(t)
+	f := newProxyFixture(t, func(limits *manager.Options) {
+		limits.RequestTimeout = time.Second
+		limits.InitializationTimeout = 6 * time.Second
+	}, true)
+	time.Sleep(3 * time.Second)
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}})
+	notification := receive(t, f.backend, f.backendReader)
+	c.Assert(notification.Method, qt.Equals, "initialized")
+	fence := receive(t, f.backend, f.backendReader)
+	c.Assert(fence.Method, qt.Equals, "gopls/sessions")
+	time.Sleep(2 * time.Second)
+	synctest.Wait()
+	select {
+	case err := <-f.failures:
+		t.Fatalf("the cold load still had startup time left: %v", err)
+	default:
+	}
+	return f, fence
 }
