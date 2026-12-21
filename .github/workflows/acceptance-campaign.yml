@@ -1,153 +1,311 @@
-name: Acceptance campaign
-
+name: Inspect the Clang include search for go-ethereum
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Test an unsigned standalone ZIP with private gopls as the oracle
+        description: Check standalone and native startup
         type: boolean
-        default: false
-  schedule:
-    - cron: '41 3 * * 1'
-  workflow_call:
-    inputs:
-      release-artifacts:
-        type: boolean
-        default: false
-      standalone:
-        description: Run the retained standalone archive with the native package as its oracle
-        type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
 
-env:
-  CAMPAIGN_PREFIX: ${{ inputs.standalone && 'acceptance-engine' || 'acceptance-campaign' }}
-  CAMPAIGN_REPORT: ${{ inputs.standalone && 'engine-campaign-report.json' || 'campaign-report.json' }}
-  STANDALONE: ${{ inputs.standalone == true }}
-
 jobs:
-  semantic:
-    name: Pinned semantic profiles (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 345
+  diagnose:
+    name: Measure supported header expressions on the ckzg profile
+    runs-on: macos-15
+    timeout-minutes: 58
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux-amd64
-          - os: macos-15
-            target: darwin-arm64
+        arm: [standalone]
     env:
-      TARGET: ${{ matrix.target }}
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
+      ARM: ${{ matrix.arm }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+          ref: 7e7ef730040ad73f6755ec0279aebab744a2253b
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             patches/gopls-v0.24.0-private-mcp.patch
-      - name: Fetch the release candidate packages for this host
-        if: inputs.release-artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: portable-candidate-${{ matrix.target }}
-          path: ${{ runner.temp }}/campaign-package
-      - name: Build an unsigned archive for this campaign revision
-        if: ${{ !inputs.release-artifacts }}
+      - name: Build the diagnostic with aggregate counters
         run: |
-          package="$RUNNER_TEMP/campaign-package"
-          mkdir "$package"
+          test "$(git rev-parse HEAD)" = 7e7ef730040ad73f6755ec0279aebab744a2253b
+          test -z "$(git status --porcelain)"
+          mkdir "$RUNNER_TEMP/diagnostics"
           make private-backend
-          mode=(--backend .tools/private-gopls/gopls)
-          if [ "$STANDALONE" = true ]; then
-            mode=(--engine)
-          fi
-          python3 scripts/release.py build --version v0.0.0-campaign \
-            "${mode[@]}" --output "$package" \
-            >"$package/package-$TARGET.json"
-      - name: Replay the frozen profiles
-        env:
-          RETAINED: ${{ inputs.release-artifacts == true }}
-        run: |
-          if [ "$TARGET" = linux-amd64 ]; then
-            # The full Grafana dependency scope can open more than 4096
-            # descriptors at once on Linux.
-            ulimit -n 16384
-          fi
-          if [ "$STANDALONE" = true ] && [ "$RETAINED" = true ]; then
-            exec python3 scripts/acceptance_release.py --directory "$RUNNER_TEMP/campaign-package" \
-              --target "$TARGET" --revision "$(git rev-parse HEAD)" --output "campaign-evidence/$TARGET"
-          fi
-          python3 - <<'PY'
-          import json, os, pathlib, subprocess, sys
-          directory = pathlib.Path(os.environ["RUNNER_TEMP"]) / "campaign-package"
-          metadata = json.loads((directory / f"package-{os.environ['TARGET']}.json").read_text(encoding="utf-8"))
-          archive = directory / pathlib.Path(metadata["archive"]).name
-          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          output = pathlib.Path("campaign-evidence") / os.environ["TARGET"]
-          command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-host-run",
-                     "--archive", str(archive), "--sha256", metadata["sha256"],
-                     "--revision", revision, "--output", str(output)]
-          if os.environ["STANDALONE"] == "true":
-              oracle = pathlib.Path(".tools/private-gopls/gopls").resolve()
-              command.extend(("--engine", "--oracle-backend", str(oracle),
-                              "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))))
-          raise SystemExit(subprocess.call(command))
-          PY
-      - name: Preserve the host verdict and probe evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ env.CAMPAIGN_PREFIX }}-${{ matrix.target }}
-          path: campaign-evidence/
-          if-no-files-found: warn
-          retention-days: 90
+          python3 -B - <<'PY'
+          import os,json
+          from pathlib import Path
+          src=Path("internal/cgotools")
+          p=src/"compiler.go"
+          s=p.read_text()
+          needle='return compilerJournal.verify(ctx, directory, func(root *os.Root, names []string) (bool, error) {'
+          assert s.count(needle)==1
+          p.write_text(s.replace(needle,needle+'\n profile33(ctx, root, names, compiler, workDir)'))
+          h=(src/"selection_headers_linux.go").read_text()
+          for ix in range(20):
+              if "return nil" not in h: break
+              h=h.replace("return nil", f"return rejectedHeader33({ix})",1)
+          h=h.replace("if !h.directive(string(line)) {", "if !h.directive(string(line)) { recordDirective33(string(line)); ")
+          (src/"scan_local_darwin.go").write_text(h)
+          go=r'''package cgotools
 
-  aggregate:
-    name: Verify the semantic matrix
-    needs: semantic
-    if: always()
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        continue-on-error: true
-        with:
-          pattern: ${{ env.CAMPAIGN_PREFIX }}-*
-          path: host-evidence
-      - name: Require each host and reject mismatched or incomplete evidence
-        env:
-          MATRIX_RESULT: ${{ needs.semantic.result }}
-        run: |
-          python3 - <<'PY'
-          import os, pathlib, subprocess, sys
-          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-host-report",
-                     "--revision", revision, "--matrix-result", os.environ["MATRIX_RESULT"],
-                     "--output", os.environ["CAMPAIGN_REPORT"]]
-          if os.environ["STANDALONE"] == "true":
-              command.append("--engine")
-          prefix = os.environ["CAMPAIGN_PREFIX"]
-          for report in sorted(pathlib.Path("host-evidence").glob(f"{prefix}-*/*/*/report.json")):
-              command.extend(("--report", str(report)))
-          subprocess.run(command, check=True)
+          import (
+           "context"
+           "crypto/sha256"
+           "encoding/json"
+           "os"
+           "path/filepath"
+           "strings"
+           "sync"
+           "regexp"
+           "strconv"
+
+           "github.com/go-extras/goplsd/internal/safefs"
+          )
+
+          var failed33 string
+          var opts33 = regexp.MustCompile("^[-A-Za-z_0-9.]+$")
+          func rejectedHeader33(code int) *headerRequests{
+              failed33+=strconv.Itoa(code)
+              return nil
+          }
+          func recordDirective33(line string) {
+              key:=ppIdentifier.FindString(trimCPP(strings.TrimPrefix(trimCPP(line),"#")))
+              for _,k:=range []string{"include","include_next","define","pragma","import","embed"} {if key==k {failed33=k+"-"}}
+              for _,tok:=range []string{"__has_include","__has_embed","##","dependency","__has_include_next","_Pragma","__VA_ARGS__"} {if strings.Contains(line,tok){failed33+=tok+"-"}}
+          }
+          func option33(k string) string {
+              short,_,_:=strings.Cut(k,"=")
+              if strings.HasPrefix(short,"-fdebug-prefix-map")||strings.HasPrefix(short,"-ffile-prefix-map"){return "file-prefix"}
+              if strings.HasPrefix(short,"-D"){return "-D"}
+              if strings.HasPrefix(short,"-I"){return "-I"}
+              if !strings.HasPrefix(k,"-"){return "value"}
+              if len(short)>47 || !opts33.MatchString(short){return "other"}
+              return short
+          }
+          func file33(f compilerFile)string{
+              p:=f.Physical
+              bucket:="other"
+              switch{
+              case strings.Contains(p,"/SDKs/"):bucket="apple-sdk"
+              case strings.Contains(p,"/lib/clang/"):bucket="clang"
+              case strings.Contains(p,"/src/runtime/"):bucket="runtime"
+              case strings.Contains(p,"/src/"):bucket="src"
+              case strings.Contains(p,"/go-ethereum/"):bucket="geth"
+              case strings.Contains(p,"/mod/"):bucket="module"
+              }
+              base:=filepath.Base(p)
+              if (bucket=="clang"||bucket=="apple-sdk"||bucket=="runtime")&&opts33.MatchString(base)&&strings.HasSuffix(base,".h") {bucket+="-"+base}
+              return bucket
+          }
+          var takeProfile33 sync.Once
+
+          func profile33(ctx context.Context, root *os.Root, names, compiler []string, work string) {
+           if len(names)<40{return}
+           takeProfile33.Do(func(){
+            type facts struct{ ok, dirs, macro, has, vol, rel, tokens, compound, nonzero bool; n int }
+            files:=map[string]facts{}
+            sources:=map[string]bool{}
+            counts:=map[string]int{}
+            flagCounts:=map[string]int{}
+            groups:=map[string]map[[32]byte]int{}
+            observe:=func(category string,v any) {
+             data,_:=json.Marshal(v)
+             if groups[category]==nil {groups[category]=map[[32]byte]int{}}
+             groups[category][sha256.Sum256(data)]++
+            }
+            inspect:=func(b []byte) facts{
+             failed33=""
+             f:=facts{nonzero:len(b)>0}
+             src:=string(b)
+             f.has=strings.Contains(src,"__has_include")||strings.Contains(src,"__has_embed")
+             f.compound=strings.Contains(src,"##")
+             f.tokens=strings.Contains(src,"__is_target")||strings.Contains(src,"__building_module")
+             for _,token:=range []string{"__DATE__","__TIME__","__TIMESTAMP__"} { f.vol=f.vol||strings.Contains(src,token) }
+             if requests:=scanHeaderRequests(b);requests!=nil{
+              f.ok=true
+              for _,h:=range requests.names{
+               f.n++
+               f.dirs=f.dirs||strings.Contains(h.name,"/")
+               f.macro=f.macro||h.macro
+               f.rel=f.rel||strings.Contains(h.name,"..")||strings.HasPrefix(h.name,"/")
+              }
+             }
+             if !f.ok{counts["header-parse:"+failed33]++}
+             return f
+            }
+            for _,n:=range names{
+              var c compilerCall
+              data,_,err:=safefs.ReadFile(ctx,root,n,maxCompilerRecord)
+              if err!=nil||json.Unmarshal(data,&c)!=nil{counts["read-error"]++;continue}
+              counts["all"]++
+              if c.Link{ counts["link"]++;continue }
+              if c.Assembly!=nil||c.Fortran!=nil{counts["object"]++;continue}
+              if c.Preprocessed==nil||c.Preprocessed.Status!=0||!c.clangC(compiler) {counts["failed-or-other"]++;continue}
+              counts["clang"]++
+              observe("directory",c.Dir);observe("toolset",c.DriverTools)
+              observe("env",c.Environment)
+              opts,_:=dependencyFlags(c.Args,work)
+              if c.DriverTools[0].Physical==compiler[0]{counts["direct-compiler"]++}
+              for _,e:=range c.Environment {
+                  key,_,_:=strings.Cut(e,"=")
+                  switch key{
+                  case "SDKROOT","COMPILER_PATH","GCC_EXEC_PREFIX","C_INCLUDE_PATH","CPLUS_INCLUDE_PATH","CPATH","CCC_OVERRIDE_OPTIONS","DEVELOPER_DIR","CLANG_CONFIG_FILE_USER_DIR","CLANG_CONFIG_FILE_SYSTEM_DIR","DYLD_LIBRARY_PATH","DYLD_FRAMEWORK_PATH","DYLD_INSERT_LIBRARIES","MACOSX_DEPLOYMENT_TARGET","CFLAGS","TMPDIR": counts["env-"+key]++
+                  }
+              }
+              for _,arg:=range opts {flagCounts["option:"+option33(arg)]++}
+              if len(c.Generated)>0{
+                  one:=true
+                  for _,g:=range c.Generated{if filepath.Dir(g.Name)!=filepath.Dir(c.Generated[0].Name){one=false}}
+                  if one{counts["one-gen-dir"]++}
+              }
+              observe("opts",opts)
+              observe("optsDirInput",[]any{c.Dir,opts,c.Input})
+              observe("optsDirSrcInput",[]any{c.Dir,opts,c.source(),c.Input})
+              observe("deps",c.Dependencies)
+              observe("generated",c.Generated)
+              if len(c.Generated)>0{counts["generated"]++}
+              for _,arg:=range opts{
+               if strings.HasPrefix(arg,"-"){
+                short:="other-flag"
+                for _,f:=range []string{"-D","-I","-fno-","-isystem","-isysroot","-O","-g","-W","-F","-m","-f","-arch","-pthread","-pipe","-x","-std","-U","-include","-B","-nostdinc","-iquote","-imacros"} {if strings.HasPrefix(arg,f) {short=f;break}}
+                flagCounts[short]++
+               }
+              }
+              cat:="named"
+              piece:=[]facts{}
+              if !c.namedSource(work) {cat="preamble";piece=append(piece,inspect(c.Input)); if c.source()=="-"{cat="stdin"} }
+              counts[cat]++
+              for _,g:=range c.Generated{ piece=append(piece,inspect(g.Data)); dir,_:=goWorkPath(g.Name);observe("privateTree",dir);observe("privateSubtree",filepath.Dir(g.Name)) }
+              for _,file:=range c.Dependencies{
+               if file.Physical==""{counts["missing"]++;piece=append(piece,facts{});continue}
+               if file.Path!=file.Physical{counts["noncanonical"]++}
+               if _,ok:=files[file.Physical]; !ok{
+                 b,err:=os.ReadFile(file.Physical)
+                 if err!=nil||sha256.Sum256(b)!=file.Digest{counts["read-failed"]++;files[file.Physical]=facts{};continue}
+                 files[file.Physical]=inspect(b)
+                 if !files[file.Physical].ok {counts["parse-failure:"+file33(file)+":"+failed33]++}
+                 if file.Physical!=file.Path {counts["redirect:"+file33(file)]++}
+                 if h:=scanHeaderRequests(b);h!=nil{
+                    for _,s:=range h.conditions {if containsIncludeOperator(s){
+                        counts["cond-include"]++
+                        if strings.Contains(s,"__has_include("){counts["cond-no-whitespace"]++}
+                        if strings.Contains(s,"__has_include(<")||strings.Contains(s,"__has_include(\""){counts["cond-simple"]++}
+                    }}
+                    for _,s:=range h.names{if s.macro{counts["macro:"+file33(file)]++}}
+                 }
+               }
+               piece=append(piece,files[file.Physical])
+               sources[file.Path]=true
+              }
+              totals:=facts{ok:true}
+              for _,f:=range piece{
+               totals.ok=totals.ok&&f.ok
+               totals.n+=f.n
+               totals.dirs=totals.dirs||f.dirs
+               totals.rel=totals.rel||f.rel
+               totals.macro=totals.macro||f.macro
+               totals.has=totals.has||f.has
+               totals.vol=totals.vol||f.vol
+               totals.tokens=totals.tokens||f.tokens
+               totals.compound=totals.compound||f.compound
+              }
+              for k,v:=range map[string]bool{"parseable":totals.ok,"macro":totals.macro,"has":totals.has,"volatile":totals.vol,"traversal":totals.rel,"simple":totals.ok&&!totals.macro&&!totals.rel&&!totals.has&&!totals.vol,"no-include":totals.ok&&totals.n==0&&!totals.has,"compound":totals.compound,"no-deps":len(c.Dependencies)==0,"tokens":totals.tokens,"dirs":totals.dirs} { if v{counts[k]++;counts[cat+"-"+k]++} }
+            }
+            counts["paths"]=len(sources)
+            for _,f:=range files{if !f.ok{counts["unreadable-header"]++}}
+            for k,g:=range groups{ counts["distinct-"+k]=len(g);for _,v:=range g{ counts["largest-"+k]=max(counts["largest-"+k],v) } }
+            body,_:=json.Marshal([]map[string]int{counts,flagCounts})
+            _=os.WriteFile(__REPORT__,body,0600)
+           })
+          }
+          '''
+          (src/"summary_darwin.go").write_text(go.replace('__REPORT__', json.dumps(os.path.join(os.environ['RUNNER_TEMP'],'groups.json'))))
           PY
-      - name: Preserve the campaign verdict
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ env.CAMPAIGN_PREFIX }}-report
-          path: ${{ env.CAMPAIGN_REPORT }}
-          if-no-files-found: error
-          retention-days: 90
+          gofmt -w internal/cgotools/{compiler,scan_local_darwin,summary_darwin}.go
+          git add internal/cgotools/
+          git -c user.name="Measurement" -c user.email="measurement@localhost.invalid" commit -m "Classify include expressions without logging source or paths"
+          options=(--backend "$PWD/.tools/private-gopls/gopls")
+          if [ "$ARM" = standalone ]; then options=(--engine); fi
+          python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
+            --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
+      - name: Replay a cold go-ethereum hybrid definition with default service limits
+        run: |
+          set -eu
+          git diff --exit-code HEAD -- internal cmd
+          python3 -B - <<'PY'
+          from pathlib import Path
+          path = Path("scripts/shared_index_oracle.py")
+          src = path.read_text()
+          only = 'args.service_request_timeout = replay_service_timeout(args, source["corpus"], spec)'
+          assert src.count(only) == 1
+          path.write_text(src.replace(only, "args.service_request_timeout = None"))
+          PY
+      - name: Collect diagnostics for the production default
+        run: |
+          python3 -u - <<'PY'
+          # Only used on the disposable macOS diagnostic branch. No release evidence.
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import time
+
+          package = Path(os.environ["RUNNER_TEMP"])
+          meta = json.loads((package / "diag.json").read_text())
+          archive = package / "diagnostics" / Path(meta["archive"]).name
+          oracle = Path(".tools/private-gopls/gopls").resolve()
+          out = package / "mac-probes"
+          cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
+                 "--archive", str(archive), "--sha256", meta["sha256"],
+                 "--output", str(out), "--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "hybrid"]
+          if os.environ["ARM"] == "standalone":
+              cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
+          start = time.monotonic()
+          run = subprocess.Popen(cmd)
+          seen = set()
+          while True:
+              try:
+                  run.wait(timeout=15)
+              except subprocess.TimeoutExpired:
+                  pass
+              for path in sorted(out.rglob("*-replay.json")):
+                  if path not in seen:
+                      try:
+                          cell = json.loads(path.read_text())
+                      except (ValueError, OSError):
+                          continue
+                      seen.add(path)
+                      print("Replay", path.parent.name, path.name, cell.get("status"), cell.get("serviceRequestTimeoutSeconds"), round(time.monotonic()-start))
+              if run.returncode is not None:
+                  break
+          print("elapsed", round(time.monotonic()-start), "exit", run.returncode)
+          for path in sorted(out.rglob("*.json")):
+              if path.name not in ("oracle.json","report.json","preparation.json") and not path.name.endswith("-replay.json"):
+                  continue
+              record = json.loads(path.read_text())
+              print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
+              for entry in record.get("runtime",{}).get("operations",[]):
+                  print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
+              for key,cell in record.get("cells",{}).items():
+                  print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
+          counts, flags = json.loads((package / 'groups.json').read_text())
+          print('Recorded actions', json.dumps(counts,sort_keys=True))
+          print('Flag classes', json.dumps(flags,sort_keys=True))
+          [cell] = [json.loads(p.read_bytes()) for p in out.rglob("hybrid-replay.json")]
+          assert not cell.get("serviceRequestTimeoutSeconds")
+          assert cell["status"] in ("PASS", "FAIL")
+          print("Observed", cell["status"], "with the installed service defaults")
+          if run.returncode == 0:
+              assert cell["status"] == "PASS"
+          sys.exit(run.returncode)
+          PY
