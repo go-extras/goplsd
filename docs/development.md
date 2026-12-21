@@ -502,6 +502,11 @@ For the [independent reference](shared-engine-qualification.md#independent-gopls
 select `--arms independent-gopls` alone with `--max-reference-load1` on
 Linux or macOS. This checks cache isolation and records the load just
 before the first client starts. Keep the same limit on resume.
+If the Linux cgroup's OOM kill count changes during an observation,
+`scale_indexed_mcp.py` saves the failed observation and stops before
+starting another arm or repetition. The count covers the whole cgroup.
+Check memory pressure and use a new output file for the next run.
+`--resume` preserves the failed record and exits unsuccessfully.
 For a separate target comparison, pass the same `--analysis-target`, such as
 `darwin/arm64`, to `shared_index_oracle.py prepare`,
 `shared_index_oracle.py oracle`, and `scale_indexed_mcp.py`. The fixture and

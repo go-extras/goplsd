@@ -885,6 +885,14 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
     result = dict(header, observations=[])
     if args.resume:
         result = resume_observations(args.output, header)
+    return run_cells(args, result, fixture, expected["variants"], diverged_roots)
+
+
+def run_cells(args, result, fixture, variants, diverged_roots):
+    if any(row.get("oomKills") for row in result["observations"]):
+        print("The prior record shows a change in the OOM kill count. Check memory and use a new output.", flush=True)
+        return False
+    guarded = reference_checks(args)
     completed = {(row["repeat"], row["scenario"], row["contexts"], row["arm"])
                  for row in result["observations"] if row["complete"] or guarded}
     for repeat in range(args.repeats):
@@ -893,9 +901,9 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
         for scenario in args.scenarios:
             for count in args.contexts:
                 if diverged_roots is None:
-                    targets = target_probes(args, expected["variants"], fixture, count)
+                    targets = target_probes(args, variants, fixture, count)
                 else:
-                    targets = [shared.probes(root, fixture, expected["variants"]["identical"])
+                    targets = [shared.probes(root, fixture, variants["identical"])
                                for root in diverged_roots[:count]]
                 for arm in arms:
                     key = repeat, scenario, count, arm
@@ -907,7 +915,7 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
                     load_before = os.getloadavg() if guarded else None
                     with tempfile.TemporaryDirectory(prefix="sim-") as scratch:
                         try:
-                            execute_cell(args, Path(scratch).resolve(), targets, row, fixture, expected["variants"])
+                            execute_cell(args, Path(scratch).resolve(), targets, row, fixture, variants)
                         except ReferenceBlocked as exc:
                             row.update(failurePhase="reference-preflight", failure=str(exc))
                         except scale.MEASUREMENT_ERRORS as exc:
@@ -923,6 +931,10 @@ def evaluate_prepared(args, prepared, diverged_roots=None):
                     scale.dump(temporary, result)
                     temporary.replace(args.output)
                     print(f"complete={row['complete']}", flush=True)
+                    if row["oomKills"]:
+                        print(f"Stopping after a change in the cgroup OOM kill count ({row['oomKills']:+d}). "
+                              "The observation is saved. Check available memory before a new run.", flush=True)
+                        return False
                     if row.get("failurePhase") == "reference-preflight":
                         print(f"BLOCKED: {row['failure']}", flush=True)
                         raise SystemExit(3)
