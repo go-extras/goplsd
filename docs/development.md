@@ -3000,6 +3000,11 @@ boundary report binds the frozen Ptah or x/tools workload to the verified
 standalone archive and checks the running broker's digest before and after
 admission. The driver records sampled process-tree memory, descriptors, and
 disk reads and writes alongside the admission timings.
+To [measure a save after attachment](shared-engine-qualification.md#saving-a-change-after-the-eleventh-editor-attaches),
+run the boundary driver with `--freeze-edits`, then use the resulting
+`--attached-edits` file with the driver and report. This comparison
+keeps eleven editors open and checks the saved buffer in addition to
+navigation. It records CPU differences separately from admission.
 `scripts/scale_engine_navigation_report.py` checks the saved-worktree memory,
 warm batch and single-operation recordings against the same archive. It
 accepts the Linux and macOS recording formats. It rejects a reference arm that

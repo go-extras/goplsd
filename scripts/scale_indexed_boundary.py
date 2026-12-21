@@ -15,6 +15,7 @@ import threading
 import time
 
 import acceptance_verdict
+import attached_worktree
 import scale
 import scale_indexed_mcp as benchmark
 import scale_shared_index as shared
@@ -111,7 +112,7 @@ def initialize_client(stack, args, env, runtime, arm, probes, tree):
     }
 
 
-def boundary(args, env, runtime, arm, tree, clients, initial, added):
+def boundary(args, env, runtime, arm, tree, clients, initial, added, *, save=None):
     begin = threading.Event()
     added_stack = ExitStack()
 
@@ -139,6 +140,8 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added):
         }
 
     protocol = getattr(args, "frozen_comparison", None)
+    if save is not None and added is not None:
+        raise ValueError("a save requires an already attached editor")
     workers = (protocol["queryWorkers"] if protocol else len(clients)) + int(added is not None)
     with added_stack, ThreadPoolExecutor(max_workers=workers) as pool:
         added_job = pool.submit(addition) if added is not None else None
@@ -148,6 +151,9 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added):
         ]
         started = time.monotonic_ns()
         before = begin_boundary(begin, tree)
+        # Keep the save on the controller. An extra pool worker could pick
+        # up a queued background query as soon as the save finishes.
+        saved = save() if save is not None else None
         background_answers = [job.result() for job in background_jobs]
         added_answer = added_job.result() if added_job else None
         after = tree.cpu_seconds()
@@ -158,6 +164,7 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added):
         "cpuSeconds": cpu_change(before, after),
         "background": background_answers,
         "added": added_answer,
+        **({"saved": saved} if save is not None else {}),
     }
 
 
@@ -178,7 +185,10 @@ def execute_cell(args, arm, scenario, initial, added):
         with Tree(args.backend) as tree, resource_guard(tree, args.backend) as (guard, start_guard):
             if start_guard is not None:
                 start_guard()
-            with benchmark.product(
+            edit = getattr(args, "edit_plan", None)
+            checkout = (attached_worktree.checkout(args.prepared, env, edit.plan["fixture"]["revision"])
+                        if edit else nullcontext())
+            with checkout as root, benchmark.product(
                 args, env, runtime, arm, tree, args.prepared / "repository"
             ), ExitStack() as stack:
                 clients = []
@@ -202,10 +212,14 @@ def execute_cell(args, arm, scenario, initial, added):
                     with ThreadPoolExecutor(max_workers=protocol["queryWorkers"]) as pool:
                         jobs = [pool.submit(warm, client, probes) for client, probes in zip(clients, initial, strict=True)]
                         warm_answers = [job.result() for job in jobs]
+                save = None
+                if edit:
+                    attached, save = edit.attach(stack, args, env, runtime, arm, tree, root, scenario)
                 time.sleep(args.settle_seconds)
-                service_before = service_state(args, runtime, env, arm, len(initial))
-                measured = boundary(args, env, runtime, arm, tree, clients, initial, added)
-                expected_contexts = len(initial) + int(added is not None)
+                before_count = len(initial) + int(edit is not None)
+                service_before = service_state(args, runtime, env, arm, before_count)
+                measured = boundary(args, env, runtime, arm, tree, clients, initial, added, save=save)
+                expected_contexts = before_count + int(added is not None)
                 service_after = service_state(args, runtime, env, arm, expected_contexts)
                 if arm in benchmark.INDEXED_ARMS and (
                     service_after["indexedContexts"] != expected_contexts
@@ -224,6 +238,8 @@ def execute_cell(args, arm, scenario, initial, added):
                     "serviceAfter": service_after,
                     "complete": complete,
                 }
+                if edit:
+                    result["attached"] = attached
                 if protocol:
                     result["warm"] = warm_answers
                 if reference_load is not None:
@@ -333,7 +349,7 @@ def arm_order(arms, repeat):
 def evaluate(args):
     analysis_target = getattr(args, "analysis_target", None)
     prepared = oracle.verify_prepared(args.prepared, args.corpus, analysis_target, go=args.go)
-    expected = json.loads(args.oracle.read_text(encoding="utf-8"))
+    expected, oracle_digest = scale.read_manifest_with_digest(args.oracle)
     tools = oracle.validate_tools(args, exact=True, expected=expected["tools"])
     protocol = oracle.manifest()
     if (
@@ -352,6 +368,13 @@ def evaluate(args):
         args.frozen_comparison = protocol["comparison"]
     else:
         args.frozen_comparison = None
+    edit = getattr(args, "attached_edits", None)
+    if edit or getattr(args, "freeze_edits", False):
+        if not args.frozen_comparison or expected.get("indexTests") or analysis_target:
+            raise ValueError("the attached editor requires the frozen production gopls profile")
+        args.edit_plan = attached_worktree.prepare(args, fixture, expected, prepared, oracle_digest)
+        if args.freeze_edits:
+            return True
     reference_limit = getattr(args, "max_reference_load1", None)
     if reference_limit is not None and (not args.frozen_comparison or benchmark.ENGINE not in args.arms
                                         or not acceptance_verdict.metric(reference_limit)):
@@ -374,9 +397,9 @@ def evaluate(args):
         "platform": {"os": platform.system(), "arch": platform.machine()},
         "tools": tools,
         "broker": tool_record(args.go, args.broker),
-        "backendManifestSHA256": scale.digest(args.manifest),
+        "backendManifestSHA256": tools.get("backendManifestSHA256") or scale.digest(args.manifest),
         "harnessSHA256": scale.digest(Path(__file__)),
-        "oracleSHA256": scale.digest(args.oracle),
+        "oracleSHA256": oracle_digest,
         "repeats": args.repeats,
         "initialContexts": 10,
         "backgroundPairs": 10,
@@ -412,6 +435,10 @@ def evaluate(args):
             )
         if reference_limit is not None:
             header["maxReferenceLoad1Before"] = reference_limit
+    if edit:
+        additions = dict.fromkeys(attached_worktree.CASES)
+        header.update(format=3, saveOnController=True, editOracleSHA256=args.edit_plan.digest,
+                      editHarnessSHA256=scale.digest(Path(attached_worktree.__file__)))
     result = header
     if args.resume:
         result = json.loads(args.output.read_text(encoding="utf-8"))
@@ -450,7 +477,8 @@ def evaluate(args):
                     result.setdefault("referencePreflightFailures", []).append(row)
                 else:
                     result["observations"].append(row)
-                result["summary"] = summarize(result["observations"], args.repeats)
+                if not edit:
+                    result["summary"] = summarize(result["observations"], args.repeats)
                 pending = args.output.with_suffix(".pending")
                 scale.dump(pending, result)
                 pending.replace(args.output)
@@ -467,7 +495,7 @@ def main():
     parser.add_argument("--prepared", type=Path, required=True)
     parser.add_argument("--oracle", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--broker", type=scale.absolute_program, required=True)
+    parser.add_argument("--broker", type=scale.absolute_program)
     parser.add_argument("--backend", type=scale.absolute_program, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--go", type=scale.absolute_program, required=True)
@@ -483,7 +511,21 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--experimental-artifact-store", action="store_true",
                         help="start every indexed service with an empty experimental artifact store")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--freeze-edits", action="store_true", help="capture the extra editor probes before timing")
+    mode.add_argument("--attached-edits", type=Path, help="run a separate saved-edit comparison with these probes")
     args = parser.parse_args()
+    if not args.freeze_edits and args.broker is None:
+        parser.error("--broker is required to measure either workload")
+    if args.attached_edits or args.freeze_edits:
+        if args.scenarios != list(SCENARIOS) or args.resume or args.experimental_artifact_store:
+            parser.error("editor saves require a new, complete run without scenario overrides")
+        if args.attached_edits and (
+            set(args.arms) != {benchmark.SHARED, benchmark.ENGINE} or args.max_reference_load1 is None
+            or args.repeats != 5 or args.settle_seconds != 1
+        ):
+            parser.error("editor saves require shared-gopls and shared-engine, a load limit and five standard rounds")
+        args.scenarios = list(attached_worktree.CASES)
     if args.output.exists() != args.resume:
         parser.error("select a new output file or use --resume")
     if args.repeats < 1 or args.settle_seconds < 0:

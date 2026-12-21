@@ -10,6 +10,7 @@ import zipfile
 
 import acceptance_runtime
 import acceptance_verdict
+import attached_worktree
 import engine_corpus_budget
 import release
 import scale
@@ -86,7 +87,7 @@ def answer_digests(answers, queries, case):
     return [scale.semantic_digest(answer) for answer in results]
 
 
-def verify_answers(rows, answers, protocol, queries):
+def verify_answers(rows, answers, protocol, queries, *, edit_plan=None):
     digests = {case: answer_digests(answers, queries, case) for case in ENGINE_CPU_LIMITS}
     initial = digests["identical"]
 
@@ -107,7 +108,9 @@ def verify_answers(rows, answers, protocol, queries):
         for observed in row["warm"]:
             verify(observed, warm)
         verify(row["boundary"]["background"], [initial[0]] * protocol["initialWorktrees"])
-        if row["scenario"] != "ten-only":
+        if edit_plan is not None:
+            attached_worktree.check_answers(edit_plan, row, digests)
+        elif row["scenario"] != "ten-only":
             verify(row["boundary"]["added"]["pairs"], digests[row["scenario"]])
         elif row["boundary"]["added"] is not None:
             raise ValueError("the ten-only control must not admit another worktree")
@@ -149,16 +152,17 @@ def summarize(raw):
     return result
 
 
-def verified_engine_work(raw, rows, initial):
+def verified_engine_work(raw, rows, initial, *, attached=False):
     """Report broker-wide work between the two session checks, including the ten-only control."""
     samples = []
     for row in rows:
         if not row["complete"] or row["arm"] != boundary.benchmark.ENGINE:
             continue
-        after_count = initial + int(row["scenario"] != "ten-only")
-        for field, count in (("serviceBefore", initial), ("serviceAfter", after_count)):
+        before_count = initial + int(attached)
+        after_count = initial + int(attached or row["scenario"] != "ten-only")
+        for field, count in (("serviceBefore", before_count), ("serviceAfter", after_count)):
             state = boundary.benchmark.validate_engine_state(row.get(field), count)
-            if raw["format"] == 2 and state.get("brokerSHA256") != raw["broker"]["sha256"]:
+            if raw["format"] in (2, 3) and state.get("brokerSHA256") != raw["broker"]["sha256"]:
                 raise ValueError("the engine observation must identify the measured broker")
         before, after = row["serviceBefore"], row["serviceAfter"]
         # A new engine can run the same binary and already have higher counters.
@@ -251,7 +255,8 @@ def overall_status(result, rows):
     return "PASS" if all(gate["status"] == "PASS" for gate in gates) else "BLOCKED"
 
 
-def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=None, sha256=None):
+def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=None, sha256=None,
+            edit_oracle=None):
     answers, protocol, source = verify_inputs(raw, oracle_path, backend_manifest)
     if raw.get("workspace", False) is not source.get("workspace", False):
         raise ValueError("the boundary workspace mode differs from the frozen corpus")
@@ -259,12 +264,23 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
     corpus = fixture["corpus"]
     tools = raw["tools"]
     expected_arms = {boundary.benchmark.ENGINE, boundary.benchmark.SHARED}
-    if raw["format"] not in (1, 2) or (archive is not None and raw["format"] != 2):
-        raise ValueError("standalone qualification requires observations with running broker digests")
+    attached = edit_oracle is not None
+    if attached:
+        if raw["format"] != 3 or not archive:
+            raise ValueError("saved edits require their own recording and a standalone archive")
+        if raw.get("saveOnController") is not True:
+            raise ValueError("a save must use the controller and leave the background pool unchanged")
+        edit_plan = attached_worktree.checked_plan(edit_oracle, raw, source)
+        scenarios = attached_worktree.CASES
+    else:
+        if raw["format"] not in (1, 2) or (archive is not None and raw["format"] != 2):
+            raise ValueError("standalone qualification requires observations with running broker digests")
+        edit_plan = None
+        scenarios = boundary.SCENARIOS
     package = verify_broker(raw, candidate_revision, archive, sha256)
     if (
         len(raw["arms"]) != len(expected_arms) or set(raw["arms"]) != expected_arms
-        or tuple(raw["scenarios"]) != boundary.SCENARIOS
+        or tuple(raw["scenarios"]) != scenarios
         or raw["repeats"] != protocol["repetitions"]
         or raw["initialContexts"] != protocol["initialWorktrees"]
         or raw["backgroundPairs"] != protocol["initialWorktrees"]
@@ -279,7 +295,7 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
     rows = raw["observations"]
     repeats = range(raw["repeats"])
     expected_cells = [(repeat, arm, case) for repeat in repeats
-                      for arm in boundary.arm_order(raw["arms"], repeat) for case in boundary.SCENARIOS]
+                      for arm in boundary.arm_order(raw["arms"], repeat) for case in scenarios]
     keys = [(row["repeat"], row["arm"], row["scenario"]) for row in rows]
     present = set(keys)
     if keys != [cell for cell in expected_cells if cell in present]:
@@ -289,11 +305,11 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
         raise ValueError("each observation must report a boolean completion status")
     if any(row["complete"] and ("failure" in row or "failurePhase" in row) for row in rows):
         raise ValueError("a completed observation cannot also report a failure")
-    engine_work = verified_engine_work(raw, rows, protocol["initialWorktrees"])
-    verify_answers(rows, answers, protocol, source["queries"])
+    engine_work = verified_engine_work(raw, rows, protocol["initialWorktrees"], attached=attached)
+    verify_answers(rows, answers, protocol, source["queries"], edit_plan=edit_plan)
     completed = sum(row.get("complete", False) for row in rows)
     cpu_limits, first_limit, budget = ENGINE_CPU_LIMITS, FIRST_ANSWER_LIMIT, None
-    if corpus in engine_corpus_budget.NEW_CORPORA:
+    if not attached and corpus in engine_corpus_budget.NEW_CORPORA:
         # A new corpus has no historical threshold; a missing budget blocks its verdict.
         limits, budget = engine_corpus_budget.frozen_limits(corpus, raw["platform"], inputs=raw)
         cpu_limits = dict.fromkeys(ENGINE_CPU_LIMITS) if limits is None else limits["incrementalCPU"]
@@ -314,15 +330,19 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
         "engineWork": engine_work,
         "referenceLoadGate": reference_load_gate(raw, rows, len(expected_cells)),
         "oracleAnswerGate": {"status": "PASS" if completed == len(expected_cells) else "BLOCKED"},
-        "incrementalCPUGates": {
+        "incrementalCPUGates": {} if attached else {
             scenario: gate(boundary.paired_engine_cpu(rows, scenario, repeats), limit)
             for scenario, limit in cpu_limits.items()
         },
-        "firstCorrectAnswerGates": {
+        "firstCorrectAnswerGates": {} if attached else {
             scenario: gate(paired_first_answer(rows, scenario, repeats), first_limit)
             for scenario in ENGINE_CPU_LIMITS
         },
     }
+    if attached:
+        result.update(workload="attached-edits", editOracleSHA256=raw["editOracleSHA256"],
+                      editHarnessSHA256=raw["editHarnessSHA256"], affectedPackages=edit_plan["affectedPackages"],
+                      editComparisons=attached_worktree.comparisons(rows, raw["arms"], repeats))
     if budget is not None:
         result["corpusBudget"] = budget
     if "resourceSamplerSHA256" in raw:
@@ -340,6 +360,7 @@ def main():
     parser.add_argument("--backend-manifest", type=Path, help="build manifest of the private gopls used in the qualification")
     parser.add_argument("--archive", type=Path, help="standalone engine ZIP used for the measured broker")
     parser.add_argument("--sha256", help="expected SHA-256 of the standalone ZIP")
+    parser.add_argument("--attached-edits", type=Path, help="frozen probes for a saved-edit recording")
     args = parser.parse_args()
     if (args.archive is not None or args.sha256 is not None) and not (args.archive and args.sha256 and args.candidate):
         parser.error("--archive and --sha256 must be supplied together with --candidate")
@@ -349,8 +370,11 @@ def main():
     try:
         data = args.input.read_bytes()
         raw = scale.parse_manifest(data, args.input.name)
+        if (args.attached_edits and not args.candidate) or (raw.get("format") == 3 and not args.attached_edits):
+            parser.error("a saved-edit recording needs --attached-edits and the qualification inputs")
         if args.candidate:
-            result = qualify(raw, args.oracle, args.backend_manifest, args.candidate, archive=args.archive, sha256=args.sha256)
+            result = qualify(raw, args.oracle, args.backend_manifest, args.candidate, archive=args.archive,
+                             sha256=args.sha256, edit_oracle=args.attached_edits)
         else:
             result = summarize(raw)
         result["observationSHA256"] = hashlib.sha256(data).hexdigest()

@@ -136,6 +136,58 @@ oracle in query order. Each scenario reports a paired verdict for
 incremental CPU and for time to the eleventh worktree's first correct answer,
 retaining all five pairs, including invalid or missing denominators.
 
+### Saving a change after the eleventh editor attaches
+
+Use the same prepared checkout, oracle and standalone archive as the
+admission test. Freeze the editor probes before either arm runs. For
+Ptah, run the following commands with the manifest selected above.
+
+```bash
+inputs=(ptah --go "$sdk_go" --prepared "$fixture" --oracle "$oracle"
+        --backend "$backend" --manifest "$backend_manifest")
+python3 scripts/scale_indexed_boundary.py "${inputs[@]}" \
+  --freeze-edits --output "$work/edit-oracle.json"
+python3 scripts/scale_indexed_boundary.py "${inputs[@]}" \
+  --broker "$broker" --arms shared-gopls shared-engine --repeats 5 \
+  --max-reference-load1 "$reference_load_limit" \
+  --attached-edits "$work/edit-oracle.json" --output "$work/saves.json"
+python3 scripts/scale_indexed_boundary_report.py "$work/saves.json" \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" \
+  --attached-edits "$work/edit-oracle.json" --output "$work/saves-report.json"
+```
+
+For x/tools, Kubernetes or Tailscale, choose that corpus and its own
+prepared inputs and manifest. The probe file binds the existing oracle,
+tool digests, clean and patched sources, and two cursor positions. For
+each version a separate gopls process must return the same selection
+ranges twice. The three versions must give distinct answers. The file
+also records the edited package and the conservative reverse-import
+closure among selected production packages. This is an upper bound on
+the API edit's reach. It does not assert that every importer needs a
+new type check.
+
+Each cell warms ten editors, adds a disposable clean worktree and checks
+its open document and navigation. After a one-second pause, all three
+cases release the same ten background queries. The eleventh editor
+stays idle in the control. In the other cases the controller sends a body
+or API change, writes the file and sends the save notification. All three
+cases use the same six workers exclusively for background queries. The clock
+runs from the change through a matching selection and the first correct
+definition and references pair. The driver also checks the remaining
+queries. A call site can still point to the same declaration after an
+edit, so a correct navigation answer alone cannot prove freshness.
+The client closes before the driver removes the temporary checkout.
+
+The two arms alternate over five rounds. A passing save report requires
+all 30 cells and covers the protocol and answer checks. Keep the raw
+process-tree counters with the report. Each row in `editComparisons`
+gives both arms' absolute CPU, signed difference from the idle control
+and first-answer latency. Noise can make a difference negative or zero.
+The report gives no speedup ratio or admission verdict for these saves.
+Only the original 40-cell admission run uses the CPU and first-answer
+limits, including the calibrated budgets for Kubernetes and Tailscale.
+
 ### Comparing saved worktrees
 
 Run the physical memory gate separately for Ptah and x/tools with a
