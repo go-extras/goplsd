@@ -1,4 +1,4 @@
-"""Replay the two Linux x/tools admission measurements without a running service."""
+"""Replay the three Linux x/tools admission measurements without a running service."""
 
 import gzip
 import hashlib
@@ -16,7 +16,7 @@ EVIDENCE = Path(__file__).resolve().parents[1] / "research/qualification/results
 
 class LinuxWorktreeAdmission(unittest.TestCase):
     def test_paired_observations(self):
-        for build, status in (("022ce56c", "FAIL"), ("5d6e02e4", "PASS")):
+        for build, status in (("022ce56c", "FAIL"), ("5d6e02e4", "PASS"), ("a0c73030", "PASS")):
             with self.subTest(build=build), tempfile.TemporaryDirectory() as work:
                 folder = EVIDENCE / f"worktrees-{build}/linux-amd64"
                 data = gzip.decompress((folder / "boundary-x-tools.json.gz").read_bytes())

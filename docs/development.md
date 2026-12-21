@@ -33,10 +33,10 @@ can register the checkout containing its startup directory. Its optional
 public module preparation runs before IPC attachment in a temporary module.
 The broker, `doctor` and MCP tool calls retain the offline policy.
 Unless `GOGC` is set, the broker sets its garbage collection target to 50
-for foreground native backends and for the shared engine on Linux and
-macOS, including the installed shared service. This limits heap growth between
-collections while the broker holds indexes for multiple worktrees. Other
-embedded configurations and child processes keep their runtime defaults.
+when supervising native backends or running the shared engine on macOS.
+The shared engine on Linux uses the Go default. This leaves more space
+between collections while loading multiple worktrees. The setting affects
+only the broker. Child processes keep their own defaults.
 On Linux and macOS, the server does not sample heap allocations for
 profiles. Each sampled call stack keeps a bucket for the life of the
 process, so the buckets grew with every load cycle while nothing read them.
@@ -233,6 +233,24 @@ Local replacements, cgo, overlays, symlinks, incomplete observations and
 ambiguous changes fall back to a local load. The comparison covers at
 most 16,384 entries and 64 MiB in total. Individual files are limited to
 4 MiB and the header comparison accepts changed files up to 1 MiB.
+
+During an initial load, the source verifier can divide sibling directories
+among up to three readers per tree on Linux and five on macOS. A worker never
+assigns its own children to more readers. The checkout, SDK and module
+cache have independent walks. Within a walk the readers share the entry
+limit and, for the checkout, the inventory limits above. The parent stays
+open until all readers finish. Their digests enter the result in directory
+order before the final check of the descriptor and its name.
+
+The embedded engine uses the broker's verified executable digest to
+initialize the gopls file cache. A conflicting identity limits saved index
+reuse to this process. A verified module load can check its source tree a
+second time while building snapshot metadata. No other session can reuse
+the package list until both checks agree.
+
+When a second worktree opens, background preparation of dependency facts
+checks one package at a time. Foreground analysis keeps its usual worker
+limit. A request can reuse the facts as soon as they are available.
 
 The shared engine can run the keeper's independent package
 check during initialization for a watched pure-Go module with `GOWORK=off`.
