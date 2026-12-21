@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import engine_corpus_budget
+import publish_qualification_evidence as publisher
 import test_engine_corpus_budget
 import scale
 import shared_index_oracle as oracle_driver
@@ -253,6 +254,32 @@ class NavigationTests(unittest.TestCase):
                         self.assertEqual(row["firstCorrectMs"], [100] * count)
                         self.assertEqual(row["attachCPUSeconds"], 2.5)
                         self.assertEqual(row["warmCPUSeconds"], 0.125)
+
+    def test_published_controls_have_separate_source_digests(self):
+        for mac in (False, True):
+            with self.subTest(mac=mac), tempfile.TemporaryDirectory() as tmp:
+                pair, inputs = self.recording(mac)
+                expected = report.qualify(pair, *inputs)
+                source, path = Path(tmp) / "raw.json", Path(tmp) / "control.json"
+                scale.dump(source, pair)
+                published = publisher.publish(source)
+                scale.dump(source, self.independent(pair, mac))
+                control = publisher.publish(source)
+                self.assertNotEqual(control["publication"]["sourceSHA256"], published["publication"]["sourceSHA256"])
+                publisher.write(control, path)
+                summary = report.qualify(published, *inputs, independent=path)
+                self.assertEqual(summary.pop("independentControl")["observationSHA256"], scale.digest(path))
+                self.assertEqual(summary, expected)
+
+                for change in ({"sourceSHA256": "bad"}, {"redactedFields": ["unexpected"]}):
+                    bad = copy.deepcopy(control)
+                    bad["publication"].update(change)
+                    publisher.write(bad, path)
+                    with self.assertRaises(ValueError):
+                        report.qualify(published, *inputs, independent=path)
+                publisher.write(control, path)
+                with self.assertRaises(ValueError):
+                    report.qualify(pair, *inputs, independent=path)
 
     def test_control_cannot_rescue_a_failed_gate_or_pair_with_a_batch(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -209,6 +209,14 @@ def independent_control(path, paired, mac, digests, contexts):
     def header(recording):
         # The macOS recorder adds a derived comparison to the two-arm input.
         shared = {k: v for k, v in recording.items() if k not in ("arms", "observations", "pairedEngineFootprint")}
+        if "publication" in shared:
+            # Each public copy names its own raw file. Keep every other
+            # field, including the redaction policy, in the comparison.
+            info = shared["publication"]
+            require(isinstance(info, dict) and indexed.is_sha256(info.get("sourceSHA256"))
+                    and isinstance(info.get("redactedFields"), list),
+                    "invalid publication record for the independent comparison")
+            shared["publication"] = {k: v for k, v in info.items() if k != "sourceSHA256"}
         return json.dumps(shared, sort_keys=True, allow_nan=False)
 
     require(header(raw) == header(paired), "the independent run differs from the paired workload or host")
