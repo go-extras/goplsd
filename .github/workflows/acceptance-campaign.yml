@@ -1,9 +1,9 @@
-name: Time macOS x/tools initialization
+name: Check Kubernetes package loader costs
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Exercise the engine
+        description: Inspect startup phases
         type: boolean
         default: true
 
@@ -12,14 +12,13 @@ permissions:
 
 jobs:
   diagnose:
-    name: Time a shared editor from launch to its first pair
-    runs-on: macos-15
-    timeout-minutes: 125
+    name: Compare list and tidy calls
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
-        arm: [identical]
+        arm: [standalone]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -28,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: a0c73030da67272db105068720455b247b9fbb42
+          ref: 504aa3019f2a0e519fbc04d98ccf21f25944862e
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
@@ -39,16 +38,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Build the pinned broker and its standalone archive
+      - name: Time the broker and engine startup phases
         run: |
           set -euo pipefail
-          ulimit -Sn 4096
-          ulimit -Hn 4096
           umask 077
-          test "$(uname -m)" = arm64
-          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = a0c73030da67272db105068720455b247b9fbb42
+          test "$(git rev-parse HEAD)" = 504aa3019f2a0e519fbc04d98ccf21f25944862e
           test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
@@ -98,23 +93,8 @@ jobs:
           PY
           make private-backend
           export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
-          w="$RUNNER_TEMP"
-          mv .fork "$w/source"
-          test -z "$(git status --porcelain)"
-          python3 -B scripts/release.py build --version v0.0.0-team.a0c73030da67 --engine --output "$w/dist" >"$w/info.json"
-          go mod verify
-          archive=$(realpath "$w"/dist/*darwin_arm64.zip)
-          digest="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
-          python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
-          {
-            echo "archive=$archive"
-            echo "digest=$digest"
-            echo "candidate=$(git rev-parse HEAD)"
-          } >>"$GITHUB_ENV"
-          echo "archive $digest"
-          shasum -a 256 "$w/engine/bin/goplsd"
           go mod vendor
-          python3 -B <<'PY'
+          python3 -B - <<'PY'
           from pathlib import Path
           import json,re
           wdir=Path.cwd()
@@ -167,97 +147,62 @@ jobs:
           traced('internal/engine/editor.go','func (u *editorUpstream) RenewBuildInputs(','inputs')
           traced('internal/engine/source_verifier_unix.go','func (v *sourceVerifier) verifyAll(','verification','root')
           traced('internal/engine/source_verifier_unix.go','func directoryDigest(','directory','scope.path')
-          traced("internal/workspace/commands.go","func runCommand(","tool")
-          traced("internal/watch/inventory.go","func Pin(","pin")
-          PY
-          go build -mod=vendor -trimpath -o "$w/base" ./cmd/goplsd
-          python3 -B <<'PY'
-          from pathlib import Path
-          p=Path("internal/service/production_engine.go")
-          s=p.read_text()
-          a='if runtime.GOOS == "darwin" {'
-          assert s.count(a)==1
-          p.write_text(s.replace(a,'if false && runtime.GOOS == "darwin" {'))
-          PY
-          go build -mod=vendor -trimpath -o "$w/default" ./cmd/goplsd
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
-          path: .driver
-      - name: Prepare the pinned x-tools checkout and independent oracle
-        run: |
-          set -euo pipefail
-          ulimit -Sn 4096
-          ulimit -Hn 4096
-          umask 077
-          sdk="$(go env GOROOT)/bin/go"
-          w="$RUNNER_TEMP"
-          cd .driver
-          test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
-          python3 -B scripts/scale_steady_mix.py manifest x-tools --output "$w/x-tools.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
-          python3 -B scripts/shared_index_oracle.py prepare x-tools --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle x-tools --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
-          df -h "$w"
-      - name: Alternate first-attachment diagnostics on the same host
-        working-directory: .driver
-        run: |
-          set -euo pipefail
-          ulimit -Sn 4096
-          ulimit -Hn 4096
-          umask 077
-          w="$RUNNER_TEMP"
-          sdk="$(go env GOROOT)/bin/go"
-          be="$GITHUB_WORKSPACE/.tools/private-gopls"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
-          echo "A11 physical footprint. Dedicated macOS arm64 host with preflight load1 at most 1.5."
-          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files; uptime; df -h "$w"
-          test "$digest" = 01776ab149be8509c72a40040892c1bf9bad2d9ce6e0e6bac2d5fb5187c59ce0
-          echo "0a2442e73ba6747d91546862ac31d5b68fdada088e47eb36713b9f5e7898fa6d  $w/engine/bin/goplsd" | shasum -a 256 -c -
-          # This job only runs on a disposable GitHub-hosted arm64 guest.
-          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
-          test "$RUNNER_OS" = macOS
-          test "$(uname -m)" = arm64
-          orig=$(/usr/sbin/sysctl -n kern.maxfiles)
-          [[ "$orig" =~ ^[0-9]+$ ]]
-          if (( orig < 65536 )); then
-            restore_limit() {
-              sudo -n /usr/sbin/sysctl -w "kern.maxfiles=$orig"
-              test "$(/usr/sbin/sysctl -n kern.maxfiles)" = "$orig"
+          traced('vendor/golang.org/x/tools/internal/gocommand/invoke.go','func runCmdContext(','go','cmd.Args[1]', '''if len(cmd.Args)>1 && (cmd.Args[1]=="list"||cmd.Args[1]=="mod"){
+            if _,e:=os.Stat('''+json.dumps(str(wdir/'gc400'))+''');e==nil{ cmd.Env=append(cmd.Environ(),"GOGC=400") }
+            if _,e:=os.Stat('''+json.dumps(str(wdir/'cpu2'))+''');e==nil{ cmd.Env=append(cmd.Environ(),"GOMAXPROCS=2") }
+          }
+          defer func(){
+           if ps:=cmd.ProcessState;ps!=nil{
+            label:=cmd.Args[1]
+            for _,arg:=range cmd.Args[2:]{
+             if arg=="tidy"||arg=="why"||arg=="-compiled=true"||arg=="-compiled=false"{label+=":"+arg}
             }
-            sudo -n /usr/sbin/sysctl -w kern.maxfiles=65536
-            trap restore_limit EXIT
-          fi
-          test "$(ulimit -Hn)" = 4096
-          /usr/sbin/sysctl kern.maxfiles kern.num_files
-          test "$(( $(/usr/sbin/sysctl -n kern.maxfiles) - $(/usr/sbin/sysctl -n kern.num_files) ))" -ge 50000
-          mkdir "$w/cells"
-          for trial in 0 1 2 3 4; do
-            lanes="base default"
-            if (( trial % 2 )); then lanes="default base"; fi
-            for lane in $lanes; do
-              : >"$GITHUB_WORKSPACE/meter.tsv"
-              output="$w/cells/$lane-$trial.json"
-              date -u
-              python3 -Bu scripts/scale_agent_worktrees_darwin.py x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/$lane" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --repetitions 1 --contexts 1 --worktree-state identical --arms shared-engine --rounds 8 --max-reference-load1 1.5 --footprint-limit-gib 5 --output "$output"
-              python3 -B - "$output" "$GITHUB_WORKSPACE/meter.tsv" "$lane-$trial" <<'PY'
-          import json,sys
-          from collections import defaultdict
-          from pathlib import Path
-          [row]=json.loads(Path(sys.argv[1]).read_bytes())["observations"]
-          assert "failure" not in row and row["mode"]=="shared-engine"
-          first=row["initial"][0]
-          times=defaultdict(list)
-          for line in Path(sys.argv[2]).read_text().splitlines():
-              started,ms,tag,unit=line.split("\t")
-              times[tag].append((int(started),int(ms)))
-          assert len(times["session"])==1
-          t=times["session"][0][0]
-          print("PROBE",sys.argv[3],round(first["initializeMs"]),round(first["workspaceReadyMs"]),round(first["firstCorrectMs"]),round(row["attachTreeCPUSeconds"],3),round(row["steadyPhysicalFootprintBytes"]/(1<<20)),json.dumps({k:[len(l),min(r[0]-t for r in l),max(r[1] for r in l),sum(r[1] for r in l)] for k,l in times.items()}))
+            fmt.Fprintf(phaseTrace21,"%d\\t%d\\t!GoCPU\\t%s\\n",time.Now().UnixMilli(),(ps.SystemTime()+ps.UserTime()).Milliseconds(), label)
+           }
+          }()
+          ''')
           PY
-            done
+          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd" ./cmd/goplsd
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+          df -h "$RUNNER_TEMP"
+      - name: Prepare the pinned Kubernetes checkout and independent oracle
+        run: |
+          set -euo pipefail
+          umask 077
+          sdk="$(go env GOROOT)/bin/go"
+          w="$RUNNER_TEMP"
+          python3 -B scripts/scale_steady_mix.py manifest kubernetes --output "$w/kubernetes.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
+          python3 -B scripts/shared_index_oracle.py prepare kubernetes --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle kubernetes --go "$sdk" --prepared "$w/fixture" --backend "$PWD/.tools/private-gopls/gopls" --backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          df -h "$w"
+      - name: Record the first verified definition and references
+        run: |
+          set -euo pipefail
+          umask 077
+          w="$RUNNER_TEMP"
+          sdk="$(go env GOROOT)/bin/go"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
+          for trial in a gc cpugc cpu cpu2only both gcagain z; do
+            echo "Variant $trial"
+            rm -f -- meter.tsv gc400 cpu2
+            case "$trial" in
+              gc|gcagain) touch gc400 ;;
+              cpu|cpu2only) touch cpu2 ;;
+              cpugc|both) touch gc400 cpu2 ;;
+              *) : ;;
+            esac
+            python3 -Bu scripts/scale_indexed_mcp.py kubernetes --go "$sdk" --prepared "$w/fixture" --broker "$w/goplsd" --backend "$PWD/.tools/private-gopls/gopls" --manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --oracle "$w/answer.json" --arms shared-engine --contexts 2 --scenarios saved --extended --rounds 8 --repeats 1 --worktree-state identical --output "$w/$trial.json"
+            python3 -B - "$w/$trial.json" <<'PY'
+          import json,sys,collections
+          [row]=json.load(open(sys.argv[1]))["observations"]
+          assert row["complete"]
+          calls=collections.defaultdict(list)
+          for line in open("meter.tsv"):
+              start,delta,key,label=line.rstrip("\n").split("\t",3)
+              if key=="!GoCPU" or key in ("pkgs","diag","load","session"):
+                  calls[label if key=="!GoCPU" else key].append(int(delta))
+          print("PROBE",sys.argv[1].split("/")[-1],round(row["attachCPUSeconds"],3),round(row["peakPSSBytes"]/2**20),[round(q["firstCorrectMs"]) for q in row["initial"]],{k:[len(l),sum(l),max(l)] for k,l in calls.items()})
+          PY
           done
-          set -- "$w"/cells/*.json
-          test "$#" -eq 10
-          echo "Finished ten editor probes"
