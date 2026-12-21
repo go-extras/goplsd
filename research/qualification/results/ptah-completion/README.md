@@ -3,7 +3,8 @@
 The completion target for [#492](https://github.com/go-extras/goplsd/issues/492)
 is p95 at or below 300 ms. The workload runner separately checks the answers
 and the five-second start deadline. A run can meet those checks and still
-miss the completion target, as the .13 build did.
+miss the completion target, as the .13 build did. Both .16 runs
+use the same archive as the Linux [x/tools comparison](../worktrees-5d6e02e4/x-tools-linux.md).
 
 | Linux amd64, ten worktrees | [`c19d0c7f`](./c19d0c7f.json.gz) | [`7690cf3e`](./7690cf3e.json.gz) | [`022ce56c`](./022ce56c.json.gz) |
 | --- | ---: | ---: | ---: |
@@ -36,13 +37,62 @@ All runs used the driver at [e2d4e15](https://github.com/go-extras/goplsd/tree/e
 seed 8675309 and one set of answers captured from independent gopls.
 The .14 archive was built from the two modules at
 [6f2b16b](https://github.com/go-extras/golang-tools/commit/6f2b16b096284a21012d0909da9470caab117d9f)
-through a local module proxy. The ledger records the archive digest
-and both module versions. The [checksums](https://github.com/go-extras/goplsd/blob/022ce56c319cfa7b6355b07d0a9ef14ef10e0bb0/go.sum) match the .14 build.
+through a local module proxy. The .16 archive uses the fork at
+[2cb0637a](https://github.com/go-extras/golang-tools/commit/2cb0637a9026680dd92921e21fa456b822121039)
+from an isolated module proxy. The ledgers record each archive digest
+and both module versions. The .16 checksums are in `go.sum` at `5d6e02e4`.
 
 Compared with .13, the .14 run had fewer completions over 300 ms. Its
 slowest completion took 1.16 seconds, up from 0.79 seconds. Peak memory
 rose by 302 MiB while steady memory stayed within 1% of the .13 result.
 Editor diagnostics p95 increased by 12 ms.
+
+## Changes to package loading
+
+| Linux amd64, ten worktrees | [`5d6e02e4`](./5d6e02e4.json.gz) | [`5d6e02e4` (repeat)](./5d6e02e4-repeat.json.gz) | [`09b45cee`](./09b45cee.json.gz) |
+| --- | ---: | ---: | ---: |
+| Fork suffix | .16 | .16 | .18 |
+| Correct operations | 8300 | 8300 | 8300 |
+| Starts over 5 s late | 41 | 1 | 11 |
+| Completion p50, ms | 20.03 | 25.46 | 14.88 |
+| Completion p95, ms | 319.98 | 473.37 | 87.94 |
+| Completion samples over 300 ms | 27 | 50 | 9 |
+| Slowest completion, ms | 1424.98 | 978.71 | 733.85 |
+| Hover p95, ms | 16.49 | 24.09 | 11.1 |
+| Editor diagnostics p95, ms | 861.48 | 840.51 | 563.28 |
+| First workspace attachment, ms | 9206.65 | 8107.73 | 8318.4 |
+| Sum of ten attachments, ms | 19595.34 | 18389.9 | 16179.06 |
+| Workload CPU, seconds | 1057.89 | 1100.48 | 852.34 |
+| Steady PSS, MiB | 5642 | 5871 | 7557 |
+| Peak PSS during workload, MiB | 7365 | 7089 | 10181 |
+| Starting load, 1 minute | 0.995 | 1.015 | 0.621 |
+
+The first .16 run missed both deadlines. All 8,300 answers were correct.
+Sixteen operations started over five seconds late in minute 1, eighteen
+in minute 5 and seven in minute 6. The one-minute load was 0.995 at
+admission and 3.037 when clients began the mix. A
+[separate sample of other containers](./5d6e02e4-load.tsv)
+recorded 425.2 CPU seconds in intervals ending between the run's start
+and finish. The busiest five-second interval averaged 3.91 of the six
+cores. The ledger contains late starts even in the first minute, when
+the other containers used little CPU. The measurement does not establish
+the cause of each delay.
+
+A repeat with the same .16 archive also missed both deadlines. A
+references request in the first minute started 5.049 seconds late.
+All answers were correct. Of 500 completions, 50 exceeded 300 ms,
+including nine in the first two minutes. During those two minutes
+[the other containers](./5d6e02e4-repeat-load.tsv) used less than
+0.1 CPU second in total. Over the whole run they used 416.4 CPU
+seconds, with up to 1.95 cores busy in a single sample. Both attempts
+are included because a quiet start did not guarantee a quiet run.
+
+Each row of a load file ends at a UTC Unix timestamp. It records the
+one-minute host load, count of Docker cgroups, arrivals, departures,
+sum of positive CPU deltas for groups already present, and seconds
+since the last sample. New or disappearing groups can be undercounted.
+The broker and its clients ran directly on Linux. None of the other
+containers are included in the product CPU totals.
 
 An edit with zero diagnostics delay could leave completion waiting for
 the workspace check to reach the edited package.
@@ -52,9 +102,85 @@ Other broker changes also landed between the builds. Individual runs cannot
 isolate the contribution of each change or establish the five-pair result
 against shared gopls required by [#341](https://github.com/go-extras/goplsd/issues/341).
 
-## Four runs on the same .21 build
+The .18 archive at [09b45cee](https://github.com/go-extras/goplsd/commit/09b45cee29c6afce0ebc5de28224d33707103bb8)
+used [b7e31ca3](https://github.com/go-extras/golang-tools/commit/b7e31ca36071c7798ecb161ab7c28e275d062f9c)
+through the same local proxy procedure. Completion p95 fell to 87.94 ms,
+but the workload failed its timing check. All eleven late starts were due
+in the first ten seconds. Three searches took over seven seconds. A symbol
+references request took 9.31 seconds. The next request in that worktree
+started 8.23 seconds late. The [load samples](./09b45cee-load.tsv) record
+zero CPU seconds in other containers throughout the run.
+See [#536](https://github.com/go-extras/goplsd/issues/536) for the initial delay.
 
-The runs below all used `c249dac43e906b22799713f854705bd2c2b4f92c`,
+## First minute after opening the editor sessions
+
+| Linux amd64, ten worktrees | [`a0c73030`](./a0c73030.json.gz) | [`d69c4749`](./d69c4749.json.gz) | [07d6af99](./07d6af99.json.gz) |
+| --- | ---: | ---: | ---: |
+| Fork suffix | .19 | .19 | .21 |
+| Correct operations | 8300 | 8300 | 8300 |
+| Starts over 5 s late | 57 | 0 | 0 |
+| Completion p50, ms | 16.66 | 14.28 | 16.13 |
+| Completion p95, ms | 364.95 | 65.94 | 104.85 |
+| Completion samples over 300 ms | 36 | 0 | 3 |
+| Slowest completion, ms | 1999.46 | 153.3 | 367.07 |
+| Hover p95, ms | 107.83 | 9.85 | 3.47 |
+| Editor diagnostics p95, ms | 992.7 | 431.34 | 190.01 |
+| First workspace attachment, ms | 7896.89 | 7187.93 | 7200.08 |
+| Sum of ten attachments, ms | 16243.49 | 14991.72 | 15182.37 |
+| Workload CPU, seconds | 918.64 | 857.96 | 854.73 |
+| Steady PSS, MiB | 7687 | 7777 | 5771 |
+| Peak PSS during workload, MiB | 10047 | 10140 | 6783 |
+| Starting load, 1 minute | 1.377 | 1.118 | 0.839 |
+
+On [a0c73030](https://github.com/go-extras/goplsd/commit/a0c73030da67272db105068720455b247b9fbb42),
+all 8,300 answers were correct. Completion p95 and the start deadline both
+failed. Of the late starts, 47 occurred in minute one, one in minute two
+and nine in minute three.
+The first three searches began within 450 ms and took 9.79 to 10.19 seconds.
+The [container samples](./a0c73030-load.tsv) record 834 CPU seconds in
+other containers in intervals ending within the run. The initial load
+was 0.42, but the competing CPU usage during the run makes it hard to
+attribute the differences to the code alone.
+
+[Rebuild the five fork previews](../worktrees-a0c73030/rebuild.md)
+from their recorded source revisions.
+
+On [d69c4749](https://github.com/go-extras/goplsd/commit/d69c4749581206ed640aa43d93f6653a0db2be11),
+all 8,300 operations met the schedule. The three early searches finished
+in 3.77 to 3.89 seconds. The latest start was 2.90 seconds behind its
+scheduled time, within the five-second allowance. All 500 completions
+finished within 154 ms. The [container log](./d69c4749-load.tsv) shows
+zero CPU seconds in other containers over 135 intervals during this run.
+
+The first calls to tools such as search start saved-file sessions while
+the editors already have those checkouts open. In a separate diagnostic
+build, checkout verification during session startup took 1.07 to 7.06
+seconds. Collecting file contents for reuse by a different checkout added
+work on this path. When two sessions already overlap at one root, this
+build skips the optional inventory for relocation. It still checks the
+checkout, SDK and module cache. A caller that needs unavailable contents
+must load the packages normally.
+
+Compared with the quiet .18 observation that missed eleven starts, the
+ten attachments totaled 14.99 instead of 16.18 seconds. Workload CPU rose
+by 5.62 seconds and peak PSS fell by 41 MiB. The fork also changed between
+these observations. The two .19 builds ran under different host loads.
+These single observations verify the [#536](https://github.com/go-extras/goplsd/issues/536)
+workload and the completion target. The five paired runs against shared
+gopls in [#341](https://github.com/go-extras/goplsd/issues/341) are a
+separate comparison.
+
+A later integration build (`07d6af9915f9ea39e2c76789429ae767e9670556`)
+included the same change along with other work on the verifier and the
+.21 fork. Its latest start was 2.602 seconds late. All 8,300 answers
+were correct. Three of the 500 completions exceeded 300 ms. The
+[container samples](./07d6af99-load.tsv) record zero competing container
+CPU seconds. The comparison below uses the same fork but a different
+broker without the overlapping-session change.
+
+## Four runs of the .21 fork without the inventory change
+
+All four runs in this section used `c249dac43e906b22799713f854705bd2c2b4f92c`,
 with both Go modules built locally from
 [d4d1683e](https://github.com/go-extras/golang-tools/commit/d4d1683e60e68c10205b18a4bd449578c2f0ae64).
 The checksums are in that build's `go.sum`. Each ledger records the

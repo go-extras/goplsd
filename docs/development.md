@@ -234,6 +234,12 @@ ambiguous changes fall back to a local load. The comparison covers at
 most 16,384 entries and 64 MiB in total. Individual files are limited to
 4 MiB and the header comparison accepts changed files up to 1 MiB.
 
+When two sessions on one engine use the same root, the Linux verifier
+still checks the full checkout, SDK and module cache. It skips reading
+file contents for the optional comparison with another worktree. The
+session can take a verified list from the same root. If no such list
+matches, the normal Go command loads the packages.
+
 During an initial load, the source verifier can divide sibling directories
 among up to three readers per tree on Linux and five on macOS. A worker never
 assigns its own children to more readers. The checkout, SDK and module

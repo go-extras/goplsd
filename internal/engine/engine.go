@@ -15,7 +15,8 @@ import (
 
 // Engine serves LSP sessions without a backend process.
 type Engine struct {
-	core *goplsdengine.Engine
+	core    *goplsdengine.Engine
+	sources *sourceVerifier
 }
 
 // Options configure the embedded engine and its session factory.
@@ -55,11 +56,11 @@ func New(options Options) *Engine {
 		retention = goplsdengine.DefaultSharingRetentionBytes
 	}
 	goplsdengine.SetSharingRetentionBytes(max(retention, 0))
-	core := goplsdengine.New()
+	e := &Engine{core: goplsdengine.New()}
 	if options.Sharing {
-		enableSourceVerification(core)
+		e.sources = enableSourceVerification(e.core)
 	}
-	return &Engine{core: core}
+	return e
 }
 
 // MCPServer returns a server for the native MCP tools of the session with

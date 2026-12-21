@@ -22,8 +22,9 @@ import (
 )
 
 type sourceVerifier struct {
-	mu    sync.Mutex
-	scans map[sourceRoot]*sourceScan
+	mu       sync.Mutex
+	scans    map[sourceRoot]*sourceScan
+	sessions map[string]int
 }
 
 type sourceRoot struct {
@@ -44,13 +45,39 @@ type sourceScan struct {
 	users       int
 }
 
-func enableSourceVerification(core *goplsdengine.Engine) {
+func enableSourceVerification(core *goplsdengine.Engine) *sourceVerifier {
 	v := &sourceVerifier{scans: make(map[sourceRoot]*sourceScan)}
 	if runtime.GOOS == "linux" {
 		core.SetModuleVerifier(v.verifyModule, readModuleSource)
-		return
+		return v
 	}
 	core.SetSourceVerifier(v.verify)
+	return nil
+}
+
+// enter tracks live editor and disk sessions on this engine. A second
+// session may consume a package list for the very same root. Collecting
+// file contents only helps another checkout. When roots overlap, skip
+// that optional inventory but still walk every name and check the SDK,
+// module cache and checkout. A wrong prediction can only cost a load.
+func (v *sourceVerifier) enter(root string) func() {
+	if v == nil {
+		return func() {}
+	}
+	v.mu.Lock()
+	if v.sessions == nil {
+		v.sessions = make(map[string]int)
+	}
+	v.sessions[root]++
+	v.mu.Unlock()
+	return func() {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		v.sessions[root]--
+		if v.sessions[root] == 0 {
+			delete(v.sessions, root)
+		}
+	}
 }
 
 // verify runs on cold module loads only. A complete walk also sees
@@ -74,7 +101,10 @@ func readModuleSource(ctx context.Context, root, name string) ([]byte, bool) {
 }
 
 func (v *sourceVerifier) verifyModule(ctx context.Context, root, sdk, modcache string) ([32]byte, [32]byte, [32]byte, map[string][32]byte, bool) {
-	sum, external, ok := v.verifyAll(ctx, root, sdk, modcache, true)
+	v.mu.Lock()
+	collect := v.sessions[root] < 2
+	v.mu.Unlock()
+	sum, external, ok := v.verifyAll(ctx, root, sdk, modcache, collect)
 	return sum.inputs, sum.fence, external, sum.files, ok
 }
 
