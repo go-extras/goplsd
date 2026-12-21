@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        arm: [x-tools, small]
+        arm: [ptah]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -114,7 +114,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: d6a39fe11e721e78cc58377a2993e0a6d8882110
+          ref: a6a92b619293d4db80313fe92768b0d0a1e580d9
           path: .driver
       - name: Prepare the pinned checkout and independent oracle
         run: |
@@ -123,7 +123,7 @@ jobs:
           sdk="$(go env GOROOT)/bin/go"
           w="$RUNNER_TEMP"
           cd .driver
-          test "$(git rev-parse HEAD)" = d6a39fe11e721e78cc58377a2993e0a6d8882110
+          test "$(git rev-parse HEAD)" = a6a92b619293d4db80313fe92768b0d0a1e580d9
           python3 -B scripts/scale_steady_mix.py manifest "$ARM" --output "$w/input.json"
           export GOPLSD_QUALIFICATION_MANIFEST="$w/input.json"
           python3 -B scripts/shared_index_oracle.py prepare "$ARM" --go "$sdk" --prepared "$w/fixture" --timeout 1200
@@ -161,6 +161,17 @@ jobs:
           test "$result" = 0
           test "$(git -C "$w/fixture/repository" worktree list --porcelain |grep -c '^worktree ')" = 14
           test -z "$(find "$w/fixture" -maxdepth 1 -name 'w11-*' -print -quit)"
+          python3 -B scripts/scale_indexed_boundary_report.py "$w/cells/results.json" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json" --candidate "$candidate" --attached-edits "$w/cells/editor.json" --archive "$archive" --sha256 "$digest" --output "$w/cells/results-summary.json"
+          python3 -B - "$w/cells/results-summary.json" <<'PY'
+          import json,sys,statistics
+          d=json.load(open(sys.argv[1]))
+          assert d['status']=='PASS' and d['cellsCompleted']==30 and d['workload']=='attached-edits'
+          for case in ('attached-body','attached-api'):
+              for arm in ('shared-gopls','shared-engine'):
+                  rows=[p['cells'][arm] for p in d['editComparisons'] if p['scenario']==case]
+                  assert len(rows)==5
+                  print('Save',case,arm,'first ms',round(statistics.median(r['firstCorrectMs'] for r in rows),2),'CPU seconds',[round(r['incrementalCPUSeconds'],3) for r in rows])
+          PY
       - name: Save the paired observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
