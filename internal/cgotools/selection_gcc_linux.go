@@ -164,3 +164,5 @@ func (s *compilerSelection) pinGCCIncludes(trace string) ([]string, bool) {
 }
 
 func (*compilerSearch) frameworkLookup(*compilerSelection, string) bool { return true }
+
+func (*compilerSearch) sdkHeaderAlias(compilerFile) bool { return false }

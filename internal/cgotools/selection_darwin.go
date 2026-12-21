@@ -221,6 +221,22 @@ func (g *compilerSearch) current(ctx context.Context, driver string) bool {
 	return ok && sha256.Sum256([]byte(text)) == g.digest
 }
 
+// The SDK exposes some headers through relative links, e.g.
+// pthread.h -> pthread/pthread.h. compilerFile.current rechecks both
+// the binding and the target. Neither name may enter a framework.
+func (g *compilerSearch) sdkHeaderAlias(f compilerFile) bool {
+	if g.profile == nil {
+		return false
+	}
+	base := filepath.Join(g.profile.sdk, "usr", "include") + "/"
+	for _, path := range []string{f.Path, f.Physical} {
+		if !strings.HasPrefix(path, base) || filepath.Clean(path) != path || strings.Contains(path, ".framework/") {
+			return false
+		}
+	}
+	return true
+}
+
 // A framework search can also reach private or nested frameworks. Only
 // certify ordinary includes when no framework of that name exists.
 func (g *compilerSearch) frameworkLookup(s *compilerSelection, name string) bool {

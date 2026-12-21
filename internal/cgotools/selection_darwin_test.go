@@ -55,6 +55,10 @@ func appleAction(t *testing.T, source, code string, extra ...string) (string, []
 	if runtime.GOARCH == "amd64" {
 		arch = "x86_64"
 	}
+	if source == "sdk-alias" {
+		sdk = makeHeaderSDK(t, root, code)
+		source, code = "test.c", "#include <alias.h>\nint answer = ANSWER;\n"
+	}
 	t.Setenv("TMPDIR", compilerPreambleDir(work))
 	source, preamble := appleSource(t, root, work, out, source, code)
 	if f, err := observeCompilerFile(t.Context(), filepath.Join(root, "late", "outer.h")); err != nil || f.Proof == (watch.FileDigestProof{}) {
@@ -154,6 +158,8 @@ func TestAppleClangSelection(t *testing.T) {
 		{"exists", "early/sub/missing.h", "#if __has_include(<sub/missing.h>)\nint a;\n#else\nint b;\n#endif\n"},
 		{"system", "early/stdio.h", "#include <stdio.h>\nint answer;\n"},
 		{"integers", "early/stdint.h", "#include <stdint.h>\nint answer;\n"},
+		{"thread", "early/pthread.h", "#include <pthread.h>\nint answer;\n"},
+		{"resolver", "early/resolv.h", "#include <resolv.h>\nint answer;\n"},
 		{"allocation", "early/stdlib.h", "#include <stdlib.h>\nint answer;\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -338,4 +344,51 @@ func TestAppleClangConditionalInputs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func makeHeaderSDK(t *testing.T, root, code string) string {
+	t.Helper()
+	sdk := filepath.Join(root, "lookup.sdk")
+	include := filepath.Join(sdk, "usr", "include")
+	if err := os.MkdirAll(filepath.Join(include, "real"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sdk, "SDKSettings.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(include, "real", "first.h"), []byte(code), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real/first.h", filepath.Join(include, "alias.h")); err != nil {
+		t.Fatal(err)
+	}
+	return sdk
+}
+
+func TestAppleClangSDKAlias(t *testing.T) {
+	t.Run("retarget", func(t *testing.T) {
+		journal, cmd := appleAction(t, "sdk-alias", "#define ANSWER 1\n")
+		v := appleHit(t, journal, cmd)
+		dir := filepath.Join("lookup.sdk", "usr", "include")
+		if err := os.WriteFile(filepath.Join(dir, "real", "second.h"), []byte("#define ANSWER 2\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("real/second.h", filepath.Join(dir, "next")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(dir, "next"), filepath.Join(dir, "alias.h")); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := v.Current(t.Context(), journal, cmd); ok || err != nil {
+			t.Fatalf("changed link: current %t, %v", ok, err)
+		}
+	})
+	t.Run("quoted", func(t *testing.T) {
+		const code = "#if __has_include(\"sibling.h\")\n#define ANSWER 2\n#else\n#define ANSWER 1\n#endif\n"
+		journal, cmd := appleAction(t, "sdk-alias", code)
+		var v CompilerVerifier
+		if ok, err := v.Current(t.Context(), journal, cmd); !ok || err != nil || v.proof != nil {
+			t.Fatalf("quoted sibling: current %t, %v, proof %t", ok, err, v.proof != nil)
+		}
+	})
 }

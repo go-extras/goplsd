@@ -41,10 +41,19 @@ func (g *compilerSearch) headerLookups(ctx context.Context, s *compilerSelection
 	dirs = append(dirs, g.includes...)
 	var headers []translatedHeader
 	for _, file := range c.Dependencies {
-		if file.Physical == "" || file.Tool || file.Path != file.Physical {
+		if file.Physical == "" || file.Tool {
 			return false
 		}
-		headers = append(headers, translatedHeader{filepath.Dir(file.Path), g.readHeader(ctx, file)})
+		parent := filepath.Dir(file.Path)
+		if file.Path != file.Physical {
+			if !g.sdkHeaderAlias(file) {
+				return false
+			}
+			// A quoted search might use the spelling or the target's
+			// parent. Require a search independent of either directory.
+			parent = ""
+		}
+		headers = append(headers, translatedHeader{parent, g.readHeader(ctx, file)})
 	}
 	for _, gen := range c.Generated {
 		path := filepath.Join(s.work, gen.Name)
@@ -132,7 +141,7 @@ func (s *compilerSelection) pinHeader(req headerName, parent string, dirs []stri
 	if filepath.IsAbs(req.name) {
 		return s.pinCandidate(req.name)
 	}
-	if req.quoted && !s.pinCandidate(parent+"/"+req.name) {
+	if req.quoted && (parent == "" || !s.pinCandidate(parent+"/"+req.name)) {
 		return false
 	}
 	for _, dir := range dirs {
