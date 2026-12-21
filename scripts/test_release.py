@@ -505,12 +505,21 @@ class ReleaseTests(unittest.TestCase):
             (self.root / name).write_bytes(release.encoded({"status": "PASS", "analysisTarget": target,
                                                             "archiveSHA256": release.digest(archive), "cells": cells}))
 
+    pkg_config_tests = (
+        "TestEngineCgoRevalidatesPkgConfigLauncher",
+        "TestEngineCgoPkgConfigSearchByProfile",
+        "TestEngineCgoPkgConfigRevalidatesSelectedFiles",
+    )
+
     def evidence(self, target, name=None, signed=False):
         archive, _, manifest = self.signed_bundle(target, name) if signed else self.bundle(target, name)
         tag = target.replace("/", "-")
         log = self.root / f"native-{tag}.jsonl"
         events = [{"Action": "pass", "Package": package, "Test": name} for package, names in release.REQUIRED_TESTS.items() for name in names]
-        events.append({"Action": "pass", "Package": "github.com/go-extras/goplsd/internal/service", "Test": "TestNativeSoak"})
+        service = "github.com/go-extras/goplsd/internal/service"
+        if target.startswith(("linux/", "darwin/")):
+            events.extend({"Action": "pass", "Package": service, "Test": test} for test in self.pkg_config_tests)
+        events.append({"Action": "pass", "Package": service, "Test": "TestNativeSoak"})
         log.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
         soak = self.root / f"soak-{tag}.json"
         soak.write_bytes(release.encoded({"format": 1, "durationSeconds": 901.5, "seed": 8675309, "backendVersion": manifest["backend"]["variant"], "platform": target, "failures": [], "cleanup": True, "samples": [{"active": 2}, {"active": 0}], "workload": {"iterations": 12}}))
@@ -541,6 +550,56 @@ class ReleaseTests(unittest.TestCase):
                 output.write(json.dumps({"Action": "pass" if selected["verdict"] == previous_release.READY else "skip", "Package": package, "Test": test}) + "\n")
         return path
 
+    def test_require_pkg_config_in_native_logs_and_in_collected_reports(self):
+        jobs = {"native": {"result": "success"}, "quality": {"result": "success"}}
+        service = "github.com/go-extras/goplsd/internal/service"
+        paths = {target: self.evidence(target) for target in sorted(release.TARGETS)}
+        release.collect_evidence(self.root, jobs, "a" * 40)
+        for target, (report, log, _) in paths.items():
+            data = release.read_json(report)
+            keys = {service + "/" + test for test in self.pkg_config_tests}
+            if target == "windows/amd64":
+                self.assertTrue(keys.isdisjoint(data["tests"]))
+                continue
+            self.assertTrue(keys <= data["tests"].keys(), target)
+            tag = target.replace("/", "-")
+            args = argparse.Namespace(archive=self.root / data["archive"], sha256=data["sha256"],
+                                      tests=[log], soak=None, output=self.root / "smoke.json",
+                                      previous_release=self.root / f"previous-release-{tag}.json")
+            original = log.read_bytes()
+            rows = [json.loads(line) for line in original.splitlines()]
+            # A skip in an unrelated test must not disqualify the target.
+            optional = {"Action": "skip", "Package": service, "Test": "TestUnrelated"}
+            log.write_bytes(original + json.dumps(optional).encode() + b"\n")
+            release.record_evidence(args)
+            self.assertTrue(keys <= release.read_json(args.output)["tests"].keys())
+            for test in self.pkg_config_tests:
+                event = {"Action": "pass", "Package": service, "Test": test}
+                others = [row for row in rows if row != event]
+                for label, replacements in (
+                    ("missing", []),
+                    ("skip", [dict(event, Action="skip")]),
+                    ("mixed outcomes", [event, dict(event, Action="skip")]),
+                    ("wrong package", [dict(event, Package=service + "/other")]),
+                ):
+                    with self.subTest(target=target, test=test, label=label):
+                        log.write_text("".join(json.dumps(row) + "\n" for row in others + replacements), encoding="utf-8")
+                        with self.assertRaisesRegex(ValueError, test):
+                            release.record_evidence(args)
+                        # Even a matching log digest and the original passing
+                        # summary cannot stand in for the actual test outcome.
+                        changed = dict(data, testLogs={log.name: release.digest(log)})
+                        report.write_bytes(release.encoded(changed))
+                        with self.assertRaisesRegex(ValueError, test):
+                            release.collect_evidence(self.root, jobs, "a" * 40)
+            log.write_bytes(original)
+            summary = data["tests"].copy()
+            del summary[service + "/" + self.pkg_config_tests[0]]
+            report.write_bytes(release.encoded(dict(data, tests=summary)))
+            with self.assertRaisesRegex(ValueError, "mandatory tests"):
+                release.collect_evidence(self.root, jobs, "a" * 40)
+            report.write_bytes(release.encoded(data))
+
     def test_require_complete_userdaemon_package(self):
         _, log, _ = self.evidence("darwin/amd64")
         package = "github.com/go-extras/goplsd/internal/userdaemon"
@@ -552,7 +611,7 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(label=label):
                 log.write_text("".join(json.dumps(event) + "\n" for event in tests + ending), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "userdaemon"):
-                    release.test_evidence([log])
+                    release.test_evidence([log], target="darwin/amd64")
 
     def test_complete_candidate_and_missing_platform_failed_job_digest_drift(self):
         paths = [self.evidence(target) for target in sorted(release.TARGETS)]
@@ -795,7 +854,7 @@ class ReleaseTests(unittest.TestCase):
                     lines[0] = json.dumps(dict(first, Action=action))
                 log.write_text("\n".join(lines) + "\n", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "mandatory tests"):
-                    release.test_evidence([log])
+                    release.test_evidence([log], target="linux/amd64")
 
     def test_short_soak_unconfirmed_cleanup_or_missing_metrics_refused(self):
         _, _, path = self.evidence("linux/amd64")

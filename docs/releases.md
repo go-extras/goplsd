@@ -324,6 +324,9 @@ paths. The required test inventory is defined in
 - Packaged MCP and editor LSP CLI startup, semantics, independent overlays and
   shutdown through their actual stdio framing.
 - Live editors retained while saved-file contexts expire under idle policy.
+- On Linux and macOS, three service tests for `pkg-config`. They cover a
+  changed launcher, profile-specific search paths, and changes to selected
+  files. Both smoke and qualification records require all three to pass.
 - Native per-user install, start, stop, update, rollback and uninstall.
 - Refusal of a mismatched backend manifest and of an unsupported registry,
   recovery from one failed activation, and an update to a copy of the Go SDK in
