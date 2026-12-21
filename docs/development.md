@@ -208,6 +208,12 @@ When a second worktree opens, background preparation of dependency facts
 checks one package at a time. Foreground analysis keeps its usual worker
 limit. A request can reuse the facts as soon as they are available.
 
+When two sessions on one engine use the same root, the Linux verifier
+still checks the full checkout, SDK and module cache. It skips reading
+file contents for the optional comparison with another worktree. The
+session can take a verified list from the same root. If no such list
+matches, the normal go command loads the packages.
+
 The Linux source verifier can divide sibling directories among up to three
 readers per tree. A worker never assigns its own children to more readers.
 The checkout, SDK and module cache have independent walks. Within a walk
