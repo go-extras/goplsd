@@ -3037,6 +3037,9 @@ navigation. It records CPU differences separately from admission.
 warm batch and single-operation recordings against the same archive. It
 accepts the Linux and macOS recording formats. It rejects a reference arm that
 started without a load1 observation or above the frozen load1 limit.
+For a saved editor comparison, add `--independent-control FILE` to validate
+[one gopls per client](shared-engine-qualification.md#independent-gopls-control)
+alongside the paired results. Its readings stay separate from the gates.
 For indexed singles or batches on x/tools, pass `x-tools` to the driver
 with the generated engine manifest and `--indexed-corpus x-tools` to
 the report. The default indexed report requires Ptah, including the

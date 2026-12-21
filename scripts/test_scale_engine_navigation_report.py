@@ -196,6 +196,86 @@ class NavigationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "requested Ptah"):
                     report.qualify(raw, *inputs)
 
+    def independent(self, pair, mac):
+        control = copy.deepcopy(pair)
+        control.pop("pairedEngineFootprint", None)
+        control["arms"] = ["independent-gopls"]
+        key = "mode" if mac else "arm"
+        control["observations"] = [row for row in control["observations"] if row[key] == report.SHARED]
+        for row in control["observations"]:
+            row[key] = "independent-gopls"
+            row["attachTreeCPUSeconds" if mac else "attachCPUSeconds"] = 2.5
+            row["warmTreeCPUSeconds" if mac else "warmCPUSeconds"] = 0.125
+            for sample in row["steady"]:
+                sample.update(rootProcessCount=len(row["initial"]), processCount=2 * len(row["initial"]))
+        return control
+
+    def test_check_independent_without_changing_the_comparison(self):
+        for mac in (False, True):
+            for count in (1, 5, 10):
+                with self.subTest(mac=mac, count=count), tempfile.TemporaryDirectory() as tmp:
+                    pair, inputs = self.recording(mac, contexts=count)
+                    if mac:
+                        pair["pairedEngineFootprint"] = {"derived": True}
+                    original = report.qualify(pair, *inputs, contexts=count)
+                    path = Path(tmp) / "control.json"
+                    scale.dump(path, self.independent(pair, mac))
+                    checked = report.qualify(pair, *inputs, contexts=count, independent=path)
+                    control = checked.pop("independentControl")
+                    self.assertEqual(checked, original)
+                    self.assertEqual(control["observationSHA256"], scale.digest(path))
+                    self.assertEqual(control["medianSteadyBytes"], 100)
+                    self.assertEqual([x["repeat"] for x in control["observations"]], list(range(5)))
+                    for row in control["observations"]:
+                        self.assertEqual(row["firstCorrectMs"], [100] * count)
+                        self.assertEqual(row["attachCPUSeconds"], 2.5)
+                        self.assertEqual(row["warmCPUSeconds"], 0.125)
+
+    def test_control_cannot_rescue_a_failed_gate_or_pair_with_a_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "control.json"
+            pair, inputs = self.recording(False)
+            scale.dump(path, self.independent(pair, False))
+            for row in pair["observations"]:
+                if row["arm"] == report.ENGINE:
+                    row["initial"][0]["firstCorrectMs"] = 120
+            result = report.qualify(pair, *inputs, independent=path)
+            self.assertEqual(result["status"], "FAIL")
+            self.assertEqual(result["firstCorrectMsByAttachment"][0]["medianRatio"], 1.2)
+            batch, inputs = self.batch_recording(False)
+            with self.assertRaisesRegex(ValueError, "saved editor comparison"):
+                report.qualify(batch, *inputs, batch_platform="Linux", independent=path)
+
+    def test_independent_inputs_timing_and_processes(self):
+        for mac in (False, True):
+            pair, inputs = self.recording(mac)
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "control.json"
+                for flaw, change in (
+                    ("other host", lambda c, r: c["host"].update(memoryBytes=1)),
+                    ("other cache", lambda c, r: c["cache"].update(goBuild="other")),
+                    ("other tools", lambda c, r: c["tools"].update(unrelated="mismatch")),
+                    ("other cohort", lambda c, r: c.update(worktreeState="diverged")),
+                    ("changed type", lambda c, r: c["host"].update(logicalCPUs=float(c["host"]["logicalCPUs"]))),
+                    ("preflight", lambda c, r: r.update(referenceLoadBefore=[999, 2, 1])),
+                    ("failed", lambda c, r: r.update(failure="incomplete")),
+                    ("wrong role", lambda c, r: r.update({"mode" if mac else "arm": report.SHARED})),
+                    ("false broker", lambda c, r: r.update(engine={})),
+                    ("wrong server count", lambda c, r: r["steady"][-1].update(rootProcessCount=1)),
+                    ("bad CPU", lambda c, r: r.update({"attachTreeCPUSeconds" if mac else "attachCPUSeconds": True})),
+                    ("wrong answer", lambda c, r: r["warm"][-1][-1].update(answerSHA256="0" * 64)),
+                    ("premature answer", lambda c, r: r["initial"][-1].update(firstCorrectMs=1)),
+                    ("missing run", lambda c, r: c["observations"].pop()),
+                    ("out of order", lambda c, r: r.update(repeat=3)),
+                    ("incomplete memory", lambda c, r: r["steady"].pop()),
+                ):
+                    with self.subTest(mac=mac, flaw=flaw):
+                        data = self.independent(pair, mac)
+                        change(data, data["observations"][-1])
+                        scale.dump(path, data)
+                        with self.assertRaises(ValueError):
+                            report.qualify(pair, *inputs, independent=path)
+
     def test_attachment_controls_do_not_substitute_for_ten_worktrees(self):
         for mac in (False, True):
             for contexts in (1, 5):
