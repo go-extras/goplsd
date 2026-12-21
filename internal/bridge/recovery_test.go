@@ -7,6 +7,7 @@ import (
 	"net"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -103,6 +104,93 @@ func TestResilientWorkspaceRecovery(t *testing.T) {
 	c.Assert(r.initializing.Load(), qt.Equals, int32(1))
 	closeSession()
 	c.Assert(r.released.Load(), qt.Equals, int32(2))
+}
+
+func TestResilientWorkspaceStartupDeadline(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name        string
+		lateBinding bool
+		released    int32
+	}{
+		{name: "canceled load"},
+		{name: "late binding", lateBinding: true, released: 1},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c := qt.New(t)
+				router := &testRouter{onInitialize: func(ctx context.Context) error {
+					<-ctx.Done()
+					if row.lateBinding {
+						return nil
+					}
+					return ctx.Err()
+				}}
+				client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+				start := time.Now()
+				session, closeSession := connectClientTestWithLimits(t, router,
+					Selection{Root: "/a", Multi: true, Resilient: true}, client, nil, time.Second, time.Second)
+				c.Assert(time.Since(start), qt.Equals, time.Second/2)
+				c.Assert(router.released.Load(), qt.Equals, row.released)
+				tools, err := session.ListTools(t.Context(), nil)
+				c.Assert(err, qt.IsNil)
+				c.Assert(tools.Tools, qt.HasLen, 3)
+				status := attachmentStatus(t, session, false)
+				c.Assert(status.State, qt.Equals, "degraded")
+				c.Assert(status.Failure.Code, qt.Equals, contract.CodeTimeout)
+				c.Assert(status.NextStep, qt.Contains, "GOMODCACHE")
+				res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+					Name: "goplsd_dispatch", Arguments: map[string]any{"contextId": "context-b", "tool": "go_native", "arguments": map[string]any{}},
+				})
+				c.Assert(err, qt.IsNil)
+				c.Assert(res.IsError, qt.IsFalse)
+				recovered := attachmentStatus(t, session, true)
+				c.Assert(recovered.State, qt.Equals, "attached")
+				c.Assert(recovered.ContextID, qt.Equals, "context-a")
+				closeSession()
+				c.Assert(router.released.Load(), qt.Equals, row.released+2)
+			})
+		})
+	}
+}
+
+func TestResilientStartupRetainsRefusal(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		refusal := contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+		router := &testRouter{onInitialize: func(ctx context.Context) error {
+			<-ctx.Done()
+			return refusal
+		}}
+		conn := &connection{router: router, selection: Selection{Root: "/a", Multi: true, Resilient: true}}
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		defer cancel()
+		start := time.Now()
+		_, _, err := conn.startWorkspace(ctx, true)
+		c.Assert(err, qt.ErrorIs, refusal)
+		c.Assert(time.Since(start), qt.Equals, 30*time.Second)
+		c.Assert(ctx.Err(), qt.IsNil)
+		c.Assert(conn.workspace.State, qt.Equals, "")
+	})
+}
+
+func TestResilientStartupHonorsCancellation(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	router := &testRouter{onInitialize: func(context.Context) error {
+		cancel()
+		return nil
+	}}
+	conn := &connection{router: router, selection: Selection{Root: "/a", Multi: true, Resilient: true}}
+	_, _, err := conn.startWorkspace(ctx, true)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(conn.binding, qt.IsNil)
+	c.Assert(conn.workspace.State, qt.Equals, "")
+	c.Assert(router.released.Load(), qt.Equals, int32(1))
 }
 
 func TestResilientWorkspaceCancellation(t *testing.T) {

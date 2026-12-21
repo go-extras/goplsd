@@ -539,6 +539,12 @@ For a registered project, enable recovery with
 same version of the service and launcher. An ordinary `--multi --root`
 connection still fails initialization if its primary project cannot load.
 
+The first resilient attachment, including the native initialization reply,
+gets up to 30 seconds or half the remaining MCP initialization time, whichever
+is shorter. This leaves time to return the broker tools if the workspace
+times out. The host still needs to allow time for startup. Disconnecting or
+canceling initialization ends the attempt. A late attachment is released.
+
 With recovery enabled, missing module inputs, missing workspace checksums,
 inventory limits and other recoverable load errors leave the broker available.
 The session advertises `goplsd_workspace_status`, `goplsd_contexts`,
@@ -564,6 +570,11 @@ edit project files. A successful retry sends `notifications/tools/list_changed`.
 Clients that cache the original catalog can still use `goplsd_dispatch`.
 If the service is unreachable or the selection itself is invalid, fix the
 connection or configuration and reconnect.
+
+For `timeout`, check service load and [access to the Go caches](install.md#cache-access-at-login).
+For example, macOS can wait for a decision about a removable volume while
+the service already accepts control requests. A timeout alone cannot tell
+you which operation was slow.
 
 ## Profiles and dependency scope
 

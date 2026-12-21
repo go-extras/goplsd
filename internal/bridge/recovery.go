@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,26 +31,47 @@ func workspaceStatusTool() *mcp.Tool {
 	}
 }
 
+// Leave the outer initialize request alive to deliver the broker catalog and
+// recovery instructions even when the SDK uses the whole attachment budget.
+func initialAttachment(ctx context.Context) (context.Context, context.CancelFunc) {
+	budget := 30 * time.Second
+	if end, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(end)/2)
+	}
+	return context.WithTimeout(ctx, budget)
+}
+
 // startWorkspace publishes a lease only after both attachment and native
 // initialization succeed. Callers own the sole attempt (initial handshake or
 // the degraded -> retrying transition). Broker requests never wait under mu.
 func (c *connection) startWorkspace(ctx context.Context, initial bool) (string, workspaceAttachment, error) {
 	attach := c.router.Attach
+	attempt := ctx
 	if initial {
 		attach = c.router.AttachInitialization
+		var stop context.CancelFunc
+		attempt, stop = initialAttachment(ctx)
+		defer stop()
 	}
-	b, err := attach(ctx, c.selection, c.clientID)
+	b, err := attach(attempt, c.selection, c.clientID)
 	if err == nil && b == nil {
 		err = contract.NewError(contract.CodeNotReady, contract.Identity{}, nil)
 	}
 	var next workspaceAttachment
 	var instructions string
-	if err == nil {
-		result, meta, initErr := b.InitializeResult(ctx)
+	if err == nil && attempt.Err() == nil {
+		result, meta, initErr := b.InitializeResult(attempt)
 		err = initErr
 		if err == nil {
 			next = workspaceAttachment{State: "attached", ContextID: meta.Identity.ContextID}
 			instructions = result.Instructions
+		}
+	}
+	if initial && ctx.Err() == nil && errors.Is(attempt.Err(), context.DeadlineExceeded) {
+		// A late binding must be released. Keep an explicit refusal (including
+		// a configuration or permission error) distinct from a timeout.
+		if _, typed := errors.AsType[*contract.Error](err); !typed {
+			err = contract.NewError(contract.CodeTimeout, contract.Identity{}, context.DeadlineExceeded)
 		}
 	}
 	if err != nil {
