@@ -91,8 +91,8 @@ jobs:
 
           packages(".fork","b7e31ca36071c7798ecb161ab7c28e275d062f9c",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
           PY
-          export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
           make private-backend
+          export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
           cat >cmd/goplsd/memory_linux.go <<'ENDGO'
           package main
 
