@@ -1,4 +1,4 @@
-name: Qualify x/tools with the default heap target on Apple silicon
+name: Qualify x/tools with verified session inputs on Apple silicon
 on:
   workflow_dispatch:
     inputs:
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 89ad92e5cb787848626ba66a6e3cd07311855217
+          ref: edcf11bf1b3c7bd6bbe60458e22f6c28a6ba4940
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
@@ -48,7 +48,7 @@ jobs:
           test "$(uname -m)" = arm64
           sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = 89ad92e5cb787848626ba66a6e3cd07311855217
+          test "$(git rev-parse HEAD)" = edcf11bf1b3c7bd6bbe60458e22f6c28a6ba4940
           test "$(git -C .fork rev-parse HEAD)" = 65078cf2cb86ed5090c74832e0fb2fd66ec5f2c5
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
@@ -101,10 +101,11 @@ jobs:
           w="$RUNNER_TEMP"
           mv .fork "$w/source"
           test -z "$(git status --porcelain)"
-          python3 -B scripts/release.py build --version v0.0.0-team.89ad92e5cb78 --engine --output "$w/dist" >"$w/info.json"
+          python3 -B scripts/release.py build --version v0.0.0-team.edcf11bf1b3c --engine --output "$w/dist" >"$w/info.json"
           go mod verify
-          go vet -p 2 ./internal/service ./internal/cli
-          go test -p 2 -race ./internal/service -run 'Test(ServiceGC|.*SharedParallelism)' -count=3 -v
+          go vet -p 2 ./internal/workspace ./internal/service
+          go test -p 2 -race ./internal/workspace ./internal/service -run '^Test(SessionRechecksInputsWithoutRepeatingCommands|RoutingRootsRetainsAllAncestors|GitEvidence.*|EngineEditorsOnSharedState)$' -count=1 -v
+          go test -p 2 ./internal/workspace -run '^$' -bench '^BenchmarkSessionAdmission$' -benchtime=1x -count=3
           archive=$(realpath "$w"/dist/*darwin_arm64.zip)
           digest="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
           python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
@@ -149,7 +150,7 @@ jobs:
           export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
           echo "A11 physical footprint. Dedicated macOS arm64 host with preflight load1 at most 1.5."
           sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files; uptime; df -h "$w"
-          test "$candidate" = 89ad92e5cb787848626ba66a6e3cd07311855217
+          test "$candidate" = edcf11bf1b3c7bd6bbe60458e22f6c28a6ba4940
           echo "$digest  $archive" | shasum -a 256 -c -
           test -x "$w/engine/bin/goplsd"
           # This job only runs on a disposable GitHub-hosted arm64 guest.
@@ -220,14 +221,8 @@ jobs:
           }
           case "$ARM" in
             *-memory)
-              for count in 1 5; do
-                run_group "mem-x-tools-$state-warm-$count" "$count" mem warm
-                run_group "control-x-tools-$state-warm-$count" "$count" control warm
-              done
               run_group "mem-x-tools-$state-warm-10" 10 mem warm
-              run_group "mem-x-tools-$state-cold-10" 10 mem cold
-              run_group "control-x-tools-$state-warm-10" 10 control warm
-              run_group "control-x-tools-$state-cold-10" 10 control cold ;;
+              run_group "mem-x-tools-$state-cold-10" 10 mem cold ;;
             *) exit 3 ;;
           esac
           echo "All requested cells recorded: $ARM"
