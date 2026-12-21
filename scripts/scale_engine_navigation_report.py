@@ -352,13 +352,14 @@ def main():
     if any(single) and not all(single):
         parser.error("--engine-single, --operation and --rounds must be specified together")
     try:
-        report = qualify(scale.read_manifest(args.input), args.oracle, args.backend_manifest,
+        raw, digest = scale.read_manifest_with_digest(args.input)
+        report = qualify(raw, args.oracle, args.backend_manifest,
                          args.candidate, args.archive, args.sha256, batch_platform=args.batch_platform,
                          single=single if all(single) else None, contexts=args.contexts,
                          indexed_corpus=args.indexed_corpus)
     except (ValueError, KeyError, TypeError, IndexError, OSError) as exc:
         parser.error(str(exc))
-    report["observationSHA256"] = scale.digest(args.input)
+    report["observationSHA256"] = digest
     scale.dump(args.output, report)
     return {"PASS": 0, "FAIL": 1, "BLOCKED": 3}[report["status"]]
 

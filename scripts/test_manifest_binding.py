@@ -177,6 +177,13 @@ class ManifestEntryDigestTests(unittest.TestCase):
         shutil.copyfile(QUALIFICATION / name, path)
         return path
 
+    def test_hashed_input_uses_the_strict_manifest_parser(self):
+        path = self.root / "sample.json"
+        for data in (b'{"limit": 1, "limit": 2}', b'{"value": NaN}', b'{"value": Infinity}', b'"\xff"'):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                path.write_bytes(data)
+                scale.read_manifest_with_digest(path)
+
     def test_each_shared_manifest_binds_an_entry_to_its_own_configuration(self):
         for name, collection in MANIFESTS.items():
             with self.subTest(manifest=name):
