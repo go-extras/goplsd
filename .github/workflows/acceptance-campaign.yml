@@ -1,153 +1,76 @@
-name: Acceptance campaign
-
+name: Locate unsupported Apple Clang SDK header lookups
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Test an unsigned standalone ZIP with private gopls as the oracle
+        description: Inspect standalone Clang lookup behavior
         type: boolean
-        default: false
-  schedule:
-    - cron: '41 3 * * 1'
-  workflow_call:
-    inputs:
-      release-artifacts:
-        type: boolean
-        default: false
-      standalone:
-        description: Run the retained standalone archive with the native package as its oracle
-        type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
 
-env:
-  CAMPAIGN_PREFIX: ${{ inputs.standalone && 'acceptance-engine' || 'acceptance-campaign' }}
-  CAMPAIGN_REPORT: ${{ inputs.standalone && 'engine-campaign-report.json' || 'campaign-report.json' }}
-  STANDALONE: ${{ inputs.standalone == true }}
-
 jobs:
-  semantic:
-    name: Pinned semantic profiles (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 345
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux-amd64
-          - os: macos-15
-            target: darwin-arm64
+  diagnose:
+    name: Check the SDK header set
+    runs-on: macos-15
+    timeout-minutes: 12
     env:
-      TARGET: ${{ matrix.target }}
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+          ref: ${{ github.sha }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             patches/gopls-v0.24.0-private-mcp.patch
-      - name: Fetch the release candidate packages for this host
-        if: inputs.release-artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: portable-candidate-${{ matrix.target }}
-          path: ${{ runner.temp }}/campaign-package
-      - name: Build an unsigned archive for this campaign revision
-        if: ${{ !inputs.release-artifacts }}
+      - name: Report include trees that still need a replay
         run: |
-          package="$RUNNER_TEMP/campaign-package"
-          mkdir "$package"
-          make private-backend
-          mode=(--backend .tools/private-gopls/gopls)
-          if [ "$STANDALONE" = true ]; then
-            mode=(--engine)
-          fi
-          python3 scripts/release.py build --version v0.0.0-campaign \
-            "${mode[@]}" --output "$package" \
-            >"$package/package-$TARGET.json"
-      - name: Replay the frozen profiles
-        env:
-          RETAINED: ${{ inputs.release-artifacts == true }}
-        run: |
-          if [ "$TARGET" = linux-amd64 ]; then
-            # The full Grafana dependency scope can open more than 4096
-            # descriptors at once on Linux.
-            ulimit -n 16384
-          fi
-          if [ "$STANDALONE" = true ] && [ "$RETAINED" = true ]; then
-            exec python3 scripts/acceptance_release.py --directory "$RUNNER_TEMP/campaign-package" \
-              --target "$TARGET" --revision "$(git rev-parse HEAD)" --output "campaign-evidence/$TARGET"
-          fi
-          python3 - <<'PY'
-          import json, os, pathlib, subprocess, sys
-          directory = pathlib.Path(os.environ["RUNNER_TEMP"]) / "campaign-package"
-          metadata = json.loads((directory / f"package-{os.environ['TARGET']}.json").read_text(encoding="utf-8"))
-          archive = directory / pathlib.Path(metadata["archive"]).name
-          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          output = pathlib.Path("campaign-evidence") / os.environ["TARGET"]
-          command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-host-run",
-                     "--archive", str(archive), "--sha256", metadata["sha256"],
-                     "--revision", revision, "--output", str(output)]
-          if os.environ["STANDALONE"] == "true":
-              oracle = pathlib.Path(".tools/private-gopls/gopls").resolve()
-              command.extend(("--engine", "--oracle-backend", str(oracle),
-                              "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))))
-          raise SystemExit(subprocess.call(command))
+          clang --version
+          xcrun --show-sdk-version
+          set -e
+          base=$(mktemp -d "${TMPDIR:-/tmp}"/apple-headers-543.XXXXXXXX)
+          export base
+          python3 -IB - <<'PY'
+          from pathlib import Path
+          import os,json
+          d=Path("internal/cgotools").resolve()
+          s=Path(os.environ["base"]).resolve()
+          p="selection_lookups_unix.go"
+          text=(d/p).read_text()
+          text=text.replace("if !g.sdkHeaderAlias(file) {",'if !g.sdkHeaderAlias(file) {println("alias",filepath.Base(file.Path))')
+          text=text.replace("if h == nil {",'if h == nil {println("unreadable header", filepath.Base(header.dir))')
+          text=text.replace("g.sources[file] = requests",'if requests==nil {println("not parsed",filepath.Base(file.Path))};g.sources[file] = requests')
+          text=text.replace("if !s.pinCondition(cond, header.dir, dirs, aliases, defines, visited) {",'if !s.pinCondition(cond, header.dir, dirs, aliases, defines, visited) { println("not retained, condition", cond)')
+          text=text.replace("if !s.pinHeader(request, header.dir, dirs) {",'if !s.pinHeader(request, header.dir, dirs) {println("not retained, direct",request.name)')
+          text=text.replace("if possible == nil {",'if possible == nil {println("unsupported paste",key,definition)')
+          for name in ["selection_darwin","selection_unix","selection_lookups_unix","selection_headers_unix"]:
+              file=name+".go"
+              lines=(text if file==p else (d/file).read_text()).splitlines()
+              for i,line in enumerate(lines):
+                  if line.strip() in ("return false","return nil, false"):
+                      lines[i]='println("'+name+'@'+str(i+1)+'");'+line
+              (s/file).write_text("\n".join(lines)+"\n")
+          text=(s/p).read_text()
+          (s/p).write_text(text)
+          (s/"probe_darwin_test.go").write_text(r'''package cgotools
+          import "testing"
+          func TestLoadedHeaders(t *testing.T) {
+           for _,name:=range []string{"stdint.h","stdlib.h","errno.h","stdio.h","math.h","string.h","assert.h","netdb.h","sys/types.h","sys/socket.h","sys/stat.h","sys/param.h","sys/mman.h","sys/sysctl.h","resolv.h","sys/select.h","pthread.h","unistd.h","dlfcn.h","dispatch/dispatch.h","fcntl.h","signal.h","stdbool.h","zlib.h","netinet/in.h","sys/mount.h","sys/resource.h","arpa/inet.h","sys/event.h","mach/mach.h","limits.h"}{
+           t.Run(name,func(t *testing.T){
+           journal,cmd:=appleAction(t,"a.c","#include <"+name+">\nint a;\n")
+           var v CompilerVerifier
+           ok,err:=v.Current(t.Context(),journal,cmd)
+           if !ok||err!=nil||v.proof==nil {t.Logf("%s replay status %v err %v",name,ok,err)}
+           })
+           }
+          }
+          ''')
+          (s/"overlay.json").write_text(json.dumps({"Replace":{str(d/p.name):str(p) for p in s.glob('*.go')}}))
           PY
-      - name: Preserve the host verdict and probe evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ env.CAMPAIGN_PREFIX }}-${{ matrix.target }}
-          path: campaign-evidence/
-          if-no-files-found: warn
-          retention-days: 90
-
-  aggregate:
-    name: Verify the semantic matrix
-    needs: semantic
-    if: always()
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        continue-on-error: true
-        with:
-          pattern: ${{ env.CAMPAIGN_PREFIX }}-*
-          path: host-evidence
-      - name: Require each host and reject mismatched or incomplete evidence
-        env:
-          MATRIX_RESULT: ${{ needs.semantic.result }}
-        run: |
-          python3 - <<'PY'
-          import os, pathlib, subprocess, sys
-          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-          command = [sys.executable, "scripts/shared_index_oracle.py", "campaign-host-report",
-                     "--revision", revision, "--matrix-result", os.environ["MATRIX_RESULT"],
-                     "--output", os.environ["CAMPAIGN_REPORT"]]
-          if os.environ["STANDALONE"] == "true":
-              command.append("--engine")
-          prefix = os.environ["CAMPAIGN_PREFIX"]
-          for report in sorted(pathlib.Path("host-evidence").glob(f"{prefix}-*/*/*/report.json")):
-              command.extend(("--report", str(report)))
-          subprocess.run(command, check=True)
-          PY
-      - name: Preserve the campaign verdict
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ env.CAMPAIGN_PREFIX }}-report
-          path: ${{ env.CAMPAIGN_REPORT }}
-          if-no-files-found: error
-          retention-days: 90
+          go test -p 1 -overlay="$base/overlay.json" -run '^TestLoadedHeaders$' -count=1 -v ./internal/cgotools
