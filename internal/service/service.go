@@ -117,6 +117,7 @@ type Service struct {
 	// embedded reports that sessions run on the in-process engine rather
 	// than on backend processes.
 	embedded        bool
+	trimHeap        bool
 	upgrading       bool
 	operations      int
 	operationsDone  chan struct{}
@@ -249,6 +250,9 @@ func (s *Service) serveConnections(parent context.Context, listener net.Listener
 		}
 	}()
 	s.workers.Go(func() { forgetPeriodically(ctx, forgetInterval, s.forgetRemovedRoots) })
+	if s.trimHeap {
+		s.workers.Go(func() { s.watchHeap(ctx) })
+	}
 	if s.embedded {
 		s.workers.Go(func() {
 			reclaimIdleMemory(ctx, s.idleGeneration, func() {

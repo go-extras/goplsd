@@ -61,6 +61,17 @@ worktree behind, and the scattered survivors kept whole heap spans in use
 counter per name: x/telemetry links every new counter into a list that lasts
 for the life of the process, and stock gopls created one per session, folder
 and settings change (#464).
+
+While clients remain connected, the Linux broker with package sharing
+also checks the heap once per second. It asks Go to return unused pages
+when at least 512 MiB have been allocated since the previous attempt,
+free spans plus allocated objects exceed the last live estimate by at
+least 512 MiB, and allocations have stayed at or below 8 MiB per sample
+for two consecutive seconds. Attempts are at least 15 seconds apart.
+This collection costs CPU and may overlap a new request. Shared package
+results remain available. Setting `GOGC` or `GOMEMLIMIT` disables this
+extra collection.
+
 Standalone gopls allocates a 100 MB heap ballast when it creates its first
 cache. The ballast is never written, but it counts as live heap, so after an
 idle release Go could keep up to that many more freed pages resident. The

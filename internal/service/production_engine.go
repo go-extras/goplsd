@@ -70,6 +70,7 @@ func RunEmbedded(ctx context.Context, config Config, sharing bool) (err error) {
 	s.backendStatus = factory.Status
 	s.backendIdentity = factory.Identity
 	s.embedded = true
+	s.trimHeap = trimSharedHeap(sharing)
 	return s.Serve(ctx)
 }
 
