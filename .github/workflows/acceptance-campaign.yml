@@ -1,9 +1,9 @@
-name: Profile a second and third Kubernetes checkout
+name: Time x/tools worktree eleven on macOS
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Inspect startup phases
+        description: Exercise the engine
         type: boolean
         default: true
 
@@ -12,13 +12,14 @@ permissions:
 
 jobs:
   diagnose:
-    name: Profile work across Kubernetes checkouts
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    name: Time x/tools at the eleventh checkout
+    runs-on: macos-15
+    timeout-minutes: 342
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        arm: [standalone]
+        arm: [admission, attached]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 504aa3019f2a0e519fbc04d98ccf21f25944862e
+          ref: a0c73030da67272db105068720455b247b9fbb42
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
@@ -38,12 +39,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Time the broker and engine startup phases
+      - name: Build the pinned broker and its standalone archive
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
+          test "$(uname -m)" = arm64
+          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = 504aa3019f2a0e519fbc04d98ccf21f25944862e
+          test "$(git rev-parse HEAD)" = a0c73030da67272db105068720455b247b9fbb42
           test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
@@ -93,142 +98,134 @@ jobs:
           PY
           make private-backend
           export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
-          go mod vendor
+          w="$RUNNER_TEMP"
+          mv .fork "$w/source"
+          test -z "$(git status --porcelain)"
+          python3 -B scripts/release.py build --version v0.0.0-team.a0c73030da67 --engine --output "$w/dist" >"$w/info.json"
+          go mod verify
+          archive=$(realpath "$w"/dist/*darwin_arm64.zip)
+          digest="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
+          python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
+          {
+            echo "archive=$archive"
+            echo "digest=$digest"
+            echo "candidate=$(git rev-parse HEAD)"
+          } >>"$GITHUB_ENV"
+          echo "archive $digest"
+          shasum -a 256 "$w/engine/bin/goplsd"
+          cp "$archive" "$w/alternate.zip"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 6a7a2bd5c694b8076639ce5d45f77526720c61f1
+          path: .driver
+      - name: Prepare the pinned x-tools checkout and independent oracle
+        run: |
+          set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
+          umask 077
+          sdk="$(go env GOROOT)/bin/go"
+          w="$RUNNER_TEMP"
+          cd .driver
+          test "$(git rev-parse HEAD)" = 6a7a2bd5c694b8076639ce5d45f77526720c61f1
+          python3 -B scripts/scale_steady_mix.py manifest x-tools --output "$w/x-tools.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          python3 -B scripts/shared_index_oracle.py prepare x-tools --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle x-tools --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          df -h "$w"
+      - name: Check the eleventh worktree with ten background queries
+        working-directory: .driver
+        run: |
+          set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
+          umask 077
+          w="$RUNNER_TEMP"
+          sdk="$(go env GOROOT)/bin/go"
+          be="$GITHUB_WORKSPACE/.tools/private-gopls"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          echo "A11 worktree eleven. Dedicated macOS arm64 host with preflight load1 at most 1.5."
+          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files; uptime; df -h "$w"
+          test "$digest" = 01776ab149be8509c72a40040892c1bf9bad2d9ce6e0e6bac2d5fb5187c59ce0
+          echo "0a2442e73ba6747d91546862ac31d5b68fdada088e47eb36713b9f5e7898fa6d  $w/engine/bin/goplsd" | shasum -a 256 -c -
+          # This job only runs on a disposable GitHub-hosted arm64 guest.
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$RUNNER_OS" = macOS
+          test "$(uname -m)" = arm64
+          orig=$(/usr/sbin/sysctl -n kern.maxfiles)
+          [[ "$orig" =~ ^[0-9]+$ ]]
+          if (( orig < 65536 )); then
+            restore_limit() {
+              sudo -n /usr/sbin/sysctl -w "kern.maxfiles=$orig"
+              test "$(/usr/sbin/sysctl -n kern.maxfiles)" = "$orig"
+            }
+            sudo -n /usr/sbin/sysctl -w kern.maxfiles=65536
+            trap restore_limit EXIT
+          fi
+          test "$(ulimit -Hn)" = 4096
+          /usr/sbin/sysctl kern.maxfiles kern.num_files
+          test "$(( $(/usr/sbin/sysctl -n kern.maxfiles) - $(/usr/sbin/sysctl -n kern.num_files) ))" -ge 50000
+          mkdir "$w/cells"
+          echo "A11 boundary. Dedicated macOS arm64 host with preflight load1 at most 1.5."
           python3 -B - <<'PY'
           from pathlib import Path
-          import json,re
-          wdir=Path.cwd()
-          vendor="vendor/golang.org/x/tools/gopls/internal/"
-          covered=set()
-          def traced(rel,header,tag,expr='',inject=''):
-              p=Path(rel)
-              if p.parent not in covered:
-                  package=re.search(r'^package (\w+)',p.read_text(),re.M)[1]
-                  helper='''package '''+package+'''
-          import ("os";"fmt";"time";"path/filepath")
-          var phaseTrace21,_ = os.OpenFile('''+json.dumps(str(wdir)+"/meter.tsv")+''',os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600)
-          func phaseStart21(tag string, key any) func() {
-           t:=time.Now()
-           return func(){
-            end:=time.Now()
-            dur:=end.Sub(t)
-            if dur>=time.Millisecond || tag[0]=='!'{
-             fmt.Fprintf(phaseTrace21,"%d\\t%d\\t%s\\t%s\\n",t.UnixMilli(),dur.Milliseconds(),tag,filepath.Base(fmt.Sprint(key)))
-            }
-           }
-          }
-          '''
-                  p.with_name("phase_probe21.go").write_text(helper); covered.add(p.parent)
-              s=p.read_text()
-              i=s.index(header);assert s.count(header)==1
-              i=s.index('{\n',i)+2
-              p.write_text(s[:i]+'defer phaseStart21("'+tag+'",'+(expr or '"-"')+')()\n'+inject+s[i:])
-          traced(vendor+'cache/initial_list.go','func (s *Snapshot) loadPackages(','pkgs','cfg.Dir')
-          traced(vendor+'cache/load.go','func (s *Snapshot) load(','load','s.view.root')
-          traced(vendor+'cache/view.go','func (s *Snapshot) initialize(','view','s.view.root')
-          traced(vendor+'cache/snapshot.go','func (s *Snapshot) preloadFiles(','preload','s.view.root')
-          traced(vendor+'cache/check.go','func (s *Snapshot) getPackageHandles(','handles','s.view.root')
-          traced(vendor+'server/diagnostics.go','func (s *server) diagnoseSnapshot(','diag','s.keeper')
-          traced(vendor+'server/general.go','func (s *server) addFolders(','folders','s.keeper')
-          traced(vendor+'cache/snapshot.go','func (s *Snapshot) PackageDiagnostics(','pkgdiag','s.view.root')
-          traced('internal/service/editor.go','func (s *Service) forwardEditor(','service')
-          traced('internal/service/routing.go','func (s *Service) resolveForAttach(','resolve')
-          traced('internal/service/routing.go','func (s *Service) checkResolution(','check')
-          traced('internal/workspace/resolve.go','func (r *Resolver) resolve(','workspace')
-          traced('internal/workspace/revalidate.go','func (r *Resolver) Revalidate(','revalidate')
-          traced('internal/watch/change_source.go','func NewChangeSource(','arm')
-          traced('internal/watch/scan.go','func Scan(','inventory')
-          traced('internal/watch/scan.go','func scanConfigured(','scan')
-          traced('internal/editor/session.go','func (s *session) start(','session')
-          traced('internal/editor/session.go','func (s *session) forwardInitialize(','forward')
-          traced('internal/editor/state.go','func (s *session) prepareInitialize(','prepare')
-          traced('internal/editor/state.go','func (s *session) observeRefresh(','refresh')
-          traced('internal/engine/editor.go','func (f *Factory) OpenEditor(','engine')
-          traced('internal/engine/editor.go','func (u *editorUpstream) RenewBuildInputs(','inputs')
-          traced('internal/engine/source_verifier_unix.go','func (v *sourceVerifier) verifyAll(','verification','root')
-          traced('internal/engine/source_verifier_unix.go','func directoryDigest(','directory','scope.path')
-          traced('vendor/golang.org/x/tools/internal/gocommand/invoke.go','func runCmdContext(','go','cmd.Args[1]', '''defer func(){
-           if ps:=cmd.ProcessState;ps!=nil{
-            fmt.Fprintf(phaseTrace21,"%d\\t%d\\t!GoCPU\\t%s\\n",time.Now().UnixMilli(),(ps.SystemTime()+ps.UserTime()).Milliseconds(), cmd.Args[1])
-           }
-          }()
-          ''')
-          p=Path("internal/engine/engine.go")
-          s=p.read_text()
-          needle='retention = goplsdengine.DefaultSharingRetentionBytes'
-          assert s.count(needle)==1
-          p.write_text(s.replace(needle,needle+'\n if _,err:=os559.Stat('+json.dumps(str(wdir/'retain96'))+');err==nil{retention=96<<20}').replace('import (','import (\n os559 "os"',1))
-          p=Path("cmd/goplsd/main.go")
-          s=p.read_text()
-          s=s.replace("runtime.MemProfileRate = 0",'''runtime.MemProfileRate = 0
-           go func(){
-            marker:='''+json.dumps(str(wdir))+'''
-            wait:=func(name string){for { if _, e:=os.Stat(marker+"/"+name);e==nil{return};t559.Sleep(50*t559.Millisecond) }}
-            wait("sample-now")
-            f,err:=os.Create(marker+"/later.cpu")
-            if err!=nil{panic(err)}
-            if err:=probe559.StartCPUProfile(f);err!=nil{panic(err)}
-            os.WriteFile(marker+"/sampling",nil,0600)
-            wait("sample-end")
-            probe559.StopCPUProfile()
-            f.Close()
-            os.WriteFile(marker+"/recorded",nil,0600)
-           }()''')
-          p.write_text(s.replace('import (','import (\n probe559 "runtime/pprof"\n t559 "time"',1))
-          p=Path("scripts/scale_indexed_mcp.py")
-          s=p.read_text()
-          call="                            row[\"initial\"].append(attached)"
-          assert s.count(call)==1
-          p.write_text(s.replace(call,call+'''
-                                      size=len(clients)
-                                      cpu=tree.cpu_seconds()
-                                      perf=engine_state(args,runtime,env,size)
-                                      print("Observed",size,round(cpu,2),round(handshake),round(ready),round(first_correct),perf.get("work"),flush=True)
-                                      if size in (1,3):
-                                          begin,wait=("sample-now","sampling") if size==1 else ("sample-end","recorded")
-                                          Path(begin).touch()
-                                          until=time.monotonic()+15
-                                          while not Path(wait).exists():
-                                              if time.monotonic()>=until: raise RuntimeError(wait)
-                                              time.sleep(.05)
-          '''))
+          guard=Path('scripts/scale_agent_worktrees_darwin.py')
+          code=guard.read_text()
+          old="maximum_drop=10000, footprint_gib=32):"
+          assert code.count(old)==1
+          guard.write_text(code.replace(old,old.replace('=32','=5')))
           PY
-          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd" ./cmd/goplsd
-          go mod verify
-          git diff --exit-code -- go.mod go.sum
-          df -h "$RUNNER_TEMP"
-      - name: Prepare the pinned Kubernetes checkout and independent oracle
-        run: |
-          set -euo pipefail
-          umask 077
-          sdk="$(go env GOROOT)/bin/go"
-          w="$RUNNER_TEMP"
-          python3 -B scripts/scale_steady_mix.py manifest kubernetes --output "$w/kubernetes.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
-          python3 -B scripts/shared_index_oracle.py prepare kubernetes --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle kubernetes --go "$sdk" --prepared "$w/fixture" --backend "$PWD/.tools/private-gopls/gopls" --backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
-          df -h "$w"
-      - name: Record the first verified definition and references
-        run: |
-          set -euo pipefail
-          umask 077
-          w="$RUNNER_TEMP"
-          sdk="$(go env GOROOT)/bin/go"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
-          for trial in base retain96; do
-            echo "Variant $trial"
-            rm -f -- sample-now sampling sample-end recorded meter.tsv later.cpu retain96
-            if [[ "$trial" == retain96 ]];then touch retain96; fi
-            python3 -Bu scripts/scale_indexed_mcp.py kubernetes --go "$sdk" --prepared "$w/fixture" --broker "$w/goplsd" --backend "$PWD/.tools/private-gopls/gopls" --manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --oracle "$w/answer.json" --arms shared-engine --contexts 3 --scenarios saved --extended --rounds 8 --repeats 1 --worktree-state identical --output "$w/$trial.json"
-          python3 -B - "$w/$trial.json" <<'PY'
+          shasum -a256 scripts/scale_agent_worktrees_darwin.py
+          common=(x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --backend "$be/gopls" --manifest "$be/gopls.manifest.json")
+          adjustments=()
+          case "$ARM" in
+            attached)
+              python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --freeze-edits --output "$w/cells/editor.json"
+              shasum -a256 "$w/cells/editor.json"
+              adjustments=(--attached-edits "$w/cells/editor.json") ;;
+            admission) ;;
+            *) exit 2 ;;
+          esac
+          result=0
+          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --arms shared-gopls shared-engine --max-reference-load1 1.5 --broker "$w/engine/bin/goplsd" "${adjustments[@]}" --output "$w/cells/results.json" || result=$?
+          python3 -B - "$w/cells/results.json" "$ARM" <<'PY'
           import json,sys
-          row=json.load(open(sys.argv[1]))['observations'][-1]
-          print("Kubernetes", row["complete"],round(row['steadyPSSBytes']/2**20))
-          spans=sorted((int(start),int(delta),key,path) for start,delta,key,path in (l.rstrip("\n").split("\t",3) for l in open("meter.tsv")))
-          origin=spans[0][0]
-          for start,delta,key,path in spans:
-           if key=='!GoCPU' or (key in ('load','pkgs','pkgdiag','inventory','session','view','diag','handles','scan','go') and delta >=100):
-              print("work",start-origin,delta,key,path if key in ("go","!GoCPU") else "")
+          d=json.load(open(sys.argv[1]))
+          rows=d['observations']
+          print("Finished",len(rows),"errors",sum(not r.get('complete') for r in rows))
+          print([(r.get('scenario'),r.get('failurePhase'),str(r.get('failure',''))[:140]) for r in rows if not r.get('complete')][:2])
+          assert len(rows)==(30 if sys.argv[2]=="attached" else 40) and all(r['complete'] for r in rows)
+          if sys.argv[2]=="attached":
+              assert d['saveOnController'] is True
+              assert all(bool(r["boundary"].get("saved")) == (r["scenario"]!="attached-idle") for r in rows)
+          assert all(len(r["boundary"]["background"])==10 for r in rows)
+          guards=[r['descriptorGuard'] for r in rows]
+          assert all(not g.get('stopReason') and g['productFootprintLimitBytes']==5*2**30 and g['validProductSamples']>0 for g in guards)
+          print("Peak descriptors",max(g['peakSampledProductFDs'] for g in guards),"peak bytes",max(g['peakSampledProductFootprintBytes'] for g in guards))
           PY
-          go tool pprof -unit ms -top -cum -nodecount=42 "$w/goplsd" later.cpu
-          done
+          test "$result" = 0
+          test -z "$(find "$w/fixture" -maxdepth 1 -name 'w11-*' -print -quit)"
+          reduction=0
+          python3 -B scripts/scale_indexed_boundary_report.py "$w/cells/results.json" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json" --candidate "$candidate" "${adjustments[@]}" --archive "$archive" --sha256 "$digest" --output "$w/cells/results-summary.json" || reduction=$?
+          test "$reduction" -le 1
+          python3 -B - "$w/cells/results-summary.json" <<'PY'
+          import json,sys
+          s=json.load(open(sys.argv[1]))
+          assert s["cellsCompleted"]==s["cellsExpected"] and s["status"] in {"PASS","FAIL"}
+          print(s["cellsCompleted"],s["status"],s["observationSHA256"])
+          for key in ["incrementalCPUGates","firstCorrectAnswerGates"]:
+              print(key,[(k,c["status"],c["medianRatio"]) for k,c in s[key].items()])
+          PY
+      - name: Save the paired observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.arm }}-x-tools
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/cells/*.json
+            ${{ runner.temp }}/answer.json
+            ${{ runner.temp }}/alternate.zip
+            .tools/private-gopls/gopls.manifest.json
