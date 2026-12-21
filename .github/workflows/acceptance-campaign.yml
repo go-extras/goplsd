@@ -1,4 +1,4 @@
-name: Check Linux Kubernetes refresh costs
+name: Measure paired Linux verification of subtrees near links
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   diagnose:
-    name: Check Linux Kubernetes refresh costs
+    name: Measure paired Linux verification of subtrees near links
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     strategy:
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: f2d61d17fd32deb62b737c32d9563ae7be1aab36
+          ref: 0afa6428980fd9e6d6aa9122d29b6b197bbd88e7
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: kubernetes/kubernetes
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           umask 077
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = f2d61d17fd32deb62b737c32d9563ae7be1aab36
+          test "$(git rev-parse HEAD)" = 0afa6428980fd9e6d6aa9122d29b6b197bbd88e7
           test "$(go env GOVERSION)" = go1.27.5
           w="$RUNNER_TEMP"
           export KUBE="$PWD/.kubernetes"
@@ -90,11 +90,21 @@ jobs:
               if name!=path {grouped[filepath.Dir(name)]=append(grouped[filepath.Dir(name)],filepath.Base(name))}
             }
             fmt.Println("Counts",dirs,files,links,md,slow,"plan",result.reuseTree!=nil,"aliases",result.HasAliases,len(result.goLinks),"unfiltered",p.unfilteredProofs(),"content",contentReuseFilesystem(path))
+
+            if dirs!=6198 ||files!=32184||!result.HasAliases||result.reuseTree==nil{t.Fatal("fixture or plan")}
+            compare:=func(reuse bool){
+              input:=result
+              if !reuse{input.reuseTree=nil}
+              started:=time.Now()
+              other,err:=scan(t.Context(),p,input,nil,reusePolledCheckout)
+              took:=time.Since(started).Microseconds()
+              if err!=nil||other.Revision!=result.Revision||other.Bytes!=result.Bytes||len(other.Entries)!=len(result.Entries){t.Fatal(err)}
+              if reuse && other.reuseTree!=result.reuseTree{t.Fatal("no retained tree")}
+              fmt.Println("Verify",reuse,took,other.HashedBytes,other.ReusedBytes)
+            }
             for i:=range 5{
-              now=time.Now()
-              other,err:=scan(t.Context(),p,result,nil,reusePolledCheckout)
-              if err!=nil||other.Revision!=result.Revision {t.Fatal(err)}
-              fmt.Println("Original",i,time.Since(now).Milliseconds(),other.HashedBytes,other.ReusedBytes)
+              compare(i%2==1)
+              compare(i%2!=1)
             }
             for i:=range 5{
               now=time.Now()
@@ -115,3 +125,7 @@ jobs:
           stat -f -c %T .kubernetes
           go test -c -o "$w/probe" ./internal/watch
           "$w/probe" -test.run=^TestFirstKubernetesInventory$ -test.v
+
+          go vet ./internal/watch
+          go test -race -v -count=3 -run '^TestLinuxSubtree' ./internal/watch
+          go test -race -skip '^TestFirstKubernetesInventory$' ./internal/watch
