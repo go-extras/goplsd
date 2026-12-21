@@ -134,6 +134,12 @@ def steady_memory(row, mac):
     memory = []
     for sample in samples:
         value = sample[key]
+        if "exitedChildAttempt" in sample:
+            prior = sample["exitedChildAttempt"]
+            require(not mac and indexed.process_sample_matches(prior, sample["rootProcessCount"])
+                    and set(prior) == {"pssBytes", "descriptors", "cpuSeconds", "rootProcessCount", "processCount"}
+                    and prior["pssBytes"] is None and prior["descriptors"] is None and prior["cpuSeconds"] is None,
+                    "invalid steady PSS retry after an exited child")
         # ProductTree marks both counters unavailable if any member could
         # not be sampled. A partial sum would understate the tree's cost.
         if not mac and value is None:

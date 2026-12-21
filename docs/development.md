@@ -2991,6 +2991,11 @@ disk reads and writes alongside the admission timings.
 warm batch and single-operation recordings against the same archive. It
 accepts the Linux and macOS recording formats. It rejects a reference arm that
 started without a load1 observation or above the frozen load1 limit.
+For a Linux engine comparison, a steady PSS slot allows one immediate
+reread if a descendant exits during the walk. The second walk starts
+at all original roots and must see the same root processes. The raw sample
+keeps the first incomplete walk in `exitedChildAttempt`. The sampler never
+retries a complete measurement or combines counters across walks.
 If Linux cannot read the full process tree for a steady PSS sample, the
 report identifies the blocked arm, repeat and zero-based sample indexes
 in `blockedCells`. It keeps first-answer timings

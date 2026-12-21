@@ -3,7 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -52,6 +52,26 @@ def linux_executable(path):
         return os.readlink(path / "exe")
     except OSError:
         return None
+
+
+@dataclass
+class _PSSWalk:
+    # Linux process start ticks distinguish a reused PID between walks.
+    roots: dict = field(default_factory=dict)
+    can_retry: bool = True
+
+
+def child_disappeared(path, error):
+    if not isinstance(error, (FileNotFoundError, ProcessLookupError)):
+        return False
+    # A missing counters file in a live process is still a failed sample.
+    try:
+        path.stat()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    except OSError:
+        pass
+    return False
 
 
 class ProductTree:
@@ -150,7 +170,7 @@ class ProductTree:
                 return cpu
         return None
 
-    def sample(self, *, memory=False, disk=False):
+    def sample(self, *, memory=False, disk=False, retry_exited=False):
         with self.lock:
             roles = self.roots.copy()
         # Inspect only the broker subtree during resource sampling. CPU
@@ -168,6 +188,23 @@ class ProductTree:
                 return row
         if self.darwin is not None or not Path("/proc/self/stat").exists():
             return {"cpuSeconds": None, self.memory_key: None, "processCount": None, "rootProcessCount": None, "descriptors": None}
+        if not (retry_exited and memory and not disk and self.page_size is None):
+            return self._linux_sample(roles, names, memory, disk)
+        # One steady PSS slot may restart immediately if a child vanished
+        # during the walk. Never mix processes or counters from two walks.
+        attempt = _PSSWalk()
+        first = self._linux_sample(roles, names, memory, disk, attempt)
+        if first["pssBytes"] is not None or not attempt.can_retry:
+            return first
+        retry = _PSSWalk()
+        second = self._linux_sample(roles, names, memory, disk, retry)
+        with self.lock:
+            if self.roots != roles or attempt.roots != retry.roots:
+                return first
+        second["exitedChildAttempt"] = first
+        return second
+
+    def _linux_sample(self, roles, names, memory, disk, walk=None):
         visited = set()
         pending = list(roles.items())
         roots = len(pending)
@@ -191,6 +228,8 @@ class ProductTree:
             path = Path("/proc") / str(pid)
             try:
                 stat = (path / "stat").read_text().rpartition(")")[2].split()
+                if walk is not None and pid in roles:
+                    walk.roots[pid] = stat[19]
                 if not memory or disk:
                     waited[path / "stat"] = (stat[13:15], stat[19])
                 if names and family == "broker" and pid not in roles:
@@ -224,7 +263,9 @@ class ProductTree:
                         role = family if pid in roles else family + "-descendants"
                         by_role[role] = by_role.get(role, 0) + resident
                     descriptors += len(list((path / "fd").iterdir()))
-            except (PermissionError, ProcessLookupError, FileNotFoundError, StopIteration):
+            except (PermissionError, ProcessLookupError, FileNotFoundError, StopIteration) as error:
+                if walk is not None and (pid in roles or not child_disappeared(path, error)):
+                    walk.can_retry = False
                 missing = True
         stable = not missing
         for path, previous in waited.items():
@@ -488,7 +529,7 @@ def qualification(args):
     return args.smoke or args.corpus == "small"
 
 
-def steady(args, tree):
+def steady(args, tree, *, retry_exited=False):
     settle = getattr(args, "memory_settle_seconds", None)
     if settle is None:
         settle = 0 if qualification(args) else 3
@@ -498,7 +539,7 @@ def steady(args, tree):
     for number in range(1 if qualification(args) else 5):
         if number:
             time.sleep(1)
-        samples.append(tree.sample(memory=True))
+        samples.append(tree.sample(memory=True, retry_exited=retry_exited))
     memory = [item["pssBytes"] for item in samples if item["pssBytes"] is not None]
     return samples, statistics.median(memory) if len(memory) == len(samples) else None
 
