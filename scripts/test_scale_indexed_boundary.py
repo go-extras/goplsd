@@ -157,6 +157,16 @@ class BoundaryReportTests(unittest.TestCase):
                     "queryWorkers", "warmRoundsPerWorktree", "scheduledInitialAdmissionSpacingSeconds",
                 )},
             }
+            workspace = corpus == "kubernetes"
+            raw["workspace"] = workspace
+            raw["profile"] = dict(raw["profile"])
+            if workspace:
+                del raw["profile"]["GOWORK"]
+            with patch.dict(raw, workspace=not workspace), self.assertRaisesRegex(ValueError, "workspace"):
+                report.qualify(raw, oracle, backend, candidate)
+            if workspace:
+                with patch.dict(raw["profile"], GOWORK="off"), self.assertRaisesRegex(ValueError, "frozen kubernetes"):
+                    report.qualify(raw, oracle, backend, candidate)
             if corpus in engine_corpus_budget.NEW_CORPORA:
                 test_engine_corpus_budget.write_test_budget(engine_corpus_budget.BUDGETS, dict(raw, oracleSHA256="0" * 64))
                 with self.assertRaisesRegex(ValueError, "candidate inputs differ"):

@@ -2992,6 +2992,10 @@ On macOS, a failed navigation attempt retains its original phase and error
 even if the process tree disappears. Attachment CPU is available only after
 the last client attaches. A later warm failure preserves that measurement.
 The same two reducers accept the Tailscale and Kubernetes overlays of #251.
+They check the analysis environment against the pinned corpus. Kubernetes
+discovers each checkout's `go.work` with `GOWORK` unset and uses
+`-mod=vendor`. Module-only corpora keep `GOWORK=off`. The boundary
+report also checks the recorded workspace flag.
 The memory, first-answer and incremental CPU gates require a frozen budget
 per corpus and platform. Both reducers use `scripts/engine_corpus_budget.py`
 to rebuild it from the two retained baseline recordings and compare the
