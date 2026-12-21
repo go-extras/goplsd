@@ -2,7 +2,6 @@
 """Check a paired Ptah or x/tools navigation recording against a standalone engine ZIP."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import statistics
@@ -202,8 +201,7 @@ def observation(row, arm, mac, digests, broker, limit, *, contexts, batch, singl
 
 def independent_control(path, paired, mac, digests, contexts):
     """Check a same-workload reference without adding it to any paired gate."""
-    data = path.read_bytes()
-    raw = scale.parse_manifest(data.decode("utf-8"), path.name)
+    raw, digest = scale.read_manifest_with_digest(path)
     arm = benchmark.shared.INDEPENDENT
     require(isinstance(raw, dict) and raw.get("arms") == [arm] and "pairedEngineFootprint" not in raw,
             "expected one independent gopls per worktree")
@@ -230,7 +228,7 @@ def independent_control(path, paired, mac, digests, contexts):
         require(cell["steadyBytes"] is not None and metric(attach) and metric(warm),
                 "incomplete independent memory or CPU readings")
         checked.append(dict(cell, repeat=repeat, attachCPUSeconds=attach, warmCPUSeconds=warm))
-    return {"arm": arm, "observationSHA256": hashlib.sha256(data).hexdigest(),
+    return {"arm": arm, "observationSHA256": digest,
             "observations": checked, "medianSteadyBytes": statistics.median(c["steadyBytes"] for c in checked)}
 
 
