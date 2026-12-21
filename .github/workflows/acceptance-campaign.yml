@@ -1,9 +1,9 @@
-name: Count compiler observations for go-ethereum
+name: Inspect resident memory in Tailscale worktrees
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Check standalone and native startup
+        description: Inspect standalone engine memory
         type: boolean
         default: true
 
@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   diagnose:
-    name: Inspect Clang action groups on the ckzg profile
-    runs-on: macos-15
-    timeout-minutes: 58
+    name: Compare heap profiles after navigation
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -27,218 +27,174 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 961ea1f46c08b183cc9cc8668b51dd7541b6718c
+          ref: 09b45cee29c6afce0ebc5de28224d33707103bb8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: go-extras/golang-tools
+          persist-credentials: false
+          ref: b7e31ca36071c7798ecb161ab7c28e275d062f9c
+          path: .fork
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            patches/gopls-v0.24.0-private-mcp.patch
-      - name: Build the diagnostic with aggregate counters
+          cache: false
+      - name: Build a local broker with a post-sampling heap hook
         run: |
-          test "$(git rev-parse HEAD)" = 961ea1f46c08b183cc9cc8668b51dd7541b6718c
-          test -z "$(git status --porcelain)"
-          mkdir "$RUNNER_TEMP/diagnostics"
+          set -euo pipefail
+          umask 077
+          export PYTHONDONTWRITEBYTECODE=1
+          test "$(git rev-parse HEAD)" = 09b45cee29c6afce0ebc5de28224d33707103bb8
+          test "$(git -C .fork rev-parse HEAD)" = b7e31ca36071c7798ecb161ab7c28e275d062f9c
+          test "$(go env GOVERSION)" = go1.27.5
+          python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
+          from pathlib import Path, PurePosixPath
+          from subprocess import check_output
+          from zipfile import ZipFile, ZIP_DEFLATED
+          import base64, hashlib, io, json, os, sys
+
+          def h1(files):
+              digest = hashlib.sha256()
+              for name in sorted(files):
+                  content = hashlib.sha256(files[name]).hexdigest()
+                  digest.update(f"{content}  {name}\n".encode())
+              return "h1:" + base64.b64encode(digest.digest()).decode()
+
+          def packages(fork, commit, go_mod, sums, dst):
+              def git(*args):
+                  return check_output(["git", "-C", fork, *args])
+              stamp = git("show", "-s", "--format=%cI", commit).decode().strip()
+              with ZipFile(io.BytesIO(git("archive", "--format=zip", commit))) as z:
+                  tree = {PurePosixPath(p): z.read(p) for p in z.namelist() if not p.endswith("/")}
+              roots = {p.parent for p in tree if p.name == "go.mod"}
+              for sub in ("", "gopls"):
+                  root = PurePosixPath(sub)
+                  module = "github.com/go-extras/golang-tools" + ("/" + sub if sub else "")
+                  version, = (line.split()[-1] for line in go_mod.splitlines()
+                              if f"=> {module} " in line)
+                  files = {str(p.relative_to(root)): data for p, data in tree.items()
+                           if next(parent for parent in p.parents if parent in roots) == root}
+                  files.setdefault("LICENSE", tree[PurePosixPath("LICENSE")])
+                  entries = {f"{module}@{version}/{p}": data for p, data in files.items()}
+                  for suffix, payload in (("", entries), ("/go.mod", {"go.mod": files["go.mod"]})):
+                      if f"{module} {version}{suffix} {h1(payload)}" not in sums:
+                          raise ValueError(f"{module} {version}{suffix} differs from go.sum")
+                  folder = dst / module / "@v"
+                  folder.mkdir(parents=True, exist_ok=True)
+                  with ZipFile(folder / (version + ".zip"), "x", ZIP_DEFLATED) as out:
+                      for name in sorted(entries):
+                          out.writestr(name, entries[name])
+                  with (folder / (version + ".mod")).open("xb") as f:
+                      f.write(files["go.mod"])
+                  with (folder / (version + ".info")).open("x") as f:
+                      json.dump({"Version": version, "Time": stamp}, f)
+                  print(module, version, len(entries))
+
+          packages(".fork","b7e31ca36071c7798ecb161ab7c28e275d062f9c",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
+          PY
+          export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
           make private-backend
-          python3 -B - <<'PY'
-          import os,json
-          from pathlib import Path
-          src=Path("internal/cgotools")
-          p=src/"compiler.go"
-          s=p.read_text()
-          needle='return compilerJournal.verify(ctx, directory, func(root *os.Root, names []string) (bool, error) {'
-          assert s.count(needle)==1
-          p.write_text(s.replace(needle,needle+'\n profile33(ctx, root, names, compiler, workDir)'))
-          (src/"scan_local_darwin.go").write_text((src/"selection_headers_linux.go").read_text())
-          go=r'''package cgotools
+          cat >cmd/goplsd/memory_linux.go <<'ENDGO'
+          package main
 
           import (
-           "context"
-           "crypto/sha256"
-           "encoding/json"
+           "fmt"
            "os"
-           "path/filepath"
-           "strings"
-           "sync"
+           "runtime"
+           "runtime/debug"
+           "runtime/pprof"
+           "time"
 
-           "github.com/go-extras/goplsd/internal/safefs"
+           "github.com/go-extras/goplsd/internal/engine"
           )
 
-          var takeProfile33 sync.Once
-
-          func profile33(ctx context.Context, root *os.Root, names, compiler []string, work string) {
-           if len(names)<40{return}
-           takeProfile33.Do(func(){
-            type facts struct{ ok, dirs, macro, has, vol, rel, tokens, compound, nonzero bool; n int }
-            files:=map[string]facts{}
-            sources:=map[string]bool{}
-            counts:=map[string]int{}
-            flagCounts:=map[string]int{}
-            groups:=map[string]map[[32]byte]int{}
-            observe:=func(category string,v any) {
-             data,_:=json.Marshal(v)
-             if groups[category]==nil {groups[category]=map[[32]byte]int{}}
-             groups[category][sha256.Sum256(data)]++
-            }
-            inspect:=func(b []byte) facts{
-             f:=facts{nonzero:len(b)>0}
-             src:=string(b)
-             f.has=strings.Contains(src,"__has_include")||strings.Contains(src,"__has_embed")
-             f.compound=strings.Contains(src,"##")
-             f.tokens=strings.Contains(src,"__is_target")||strings.Contains(src,"__building_module")
-             for _,token:=range []string{"__DATE__","__TIME__","__TIMESTAMP__"} { f.vol=f.vol||strings.Contains(src,token) }
-             if requests:=scanHeaderRequests(b);requests!=nil{
-              f.ok=true
-              for _,h:=range requests.names{
-               f.n++
-               f.dirs=f.dirs||strings.Contains(h.name,"/")
-               f.macro=f.macro||h.macro
-               f.rel=f.rel||strings.Contains(h.name,"..")||strings.HasPrefix(h.name,"/")
-              }
-             }
-             return f
-            }
-            for _,n:=range names{
-              var c compilerCall
-              data,_,err:=safefs.ReadFile(ctx,root,n,maxCompilerRecord)
-              if err!=nil||json.Unmarshal(data,&c)!=nil{counts["read-error"]++;continue}
-              counts["all"]++
-              if c.Link{ counts["link"]++;continue }
-              if c.Assembly!=nil||c.Fortran!=nil{counts["object"]++;continue}
-              if c.Preprocessed==nil||c.Preprocessed.Status!=0||!c.clangC(compiler) {counts["failed-or-other"]++;continue}
-              counts["clang"]++
-              observe("directory",c.Dir);observe("toolset",c.DriverTools)
-              observe("env",c.Environment)
-              opts,_:=dependencyFlags(c.Args,work)
-              observe("opts",opts)
-              observe("optsDirInput",[]any{c.Dir,opts,c.Input})
-              observe("optsDirSrcInput",[]any{c.Dir,opts,c.source(),c.Input})
-              observe("deps",c.Dependencies)
-              observe("generated",c.Generated)
-              if len(c.Generated)>0{counts["generated"]++}
-              for _,arg:=range opts{
-               if strings.HasPrefix(arg,"-"){
-                short:="other-flag"
-                for _,f:=range []string{"-D","-I","-fno-","-isystem","-isysroot","-O","-g","-W","-F","-m","-f","-arch","-pthread","-pipe","-x","-std","-U","-include","-B","-nostdinc","-iquote","-imacros"} {if strings.HasPrefix(arg,f) {short=f;break}}
-                flagCounts[short]++
-               }
-              }
-              cat:="named"
-              piece:=[]facts{}
-              if !c.namedSource(work) {cat="preamble";piece=append(piece,inspect(c.Input)); if c.source()=="-"{cat="stdin"} }
-              counts[cat]++
-              for _,g:=range c.Generated{ piece=append(piece,inspect(g.Data)); dir,_:=goWorkPath(g.Name);observe("privateTree",dir);observe("privateSubtree",filepath.Dir(g.Name)) }
-              for _,file:=range c.Dependencies{
-               if file.Physical==""{counts["missing"]++;piece=append(piece,facts{});continue}
-               if file.Path!=file.Physical{counts["noncanonical"]++}
-               if _,ok:=files[file.Physical]; !ok{
-                 b,err:=os.ReadFile(file.Physical)
-                 if err!=nil||sha256.Sum256(b)!=file.Digest{counts["read-failed"]++;files[file.Physical]=facts{};continue}
-                 files[file.Physical]=inspect(b)
-               }
-               piece=append(piece,files[file.Physical])
-               sources[file.Path]=true
-              }
-              totals:=facts{ok:true}
-              for _,f:=range piece{
-               totals.ok=totals.ok&&f.ok
-               totals.n+=f.n
-               totals.dirs=totals.dirs||f.dirs
-               totals.rel=totals.rel||f.rel
-               totals.macro=totals.macro||f.macro
-               totals.has=totals.has||f.has
-               totals.vol=totals.vol||f.vol
-               totals.tokens=totals.tokens||f.tokens
-               totals.compound=totals.compound||f.compound
-              }
-              for k,v:=range map[string]bool{"parseable":totals.ok,"macro":totals.macro,"has":totals.has,"volatile":totals.vol,"traversal":totals.rel,"simple":totals.ok&&!totals.macro&&!totals.rel&&!totals.has&&!totals.vol,"no-include":totals.ok&&totals.n==0&&!totals.has,"compound":totals.compound,"no-deps":len(c.Dependencies)==0,"tokens":totals.tokens,"dirs":totals.dirs} { if v{counts[k]++;counts[cat+"-"+k]++} }
-            }
-            counts["paths"]=len(sources)
-            for _,f:=range files{if !f.ok{counts["unreadable-header"]++}}
-            for k,g:=range groups{ counts["distinct-"+k]=len(g);for _,v:=range g{ counts["largest-"+k]=max(counts["largest-"+k],v) } }
-            body,_:=json.Marshal([]map[string]int{counts,flagCounts})
-            _=os.WriteFile(__REPORT__,body,0600)
-           })
+          func watchHeap(root string) {
+           log,err:=os.Create(root+"/stats")
+           if err!=nil { panic(err) }
+           defer log.Close()
+           sample:=func(stage string) {
+            var m runtime.MemStats
+            runtime.ReadMemStats(&m)
+            fmt.Fprintf(log,"%s heap=%dMiB goal=%dMiB idle=%dMiB released=%dMiB stacks=%dMiB GC=%d alloc=%dMiB\n",
+              stage,m.HeapAlloc>>20,m.NextGC>>20,m.HeapIdle>>20,m.HeapReleased>>20,m.StackInuse>>20,m.NumGC,m.TotalAlloc>>20)
+           }
+           for {
+            if _,err:=os.Stat(root+"/after-steady"); err==nil { break }
+            time.Sleep(250*time.Millisecond)
+           }
+           sample("sampled")
+           for _,phase:=range []string{"live","released"} {
+             if phase=="released" { engine.ReleaseIdleMemory() }
+             runtime.GC()
+             runtime.GC()
+             debug.FreeOSMemory()
+             sample(phase)
+             p,err:=os.Create(root+"/"+phase+".heap")
+             if err!=nil { panic(err) }
+             if err:=pprof.WriteHeapProfile(p);err!=nil {panic(err)}
+             if err:=p.Close();err!=nil{panic(err)}
+           }
+           if err:=os.WriteFile(root+"/done",nil,0600);err!=nil{panic(err)}
           }
-          '''
-          (src/"summary_darwin.go").write_text(go.replace('__REPORT__', json.dumps(os.path.join(os.environ['RUNNER_TEMP'],'groups.json'))))
-          PY
-          gofmt -w internal/cgotools/{compiler,scan_local_darwin,summary_darwin}.go
-          git add internal/cgotools/
-          git -c user.name="Measurement" -c user.email="measurement@localhost.invalid" commit -m "Count action types in an isolated measurement"
-          options=(--backend "$PWD/.tools/private-gopls/gopls")
-          if [ "$ARM" = standalone ]; then options=(--engine); fi
-          python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
-            --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
-      - name: Replay a cold go-ethereum hybrid definition with default service limits
-        run: |
-          set -eu
-          git diff --exit-code HEAD -- internal cmd
+
+          ENDGO
           python3 -B - <<'PY'
           from pathlib import Path
-          path = Path("scripts/shared_index_oracle.py")
-          src = path.read_text()
-          only = 'args.service_request_timeout = replay_service_timeout(args, source["corpus"], spec)'
-          assert src.count(only) == 1
-          path.write_text(src.replace(only, "args.service_request_timeout = None"))
-          PY
-      - name: Collect diagnostics for the production default
-        run: |
-          python3 -u - <<'PY'
-          # Only used on the disposable macOS diagnostic branch. No release evidence.
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-          import sys
-          import time
+          import json,os,sys
+          src=Path("cmd/goplsd")
+          work=Path(os.environ["RUNNER_TEMP"])/"heap"
+          def edit(path, line, changed):
+              code=path.read_text()
+              assert code.count(line)==1, line
+              path.write_text(code.replace(line,changed))
+          edit(src/"main.go","runtime.MemProfileRate = 0","runtime.MemProfileRate = 256 << 10\n\t\tgo watchHeap("+json.dumps(str(work))+")")
+          p=Path("scripts/scale_indexed_mcp.py")
+          sample='                        row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)'
+          edit(p,sample,sample+'''
+                                  diag_root = Path('''+repr(str(work))+''')
+                                  (diag_root / "after-steady").touch(exist_ok=False)
+                                  for attempt in range(600):
+                                      if (diag_root / "done").exists(): break
+                                      time.sleep(.2)
+                                  else: raise TimeoutError("no diagnostic heap")
+                                  print("Diagnostic PSS before sampling",row["steadyPSSBytes"])''')
 
-          package = Path(os.environ["RUNNER_TEMP"])
-          meta = json.loads((package / "diag.json").read_text())
-          archive = package / "diagnostics" / Path(meta["archive"]).name
-          oracle = Path(".tools/private-gopls/gopls").resolve()
-          out = package / "mac-probes"
-          cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
-                 "--archive", str(archive), "--sha256", meta["sha256"],
-                 "--output", str(out), "--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "hybrid"]
-          if os.environ["ARM"] == "standalone":
-              cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
-          start = time.monotonic()
-          run = subprocess.Popen(cmd)
-          seen = set()
-          while True:
-              try:
-                  run.wait(timeout=15)
-              except subprocess.TimeoutExpired:
-                  pass
-              for path in sorted(out.rglob("*-replay.json")):
-                  if path not in seen:
-                      try:
-                          cell = json.loads(path.read_text())
-                      except (ValueError, OSError):
-                          continue
-                      seen.add(path)
-                      print("Replay", path.parent.name, path.name, cell.get("status"), cell.get("serviceRequestTimeoutSeconds"), round(time.monotonic()-start))
-              if run.returncode is not None:
-                  break
-          print("elapsed", round(time.monotonic()-start), "exit", run.returncode)
-          for path in sorted(out.rglob("*.json")):
-              if path.name not in ("oracle.json","report.json","preparation.json") and not path.name.endswith("-replay.json"):
-                  continue
-              record = json.loads(path.read_text())
-              print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
-              for entry in record.get("runtime",{}).get("operations",[]):
-                  print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
-              for key,cell in record.get("cells",{}).items():
-                  print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
-          counts, flags = json.loads((package / 'groups.json').read_text())
-          print('Recorded actions', json.dumps(counts,sort_keys=True))
-          print('Flag classes', json.dumps(flags,sort_keys=True))
-          [cell] = [json.loads(p.read_bytes()) for p in out.rglob("hybrid-replay.json")]
-          assert not cell.get("serviceRequestTimeoutSeconds")
-          assert cell["status"] in ("PASS", "FAIL")
-          print("Observed", cell["status"], "with the installed service defaults")
-          if run.returncode == 0:
-              assert cell["status"] == "PASS"
-          sys.exit(run.returncode)
+
           PY
+          go build -trimpath -o "$RUNNER_TEMP/goplsd" ./cmd/goplsd
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+          df -h "$RUNNER_TEMP"
+      - name: Prepare the pinned Tailscale checkout and independent oracle
+        run: |
+          set -euo pipefail
+          umask 077
+          sdk="$(go env GOROOT)/bin/go"
+          w="$RUNNER_TEMP"
+          python3 -B scripts/scale_steady_mix.py manifest tailscale --output "$w/tailscale.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          python3 -B scripts/shared_index_oracle.py prepare tailscale --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle tailscale --go "$sdk" --prepared "$w/fixture" --backend "$PWD/.tools/private-gopls/gopls" --backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          df -h "$w"
+      - name: Profile live memory after all ten clients finish their queries
+        run: |
+          set -euo pipefail
+          umask 077
+          w="$RUNNER_TEMP"
+          sdk="$(go env GOROOT)/bin/go"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          for state in diverged identical; do
+            mkdir "$w/heap"
+            echo "Diagnostic only. Heap recording begins after the last normal sample on $state worktrees."
+            python3 -Bu scripts/scale_indexed_mcp.py tailscale --go "$sdk" --prepared "$w/fixture" --broker "$w/goplsd" --backend "$PWD/.tools/private-gopls/gopls" --manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --oracle "$w/answer.json" --arms shared-engine --contexts 10 --scenarios saved --extended --rounds 8 --repeats 1 --worktree-state "$state" --output "$w/$state.json" || {
+              python3 -B -c 'import json,sys; print([(k,str(v)[:198]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$w/$state.json"
+              exit 1
+            }
+            cat "$w/heap/stats"
+            for point in live released;do
+              echo "$point $state"
+              go tool pprof -top -nodecount=15 -unit=MB -inuse_space "$w/goplsd" "$w/heap/$point.heap"
+              go tool pprof -top -nodecount=18 -unit=MB -cum -inuse_space "$w/goplsd" "$w/heap/$point.heap"
+            done
+
+            mv "$w/heap" "$w/heap-$state"
+          done
