@@ -27,7 +27,6 @@ type headerName struct {
 }
 
 var (
-	simpleDefine   = regexp.MustCompile("^-D[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]*)?$")
 	ppFalseInclude = regexp.MustCompile("^[(][ \t]*[A-Za-z_][A-Za-z_0-9]*[ \t]*[)][ \t]+0$")
 	ppPrefix       = regexp.MustCompile("^[(][ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*[)][ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*##[ \t]*([A-Za-z_][A-Za-z_0-9]*)$")
 	ppSplice       = regexp.MustCompile("\\\\[ \t\v\f]*\n")
@@ -181,4 +180,56 @@ func scanHeaderRequests(data []byte) *headerRequests {
 		return nil
 	}
 	return h
+}
+
+const ppArg = `[ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*`
+
+var (
+	ppSuffix      = regexp.MustCompile(`^[(]` + ppArg + `[)][ \t]*[(]` + ppArg + "##" + ppArg + `[)]$`)
+	ppWidthOutput = regexp.MustCompile(`^INT([0-9]+|__WCHAR_WIDTH__)_MAX$`)
+	ppDefinedOnly = regexp.MustCompile(`^!?[ \t]*defined[ \t]*\([ \t]*[A-Za-z_][a-zA-Z0-9_]*[ \t]*\)$`)
+	ppWidthTest   = regexp.MustCompile(`^__WCHAR_MAX__[ \t]*==[ \t]*__INTN_MAX[ \t]*\([ \t]*__WCHAR_WIDTH__[ \t]*\)$`)
+	ppWidthLimit  = regexp.MustCompile(`^\(n\)\s*__stdint_join3\(\s*INT,\s*n,\s*_MAX\s*\)$`)
+	ppWidthJoin   = regexp.MustCompile(`^\(a,\s*b,\s*c\)\s*a\s*##\s*b\s*##\s*c$`)
+)
+
+// Clang's stdint.h compares its built-in wchar limit with a name it
+// constructs, e.g. INT32_MAX. Do not treat arbitrary token pasting as
+// safe. Require the exact comparison and expansion, no local definitions
+// of either built-in, and check every possible result of the paste.
+func clangWidthCheck(operators map[string]bool, defines map[string][]string, visited map[string]bool) bool {
+	if len(defines["__WCHAR_MAX__"]) != 0 || len(defines["__WCHAR_WIDTH__"]) != 0 {
+		return false
+	}
+	for name, pattern := range map[string]*regexp.Regexp{"__INTN_MAX": ppWidthLimit, "__stdint_join3": ppWidthJoin} {
+		if len(defines[name]) == 0 {
+			return false
+		}
+		for _, definition := range defines[name] {
+			if !pattern.MatchString(definition) {
+				return false
+			}
+		}
+	}
+	for name := range defines {
+		if ppWidthOutput.MatchString(name) && !simpleConditional(name, operators, defines, visited) {
+			return false
+		}
+	}
+	return true
+}
+
+// pasteCandidates accepts a single parameter and one literal edge. As
+// in libc's feature switches, PREFIX_##x can select only names beginning
+// with PREFIX_. The SDK also uses integer suffixes, as in (x ## LL).
+func pasteCandidates(definition string) func(string) bool {
+	if m := ppPrefix.FindStringSubmatch(definition); m != nil && m[1] == m[3] && m[1] != m[2] {
+		return func(name string) bool { return strings.HasPrefix(name, m[2]) }
+	}
+	if runtime.GOOS == "darwin" {
+		if m := ppSuffix.FindStringSubmatch(definition); m != nil && m[1] == m[2] && m[1] != m[3] {
+			return func(name string) bool { return strings.HasSuffix(name, m[3]) }
+		}
+	}
+	return nil
 }

@@ -8,9 +8,7 @@ import (
 	"strings"
 )
 
-var (
-	simpleLib = regexp.MustCompile("^-l[A-Za-z0-9_+.-]+$")
-)
+var simpleLib = regexp.MustCompile("^-l[A-Za-z0-9_+.-]+$")
 
 func (g *compilerSearch) selectCall(ctx context.Context, s *compilerSelection, c compilerCall) bool {
 	path, ok := searchEnvironment(c.Environment)
@@ -34,7 +32,7 @@ func (g *compilerSearch) selectCall(ctx context.Context, s *compilerSelection, c
 				return false
 			}
 		}
-		_, ok = g.includeRoots(s, c, c.Args[:out-1])
+		_, ok = s.includeRoots(c, c.Args[:out-1])
 		return ok
 	}
 	if c.Preprocessed == nil {
@@ -58,7 +56,7 @@ func (g *compilerSearch) selectCall(ctx context.Context, s *compilerSelection, c
 	if !ok {
 		return false
 	}
-	dirs, ok := g.includeRoots(s, c, flags)
+	dirs, ok := s.includeRoots(c, flags)
 	if !ok {
 		return false
 	}

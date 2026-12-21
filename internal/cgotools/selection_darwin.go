@@ -26,7 +26,7 @@ func selectionTarget(compiler []string) string {
 }
 
 // One SDK and one native driver search per journal. The first verification
-// runs ALL the original commands. Only later requests can use this proof.
+// runs all the original commands. Only later requests can use this proof.
 type compilerSearch struct {
 	sources              map[compilerFile]*headerRequests
 	remaining            int64
@@ -65,10 +65,16 @@ func clangEnvironment(entries []string) ([]string, bool) {
 
 func safeCFlag(arg string) bool {
 	switch arg {
-	case "-Qunused-arguments", "-Wall", "-Wdeclaration-after-statement", "-Werror", "-Wno-error", "-Wno-unknown-warning-option", "-Wno-unneeded-internal-declaration", "-Wno-unused-function", "-fPIC", "-fdiagnostics-color=never", "-ferror-limit=0", "-fmessage-length=0", "-fno-builtin", "-fno-builtin-memcpy", "-fno-builtin-memset", "-fno-caret-diagnostics", "-fno-common", "-fno-lto", "-fno-stack-protector", "-g", "-gdwarf-2", "-gno-record-gcc-switches", "-pthread", "-std=gnu90", "-w", "-O0", "-O1", "-O2", "-O3":
+	case "-Qunused-arguments", "-Wall", "-Wdeclaration-after-statement", "-Werror", "-Wno-error",
+		"-Wno-unknown-warning-option", "-Wno-unneeded-internal-declaration", "-Wno-unused-function",
+		"-fPIC", "-fdiagnostics-color=never", "-ferror-limit=0", "-fmessage-length=0", "-fno-builtin",
+		"-fno-builtin-memcpy", "-fno-builtin-memset", "-fno-caret-diagnostics", "-fno-common",
+		"-fno-lto", "-fno-stack-protector", "-g", "-gdwarf-2", "-gno-record-gcc-switches", "-pthread",
+		"-std=gnu90", "-w", "-O0", "-O1", "-O2", "-O3":
 		return true
 	}
-	return strings.HasPrefix(arg, "-ffile-prefix-map=") || strings.HasPrefix(arg, "-fdebug-prefix-map=") || strings.HasPrefix(arg, "-frandom-seed=")
+	return strings.HasPrefix(arg, "-ffile-prefix-map=") ||
+		strings.HasPrefix(arg, "-fdebug-prefix-map=") || strings.HasPrefix(arg, "-frandom-seed=")
 }
 
 func (p *clangProfile) options(flags []string) ([]string, bool) {
@@ -109,6 +115,11 @@ func (g *compilerSearch) selectCall(ctx context.Context, s *compilerSelection, c
 		!filepath.IsAbs(c.Dir) || c.source() == "-" {
 		return false
 	}
+	// restoreCompilerPreamble reserves the extensionless name too.
+	// Another owner of that name must go through its content check.
+	if !c.namedSource(s.work) && !s.missingPath(strings.TrimSuffix(c.source(), ".c")) {
+		return false
+	}
 	flags, ok := dependencyFlags(c.Args, s.work)
 	if !ok {
 		return false
@@ -122,6 +133,11 @@ func (g *compilerSearch) selectCall(ctx context.Context, s *compilerSelection, c
 	if !ok {
 		return false
 	}
+	// An unsupported flag must not choose the SDK and architecture for later actions.
+	dirs, ok := s.includeRoots(c, common)
+	if !ok {
+		return false
+	}
 	if g.profile == nil {
 		if !g.start(ctx, s, p) {
 			s.invalid = true
@@ -130,8 +146,7 @@ func (g *compilerSearch) selectCall(ctx context.Context, s *compilerSelection, c
 	} else if p.arch != g.profile.arch || p.sdk != g.profile.sdk || !slices.Equal(p.env, g.profile.env) {
 		return false
 	}
-	dirs, ok := g.includeRoots(s, c, common)
-	return ok && g.headerLookups(ctx, s, c, dirs)
+	return g.headerLookups(ctx, s, c, dirs)
 }
 
 // Apple Clang reports both built-in and ignored directories to -v.

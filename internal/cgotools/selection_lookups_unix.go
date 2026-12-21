@@ -38,6 +38,7 @@ type translatedHeader struct {
 }
 
 func (g *compilerSearch) headerLookups(ctx context.Context, s *compilerSelection, c compilerCall, dirs []string) bool {
+	dirs = append(dirs, g.includes...)
 	var headers []translatedHeader
 	for _, file := range c.Dependencies {
 		if file.Physical == "" || file.Tool || file.Path != file.Physical {
@@ -65,8 +66,13 @@ func (g *compilerSearch) headerLookups(ctx context.Context, s *compilerSelection
 		return false
 	}
 	defines := make(map[string][]string)
-	aliases := map[string]bool{"__has_include": true, "__has_include_next": true}
+	aliases := map[string]bool{"__has_include": true, "__has_include_next": true, "__has_embed": true}
 	for _, header := range headers {
+		// In a framework Clang also looks for nested frameworks relative
+		// to the including file, even for __has_include without -F.
+		if runtime.GOOS == "darwin" && strings.Contains(header.dir+"/", ".framework/") {
+			return false
+		}
 		h := header.requests
 		if h == nil {
 			return false
@@ -201,6 +207,16 @@ func (s *compilerSelection) pinCandidate(path string) bool {
 // Enumerate its literal operand even when the containing branch was
 // inactive. Refuse indirect expressions we cannot resolve to literals.
 func (s *compilerSelection) pinCondition(line, parent string, dirs []string, operators map[string]bool, defines map[string][]string, visited map[string]bool) bool {
+	// A standalone defined test never expands its operand. A function
+	// macro with arbitrary token pasting is safe in this position only.
+	if runtime.GOOS == "darwin" {
+		if ppDefinedOnly.MatchString(line) {
+			return true
+		}
+		if ppWidthTest.MatchString(line) {
+			return clangWidthCheck(operators, defines, visited)
+		}
+	}
 	last := ""
 	for _, span := range ppTokens.FindAllStringIndex(line, -1) {
 		key := line[span[0]:span[1]]
@@ -243,20 +259,17 @@ func simpleConditional(name string, operators map[string]bool, defines map[strin
 				return false
 			}
 			if strings.Contains(definition, "##") {
-				// A fixed prefix, as in libc's feature switches, can
-				// only select macros that start with that prefix.
-				parts := ppPrefix.FindStringSubmatch(definition)
-				if parts == nil || parts[1] != parts[3] || parts[1] == parts[2] {
+				possible := pasteCandidates(definition)
+				if possible == nil {
 					return false
 				}
-				prefix := parts[2]
 				for op := range operators {
-					if strings.HasPrefix(op, prefix) {
+					if possible(op) {
 						return false
 					}
 				}
 				for id := range defines {
-					if strings.HasPrefix(id, prefix) {
+					if possible(id) {
 						stack = append(stack, id)
 					}
 				}
@@ -266,59 +279,4 @@ func simpleConditional(name string, operators map[string]bool, defines map[strin
 		}
 	}
 	return true
-}
-
-func (s *compilerSelection) retired(name string) bool {
-	if filepath.Clean(name) != name {
-		return false
-	}
-	relative, err := filepath.Rel(s.work, name)
-	if err != nil {
-		return false
-	}
-	base, ok := goWorkPath(relative)
-	return ok && (s.recording || s.missingPath(filepath.Join(s.work, base)))
-}
-
-func (g *compilerSearch) includeRoots(s *compilerSelection, c compilerCall, flags []string) ([]string, bool) {
-	var dirs []string
-	for i := 0; i < len(flags); i++ {
-		arg := flags[i]
-		if safeCFlag(arg) || simpleDefine.MatchString(arg) && !strings.Contains(arg, "__has_include") {
-			continue
-		}
-		dir, ok := strings.CutPrefix(arg, "-I")
-		if !ok {
-			return nil, false
-		}
-		if dir == "" {
-			i++
-			if i == len(flags) {
-				return nil, false
-			}
-			dir = flags[i]
-		}
-		if dir == "" || dir == "-" || strings.HasPrefix(dir, "=") || strings.HasPrefix(dir, "$") {
-			return nil, false
-		}
-		if !filepath.IsAbs(dir) {
-			dir = c.Dir + "/" + dir
-		}
-		dir = strings.TrimRight(dir, "/")
-		if strings.HasPrefix(dir, s.work+"/go-build") {
-			if !s.retired(dir) {
-				return nil, false
-			}
-			dirs = append(dirs, dir)
-			continue
-		}
-		st, ok := s.lookup(dir)
-		if !ok || st.inode != 0 && st.mode&unix.S_IFMT != unix.S_IFDIR {
-			return nil, false
-		}
-		if st.inode != 0 {
-			dirs = append(dirs, dir)
-		}
-	}
-	return append(dirs, g.includes...), true
 }
