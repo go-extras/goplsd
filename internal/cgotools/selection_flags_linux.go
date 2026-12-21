@@ -6,16 +6,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"golang.org/x/sys/unix"
 )
 
-var (
-	simpleDefine = regexp.MustCompile("^-D[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]*)?$")
-	simpleLib    = regexp.MustCompile("^-l[A-Za-z0-9_+.-]+$")
-)
+var simpleLib = regexp.MustCompile("^-l[A-Za-z0-9_+.-]+$")
 
-func (g *gccSearch) selectCall(ctx context.Context, s *compilerSelection, c compilerCall) bool {
+func (g *compilerSearch) selectCall(ctx context.Context, s *compilerSelection, c compilerCall) bool {
 	path, ok := searchEnvironment(c.Environment)
 	if !ok || path != g.path || !c.DriverPlan || len(c.DriverTools) == 0 || len(c.Args) == 0 ||
 		!filepath.IsAbs(c.Dir) || c.Fortran != nil {
@@ -30,14 +25,14 @@ func (g *gccSearch) selectCall(ctx context.Context, s *compilerSelection, c comp
 		// earlier library candidate. Only the driver plan is replayed.
 		for i := out + 1; i < len(c.Args); i++ {
 			arg := c.Args[i]
-			if simpleLib.MatchString(arg) || strings.HasPrefix(arg, "-L/") || safeGCCFlag(arg) {
+			if simpleLib.MatchString(arg) || strings.HasPrefix(arg, "-L/") || safeCFlag(arg) {
 				continue
 			}
 			if !strings.HasSuffix(arg, ".o") || !s.retired(arg) {
 				return false
 			}
 		}
-		_, ok = g.includeRoots(s, c, c.Args[:out-1])
+		_, ok = s.includeRoots(c, c.Args[:out-1])
 		return ok
 	}
 	if c.Preprocessed == nil {
@@ -61,14 +56,14 @@ func (g *gccSearch) selectCall(ctx context.Context, s *compilerSelection, c comp
 	if !ok {
 		return false
 	}
-	dirs, ok := g.includeRoots(s, c, flags)
+	dirs, ok := s.includeRoots(c, flags)
 	if !ok {
 		return false
 	}
 	return g.headerLookups(ctx, s, c, dirs)
 }
 
-func safeGCCFlag(arg string) bool {
+func safeCFlag(arg string) bool {
 	switch arg {
 	case "-w", "-g", "-gno-record-gcc-switches", "-gdwarf-2", "-pthread", "-fPIC", "-fpic",
 		"-Werror", "-Wno-error", "-Wall", "-Wdeclaration-after-statement", "-Wl,--no-gc-sections",
@@ -77,59 +72,4 @@ func safeGCCFlag(arg string) bool {
 		return true
 	}
 	return strings.HasPrefix(arg, "-ffile-prefix-map=") || strings.HasPrefix(arg, "-frandom-seed=")
-}
-
-func (s *compilerSelection) retired(name string) bool {
-	if filepath.Clean(name) != name {
-		return false
-	}
-	relative, err := filepath.Rel(s.work, name)
-	if err != nil {
-		return false
-	}
-	base, ok := goWorkPath(relative)
-	return ok && (s.recording || s.missingPath(filepath.Join(s.work, base)))
-}
-
-func (g *gccSearch) includeRoots(s *compilerSelection, c compilerCall, flags []string) ([]string, bool) {
-	var dirs []string
-	for i := 0; i < len(flags); i++ {
-		arg := flags[i]
-		if safeGCCFlag(arg) || simpleDefine.MatchString(arg) && !strings.Contains(arg, "__has_include") {
-			continue
-		}
-		dir, ok := strings.CutPrefix(arg, "-I")
-		if !ok {
-			return nil, false
-		}
-		if dir == "" {
-			i++
-			if i == len(flags) {
-				return nil, false
-			}
-			dir = flags[i]
-		}
-		if dir == "" || dir == "-" || strings.HasPrefix(dir, "=") || strings.HasPrefix(dir, "$") {
-			return nil, false
-		}
-		if !filepath.IsAbs(dir) {
-			dir = c.Dir + "/" + dir
-		}
-		dir = strings.TrimRight(dir, "/")
-		if strings.HasPrefix(dir, s.work+"/go-build") {
-			if !s.retired(dir) {
-				return nil, false
-			}
-			dirs = append(dirs, dir)
-			continue
-		}
-		st, ok := s.lookup(dir)
-		if !ok || st.inode != 0 && st.mode&unix.S_IFMT != unix.S_IFDIR {
-			return nil, false
-		}
-		if st.inode != 0 {
-			dirs = append(dirs, dir)
-		}
-	}
-	return append(dirs, g.includes...), true
 }

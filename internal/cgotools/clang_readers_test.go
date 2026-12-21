@@ -129,6 +129,29 @@ func TestClangReadersTakeTheNextRecord(t *testing.T) {
 	})
 }
 
+func TestClangReadersRecheckLinkPlans(t *testing.T) {
+	work := t.TempDir()
+	compiler := []string{"/usr/bin/clang"}
+	output := filepath.Join(work, "go-build143", "b002", "_cgo_.o")
+	link := compilerCall{Link: true, DriverPlan: true, Args: []string{"-o", output, "other.o"}}
+	batch := clangReaders{}
+	if !batch.independent(link, compiler, work) {
+		t.Fatal("link plan with its own placeholder was serialized")
+	}
+	for _, alter := range []func(*compilerCall){
+		func(c *compilerCall) { c.DriverPlan = false },
+		func(c *compilerCall) { c.Args = []string{"-o", filepath.Join(work, "_cgo_.o")} },
+		func(c *compilerCall) { c.Assembly = &objectObservation{} },
+		func(c *compilerCall) { c.Generated = []compilerWorkFile{{Name: "go-build1/x"}} },
+	} {
+		other := link
+		alter(&other)
+		if batch.independent(other, compiler, work) {
+			t.Fatal("queued link plan requiring serial work")
+		}
+	}
+}
+
 func TestClangReadersCancelQueuedWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

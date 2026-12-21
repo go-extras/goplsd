@@ -1,9 +1,12 @@
+//go:build darwin || linux
+
 package cgotools
 
 import (
 	"context"
 	"crypto/sha256"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -11,7 +14,7 @@ import (
 	"github.com/go-extras/goplsd/internal/safefs"
 )
 
-func (g *gccSearch) readHeader(ctx context.Context, file compilerFile) *headerRequests {
+func (g *compilerSearch) readHeader(ctx context.Context, file compilerFile) *headerRequests {
 	if requests, ok := g.sources[file]; ok {
 		return requests
 	}
@@ -34,13 +37,23 @@ type translatedHeader struct {
 	requests *headerRequests
 }
 
-func (g *gccSearch) headerLookups(ctx context.Context, s *compilerSelection, c compilerCall, dirs []string) bool {
+func (g *compilerSearch) headerLookups(ctx context.Context, s *compilerSelection, c compilerCall, dirs []string) bool {
+	dirs = append(dirs, g.includes...)
 	var headers []translatedHeader
 	for _, file := range c.Dependencies {
-		if file.Physical == "" || file.Tool || file.Path != file.Physical {
+		if file.Physical == "" || file.Tool {
 			return false
 		}
-		headers = append(headers, translatedHeader{filepath.Dir(file.Path), g.readHeader(ctx, file)})
+		parent := filepath.Dir(file.Path)
+		if file.Path != file.Physical {
+			if !g.sdkHeaderAlias(file) {
+				return false
+			}
+			// A quoted search might use the spelling or the target's
+			// parent. Require a search independent of either directory.
+			parent = ""
+		}
+		headers = append(headers, translatedHeader{parent, g.readHeader(ctx, file)})
 	}
 	for _, gen := range c.Generated {
 		path := filepath.Join(s.work, gen.Name)
@@ -62,8 +75,13 @@ func (g *gccSearch) headerLookups(ctx context.Context, s *compilerSelection, c c
 		return false
 	}
 	defines := make(map[string][]string)
-	aliases := map[string]bool{"__has_include": true, "__has_include_next": true}
+	aliases := map[string]bool{"__has_include": true, "__has_include_next": true, "__has_embed": true}
 	for _, header := range headers {
+		// In a framework Clang also looks for nested frameworks relative
+		// to the including file, even for __has_include without -F.
+		if runtime.GOOS == "darwin" && strings.Contains(header.dir+"/", ".framework/") {
+			return false
+		}
 		h := header.requests
 		if h == nil {
 			return false
@@ -82,7 +100,7 @@ func (g *gccSearch) headerLookups(ctx context.Context, s *compilerSelection, c c
 		}
 	}
 	// The driver can insert stdc-predef.h before reading the first file.
-	if !s.pinHeader(headerName{name: "stdc-predef.h"}, "", dirs) {
+	if runtime.GOOS == "linux" && !s.pinHeader(headerName{name: "stdc-predef.h"}, "", dirs) {
 		return false
 	}
 	visited := make(map[string]bool)
@@ -117,10 +135,13 @@ func (g *gccSearch) headerLookups(ctx context.Context, s *compilerSelection, c c
 }
 
 func (s *compilerSelection) pinHeader(req headerName, parent string, dirs []string) bool {
+	if !s.plan.frameworkLookup(s, req.name) {
+		return false
+	}
 	if filepath.IsAbs(req.name) {
 		return s.pinCandidate(req.name)
 	}
-	if req.quoted && !s.pinCandidate(parent+"/"+req.name) {
+	if req.quoted && (parent == "" || !s.pinCandidate(parent+"/"+req.name)) {
 		return false
 	}
 	for _, dir := range dirs {
@@ -195,6 +216,16 @@ func (s *compilerSelection) pinCandidate(path string) bool {
 // Enumerate its literal operand even when the containing branch was
 // inactive. Refuse indirect expressions we cannot resolve to literals.
 func (s *compilerSelection) pinCondition(line, parent string, dirs []string, operators map[string]bool, defines map[string][]string, visited map[string]bool) bool {
+	// A standalone defined test never expands its operand. A function
+	// macro with arbitrary token pasting is safe in this position only.
+	if runtime.GOOS == "darwin" {
+		if ppDefinedOnly.MatchString(line) {
+			return true
+		}
+		if ppWidthTest.MatchString(line) {
+			return clangWidthCheck(operators, defines, visited)
+		}
+	}
 	last := ""
 	for _, span := range ppTokens.FindAllStringIndex(line, -1) {
 		key := line[span[0]:span[1]]
@@ -237,20 +268,17 @@ func simpleConditional(name string, operators map[string]bool, defines map[strin
 				return false
 			}
 			if strings.Contains(definition, "##") {
-				// A fixed prefix, as in libc's feature switches, can
-				// only select macros that start with that prefix.
-				parts := ppPrefix.FindStringSubmatch(definition)
-				if parts == nil || parts[1] != parts[3] || parts[1] == parts[2] {
+				possible := pasteCandidates(definition)
+				if possible == nil {
 					return false
 				}
-				prefix := parts[2]
 				for op := range operators {
-					if strings.HasPrefix(op, prefix) {
+					if possible(op) {
 						return false
 					}
 				}
 				for id := range defines {
-					if strings.HasPrefix(id, prefix) {
+					if possible(id) {
 						stack = append(stack, id)
 					}
 				}
