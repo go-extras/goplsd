@@ -26,6 +26,8 @@ func TestLinuxSubtreeWithSiblingLink(t *testing.T) {
 	link := filepath.Join(root, "current")
 	c.Assert(os.Symlink("plain/nested/source-0000.go", link), qt.IsNil)
 	options := testOptions(root)
+	options.FilterRoot = root
+	options.Filters = []string{"-**/node_modules"}
 	options.Roots = append(options.Roots, plain)
 	initial, err := Scan(t.Context(), options)
 	c.Assert(err, qt.IsNil)
@@ -64,6 +66,19 @@ func TestLinuxSubtreeWithSiblingLink(t *testing.T) {
 	unchanged, err := ScanReuse(t.Context(), options, initial)
 	c.Assert(err, qt.IsNil)
 	c.Assert(unchanged.reuseTree, qt.Equals, initial.reuseTree)
+	// A new excluded name rejects the subtree proof. The full walk must
+	// still apply the filter, leaving the published revision unchanged.
+	hidden := filepath.Join(empty, "node_modules")
+	c.Assert(os.Mkdir(hidden, 0o700), qt.IsNil)
+	write(t, filepath.Join(hidden, "ignored.go"), "package hidden\n")
+	check(false)
+	filtered, err := ScanReuse(t.Context(), options, initial)
+	c.Assert(err, qt.IsNil)
+	c.Assert(filtered.Revision, qt.Equals, initial.Revision)
+	c.Assert(os.Remove(filepath.Join(hidden, "ignored.go")), qt.IsNil)
+	c.Assert(os.Remove(hidden), qt.IsNil)
+	check(true)
+
 	extra := filepath.Join(empty, "new.go")
 	write(t, extra, "package p\n")
 	check(false)

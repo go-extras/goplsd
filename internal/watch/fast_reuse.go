@@ -208,9 +208,10 @@ func parallelReuseLayout(options Options, snapshot Snapshot) bool {
 // the included paths.
 func bulkSubtreeLayout(options Options, snapshot Snapshot) bool {
 	if runtime.GOOS == "linux" {
-		// The Linux directory check needs a complete list of direct children.
-		// Leave links, filtered views and shallow scopes with the ordinary walk.
-		return snapshot.HasAliases && len(options.Filters) == 0 && len(options.ExcludedRoots) == 0 &&
+		// A literal exclusion such as node_modules is safe here. If that
+		// name occurs, the listing differs and the ordinary walk applies
+		// the filter. Keep shallow scopes and complex filters out.
+		return snapshot.HasAliases && options.unfilteredProofs() && len(options.ExcludedRoots) == 0 &&
 			len(options.ShallowRoots) == 0 && len(options.GoCandidates) == 0 && options.goHeaders == nil
 	}
 	if !supportsShallowBulk || len(options.ExcludedRoots) != 0 {
