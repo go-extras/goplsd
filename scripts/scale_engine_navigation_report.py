@@ -2,6 +2,7 @@
 """Check a paired Ptah or x/tools navigation recording against a standalone engine ZIP."""
 
 import argparse
+import json
 from pathlib import Path
 import statistics
 from typing import NamedTuple
@@ -187,11 +188,56 @@ def observation(row, arm, mac, digests, broker, limit, *, contexts, batch, singl
         indexed.validate_indexed_engine(row, arm, broker, single=single.storage if single else None)
     elif arm == ENGINE:
         indexed.validate_engine_samples(row, contexts, broker)
+    elif arm == benchmark.shared.INDEPENDENT:
+        require(all(indexed.process_sample_matches(s, contexts) for s in row["steady"]),
+                "missing independent gopls process")
     else:
-        require(all(indexed.process_sample_matches(s, 1) for s in row["steady"]), "missing shared gopls process")
+        require(arm == SHARED and all(indexed.process_sample_matches(s, 1) for s in row["steady"]),
+                "missing shared gopls process")
     steady = steady_memory(row, mac)
     return {"steadyBytes": steady, "firstCorrectMs": first, "loadBefore": row["referenceLoadBefore"],
             "loadAfter": row["hostLoadAfter"]}
+
+
+def independent_control(path, paired, mac, digests, contexts):
+    """Check a same-workload reference without adding it to any paired gate."""
+    raw, digest = scale.read_manifest_with_digest(path)
+    arm = benchmark.shared.INDEPENDENT
+    require(isinstance(raw, dict) and raw.get("arms") == [arm] and "pairedEngineFootprint" not in raw,
+            "expected one independent gopls per worktree")
+
+    def header(recording):
+        # The macOS recorder adds a derived comparison to the two-arm input.
+        shared = {k: v for k, v in recording.items() if k not in ("arms", "observations", "pairedEngineFootprint")}
+        if "publication" in shared:
+            # Each public copy names its own raw file. Keep every other
+            # field, including the redaction policy, in the comparison.
+            info = shared["publication"]
+            require(isinstance(info, dict) and indexed.is_sha256(info.get("sourceSHA256"))
+                    and isinstance(info.get("redactedFields"), list),
+                    "invalid publication record for the independent comparison")
+            shared["publication"] = {k: v for k, v in info.items() if k != "sourceSHA256"}
+        return json.dumps(shared, sort_keys=True, allow_nan=False)
+
+    require(header(raw) == header(paired), "the independent run differs from the paired workload or host")
+    rows = raw.get("observations")
+    require(isinstance(rows, list) and len(rows) == 5, "expected five independent observations")
+    checked = []
+    for repeat, row in enumerate(rows):
+        require(isinstance(row, dict) and type(row.get("repeat")) is int and row["repeat"] == repeat
+                and row.get("mode" if mac else "arm") == arm and "failure" not in row and not row.get("failurePhase")
+                and row.get("engine") is None and row.get("service") is None
+                and (mac or row.get("complete") is True and not row.get("oomKills")),
+                "expected complete independent observations in execution order")
+        cell = observation(row, arm, mac, digests, None, raw["maxReferenceLoad1Before"], contexts=contexts,
+                           batch=False, single=None, operations=None)
+        attach = row["attachTreeCPUSeconds" if mac else "attachCPUSeconds"]
+        warm = row["warmTreeCPUSeconds" if mac else "warmCPUSeconds"]
+        require(cell["steadyBytes"] is not None and metric(attach) and metric(warm),
+                "incomplete independent memory or CPU readings")
+        checked.append(dict(cell, repeat=repeat, attachCPUSeconds=attach, warmCPUSeconds=warm))
+    return {"arm": arm, "observationSHA256": digest,
+            "observations": checked, "medianSteadyBytes": statistics.median(c["steadyBytes"] for c in checked)}
 
 
 def paired_gate(trials, key, limit, position=None):
@@ -235,7 +281,7 @@ def single_gate(single, trials, pooled, failures):
 
 
 def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *,
-            batch_platform=None, single=None, contexts=10, indexed_corpus=None):
+            batch_platform=None, single=None, contexts=10, indexed_corpus=None, independent=None):
     batch = batch_platform is not None
     require(type(contexts) is int and contexts in (1, 5, 10) and (contexts == 10 or not (batch or single)),
             "warm operation and batch gates require ten worktrees")
@@ -315,6 +361,9 @@ def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *,
         latency = [paired_gate(trials, "firstCorrectMs", None, i) for i in range(contexts)]
         gates = {"steadyMemoryComparison": memory, "firstCorrectMsByAttachment": latency}
         statuses = {"BLOCKED" if memory["medianRatio"] is None else "PASS"}
+    if independent is not None:
+        require(not (single or batch), "independent controls require a saved editor comparison")
+        gates["independentControl"] = independent_control(independent, raw, mac, digests, contexts)
     return {"format": 1, "candidateRevision": candidate, **package, "brokerSHA256": broker,
             "tools": inputs["tools"], "oracleSHA256": inputs["oracleSHA256"], "host": raw["host"],
             "fixture": raw["fixture"], "contexts": contexts, "worktreeState": raw["worktreeState"], "cache": raw["cache"],
@@ -345,6 +394,8 @@ def main():
     parser.add_argument("--rounds", type=int, choices=(1, 8))
     parser.add_argument("--contexts", type=int, choices=(1, 5, 10), default=10,
                         help="require the selected saved navigation cohort")
+    parser.add_argument("--independent-control", type=Path,
+                        help="report five separate gopls controls on the same host and saved worktrees")
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--sha256", required=True)
     args = parser.parse_args()
@@ -356,8 +407,8 @@ def main():
         report = qualify(raw, args.oracle, args.backend_manifest,
                          args.candidate, args.archive, args.sha256, batch_platform=args.batch_platform,
                          single=single if all(single) else None, contexts=args.contexts,
-                         indexed_corpus=args.indexed_corpus)
-    except (ValueError, KeyError, TypeError, IndexError, OSError) as exc:
+                         indexed_corpus=args.indexed_corpus, independent=args.independent_control)
+    except (ValueError, KeyError, TypeError, IndexError, OSError, OverflowError) as exc:
         parser.error(str(exc))
     report["observationSHA256"] = digest
     scale.dump(args.output, report)

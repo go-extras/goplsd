@@ -269,6 +269,30 @@ the paired report. Only the retained shared gopls server supplies the
 denominator for the engine gates. The navigation reducer rejects the
 independent control as a paired result.
 
+To check both files together, pass the paired recording as the input
+and the independent recording as a separate control. Use the same host
+and recorder revision for both. Adjust the context count for smaller runs.
+
+```sh
+python3 scripts/scale_engine_navigation_report.py "$navigation" \
+  --candidate "$commit" --archive "$archive" --sha256 "$expected" \
+  --oracle "$oracle" --backend-manifest "$backend_manifest" \
+  --contexts 10 --independent-control "$independent" --output "$summary"
+```
+
+The report matches the recording headers and checks all five repetitions,
+including the load limit, every answer, the first correct response times and
+one gopls process root per client in each steady sample. `independentControl`
+contains its own input digest, timings, physical memory and CPU seconds. An
+invalid control exits with code 2. A valid control leaves the paired verdict
+and both denominators unchanged.
+
+Use two original recordings or two public copies from
+`publish_qualification_evidence.py`. Unpack compressed copies before running
+the command. Each public copy retains the digest of its own original.
+The redaction settings must match. The report hashes the actual JSON
+files supplied to the command.
+
 ### Selecting a corpus for indexed requests
 
 The batch and single-request examples below use Ptah. Run x/tools
