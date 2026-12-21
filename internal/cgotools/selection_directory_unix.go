@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package cgotools
 
 import (
@@ -52,7 +54,7 @@ func (d *searchDirectory) current(ctx context.Context) (matched bool) {
 		}
 		return true
 	}
-	fd, err := unix.Open(d.path, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(d.path, lookupOpenFlag|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err == unix.ENOENT && d.allAbsent
 	}

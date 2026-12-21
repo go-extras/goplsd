@@ -1,8 +1,11 @@
+//go:build darwin || linux
+
 package cgotools
 
 import (
 	"bytes"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -24,12 +27,14 @@ type headerName struct {
 }
 
 var (
-	ppPrefix     = regexp.MustCompile("^[(][ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*[)][ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*##[ \t]*([A-Za-z_][A-Za-z_0-9]*)$")
-	ppSplice     = regexp.MustCompile("\\\\[ \t\v\f]*\n")
-	ppIdentifier = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]*")
-	ppLiteral    = regexp.MustCompile("^[A-Za-z0-9_+./-]+$")
-	ppTokens     = regexp.MustCompile("[a-zA-Z_][a-zA-Z0-9_]*|##")
-	ppIncludeOp  = regexp.MustCompile("^[(][ \t\v\f]*(<[^>]+>|\"[^\"]+\")[ \t\v\f]*[)]")
+	simpleDefine   = regexp.MustCompile("^-D[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]*)?$")
+	ppFalseInclude = regexp.MustCompile("^[(][ \t]*[A-Za-z_][A-Za-z_0-9]*[ \t]*[)][ \t]+0$")
+	ppPrefix       = regexp.MustCompile("^[(][ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*[)][ \t]*([A-Za-z_][A-Za-z_0-9]*)[ \t]*##[ \t]*([A-Za-z_][A-Za-z_0-9]*)$")
+	ppSplice       = regexp.MustCompile("\\\\[ \t\v\f]*\n")
+	ppIdentifier   = regexp.MustCompile("^[a-zA-Z_][a-zA-Z0-9_]*")
+	ppLiteral      = regexp.MustCompile("^[A-Za-z0-9_+./-]+$")
+	ppTokens       = regexp.MustCompile("[a-zA-Z_][a-zA-Z0-9_]*|##")
+	ppIncludeOp    = regexp.MustCompile("^[(][ \t\v\f]*(<[^>]+>|\"[^\"]+\")[ \t\v\f]*[)]")
 )
 
 func parseHeaderName(text string) (headerName, bool) {
@@ -70,6 +75,11 @@ func (h *headerRequests) directive(line string) bool {
 		return false
 	case "define":
 		key := ppIdentifier.FindString(body)
+		// Apple SDK headers supply a zero-valued fallback for older
+		// compilers. It cannot introduce an indirect file lookup.
+		if runtime.GOOS == "darwin" && key == "__has_include" && ppFalseInclude.MatchString(trimCPP(body[len(key):])) {
+			return true
+		}
 		if key == "" || containsIncludeOperator(key) {
 			return false
 		}
@@ -117,6 +127,9 @@ func scanHeaderRequests(data []byte) *headerRequests {
 		data = ppSplice.ReplaceAll(data, nil)
 	}
 	if bytes.Contains(data, []byte("%:")) || bytes.Contains(data, []byte(`\U`)) || bytes.Contains(data, []byte(`\u`)) {
+		return nil
+	}
+	if runtime.GOOS == "darwin" && (bytes.Contains(data, []byte("__TIME__")) || bytes.Contains(data, []byte("__DATE__")) || bytes.Contains(data, []byte("__TIMESTAMP__"))) {
 		return nil
 	}
 	h := &headerRequests{defines: make(map[string][]string), aliases: make(map[string]bool)}

@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package cgotools
 
 import (
@@ -34,7 +36,7 @@ type compilerSelection struct {
 	groups                        []searchDirectory
 	missing                       map[string]bool
 	invalid                       bool
-	plan                          *gccSearch
+	plan                          *compilerSearch
 }
 
 const (
@@ -46,7 +48,7 @@ func newCompilerSelection(ctx context.Context, root *os.Root, names, compiler []
 	if len(names) == 0 || len(compiler) != 1 || !filepath.IsAbs(compiler[0]) {
 		return nil
 	}
-	target := gccTarget(compiler)
+	target := selectionTarget(compiler)
 	if target == "" {
 		return nil
 	}
@@ -78,7 +80,7 @@ func (s *compilerSelection) capture(ctx context.Context, c compilerCall) bool {
 	}
 	if s.plan == nil {
 		s.beginTrace()
-		s.plan = newGCCSearch(ctx, s, c)
+		s.plan = newCompilerSearch(ctx, s, c)
 		s.programs = s.finishTrace()
 		if s.plan == nil {
 			s.invalid = true
@@ -125,7 +127,8 @@ func observedLookup(st unix.Stat_t, err error) (lookupState, bool) {
 	if err != nil {
 		return lookupState{}, false
 	}
-	return lookupState{device: st.Dev, inode: st.Ino, mode: st.Mode, ctime: st.Ctim}, true
+	// #nosec G115 -- Preserve the device number as an opaque identity, including signed Darwin device numbers.
+	return lookupState{device: uint64(st.Dev), inode: st.Ino, mode: uint32(st.Mode), ctime: st.Ctim}, true
 }
 
 func (s *compilerSelection) lookup(name string) (lookupState, bool) {
@@ -176,6 +179,9 @@ func (s *compilerSelection) matches(ctx context.Context, root *os.Root, names, c
 		root.Name() != s.journal || ctx.Err() != nil {
 		return false
 	}
+	if s.plan == nil || !s.plan.current(ctx, s.driver) {
+		return false
+	}
 	if !verifyProofItems(len(names), func(i int) bool {
 		return s.records[i].Matches(ctx, filepath.Join(root.Name(), names[i]), maxCompilerRecord)
 	}) {
@@ -203,7 +209,7 @@ func (s *compilerSelection) matches(ctx context.Context, root *os.Root, names, c
 
 // Files and selector names outlive the replay. Header text does not.
 func (s *compilerSelection) releaseSources() {
-	s.plan = nil
+	s.plan.sources = nil
 	s.lookups = nil
 	s.files = nil
 }
