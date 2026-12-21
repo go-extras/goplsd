@@ -106,13 +106,15 @@ class OracleScopeTests(unittest.TestCase):
             self.assertIn("diverged-02", listing)
 
     def test_one_locked_worktree_does_not_prevent_other_removals(self):
-        for interrupted in (True, False):
-            with self.subTest(interrupted=interrupted), tempfile.TemporaryDirectory() as temporary:
+        for interrupted, write_error in ((False, None), (True, None), (True, BrokenPipeError), (True, ValueError)):
+            with self.subTest(interrupted=interrupted, write_error=write_error), tempfile.TemporaryDirectory() as temporary:
                 prepared = Path(temporary).resolve()
                 go, repo, env, revision = self.divergence_repository(prepared, "tailscale")
                 failure = TimeoutError("measurement timed out")
                 error = TimeoutError if interrupted else RuntimeError
                 with mock.patch.object(oracle, "time"), mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+                    if write_error:
+                        log.write = mock.Mock(side_effect=write_error)
                     with self.assertRaises(error) as caught:
                         with oracle.diverged_worktrees(prepared, go, revision, 3, corpus="tailscale") as roots:
                             oracle.scale.git(repo, "worktree", "lock", str(roots[1]), env=env)
@@ -120,7 +122,10 @@ class OracleScopeTests(unittest.TestCase):
                                 raise failure
                 if interrupted:
                     self.assertIs(caught.exception, failure)
-                    self.assertIn("diverged-02", log.getvalue())
+                    if write_error:
+                        log.write.assert_called()
+                    else:
+                        self.assertIn("diverged-02", log.getvalue())
                 else:
                     self.assertIn("diverged-02", str(caught.exception))
                 self.assertEqual(list(prepared.glob("diverged-*")), [roots[1]])

@@ -1,7 +1,7 @@
 """Prepare the frozen shared-index fixtures and verify saved-file answers."""
 
 import argparse
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -271,8 +271,10 @@ def diverged_worktrees(prepared, go, revision, count, *, corpus="ptah"):
             message = "could not remove worktrees: " + ", ".join(name for name, _ in failures)
             if completed:
                 raise RuntimeError(message) from failures[0][1]
-            # Keep the original setup or measurement exception in flight.
-            print(message, file=sys.stderr)
+            # Even a broken pipe or closed stderr must preserve the first failure.
+            if sys.stderr is not None:
+                with suppress(OSError, ValueError):
+                    print(message, file=sys.stderr)
 
 
 def workspace_patterns(go, root, env, timeout, workspace):
