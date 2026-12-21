@@ -174,6 +174,12 @@ hold it identically, and reads that package's analyzer results instead of
 running the analyzers again; the measurements are in the
 [architecture page](shared-engine-architecture.md#shared-analysis).
 
+The embedded saved-file keeper adds a private checksum overlay to its Go
+environment before starting a `go.work` load. The overlay lasts as long as
+the keeper. A change to workspace configuration replaces the keeper and
+its overlay. The independent package check uses its own copy. With
+`GOWORK=off` neither path creates an overlay.
+
 The shared engine can run the keeper's independent package
 check during initialization for a watched pure-Go module with `GOWORK=off`.
 This requires a core that confirms a complete, error-free source list for

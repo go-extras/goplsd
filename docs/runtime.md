@@ -611,9 +611,12 @@ execution policy, not an OS network sandbox.
 
 Package loads use a validated readonly/vendor module mode. Write-enabling flags,
 alternate module files, arbitrary overlays and tool executors are rejected. A
-private-backend guard overlays `go.work.sum` with its current contents because
-Go may otherwise update it even in readonly module mode. When required workspace
-sums are missing, loading fails explicitly and leaves the checkout unchanged.
+read-only overlay protects `go.work.sum` because Go can update that file even
+in readonly module mode. The embedded MCP keeper uses a private copy from
+startup through shutdown. A missing file starts as an empty copy. If the Go
+command needs to add a checksum, attachment reports `workspace_checksum_missing`
+and leaves the original file alone. Restore the required checksums with your
+usual project tooling and retry.
 
 The managed runtime uses `fileWatcher: off`; the broker owns watch registrations
 and disk observation. Explicitly enabling gopls's server-side watcher is rejected
