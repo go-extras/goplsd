@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: b81f2e653d77b7d990a0d553e8516f75b2d4013b
+          ref: 504aa3019f2a0e519fbc04d98ccf21f25944862e
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           umask 077
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = b81f2e653d77b7d990a0d553e8516f75b2d4013b
+          test "$(git rev-parse HEAD)" = 504aa3019f2a0e519fbc04d98ccf21f25944862e
           test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
