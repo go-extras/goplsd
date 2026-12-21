@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -159,6 +160,50 @@ func TestResilientWorkspaceCancellation(t *testing.T) {
 	c.Assert(attachmentStatus(t, client, true).State, qt.Equals, "attached")
 	closeClient()
 	c.Assert(r.released.Load(), qt.Equals, int32(1))
+}
+
+func TestResilientNotificationOutlivesRetry(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	server, peer := net.Pipe()
+	t.Cleanup(func() { c.Check(peer.Close(), qt.IsNil) })
+	t.Cleanup(func() { c.Check(server.Close(), qt.IsNil) })
+	wire := NewTransport(server, nil)
+	r := &testRouter{}
+	conn := &connection{router: r, lifetime: t.Context(), wire: wire, selection: Selection{Root: "/a", Multi: true, Resilient: true},
+		workspace: workspaceAttachment{State: "degraded"}}
+	t.Cleanup(func() { c.Check(conn.release(), qt.IsNil) })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	// Hold the writer until the binding is published. The request can be
+	// canceled now, but the client still needs the new catalog.
+	wire.writeMu.Lock()
+	go func() {
+		_, err := conn.workspaceStatus(ctx, json.RawMessage(`{"retry":true}`))
+		done <- err
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		conn.mu.Lock()
+		published := conn.binding != nil
+		conn.mu.Unlock()
+		if published {
+			break
+		}
+		if time.Now().After(deadline) {
+			wire.writeMu.Unlock()
+			t.Fatal("retry never published the binding")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	wire.writeMu.Unlock()
+	c.Assert(peer.SetReadDeadline(time.Now().Add(3*time.Second)), qt.IsNil)
+	var message struct{ Method string }
+	c.Assert(json.NewDecoder(peer).Decode(&message), qt.IsNil)
+	c.Assert(message.Method, qt.Equals, "notifications/tools/list_changed")
+	c.Assert(<-done, qt.IsNil)
 }
 
 func TestResilientInactiveHasNoImplicitRetryTarget(t *testing.T) {

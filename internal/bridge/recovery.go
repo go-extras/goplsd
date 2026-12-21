@@ -124,9 +124,10 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 		}
 		status = outcome
 		if status.State == "attached" {
-			// The pinned 2025-11-25 protocol predates subscription streams.
-			// Send its list notification through the serialized MCP writer.
-			if err := c.wire.Write(ctx, &jsonrpc.Request{Method: "notifications/tools/list_changed"}); err != nil {
+			// The binding now belongs to the connection, even if the caller
+			// cancels this request. The 2025-11-25 notification uses the
+			// serialized writer with its five-second frame deadline.
+			if err := c.wire.Write(c.lifetime, &jsonrpc.Request{Method: "notifications/tools/list_changed"}); err != nil {
 				return nil, err
 			}
 		}
