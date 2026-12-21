@@ -24,11 +24,12 @@ initialize the gopls file cache. A conflicting identity limits saved index
 reuse to this process. A verified module load can check its source tree a
 second time while building snapshot metadata. No other session can reuse
 the package list until both checks agree.
-Unless `GOGC` is set, the broker sets its garbage collection target to 50
-when supervising native backends or running the shared engine on macOS.
-The shared engine on Linux uses the Go default. This leaves more space
-between collections while loading multiple worktrees. The setting affects
-only the broker. Child processes keep their own defaults.
+The embedded engine uses Go's default garbage collection target on both
+Linux and macOS unless the user sets `GOGC`. This leaves more space
+between collections while the engine loads and checks packages for a
+new worktree. Only the broker supervising native backends sets the
+target to 50 when `GOGC` is unset. Child processes keep their own
+defaults.
 On Linux and macOS, the server does not sample heap allocations for
 profiles. Each sampled call stack keeps a bucket for the life of the
 process, so the buckets grew with every load cycle while nothing read them.

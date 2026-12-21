@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -31,10 +30,6 @@ func RunEmbedded(ctx context.Context, config Config, sharing bool) (err error) {
 	if sharing {
 		restore := limitSharedParallelism()
 		defer restore()
-		if runtime.GOOS == "darwin" {
-			restoreGC := TuneServiceGC()
-			defer restoreGC()
-		}
 	}
 	logWriter := engineLog(config.Logger)
 	defer func() { err = errors.Join(err, logWriter.Close()) }()
