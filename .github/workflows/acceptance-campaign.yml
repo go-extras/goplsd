@@ -1,9 +1,9 @@
-name: Check the first inventory of Kubernetes
+name: Verify saved-file navigation on x/tools
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Exercise the checkout scanner
+        description: Exercise the engine
         type: boolean
         default: true
 
@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare initial scans of a 36-module workspace
+    name: Check the x/tools driver and the independent oracle
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    timeout-minutes: 95
     strategy:
       fail-fast: false
       matrix:
@@ -34,17 +34,11 @@ jobs:
           persist-credentials: false
           ref: 45c186f717a81e8cc383e8e782dcdbbe187e5936
           path: .fork
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: kubernetes/kubernetes
-          persist-credentials: false
-          ref: 1713caffe1c7b5c1a8c96d96864bafd21663cb15
-          path: .kubernetes
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Compare all files and revisions with both readers
+      - name: Build the pinned broker and its standalone archive
         run: |
           set -euo pipefail
           umask 077
@@ -97,70 +91,81 @@ jobs:
 
           packages(".fork","45c186f717a81e8cc383e8e782dcdbbe187e5936",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
           PY
+          make private-backend
           export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
           w="$RUNNER_TEMP"
-          export KUBE="$PWD/.kubernetes"
-          export ROOTLIST="$w/roots"
-          test "$(git -C .kubernetes rev-parse HEAD)" = 1713caffe1c7b5c1a8c96d96864bafd21663cb15
-          (cd "$KUBE" && go work edit -json go.work) | python3 -c 'import json,sys; print(*(r["DiskPath"] for r in json.load(sys.stdin)["Use"]))' > "$ROOTLIST"
-          wc -w "$ROOTLIST"
-          cat >internal/watch/kube550_linux_test.go <<'ENDGO'
-          package watch
-
-          import (
-           "fmt"
-           "os"
-           "path/filepath"
-           "testing"
-           "time"
-           "strings"
-           "sort"
-          )
-          func TestFirstKubernetesInventory(t *testing.T) {
-            path:=os.Getenv("KUBE")
-            data,err:=os.ReadFile(os.Getenv("ROOTLIST"));if err!=nil {t.Fatal(err)}
-            o:=Options{MaxFiles: 500000, MaxBytes: 4<<30, MaxRegistrations:64,IdentityRoots:[]string{path},LinkRoot:path,FilterRoot:path}
-            for _,mod:=range strings.Fields(string(data)) {
-              dir:=filepath.Join(path,mod)
-              o.Roots=append(o.Roots,dir)
-              o.Files=append(o.Files, filepath.Join(dir,"go.mod"), filepath.Join(dir,"go.sum"))
+          mv .fork "$w/source"
+          test -z "$(git status --porcelain)"
+          python3 -B scripts/release.py build --version v0.0.0-indexed --engine --output "$w/dist" >"$w/info.json"
+          go mod verify
+          archive=$(realpath "$w"/dist/*linux_amd64.zip)
+          digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+          python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
+          {
+            echo "archive=$archive"
+            echo "digest=$digest"
+            echo "candidate=$(git rev-parse HEAD)"
+          } >>"$GITHUB_ENV"
+          echo "archive $digest"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
+          path: .driver
+      - name: Prepare the pinned x/tools checkout and independent oracle
+        run: |
+          set -euo pipefail
+          umask 077
+          sdk="$(go env GOROOT)/bin/go"
+          w="$RUNNER_TEMP"
+          cd .driver
+          test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
+          python3 -B scripts/scale_steady_mix.py manifest x-tools --output "$w/x-tools.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          python3 -B scripts/shared_index_oracle.py prepare x-tools --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle x-tools --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          df -h "$w"
+      - name: Check the real saved-file workload with warm build caches
+        working-directory: .driver
+        run: |
+          set -euo pipefail
+          umask 077
+          w="$RUNNER_TEMP"
+          sdk="$(go env GOROOT)/bin/go"
+          be="$GITHUB_WORKSPACE/.tools/private-gopls"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          echo "Check the driver only. This machine is outside the release host pair."
+          for mode in batch single;do
+            case "$mode" in
+              batch)
+                config=(--arms indexed-batch shared-gopls --engine-batch --rounds 8)
+                report=(--linux-batch) ;;
+              single)
+                report=(--engine-single default --operation references --rounds 8)
+                config=(--arms indexed-mcp shared-gopls "${report[@]}") ;;
+            esac
+            rc=0
+            python3 -Bu scripts/scale_indexed_mcp.py x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --contexts 10 --worktree-state diverged --extended --scenarios saved --repeats 5 --max-reference-load1 2 --output "$w/$mode.json" "${config[@]}" || rc=$?
+            if [[ "$rc" != 0 ]];then
+              python3 -B -c 'import json,sys; print([(k,str(v)[:192]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$w/$mode.json"
+              exit "$rc"
+            fi
+            reduce() {
+              python3 -B scripts/scale_engine_navigation_report.py "$w/$mode.json" --candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json" "${report[@]}" "$@"
             }
-            o.Roots=append(o.Roots,filepath.Join(path,"vendor"));sort.Strings(o.Roots)
-            if o.Roots[0]!=path||len(o.Roots)<2 {t.Fatal(len(o.Roots))}
-            o.Files=append(o.Files,filepath.Join(path,"go.work"),filepath.Join(path,"go.work.sum"),filepath.Join(path,"vendor/modules.txt"))
-            p,err:=Pin(o);if err!=nil {t.Fatal(err)}
-            now:=time.Now()
-            result,err:=Scan(t.Context(),p);if err!=nil {t.Fatal(err)}
-            fmt.Println("scan",time.Since(now).Milliseconds(),len(o.Roots),len(result.Entries),result.Bytes,result.HashedBytes,result.Revision)
-          }
-          ENDGO
-          go test -c -o "$w/base" ./internal/watch
-          python3 -B - <<'PY'
-          from pathlib import Path
-          p=Path("internal/watch/scan.go")
-          s=p.read_text()
-          before="if (runtime.GOOS == \"darwin\" || runtime.GOOS == \"linux\") && index == 0 && len(options.Roots) == 1 && journal == nil && s.previous == nil && !equivalent {"
-          assert s.count(before)==1
-          p.write_text(s.replace(before,"if (runtime.GOOS == \"linux\" && len(options.Roots) > 0 || runtime.GOOS == \"darwin\" && len(options.Roots) == 1) && index == 0 && journal == nil && s.previous == nil && !equivalent {"))
+            status=0
+            reduce --indexed-corpus x-tools --output "$w/result-$mode.json" || status=$?
+            test "$status" -le 1
+            python3 -B - "$w/result-$mode.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          assert len(r["trials"]) == 5 and r["cellsExpected"]==r["cellsCompleted"]==10
+          assert not r["failedCells"] and not r["blockedCells"]
+          print("Verification",r["status"],r["fixture"]["corpus"],r["cellsCompleted"],r["observationSHA256"])
           PY
-          go test -c -o "$w/group" ./internal/watch
-          python3 -B - "$w" <<'PY'
-          import os,subprocess,sys,resource,statistics as st
-          w=sys.argv[1]
-          def cpu():
-            r=resource.getrusage(resource.RUSAGE_CHILDREN)
-            return r.ru_utime+r.ru_stime
-          def run(key):
-            start=cpu()
-            out=subprocess.check_output([w+"/"+key,"-test.run=^TestFirstKubernetesInventory$","-test.v"],text=True)
-            result=next(row for row in out.splitlines() if row.startswith('scan ')).split()
-            print(key,result,round(cpu()-start,3),flush=True)
-            return result
-          ref=run('base')
-          ratios=[]
-          for i in range(5):
-            row={name:run(name) for name in (["group","base"] if i%2 else ["base","group"])}
-            assert all(r[2:]==ref[2:] for r in row.values())
-            ratios.append(int(row["group"][1])/int(row["base"][1]))
-          print("Ratios",ratios,st.median(ratios))
-          PY
+            bad=0
+            reduce --output "$w/wrong-$mode.json" >"$w/err" 2>&1 || bad=$?
+            test "$bad" = 2
+            test ! -f "$w/wrong-$mode.json"
+            grep -F 'the indexed corpus differs' "$w/err"
+          done
