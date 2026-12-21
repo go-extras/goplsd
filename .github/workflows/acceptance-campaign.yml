@@ -1,4 +1,4 @@
-name: Compare cgo verification and reloading
+name: Cold Linux cgo sessions
 on:
   workflow_dispatch:
     inputs:
@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   diagnose:
-    name: Measure the same ckzg module through go/packages, gopls and the compiler journal
-    runs-on: macos-15
-    timeout-minutes: 58
+    name: Check both profiles through hybrid and LSP
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 961ea1f46c08b183cc9cc8668b51dd7541b6718c
+          ref: 020c1d606e9892ed807ce46b253719d615e688bb
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
@@ -36,211 +36,60 @@ jobs:
             patches/gopls-v0.24.0-private-mcp.patch
       - name: Build and verify the submitted tree
         run: |
-          test "$(git rev-parse HEAD)" = 961ea1f46c08b183cc9cc8668b51dd7541b6718c
+          test "$(git rev-parse HEAD)" = 020c1d606e9892ed807ce46b253719d615e688bb
           test -z "$(git status --porcelain)"
           mkdir "$RUNNER_TEMP/diagnostics"
           make private-backend
-          mkdir "$RUNNER_TEMP/compare"
-          sed '1s|^module .*|module golang.org/x/tools/qualification|' go.mod > "$RUNNER_TEMP/compare/go.mod"
-          cp go.sum "$RUNNER_TEMP/compare/"
-          cat > "$RUNNER_TEMP/compare/main.go" <<'GO'
-          package main
-          import (
-           "fmt"
-           "os"
-           "time"
-           "strings"
-           "golang.org/x/tools/go/packages"
-           "golang.org/x/tools/internal/packagesinternal"
-          )
-          func main(){
-           pattern := os.Args[1:]
-           cfg:= &packages.Config{
-            Env:os.Environ(),Tests:true,
-            BuildFlags:[]string{"-tags=ckzg"},
-            Mode: packages.NeedName|packages.NeedFiles|packages.NeedCompiledGoFiles|packages.NeedImports|
-             packages.NeedDeps|packages.NeedTypesSizes|packages.NeedModule|packages.NeedEmbedFiles|
-             packages.LoadMode(packagesinternal.DepsErrors)|packages.NeedForTest|packages.LoadMode(packagesinternal.TypecheckCgo),
-           }
-           start:=time.Now()
-           pkgs,err:=packages.Load(cfg,pattern...)
-           elapsed:=time.Since(start)
-           if err!=nil { panic(err) }
-           var nodes,fail,ckzg,cgo,compiled int
-           packages.Visit(pkgs,func(p *packages.Package)bool{
-            nodes++
-            fail+=len(p.Errors)
-            for _,f:=range p.GoFiles{if strings.HasSuffix(f,"kzg4844_ckzg_cgo.go"){ckzg++}}
-            for _,f:=range p.CompiledGoFiles{
-             compiled++
-             if !strings.HasSuffix(f,".go"){cgo++}
-            }
-            return true
-           },nil)
-           fmt.Println(elapsed.Microseconds(),len(pkgs),nodes,ckzg,cgo,compiled,fail)
-           if len(pkgs)==0 || nodes==0 || ckzg<1 || cgo<1 || fail>0{os.Exit(1)}
-          }
-          GO
-          (cd "$RUNNER_TEMP/compare" && go build -o metadata .)
-          python3 -B - <<'PY'
-          import os,json
-          from pathlib import Path
-          src=Path("internal/cgotools/compiler.go")
-          s=src.read_text()
-          needle='return compilerJournal.verify(ctx, directory, func(root *os.Root, names []string) (bool, error) {'
-          assert s.count(needle)==1
-          p=json.dumps(os.path.join(os.environ['RUNNER_TEMP'],'compare','checks.txt'))
-          s=s.replace(needle,needle+'''
-              if len(names)>0 {
-                  defer func(t time.Time) {
-                      cost:=time.Since(t).Microseconds()
-                      f,err:=os.OpenFile('''+p+''',os.O_CREATE|os.O_WRONLY|os.O_APPEND,0600)
-                      if err==nil {
-                          _,_ = f.WriteString(strconv.Itoa(len(names))+" "+strconv.FormatInt(cost,10)+"\\n")
-                          _=f.Close()
-                      }
-                  }(time.Now())
-              }
-          ''')
-          src.write_text(s)
-          PY
-          gofmt -w internal/cgotools/compiler.go
-          git add internal/cgotools/compiler.go
-          git -c user.name="Measurement" -c user.email="measurement@localhost.invalid" commit -m "Time journal checks in this throwaway build"
           options=(--backend "$PWD/.tools/private-gopls/gopls")
           if [ "$ARM" = standalone ]; then options=(--engine); fi
           python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
             --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
-      - name: Replay a cold go-ethereum hybrid definition with default service limits
+      - name: Check startup, application cancellation and ordinary request deadlines
         run: |
-          set -eu
-          git diff --exit-code HEAD -- internal cmd
-          python3 -B - <<'PY'
-          from pathlib import Path
-          path = Path("scripts/shared_index_oracle.py")
-          src = path.read_text()
-          only = 'args.service_request_timeout = replay_service_timeout(args, source["corpus"], spec)'
-          assert src.count(only) == 1
-          import textwrap,os
-          extra = '''
-          import subprocess as probe_sub, time as probe_time, shutil as probe_shutil
-          from pathlib import Path as ProbePath
-          place = ProbePath(__PROBEDIR__)
-          def note30(*row):
-              with (place/"measured.txt").open("a") as out:
-                  print(*row,file=out,flush=True)
-          def load30(what, index, state, setting):
-              cache=work/("load30-"+what+("-warm" if state != "fresh" else "-fresh"))
-              cmd=[str(place/"metadata"),*setting]
-              started=probe_time.monotonic()
-              r=probe_sub.run(cmd, env=dict(env,GOCACHE=str(cache),GOCACHEPROG=""),cwd=root,capture_output=True,timeout=240)
-              out=r.stdout.decode().split()
-              if not all(v.isdigit() for v in out) or len(out)!=7:
-                  note30("invalid",what,index,state,r.returncode)
-              else:
-                  note30("load",what,index,state,r.returncode,*out,round(1000*(probe_time.monotonic()-started)))
-              if state=="fresh" and cache.exists():
-                  probe_shutil.rmtree(cache)
-          note30("profile",spec['target'],','.join(spec['tags']),len(files),len(packages),spec['indexTests'])
-          def native30(index,state):
-              cache=work/("direct30-"+("-warm" if state != "fresh" else str(index)))
-              cache.mkdir(exist_ok=True)
-              env30=dict(env,GOCACHE=str(cache/"build"),GOCACHEPROG="",GOPLSCACHE=str(cache/"gopls"))
-              options30={"buildFlags":["-tags=ckzg"],"directoryFilters":spec.get("directoryFilters",[])}
-              query30=next(q for q in queries if q["id"]=="kzg-commitment-wrapper")
-              with acceptance_runtime.Trace() as probeTrace:
-                  started=probe_time.monotonic()
-                  with oracle_session(args,env30,root,cache,probeTrace,options30) as peer30:
-                      ready=probe_time.monotonic()
-                      result30=acceptance_navigation.query(peer30,root,query30,scope,files,probeTrace)
-                      post=probe_time.monotonic()
-                      if "definition" not in result30:
-                          raise ValueError("KZG query does not include a definition")
-                      note30("gopls",index,state,round((ready-started)*1000),round((post-started)*1000),",".join(result30),result30==expected['answers'][query30["id"]])
-              if state=="fresh":
-                  probe_shutil.rmtree(cache)
-          sets30=[("kzg",["./crypto/kzg4844"]),("module",[str(root/"..."),"builtin"])]
-          for what,setting in sets30:
-              load30(what,0,"prime",setting)
-          for index in range(1,6):
-              for state in (["warm","fresh"] if index%2 else ["fresh","warm"]):
-                  for what,setting in (sets30 if index%2 else sets30[::-1]):
-                      load30(what,index,state,setting)
-          try:
-              native30(0,"prime")
-              for index in range(1,6):
-                  for state in (["warm","fresh"] if index%2 else ["fresh","warm"]):
-                      native30(index,state)
-          except Exception as exc30:
-              note30("client-error",type(exc30).__name__,str(exc30)[:65] if type(exc30)==ValueError else "-")
-          '''.replace('__PROBEDIR__', repr(os.path.join(os.environ["RUNNER_TEMP"],"compare")))
-          key="                    membership = oracle_test_scope.package_membership(scope, packages, spec.get("
-          assert src.count(key)==1
-          src=src.replace(key, textwrap.indent(extra," "*20)+"\n"+key)
-          compile(src, str(path),"exec")
-          path.write_text(src.replace(only, "args.service_request_timeout = None"))
-          PY
-      - name: Collect diagnostics for the production default
+          set -euo pipefail
+          helper="$RUNNER_TEMP/adapter"
+          go build -p 2 -o "$helper" ./cmd/goplsd
+          export GOPLSD_TEST_CGO_ADAPTER="$helper"
+          go test -race -v -p 2 -count=1 -run '^Test(EditorInitialized.*|EditorBacklogLongerThanTheRequestTimeout|EditorAnswersCallbacksWhileOverlayFenceIsBlocked|EngineHybridCgoPreparesKeeperAtStartup|EngineHybridKeepsIndexAndBorrowsOnDemand)$' ./internal/editor ./internal/service | tee "$RUNNER_TEMP/recheck"
+          for test in EditorInitializedUsesRemainingStartupTime EditorInitializedCannotRestartStartupClock EditorBacklogLongerThanTheRequestTimeout EditorAnswersCallbacksWhileOverlayFenceIsBlocked EngineHybridCgoPreparesKeeperAtStartup EngineHybridKeepsIndexAndBorrowsOnDemand;do
+            grep -q "^--- PASS: Test$test " "$RUNNER_TEMP/recheck"
+          done
+      - name: Replay both Linux cgo profiles with service defaults
         run: |
-          python3 -u - <<'PY'
-          # Only used on the disposable macOS diagnostic branch. No release evidence.
-          import json
-          import os
+          set -euo pipefail
+          git diff --exit-code HEAD
+          python3 -Bu - <<'PY'
+          import json,os,subprocess,sys,time
           from pathlib import Path
-          import subprocess
-          import sys
-          import time
-
           package = Path(os.environ["RUNNER_TEMP"])
           meta = json.loads((package / "diag.json").read_text())
           archive = package / "diagnostics" / Path(meta["archive"]).name
           oracle = Path(".tools/private-gopls/gopls").resolve()
-          out = package / "mac-probes"
-          cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
-                 "--archive", str(archive), "--sha256", meta["sha256"],
-                 "--output", str(out), "--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "hybrid"]
-          if os.environ["ARM"] == "standalone":
-              cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
-          start = time.monotonic()
-          run = subprocess.Popen(cmd)
-          seen = set()
-          while True:
-              try:
-                  run.wait(timeout=15)
-              except subprocess.TimeoutExpired:
-                  pass
-              for path in sorted(out.rglob("*-replay.json")):
-                  if path not in seen:
-                      try:
-                          cell = json.loads(path.read_text())
-                      except (ValueError, OSError):
-                          continue
-                      seen.add(path)
-                      print("Replay", path.parent.name, path.name, cell.get("status"), cell.get("serviceRequestTimeoutSeconds"), round(time.monotonic()-start))
-              if run.returncode is not None:
-                  break
-          print("elapsed", round(time.monotonic()-start), "exit", run.returncode)
-          for path in sorted(out.rglob("*.json")):
-              if path.name not in ("oracle.json","report.json","preparation.json") and not path.name.endswith("-replay.json"):
-                  continue
-              record = json.loads(path.read_text())
-              print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
-              for entry in record.get("runtime",{}).get("operations",[]):
-                  print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
-              for key,cell in record.get("cells",{}).items():
-                  print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
-          for n in ["measured.txt","checks.txt"]:
-              f=package/"compare"/n
-              if f.is_file():
-                  for row in f.read_text().splitlines():
-                      print("Probe",n,row)
-              else:
-                  print("Missing report",n)
-          [cell] = [json.loads(p.read_bytes()) for p in out.rglob("hybrid-replay.json")]
-          assert not cell.get("serviceRequestTimeoutSeconds")
-          assert cell["status"] in ("PASS", "FAIL")
-          print("Observed", cell["status"], "with the installed service defaults")
-          if run.returncode == 0:
-              assert cell["status"] == "PASS"
-          sys.exit(run.returncode)
+          statuses = []
+          for profile in ("native-cgo-ckzg", "native-cgo"):
+              for frontend in ("lsp","hybrid"):
+                  out=package/("linux-"+profile+"-"+frontend)
+                  cmd=[sys.executable,"-u","scripts/shared_index_oracle.py","campaign-suite",
+                     "--archive",str(archive),"--sha256",meta["sha256"],"--output",str(out),
+                     "--profile","go-ethereum/"+profile,"--frontend",frontend,"--engine",
+                     "--oracle-backend",str(oracle),"--oracle-backend-manifest",str(oracle.with_suffix(".manifest.json"))]
+                  start=time.monotonic()
+                  print("Cold load",profile,frontend)
+                  run=subprocess.run(cmd)
+                  paths=list(out.rglob(frontend+"-replay.json"))
+                  if len(paths)!=1:
+                      print("Missing replay",run.returncode)
+                      for path in out.rglob("report.json"):
+                          report=json.loads(path.read_bytes())
+                          print(report.get("status"),str(report.get("reason") or "")[:120])
+                      statuses.append(False)
+                      continue
+                  c=json.loads(paths[0].read_bytes())
+                  operations=c.get("runtime",{}).get("operations",[])
+                  print("Replay",profile,frontend,c.get("status"),str(c.get('reason')or '')[:115],run.returncode,round(time.monotonic()-start))
+                  print("Times",[(e.get("operation"),round(e.get("elapsedMs")),e.get("status")) for e in operations])
+                  statuses.append(c.get("status")=="PASS" and run.returncode==0 and
+                                  not c.get("serviceRequestTimeoutSeconds") and not c.get("differences") and
+                                  c.get("runtime",{}).get("engineCheck",{}).get("engine")=="embedded" and len(operations)>=4)
+          assert statuses==[True]*4, statuses
           PY
