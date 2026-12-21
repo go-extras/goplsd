@@ -14,6 +14,7 @@ import (
 	"golang.org/x/mod/sumdb/dirhash"
 
 	"github.com/go-extras/goplsd/internal/testmodule"
+	"github.com/go-extras/goplsd/internal/userdaemon"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -184,16 +185,32 @@ func TestPreparePublicUsesServiceCacheAndPrivatePatterns(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	c.Assert(err, qt.IsNil)
 	file := filepath.Join(base, "goenv")
-	c.Assert(os.WriteFile(file, []byte("GOMODCACHE="+filepath.Join(base, "ignored")+"\nGOPRIVATE=github.com/file-only\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(file, []byte("GOMODCACHE="+filepath.Join(base, "from-file")+"\nGOPRIVATE=github.com/file-only\n"), 0o600), qt.IsNil)
 	t.Setenv("GOENV", file)
 	t.Setenv("GOPATH", base)
 	t.Setenv("GOMODCACHE", "")
 	t.Setenv("GONOPROXY", "github.com/env-only")
 	t.Setenv("GOPRIVATE", "")
 	t.Setenv("GONOSUMDB", "")
-	cache, private, err := publicSettings(t.Context(), base, sdk)
-	c.Assert(err, qt.IsNil)
-	c.Check(cache, qt.Equals, filepath.Join(base, "pkg", "mod"))
-	c.Check(module.MatchPrefixPatterns(private, "github.com/file-only/repo"), qt.IsTrue)
-	c.Check(module.MatchPrefixPatterns(private, "github.com/env-only/repo"), qt.IsTrue)
+	for _, tc := range []struct {
+		name, explicit, want string
+	}{
+		{name: "cache from go env", want: "from-file"},
+		{name: "launcher override", explicit: filepath.Join(base, "from-env"), want: "from-env"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv("GOMODCACHE", tc.explicit)
+			// Both serve and daemon install capture these values before
+			// workspace resolution disables the mutable Go environment file.
+			serviceEnv, err := userdaemon.CaptureGoEnvironment(t.Context(), sdk, os.Environ())
+			c.Assert(err, qt.IsNil)
+			cache, private, err := publicSettings(t.Context(), base, sdk)
+			c.Assert(err, qt.IsNil)
+			c.Check(cache, qt.Equals, filepath.Join(base, tc.want))
+			c.Check(serviceEnv, qt.Contains, "GOMODCACHE="+cache)
+			c.Check(module.MatchPrefixPatterns(private, "github.com/file-only/repo"), qt.IsTrue)
+			c.Check(module.MatchPrefixPatterns(private, "github.com/env-only/repo"), qt.IsTrue)
+		})
+	}
 }

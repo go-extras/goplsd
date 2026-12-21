@@ -68,25 +68,25 @@ func prepareModules(ctx context.Context, root, goPath, proxy string) (resultErr 
 	return pins.download(ctx, dir, sdk, cache, proxy, missing)
 }
 
-// The service resolves its cache with GOENV=off. Keep the more restrictive
-// union of privacy patterns from that environment and the user's go env -w
-// settings. Never use a cache override found only in the user settings file.
+// Match CaptureGoEnvironment at service startup: the SDK resolves GOMODCACHE
+// before the service freezes it and turns GOENV off. Keep the union of
+// privacy patterns from both environments.
 func publicSettings(ctx context.Context, dir, sdk string) (string, string, error) {
-	cache, private, err := goPublicSettings(ctx, dir, sdk, append(os.Environ(), "GOENV=off"))
+	cache, private, err := goPublicSettings(ctx, dir, sdk, os.Environ())
 	if err != nil || os.Getenv("GOENV") == "off" {
 		return cache, private, err
 	}
-	_, user, err := goPublicSettings(ctx, dir, sdk, os.Environ())
+	_, offline, err := goPublicSettings(ctx, dir, sdk, append(os.Environ(), "GOENV=off"))
 	if err != nil {
 		return "", "", err
 	}
 	if private == "" {
-		return cache, user, nil
+		return cache, offline, nil
 	}
-	if user == "" || private == user {
+	if offline == "" || private == offline {
 		return cache, private, nil
 	}
-	return cache, private + "," + user, nil
+	return cache, private + "," + offline, nil
 }
 
 func goPublicSettings(ctx context.Context, dir, sdk string, environ []string) (string, string, error) {

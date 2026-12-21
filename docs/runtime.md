@@ -160,11 +160,12 @@ goplsd mcp --auto-project --multi --resilient --prepare-public --go /absolute/pa
 Only enable this for trusted projects whose public dependency names and
 versions may be sent to `proxy.golang.org`. Configure `GOPRIVATE` first.
 The launcher consults Go's effective `GOPRIVATE`, `GONOPROXY` and `GONOSUMDB`
-settings, including those from `go env -w`. It locates the cache with
-`GOENV=off`, as the service does. Set `GOMODCACHE` in both launch
-environments if you want to use a custom path. Inconclusive checkout
-discovery disables public preparation. The launcher considers requirements
-with both archive and `go.mod` hashes
+settings, including those from `go env -w`. Service startup captures
+the SDK's cache paths before it sets `GOENV=off` for analysis. Use the
+same `GOMODCACHE` for the launcher and the service. After changing cache
+paths, restart the foreground service or run `daemon update` for a managed
+installation. Inconclusive checkout discovery disables public preparation.
+The launcher considers requirements with both archive and `go.mod` hashes
 in `go.sum` or `go.work.sum`. It downloads at most 128 missing modules in
 a private temporary module, verifies both checksums, and allows one minute.
 There is no direct VCS fallback. The launcher never runs a download in your
