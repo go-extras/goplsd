@@ -170,8 +170,9 @@ new type check.
 Each cell warms ten editors, adds a disposable clean worktree and checks
 its open document and navigation. After a one-second pause, all three
 cases release the same ten background queries. The eleventh editor
-stays idle in the control. In the other cases it sends a body or API
-change, writes the file and sends the save notification. The clock
+stays idle in the control. In the other cases the controller sends a body
+or API change, writes the file and sends the save notification. All three
+cases use the same six workers exclusively for background queries. The clock
 runs from the change through a matching selection and the first correct
 definition and references pair. The driver also checks the remaining
 queries. A call site can still point to the same declaration after an
@@ -184,7 +185,8 @@ process-tree counters with the report. Each row in `editComparisons`
 gives both arms' absolute CPU, signed difference from the idle control
 and first-answer latency. Noise can make a difference negative or zero.
 The report gives no speedup ratio or admission verdict for these saves.
-The original 40-cell admission run still supplies those gates.
+Only the original 40-cell admission run uses the CPU and first-answer
+limits, including the calibrated budgets for Kubernetes and Tailscale.
 
 ### Comparing saved worktrees
 

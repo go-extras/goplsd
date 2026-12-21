@@ -268,6 +268,8 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
     if attached:
         if raw["format"] != 3 or not archive:
             raise ValueError("saved edits require their own recording and a standalone archive")
+        if raw.get("saveOnController") is not True:
+            raise ValueError("a save must use the controller and leave the background pool unchanged")
         edit_plan = attached_worktree.checked_plan(edit_oracle, raw, source)
         scenarios = attached_worktree.CASES
     else:
@@ -307,7 +309,7 @@ def qualify(raw, oracle_path, backend_manifest, candidate_revision, *, archive=N
     verify_answers(rows, answers, protocol, source["queries"], edit_plan=edit_plan)
     completed = sum(row.get("complete", False) for row in rows)
     cpu_limits, first_limit, budget = ENGINE_CPU_LIMITS, FIRST_ANSWER_LIMIT, None
-    if corpus in engine_corpus_budget.NEW_CORPORA:
+    if not attached and corpus in engine_corpus_budget.NEW_CORPORA:
         # A new corpus has no historical threshold; a missing budget blocks its verdict.
         limits, budget = engine_corpus_budget.frozen_limits(corpus, raw["platform"], inputs=raw)
         cpu_limits = dict.fromkeys(ENGINE_CPU_LIMITS) if limits is None else limits["incrementalCPU"]

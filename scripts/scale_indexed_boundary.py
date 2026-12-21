@@ -122,8 +122,6 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added, *, save=Non
 
     def addition():
         begin.wait()
-        if save is not None:
-            return save()
         started = time.monotonic_ns()
         client = added_stack.enter_context(benchmark.agent(args, env, runtime, arm, added[0].root, tree))
         handshake, ready = client.initialize()
@@ -142,16 +140,20 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added, *, save=Non
         }
 
     protocol = getattr(args, "frozen_comparison", None)
-    foreground = added is not None or save is not None
-    workers = (protocol["queryWorkers"] if protocol else len(clients)) + int(foreground)
+    if save is not None and added is not None:
+        raise ValueError("a save requires an already attached editor")
+    workers = (protocol["queryWorkers"] if protocol else len(clients)) + int(added is not None)
     with added_stack, ThreadPoolExecutor(max_workers=workers) as pool:
-        added_job = pool.submit(addition) if foreground else None
+        added_job = pool.submit(addition) if added is not None else None
         background_jobs = [
             pool.submit(background, client, probes)
             for client, probes in zip(clients, initial, strict=True)
         ]
         started = time.monotonic_ns()
         before = begin_boundary(begin, tree)
+        # Keep the save on the controller. An extra pool worker could pick
+        # up a queued background query as soon as the save finishes.
+        saved = save() if save is not None else None
         background_answers = [job.result() for job in background_jobs]
         added_answer = added_job.result() if added_job else None
         after = tree.cpu_seconds()
@@ -161,8 +163,8 @@ def boundary(args, env, runtime, arm, tree, clients, initial, added, *, save=Non
         "cpuAfterSeconds": after,
         "cpuSeconds": cpu_change(before, after),
         "background": background_answers,
-        "added": None if save else added_answer,
-        **({"saved": added_answer} if save is not None else {}),
+        "added": added_answer,
+        **({"saved": saved} if save is not None else {}),
     }
 
 
@@ -435,7 +437,7 @@ def evaluate(args):
             header["maxReferenceLoad1Before"] = reference_limit
     if edit:
         additions = dict.fromkeys(attached_worktree.CASES)
-        header.update(format=3, editOracleSHA256=scale.digest(edit),
+        header.update(format=3, saveOnController=True, editOracleSHA256=scale.digest(edit),
                       editHarnessSHA256=scale.digest(Path(attached_worktree.__file__)))
     result = header
     if args.resume:

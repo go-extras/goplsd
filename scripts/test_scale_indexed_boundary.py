@@ -83,7 +83,10 @@ class BoundaryReportTests(unittest.TestCase):
             report.reference_load_gate(raw, rows, 1)
 
     def test_attached_saves_have_separate_evidence(self):
-        self.check_qualification("x-tools", attached=True)
+        with patch.object(engine_corpus_budget, "frozen_limits", side_effect=AssertionError("admission only")):
+            for corpus in ("x-tools", "tailscale", "kubernetes"):
+                with self.subTest(corpus=corpus):
+                    self.check_qualification(corpus, attached=True)
 
     def verify_saves(self, raw, oracle, backend, source, candidate, package, state, samples):
         edits = boundary.attached_worktree
@@ -95,7 +98,7 @@ class BoundaryReportTests(unittest.TestCase):
                     sourceSHA256={s: str(i) * 64 for i, s in enumerate(edits.STATES)},
                     affectedPackages={"body": ["p"], "api": ["p", "q"]})
         boundary.scale.dump(path, plan)
-        raw.update(format=3, scenarios=list(edits.CASES), settleSeconds=1,
+        raw.update(format=3, scenarios=list(edits.CASES), settleSeconds=1, saveOnController=True,
                    editOracleSHA256=boundary.scale.digest(path), editHarnessSHA256="a" * 64,
                    maxReferenceLoad1Before=1.5)
 
@@ -124,6 +127,7 @@ class BoundaryReportTests(unittest.TestCase):
         verdict = check()
         self.assertEqual(verdict["status"], "PASS")
         self.assertEqual(verdict["cellsCompleted"], 30)
+        self.assertNotIn("corpusBudget", verdict)
         self.assertEqual(verdict["workload"], "attached-edits")
         self.assertEqual(verdict["incrementalCPUGates"], {})
         self.assertEqual(verdict["firstCorrectAnswerGates"], {})
@@ -149,6 +153,7 @@ class BoundaryReportTests(unittest.TestCase):
         for obj, change in (
             (raw, dict(editOracleSHA256="f" * 64)),
             (raw, dict(settleSeconds=2)),
+            (raw, dict(saveOnController=False)),
             (raw, dict(observations=rows[:1] + rows)),
             (rows[0], dict(serviceBefore=state(10))),
             (rows[2]["serviceAfter"], dict(brokerSHA256="a" * 64)),
@@ -243,10 +248,10 @@ class BoundaryReportTests(unittest.TestCase):
             workspace = corpus == "kubernetes"
             raw["workspace"] = workspace
             raw["profile"] = dict(raw["profile"])
-            if attached:
-                return self.verify_saves(raw, oracle, backend, source, candidate, package, state, samples)
             if workspace:
                 del raw["profile"]["GOWORK"]
+            if attached:
+                return self.verify_saves(raw, oracle, backend, source, candidate, package, state, samples)
             with patch.dict(raw, workspace=not workspace), self.assertRaisesRegex(ValueError, "workspace"):
                 report.qualify(raw, oracle, backend, candidate)
             if workspace:

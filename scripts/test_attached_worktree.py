@@ -4,6 +4,7 @@ from contextlib import ExitStack, nullcontext
 import os
 from pathlib import Path
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -137,11 +138,19 @@ class AttachedTests(unittest.TestCase):
         initial = [[i] for i in range(10)]
         tree = Mock()
         args = SimpleNamespace(frozen_comparison={"queryWorkers": 2})
+        owner = threading.current_thread()
+
+        def save():
+            self.assertIs(threading.current_thread(), owner)
+            return "saved"
+
         for control in (True, False):
-            with patch.object(boundary.benchmark, "observe_query", side_effect=lambda c, n: n) as observe:
+            with (patch.object(boundary.benchmark, "observe_query", side_effect=lambda c, n: n) as observe,
+                  patch.object(boundary, "ThreadPoolExecutor", wraps=boundary.ThreadPoolExecutor) as pool):
                 tree.cpu_seconds.side_effect = [3.2, 4.1]
                 row = boundary.boundary(args, None, None, None, tree, clients, initial, None,
-                                        save=None if control else lambda: "saved")
+                                        save=None if control else save)
+                pool.assert_called_once_with(max_workers=2)
                 self.assertEqual(row["background"], list(range(10)))
                 self.assertEqual(observe.call_count, 10)
                 self.assertIsNone(row["added"])
