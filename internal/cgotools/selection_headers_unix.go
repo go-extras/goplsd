@@ -190,6 +190,13 @@ var (
 	ppDefinedOnly = regexp.MustCompile(`^!?[ \t]*defined[ \t]*\([ \t]*[A-Za-z_][a-zA-Z0-9_]*[ \t]*\)$`)
 	ppWidthTest   = regexp.MustCompile(`^__WCHAR_MAX__[ \t]*==[ \t]*__INTN_MAX[ \t]*\([ \t]*__WCHAR_WIDTH__[ \t]*\)$`)
 	ppWidthLimit  = regexp.MustCompile(`^\(n\)\s*__stdint_join3\(\s*INT,\s*n,\s*_MAX\s*\)$`)
+	ppDecimal     = regexp.MustCompile(`^[0-9]+[Ll]*$`)
+	ppIntLiteral  = regexp.MustCompile(`^(INT[0-9]+_C)\(\s*[0-9]+\s*\)$`)
+	ppIntSuffix   = regexp.MustCompile(`^\(v\)\s*__int_c\(v,\s*(__int[0-9]+_c_suffix|__INT[0-9]+_C_SUFFIX__)\)$`)
+	ppIntSimple   = regexp.MustCompile(`^\(v\)\s*(?:v|\(v(?:\s*##\s*LL)?\))$`)
+	ppIntBuiltin  = regexp.MustCompile(`^__INT[0-9]+_C_SUFFIX__$`)
+	ppIntHelper   = regexp.MustCompile(`^\(v,\s*suffix\)\s*__int_c_join\(v,\s*suffix\)$`)
+	ppIntJoin     = regexp.MustCompile(`^\(a,\s*b\)\s*a\s*##\s*b$`)
 	ppWidthJoin   = regexp.MustCompile(`^\(a,\s*b,\s*c\)\s*a\s*##\s*b\s*##\s*c$`)
 )
 
@@ -201,22 +208,65 @@ func clangWidthCheck(operators map[string]bool, defines map[string][]string, vis
 	if len(defines["__WCHAR_MAX__"]) != 0 || len(defines["__WCHAR_WIDTH__"]) != 0 {
 		return false
 	}
-	for name, pattern := range map[string]*regexp.Regexp{"__INTN_MAX": ppWidthLimit, "__stdint_join3": ppWidthJoin} {
-		if len(defines[name]) == 0 {
-			return false
-		}
-		for _, definition := range defines[name] {
-			if !pattern.MatchString(definition) {
-				return false
-			}
-		}
+	if !allMatch(defines["__INTN_MAX"], ppWidthLimit) || !allMatch(defines["__stdint_join3"], ppWidthJoin) {
+		return false
 	}
-	for name := range defines {
-		if ppWidthOutput.MatchString(name) && !simpleConditional(name, operators, defines, visited) {
+	for name, values := range defines {
+		if ppWidthOutput.MatchString(name) && !clangIntegerLimit(values, defines) && !simpleConditional(name, operators, defines, visited) {
 			return false
 		}
 	}
 	return true
+}
+
+func allMatch(values []string, pattern *regexp.Regexp) bool {
+	for _, value := range values {
+		if !pattern.MatchString(value) {
+			return false
+		}
+	}
+	return len(values) != 0
+}
+
+// Older Clang headers paste a decimal with a target-dependent suffix
+// through a two-argument helper. Only the integer limit comparison may
+// rely on this proof. A direct call to the helper can paste two names.
+// Include alternative definitions from inactive SDK branches.
+func clangIntegerLimit(values []string, defines map[string][]string) bool {
+	if !allMatch(defines["__int_c"], ppIntHelper) || !allMatch(defines["__int_c_join"], ppIntJoin) {
+		return false
+	}
+	for _, value := range values {
+		if ppDecimal.MatchString(value) {
+			continue
+		}
+		literal := ppIntLiteral.FindStringSubmatch(value)
+		if literal == nil || len(defines[literal[1]]) == 0 {
+			return false
+		}
+		for _, macro := range defines[literal[1]] {
+			if ppIntSimple.MatchString(macro) {
+				continue
+			}
+			match := ppIntSuffix.FindStringSubmatch(macro)
+			if match == nil || !clangIntegerSuffix(match[1], defines) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func clangIntegerSuffix(name string, defines map[string][]string) bool {
+	if ppIntBuiltin.MatchString(name) {
+		return len(defines[name]) == 0
+	}
+	for _, value := range defines[name] {
+		if !ppIntBuiltin.MatchString(value) || len(defines[value]) != 0 {
+			return false
+		}
+	}
+	return len(defines[name]) != 0
 }
 
 // pasteCandidates accepts a single parameter and one literal edge. As

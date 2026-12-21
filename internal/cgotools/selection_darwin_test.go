@@ -316,11 +316,25 @@ func TestAppleClangConditionalInputs(t *testing.T) {
 	const width = "__WCHAR_MAX__ == __INTN_MAX(__WCHAR_WIDTH__)"
 	const join = "#define __INTN_MAX(n) __stdint_join3( INT, n, _MAX)\n#define __stdint_join3(a,b,c) a ## b ## c\n"
 	const number = "#define INT32_MAX INT32_C(2147483647)\n#define INT32_C(v) (v ## LL)\n"
+	const suffix = "#define __int32_c_suffix __INT32_C_SUFFIX__\n"
+	const paste = "#define __int_c(v, suffix) __int_c_join(v, suffix)\n#define __int_c_join(a, b) a ## b\n"
+	const limit = "#define INT32_MAX INT32_C( 2147483647)\n#define INT32_C(v) __int_c(v, __int32_c_suffix)\n"
+	const classic = join + suffix + paste + limit
 	for _, test := range []struct {
 		name, src, condition string
 		want                 bool
 	}{
 		{"literal integer", join + number, width, true},
+		{"integer with a compiler suffix", classic + "#define INT32_C(v) v\n#define INT32_C(v) (v)\n#define INT32_MAX 2147483647\n", width, true},
+		{"direct compiler suffix", join + paste + "#define INT56_MAX INT56_C(42)\n#define INT56_C(v) __int_c(v, __INT56_C_SUFFIX__)\n", width, true},
+		{"mixed suffixed limit", classic + number, width, true},
+		{"direct use of the helper", classic, "__int_c_join(__has_,include)(\"h.h\")", false},
+		{"another integer argument", classic + "#define INT32_MAX INT32_C(NAME)\n", width, false},
+		{"another integer expansion", classic + "#define INT32_C(v) __int_c_join(__has_,include)\n", width, false},
+		{"another integer helper", classic + "#define __int_c(v, suffix) __int_c_join(suffix, v)\n", width, false},
+		{"another integer join", classic + "#define __int_c_join(a, b) b ## a\n", width, false},
+		{"suffix expansion", classic + "#define __int32_c_suffix NAME\n", width, false},
+		{"suffix override", classic + "#define __INT32_C_SUFFIX__ NAME\n", width, false},
 		{"only existence", "#define AVAILABLE(a,b) a ## b\n", "!defined(AVAILABLE)", true},
 		{"callee token paste", join + number, "__stdint_join3(__has_,inc,lude)(\"h.h\")", false},
 		{"different helper", join + "#define __stdint_join3(a,b,c) b ## a ## c\n", width, false},
@@ -391,4 +405,48 @@ func TestAppleClangSDKAlias(t *testing.T) {
 			t.Fatalf("quoted sibling: current %t, %v, proof %t", ok, err, v.proof != nil)
 		}
 	})
+}
+
+// Have a replayed action create a previously absent candidate for a
+// retained one. Clang emits its compilation database entry during -E,
+// so the change lands between the two checks without a timing race.
+func TestAppleClangRechecksAfterReplay(t *testing.T) {
+	const code = "#if __has_include(<new.h>)\nint x=456;\n#else\nint x=123;\n#endif\n"
+	journal, cmd := appleAction(t, "test.c", code)
+	build := filepath.Join(compilerWorkDir(journal), "go-build456")
+	for _, dir := range []string{build, "reports"} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("reports", "dest"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("other.c", []byte("int other;\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runAppleAction(t, []string{compilerAdapter, "CC", "-isysroot", appleTool(t, "--sdk", "macosx", "--show-sdk-path"),
+		"-MJ", "dest/new.h", "-o", filepath.Join(build, "other.o"), "-c", "other.c"})
+	if err := os.RemoveAll(build); err != nil {
+		t.Fatal(err)
+	}
+	var v CompilerVerifier
+	if ok, err := v.Current(t.Context(), journal, cmd); !ok || err != nil || v.proof == nil || len(v.replay) != 1 {
+		t.Fatalf("mixed journal: current %t, %v, proof %t, replay %d", ok, err, v.proof != nil, len(v.replay))
+	}
+	if err := os.Symlink("early", "next"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename("next", "dest"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("early/new.h"); !os.IsNotExist(err) {
+		t.Fatalf("candidate before replay: %v", err)
+	}
+	if ok, err := v.Current(t.Context(), journal, cmd); ok || err != nil {
+		t.Fatalf("new candidate during replay: current %t, %v", ok, err)
+	}
+	if _, err := os.Stat("early/new.h"); err != nil {
+		t.Fatal(err)
+	}
 }
