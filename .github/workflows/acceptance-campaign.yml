@@ -1,9 +1,9 @@
-name: Time x/tools worktree eleven on macOS
+name: Test Linux watch quota recovery
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Exercise the engine
+        description: Exercise the quota retry path
         type: boolean
         default: true
 
@@ -12,14 +12,13 @@ permissions:
 
 jobs:
   diagnose:
-    name: Time x/tools at the eleventh checkout
-    runs-on: macos-15
-    timeout-minutes: 342
+    name: Recheck Linux snapshots during watch pressure
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        arm: [admission]
+        arm: [standalone]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -28,210 +27,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: a0c73030da67272db105068720455b247b9fbb42
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: go-extras/golang-tools
-          persist-credentials: false
-          ref: 45c186f717a81e8cc383e8e782dcdbbe187e5936
-          path: .fork
+          ref: f2d61d17fd32deb62b737c32d9563ae7be1aab36
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Build the pinned broker and its standalone archive
+      - name: Require coverage and retry behavior
+        shell: bash
         run: |
           set -euo pipefail
-          ulimit -Sn 4096
-          ulimit -Hn 4096
-          umask 077
-          test "$(uname -m)" = arm64
-          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files
-          export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = a0c73030da67272db105068720455b247b9fbb42
-          test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
-          test "$(go env GOVERSION)" = go1.27.5
-          python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
-          from pathlib import Path, PurePosixPath
-          from subprocess import check_output
-          from zipfile import ZipFile, ZIP_DEFLATED
-          import base64, hashlib, io, json, os, sys
-
-          def h1(files):
-              digest = hashlib.sha256()
-              for name in sorted(files):
-                  content = hashlib.sha256(files[name]).hexdigest()
-                  digest.update(f"{content}  {name}\n".encode())
-              return "h1:" + base64.b64encode(digest.digest()).decode()
-
-          def packages(fork, commit, go_mod, sums, dst):
-              def git(*args):
-                  return check_output(["git", "-C", fork, *args])
-              stamp = git("show", "-s", "--format=%cI", commit).decode().strip()
-              with ZipFile(io.BytesIO(git("archive", "--format=zip", commit))) as z:
-                  tree = {PurePosixPath(p): z.read(p) for p in z.namelist() if not p.endswith("/")}
-              roots = {p.parent for p in tree if p.name == "go.mod"}
-              for sub in ("", "gopls"):
-                  root = PurePosixPath(sub)
-                  module = "github.com/go-extras/golang-tools" + ("/" + sub if sub else "")
-                  version, = (line.split()[-1] for line in go_mod.splitlines()
-                              if f"=> {module} " in line)
-                  files = {str(p.relative_to(root)): data for p, data in tree.items()
-                           if next(parent for parent in p.parents if parent in roots) == root}
-                  files.setdefault("LICENSE", tree[PurePosixPath("LICENSE")])
-                  entries = {f"{module}@{version}/{p}": data for p, data in files.items()}
-                  for suffix, payload in (("", entries), ("/go.mod", {"go.mod": files["go.mod"]})):
-                      if f"{module} {version}{suffix} {h1(payload)}" not in sums:
-                          raise ValueError(f"{module} {version}{suffix} differs from go.sum")
-                  folder = dst / module / "@v"
-                  folder.mkdir(parents=True, exist_ok=True)
-                  with ZipFile(folder / (version + ".zip"), "x", ZIP_DEFLATED) as out:
-                      for name in sorted(entries):
-                          out.writestr(name, entries[name])
-                  with (folder / (version + ".mod")).open("xb") as f:
-                      f.write(files["go.mod"])
-                  with (folder / (version + ".info")).open("x") as f:
-                      json.dump({"Version": version, "Time": stamp}, f)
-                  print(module, version, len(entries))
-
-          packages(".fork","45c186f717a81e8cc383e8e782dcdbbe187e5936",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
-          PY
-          make private-backend
-          export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
-          w="$RUNNER_TEMP"
-          mv .fork "$w/source"
-          test -z "$(git status --porcelain)"
-          python3 -B scripts/release.py build --version v0.0.0-team.a0c73030da67 --engine --output "$w/dist" >"$w/info.json"
-          go mod verify
-          archive=$(realpath "$w"/dist/*darwin_arm64.zip)
-          digest="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
-          python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
-          {
-            echo "archive=$archive"
-            echo "digest=$digest"
-            echo "candidate=$(git rev-parse HEAD)"
-          } >>"$GITHUB_ENV"
-          echo "archive $digest"
-          shasum -a 256 "$w/engine/bin/goplsd"
-          cp "$archive" "$w/alternate.zip"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: 6a7a2bd5c694b8076639ce5d45f77526720c61f1
-          path: .driver
-      - name: Prepare the pinned x-tools checkout and independent oracle
-        run: |
-          set -euo pipefail
-          ulimit -Sn 4096
-          ulimit -Hn 4096
-          umask 077
-          sdk="$(go env GOROOT)/bin/go"
-          w="$RUNNER_TEMP"
-          cd .driver
-          test "$(git rev-parse HEAD)" = 6a7a2bd5c694b8076639ce5d45f77526720c61f1
-          python3 -B scripts/scale_steady_mix.py manifest x-tools --output "$w/x-tools.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
-          python3 -B scripts/shared_index_oracle.py prepare x-tools --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle x-tools --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
-          df -h "$w"
-      - name: Check the eleventh worktree with ten background queries
-        working-directory: .driver
-        run: |
-          set -euo pipefail
-          ulimit -Sn 4096
-          ulimit -Hn 4096
-          umask 077
-          w="$RUNNER_TEMP"
-          sdk="$(go env GOROOT)/bin/go"
-          be="$GITHUB_WORKSPACE/.tools/private-gopls"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
-          echo "A11 worktree eleven. Dedicated macOS arm64 host with preflight load1 at most 1.5."
-          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files; uptime; df -h "$w"
-          test "$digest" = 01776ab149be8509c72a40040892c1bf9bad2d9ce6e0e6bac2d5fb5187c59ce0
-          echo "0a2442e73ba6747d91546862ac31d5b68fdada088e47eb36713b9f5e7898fa6d  $w/engine/bin/goplsd" | shasum -a 256 -c -
-          # This job only runs on a disposable GitHub-hosted arm64 guest.
-          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
-          test "$RUNNER_OS" = macOS
-          test "$(uname -m)" = arm64
-          orig=$(/usr/sbin/sysctl -n kern.maxfiles)
-          [[ "$orig" =~ ^[0-9]+$ ]]
-          if (( orig < 65536 )); then
-            restore_limit() {
-              sudo -n /usr/sbin/sysctl -w "kern.maxfiles=$orig"
-              test "$(/usr/sbin/sysctl -n kern.maxfiles)" = "$orig"
-            }
-            sudo -n /usr/sbin/sysctl -w kern.maxfiles=65536
-            trap restore_limit EXIT
+          test "$(git rev-parse HEAD)" = f2d61d17fd32deb62b737c32d9563ae7be1aab36
+          go version
+          go vet ./internal/watch
+          mkdir "$RUNNER_TEMP/build"
+          export GOTMPDIR="$RUNNER_TEMP/build" TMPDIR=/dev/shm
+          go test -race -v -count=8 -run '^TestSnapshotWatchQuota$' ./internal/watch | tee "$RUNNER_TEMP/all"
+          test "$(grep -c '^--- PASS: TestSnapshotWatchQuota ' "$RUNNER_TEMP/all")" = 8
+          if grep -F -- '--- SKIP:' "$RUNNER_TEMP/all"; then exit 1; fi
+          go test -race -count=1 -run 'TestSnapshotObservation|TestSnapshotJournal|TestSnapshotWatchQuota|TestTrackedScan' ./internal/watch
+          file=internal/watch/snapshot_journal_linux.go
+          sed -i 's/if time.Now().Before(setup.retryAfter)/if false/' "$file"
+          if go test -run '^TestSnapshotWatchQuota$' ./internal/watch > "$RUNNER_TEMP/mutant" 2>&1; then
+            echo "Removing the retry delay did not break a test"
+            exit 1
           fi
-          test "$(ulimit -Hn)" = 4096
-          /usr/sbin/sysctl kern.maxfiles kern.num_files
-          test "$(( $(/usr/sbin/sysctl -n kern.maxfiles) - $(/usr/sbin/sysctl -n kern.num_files) ))" -ge 50000
-          mkdir "$w/cells"
-          echo "A11 boundary. Dedicated macOS arm64 host with preflight load1 at most 1.5."
-          python3 -B - <<'PY'
-          from pathlib import Path
-          guard=Path('scripts/scale_agent_worktrees_darwin.py')
-          code=guard.read_text()
-          old="maximum_drop=10000, footprint_gib=32):"
-          assert code.count(old)==1
-          guard.write_text(code.replace(old,old.replace('=32','=5')))
-          PY
-          shasum -a256 scripts/scale_agent_worktrees_darwin.py
-          common=(x-tools --go "$sdk" --prepared "$w/fixture" --backend "$be/gopls" --manifest "$be/gopls.manifest.json")
-          adjustments=(--oracle "$w/answer.json")
-          case "$ARM" in
-            attached)
-              python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" "${adjustments[@]}" --freeze-edits --output "$w/cells/editor.json"
-              shasum -a256 "$w/cells/editor.json"
-              adjustments+=(--attached-edits "$w/cells/editor.json") ;;
-            admission) ;;
-            *) exit 2 ;;
-          esac
-          result=0
-          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --arms shared-gopls shared-engine --max-reference-load1 1.5 --broker "$w/engine/bin/goplsd" "${adjustments[@]}" --output "$w/cells/results.json" || result=$?
-          python3 -B - "$w/cells/results.json" "$ARM" <<'PY'
-          import json,sys
-          d=json.load(open(sys.argv[1]))
-          rows=d['observations']
-          print("Finished",len(rows),"errors",sum(not r.get('complete') for r in rows))
-          print([(r.get('scenario'),r.get('failurePhase'),str(r.get('failure',''))[:140]) for r in rows if not r.get('complete')][:2])
-          assert len(rows)==(30 if sys.argv[2]=="attached" else 40) and all(r['complete'] for r in rows)
-          if sys.argv[2]=="attached":
-              assert d['saveOnController'] is True
-              assert all(bool(r["boundary"].get("saved")) == (r["scenario"]!="attached-idle") for r in rows)
-          assert all(len(r["boundary"]["background"])==10 for r in rows)
-          guards=[r['descriptorGuard'] for r in rows]
-          assert all(not g.get('stopReason') and g['productFootprintLimitBytes']==5*2**30 and g['validProductSamples']>0 for g in guards)
-          print("Peak descriptors",max(g['peakSampledProductFDs'] for g in guards),"peak bytes",max(g['peakSampledProductFootprintBytes'] for g in guards))
-          PY
-          test "$result" = 0
-          test -z "$(find "$w/fixture" -maxdepth 1 -name 'w11-*' -print -quit)"
-          reduction=0
-          python3 -B scripts/scale_indexed_boundary_report.py "$w/cells/results.json" --backend-manifest "$be/gopls.manifest.json" --candidate "$candidate" "${adjustments[@]}" --archive "$archive" --sha256 "$digest" --output "$w/cells/results-summary.json" || reduction=$?
-          test "$reduction" -le 1
-          python3 -B - "$w/cells/results-summary.json" <<'PY'
-          import json,sys
-          s=json.load(open(sys.argv[1]))
-          assert s["cellsCompleted"]==s["cellsExpected"] and s["status"] in {"PASS","FAIL"}
-          print(s["cellsCompleted"],s["status"],s["observationSHA256"])
-          for key in ["incrementalCPUGates","firstCorrectAnswerGates"]:
-              print(key,[(k,c["status"],c["medianRatio"]) for k,c in s[key].items()])
-          PY
-          touch "$RUNNER_TEMP/checked"
-      - name: Require a complete result after restoring the guest limit
-        run: |
-          test -s "$RUNNER_TEMP/cells/results.json"
-          test -s "$RUNNER_TEMP/cells/results-summary.json"
-          test -e "$RUNNER_TEMP/checked"
-      - name: Save the paired observations
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ${{ matrix.arm }}-x-tools
-          if-no-files-found: warn
-          retention-days: 7
-          path: |
-            ${{ runner.temp }}/cells/*.json
-            ${{ runner.temp }}/answer.json
-            ${{ runner.temp }}/alternate.zip
-            .tools/private-gopls/gopls.manifest.json
+          grep -F -- '--- FAIL: TestSnapshotWatchQuota/root_quota' "$RUNNER_TEMP/mutant"
+          grep -F -- '--- FAIL: TestSnapshotWatchQuota/nested_quota' "$RUNNER_TEMP/mutant"
