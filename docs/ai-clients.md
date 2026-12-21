@@ -275,11 +275,11 @@ args = ["mcp", "--auto-project", "--multi", "--resilient"]
    original command and directory. Check the server's tools in the client.
    `goplsd_workspace_status` distinguishes this configuration from stock
    `gopls mcp`, even when both entries are named `gopls`.
-2. In a tool inspector call `goplsd_workspace_status` with `{}`. For an
-   attached project, call `go_workspace` with `{}` and check the expected
-   module. If you have two worktrees of the same module, compare the
-   returned `contextId` with the **root** in `goplsd_contexts`. A shared
-   module name alone cannot identify a branch.
+2. In a tool inspector call `goplsd_workspace_status` with `{}`. When
+   `state` is `attached`, find the `contextId` from that response in
+   `goplsd_contexts` and verify the **root**. Then call `go_workspace`
+   with `{}` and check the module. Two worktrees on different branches
+   can have the same module name.
 3. Start a second session in a different checkout. Its default must point
    at that checkout. To query it from the first session, call
    `goplsd_contexts` with `{}` and pass the chosen ID to `goplsd_dispatch`.
