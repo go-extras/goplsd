@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 020c1d606e9892ed807ce46b253719d615e688bb
+          ref: 480bcff1befe310521ed6bf29611c47a38dbaf35
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
@@ -36,7 +36,7 @@ jobs:
             patches/gopls-v0.24.0-private-mcp.patch
       - name: Build and verify the submitted tree
         run: |
-          test "$(git rev-parse HEAD)" = 020c1d606e9892ed807ce46b253719d615e688bb
+          test "$(git rev-parse HEAD)" = 480bcff1befe310521ed6bf29611c47a38dbaf35
           test -z "$(git status --porcelain)"
           mkdir "$RUNNER_TEMP/diagnostics"
           make private-backend
@@ -50,8 +50,8 @@ jobs:
           helper="$RUNNER_TEMP/adapter"
           go build -p 2 -o "$helper" ./cmd/goplsd
           export GOPLSD_TEST_CGO_ADAPTER="$helper"
-          go test -race -v -p 2 -count=1 -run '^Test(EditorInitialized.*|EditorBacklogLongerThanTheRequestTimeout|EditorAnswersCallbacksWhileOverlayFenceIsBlocked|EngineHybridCgoPreparesKeeperAtStartup|EngineHybridKeepsIndexAndBorrowsOnDemand)$' ./internal/editor ./internal/service | tee "$RUNNER_TEMP/recheck"
-          for test in EditorInitializedUsesRemainingStartupTime EditorInitializedCannotRestartStartupClock EditorBacklogLongerThanTheRequestTimeout EditorAnswersCallbacksWhileOverlayFenceIsBlocked EngineHybridCgoPreparesKeeperAtStartup EngineHybridKeepsIndexAndBorrowsOnDemand;do
+          go test -race -v -p 2 -count=1 -run '^Test(CanceledAttachKeepsOtherClients|EditorInitialized.*|EditorBacklogLongerThanTheRequestTimeout|EditorAnswersCallbacksWhileOverlayFenceIsBlocked|EngineHybridCgoPreparesKeeperAtStartup|EngineHybridKeepsIndexAndBorrowsOnDemand)$' ./internal/editor ./internal/service | tee "$RUNNER_TEMP/recheck"
+          for test in CanceledAttachKeepsOtherClients EditorInitializedUsesRemainingStartupTime EditorInitializedCannotRestartStartupClock EditorBacklogLongerThanTheRequestTimeout EditorAnswersCallbacksWhileOverlayFenceIsBlocked EngineHybridCgoPreparesKeeperAtStartup EngineHybridKeepsIndexAndBorrowsOnDemand;do
             grep -q "^--- PASS: Test$test " "$RUNNER_TEMP/recheck"
           done
       - name: Replay both Linux cgo profiles with service defaults
