@@ -183,6 +183,8 @@ workflow for private, unavailable or unpinned dependencies.
 
 ## MCP launcher
 
+For setup instructions by host, see [migrating AI clients from gopls MCP](ai-clients.md).
+
 Configure an MCP client with a command and arguments:
 
 ```json

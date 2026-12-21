@@ -1,0 +1,310 @@
+# Move your AI clients from gopls MCP to goplsd
+
+Keep the tool names your agents already use. Replace the command behind the
+`gopls` entry once per client. Each client starts a small `goplsd mcp` process
+over stdio. One service under your user account owns the Go analysis.
+
+[Codex](#codex) · [Claude Code](#claude-code) · [Cursor, Claude Desktop and other JSON clients](#clients-with-mcpservers) · [Copilot and VS Code](#copilot-and-vs-code) · [Zed](#zed) · [OpenCode and Kilo](#opencode-and-kilo) · [Troubleshooting](#troubleshooting)
+
+## Start one service
+
+These instructions target **this source tree**. Run `goplsd help` and look
+for `--auto-project` and `--resilient`. The v0.1.0 bundle in the README
+predates these options. Use the same build for the service and all clients.
+Keep the regular `gopls` executable if your editor uses it for completion.
+
+1. Follow [Build and run](runtime.md#build-and-run) or the
+   [service installation guide](install.md#install-the-embedded-engine).
+   For a first trial from this checkout on Linux or macOS, use the commands
+   below. Keep the final process running.
+2. In another terminal, run `/absolute/path/to/goplsd status --json`.
+   Use the full path printed in step 1 throughout this guide. A GUI app
+   may have a different `PATH` from your shell.
+
+```sh
+go mod download
+make build
+printf '%s\n' "$PWD/bin/goplsd"
+./bin/goplsd serve --go "$(go env GOROOT)/bin/go"
+```
+
+If a service already answers, [update that installation](install.md#update-rollback-and-interruption)
+when necessary. Run the client, relay and service as the same user on the
+same host. For a remote workspace or container, install on the side where
+the MCP command actually runs. A hosted agent that only accepts remote MCP
+URLs cannot run this local command.
+
+## Choose a workspace policy
+
+| Where the client starts | Arguments to pass after the executable |
+| --- | --- |
+| In the intended trusted checkout, possibly a different one every time | `mcp --auto-project --multi --resilient` |
+| At a fixed location unrelated to the code, with one known project | `mcp --root /absolute/path/to/repo --multi --resilient` |
+| Outside a checkout, choosing between registered projects for each call | `mcp --multi --resilient` |
+
+Automatic mode registers a missing project from the launch directory. It
+recognizes a containing Go workspace, a Go module or a single unambiguous
+child module at a Git root. In a repository with several independent
+modules, start the client in the right one. A global `cwd` or `--root` pointing
+at last week's project pins every session to it. Remove that override before
+using automatic selection. Changing directories in a terminal after startup
+does not move the MCP connection.
+
+For the other two modes, register the intended checkout once with
+`goplsd project add --root /absolute/path/to/repo`. Run `goplsd project list --json`
+first to check existing profiles. For a directory without Git, add
+`--discovery none`. Use `--discovery git` on registration if
+one project should cover its linked Git worktrees. Automatic registrations
+cover only the selected physical tree. See [selection details](runtime.md#automatic-project-selection).
+
+The examples keep the service and launcher offline for analysis. To allow
+the launcher to fetch missing, checksum-pinned public modules on startup,
+append `"--prepare-public", "--go", "/absolute/path/to/go"` to the **automatic**
+argument list. Set `GOPRIVATE` first, use the same SDK and module cache as
+the service, and review [what goes to the public proxy](runtime.md#optional-public-dependency-preparation).
+Enable this only for projects you trust. Private dependencies, missing
+checksums and unavailable versions still require project setup.
+
+## Replace the old entry
+
+Back up the client configuration. Find the entry whose executable is
+`gopls` and whose arguments include `mcp`. Check user and project settings
+for duplicates, including wrappers that change directory. Edit the existing
+entry or remove it from its original scope before adding its replacement.
+Preserve unrelated servers and tool approvals. Keeping the key `gopls` is
+intentional. The client can still display that name after migration.
+
+Use the example for your client, then [verify the connection](#verify-the-connection).
+The examples show Linux and macOS paths. In JSON, escape backslashes in
+Windows paths. Never put `serve` in each client's startup command.
+
+### Codex
+
+For Codex CLI, the app and IDE extension, edit the existing table in
+[`~/.codex/config.toml`](https://developers.openai.com/codex/mcp/).
+Check for an override in a trusted project's `.codex/config.toml`. Leave
+`cwd` unset when the client launches in the checkout.
+
+```toml
+[mcp_servers.gopls]
+command = "/absolute/path/to/goplsd"
+args = ["mcp", "--auto-project", "--multi", "--resilient"]
+startup_timeout_sec = 120
+tool_timeout_sec = 120
+```
+
+Check `codex mcp list` and open `/mcp` in a new CLI session. The timeouts
+give cold starts more room. They cannot repair a missing dependency.
+
+### Claude Code
+
+Check `claude mcp list` for scope conflicts. For a new [user-scoped entry](https://code.claude.com/docs/en/mcp),
+run this after removing the old entry. Keep the separator before the
+executable. Use `/mcp` in a fresh session to check it.
+
+```sh
+claude mcp add --transport stdio --scope user gopls -- /absolute/path/to/goplsd mcp --auto-project --multi --resilient
+```
+
+For an existing project-scoped `.mcp.json`, edit the JSON entry below
+instead. Keep personal absolute paths out of shared configuration.
+
+### Clients with mcpServers
+
+Merge the `gopls` entry into the existing `mcpServers` object. Choose the
+fixed or broker-only arguments from the table above if a host starts in
+your home directory. In particular, a desktop chat may have no project.
+
+```json
+{
+  "mcpServers": {
+    "gopls": {
+      "command": "/absolute/path/to/goplsd",
+      "args": ["mcp", "--auto-project", "--multi", "--resilient"]
+    }
+  }
+}
+```
+
+| Client | Where to edit |
+| --- | --- |
+| [Claude Desktop](https://modelcontextprotocol.io/quickstart/user) | Settings → Developer → Edit Config. On macOS this opens `~/Library/Application Support/Claude/claude_desktop_config.json`. Quit and reopen the app. |
+| [Cursor](https://cursor.com/docs/context/mcp) | `~/.cursor/mcp.json` for all projects or `.cursor/mcp.json` for one project. |
+| [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/) | User `~/.gemini/settings.json` or project `.gemini/settings.json`. |
+| [Google Antigravity](https://antigravity.google/docs/mcp/) | Under MCP Servers, use Copy Config File Path to find `~/.gemini/config/mcp_config.json`. |
+| [Windsurf / Devin Desktop](https://docs.windsurf.com/windsurf/cascade/mcp) | Open the MCP settings and edit the raw configuration for your version. Devin Local reads `~/.config/devin/mcp_config.json`. |
+| [JetBrains AI Assistant](https://www.jetbrains.com/help/ai-assistant/mcp.html) | Settings → Tools → AI Assistant → Model Context Protocol (MCP). Add a stdio server. Set Working directory to the intended checkout. |
+| [Junie](https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html) | `~/.junie/mcp/mcp.json` or project `.junie/mcp/mcp.json`. Check `/mcp` for copies inherited from a host. |
+| [Cline](https://docs.cline.bot/mcp/configuring-mcp-servers) | Open MCP Servers in the extension and edit the configuration. The CLI uses `~/.cline/data/settings/cline_mcp_settings.json`. |
+| [Continue](https://docs.continue.dev/customize/deep-dives/mcp) | Save the JSON in `.continue/mcpServers/mcp.json` in the workspace. |
+| [Roo Code](https://docs.roocode.com/features/mcp/using-mcp-in-roo) | For existing installations, use Edit Project MCP to open `.roo/mcp.json`. |
+
+### Copilot and VS Code
+
+For [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers),
+check `~/.copilot/mcp-config.json` or the file under `COPILOT_HOME`. If a
+client manages this file, add the replacement through the CLI after removing
+the old entry.
+
+```sh
+copilot mcp add gopls -- /absolute/path/to/goplsd mcp --auto-project --multi --resilient
+```
+
+In [VS Code](https://code.visualstudio.com/docs/copilot/reference/mcp-configuration),
+use **MCP: Add Server** and check the destination. **Copilot Global** can
+share the CLI's registration. If the entry is already visible there, keep
+one copy. The native Copilot configuration in VS Code also supports a
+workspace-root `.mcp.json` when offered. For that format, use this entry.
+`tools` controls visibility. Keep any existing narrower allowlist.
+
+```json
+{
+  "mcpServers": {
+    "gopls": {
+      "type": "stdio",
+      "command": "/absolute/path/to/goplsd",
+      "args": ["mcp", "--auto-project", "--multi", "--resilient"],
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+If the editor already owns a `.vscode/mcp.json` or profile `mcp.json` with
+`servers` at the top level, that format is different. Update the existing
+entry in place. For a single-folder workspace, make the launch directory
+explicit.
+
+```json
+{
+  "servers": {
+    "gopls": {
+      "type": "stdio",
+      "command": "/absolute/path/to/goplsd",
+      "args": ["mcp", "--auto-project", "--multi", "--resilient"],
+      "cwd": "${workspaceFolder}"
+    }
+  }
+}
+```
+
+### Zed
+
+Open [Zed's settings JSON](https://zed.dev/docs/ai/mcp) and add the
+server under `context_servers`. Leave your Go language server settings
+alone.
+
+```json
+{
+  "context_servers": {
+    "gopls": {
+      "command": "/absolute/path/to/goplsd",
+      "args": ["mcp", "--auto-project", "--multi", "--resilient"]
+    }
+  }
+}
+```
+
+### OpenCode and Kilo
+
+In [OpenCode](https://opencode.ai/docs/mcp-servers/), open
+`~/.config/opencode/opencode.json` or project `opencode.jsonc`. The
+`mcp.servers` format puts the executable **inside** the command array.
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "gopls": {
+        "type": "local",
+        "command": ["/absolute/path/to/goplsd", "mcp", "--auto-project", "--multi", "--resilient"]
+      }
+    }
+  }
+}
+```
+
+[Kilo](https://kilo.ai/docs/automate/mcp/using-in-kilo-code) uses a direct
+entry under `mcp` in `~/.config/kilo/kilo.jsonc` or project `kilo.jsonc`.
+Use this shape also if your installed OpenCode schema expects named servers
+directly under `mcp`.
+
+```json
+{
+  "mcp": {
+    "gopls": {
+      "type": "local",
+      "command": ["/absolute/path/to/goplsd", "mcp", "--auto-project", "--multi", "--resilient"],
+      "enabled": true
+    }
+  }
+}
+```
+
+## Verify the connection
+
+1. Reconnect MCP or restart the client. A running stdio process keeps its
+   original command and directory. Check the server's tools in the client.
+   `goplsd_workspace_status` distinguishes this configuration from stock
+   `gopls mcp`, even when both entries are named `gopls`.
+2. In a tool inspector call `goplsd_workspace_status` with `{}`. For an
+   attached project, call `go_workspace` with `{}` and check the expected
+   module. If you have two worktrees of the same module, compare the
+   returned `contextId` with the **root** in `goplsd_contexts`. A shared
+   module name alone cannot identify a branch.
+3. Start a second session in a different checkout. Its default must point
+   at that checkout. To query it from the first session, call
+   `goplsd_contexts` with `{}` and pass the chosen ID to `goplsd_dispatch`.
+   Use the following tool arguments, replacing the ID with the live value.
+
+```json
+{
+  "contextId": "c-REPLACE_WITH_RETURNED_ID",
+  "tool": "go_workspace",
+  "arguments": {}
+}
+```
+
+Call `go_workspace` directly again. The first session's default should
+still be its own module. A client without a tool inspector can use the
+[CLI diagnostics](runtime.md#diagnostics-and-access-boundary) to check the
+service and project independently. No assistant is needed to configure,
+diagnose or roll back the service.
+
+These commands operate on **saved files**. Keep your editor's existing LSP
+configuration during migration. To work with unsaved edits, follow the
+[editor integration guide](editors.md) for a separate `goplsd lsp` connection
+and an explicit `--editor-session` handle.
+
+## Troubleshooting
+
+| Symptom | Check or action |
+| --- | --- |
+| Failed, zero tools, or `Transport closed` | Run `goplsd status --json` on the client host. Check the absolute binary path, matching versions and client stderr. If the service is installed but stopped, run `goplsd daemon start`. Check that the host supports local stdio and MCP `2025-11-25`. |
+| Connected to the wrong module | Stop using the selection for edits. Check for duplicate entries, a fixed `cwd`, a wrapper with `cd` or an explicit `--root`. Reconnect in the intended checkout and verify the root. |
+| `inactive` | No default was selected. Start in the module, set an explicit root, or dispatch by context ID. |
+| `degraded` | Read `failure.code` and `nextStep`. Run `goplsd doctor --root /absolute/path/to/repo --json` with the same profile. Other projects remain available through explicit dispatch. |
+| Missing inputs or `workspace_checksum_missing` | Check the selected Go SDK and cache, private module settings and the project's approved dependency setup. A retry stays offline. Reconnect for opt-in public preparation. Never disable checksum verification to make this pass. |
+| Only broker tools after repair | Call `goplsd_workspace_status` with `{"retry":true}`. If the state is `attached` and the client cached its tool list, refresh it or use `goplsd_dispatch`. |
+| Only index tools | Check for `--indexed`. Use the command in this guide for the ordinary Go tool set. |
+
+For a support report, run `goplsd support --json` and review it locally
+before sharing. The default omits names and paths. Keep raw logs, private
+module names and configuration files out of public reports.
+
+## Roll back
+
+Restore the backed-up entry, usually `gopls` with `["mcp"]`, and reconnect.
+Check `go_workspace` again. Leave the service running for other users of
+that installation. If no other sessions need it, follow [stop and removal](install.md#stop-and-removal).
+Restoring a client configuration leaves registrations and the Go module
+cache intact.
+
+## Verification scope
+
+The repository checks the example arguments against the CLI and exercises
+automatic selection and failure recovery with temporary workspaces over MCP.
+The linked client manuals describe where to enter those settings. Configuration
+checks do not establish end-to-end compatibility with every host, version,
+remote environment or enterprise policy. Verify the selected checkout in each
+client you use.

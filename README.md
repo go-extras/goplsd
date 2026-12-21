@@ -33,6 +33,10 @@ below turns on. Plain `goplsd mcp` gives an agent the whole gopls tool set and
 uses about as much memory as one shared gopls daemon (4.9% less when we
 measured it).
 
+**Already using `gopls mcp`?** [Move your AI clients to goplsd](docs/ai-clients.md)
+with one command for many projects. The guide covers the current source
+build, workspace selection, recovery and rollback.
+
 ## Try it in two minutes
 
 This example uses the released v0.1.0 bundle and its private backend.
