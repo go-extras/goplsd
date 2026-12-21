@@ -1,9 +1,9 @@
-name: Check Kubernetes package loader costs
+name: Measure tailscale attachment and memory on Linux
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Inspect startup phases
+        description: Exercise the engine
         type: boolean
         default: true
 
@@ -12,39 +12,57 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare list and tidy calls
+    name: Compare ${{ matrix.arm }} for tailscale
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    container:
+      image: golang@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 342
     strategy:
       fail-fast: false
       matrix:
-        arm: [standalone]
+        arm: [identical-memory, diverged-memory]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
       ARM: ${{ matrix.arm }}
     steps:
+      - name: Require the calibrated Debian C toolchain
+        run: |
+          set -euo pipefail
+          test "$(cc -dumpfullversion)" = 12.2.0
+          if ! command -v python3 >/dev/null || ! command -v ps >/dev/null; then
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 procps
+          fi
+          dpkg-query -W gcc gcc-12 libc6-dev binutils python3 git make
+          for path in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.fork" "$GITHUB_WORKSPACE/.driver"; do
+            git config --file "$RUNNER_TEMP/source.gitconfig" --add safe.directory "$path"
+          done
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/source.gitconfig" >>"$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 504aa3019f2a0e519fbc04d98ccf21f25944862e
+          ref: c2a05cea7d3262ac7052d9d9a76bc6cbf05e4980
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
           persist-credentials: false
-          ref: 45c186f717a81e8cc383e8e782dcdbbe187e5936
+          ref: 65078cf2cb86ed5090c74832e0fb2fd66ec5f2c5
           path: .fork
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Time the broker and engine startup phases
+      - name: Build the pinned broker and its standalone archive
         run: |
           set -euo pipefail
           umask 077
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = 504aa3019f2a0e519fbc04d98ccf21f25944862e
-          test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
+          test "$(git rev-parse HEAD)" = c2a05cea7d3262ac7052d9d9a76bc6cbf05e4980
+          test "$(git -C .fork rev-parse HEAD)" = 65078cf2cb86ed5090c74832e0fb2fd66ec5f2c5
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
           from pathlib import Path, PurePosixPath
@@ -89,120 +107,122 @@ jobs:
                       json.dump({"Version": version, "Time": stamp}, f)
                   print(module, version, len(entries))
 
-          packages(".fork","45c186f717a81e8cc383e8e782dcdbbe187e5936",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
+          packages(".fork","65078cf2cb86ed5090c74832e0fb2fd66ec5f2c5",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
           PY
+          go version
+          echo "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9  $(go env GOROOT)/bin/go" | sha256sum -c -
           make private-backend
+          echo "59cc6f80d5b6de9073d1d1e62f68ac493b423d07295b1e457011f8e56da42c3e  .tools/private-gopls/gopls" | sha256sum -c -
+          echo "8e3c8807f96b895611e4fe769e16dabda411f1eb6e050869e69cfaff40d829d5  .tools/private-gopls/gopls.manifest.json" | sha256sum -c -
           export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
-          go mod vendor
-          python3 -B - <<'PY'
-          from pathlib import Path
-          import json,re
-          wdir=Path.cwd()
-          vendor="vendor/golang.org/x/tools/gopls/internal/"
-          covered=set()
-          def traced(rel,header,tag,expr='',inject=''):
-              p=Path(rel)
-              if p.parent not in covered:
-                  package=re.search(r'^package (\w+)',p.read_text(),re.M)[1]
-                  helper='''package '''+package+'''
-          import ("os";"fmt";"time";"path/filepath")
-          var phaseTrace21,_ = os.OpenFile('''+json.dumps(str(wdir)+"/meter.tsv")+''',os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600)
-          func phaseStart21(tag string, key any) func() {
-           t:=time.Now()
-           return func(){
-            end:=time.Now()
-            dur:=end.Sub(t)
-            if dur>=time.Millisecond || tag[0]=='!'{
-             fmt.Fprintf(phaseTrace21,"%d\\t%d\\t%s\\t%s\\n",t.UnixMilli(),dur.Milliseconds(),tag,filepath.Base(fmt.Sprint(key)))
-            }
-           }
-          }
-          '''
-                  p.with_name("phase_probe21.go").write_text(helper); covered.add(p.parent)
-              s=p.read_text()
-              i=s.index(header);assert s.count(header)==1
-              i=s.index('{\n',i)+2
-              p.write_text(s[:i]+'defer phaseStart21("'+tag+'",'+(expr or '"-"')+')()\n'+inject+s[i:])
-          traced(vendor+'cache/initial_list.go','func (s *Snapshot) loadPackages(','pkgs','cfg.Dir')
-          traced(vendor+'cache/load.go','func (s *Snapshot) load(','load','s.view.root')
-          traced(vendor+'cache/view.go','func (s *Snapshot) initialize(','view','s.view.root')
-          traced(vendor+'cache/snapshot.go','func (s *Snapshot) preloadFiles(','preload','s.view.root')
-          traced(vendor+'cache/check.go','func (s *Snapshot) getPackageHandles(','handles','s.view.root')
-          traced(vendor+'server/diagnostics.go','func (s *server) diagnoseSnapshot(','diag','s.keeper')
-          traced(vendor+'server/general.go','func (s *server) addFolders(','folders','s.keeper')
-          traced(vendor+'cache/snapshot.go','func (s *Snapshot) PackageDiagnostics(','pkgdiag','s.view.root')
-          traced('internal/service/editor.go','func (s *Service) forwardEditor(','service')
-          traced('internal/service/routing.go','func (s *Service) resolveForAttach(','resolve')
-          traced('internal/service/routing.go','func (s *Service) checkResolution(','check')
-          traced('internal/workspace/resolve.go','func (r *Resolver) resolve(','workspace')
-          traced('internal/workspace/revalidate.go','func (r *Resolver) Revalidate(','revalidate')
-          traced('internal/watch/change_source.go','func NewChangeSource(','arm')
-          traced('internal/watch/scan.go','func Scan(','inventory')
-          traced('internal/watch/scan.go','func scanConfigured(','scan')
-          traced('internal/editor/session.go','func (s *session) start(','session')
-          traced('internal/editor/session.go','func (s *session) forwardInitialize(','forward')
-          traced('internal/editor/state.go','func (s *session) prepareInitialize(','prepare')
-          traced('internal/editor/state.go','func (s *session) observeRefresh(','refresh')
-          traced('internal/engine/editor.go','func (f *Factory) OpenEditor(','engine')
-          traced('internal/engine/editor.go','func (u *editorUpstream) RenewBuildInputs(','inputs')
-          traced('internal/engine/source_verifier_unix.go','func (v *sourceVerifier) verifyAll(','verification','root')
-          traced('internal/engine/source_verifier_unix.go','func directoryDigest(','directory','scope.path')
-          traced('vendor/golang.org/x/tools/internal/gocommand/invoke.go','func runCmdContext(','go','cmd.Args[1]', '''if len(cmd.Args)>1 && (cmd.Args[1]=="list"||cmd.Args[1]=="mod"){
-            if _,e:=os.Stat('''+json.dumps(str(wdir/'gc400'))+''');e==nil{ cmd.Env=append(cmd.Environ(),"GOGC=400") }
-            if _,e:=os.Stat('''+json.dumps(str(wdir/'cpu2'))+''');e==nil{ cmd.Env=append(cmd.Environ(),"GOMAXPROCS=2") }
-          }
-          defer func(){
-           if ps:=cmd.ProcessState;ps!=nil{
-            label:=cmd.Args[1]
-            for _,arg:=range cmd.Args[2:]{
-             if arg=="tidy"||arg=="why"||arg=="-compiled=true"||arg=="-compiled=false"{label+=":"+arg}
-            }
-            fmt.Fprintf(phaseTrace21,"%d\\t%d\\t!GoCPU\\t%s\\n",time.Now().UnixMilli(),(ps.SystemTime()+ps.UserTime()).Milliseconds(), label)
-           }
-          }()
-          ''')
-          PY
-          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd" ./cmd/goplsd
+          w="$RUNNER_TEMP"
+          mv .fork "$w/source"
+          test -z "$(git status --porcelain)"
+          python3 -B scripts/release.py build --version v0.0.0-team.c2a05cea7d32 --engine --output "$w/dist" >"$w/info.json"
           go mod verify
-          git diff --exit-code -- go.mod go.sum
-          df -h "$RUNNER_TEMP"
-      - name: Prepare the pinned Kubernetes checkout and independent oracle
+          archive=$(realpath "$w"/dist/*linux_amd64.zip)
+          digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+          python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
+          {
+            echo "archive=$archive"
+            echo "digest=$digest"
+            echo "candidate=$(git rev-parse HEAD)"
+          } >>"$GITHUB_ENV"
+          echo "archive $digest"
+          echo "407d309be0a914a827e374d8145d322e5e083b13ed4807f265519a6a9ddf3f60  $archive" | sha256sum -c -
+          echo "be69240bbcd4ee8f5f72e868998e829de1c9ba56d5fa93ded4ddfd2a5a903173  $w/engine/bin/goplsd" | sha256sum -c -
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
+          path: .driver
+      - name: Prepare the pinned tailscale checkout and independent oracle
         run: |
           set -euo pipefail
           umask 077
           sdk="$(go env GOROOT)/bin/go"
           w="$RUNNER_TEMP"
-          python3 -B scripts/scale_steady_mix.py manifest kubernetes --output "$w/kubernetes.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
-          python3 -B scripts/shared_index_oracle.py prepare kubernetes --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle kubernetes --go "$sdk" --prepared "$w/fixture" --backend "$PWD/.tools/private-gopls/gopls" --backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          cd .driver
+          test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
+          python3 -B scripts/scale_steady_mix.py manifest tailscale --output "$w/tailscale.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          python3 -B scripts/shared_index_oracle.py prepare tailscale --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle tailscale --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          echo "818d5b305c20ccfabd8813a25b9d7ab5676a106d3cae064728520debdeb138f7  $w/answer.json" | sha256sum -c -
           df -h "$w"
-      - name: Record the first verified definition and references
+      - name: Check the real saved-file workload with paired load and cache controls
+        working-directory: .driver
         run: |
           set -euo pipefail
           umask 077
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
-          for trial in a gc cpugc cpu cpu2only both gcagain z; do
-            echo "Variant $trial"
-            rm -f -- meter.tsv gc400 cpu2
-            case "$trial" in
-              gc|gcagain) touch gc400 ;;
-              cpu|cpu2only) touch cpu2 ;;
-              cpugc|both) touch gc400 cpu2 ;;
-              *) : ;;
+          be="$GITHUB_WORKSPACE/.tools/private-gopls"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          echo "A11 Linux reference cohort on a dedicated GitHub runner. Preflight load1 at most 1.0."
+          nproc; cat /proc/loadavg; df -h "$w"
+          mkdir "$w/cells"
+          common=(tailscale --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
+          checked=(--candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json")
+          case "$ARM" in
+            diverged-*) state=diverged ;;
+            identical-*) state=identical ;;
+            *) exit 2 ;;
+          esac
+          run_group() {
+            local name="$1" count="$2" mode="$3" timing="$4"
+            local -a config=() report=()
+            local status=0
+            case "$mode" in
+              mem|control)
+                if [[ "$mode" == mem ]];then
+                  config=(--arms shared-gopls shared-engine --rounds 8)
+                else
+                  config=(--arms independent-gopls --rounds 8)
+                fi
+                if [[ "$timing" == cold ]];then config+=(--cold-build-cache); fi ;;
+              *) exit 3 ;;
             esac
-            python3 -Bu scripts/scale_indexed_mcp.py kubernetes --go "$sdk" --prepared "$w/fixture" --broker "$w/goplsd" --backend "$PWD/.tools/private-gopls/gopls" --manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --oracle "$w/answer.json" --arms shared-engine --contexts 2 --scenarios saved --extended --rounds 8 --repeats 1 --worktree-state identical --output "$w/$trial.json"
-            python3 -B - "$w/$trial.json" <<'PY'
-          import json,sys,collections
-          [row]=json.load(open(sys.argv[1]))["observations"]
-          assert row["complete"]
-          calls=collections.defaultdict(list)
-          for line in open("meter.tsv"):
-              start,delta,key,label=line.rstrip("\n").split("\t",3)
-              if key=="!GoCPU" or key in ("pkgs","diag","load","session"):
-                  calls[label if key=="!GoCPU" else key].append(int(delta))
-          print("PROBE",sys.argv[1].split("/")[-1],round(row["attachCPUSeconds"],3),round(row["peakPSSBytes"]/2**20),[round(q["firstCorrectMs"]) for q in row["initial"]],{k:[len(l),sum(l),max(l)] for k,l in calls.items()})
+            local output="$w/cells/$name"
+            date -u; echo "Begin $name"
+            python3 -Bu scripts/scale_indexed_mcp.py "${common[@]}" --contexts "$count" --worktree-state "$state" "${config[@]}" --output "$output.json" || {
+              python3 -B -c 'import json,sys; print([(k,str(v)[:192]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$output.json"
+              return 1
+            }
+            sha256sum "$output.json"
+            if [[ "$mode" == control ]];then
+              python3 -B - "$output.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          assert len(r["observations"]) == 5
+          assert all(a["arm"]=="independent-gopls" and a["complete"] is True and a["referenceLoadBefore"][0]<=1 for a in r["observations"])
+          print("Five independent controls complete")
           PY
+              return
+            fi
+            python3 -B scripts/scale_engine_navigation_report.py "$output.json" "${checked[@]}" --contexts "$count" "${report[@]}" --output "$output-summary.json" || status=$?
+            test "$status" -le 1
+            python3 -B - "$output-summary.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          assert len(r["trials"]) == 5 and r["cellsExpected"]==r["cellsCompleted"]==10
+          assert not r["failedCells"] and not r["blockedCells"]
+          print("Verification",r["status"],r["fixture"]["corpus"],r["cellsCompleted"],r["observationSHA256"])
+          PY
+          }
+          for count in 1 5; do
+            run_group "mem-tailscale-$state-warm-$count" "$count" mem warm
+            run_group "control-tailscale-$state-warm-$count" "$count" control warm
           done
+      - name: Save the paired observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tailscale-${{ matrix.arm }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/cells/*.json
+            ${{ runner.temp }}/answer.json
+            ${{ runner.temp }}/dist/*.zip
+            .tools/private-gopls/gopls.manifest.json
