@@ -1492,6 +1492,9 @@ again.
   a timeout, a closed stream or a capacity eviction fails the run. Hybrid
   navigation that never falls back exercises native work only through
   `go_diagnostics`.
+- If recovery cannot reattach an agent, the ledger records the original
+  refusal. A tool call with no attached client fails as unsent and triggers
+  recovery for later events. A closed stream still counts as a crash.
 - A worker that falls behind may finish its events up to 15 minutes after the
   window. A planned event that never ran, or a client thread that died, fails
   the schedule gate.
