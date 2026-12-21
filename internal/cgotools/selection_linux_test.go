@@ -315,7 +315,12 @@ func TestCompilerSearchBeyondPrivateBuild(t *testing.T) {
 	})
 	command := []string{"/usr/bin/gcc"}
 	proof := func() *compilerSelection {
-		s := &compilerSelection{work: work, driver: command[0], journal: journal.Name(), lookups: map[string]lookupState{}}
+		// Model the search retained after capture. GCC keeps its driver
+		// requirements in the lookup set, so this test needs no tool probe.
+		s := &compilerSelection{
+			work: work, driver: command[0], journal: journal.Name(),
+			plan: &compilerSearch{}, lookups: map[string]lookupState{},
+		}
 		for _, header := range []string{"b001/x.h", "b001/../../optional.h", "b001/../../link/../included.h", "b001/../b002/other.h"} {
 			if !s.pinCandidate(loc + "/" + header) {
 				t.Fatalf("pinning %s failed", header)
