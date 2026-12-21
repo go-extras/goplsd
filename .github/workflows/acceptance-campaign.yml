@@ -160,7 +160,43 @@ jobs:
 
 
           PY
-          go build -trimpath -o "$RUNNER_TEMP/goplsd" ./cmd/goplsd
+          mkdir "$RUNNER_TEMP/base548" "$RUNNER_TEMP/patched548-base" "$RUNNER_TEMP/patched548-typed" "$RUNNER_TEMP/patched548-closed"
+          cp -R cmd internal "$RUNNER_TEMP/base548/"
+          go mod vendor
+          python3 -B - <<'PY'
+          from pathlib import Path
+          def edit(path, old, new):
+              p=Path(path);s=p.read_text();assert s.count(old)==1, (p,old);p.write_text(s.replace(old,new))
+          pass
+          PY
+          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd-base" ./cmd/goplsd
+          mv cmd internal "$RUNNER_TEMP/patched548-base/"
+          mv "$RUNNER_TEMP/base548/cmd" "$RUNNER_TEMP/base548/internal" .
+          mv vendor "$RUNNER_TEMP/patched548-base/"
+          cp -R cmd internal "$RUNNER_TEMP/base548/"
+          go mod vendor
+          python3 -B - <<'PY'
+          from pathlib import Path
+          def edit(path, old, new):
+              p=Path(path);s=p.read_text();assert s.count(old)==1, (p,old);p.write_text(s.replace(old,new))
+          edit("vendor/golang.org/x/tools/gopls/internal/cache/check.go", "registerSharedCore(ph.sharedKey, p.pkg, ph.shareRoot, b.complete)\n\t\t}", "registerSharedCore(ph.sharedKey, p.pkg, ph.shareRoot, b.complete)\n\t\t}\n\t\tif share && !ph.isOpen {\n\t\t\tb.parseCache.releaseDependencyFiles(p.pkg.compiledGoFiles)\n\t\t}")
+          PY
+          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd-typed" ./cmd/goplsd
+          mv cmd internal "$RUNNER_TEMP/patched548-typed/"
+          mv "$RUNNER_TEMP/base548/cmd" "$RUNNER_TEMP/base548/internal" .
+          mv vendor "$RUNNER_TEMP/patched548-typed/"
+          cp -R cmd internal "$RUNNER_TEMP/base548/"
+          go mod vendor
+          python3 -B - <<'PY'
+          from pathlib import Path
+          def edit(path, old, new):
+              p=Path(path);s=p.read_text();assert s.count(old)==1, (p,old);p.write_text(s.replace(old,new))
+          edit("vendor/golang.org/x/tools/gopls/internal/cache/check.go", "registerSharedCore(ph.sharedKey, p.pkg, ph.shareRoot, b.complete)\n\t\t}", "registerSharedCore(ph.sharedKey, p.pkg, ph.shareRoot, b.complete)\n\t\t}\n\t\tif sharing.enabled.Load() && !ph.isOpen {\n\t\t\tb.parseCache.releaseDependencyFiles(p.pkg.compiledGoFiles)\n\t\t}")
+          PY
+          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd-closed" ./cmd/goplsd
+          mv cmd internal "$RUNNER_TEMP/patched548-closed/"
+          mv "$RUNNER_TEMP/base548/cmd" "$RUNNER_TEMP/base548/internal" .
+          mv vendor "$RUNNER_TEMP/patched548-closed/"
           go mod verify
           git diff --exit-code -- go.mod go.sum
           df -h "$RUNNER_TEMP"
@@ -182,19 +218,22 @@ jobs:
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
           export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
-          for state in diverged identical; do
+          for v in base typed closed;do
+            echo "Test $v"
+          for state in diverged; do
             mkdir "$w/heap"
             echo "Diagnostic only. Heap recording begins after the last normal sample on $state worktrees."
-            python3 -Bu scripts/scale_indexed_mcp.py tailscale --go "$sdk" --prepared "$w/fixture" --broker "$w/goplsd" --backend "$PWD/.tools/private-gopls/gopls" --manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --oracle "$w/answer.json" --arms shared-engine --contexts 10 --scenarios saved --extended --rounds 8 --repeats 1 --worktree-state "$state" --output "$w/$state.json" || {
-              python3 -B -c 'import json,sys; print([(k,str(v)[:198]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$w/$state.json"
+            python3 -Bu scripts/scale_indexed_mcp.py tailscale --go "$sdk" --prepared "$w/fixture" --broker "$w/goplsd-$v" --backend "$PWD/.tools/private-gopls/gopls" --manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --oracle "$w/answer.json" --arms shared-engine --contexts 10 --scenarios saved --extended --rounds 8 --repeats 1 --worktree-state "$state" --output "$w/$state-$v.json" || {
+              python3 -B -c 'import json,sys; print([(k,str(v)[:198]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$w/$state-$v.json"
               exit 1
             }
             cat "$w/heap/stats"
-            for point in live released;do
-              echo "$point $state"
-              go tool pprof -top -nodecount=15 -unit=MB -inuse_space "$w/goplsd" "$w/heap/$point.heap"
-              go tool pprof -top -nodecount=18 -unit=MB -cum -inuse_space "$w/goplsd" "$w/heap/$point.heap"
-            done
-
-            mv "$w/heap" "$w/heap-$state"
+            python3 -B - "$w/$state-$v.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))["observations"][-1]
+          stats=r["engine"]["work"]
+          print("sampled",round(r["steadyPSSBytes"]/1048576),round(r["peakPSSBytes"]/1048576),"MiB cpu",round(r["attachCPUSeconds"],1), "attach",[round(o["firstCorrectMs"]) for o in r["initial"]],"warm",round(r['warmWallMs']),"work",stats)
+          PY
+            mv "$w/heap" "$w/heap-$state-$v"
+          done
           done
