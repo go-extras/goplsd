@@ -1,4 +1,4 @@
-name: Recheck x/tools attachments after releasing closed syntax trees
+name: Qualify x/tools with the default heap target on Apple silicon
 on:
   workflow_dispatch:
     inputs:
@@ -12,8 +12,8 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare x/tools worktrees
-    runs-on: ubuntu-26.04
+    name: Compare x/tools editor attachments
+    runs-on: macos-15
     timeout-minutes: 342
     strategy:
       fail-fast: false
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: c2a05cea7d3262ac7052d9d9a76bc6cbf05e4980
+          ref: 89ad92e5cb787848626ba66a6e3cd07311855217
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
@@ -42,9 +42,13 @@ jobs:
       - name: Build the pinned broker and its standalone archive
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
+          test "$(uname -m)" = arm64
+          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = c2a05cea7d3262ac7052d9d9a76bc6cbf05e4980
+          test "$(git rev-parse HEAD)" = 89ad92e5cb787848626ba66a6e3cd07311855217
           test "$(git -C .fork rev-parse HEAD)" = 65078cf2cb86ed5090c74832e0fb2fd66ec5f2c5
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
@@ -97,10 +101,12 @@ jobs:
           w="$RUNNER_TEMP"
           mv .fork "$w/source"
           test -z "$(git status --porcelain)"
-          python3 -B scripts/release.py build --version v0.0.0-team.c2a05cea7d32 --engine --output "$w/dist" >"$w/info.json"
+          python3 -B scripts/release.py build --version v0.0.0-team.89ad92e5cb78 --engine --output "$w/dist" >"$w/info.json"
           go mod verify
-          archive=$(realpath "$w"/dist/*linux_amd64.zip)
-          digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+          go vet -p 2 ./internal/service ./internal/cli
+          go test -p 2 -race ./internal/service -run 'Test(ServiceGC|.*SharedParallelism)' -count=3 -v
+          archive=$(realpath "$w"/dist/*darwin_arm64.zip)
+          digest="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
           python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
           {
             echo "archive=$archive"
@@ -108,9 +114,8 @@ jobs:
             echo "candidate=$(git rev-parse HEAD)"
           } >>"$GITHUB_ENV"
           echo "archive $digest"
-          sha256sum "$w/engine/bin/goplsd"
-          test "$digest" = 407d309be0a914a827e374d8145d322e5e083b13ed4807f265519a6a9ddf3f60
-          echo "be69240bbcd4ee8f5f72e868998e829de1c9ba56d5fa93ded4ddfd2a5a903173  $w/engine/bin/goplsd" | sha256sum -c -
+          shasum -a 256 "$w/engine/bin/goplsd"
+          cp "$archive" "$w/alternate.zip"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -119,6 +124,8 @@ jobs:
       - name: Prepare the pinned x-tools checkout and independent oracle
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
           sdk="$(go env GOROOT)/bin/go"
           w="$RUNNER_TEMP"
@@ -133,15 +140,37 @@ jobs:
         working-directory: .driver
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
           be="$GITHUB_WORKSPACE/.tools/private-gopls"
           export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
-          echo "A11 Linux reference cohort on a dedicated GitHub runner. Preflight load1 at most 1.0."
-          nproc; cat /proc/loadavg; df -h "$w"
+          echo "A11 physical footprint. Dedicated macOS arm64 host with preflight load1 at most 1.5."
+          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files; uptime; df -h "$w"
+          test "$candidate" = 89ad92e5cb787848626ba66a6e3cd07311855217
+          echo "$digest  $archive" | shasum -a 256 -c -
+          test -x "$w/engine/bin/goplsd"
+          # This job only runs on a disposable GitHub-hosted arm64 guest.
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$RUNNER_OS" = macOS
+          test "$(uname -m)" = arm64
+          orig=$(/usr/sbin/sysctl -n kern.maxfiles)
+          [[ "$orig" =~ ^[0-9]+$ ]]
+          if (( orig < 65536 )); then
+            restore_limit() {
+              sudo -n /usr/sbin/sysctl -w "kern.maxfiles=$orig"
+              test "$(/usr/sbin/sysctl -n kern.maxfiles)" = "$orig"
+            }
+            sudo -n /usr/sbin/sysctl -w kern.maxfiles=65536
+            trap restore_limit EXIT
+          fi
+          test "$(ulimit -Hn)" = 4096
+          /usr/sbin/sysctl kern.maxfiles kern.num_files
+          test "$(( $(/usr/sbin/sysctl -n kern.maxfiles) - $(/usr/sbin/sysctl -n kern.num_files) ))" -ge 50000
           mkdir "$w/cells"
-          common=(x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
+          common=(x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --repetitions 5 --max-reference-load1 1.5 --footprint-limit-gib 5)
           checked=(--candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json")
           case "$ARM" in
             diverged-*) state=diverged ;;
@@ -150,16 +179,9 @@ jobs:
           esac
           run_group() {
             local name="$1" count="$2" mode="$3" timing="$4"
-            local -a config=() report=()
+            local -a config=()
             local status=0
             case "$mode" in
-              batch)
-                config=(--arms indexed-batch shared-gopls --engine-batch --rounds 8)
-                report=(--indexed-corpus x-tools --linux-batch) ;;
-              single)
-                report=(--engine-single "$timing" --operation "$5" --rounds "$6")
-                config=(--arms indexed-mcp shared-gopls "${report[@]}")
-                report+=(--indexed-corpus x-tools) ;;
               mem|control)
                 if [[ "$mode" == mem ]];then
                   config=(--arms shared-gopls shared-engine --rounds 8)
@@ -171,22 +193,22 @@ jobs:
             esac
             local output="$w/cells/$name"
             date -u; echo "Begin $name"
-            python3 -Bu scripts/scale_indexed_mcp.py "${common[@]}" --contexts "$count" --worktree-state "$state" "${config[@]}" --output "$output.json" || {
+            python3 -Bu scripts/scale_agent_worktrees_darwin.py "${common[@]}" --contexts "$count" --worktree-state "$state" "${config[@]}" --output "$output.json" || {
               python3 -B -c 'import json,sys; print([(k,str(v)[:192]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$output.json"
               return 1
             }
-            sha256sum "$output.json"
+            shasum -a 256 "$output.json"
             if [[ "$mode" == control ]];then
               python3 -B - "$output.json" <<'PY'
           import json,sys
           r=json.load(open(sys.argv[1]))
           assert len(r["observations"]) == 5
-          assert all(a["arm"]=="independent-gopls" and a["complete"] is True and a["referenceLoadBefore"][0]<=1 for a in r["observations"])
+          assert all(a["mode"]=="independent-gopls" and "failure" not in a and a["agentClients"]==r["contexts"] and len(a["steady"])==5 and a["referenceLoadBefore"][0]<=1.5 for a in r["observations"])
           print("Five independent controls complete")
           PY
               return
             fi
-            python3 -B scripts/scale_engine_navigation_report.py "$output.json" "${checked[@]}" --contexts "$count" "${report[@]}" --output "$output-summary.json" || status=$?
+            python3 -B scripts/scale_engine_navigation_report.py "$output.json" "${checked[@]}" --contexts "$count" --output "$output-summary.json" || status=$?
             test "$status" -le 1
             python3 -B - "$output-summary.json" <<'PY'
           import json,sys
@@ -198,17 +220,17 @@ jobs:
           }
           case "$ARM" in
             *-memory)
-              run_group "mem-x-tools-$state-warm-10" 10 mem warm ;;
-            *-default|*-off)
-              setting="${ARM#*-}"
-              if [[ "$setting" == default ]]; then run_group "batch-x-tools-$state" 10 batch warm; fi
-              for depth in 1 8; do
-                for operation in definition references;do
-                  run_group "single-x-tools-$state-$operation-$depth-$setting" 10 single "$setting" "$operation" "$depth"
-                done
-              done ;;
+              for count in 1 5; do
+                run_group "mem-x-tools-$state-warm-$count" "$count" mem warm
+                run_group "control-x-tools-$state-warm-$count" "$count" control warm
+              done
+              run_group "mem-x-tools-$state-warm-10" 10 mem warm
+              run_group "mem-x-tools-$state-cold-10" 10 mem cold
+              run_group "control-x-tools-$state-warm-10" 10 control warm
+              run_group "control-x-tools-$state-cold-10" 10 control cold ;;
             *) exit 3 ;;
           esac
+          echo "All requested cells recorded: $ARM"
       - name: Save the paired observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
