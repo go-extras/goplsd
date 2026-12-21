@@ -50,8 +50,8 @@ func (r *Resolver) selectedLocalReplacements(ctx context.Context, profile Resolv
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	var paths []string
 	for count := 0; ; count++ {
-		var module listedModule
-		if err := decoder.Decode(&module); errors.Is(err, io.EOF) {
+		var listed listedModule
+		if err := decoder.Decode(&listed); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
 			return nil, failure(contract.CodeWorkspaceLoadFailed, err)
@@ -59,16 +59,16 @@ func (r *Resolver) selectedLocalReplacements(ctx context.Context, profile Resolv
 		if count >= 16384 {
 			return nil, failure(contract.CodeResourceExhausted, nil)
 		}
-		if module.Error != nil || module.Replace != nil && module.Replace.Error != nil {
+		if listed.Error != nil || listed.Replace != nil && listed.Replace.Error != nil {
 			return nil, failure(contract.CodeWorkspaceLoadFailed, errors.New("selected module graph is unavailable in the offline profile"))
 		}
-		if module.Replace == nil || module.Replace.Version != "" {
+		if listed.Replace == nil || listed.Replace.Version != "" {
 			continue
 		}
-		if !filepath.IsAbs(module.Replace.Dir) {
+		if !filepath.IsAbs(listed.Replace.Dir) {
 			return nil, failure(contract.CodeWorkspaceLoadFailed, errors.New("selected local replacement has no available directory"))
 		}
-		path, err := replacementDirectory("", module.Replace.Dir)
+		path, err := replacementDirectory("", listed.Replace.Dir)
 		if err != nil {
 			return nil, err
 		}
