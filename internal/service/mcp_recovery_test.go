@@ -85,3 +85,71 @@ func TestEngineMCPRecoversMissingWorkspaceChecksum(t *testing.T) {
 	c.Assert(status(true), qt.Contains, "attached")
 	c.Assert(call("go_workspace", map[string]any{}), qt.Contains, "example.test/restored")
 }
+
+// Loading the same workspace twice must not require new checksums just
+// because another project has cached an unused dependency's go.mod.
+func TestEngineMCPWorkspaceSurvivesCacheGrowth(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	t.Cleanup(cancel)
+	f := newEditorFixtureWith(t, ctx, manager.DefaultOptions(), editorFixtureSetup{embedded: true, sharing: true})
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	cache := t.TempDir()
+	work := filepath.Join(root, "go.work")
+	files := map[string]string{
+		"go.work":    "go 1.26.11\n\nuse ./app\n",
+		"app/go.mod": "module example.test/app\n\ngo 1.26.11\n\nrequire example.test/lib v1.0.0\nreplace example.test/lib => ../lib\n",
+		"app/app.go": "package app\nimport _ \"example.test/lib\"\n",
+		"lib/go.mod": "module example.test/lib\n\ngo 1.26.11\n\nrequire example.test/dependency v1.0.0\n",
+		"lib/lib.go": "package lib\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, name)
+		c.Assert(os.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
+	}
+	proxy := testmodule.Proxy(t, "example.test/dependency", nil)
+	open := func(dir string) *os.Root {
+		t.Helper()
+		base, err := os.OpenRoot(dir)
+		c.Assert(err, qt.IsNil)
+		t.Cleanup(func() { c.Check(base.Close(), qt.IsNil) })
+		return base
+	}
+	source, dest, checkout := open(proxy), open(cache), open(root)
+	cacheMetadata := func(suffix string) {
+		t.Helper()
+		name := filepath.Join("example.test", "dependency", "@v", testmodule.Version+suffix)
+		data, readErr := source.ReadFile(name)
+		c.Assert(readErr, qt.IsNil)
+		path := filepath.Join("cache", "download", name)
+		c.Assert(dest.MkdirAll(filepath.Dir(path), 0o700), qt.IsNil)
+		c.Assert(dest.WriteFile(path, data, 0o600), qt.IsNil)
+	}
+	cacheMetadata(".info")
+	reply := f.s.Control(ctx, Request{Version: ProtocolVersion, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none",
+		Profiles: map[string]project.Profile{"default": {GOWORK: work, CGO: "0", Env: map[string]string{"GOMODCACHE": cache}}}}})
+	c.Assert(reply.Error, qt.IsNil)
+	check := func() {
+		t.Helper()
+		client, closeClient := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: root, Multi: true})
+		defer closeClient()
+		res, callErr := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_workspace", Arguments: map[string]any{}})
+		c.Assert(callErr, qt.IsNil)
+		c.Assert(res.IsError, qt.IsFalse, qt.Commentf("%s", contentText(res)))
+		c.Assert(contentText(res), qt.Contains, "example.test/app")
+		for name, content := range files {
+			data, readErr := checkout.ReadFile(name)
+			c.Assert(readErr, qt.IsNil)
+			c.Assert(string(data), qt.Equals, content)
+		}
+		for _, name := range []string{"go.work.sum", "app/go.sum", "lib/go.sum"} {
+			_, statErr := checkout.Stat(name)
+			c.Assert(statErr, qt.ErrorIs, os.ErrNotExist)
+		}
+	}
+	check()
+	cacheMetadata(".mod")
+	check()
+}

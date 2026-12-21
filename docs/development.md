@@ -1747,10 +1747,11 @@ baseline. Because it tolerates package errors, the fill's patterns must
 then load with `go list -deps -test -pgo=off` and the profile's tags,
 without `-e`. Those patterns cover every package the oracles and the daemon
 load in A, so a missing module is BLOCKED here rather than in an oracle.
-goplsd lists the whole module graph only to select local replacements. The
-driver therefore runs `go list -m -json -e=false -mod=readonly all` first,
-with goplsd's flags, only when `go.work` or a member `go.mod` declares a
-local replacement. The result records those files, whether the listing
+For local replacements the resolver queries the SDK's selected graph.
+In workspace mode it usually requests metadata only for the declared
+module prefixes. The fixture driver keeps the broader
+`go list -m -json -e=false -mod=readonly all` preflight whenever `go.work`
+or a member `go.mod` declares a local replacement. The result records those files, whether the listing
 ran, the digest of `go.work.sum`, and the step that wrote it.
 
 The workspace oracles and edit oracles for A read the filled union cache.

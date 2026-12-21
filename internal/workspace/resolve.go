@@ -195,13 +195,13 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		return Context{}, failure(contract.CodeWorkspaceLoadFailed, errors.New("workspace repeats a module directory"))
 	}
 	seenModules := map[string]string{}
-	hasLocalReplacements := false
+	var replacementModules []string
 	// replacementPaths are the directories that go.work and go.mod name for
 	// local replacements, selected or not.
 	var replacementPaths []string
 	for _, replacement := range workspaceReplacements {
 		if replacement.New.Version == "" {
-			hasLocalReplacements = true
+			replacementModules = append(replacementModules, replacement.Old.Path)
 			path := filepath.FromSlash(replacement.New.Path)
 			if !filepath.IsAbs(path) {
 				path = filepath.Join(workspaceDirectory, path)
@@ -238,7 +238,7 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		auxiliaryPaths = append(auxiliaryPaths, filepath.Join(moduleRoot, "go.sum"))
 		for _, replacement := range module.Replace {
 			if replacement.New.Version == "" {
-				hasLocalReplacements = true
+				replacementModules = append(replacementModules, replacement.Old.Path)
 				path := filepath.FromSlash(replacement.New.Path)
 				if !filepath.IsAbs(path) {
 					path = filepath.Join(moduleRoot, path)
@@ -277,8 +277,8 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 			resolved.VendorRoot = vendor
 			resolved.SourceRoots = append(resolved.SourceRoots, vendor)
 		}
-	} else if hasLocalReplacements {
-		localReplacements, err = r.selectedLocalReplacements(ctx, resolved.Profile, root)
+	} else if len(replacementModules) > 0 {
+		localReplacements, err = r.selectedLocalReplacements(ctx, resolved.Profile, root, replacementModules)
 		if err != nil {
 			return Context{}, err
 		}
@@ -299,11 +299,11 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		resolved.ConfigurationFiles = append(resolved.ConfigurationFiles, goMod)
 		auxiliaryPaths = append(auxiliaryPaths, filepath.Join(path, "go.sum"))
 	}
-	if hasLocalReplacements && moduleMode != "vendor" {
+	if len(replacementModules) > 0 && moduleMode != "vendor" {
 		// The first query discovers declarations whose paths were not known in
 		// advance. Once their digests are pinned, repeat selection inside the
 		// before/final-digest interval to reject a graph changed by that gap.
-		again, err := r.selectedLocalReplacements(ctx, resolved.Profile, root)
+		again, err := r.selectedLocalReplacements(ctx, resolved.Profile, root, replacementModules)
 		if err != nil {
 			return Context{}, failure(contract.CodeNotReady, err)
 		}

@@ -618,6 +618,13 @@ command needs to add a checksum, attachment reports `workspace_checksum_missing`
 and leaves the original file alone. Restore the required checksums with your
 usual project tooling and retry.
 
+When a workspace declares local replacements, the resolver asks the Go SDK
+which of those modules the build selects. It uses a module pattern for each
+replacement path so that caching unrelated modules for another project does
+not trigger a checksum update. The patterns also match nested modules under
+the same prefix. For unusual paths or an oversized argument list, the resolver
+uses the full module listing. Both queries keep the same read-only guard.
+
 The managed runtime uses `fileWatcher: off`; the broker owns watch registrations
 and disk observation. Explicitly enabling gopls's server-side watcher is rejected
 by the qualified policy. See the reproduced lifecycle findings in the patch
