@@ -82,7 +82,90 @@ class BoundaryReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing reference host load"):
             report.reference_load_gate(raw, rows, 1)
 
-    def check_qualification(self, corpus):
+    def test_attached_saves_have_separate_evidence(self):
+        self.check_qualification("x-tools", attached=True)
+
+    def verify_saves(self, raw, oracle, backend, source, candidate, package, state, samples):
+        edits = boundary.attached_worktree
+        path = oracle.with_name("editor.json")
+        selections = {s: boundary.scale.semantic_digest(s) for s in edits.STATES}
+        plan = dict(format=1, fixture=raw["fixture"], tools=raw["tools"], oracleSHA256=raw["oracleSHA256"],
+                    file=edits.changed_file(source).as_posix(), selectionSHA256=selections,
+                    positions=[{"line": i, "character": 0} for i in (0, 1)],
+                    sourceSHA256={s: str(i) * 64 for i, s in enumerate(edits.STATES)},
+                    affectedPackages={"body": ["p"], "api": ["p", "q"]})
+        boundary.scale.dump(path, plan)
+        raw.update(format=3, scenarios=list(edits.CASES), settleSeconds=1,
+                   editOracleSHA256=boundary.scale.digest(path), editHarnessSHA256="a" * 64,
+                   maxReferenceLoad1Before=1.5)
+
+        def reply(key):
+            return {"selectionSHA256": selections[key], "pairs": samples(len(source["queries"])),
+                    "selectionMs": 10, "firstCorrectMs": 12, "elapsedMs": 20}
+
+        rows = [r for r in raw["observations"] if r["scenario"] != "identical"]
+        raw["observations"] = rows
+        for row in rows:
+            case = row["scenario"]
+            row.update(attached=reply("identical"), referenceLoadBefore=[1, 2, 3])
+            if row["serviceBefore"]:
+                row.update(serviceBefore=state(11), serviceAfter=state(11))
+            row["boundary"]["added"] = None
+            if case == "ten-only":
+                row["scenario"] = edits.CONTROL
+            else:
+                row["scenario"] = "attached-" + case
+                row["boundary"]["saved"] = reply(case)
+
+        def check(**updates):
+            return report.qualify(raw, oracle, backend, candidate,
+                                  **dict(package, edit_oracle=path, **updates))
+
+        verdict = check()
+        self.assertEqual(verdict["status"], "PASS")
+        self.assertEqual(verdict["cellsCompleted"], 30)
+        self.assertEqual(verdict["workload"], "attached-edits")
+        self.assertEqual(verdict["incrementalCPUGates"], {})
+        self.assertEqual(verdict["firstCorrectAnswerGates"], {})
+        self.assertEqual(verdict["affectedPackages"], plan["affectedPackages"])
+        self.assertEqual(len(verdict["editComparisons"]), 10)
+        values = verdict["editComparisons"][0]["cells"][raw["arms"][0]]
+        self.assertEqual(values, dict(idleCPUSeconds=1, saveCPUSeconds=4, incrementalCPUSeconds=3,
+                                      firstCorrectMs=12))
+        # A noisy control produces a signed difference, never a speedup.
+        with patch.dict(rows[0]["boundary"], cpuAfterSeconds=19, cpuSeconds=9):
+            self.assertEqual(check()["editComparisons"][0]["cells"][raw["arms"][0]]["incrementalCPUSeconds"], -5)
+        with patch.dict(raw, observations=rows[:-1]):
+            self.assertEqual(check()["status"], "BLOCKED")
+        with patch.dict(rows[0], complete=False, failure="lost session"):
+            failed = check()
+            self.assertEqual(failed["status"], "FAIL")
+            self.assertIsNone(failed["editComparisons"][0]["cells"][raw["arms"][0]]["incrementalCPUSeconds"])
+
+        with self.assertRaisesRegex(ValueError, "standalone archive"):
+            report.qualify(raw, oracle, backend, candidate, edit_oracle=path)
+        with self.assertRaisesRegex(ValueError, "running broker"):
+            report.qualify(raw, oracle, backend, candidate, **package)
+        for obj, change in (
+            (raw, dict(editOracleSHA256="f" * 64)),
+            (raw, dict(settleSeconds=2)),
+            (raw, dict(observations=rows[:1] + rows)),
+            (rows[0], dict(serviceBefore=state(10))),
+            (rows[2]["serviceAfter"], dict(brokerSHA256="a" * 64)),
+            (rows[3], dict(referenceLoadBefore=[2, 1, 1])),
+            (rows[0]["boundary"], dict(saved=reply("body"))),
+            (rows[1]["boundary"], dict(added=reply("body"))),
+            (rows[1]["attached"], dict(selectionSHA256=selections["body"])),
+            (rows[1]["boundary"]["saved"], dict(selectionSHA256=selections["identical"])),
+            (rows[1]["boundary"]["saved"], dict(firstCorrectMs=1)),
+            (rows[1]["boundary"]["saved"], dict(elapsedMs=1800)),
+            (rows[4]["boundary"]["saved"]["pairs"][0], dict(answerSHA256="f" * 64)),
+            (rows[4]["boundary"]["background"][1], dict(answerSHA256="f" * 64)),
+        ):
+            with self.subTest(field=next(iter(change))), patch.dict(obj, change), self.assertRaises(ValueError):
+                check()
+
+    def check_qualification(self, corpus, *, attached=False):
         archive, _, manifest = self.package()
         candidate = manifest["revision"]
         broker = manifest["files"]["bin/goplsd"]["sha256"]
@@ -160,6 +243,8 @@ class BoundaryReportTests(unittest.TestCase):
             workspace = corpus == "kubernetes"
             raw["workspace"] = workspace
             raw["profile"] = dict(raw["profile"])
+            if attached:
+                return self.verify_saves(raw, oracle, backend, source, candidate, package, state, samples)
             if workspace:
                 del raw["profile"]["GOWORK"]
             with patch.dict(raw, workspace=not workspace), self.assertRaisesRegex(ValueError, "workspace"):

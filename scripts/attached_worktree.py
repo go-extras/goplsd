@@ -2,13 +2,13 @@
 
 from contextlib import contextmanager
 import hashlib
-import os
 import re
 from pathlib import Path
 import tempfile
 import time
 
 from acceptance_verdict import require
+import engine_corpus_budget
 import oracle_test_scope
 import scale
 import scale_indexed_mcp as benchmark
@@ -53,7 +53,9 @@ def positions(data):
     # a shared prefix, even when one version inserts a complete line.
     result = []
     for state in STATES[1:]:
-        prefix = os.path.commonprefix([data["identical"].decode(), data[state].decode()])
+        clean, edited = data["identical"].decode(), data[state].decode()
+        end = next((i for i, (a, b) in enumerate(zip(clean, edited)) if a != b), min(len(clean), len(edited)))
+        prefix = clean[:end]
         line = prefix.rsplit("\n", 1)[-1]
         result.append({"line": prefix.count("\n"), "character": len(line.encode("utf-16-le")) // 2})
     return result
@@ -117,10 +119,12 @@ def validate(plan, identity):
     require({k: plan[k] for k in identity} == identity, "different attached edit or oracle")
     checks = plan["selectionSHA256"]
     require(set(checks) == set(STATES) and all(isinstance(v, str) and re.fullmatch(r"[a-f0-9]{64}", v) for v in checks.values())
-            and all(checks[state] != checks["identical"] for state in STATES[1:]),
+            and len(set(checks.values())) == len(STATES),
             "the editor probes cannot distinguish a stale document")
     affected = plan["affectedPackages"]
-    require(len(affected["body"]) == 1 and affected["body"][0] in affected["api"]
+    require(isinstance(affected["body"], list) and isinstance(affected["api"], list)
+            and all(isinstance(name, str) and name for name in affected["api"])
+            and len(affected["body"]) == 1 and affected["body"][0] in affected["api"]
             and affected["api"] == sorted(set(affected["api"])), "invalid package closure")
 
 
@@ -194,3 +198,58 @@ class Edit:
             return verify(state, started)
 
         return initial, save
+
+
+def checked_plan(path, raw, fixture):
+    plan = scale.read_manifest(path)
+    require(scale.digest(path) == raw["editOracleSHA256"] and raw["settleSeconds"] == 1 and type(raw["settleSeconds"]) is not bool
+            and re.fullmatch(r"[a-f0-9]{64}", raw["editHarnessSHA256"]), "different edit oracle or schedule")
+    validate(plan, {"format": 1, "fixture": raw["fixture"], "tools": raw["tools"],
+                    "oracleSHA256": raw["oracleSHA256"], "file": changed_file(fixture).as_posix()})
+    digests = plan["sourceSHA256"]
+    require(set(digests) == set(STATES) and len(set(digests.values())) == 3
+            and all(re.fullmatch(r"[a-f0-9]{64}", v) for v in digests.values()), "invalid saved source digests")
+    require(len(plan["positions"]) == 2 and all(
+        type(pos[k]) is int and pos[k] >= 0 for pos in plan["positions"] for k in ("line", "character")),
+        "invalid editor positions")
+    return plan
+
+
+def check_answers(plan, row, digests):
+    window = row["boundary"]
+    require(window["added"] is None, "the eleventh session must already be attached")
+
+    def verify(result, state):
+        require(result["selectionSHA256"] == plan["selectionSHA256"][state], "unverified buffer version")
+        require([q["answerSHA256"] for q in result["pairs"]] == digests[state], "wrong saved navigation")
+        # The selection request is a serial prerequisite for the two
+        # navigation pairs. It must fit inside the first-answer time.
+        require(result["selectionMs"] > 0, "missing editor selection time")
+        engine_corpus_budget.check_admission_timing(
+            dict(result, initializeMs=0, workspaceReadyMs=result["selectionMs"]), result["pairs"], result["elapsedMs"])
+
+    verify(row["attached"], "identical")
+    if row["scenario"] == CONTROL:
+        require("saved" not in window, "the attached control includes a save")
+    else:
+        verify(window["saved"], row["scenario"].removeprefix("attached-"))
+        require(window["saved"]["elapsedMs"] <= window["elapsedMs"], "save duration exceeds its window")
+
+
+def comparisons(rows, arms, repetitions):
+    """Report signed differences even when subtracting a noisy control."""
+    windows = {(r["scenario"], r["arm"], r["repeat"]): r["boundary"] for r in rows if r["complete"]}
+    result = []
+    for case in EDITS:
+        for i in repetitions:
+            observed = {}
+            for arm in arms:
+                control = windows.get((CONTROL, arm, i))
+                change = windows.get((case, arm, i))
+                idle = control["cpuSeconds"] if control else None
+                cpu = change["cpuSeconds"] if change else None
+                observed[arm] = {"idleCPUSeconds": idle, "saveCPUSeconds": cpu,
+                                 "incrementalCPUSeconds": cpu - idle if control and change else None,
+                                 "firstCorrectMs": change["saved"]["firstCorrectMs"] if change else None}
+            result.append({"scenario": case, "repeat": i, "cells": observed})
+    return result
