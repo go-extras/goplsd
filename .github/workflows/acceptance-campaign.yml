@@ -1,9 +1,9 @@
-name: Diagnose the first Kubernetes attachment
+name: Inspect resident memory in Tailscale worktrees
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Inspect startup phases
+        description: Inspect standalone engine memory
         type: boolean
         default: true
 
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   diagnose:
-    name: Measure the first Kubernetes LSP session
+    name: Compare heap profiles after navigation
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
@@ -27,24 +27,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: a0c73030da67272db105068720455b247b9fbb42
+          ref: 09b45cee29c6afce0ebc5de28224d33707103bb8
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
           persist-credentials: false
-          ref: 45c186f717a81e8cc383e8e782dcdbbe187e5936
+          ref: b7e31ca36071c7798ecb161ab7c28e275d062f9c
           path: .fork
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Time the broker and engine startup phases
+      - name: Build a local broker with a post-sampling heap hook
         run: |
           set -euo pipefail
           umask 077
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = a0c73030da67272db105068720455b247b9fbb42
-          test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
+          test "$(git rev-parse HEAD)" = 09b45cee29c6afce0ebc5de28224d33707103bb8
+          test "$(git -C .fork rev-parse HEAD)" = b7e31ca36071c7798ecb161ab7c28e275d062f9c
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
           from pathlib import Path, PurePosixPath
@@ -89,110 +89,167 @@ jobs:
                       json.dump({"Version": version, "Time": stamp}, f)
                   print(module, version, len(entries))
 
-          packages(".fork","45c186f717a81e8cc383e8e782dcdbbe187e5936",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
+          packages(".fork","b7e31ca36071c7798ecb161ab7c28e275d062f9c",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
           PY
           make private-backend
           export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
+          cat >cmd/goplsd/memory_linux.go <<'ENDGO'
+          package main
+
+          import (
+           "fmt"
+           "os"
+           "runtime"
+           "runtime/debug"
+           "runtime/pprof"
+           "time"
+
+           "github.com/go-extras/goplsd/internal/engine"
+          )
+
+          func watchHeap(root string) {
+           log,err:=os.Create(root+"/stats")
+           if err!=nil { panic(err) }
+           defer log.Close()
+           sample:=func(stage string) {
+            var m runtime.MemStats
+            runtime.ReadMemStats(&m)
+            fmt.Fprintf(log,"%s heap=%dMiB goal=%dMiB idle=%dMiB released=%dMiB stacks=%dMiB GC=%d alloc=%dMiB\n",
+              stage,m.HeapAlloc>>20,m.NextGC>>20,m.HeapIdle>>20,m.HeapReleased>>20,m.StackInuse>>20,m.NumGC,m.TotalAlloc>>20)
+           }
+           for {
+            if _,err:=os.Stat(root+"/after-steady"); err==nil { break }
+            time.Sleep(250*time.Millisecond)
+           }
+           sample("sampled")
+           for _,phase:=range []string{"live","released"} {
+             if phase=="released" { engine.ReleaseIdleMemory() }
+             runtime.GC()
+             runtime.GC()
+             debug.FreeOSMemory()
+             sample(phase)
+             p,err:=os.Create(root+"/"+phase+".heap")
+             if err!=nil { panic(err) }
+             if err:=pprof.WriteHeapProfile(p);err!=nil {panic(err)}
+             if err:=p.Close();err!=nil{panic(err)}
+           }
+           if err:=os.WriteFile(root+"/done",nil,0600);err!=nil{panic(err)}
+          }
+
+          ENDGO
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import json,os,sys
+          src=Path("cmd/goplsd")
+          work=Path(os.environ["RUNNER_TEMP"])/"heap"
+          def edit(path, line, changed):
+              code=path.read_text()
+              assert code.count(line)==1, line
+              path.write_text(code.replace(line,changed))
+          edit(src/"main.go","runtime.MemProfileRate = 0","runtime.MemProfileRate = 256 << 10\n\t\tgo watchHeap("+json.dumps(str(work))+")")
+          p=Path("scripts/scale_indexed_mcp.py")
+          sample='                        row["steady"], row["steadyPSSBytes"] = shared.steady(args, tree)'
+          edit(p,sample,sample+'''
+                                  diag_root = Path('''+repr(str(work))+''')
+                                  (diag_root / "after-steady").touch(exist_ok=False)
+                                  for attempt in range(600):
+                                      if (diag_root / "done").exists(): break
+                                      time.sleep(.2)
+                                  else: raise TimeoutError("no diagnostic heap")
+                                  print("Diagnostic PSS before sampling",row["steadyPSSBytes"])''')
+
+
+          PY
+          mkdir "$RUNNER_TEMP/base548" "$RUNNER_TEMP/patched548-base" "$RUNNER_TEMP/patched548-economy" "$RUNNER_TEMP/patched548-release" "$RUNNER_TEMP/patched548-lower"
+          cp -R cmd internal "$RUNNER_TEMP/base548/"
           go mod vendor
           python3 -B - <<'PY'
           from pathlib import Path
-          import json,re
-          wdir=Path.cwd()
-          vendor="vendor/golang.org/x/tools/gopls/internal/"
-          covered=set()
-          def traced(rel,header,tag,expr='',inject=''):
-              p=Path(rel)
-              if p.parent not in covered:
-                  package=re.search(r'^package (\w+)',p.read_text(),re.M)[1]
-                  helper='''package '''+package+'''
-          import ("os";"fmt";"time";"path/filepath")
-          var phaseTrace21,_ = os.OpenFile('''+json.dumps(str(wdir)+"/meter.tsv")+''',os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600)
-          func phaseStart21(tag string, key any) func() {
-           t:=time.Now()
-           return func(){
-            end:=time.Now()
-            dur:=end.Sub(t)
-            if dur>=time.Millisecond || tag[0]=='!'{
-             fmt.Fprintf(phaseTrace21,"%d\\t%d\\t%s\\t%s\\n",t.UnixMilli(),dur.Milliseconds(),tag,filepath.Base(fmt.Sprint(key)))
-            }
-           }
-          }
-          '''
-                  p.with_name("phase_probe21.go").write_text(helper); covered.add(p.parent)
-              s=p.read_text()
-              i=s.index(header);assert s.count(header)==1
-              i=s.index('{\n',i)+2
-              p.write_text(s[:i]+'defer phaseStart21("'+tag+'",'+(expr or '"-"')+')()\n'+inject+s[i:])
-          traced(vendor+'cache/initial_list.go','func (s *Snapshot) loadPackages(','pkgs','cfg.Dir')
-          traced(vendor+'cache/load.go','func (s *Snapshot) load(','load','s.view.root')
-          traced(vendor+'cache/view.go','func (s *Snapshot) initialize(','view','s.view.root')
-          traced(vendor+'cache/snapshot.go','func (s *Snapshot) preloadFiles(','preload','s.view.root')
-          traced(vendor+'cache/check.go','func (s *Snapshot) getPackageHandles(','handles','s.view.root')
-          traced(vendor+'server/diagnostics.go','func (s *server) diagnoseSnapshot(','diag','s.keeper')
-          traced(vendor+'server/general.go','func (s *server) addFolders(','folders','s.keeper')
-          traced(vendor+'cache/snapshot.go','func (s *Snapshot) PackageDiagnostics(','pkgdiag','s.view.root')
-          traced('internal/service/editor.go','func (s *Service) forwardEditor(','service')
-          traced('internal/service/routing.go','func (s *Service) resolveForAttach(','resolve')
-          traced('internal/service/routing.go','func (s *Service) checkResolution(','check')
-          traced('internal/workspace/resolve.go','func (r *Resolver) resolve(','workspace')
-          traced('internal/workspace/revalidate.go','func (r *Resolver) Revalidate(','revalidate')
-          traced('internal/watch/change_source.go','func NewChangeSource(','arm')
-          traced('internal/watch/scan.go','func Scan(','inventory')
-          traced('internal/watch/scan.go','func scanConfigured(','scan')
-          traced('internal/editor/session.go','func (s *session) start(','session')
-          traced('internal/editor/session.go','func (s *session) forwardInitialize(','forward')
-          traced('internal/editor/state.go','func (s *session) prepareInitialize(','prepare')
-          traced('internal/editor/state.go','func (s *session) observeRefresh(','refresh')
-          traced('internal/engine/editor.go','func (f *Factory) OpenEditor(','engine')
-          traced('internal/engine/editor.go','func (u *editorUpstream) RenewBuildInputs(','inputs')
-          traced('internal/engine/source_verifier_unix.go','func (v *sourceVerifier) verifyAll(','verification','root')
-          traced('internal/engine/source_verifier_unix.go','func directoryDigest(','directory','scope.path')
-          p=Path("internal/editor/session.go")
-          s=p.read_text()
-          a="defer phaseStart21(\"session\",\"-\")()"
-          assert s.count(a)==1
-          p.write_text(s.replace(a,a+'''
-              prof,_:=os550.Create('''+json.dumps(str(wdir)+"/start.cpu")+''')
-              if prof!=nil&&pprof550.StartCPUProfile(prof)==nil{
-                defer prof.Close()
-                defer pprof550.StopCPUProfile()
-              }''').replace('import (','import (\n os550 "os"\n pprof550 "runtime/pprof"',1))
-
-
+          def edit(path, old, new):
+              p=Path(path);s=p.read_text();assert s.count(old)==1, (p,old);p.write_text(s.replace(old,new))
+          pass
           PY
-          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd" ./cmd/goplsd
+          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd-base" ./cmd/goplsd
+          mv cmd internal "$RUNNER_TEMP/patched548-base/"
+          mv "$RUNNER_TEMP/base548/cmd" "$RUNNER_TEMP/base548/internal" .
+          mv vendor "$RUNNER_TEMP/patched548-base/"
+          cp -R cmd internal "$RUNNER_TEMP/base548/"
+          go mod vendor
+          python3 -B - <<'PY'
+          from pathlib import Path
+          def edit(path, old, new):
+              p=Path(path);s=p.read_text();assert s.count(old)==1, (p,old);p.write_text(s.replace(old,new))
+          edit("cmd/goplsd/memory_linux.go","os.Create(root+\"/stats\")","os.OpenFile(root+\"/stats\",os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600)")
+          edit("cmd/goplsd/memory_linux.go", "func watchHeap(root string) {", "import \"runtime/metrics\"\nfunc examineHeap(root string) {\n s:=[]metrics.Sample{{Name:\"/gc/heap/allocs:bytes\"},{Name:\"/memory/classes/heap/free:bytes\"},{Name:\"/gc/heap/live:bytes\"},{Name:\"/memory/classes/heap/objects:bytes\"},{Name:\"/memory/classes/heap/unused:bytes\"}}\n var last,base uint64\n var release time.Time\n var quiet int\n for {\n   time.Sleep(time.Second)\n   metrics.Read(s)\n   alloc,free,live,used:=s[0].Value.Uint64(),s[1].Value.Uint64(),s[2].Value.Uint64(),s[3].Value.Uint64()\n   if alloc-last > 8<<20 { quiet=0 } else { quiet++ }\n   last=alloc\n   if quiet<2||time.Since(release)<15*time.Second||alloc-base<512<<20||free+used<live+512<<20{continue}\n   started:=time.Now()\n   debug.FreeOSMemory()\n   metrics.Read(s)\n   p,err:=os.OpenFile(root+\"/stats\",os.O_APPEND|os.O_WRONLY,0600); if err!=nil { return }; fmt.Fprintf(p,\"pressure free=%d live=%d objects=%d waste=%d afterFree=%d afterLive=%d time=%s\\n\",free>>20,live>>20,used>>20,s[4].Value.Uint64()>>20,s[1].Value.Uint64()>>20,s[2].Value.Uint64()>>20,time.Since(started))\n   p.Close();base=alloc\n   release=time.Now()\n }\n}\nfunc watchHeap(root string) {\n go examineHeap(root)")
+          PY
+          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd-economy" ./cmd/goplsd
+          mv cmd internal "$RUNNER_TEMP/patched548-economy/"
+          mv "$RUNNER_TEMP/base548/cmd" "$RUNNER_TEMP/base548/internal" .
+          mv vendor "$RUNNER_TEMP/patched548-economy/"
+          cp -R cmd internal "$RUNNER_TEMP/base548/"
+          go mod vendor
+          python3 -B - <<'PY'
+          from pathlib import Path
+          def edit(path, old, new):
+              p=Path(path);s=p.read_text();assert s.count(old)==1, (p,old);p.write_text(s.replace(old,new))
+          edit("vendor/golang.org/x/tools/gopls/internal/cache/check.go", "registerSharedCore(ph.sharedKey, p.pkg, ph.shareRoot, b.complete)\n\t\t}", "registerSharedCore(ph.sharedKey, p.pkg, ph.shareRoot, b.complete)\n\t\t}\n\t\tif share && !ph.isOpen {\n\t\t\tb.parseCache.releaseDependencyFiles(p.pkg.compiledGoFiles)\n\t\t}")
+          edit("cmd/goplsd/memory_linux.go","os.Create(root+\"/stats\")","os.OpenFile(root+\"/stats\",os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600)")
+          edit("cmd/goplsd/memory_linux.go", "func watchHeap(root string) {", "import \"runtime/metrics\"\nfunc examineHeap(root string) {\n s:=[]metrics.Sample{{Name:\"/gc/heap/allocs:bytes\"},{Name:\"/memory/classes/heap/free:bytes\"},{Name:\"/gc/heap/live:bytes\"},{Name:\"/memory/classes/heap/objects:bytes\"},{Name:\"/memory/classes/heap/unused:bytes\"}}\n var last,base uint64\n var release time.Time\n var quiet int\n for {\n   time.Sleep(time.Second)\n   metrics.Read(s)\n   alloc,free,live,used:=s[0].Value.Uint64(),s[1].Value.Uint64(),s[2].Value.Uint64(),s[3].Value.Uint64()\n   if alloc-last > 8<<20 { quiet=0 } else { quiet++ }\n   last=alloc\n   if quiet<2||time.Since(release)<15*time.Second||alloc-base<512<<20||free+used<live+512<<20{continue}\n   started:=time.Now()\n   debug.FreeOSMemory()\n   metrics.Read(s)\n   p,err:=os.OpenFile(root+\"/stats\",os.O_APPEND|os.O_WRONLY,0600); if err!=nil { return }; fmt.Fprintf(p,\"pressure free=%d live=%d objects=%d waste=%d afterFree=%d afterLive=%d time=%s\\n\",free>>20,live>>20,used>>20,s[4].Value.Uint64()>>20,s[1].Value.Uint64()>>20,s[2].Value.Uint64()>>20,time.Since(started))\n   p.Close();base=alloc\n   release=time.Now()\n }\n}\nfunc watchHeap(root string) {\n go examineHeap(root)")
+          PY
+          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd-release" ./cmd/goplsd
+          mv cmd internal "$RUNNER_TEMP/patched548-release/"
+          mv "$RUNNER_TEMP/base548/cmd" "$RUNNER_TEMP/base548/internal" .
+          mv vendor "$RUNNER_TEMP/patched548-release/"
+          cp -R cmd internal "$RUNNER_TEMP/base548/"
+          go mod vendor
+          python3 -B - <<'PY'
+          from pathlib import Path
+          def edit(path, old, new):
+              p=Path(path);s=p.read_text();assert s.count(old)==1, (p,old);p.write_text(s.replace(old,new))
+          edit("vendor/golang.org/x/tools/gopls/internal/cache/check.go", "registerSharedCore(ph.sharedKey, p.pkg, ph.shareRoot, b.complete)\n\t\t}", "registerSharedCore(ph.sharedKey, p.pkg, ph.shareRoot, b.complete)\n\t\t}\n\t\tif share && !ph.isOpen {\n\t\t\tb.parseCache.releaseDependencyFiles(p.pkg.compiledGoFiles)\n\t\t}")
+          edit("internal/service/production_engine.go", 'if runtime.GOOS == "darwin" {', 'if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {')
+          PY
+          go build -mod=vendor -trimpath -o "$RUNNER_TEMP/goplsd-lower" ./cmd/goplsd
+          mv cmd internal "$RUNNER_TEMP/patched548-lower/"
+          mv "$RUNNER_TEMP/base548/cmd" "$RUNNER_TEMP/base548/internal" .
+          mv vendor "$RUNNER_TEMP/patched548-lower/"
           go mod verify
           git diff --exit-code -- go.mod go.sum
           df -h "$RUNNER_TEMP"
-      - name: Prepare the pinned Kubernetes checkout and independent oracle
+      - name: Prepare the pinned Tailscale checkout and independent oracle
         run: |
           set -euo pipefail
           umask 077
           sdk="$(go env GOROOT)/bin/go"
           w="$RUNNER_TEMP"
-          python3 -B scripts/scale_steady_mix.py manifest kubernetes --output "$w/kubernetes.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
-          python3 -B scripts/shared_index_oracle.py prepare kubernetes --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle kubernetes --go "$sdk" --prepared "$w/fixture" --backend "$PWD/.tools/private-gopls/gopls" --backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          python3 -B scripts/scale_steady_mix.py manifest tailscale --output "$w/tailscale.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          python3 -B scripts/shared_index_oracle.py prepare tailscale --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle tailscale --go "$sdk" --prepared "$w/fixture" --backend "$PWD/.tools/private-gopls/gopls" --backend-manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
           df -h "$w"
-      - name: Record the first verified definition and references
+      - name: Profile live memory after all ten clients finish their queries
         run: |
           set -euo pipefail
           umask 077
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
-          python3 -Bu scripts/scale_indexed_mcp.py kubernetes --go "$sdk" --prepared "$w/fixture" --broker "$w/goplsd" --backend "$PWD/.tools/private-gopls/gopls" --manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --oracle "$w/answer.json" --arms shared-engine --contexts 1 --scenarios saved --extended --rounds 8 --repeats 1 --worktree-state identical --output "$w/nav.json"
-          python3 -B - "$w/nav.json" <<'PY'
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          for v in base economy release lower;do
+            echo "Test $v"
+          for state in diverged; do
+            mkdir "$w/heap"
+            echo "Diagnostic only. Examining the allocation rate during normal navigation on $state worktrees."
+            python3 -Bu scripts/scale_indexed_mcp.py tailscale --go "$sdk" --prepared "$w/fixture" --broker "$w/goplsd-$v" --backend "$PWD/.tools/private-gopls/gopls" --manifest "$PWD/.tools/private-gopls/gopls.manifest.json" --oracle "$w/answer.json" --arms shared-engine --contexts 10 --scenarios saved --extended --rounds 8 --repeats 1 --worktree-state "$state" --output "$w/$state-$v.json" || {
+              python3 -B -c 'import json,sys; print([(k,str(v)[:198]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$w/$state-$v.json"
+              exit 1
+            }
+            cat "$w/heap/stats"
+            python3 -B - "$w/$state-$v.json" <<'PY'
           import json,sys
-          row=json.load(open(sys.argv[1]))['observations'][-1]
-          d=row['initial'][0]
-          print("Kubernetes", row["complete"], [round(d[k]) for k in ("initializeMs", "workspaceReadyMs", "firstCorrectMs")])
-          spans=sorted((int(start),int(delta),key) for start,delta,key,_ in (l.split("\t",3) for l in open("meter.tsv")))
-          origin=spans[0][0]
-          for start,delta,key in spans:
-           if delta >= 20 or key in ("inventory","inputs","engine","service","workspace","resolve","revalidate","check","arm"):
-            print('phase',start-origin,delta,key)
+          r=json.load(open(sys.argv[1]))["observations"][-1]
+          stats=r["engine"]["work"]
+          print("sampled",round(r["steadyPSSBytes"]/1048576),round(r["peakPSSBytes"]/1048576),"MiB cpu",round(r["attachCPUSeconds"],1), "attach",[round(o["firstCorrectMs"]) for o in r["initial"]],"warm",round(r['warmWallMs']),"work",stats)
           PY
-          go tool pprof -unit ms -top -nodecount=15 "$w/goplsd" start.cpu
-          go tool pprof -unit ms -top -cum -nodecount=30 "$w/goplsd" start.cpu
+            mv "$w/heap" "$w/heap-$state-$v"
+          done
+          done
