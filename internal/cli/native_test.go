@@ -209,6 +209,11 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 		c.Assert(json.Valid([]byte(line)), qt.IsTrue)
 	}
 	invoke("support")
+	if len(backendArgs) == 0 {
+		t.Run("automatic", func(t *testing.T) {
+			exerciseAutomaticCLI(t, ctx, runtimeDir, goPath)
+		})
+	}
 }
 
 func seedNativeCLIModuleCache(t *testing.T, ctx context.Context, goPath, root string) {

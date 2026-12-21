@@ -109,6 +109,78 @@ A failure after registry replacement also retains the published result;
 failed. Do not retry that operation using its old revision: read current state
 first. These outcomes are visible in both JSON and human-readable CLI output.
 
+## Automatic project selection
+
+For a client that starts in a trusted checkout, use the same local command
+in every repository. Start the service first. The launcher registers a
+missing project on its first use.
+
+```sh
+goplsd mcp --auto-project --multi --resilient
+```
+
+The launcher resolves its own startup directory before reading any MCP
+messages. It selects a containing `go.work` or the nearest `go.mod`, stopping
+at a Git checkout boundary, the home directory or the filesystem root.
+If the active profile sets `gowork` to `off`, automatic mode selects the
+nearest module. Otherwise, when a workspace leaves out the launch module,
+the launcher declines to select the other members. This also applies when
+`go.work` and `go.mod` share a directory.
+When started at a checkout root with neither file, it can select one
+unambiguous module or workspace in an immediate child. This check reads
+at most 257 entries and declines directories with more than 256. It skips
+hidden directories, nested checkouts, `node_modules`, `vendor` and `testdata`.
+Start in the intended module if you have several. A later `cd` in a shell
+does not move the connection.
+
+Automatic registrations persist under `project list` with discovery set to
+`none`. A linked worktree covered by a Git registration uses that project's
+profile. If discovery cannot establish a linked worktree's owner, the
+launcher leaves it unregistered. With `--multi` the broker tools remain
+available. Check `project list` and Git discovery before reconnecting.
+The launcher preserves existing registrations and never takes
+registration paths from a tool call or the MCP roots list. With `--multi`
+and no clear choice, use `goplsd_contexts` and `goplsd_dispatch` to select
+an existing context. With [`--resilient`](#keep-the-connection-open-during-a-load-failure),
+call `goplsd_workspace_status` for the reason a selected project did not
+load. Without `--multi`, ambiguous or absent projects stop
+the launcher. For a fixed project or a nondefault profile, use an explicit
+selection instead of `--auto-project`.
+
+### Optional public dependency preparation
+
+The service operates offline. To let the **local launcher** populate a
+cold module cache on startup, add a separate flag and use the same Go SDK
+and cache settings as the service.
+
+```sh
+goplsd mcp --auto-project --multi --resilient --prepare-public --go /absolute/path/to/go
+```
+
+Only enable this for trusted projects whose public dependency names and
+versions may be sent to `proxy.golang.org`. Configure `GOPRIVATE` first.
+The launcher consults Go's effective `GOPRIVATE`, `GONOPROXY` and `GONOSUMDB`
+settings, including those from `go env -w`. Service startup captures
+the SDK's cache paths before it sets `GOENV=off` for analysis. Use the
+same `GOMODCACHE` for the launcher and the service. After changing cache
+paths, restart the foreground service or run `daemon update` for a managed
+installation. Inconclusive checkout discovery disables public preparation.
+The launcher considers requirements with both archive and `go.mod` hashes
+in `go.sum` or `go.work.sum`. It downloads at most 128 missing modules in
+a private temporary module, verifies both checksums, and allows one minute.
+There is no direct VCS fallback. The launcher never runs a download in your
+checkout. Remote requests cannot trigger another preparation.
+
+Preparation skips workspace members, replacements, vendored projects,
+unrecognized hosts and profiles with custom cache or privacy settings.
+The supported public hosts are `github.com`, `golang.org`, `google.golang.org`,
+`gopkg.in`, `go.opentelemetry.io`, `go.uber.org`, `charm.land`, `modernc.org`,
+`go.mongodb.org`, `k8s.io`, `sigs.k8s.io`, `mvdan.cc`, `honnef.co` and
+`cloud.google.com`. If preparation fails, the launcher reports the problem
+on stderr and tries the original project offline. Run `goplsd doctor --root
+/absolute/path/to/repo` for the load verdict. Use your normal project
+workflow for private, unavailable or unpinned dependencies.
+
 ## MCP launcher
 
 Configure an MCP client with a command and arguments:
