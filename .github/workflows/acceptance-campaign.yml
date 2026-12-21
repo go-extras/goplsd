@@ -1,4 +1,4 @@
-name: Cold Linux cgo sessions
+name: Count compiler observations for go-ethereum
 on:
   workflow_dispatch:
     inputs:
@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   diagnose:
-    name: Check both profiles through hybrid and LSP
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    name: Inspect Clang action groups on the ckzg profile
+    runs-on: macos-15
+    timeout-minutes: 58
     strategy:
       fail-fast: false
       matrix:
@@ -27,69 +27,218 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 480bcff1befe310521ed6bf29611c47a38dbaf35
+          ref: 961ea1f46c08b183cc9cc8668b51dd7541b6718c
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             patches/gopls-v0.24.0-private-mcp.patch
-      - name: Build and verify the submitted tree
+      - name: Build the diagnostic with aggregate counters
         run: |
-          test "$(git rev-parse HEAD)" = 480bcff1befe310521ed6bf29611c47a38dbaf35
+          test "$(git rev-parse HEAD)" = 961ea1f46c08b183cc9cc8668b51dd7541b6718c
           test -z "$(git status --porcelain)"
           mkdir "$RUNNER_TEMP/diagnostics"
           make private-backend
+          python3 -B - <<'PY'
+          import os,json
+          from pathlib import Path
+          src=Path("internal/cgotools")
+          p=src/"compiler.go"
+          s=p.read_text()
+          needle='return compilerJournal.verify(ctx, directory, func(root *os.Root, names []string) (bool, error) {'
+          assert s.count(needle)==1
+          p.write_text(s.replace(needle,needle+'\n profile33(ctx, root, names, compiler, workDir)'))
+          (src/"scan_local_darwin.go").write_text((src/"selection_headers_linux.go").read_text())
+          go=r'''package cgotools
+
+          import (
+           "context"
+           "crypto/sha256"
+           "encoding/json"
+           "os"
+           "path/filepath"
+           "strings"
+           "sync"
+
+           "github.com/go-extras/goplsd/internal/safefs"
+          )
+
+          var takeProfile33 sync.Once
+
+          func profile33(ctx context.Context, root *os.Root, names, compiler []string, work string) {
+           if len(names)<40{return}
+           takeProfile33.Do(func(){
+            type facts struct{ ok, dirs, macro, has, vol, rel, tokens, compound, nonzero bool; n int }
+            files:=map[string]facts{}
+            sources:=map[string]bool{}
+            counts:=map[string]int{}
+            flagCounts:=map[string]int{}
+            groups:=map[string]map[[32]byte]int{}
+            observe:=func(category string,v any) {
+             data,_:=json.Marshal(v)
+             if groups[category]==nil {groups[category]=map[[32]byte]int{}}
+             groups[category][sha256.Sum256(data)]++
+            }
+            inspect:=func(b []byte) facts{
+             f:=facts{nonzero:len(b)>0}
+             src:=string(b)
+             f.has=strings.Contains(src,"__has_include")||strings.Contains(src,"__has_embed")
+             f.compound=strings.Contains(src,"##")
+             f.tokens=strings.Contains(src,"__is_target")||strings.Contains(src,"__building_module")
+             for _,token:=range []string{"__DATE__","__TIME__","__TIMESTAMP__"} { f.vol=f.vol||strings.Contains(src,token) }
+             if requests:=scanHeaderRequests(b);requests!=nil{
+              f.ok=true
+              for _,h:=range requests.names{
+               f.n++
+               f.dirs=f.dirs||strings.Contains(h.name,"/")
+               f.macro=f.macro||h.macro
+               f.rel=f.rel||strings.Contains(h.name,"..")||strings.HasPrefix(h.name,"/")
+              }
+             }
+             return f
+            }
+            for _,n:=range names{
+              var c compilerCall
+              data,_,err:=safefs.ReadFile(ctx,root,n,maxCompilerRecord)
+              if err!=nil||json.Unmarshal(data,&c)!=nil{counts["read-error"]++;continue}
+              counts["all"]++
+              if c.Link{ counts["link"]++;continue }
+              if c.Assembly!=nil||c.Fortran!=nil{counts["object"]++;continue}
+              if c.Preprocessed==nil||c.Preprocessed.Status!=0||!c.clangC(compiler) {counts["failed-or-other"]++;continue}
+              counts["clang"]++
+              observe("directory",c.Dir);observe("toolset",c.DriverTools)
+              observe("env",c.Environment)
+              opts,_:=dependencyFlags(c.Args,work)
+              observe("opts",opts)
+              observe("optsDirInput",[]any{c.Dir,opts,c.Input})
+              observe("optsDirSrcInput",[]any{c.Dir,opts,c.source(),c.Input})
+              observe("deps",c.Dependencies)
+              observe("generated",c.Generated)
+              if len(c.Generated)>0{counts["generated"]++}
+              for _,arg:=range opts{
+               if strings.HasPrefix(arg,"-"){
+                short:="other-flag"
+                for _,f:=range []string{"-D","-I","-fno-","-isystem","-isysroot","-O","-g","-W","-F","-m","-f","-arch","-pthread","-pipe","-x","-std","-U","-include","-B","-nostdinc","-iquote","-imacros"} {if strings.HasPrefix(arg,f) {short=f;break}}
+                flagCounts[short]++
+               }
+              }
+              cat:="named"
+              piece:=[]facts{}
+              if !c.namedSource(work) {cat="preamble";piece=append(piece,inspect(c.Input)); if c.source()=="-"{cat="stdin"} }
+              counts[cat]++
+              for _,g:=range c.Generated{ piece=append(piece,inspect(g.Data)); dir,_:=goWorkPath(g.Name);observe("privateTree",dir);observe("privateSubtree",filepath.Dir(g.Name)) }
+              for _,file:=range c.Dependencies{
+               if file.Physical==""{counts["missing"]++;piece=append(piece,facts{});continue}
+               if file.Path!=file.Physical{counts["noncanonical"]++}
+               if _,ok:=files[file.Physical]; !ok{
+                 b,err:=os.ReadFile(file.Physical)
+                 if err!=nil||sha256.Sum256(b)!=file.Digest{counts["read-failed"]++;files[file.Physical]=facts{};continue}
+                 files[file.Physical]=inspect(b)
+               }
+               piece=append(piece,files[file.Physical])
+               sources[file.Path]=true
+              }
+              totals:=facts{ok:true}
+              for _,f:=range piece{
+               totals.ok=totals.ok&&f.ok
+               totals.n+=f.n
+               totals.dirs=totals.dirs||f.dirs
+               totals.rel=totals.rel||f.rel
+               totals.macro=totals.macro||f.macro
+               totals.has=totals.has||f.has
+               totals.vol=totals.vol||f.vol
+               totals.tokens=totals.tokens||f.tokens
+               totals.compound=totals.compound||f.compound
+              }
+              for k,v:=range map[string]bool{"parseable":totals.ok,"macro":totals.macro,"has":totals.has,"volatile":totals.vol,"traversal":totals.rel,"simple":totals.ok&&!totals.macro&&!totals.rel&&!totals.has&&!totals.vol,"no-include":totals.ok&&totals.n==0&&!totals.has,"compound":totals.compound,"no-deps":len(c.Dependencies)==0,"tokens":totals.tokens,"dirs":totals.dirs} { if v{counts[k]++;counts[cat+"-"+k]++} }
+            }
+            counts["paths"]=len(sources)
+            for _,f:=range files{if !f.ok{counts["unreadable-header"]++}}
+            for k,g:=range groups{ counts["distinct-"+k]=len(g);for _,v:=range g{ counts["largest-"+k]=max(counts["largest-"+k],v) } }
+            body,_:=json.Marshal([]map[string]int{counts,flagCounts})
+            _=os.WriteFile(__REPORT__,body,0600)
+           })
+          }
+          '''
+          (src/"summary_darwin.go").write_text(go.replace('__REPORT__', json.dumps(os.path.join(os.environ['RUNNER_TEMP'],'groups.json'))))
+          PY
+          gofmt -w internal/cgotools/{compiler,scan_local_darwin,summary_darwin}.go
+          git add internal/cgotools/
+          git -c user.name="Measurement" -c user.email="measurement@localhost.invalid" commit -m "Count action types in an isolated measurement"
           options=(--backend "$PWD/.tools/private-gopls/gopls")
           if [ "$ARM" = standalone ]; then options=(--engine); fi
           python3 scripts/release.py build --version v0.0.0-proof "${options[@]}" \
             --output "$RUNNER_TEMP/diagnostics" > "$RUNNER_TEMP/diag.json"
-      - name: Check startup, application cancellation and ordinary request deadlines
+      - name: Replay a cold go-ethereum hybrid definition with default service limits
         run: |
-          set -euo pipefail
-          helper="$RUNNER_TEMP/adapter"
-          go build -p 2 -o "$helper" ./cmd/goplsd
-          export GOPLSD_TEST_CGO_ADAPTER="$helper"
-          go test -race -v -p 2 -count=1 -run '^Test(CanceledAttachKeepsOtherClients|EditorInitialized.*|EditorBacklogLongerThanTheRequestTimeout|EditorAnswersCallbacksWhileOverlayFenceIsBlocked|EngineHybridCgoPreparesKeeperAtStartup|EngineHybridKeepsIndexAndBorrowsOnDemand)$' ./internal/editor ./internal/service | tee "$RUNNER_TEMP/recheck"
-          for test in CanceledAttachKeepsOtherClients EditorInitializedUsesRemainingStartupTime EditorInitializedCannotRestartStartupClock EditorBacklogLongerThanTheRequestTimeout EditorAnswersCallbacksWhileOverlayFenceIsBlocked EngineHybridCgoPreparesKeeperAtStartup EngineHybridKeepsIndexAndBorrowsOnDemand;do
-            grep -q "^--- PASS: Test$test " "$RUNNER_TEMP/recheck"
-          done
-      - name: Replay both Linux cgo profiles with service defaults
-        run: |
-          set -euo pipefail
-          git diff --exit-code HEAD
-          python3 -Bu - <<'PY'
-          import json,os,subprocess,sys,time
+          set -eu
+          git diff --exit-code HEAD -- internal cmd
+          python3 -B - <<'PY'
           from pathlib import Path
+          path = Path("scripts/shared_index_oracle.py")
+          src = path.read_text()
+          only = 'args.service_request_timeout = replay_service_timeout(args, source["corpus"], spec)'
+          assert src.count(only) == 1
+          path.write_text(src.replace(only, "args.service_request_timeout = None"))
+          PY
+      - name: Collect diagnostics for the production default
+        run: |
+          python3 -u - <<'PY'
+          # Only used on the disposable macOS diagnostic branch. No release evidence.
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          import time
+
           package = Path(os.environ["RUNNER_TEMP"])
           meta = json.loads((package / "diag.json").read_text())
           archive = package / "diagnostics" / Path(meta["archive"]).name
           oracle = Path(".tools/private-gopls/gopls").resolve()
-          statuses = []
-          for profile in ("native-cgo-ckzg", "native-cgo"):
-              for frontend in ("lsp","hybrid"):
-                  out=package/("linux-"+profile+"-"+frontend)
-                  cmd=[sys.executable,"-u","scripts/shared_index_oracle.py","campaign-suite",
-                     "--archive",str(archive),"--sha256",meta["sha256"],"--output",str(out),
-                     "--profile","go-ethereum/"+profile,"--frontend",frontend,"--engine",
-                     "--oracle-backend",str(oracle),"--oracle-backend-manifest",str(oracle.with_suffix(".manifest.json"))]
-                  start=time.monotonic()
-                  print("Cold load",profile,frontend)
-                  run=subprocess.run(cmd)
-                  paths=list(out.rglob(frontend+"-replay.json"))
-                  if len(paths)!=1:
-                      print("Missing replay",run.returncode)
-                      for path in out.rglob("report.json"):
-                          report=json.loads(path.read_bytes())
-                          print(report.get("status"),str(report.get("reason") or "")[:120])
-                      statuses.append(False)
-                      continue
-                  c=json.loads(paths[0].read_bytes())
-                  operations=c.get("runtime",{}).get("operations",[])
-                  print("Replay",profile,frontend,c.get("status"),str(c.get('reason')or '')[:115],run.returncode,round(time.monotonic()-start))
-                  print("Times",[(e.get("operation"),round(e.get("elapsedMs")),e.get("status")) for e in operations])
-                  statuses.append(c.get("status")=="PASS" and run.returncode==0 and
-                                  not c.get("serviceRequestTimeoutSeconds") and not c.get("differences") and
-                                  c.get("runtime",{}).get("engineCheck",{}).get("engine")=="embedded" and len(operations)>=4)
-          assert statuses==[True]*4, statuses
+          out = package / "mac-probes"
+          cmd = [sys.executable, "-u", "scripts/shared_index_oracle.py", "campaign-suite",
+                 "--archive", str(archive), "--sha256", meta["sha256"],
+                 "--output", str(out), "--profile", "go-ethereum/native-cgo-ckzg", "--frontend", "hybrid"]
+          if os.environ["ARM"] == "standalone":
+              cmd.extend(["--engine", "--oracle-backend", str(oracle), "--oracle-backend-manifest", str(oracle.with_suffix(".manifest.json"))])
+          start = time.monotonic()
+          run = subprocess.Popen(cmd)
+          seen = set()
+          while True:
+              try:
+                  run.wait(timeout=15)
+              except subprocess.TimeoutExpired:
+                  pass
+              for path in sorted(out.rglob("*-replay.json")):
+                  if path not in seen:
+                      try:
+                          cell = json.loads(path.read_text())
+                      except (ValueError, OSError):
+                          continue
+                      seen.add(path)
+                      print("Replay", path.parent.name, path.name, cell.get("status"), cell.get("serviceRequestTimeoutSeconds"), round(time.monotonic()-start))
+              if run.returncode is not None:
+                  break
+          print("elapsed", round(time.monotonic()-start), "exit", run.returncode)
+          for path in sorted(out.rglob("*.json")):
+              if path.name not in ("oracle.json","report.json","preparation.json") and not path.name.endswith("-replay.json"):
+                  continue
+              record = json.loads(path.read_text())
+              print(path.parent.name,path.name,record.get("status"),str(record.get('reason') or '')[:95],record.get("serviceRequestTimeoutSeconds"))
+              for entry in record.get("runtime",{}).get("operations",[]):
+                  print(entry.get("operation"),round(entry.get("elapsedMs")),entry.get("status"))
+              for key,cell in record.get("cells",{}).items():
+                  print(key, cell.get("status"), str(cell.get("reason") or "")[:113])
+          counts, flags = json.loads((package / 'groups.json').read_text())
+          print('Recorded actions', json.dumps(counts,sort_keys=True))
+          print('Flag classes', json.dumps(flags,sort_keys=True))
+          [cell] = [json.loads(p.read_bytes()) for p in out.rglob("hybrid-replay.json")]
+          assert not cell.get("serviceRequestTimeoutSeconds")
+          assert cell["status"] in ("PASS", "FAIL")
+          print("Observed", cell["status"], "with the installed service defaults")
+          if run.returncode == 0:
+              assert cell["status"] == "PASS"
+          sys.exit(run.returncode)
           PY
