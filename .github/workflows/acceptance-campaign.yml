@@ -1,9 +1,9 @@
-name: Measure paired Linux verification of subtrees near links
+name: Check live saves in a Tailscale worktree
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Exercise the checkout scanner
+        description: Exercise the engine
         type: boolean
         default: true
 
@@ -12,120 +12,198 @@ permissions:
 
 jobs:
   diagnose:
-    name: Measure paired Linux verification of subtrees near links
+    name: Compare saves in an eleventh Tailscale checkout
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    container:
+      image: golang@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 342
     strategy:
       fail-fast: false
       matrix:
-        arm: [standalone]
+        arm: [tailscale]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
       ARM: ${{ matrix.arm }}
     steps:
+      - name: Require the calibrated Debian C toolchain
+        run: |
+          set -euo pipefail
+          test "$(cc -dumpfullversion)" = 12.2.0
+          if ! command -v python3 >/dev/null || ! command -v ps >/dev/null; then
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 procps
+          fi
+          dpkg-query -W gcc gcc-12 libc6-dev binutils python3 git make
+          for path in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.fork" "$GITHUB_WORKSPACE/.driver"; do
+            git config --file "$RUNNER_TEMP/source.gitconfig" --add safe.directory "$path"
+          done
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/source.gitconfig" >>"$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 0afa6428980fd9e6d6aa9122d29b6b197bbd88e7
+          ref: 76c314f4f855d95a52b0b4c01628512e8532d24c
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: kubernetes/kubernetes
+          repository: go-extras/golang-tools
           persist-credentials: false
-          ref: 1713caffe1c7b5c1a8c96d96864bafd21663cb15
-          path: .kubernetes
+          ref: 45c186f717a81e8cc383e8e782dcdbbe187e5936
+          path: .fork
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Verify the prepared checkout and compare refresh costs
+      - name: Build the pinned broker and its standalone archive
         run: |
           set -euo pipefail
           umask 077
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = 0afa6428980fd9e6d6aa9122d29b6b197bbd88e7
+          test "$(git rev-parse HEAD)" = 76c314f4f855d95a52b0b4c01628512e8532d24c
+          test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
           test "$(go env GOVERSION)" = go1.27.5
+          python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
+          from pathlib import Path, PurePosixPath
+          from subprocess import check_output
+          from zipfile import ZipFile, ZIP_DEFLATED
+          import base64, hashlib, io, json, os, sys
+
+          def h1(files):
+              digest = hashlib.sha256()
+              for name in sorted(files):
+                  content = hashlib.sha256(files[name]).hexdigest()
+                  digest.update(f"{content}  {name}\n".encode())
+              return "h1:" + base64.b64encode(digest.digest()).decode()
+
+          def packages(fork, commit, go_mod, sums, dst):
+              def git(*args):
+                  return check_output(["git", "-C", fork, *args])
+              stamp = git("show", "-s", "--format=%cI", commit).decode().strip()
+              with ZipFile(io.BytesIO(git("archive", "--format=zip", commit))) as z:
+                  tree = {PurePosixPath(p): z.read(p) for p in z.namelist() if not p.endswith("/")}
+              roots = {p.parent for p in tree if p.name == "go.mod"}
+              for sub in ("", "gopls"):
+                  root = PurePosixPath(sub)
+                  module = "github.com/go-extras/golang-tools" + ("/" + sub if sub else "")
+                  version, = (line.split()[-1] for line in go_mod.splitlines()
+                              if f"=> {module} " in line)
+                  files = {str(p.relative_to(root)): data for p, data in tree.items()
+                           if next(parent for parent in p.parents if parent in roots) == root}
+                  files.setdefault("LICENSE", tree[PurePosixPath("LICENSE")])
+                  entries = {f"{module}@{version}/{p}": data for p, data in files.items()}
+                  for suffix, payload in (("", entries), ("/go.mod", {"go.mod": files["go.mod"]})):
+                      if f"{module} {version}{suffix} {h1(payload)}" not in sums:
+                          raise ValueError(f"{module} {version}{suffix} differs from go.sum")
+                  folder = dst / module / "@v"
+                  folder.mkdir(parents=True, exist_ok=True)
+                  with ZipFile(folder / (version + ".zip"), "x", ZIP_DEFLATED) as out:
+                      for name in sorted(entries):
+                          out.writestr(name, entries[name])
+                  with (folder / (version + ".mod")).open("xb") as f:
+                      f.write(files["go.mod"])
+                  with (folder / (version + ".info")).open("x") as f:
+                      json.dump({"Version": version, "Time": stamp}, f)
+                  print(module, version, len(entries))
+
+          packages(".fork","45c186f717a81e8cc383e8e782dcdbbe187e5936",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
+          PY
+          go version
+          echo "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9  $(go env GOROOT)/bin/go" | sha256sum -c -
+          make private-backend
+          echo "59cc6f80d5b6de9073d1d1e62f68ac493b423d07295b1e457011f8e56da42c3e  .tools/private-gopls/gopls" | sha256sum -c -
+          echo "8e3c8807f96b895611e4fe769e16dabda411f1eb6e050869e69cfaff40d829d5  .tools/private-gopls/gopls.manifest.json" | sha256sum -c -
+          export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
           w="$RUNNER_TEMP"
-          export KUBE="$PWD/.kubernetes"
-          export ROOTLIST="$w/roots"
-          test "$(git -C .kubernetes rev-parse HEAD)" = 1713caffe1c7b5c1a8c96d96864bafd21663cb15
-          (cd "$KUBE" && go work edit -json go.work) | python3 -c 'import json,sys; print(*(r["DiskPath"] for r in json.load(sys.stdin)["Use"]))' > "$ROOTLIST"
-          wc -w "$ROOTLIST"
-          cat >internal/watch/kube550_linux_test.go <<'ENDGO'
-          package watch
-
-          import (
-           "fmt"
-           "golang.org/x/sys/unix"
-           "os"
-           "path/filepath"
-           "testing"
-           "time"
-           "strings"
-           "sort"
-          )
-          func TestFirstKubernetesInventory(t *testing.T) {
-            path:=os.Getenv("KUBE")
-            data,err:=os.ReadFile(os.Getenv("ROOTLIST"));if err!=nil {t.Fatal(err)}
-            o:=Options{MaxFiles: 500000, MaxBytes: 4<<30, MaxRegistrations:64,IdentityRoots:[]string{path},LinkRoot:path,FilterRoot:path}
-            for _,mod:=range strings.Fields(string(data)) {
-              dir:=filepath.Join(path,mod)
-              o.Roots=append(o.Roots,dir)
-              o.Files=append(o.Files, filepath.Join(dir,"go.mod"), filepath.Join(dir,"go.sum"))
-            }
-            o.Roots=append(o.Roots,filepath.Join(path,"vendor"));sort.Strings(o.Roots)
-            if o.Roots[0]!=path||len(o.Roots)<2 {t.Fatal(len(o.Roots))}
-            o.Files=append(o.Files,filepath.Join(path,"go.work"),filepath.Join(path,"go.work.sum"),filepath.Join(path,"vendor/modules.txt"))
-            p,err:=Pin(o);if err!=nil {t.Fatal(err)}
-            now:=time.Now()
-            result,err:=Scan(t.Context(),p);if err!=nil {t.Fatal(err)}
-            fmt.Println("scan",time.Since(now).Milliseconds(),len(o.Roots),len(result.Entries),result.Bytes,result.HashedBytes,result.Revision)
-            dirs,files,links,md,slow:=0,0,0,0,0
-            grouped:=map[string][]string{}
-            for name, f:=range result.Entries{
-              if f.Mode.IsDir(){dirs++}else{files++}
-              if result.fileAliases.target(name)!=""||result.goLinks[name]!=""{links++}
-              if f.ReuseIdentity==([reuseIdentitySize]byte{}){md++}
-              if f.Modified.After(time.Now().Add(-sourceModTimeCutoff)){slow++}
-              if name!=path {grouped[filepath.Dir(name)]=append(grouped[filepath.Dir(name)],filepath.Base(name))}
-            }
-            fmt.Println("Counts",dirs,files,links,md,slow,"plan",result.reuseTree!=nil,"aliases",result.HasAliases,len(result.goLinks),"unfiltered",p.unfilteredProofs(),"content",contentReuseFilesystem(path))
-
-            if dirs!=6198 ||files!=32184||!result.HasAliases||result.reuseTree==nil{t.Fatal("fixture or plan")}
-            compare:=func(reuse bool){
-              input:=result
-              if !reuse{input.reuseTree=nil}
-              started:=time.Now()
-              other,err:=scan(t.Context(),p,input,nil,reusePolledCheckout)
-              took:=time.Since(started).Microseconds()
-              if err!=nil||other.Revision!=result.Revision||other.Bytes!=result.Bytes||len(other.Entries)!=len(result.Entries){t.Fatal(err)}
-              if reuse && other.reuseTree!=result.reuseTree{t.Fatal("no retained tree")}
-              fmt.Println("Verify",reuse,took,other.HashedBytes,other.ReusedBytes)
-            }
-            for i:=range 5{
-              compare(i%2==1)
-              compare(i%2!=1)
-            }
-            for i:=range 5{
-              now=time.Now()
-              var st unix.Stat_t
-              for dir,names:=range grouped {
-                fd,err:=unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC,0);if err!=nil{t.Fatal(err)}
-                for _,name:=range names {
-                  if err:=unix.Fstatat(fd,name,&st,unix.AT_SYMLINK_NOFOLLOW);err!=nil{t.Fatal(err)}
-                }
-                if err:=unix.Close(fd);err!=nil{t.Fatal(err)}
-              }
-              fmt.Println("StatOnly",i,time.Since(now).Milliseconds())
-            }
-          }
-          ENDGO
-          find .kubernetes -type l | head -6 |cut -c1-105 || :
-          uname -r
-          stat -f -c %T .kubernetes
-          go test -c -o "$w/probe" ./internal/watch
-          "$w/probe" -test.run=^TestFirstKubernetesInventory$ -test.v
-
-          go vet ./internal/watch
-          go test -race -v -count=3 -run '^TestLinuxSubtree' ./internal/watch
-          go test -race -skip '^TestFirstKubernetesInventory$' ./internal/watch
+          mv .fork "$w/source"
+          test -z "$(git status --porcelain)"
+          python3 -B scripts/release.py build --version v0.0.0-team.76c314f4f855 --engine --output "$w/dist" >"$w/info.json"
+          go mod verify
+          archive=$(realpath "$w"/dist/*linux_amd64.zip)
+          digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+          python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
+          {
+            echo "archive=$archive"
+            echo "digest=$digest"
+            echo "candidate=$(git rev-parse HEAD)"
+          } >>"$GITHUB_ENV"
+          echo "archive $digest"
+          echo "c7b5455e90d16ffded5e57624730db4564472f1360d96b482c107f87d3dc57d2  $archive" | sha256sum -c -
+          echo "534fa24029c55ed25668c3005acb47d667bfaabc38d7ee5d4e52775ceedc66dc  $w/engine/bin/goplsd" | sha256sum -c -
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: c905d8942d1c0c313dbf458d352140629f11bb24
+          path: .driver
+      - name: Prepare the pinned tailscale checkout and independent oracle
+        run: |
+          set -euo pipefail
+          umask 077
+          sdk="$(go env GOROOT)/bin/go"
+          w="$RUNNER_TEMP"
+          cd .driver
+          test "$(git rev-parse HEAD)" = c905d8942d1c0c313dbf458d352140629f11bb24
+          python3 -B scripts/scale_steady_mix.py manifest tailscale --output "$w/tailscale.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          python3 -B scripts/shared_index_oracle.py prepare tailscale --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle tailscale --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          echo "818d5b305c20ccfabd8813a25b9d7ab5676a106d3cae064728520debdeb138f7  $w/answer.json" | sha256sum -c -
+          df -h "$w"
+      - name: Replay saved changes to a warm eleventh worktree
+        working-directory: .driver
+        run: |
+          set -euo pipefail
+          umask 077
+          w="$RUNNER_TEMP"
+          sdk="$(go env GOROOT)/bin/go"
+          be="$GITHUB_WORKSPACE/.tools/private-gopls"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          mkdir "$w/cells"
+          common=("$ARM" --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --backend "$be/gopls" --manifest "$be/gopls.manifest.json")
+          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --freeze-edits --output "$w/cells/editor.json"
+          sha256sum "$w/cells/editor.json"
+          python3 -B - "$w/cells/editor.json" <<'PY'
+          import json,sys
+          p=json.load(open(sys.argv[1]))
+          print("Selection hashes",list(x[:10] for x in p["selectionSHA256"].values()), "Reverse closure",len(p["affectedPackages"]["api"]))
+          PY
+          result=0
+          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --arms shared-gopls shared-engine --max-reference-load1 1 --broker "$w/engine/bin/goplsd" --attached-edits "$w/cells/editor.json" --output "$w/cells/results.json" || result=$?
+          python3 -B - "$w/cells/results.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]))
+          rows=d['observations']
+          print("Finished",len(rows),"errors",sum(not r.get('complete') for r in rows))
+          print([(r.get('scenario'),r.get('failurePhase'),str(r.get('failure',''))[:140]) for r in rows if not r.get('complete')][:2])
+          assert d["saveOnController"] is True
+          assert len(rows)==30 and all(r['complete'] for r in rows)
+          assert all(bool(r["boundary"].get("saved")) == (r["scenario"]!="attached-idle") for r in rows)
+          PY
+          test "$result" = 0
+          test "$(git -C "$w/fixture/repository" worktree list --porcelain |grep -c '^worktree ')" = 14
+          test -z "$(find "$w/fixture" -maxdepth 1 -name 'w11-*' -print -quit)"
+          python3 -B scripts/scale_indexed_boundary_report.py "$w/cells/results.json" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json" --candidate "$candidate" --attached-edits "$w/cells/editor.json" --archive "$archive" --sha256 "$digest" --output "$w/cells/results-summary.json"
+          python3 -B - "$w/cells/results-summary.json" <<'PY'
+          import json,sys,statistics
+          d=json.load(open(sys.argv[1]))
+          assert d['status']=='PASS' and d['cellsCompleted']==30 and d['workload']=='attached-edits'
+          assert not d['firstCorrectAnswerGates'] and not d['incrementalCPUGates'] and 'corpusBudget' not in d
+          for case in ('attached-body','attached-api'):
+              for arm in ('shared-gopls','shared-engine'):
+                  rows=[p['cells'][arm] for p in d['editComparisons'] if p['scenario']==case]
+                  assert len(rows)==5
+                  print('Save',case,arm,'first ms',round(statistics.median(r['firstCorrectMs'] for r in rows),2),'CPU seconds',[round(r['incrementalCPUSeconds'],3) for r in rows])
+          PY
+      - name: Save the paired observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: attached-${{ matrix.arm }}
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/cells/*.json
+            ${{ runner.temp }}/answer.json
+            ${{ runner.temp }}/alternate.zip
+            .tools/private-gopls/gopls.manifest.json
