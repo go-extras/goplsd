@@ -3219,12 +3219,15 @@ the tree layout. Other changes, including another changed source, take
 the ordinary scan. Run `TestCheckoutRechecksOneSavedSource` and
 `TestCheckoutEdit` on APFS to exercise both paths.
 
-On Linux and macOS, the first scan of a single read root without a change
-journal can walk sibling entries concurrently. After the first 32 entries, up
-to six readers including the caller share the file and byte limits. Each reader checks files through the
-open parent directory. The caller waits for child reads before rechecking
-and closing their parent and combines all results before scanning explicit
-configuration paths. Run `BenchmarkScanExistingTreeCold` with
+On Linux, a cold scan without a change journal can read sibling entries
+concurrently in the first read root. This includes workspaces whose
+root contains other modules or a vendor directory. On macOS this applies
+to a single read root. After the first 32 entries, up to six readers
+including the caller share the file and byte limits. Each reader checks
+files through the open parent directory. The caller waits for child reads
+before rechecking and closing their parent. It combines the entries and
+byte counts before scanning later roots and explicit configuration paths.
+Run `BenchmarkScanExistingTreeCold` with
 `GOPLSD_WATCH_BENCH_ROOT` pointing to a disposable checkout to measure
 this step separately from Go package loading.
 

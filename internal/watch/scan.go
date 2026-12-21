@@ -248,8 +248,13 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		}
 		s.scopes = append(s.scopes, scanScope{path, filepath.Join(base.physical, name), base, name})
 	}
+	// The first read root starts with an empty inventory. Join its
+	// readers before a nested module, a disjoint root or an explicit
+	// configuration file can revisit a path or spend the remaining budget.
+	parallel := runtime.GOOS == "linux" && len(options.Roots) > 0 ||
+		runtime.GOOS == "darwin" && len(options.Roots) == 1
 	for index, scope := range s.scopes {
-		if (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && index == 0 && len(options.Roots) == 1 && journal == nil && s.previous == nil && !equivalent {
+		if index == 0 && parallel && journal == nil && s.previous == nil && !equivalent {
 			if err := s.walkInitialRoot(scope); err != nil {
 				return Snapshot{}, err
 			}
