@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package watch
 
 import (
@@ -41,6 +43,47 @@ func TestInitialReadsMatchSerialInventory(t *testing.T) {
 	c.Assert(got.GoAliases, qt.IsTrue)
 	c.Assert(got.Bytes, qt.Equals, want.Bytes)
 	c.Assert(got.HashedBytes, qt.Equals, want.Bytes)
+}
+
+func TestInitialReadsJoinBeforeOtherRoots(t *testing.T) {
+	c := qt.New(t)
+	f := newLinkedCheckout(t)
+	nested := f.path("client/module")
+	c.Assert(os.Mkdir(nested, 0o700), qt.IsNil)
+	for i := range 96 {
+		write(t, filepath.Join(nested, fmt.Sprintf("p%02d.go", i)), "package p\n")
+	}
+	symlink(t, "../../tests/ex/example_test.go", filepath.Join(nested, "p97.go"))
+	later := f.path("tests/ex")
+	write(t, filepath.Join(later, "later.go"), "package ex\n")
+	options := f.options
+	options.Roots = []string{f.client, nested, later}
+	options.Files = []string{filepath.Join(nested, "p62.go")}
+	want, err := ScanReuse(t.Context(), options, Snapshot{Entries: map[string]Fingerprint{}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(want.GoAliases, qt.IsTrue)
+	c.Assert(want.Entries[filepath.Join(later, "later.go")].Size, qt.Equals, int64(len("package ex\n")))
+	options.MaxFiles, options.MaxBytes = len(want.Entries), want.Bytes
+	got, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Revision, qt.Equals, want.Revision)
+	c.Assert(got.Entries, qt.DeepEquals, want.Entries)
+	c.Assert(got.GoAliases, qt.IsTrue)
+	c.Assert(got.SameFileLinks(want), qt.IsTrue)
+	c.Assert(got.HashedBytes, qt.Equals, want.HashedBytes)
+	for _, limit := range []string{"files", "bytes"} {
+		t.Run(limit, func(t *testing.T) {
+			limited := options
+			if limit == "files" {
+				limited.MaxFiles--
+			} else {
+				limited.MaxBytes--
+			}
+			got, err := Scan(t.Context(), limited)
+			assertCode(t, err, contract.CodeResourceExhausted)
+			qt.New(t).Assert(got.Entries, qt.IsNil)
+		})
+	}
 }
 
 func TestInitialReadsShareLimitsAcrossSiblings(t *testing.T) {

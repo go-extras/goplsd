@@ -40,6 +40,12 @@ retains the original and revised ten-worktree trials under both build
 cache conditions, with timings for every attachment and memory for both
 programs.
 
+## Kubernetes on Linux
+
+The [ten-worktree comparison](worktrees-linux-kubernetes/) includes the
+original first-client miss, both follow-up recordings and the time and
+memory limits for #550. The eleventh worktree is tracked in #559.
+
 ## Evidence map
 
 | Workload | Platform | Raw observations | Validated reducer output |

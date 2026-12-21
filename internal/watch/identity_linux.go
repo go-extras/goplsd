@@ -31,5 +31,9 @@ func directoryIdentity(root *os.Root, _ fs.FileInfo) (_ string, err error) {
 		// An inode can be reused, and mutable ctime is not incarnation evidence.
 		return "", errors.New("directory incarnation is unavailable")
 	}
-	return fmt.Sprintf("%x:%x:%x:%d:%d", stat.Dev_major, stat.Dev_minor, stat.Ino, stat.Btime.Sec, stat.Btime.Nsec), nil
+	return linuxDirectoryIdentity(&stat), nil
+}
+
+func linuxDirectoryIdentity(stat *unix.Statx_t) string {
+	return fmt.Sprintf("%x:%x:%x:%d:%d", stat.Dev_major, stat.Dev_minor, stat.Ino, stat.Btime.Sec, stat.Btime.Nsec)
 }
