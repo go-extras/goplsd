@@ -117,13 +117,23 @@ To repeat the workload, use the [#544](https://github.com/go-extras/goplsd/pull/
 workspace selection and [#546](https://github.com/go-extras/goplsd/pull/546)
 PSS sampler with the prepared oracle, package and SDK inputs in
 [the qualification protocol](../../../../docs/shared-engine-qualification.md).
-Run `scripts/scale_indexed_mcp.py kubernetes` once for each state,
-`identical` and `diverged`, with the following arguments in addition to
-the input paths.
+Set `work` to an empty output directory. Select the same Kubernetes
+manifest used to prepare the fixture and oracle. Without it, the driver
+only offers the two base corpora. Run both states from the repository root.
 
-```text
---arms shared-gopls shared-engine --contexts 10 --rounds 8 --extended
---scenarios saved --repeats 5 --worktree-state STATE --max-reference-load1 3
+```sh
+(
+  set -eu
+  python3 scripts/scale_steady_mix.py manifest kubernetes --output "$work/kubernetes.json"
+  export GOPLSD_QUALIFICATION_MANIFEST="$work/kubernetes.json"
+  for state in identical diverged; do
+    python3 scripts/scale_indexed_mcp.py kubernetes --go "$sdk_go" --prepared "$fixture" \
+      --broker "$broker" --backend "$backend" --manifest "$backend_manifest" \
+      --oracle "$oracle" --arms shared-gopls shared-engine --contexts 10 --rounds 8 \
+      --extended --scenarios saved --repeats 5 --worktree-state "$state" \
+      --max-reference-load1 3 --output "$work/navigation-$state.json"
+  done
+)
 ```
 
 A later review change skips another bulk check of each directory on the
