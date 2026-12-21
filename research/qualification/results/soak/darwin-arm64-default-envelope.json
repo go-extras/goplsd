@@ -1,0 +1,65 @@
+{
+  "absoluteFloors": {
+    "indexSnapshots": 4,
+    "memoryBytes": 67108864,
+    "processes": 2
+  },
+  "format": 2,
+  "margin": 1.25,
+  "metrics": {
+    "indexSnapshots": {
+      "maxIdle": 4.0,
+      "maxPlateau": 15.25,
+      "maxSlopePerHour": 4.0
+    },
+    "memoryBytes": {
+      "maxIdle": 539305254.0,
+      "maxPlateau": 7762046754.0,
+      "maxSlopePerHour": 1216977486.24
+    },
+    "processes": {
+      "maxIdle": 3.25,
+      "maxPlateau": 17.0,
+      "maxSlopePerHour": 3.25
+    }
+  },
+  "reference": {
+    "archiveSHA256": "2a77f8e58c949037a422d0a1c72e25e6a11acb8a287cc8135d907050120eec33",
+    "arm": "shared-engine",
+    "backendManifestSHA256": "41222ef16621add21113d922a2f06a61635df37bcfc15346b3f6059f18f81da6",
+    "backendSHA256": "04173e3f60ed21a970ffd85b78bb0e611ee8bca40402f48c5b9cb80587e5133a",
+    "candidateRevision": "aabc6de4418f1a8745f1897cbc2d5c301681655d",
+    "candidateSHA256": "ef0d0b19b62a6ac6f2b98f4f281061115ea621f4043763e7e8d1a3f6db88fffb",
+    "candidateVersion": "goplsd v0.0.0-team.aabc6de4418f (revision aabc6de4418f1a8745f1897cbc2d5c301681655d; source 2026-12-19T15:49:45Z; go1.27.5; darwin/arm64)",
+    "hostClass": {
+      "filesystem": "apfs",
+      "logicalCPUs": 18,
+      "memoryGiB": 48,
+      "processor": "Apple M5 Pro",
+      "target": "darwin/arm64"
+    },
+    "memoryMetric": "physicalFootprintBytes",
+    "revisions": {
+      "etcd": "93bdce2f78cfa2925ea55d46f1b3de11ec123b24",
+      "kubernetes": "1713caffe1c7b5c1a8c96d96864bafd21663cb15",
+      "ptah-current": "50a41e40367f8b878350cbbd9951ff2a823edf1c",
+      "tailscale": "6081a9209617fdb44ed6549bede042162f2814da"
+    },
+    "sdkSHA256": "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972",
+    "startedAt": "2026-12-19T15:52:51.740839+00:00",
+    "store": "default",
+    "system": {
+      "fileDescriptorLimit": {
+        "hard": 4096,
+        "soft": 4096
+      },
+      "filesystem": "apfs",
+      "logicalCPUs": 18,
+      "memoryBytes": 51539607552,
+      "processor": "Apple M5 Pro",
+      "target": "darwin/arm64"
+    },
+    "workloadSHA256": "382cb79c45c4ae0d08c79953b8df9d70a2e4cd4c5b90c023180947c3194ef310"
+  },
+  "slopeFloorFraction": 0.02
+}
