@@ -446,6 +446,12 @@ symbolic link, the journal also watches every directory that the link passes. A
 link that leaves the checkout's read roots ends the journal. The
 public journal only proves the absence of changes.
 
+If Linux reports an exhausted inotify watch quota during installation,
+the broker discards the incomplete journal. For one minute that observation
+uses the portable file checks on every poll and request. The next check
+after the minute tries to install watches again. Other observations can
+still establish or use their own journals.
+
 A retained observation can also refresh one regular file of up to 1 MiB
 after an in-place save. Linux must report a single name through inotify
 and the corresponding inode through fanotify. The broker reads that file

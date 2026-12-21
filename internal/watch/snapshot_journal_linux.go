@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -31,6 +32,7 @@ const snapshotFileMask = unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_DELETE_S
 	unix.IN_DONT_FOLLOW | unix.IN_EXCL_UNLINK
 
 type platformSnapshotJournal struct {
+	setup   *journalSetup
 	mu      sync.Mutex
 	fd      int
 	mountFD int
@@ -73,7 +75,23 @@ type snapshotFileProof struct {
 	fingerprint Fingerprint
 }
 
-func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
+// journalSetup belongs to one observation. Its scans run serially and
+// only the scan building a journal installs watches. A failed install
+// can leave thousands of watches to discard before the next poll.
+type journalSetup struct {
+	retryAfter time.Time
+	install    func(int, string, uint32) (int, error)
+}
+
+func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
+	// Skip only the optional journal. scanTracked still checks the entire
+	// scope using the same fallback as an unsupported filesystem.
+	if time.Now().Before(setup.retryAfter) {
+		return nil
+	}
+	if setup.install == nil {
+		setup.install = unix.InotifyAddWatch
+	}
 	// Only the explicit poll in current may consume this descriptor's mount event.
 	mountFD, err := unix.Open("/proc/self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -110,7 +128,7 @@ func newPlatformSnapshotJournal(options Options) *platformSnapshotJournal {
 		owned = false
 		return nil
 	}
-	journal := &platformSnapshotJournal{fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
+	journal := &platformSnapshotJournal{setup: setup, fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
 		proofs: make(map[int32]snapshotFileProof), downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory),
 		widened: make(map[int32]bool)}
 	if files := newFanotifyFileJournal(options.MaxFiles, journal.settleIdleOpens); files != nil {
@@ -377,8 +395,11 @@ func (j *platformSnapshotJournal) addWatch(path, target string, mask uint32) (in
 		j.dirty = true
 		return 0, false
 	}
-	watch, err := unix.InotifyAddWatch(j.fd, target, mask)
+	watch, err := j.setup.install(j.fd, target, mask)
 	if err != nil {
+		if errors.Is(err, unix.ENOSPC) {
+			j.setup.retryAfter = time.Now().Add(time.Minute)
+		}
 		j.dirty = true
 		return 0, false
 	}
