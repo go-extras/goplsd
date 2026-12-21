@@ -235,6 +235,7 @@ def diverged_worktrees(prepared, go, revision, count, *, corpus="ptah"):
     originals = {path: subprocess.check_output(["git", "-C", str(repository), "show", f"{revision}:{path}"], env=env)
                  for path, _ in markers}
     roots = []
+    completed = False
     try:
         for number in range(1, count + 1):
             root = prepared / f"diverged-{number:02}"
@@ -256,11 +257,22 @@ def diverged_worktrees(prepared, go, revision, count, *, corpus="ptah"):
                     raise ValueError(f"diverged worktree bytes differ from the frozen patch: {root.name}/{path}")
         # Age the edits past the two-second young-file window before timing.
         time.sleep(2.1)
-        yield roots
+        # A caller's edits to its target list must not change cleanup ownership.
+        yield roots.copy()
+        completed = True
     finally:
+        failures = []
         for root in reversed(roots):
-            if root.exists():
+            try:
                 scale.git(repository, "worktree", "remove", "--force", str(root), env=env)
+            except (OSError, subprocess.SubprocessError) as exc:
+                failures.append((root.name, exc))
+        if failures:
+            message = "could not remove worktrees: " + ", ".join(name for name, _ in failures)
+            if completed:
+                raise RuntimeError(message) from failures[0][1]
+            # Keep the original setup or measurement exception in flight.
+            print(message, file=sys.stderr)
 
 
 def workspace_patterns(go, root, env, timeout, workspace):
