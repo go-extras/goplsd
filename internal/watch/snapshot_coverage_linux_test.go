@@ -33,7 +33,7 @@ func TestTrackedScanDiscardsInventoryAfterObservedChange(t *testing.T) {
 	root := t.TempDir()
 	options, err := Pin(testOptions(root))
 	c.Assert(err, qt.IsNil)
-	journal := newPlatformSnapshotJournal(options)
+	journal := new(journalSetup).open(options)
 	if journal == nil && !snapshotJournalFilesystem(root) {
 		t.Skip("filesystem is outside Linux journal qualification")
 	}
@@ -139,7 +139,7 @@ func TestSnapshotJournalDeclinesUnsupportedDirectoryAndFileMounts(t *testing.T) 
 			options, err := Pin(testOptions(root))
 			c.Assert(err, qt.IsNil)
 			if !tc.mountFile {
-				platform := newPlatformSnapshotJournal(options)
+				platform := new(journalSetup).open(options)
 				c.Assert(platform, qt.IsNotNil)
 				t.Cleanup(func() { c.Check(platform.close(), qt.IsNil) })
 				platform.watchDirectory(mount)

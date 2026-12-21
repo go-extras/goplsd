@@ -98,7 +98,7 @@ func TestSnapshotJournalRejectsChangeBeforeFileWatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	journal := newPlatformSnapshotJournal(pinned)
+	journal := new(journalSetup).open(pinned)
 	if journal == nil {
 		if snapshotJournalFilesystem(root) {
 			t.Fatal("snapshot journal setup failed on a claimed supported filesystem")

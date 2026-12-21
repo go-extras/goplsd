@@ -3171,6 +3171,12 @@ exercise the save and fallback paths with this command.
 go test ./internal/watch -run '^TestCheckoutSave' -bench '^BenchmarkCheckoutSave$'
 ```
 
+On Linux, `TestSnapshotWatchQuota` injects `ENOSPC` while installing
+the root or a nested directory. It verifies detection of edits and
+membership changes throughout the one-minute retry delay, followed by
+recovery. Only watch installation backs off. A missing path and an
+unrelated observation still get an immediate attempt.
+
 The Linux file journals share a fanotify group. Journals that track at
 least one common file take turns revalidating pending opens so they can
 distinguish their own verification reads. Waiting consumes the request's

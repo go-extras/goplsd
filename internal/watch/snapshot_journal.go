@@ -19,15 +19,15 @@ type SnapshotJournal struct {
 // directories and files. Unsupported roots still receive a complete scan and
 // return a nil journal so callers retain their ordinary verification path.
 func ScanTracked(ctx context.Context, options Options, previous Snapshot) (Snapshot, *SnapshotJournal, error) {
-	return scanTracked(ctx, options, previous, reuseUnchangedSnapshot)
+	return new(journalSetup).scanTracked(ctx, options, previous, reuseUnchangedSnapshot)
 }
 
-func scanTracked(ctx context.Context, options Options, previous Snapshot, reuse snapshotReuse) (Snapshot, *SnapshotJournal, error) {
+func (setup *journalSetup) scanTracked(ctx context.Context, options Options, previous Snapshot, reuse snapshotReuse) (Snapshot, *SnapshotJournal, error) {
 	pinned, err := Pin(options)
 	if err != nil {
 		return Snapshot{}, nil, err
 	}
-	journal := newPlatformSnapshotJournal(pinned)
+	journal := setup.open(pinned)
 	snapshot, err := scan(ctx, pinned, previous, journal, reuse)
 	if err != nil {
 		if journal != nil {
@@ -77,6 +77,7 @@ func (j *SnapshotJournal) Close() error {
 }
 
 type snapshotObservationState struct {
+	setup    journalSetup
 	options  Options
 	previous Snapshot
 	journal  *SnapshotJournal
@@ -137,7 +138,7 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 			return Snapshot{}, err
 		}
 	}
-	snapshot, journal, err := scanTracked(ctx, s.options, s.previous, reuse)
+	snapshot, journal, err := s.setup.scanTracked(ctx, s.options, s.previous, reuse)
 	if err != nil {
 		s.options.checkoutCursors.clear()
 		return Snapshot{}, err

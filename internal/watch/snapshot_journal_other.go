@@ -10,7 +10,9 @@ import (
 
 type platformSnapshotJournal struct{}
 
-func newPlatformSnapshotJournal(Options) *platformSnapshotJournal { return nil }
+type journalSetup struct{}
+
+func (*journalSetup) open(Options) *platformSnapshotJournal       { return nil }
 func (*platformSnapshotJournal) watchDirectory(string)            {}
 func (*platformSnapshotJournal) watchDirectoryFor(string, string) {}
 func (*platformSnapshotJournal) invalidate()                      {}
