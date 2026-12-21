@@ -6,23 +6,23 @@ and the five-second start deadline. A run can meet those checks and still
 miss the completion target, as the .13 build did. Both .16 runs
 use the same archive as the Linux [x/tools comparison](../worktrees-5d6e02e4/x-tools-linux.md).
 
-| Linux amd64, ten worktrees | [`c19d0c7f`](./c19d0c7f.json.gz) | [`7690cf3e`](./7690cf3e.json.gz) | [`022ce56c`](./022ce56c.json.gz) | [`5d6e02e4`](./5d6e02e4.json.gz) | [`5d6e02e4` (repeat)](./5d6e02e4-repeat.json.gz) | [`09b45cee`](./09b45cee.json.gz) | [`a0c73030`](./a0c73030.json.gz) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fork suffix | .12 | .13 | .14 | .16 | .16 | .18 | .19 |
-| Correct operations | 8300 | 8300 | 8300 | 8300 | 8300 | 8300 | 8300 |
-| Starts over 5 s late | 123 | 0 | 0 | 41 | 1 | 11 | 57 |
-| Completion p50, ms | 46.67 | 52.61 | 14.17 | 20.03 | 25.46 | 14.88 | 16.66 |
-| Completion p95, ms | 312.2 | 378.94 | 220.93 | 319.98 | 473.37 | 87.94 | 364.95 |
-| Completion samples over 300 ms | 27 | 41 | 6 | 27 | 50 | 9 | 36 |
-| Slowest completion, ms | 675.92 | 791.63 | 1156.19 | 1424.98 | 978.71 | 733.85 | 1999.46 |
-| Hover p95, ms | 9.19 | 7.53 | 2.47 | 16.49 | 24.09 | 11.1 | 107.83 |
-| Editor diagnostics p95, ms | 824.35 | 447.1 | 459.08 | 861.48 | 840.51 | 563.28 | 992.7 |
-| First workspace attachment, ms | 8486.41 | 7753.49 | 7920.88 | 9206.65 | 8107.73 | 8318.4 | 7896.89 |
-| Sum of ten attachments, ms | 18804.69 | 18064.7 | 18058.31 | 19595.34 | 18389.9 | 16179.06 | 16243.49 |
-| Workload CPU, seconds | 1154.32 | 1034.93 | 993.44 | 1057.89 | 1100.48 | 852.34 | 918.64 |
-| Steady PSS, MiB | 6479 | 6078 | 6057 | 5642 | 5871 | 7557 | 7687 |
-| Peak PSS during workload, MiB | 7786 | 7183 | 7485 | 7365 | 7089 | 10181 | 10047 |
-| Starting load, 1 minute | 1.446 | 1.346 | 1.325 | 0.995 | 1.015 | 0.621 | 1.377 |
+| Linux amd64, ten worktrees | [`c19d0c7f`](./c19d0c7f.json.gz) | [`7690cf3e`](./7690cf3e.json.gz) | [`022ce56c`](./022ce56c.json.gz) | [`5d6e02e4`](./5d6e02e4.json.gz) | [`5d6e02e4` (repeat)](./5d6e02e4-repeat.json.gz) | [`09b45cee`](./09b45cee.json.gz) | [`a0c73030`](./a0c73030.json.gz) | [`d69c4749`](./d69c4749.json.gz) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fork suffix | .12 | .13 | .14 | .16 | .16 | .18 | .19 | .19 |
+| Correct operations | 8300 | 8300 | 8300 | 8300 | 8300 | 8300 | 8300 | 8300 |
+| Starts over 5 s late | 123 | 0 | 0 | 41 | 1 | 11 | 57 | 0 |
+| Completion p50, ms | 46.67 | 52.61 | 14.17 | 20.03 | 25.46 | 14.88 | 16.66 | 14.28 |
+| Completion p95, ms | 312.2 | 378.94 | 220.93 | 319.98 | 473.37 | 87.94 | 364.95 | 65.94 |
+| Completion samples over 300 ms | 27 | 41 | 6 | 27 | 50 | 9 | 36 | 0 |
+| Slowest completion, ms | 675.92 | 791.63 | 1156.19 | 1424.98 | 978.71 | 733.85 | 1999.46 | 153.3 |
+| Hover p95, ms | 9.19 | 7.53 | 2.47 | 16.49 | 24.09 | 11.1 | 107.83 | 9.85 |
+| Editor diagnostics p95, ms | 824.35 | 447.1 | 459.08 | 861.48 | 840.51 | 563.28 | 992.7 | 431.34 |
+| First workspace attachment, ms | 8486.41 | 7753.49 | 7920.88 | 9206.65 | 8107.73 | 8318.4 | 7896.89 | 7187.93 |
+| Sum of ten attachments, ms | 18804.69 | 18064.7 | 18058.31 | 19595.34 | 18389.9 | 16179.06 | 16243.49 | 14991.72 |
+| Workload CPU, seconds | 1154.32 | 1034.93 | 993.44 | 1057.89 | 1100.48 | 852.34 | 918.64 | 857.96 |
+| Steady PSS, MiB | 6479 | 6078 | 6057 | 5642 | 5871 | 7557 | 7687 | 7777 |
+| Peak PSS during workload, MiB | 7786 | 7183 | 7485 | 7365 | 7089 | 10181 | 10047 | 10140 |
+| Starting load, 1 minute | 1.446 | 1.346 | 1.325 | 0.995 | 1.015 | 0.621 | 1.377 | 1.118 |
 
 Each column records one ten-minute run of a standalone archive. Ten agents and
 ten editors used ten worktrees of Ptah at
@@ -102,6 +102,33 @@ attribute the differences to the code alone.
 
 [Rebuild the five fork previews](../worktrees-a0c73030/rebuild.md)
 from their recorded source revisions.
+
+## First minute after opening the editor sessions
+
+On [d69c4749](https://github.com/go-extras/goplsd/commit/d69c4749581206ed640aa43d93f6653a0db2be11),
+all 8,300 operations met the schedule. The three early searches finished
+in 3.77 to 3.89 seconds. The latest start was 2.90 seconds behind its
+scheduled time, within the five-second allowance. All 500 completions
+finished within 154 ms. The [container log](./d69c4749-load.tsv) shows
+zero CPU seconds in other containers over 135 intervals during this run.
+
+The first calls to tools such as search start saved-file sessions while
+the editors already have those checkouts open. In a separate diagnostic
+build, checkout verification during session startup took 1.07 to 7.06
+seconds. Collecting file contents for reuse by a different checkout added
+work on this path. When two sessions already overlap at one root, this
+build skips the optional inventory for relocation. It still checks the
+checkout, SDK and module cache. A caller that needs unavailable contents
+must load the packages normally.
+
+Compared with the quiet .18 observation that missed eleven starts, the
+ten attachments totaled 14.99 instead of 16.18 seconds. Workload CPU rose
+by 5.62 seconds and peak PSS fell by 41 MiB. The fork also changed between
+these observations. The two .19 builds ran under different host loads.
+These single observations verify the [#536](https://github.com/go-extras/goplsd/issues/536)
+workload and the completion target. The five paired runs against shared
+gopls in [#341](https://github.com/go-extras/goplsd/issues/341) are a
+separate comparison.
 
 ## Recheck the observations
 
