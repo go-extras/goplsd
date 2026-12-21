@@ -1,0 +1,65 @@
+{
+  "absoluteFloors": {
+    "indexSnapshots": 4,
+    "memoryBytes": 67108864,
+    "processes": 2
+  },
+  "format": 2,
+  "margin": 1.25,
+  "metrics": {
+    "indexSnapshots": {
+      "maxIdle": 4.0,
+      "maxPlateau": 15.25,
+      "maxSlopePerHour": 4.0
+    },
+    "memoryBytes": {
+      "maxIdle": 339265024.0,
+      "maxPlateau": 7948379904.0,
+      "maxSlopePerHour": 1065071856.64
+    },
+    "processes": {
+      "maxIdle": 3.25,
+      "maxPlateau": 17.0,
+      "maxSlopePerHour": 2.625
+    }
+  },
+  "reference": {
+    "archiveSHA256": "ae82d68dc02ec1a5dc91455adf2aa0c38abc4ea51bce0f26e3cf1736f48a5cf5",
+    "arm": "shared-engine",
+    "backendManifestSHA256": "2822d4ebc82dac23eb18c605c8fc5d5cd0f2e489b65d418f89da5e08c7dcbb38",
+    "backendSHA256": "ddb19e954eec111d895c970d6db6fff1d33635dc3b26776a3f145b08da3f079b",
+    "candidateRevision": "aabc6de4418f1a8745f1897cbc2d5c301681655d",
+    "candidateSHA256": "bacde71482f8ab6827ce481bcfdec945cb6fa839b099336668851c7d0919cb5f",
+    "candidateVersion": "goplsd v0.0.0-team.aabc6de4418f (revision aabc6de4418f1a8745f1897cbc2d5c301681655d; source 2026-12-19T15:49:45Z; go1.27.5; linux/amd64)",
+    "hostClass": {
+      "filesystem": "ext4",
+      "logicalCPUs": 16,
+      "memoryGiB": 59,
+      "processor": "AMD Ryzen 7 PRO 8840HS w/ Radeon 780M Graphics",
+      "target": "linux/amd64"
+    },
+    "memoryMetric": "pssBytes",
+    "revisions": {
+      "etcd": "93bdce2f78cfa2925ea55d46f1b3de11ec123b24",
+      "kubernetes": "1713caffe1c7b5c1a8c96d96864bafd21663cb15",
+      "ptah-current": "50a41e40367f8b878350cbbd9951ff2a823edf1c",
+      "tailscale": "6081a9209617fdb44ed6549bede042162f2814da"
+    },
+    "sdkSHA256": "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9",
+    "startedAt": "2026-12-19T16:54:28.375531+00:00",
+    "store": "default",
+    "system": {
+      "fileDescriptorLimit": {
+        "hard": 4096,
+        "soft": 4096
+      },
+      "filesystem": "ext4",
+      "logicalCPUs": 16,
+      "memoryBytes": 62918090752,
+      "processor": "AMD Ryzen 7 PRO 8840HS w/ Radeon 780M Graphics",
+      "target": "linux/amd64"
+    },
+    "workloadSHA256": "c2e74d19a488567571ec70679d22d27f2ede712b420347bd523dcf53736094cc"
+  },
+  "slopeFloorFraction": 0.02
+}

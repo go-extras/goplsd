@@ -1,0 +1,142 @@
+{
+  "etcd": {
+    "revision": "93bdce2f78cfa2925ea55d46f1b3de11ec123b24",
+    "queries": [
+      "client-constructor",
+      "client-grpc-dial-option",
+      "client-test-constructor",
+      "server-constructor",
+      "server-config",
+      "server-membership-backend",
+      "transport-listener",
+      "transport-tls-option",
+      "transport-test-listener",
+      "control-get-constructor",
+      "control-get-parameters",
+      "control-cobra-type"
+    ],
+    "operations": 22,
+    "base": "93bdce2f78cfa2925ea55d46f1b3de11ec123b24",
+    "churnFile": "client/v3/client.go",
+    "overlayQuery": "client-test-constructor",
+    "checkoutSHA256": "53517f0c5c503337950ad35d0a6af32b1730aa989ca9a83e7d22f5e260874257",
+    "hosts": {
+      "linux/amd64": {
+        "profile": "committed-workspace",
+        "scopeSHA256": "1021e0de6cd931df90d7cf523145f75ed7bf60853e2265414943b4286d305662",
+        "oracleSHA256": "ea30518a0c5d5512f0f1afde5875ee27aa1ab2e17f2e45765b4ddd260531c0d6"
+      },
+      "darwin/arm64": {
+        "profile": "committed-workspace",
+        "scopeSHA256": "32445a54bbd9fbaff183ac0fd0d4bbe423213e5ea6967a270a0edfde375dc5c0",
+        "oracleSHA256": "5a45ba6b98207d69ead8d48c5cb1d5f2040a78e7ad744d5241ca602244f2f6d1"
+      }
+    }
+  },
+  "kubernetes": {
+    "revision": "1713caffe1c7b5c1a8c96d96864bafd21663cb15",
+    "queries": [
+      "scheduler-pod-type",
+      "scheduler-pod-deepcopy",
+      "scheduler-client-interface",
+      "scheduler-object-metadata",
+      "scheduler-vendor-klog",
+      "deployment-api",
+      "deployment-cache-indexer",
+      "deployment-assertion",
+      "scheduler-state",
+      "scheduler-status-method",
+      "client-constructor",
+      "client-http-parameter",
+      "client-discovery-field",
+      "set-generic-constructor",
+      "set-generic-insert",
+      "set-ordered-list",
+      "set-generic-test"
+    ],
+    "operations": 28,
+    "base": "1713caffe1c7b5c1a8c96d96864bafd21663cb15",
+    "churnFile": "staging/src/k8s.io/api/apps/v1/types.go",
+    "overlayQuery": "deployment-api",
+    "checkoutSHA256": "aecb7523aee732f169e2d8b67e197b5e0db0ab8690357e999ae627246cdb161a",
+    "hosts": {
+      "linux/amd64": {
+        "profile": "staging-vendor",
+        "scopeSHA256": "dc1b67799fba8c5462a815673917c552fe11cedd1bd941a36900a9598355824d",
+        "oracleSHA256": "540120c2a381d78ffa67073f274ccf1f257d75dc46de9058f0453ff0424d9346"
+      },
+      "darwin/arm64": {
+        "profile": "staging-vendor",
+        "scopeSHA256": "5e72ae7f89d30a3358478f115336a50447b32fa659ee660921ff7e89aeea22d4",
+        "oracleSHA256": "fd30ed878f8cf23ab0c9203d56455a7e04405734a453ef8a740e6ca66636e2a4"
+      }
+    }
+  },
+  "ptah-current": {
+    "revision": "50a41e40367f8b878350cbbd9951ff2a823edf1c",
+    "queries": [
+      "atlas-sql-adapter",
+      "atlas-parser-option",
+      "migration-parser-call",
+      "migration-dialect-reads",
+      "cli-root-constructor",
+      "cli-cobra-type",
+      "provider-protocol-sentinel",
+      "postgres-dependency-scan",
+      "postgres-dependency-value",
+      "parser-test-field"
+    ],
+    "operations": 16,
+    "base": "50a41e40367f8b878350cbbd9951ff2a823edf1c",
+    "churnFile": "internal/parser/options.go",
+    "overlayQuery": "atlas-parser-option",
+    "checkoutSHA256": "4cf7d50fd53c9e9ad0998969b0180b6c01a9746e760db3b498e78198f74bc5c0",
+    "hosts": {
+      "linux/amd64": {
+        "profile": "released",
+        "scopeSHA256": "d7faf22e2f3745bb8cd4f740f5eb65cc0dad6d47382a936673ff05084a4b4e52",
+        "oracleSHA256": "edc454b4b787d7cade399144d0aee35924e89d4bf5a2c70eb80abf3bc945833a"
+      },
+      "darwin/arm64": {
+        "profile": "released",
+        "scopeSHA256": "2b33b196c678946c00115c4492f920593799b6bc6c074c36205e3d0955cb5f39",
+        "oracleSHA256": "160f688dd67d7fc83af9052f0a99ddcc6c497b21d7871d5182fcaa75b40eb6e1"
+      }
+    }
+  },
+  "tailscale": {
+    "revision": "6081a9209617fdb44ed6549bede042162f2814da",
+    "queries": [
+      "ssh-feature-flag",
+      "atomic-platform-rename",
+      "atomic-public-rename",
+      "atomic-standard-stat",
+      "atomic-write-test",
+      "prefs-atomic-write",
+      "prefs-mask-method",
+      "local-generic-map",
+      "local-callback-view",
+      "tailcfg-stable-field",
+      "tailcfg-capability-json",
+      "mak-generic-test",
+      "local-clock-interface"
+    ],
+    "operations": 23,
+    "base": "19216b67dc10ff832b587bd70a2d78d255b64959",
+    "churnFile": "atomicfile/atomicfile_notwindows.go",
+    "overlayQuery": "atomic-platform-rename",
+    "checkoutSHA256": "f6ba0e194dd1a21712173fdd3f0e9edd4be7186bbd0239f20aa0eaf3fe85db5e",
+    "hosts": {
+      "linux/amd64": {
+        "profile": "linux-amd64",
+        "scopeSHA256": "fc9c22244648f2dec6dc7376d6cc7f6d52257cfada35ec8bae3380c059932bb8",
+        "oracleSHA256": "acdb38e31c6871308b4ad5b1c0fbaef90f30841424957263770a30d7cd037491"
+      },
+      "darwin/arm64": {
+        "profile": "darwin-arm64",
+        "scopeSHA256": "5787b10d4cb971c3ce72056e6b967f1962cb6ebc28c56a7f3262eee8b6ff73f9",
+        "oracleSHA256": "9b049904a689e77930476e18dc9e7bc14f540750bd94038880dc5db3b3d716a6"
+      }
+    }
+  }
+}
