@@ -160,6 +160,9 @@ The engine checks actual invocations as well as the resolved profile.
   consists only of simple symbol names or an empty template, there is
   no assembly input to fetch. Directives such as `.incbin` and `.include`,
   escaped strings and uncertain forms still require the object check.
+  A plain diagnostic like `report("Failed to init asm args")` can skip
+  that check. A real assembly directive elsewhere in the same file still
+  requires the broker to compare the compiled object.
 - Native GNU ld and Apple ld invocations verify the selected libraries
   and earlier search candidates. A successful link requires evidence of
   its inputs. GNU thin archives also verify their referenced members.

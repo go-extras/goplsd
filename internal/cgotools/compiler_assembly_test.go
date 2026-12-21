@@ -35,6 +35,9 @@ func TestCompilerAssemblyReplaysBinaryIncludes(t *testing.T) {
 			if suffix == ".c" || suffix == ".cpp" {
 				source = "int f(void) { return 7; }\n__asm__(" + strconv.Quote(source+".text\n") + ");\n"
 			}
+			if suffix == ".c" {
+				source = "const char *message = \"check asm inputs\";\n" + source
+			}
 			if err := os.WriteFile(name, []byte(source), 0o600); err != nil {
 				t.Fatal(err)
 			}

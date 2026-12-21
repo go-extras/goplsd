@@ -42,11 +42,45 @@ var plainAsm = regexp.MustCompile(`^(__)?[ \t]*(\([ \t]*("[a-zA-Z0-9_$]+"[ \t]*)
 
 const maxAsmSuffix = 256
 
+// Some C diagnostics mention asm in plain text. Recognize only an
+// unescaped string of words in an argument or initializer. The matching
+// quote and delimiter have to fit in the existing lookahead. Neither a
+// template's opening parenthesis nor an assembler directive can occur
+// inside this spelling. Continue looking for markers after the message.
+var messageEnd = regexp.MustCompile(`^[a-zA-Z0-9_ \t]*"[ \t]*[,);]`)
+
+type messagePrefix uint8
+
+const (
+	outsideMessage messagePrefix = iota
+	beforeMessage
+	insideMessage
+)
+
+// Keep only the state of the bytes dropped between writes.
+func (m *messagePrefix) consume(data []byte) {
+	for _, b := range data {
+		switch {
+		case b == '(' || b == ',' || b == '=':
+			*m = beforeMessage
+		case b == ' ' || b == '\t':
+			continue
+		case *m == beforeMessage && b == '"':
+			*m = insideMessage
+		case *m == insideMessage && (b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'):
+			continue
+		default:
+			*m = outsideMessage
+		}
+	}
+}
+
 // The preprocessor writes arbitrary chunks. Keep a possible partial
 // "asm" or an unfinished suffix until the next chunk or EOF.
 type clangAssemblyProbe struct {
 	possible bool
 	pending  []byte
+	prefix   messagePrefix
 }
 
 func (p *clangAssemblyProbe) Write(data []byte) (int, error) {
@@ -69,19 +103,25 @@ func (p *clangAssemblyProbe) scan(buf []byte, final bool) {
 	for {
 		i := bytes.Index(buf, []byte(marker))
 		if i < 0 {
-			p.pending = append(p.pending[:0], buf[max(0, len(buf)-2):]...)
+			next := max(0, len(buf)-len(marker)+1)
+			p.prefix.consume(buf[:next])
+			p.pending = append(p.pending[:0], buf[next:]...)
 			return
 		}
+		p.prefix.consume(buf[:i])
 		rest := buf[i+len(marker):]
 		if !final && len(rest) < maxAsmSuffix {
 			p.pending = append(p.pending[:0], buf[i:]...)
 			return
 		}
-		if !plainAsm.Match(rest[:min(len(rest), maxAsmSuffix)]) {
+		suffix := rest[:min(len(rest), maxAsmSuffix)]
+		message := p.prefix == insideMessage && messageEnd.Match(suffix)
+		if !message && !plainAsm.Match(suffix) {
 			p.pending = nil
 			p.possible = true
 			return
 		}
+		p.prefix.consume(buf[i : i+len(marker)])
 		buf = rest
 	}
 }
