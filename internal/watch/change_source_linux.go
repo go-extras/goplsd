@@ -31,7 +31,7 @@ type inotifyChangeSource struct {
 	close    sync.Once
 	closeErr error
 	options  Options
-	filters  []directoryFilter
+	filters  directoryFilters
 	watches  map[int32]string
 	paths    map[string]int32
 }
