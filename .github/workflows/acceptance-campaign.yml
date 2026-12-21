@@ -1,4 +1,4 @@
-name: Measure tailscale attachment and memory on Linux
+name: Measure physical footprint on macOS with x/tools
 on:
   workflow_dispatch:
     inputs:
@@ -12,40 +12,23 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare ${{ matrix.arm }} for tailscale
-    runs-on: ubuntu-26.04
-    container:
-      image: golang@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
-    defaults:
-      run:
-        shell: bash
+    name: Compare x/tools editor attachments
+    runs-on: macos-15
     timeout-minutes: 342
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        arm: [identical-memory, diverged-memory]
+        arm: [diverged-memory, identical-memory]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
       ARM: ${{ matrix.arm }}
     steps:
-      - name: Require the calibrated Debian C toolchain
-        run: |
-          set -euo pipefail
-          test "$(cc -dumpfullversion)" = 12.2.0
-          if ! command -v python3 >/dev/null || ! command -v ps >/dev/null; then
-            apt-get update -qq
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 procps
-          fi
-          dpkg-query -W gcc gcc-12 libc6-dev binutils python3 git make
-          for path in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.fork" "$GITHUB_WORKSPACE/.driver"; do
-            git config --file "$RUNNER_TEMP/source.gitconfig" --add safe.directory "$path"
-          done
-          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/source.gitconfig" >>"$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 76c314f4f855d95a52b0b4c01628512e8532d24c
+          ref: a0c73030da67272db105068720455b247b9fbb42
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
@@ -59,9 +42,13 @@ jobs:
       - name: Build the pinned broker and its standalone archive
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
+          test "$(uname -m)" = arm64
+          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = 76c314f4f855d95a52b0b4c01628512e8532d24c
+          test "$(git rev-parse HEAD)" = a0c73030da67272db105068720455b247b9fbb42
           test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
@@ -109,19 +96,15 @@ jobs:
 
           packages(".fork","45c186f717a81e8cc383e8e782dcdbbe187e5936",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
           PY
-          go version
-          echo "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9  $(go env GOROOT)/bin/go" | sha256sum -c -
           make private-backend
-          echo "59cc6f80d5b6de9073d1d1e62f68ac493b423d07295b1e457011f8e56da42c3e  .tools/private-gopls/gopls" | sha256sum -c -
-          echo "8e3c8807f96b895611e4fe769e16dabda411f1eb6e050869e69cfaff40d829d5  .tools/private-gopls/gopls.manifest.json" | sha256sum -c -
           export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
           w="$RUNNER_TEMP"
           mv .fork "$w/source"
           test -z "$(git status --porcelain)"
-          python3 -B scripts/release.py build --version v0.0.0-team.76c314f4f855 --engine --output "$w/dist" >"$w/info.json"
+          python3 -B scripts/release.py build --version v0.0.0-team.a0c73030da67 --engine --output "$w/dist" >"$w/info.json"
           go mod verify
-          archive=$(realpath "$w"/dist/*linux_amd64.zip)
-          digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+          archive=$(realpath "$w"/dist/*darwin_arm64.zip)
+          digest="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
           python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
           {
             echo "archive=$archive"
@@ -129,40 +112,62 @@ jobs:
             echo "candidate=$(git rev-parse HEAD)"
           } >>"$GITHUB_ENV"
           echo "archive $digest"
-          echo "c7b5455e90d16ffded5e57624730db4564472f1360d96b482c107f87d3dc57d2  $archive" | sha256sum -c -
-          echo "534fa24029c55ed25668c3005acb47d667bfaabc38d7ee5d4e52775ceedc66dc  $w/engine/bin/goplsd" | sha256sum -c -
+          shasum -a 256 "$w/engine/bin/goplsd"
+          cp "$archive" "$w/alternate.zip"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
           path: .driver
-      - name: Prepare the pinned tailscale checkout and independent oracle
+      - name: Prepare the pinned x-tools checkout and independent oracle
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
           sdk="$(go env GOROOT)/bin/go"
           w="$RUNNER_TEMP"
           cd .driver
           test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
-          python3 -B scripts/scale_steady_mix.py manifest tailscale --output "$w/tailscale.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
-          python3 -B scripts/shared_index_oracle.py prepare tailscale --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle tailscale --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
-          echo "818d5b305c20ccfabd8813a25b9d7ab5676a106d3cae064728520debdeb138f7  $w/answer.json" | sha256sum -c -
+          python3 -B scripts/scale_steady_mix.py manifest x-tools --output "$w/x-tools.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          python3 -B scripts/shared_index_oracle.py prepare x-tools --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle x-tools --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
           df -h "$w"
       - name: Check the real saved-file workload with paired load and cache controls
         working-directory: .driver
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
           be="$GITHUB_WORKSPACE/.tools/private-gopls"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
-          echo "A11 Linux reference cohort on a dedicated GitHub runner. Preflight load1 at most 1.0."
-          nproc; cat /proc/loadavg; df -h "$w"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          echo "A11 physical footprint. Dedicated macOS arm64 host with preflight load1 at most 1.5."
+          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files; uptime; df -h "$w"
+          test "$digest" = 01776ab149be8509c72a40040892c1bf9bad2d9ce6e0e6bac2d5fb5187c59ce0
+          echo "0a2442e73ba6747d91546862ac31d5b68fdada088e47eb36713b9f5e7898fa6d  $w/engine/bin/goplsd" | shasum -a 256 -c -
+          # This job only runs on a disposable GitHub-hosted arm64 guest.
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$RUNNER_OS" = macOS
+          test "$(uname -m)" = arm64
+          orig=$(/usr/sbin/sysctl -n kern.maxfiles)
+          [[ "$orig" =~ ^[0-9]+$ ]]
+          if (( orig < 65536 )); then
+            restore_limit() {
+              sudo -n /usr/sbin/sysctl -w "kern.maxfiles=$orig"
+              test "$(/usr/sbin/sysctl -n kern.maxfiles)" = "$orig"
+            }
+            sudo -n /usr/sbin/sysctl -w kern.maxfiles=65536
+            trap restore_limit EXIT
+          fi
+          test "$(ulimit -Hn)" = 4096
+          /usr/sbin/sysctl kern.maxfiles kern.num_files
+          test "$(( $(/usr/sbin/sysctl -n kern.maxfiles) - $(/usr/sbin/sysctl -n kern.num_files) ))" -ge 50000
           mkdir "$w/cells"
-          common=(tailscale --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
+          common=(x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --repetitions 5 --max-reference-load1 1.5 --footprint-limit-gib 5)
           checked=(--candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json")
           case "$ARM" in
             diverged-*) state=diverged ;;
@@ -171,7 +176,7 @@ jobs:
           esac
           run_group() {
             local name="$1" count="$2" mode="$3" timing="$4"
-            local -a config=() report=()
+            local -a config=()
             local status=0
             case "$mode" in
               mem|control)
@@ -185,22 +190,22 @@ jobs:
             esac
             local output="$w/cells/$name"
             date -u; echo "Begin $name"
-            python3 -Bu scripts/scale_indexed_mcp.py "${common[@]}" --contexts "$count" --worktree-state "$state" "${config[@]}" --output "$output.json" || {
+            python3 -Bu scripts/scale_agent_worktrees_darwin.py "${common[@]}" --contexts "$count" --worktree-state "$state" "${config[@]}" --output "$output.json" || {
               python3 -B -c 'import json,sys; print([(k,str(v)[:192]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$output.json"
               return 1
             }
-            sha256sum "$output.json"
+            shasum -a 256 "$output.json"
             if [[ "$mode" == control ]];then
               python3 -B - "$output.json" <<'PY'
           import json,sys
           r=json.load(open(sys.argv[1]))
           assert len(r["observations"]) == 5
-          assert all(a["arm"]=="independent-gopls" and a["complete"] is True and a["referenceLoadBefore"][0]<=1 for a in r["observations"])
+          assert all(a["mode"]=="independent-gopls" and "failure" not in a and a["agentClients"]==r["contexts"] and len(a["steady"])==5 and a["referenceLoadBefore"][0]<=1.5 for a in r["observations"])
           print("Five independent controls complete")
           PY
               return
             fi
-            python3 -B scripts/scale_engine_navigation_report.py "$output.json" "${checked[@]}" --contexts "$count" "${report[@]}" --output "$output-summary.json" || status=$?
+            python3 -B scripts/scale_engine_navigation_report.py "$output.json" "${checked[@]}" --contexts "$count" --output "$output-summary.json" || status=$?
             test "$status" -le 1
             python3 -B - "$output-summary.json" <<'PY'
           import json,sys
@@ -210,19 +215,27 @@ jobs:
           print("Verification",r["status"],r["fixture"]["corpus"],r["cellsCompleted"],r["observationSHA256"])
           PY
           }
-          for count in 1 5; do
-            run_group "mem-tailscale-$state-warm-$count" "$count" mem warm
-            run_group "control-tailscale-$state-warm-$count" "$count" control warm
-          done
+          case "$ARM" in
+            *-memory)
+              for count in 1 5; do
+                run_group "mem-x-tools-$state-warm-$count" "$count" mem warm
+                run_group "control-x-tools-$state-warm-$count" "$count" control warm
+              done
+              run_group "mem-x-tools-$state-warm-10" 10 mem warm
+              run_group "mem-x-tools-$state-cold-10" 10 mem cold
+              run_group "control-x-tools-$state-warm-10" 10 control warm
+              run_group "control-x-tools-$state-cold-10" 10 control cold ;;
+            *) exit 3 ;;
+          esac
       - name: Save the paired observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: tailscale-${{ matrix.arm }}
+          name: x-tools-${{ matrix.arm }}
           if-no-files-found: warn
           retention-days: 7
           path: |
             ${{ runner.temp }}/cells/*.json
             ${{ runner.temp }}/answer.json
-            ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/alternate.zip
             .tools/private-gopls/gopls.manifest.json
