@@ -619,6 +619,11 @@ def reference_start(args, env, arm):
 
         if not populated("GOMODCACHE") or populated("GOCACHE") == args.cold_build_cache or populated("GOPLSCACHE"):
             raise ReferenceBlocked("the prepared Go caches or empty gopls cache do not match the requested run")
+    return reference_load(args, arm)
+
+
+def reference_load(args, arm):
+    """Wait for an idle host without checking the contents of already seeded caches."""
     try:
         return list(acceptance_runtime.reference_start(args.max_reference_load1, args.timeout, arm))
     except ValueError as exc:

@@ -204,6 +204,11 @@ from the paired run. Both drivers copy the Go caches into a fresh
 directory for each observation and check the load after setup. With
 `--cold-build-cache` they copy only the module cache. A failed preflight
 stays in the record. Use a new output file for another attempt.
+If a macOS run includes a clean seed worktree, the driver saves the
+initial reading in `seedReferenceLoadBefore` and checks the load again
+after the seed exits. `referenceLoadBefore` records the reading for
+timed clients, even if a later request fails. The second check keeps
+the caches populated by the seed.
 
 The broker path identifies the comparison build. The independent
 clients start gopls directly. Keep each observation's answers, server

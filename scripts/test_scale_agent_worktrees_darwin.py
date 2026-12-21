@@ -53,7 +53,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
     def failing_agent(self, *_args, **_kwargs):
         yield self.Client()
 
-    def run_failure(self, seed, product=None, interrupt_reason=None, interrupt_phase=None, tree=None):
+    def run_failure(self, seed, product=None, interrupt_reason=None, interrupt_phase=None, tree=None, limit=None):
         if product is None:
             product = contextlib.nullcontext()
         with tempfile.TemporaryDirectory() as directory:
@@ -69,6 +69,9 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 go=prepared / "go",
                 maximum_fd_drop=100,
                 rounds=8,
+                arms=[agent_scale.benchmark.shared.INDEPENDENT] if limit is not None else [agent_scale.benchmark.SHARED],
+                max_reference_load1=limit,
+                timeout=60,
                 runtime_parent=prepared,
                 start_fd_floor=100,
                 stop_fd_floor=50,
@@ -101,8 +104,42 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 for patch in patches:
                     stack.enter_context(patch)
                 return agent_scale.run_cell(
-                    args, agent_scale.benchmark.SHARED, targets, prepared, [probe, probe] if seed else None
+                    args, args.arms[0], targets, prepared, [probe, probe] if seed else None
                 )
+
+    def test_failed_clients_and_guard_keep_the_checked_load(self):
+        before = (1.25, 2, 3)
+        with mock.patch.object(agent_scale.benchmark, "reference_start", return_value=before):
+            for seed in (False, True):
+                row = self.run_failure(seed=seed, limit=2)
+                self.assertEqual(row["failurePhase"], "seed-initialize" if seed else "client-initialize")
+                self.assertEqual(row["referenceLoadBefore"], list(before))
+            row = self.run_failure(seed=False, limit=2, interrupt_reason="descriptor floor", interrupt_phase="start")
+            self.assertEqual(row["failurePhase"], "resource-guard")
+            self.assertEqual(row["referenceLoadBefore"], list(before))
+
+    def test_seed_is_followed_by_a_second_load_check_without_resetting_caches(self):
+        preflight = [1.25, 2, 3]
+        timed = [1.75, 4, 5]
+        for load in (timed, ValueError("load over limit")):
+            with (self.subTest(blocked=load != timed),
+                  mock.patch.object(agent_scale.benchmark, "reference_start", return_value=preflight) as first,
+                  mock.patch.object(agent_scale.acceptance_runtime, "reference_start", side_effect=[load]) as again,
+                  mock.patch.object(self.Client, "initialize", side_effect=[(1, 2), RuntimeError("client")]) as init,
+                  mock.patch.object(agent_scale.benchmark, "observe_query", return_value={}) as query):
+                row = self.run_failure(seed=True, limit=2)
+                first.assert_called_once()
+                again.assert_called_once_with(2, 60, agent_scale.benchmark.shared.INDEPENDENT)
+                self.assertEqual(row["seedReferenceLoadBefore"], preflight)
+                self.assertEqual(query.call_count, 2)
+                if load == timed:
+                    self.assertEqual(row["referenceLoadBefore"], timed)
+                    self.assertEqual(row["failurePhase"], "client-initialize")
+                    self.assertEqual(init.call_count, 2)
+                else:
+                    self.assertNotIn("referenceLoadBefore", row)
+                    self.assertEqual(row["failurePhase"], "reference-preflight")
+                    init.assert_called_once()
 
     def test_seed_initialize_failure_is_preserved_without_guard_sample(self):
         row = self.run_failure(seed=True)
@@ -495,7 +532,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 mock.patch.object(agent_scale.scale, "run", return_value="go version"),
                 mock.patch.object(agent_scale.scale, "digest", return_value="digest"),
                 mock.patch.object(agent_scale, "worktree_targets", side_effect=lambda *a: contextlib.nullcontext(([], None))),
-                mock.patch.object(agent_scale, "run_cell", side_effect=ValueError("changed broker")) as run,
+                mock.patch.object(agent_scale, "measure_cell", side_effect=ValueError("changed broker")) as run,
             ):
                 with self.assertRaisesRegex(RuntimeError, "changed broker"):
                     agent_scale.evaluate(args)
