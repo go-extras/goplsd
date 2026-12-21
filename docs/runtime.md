@@ -507,7 +507,7 @@ Opt in with `mcp --multi`. This adds broker-specific tools while keeping all
 ordinary native tool schemas unchanged:
 
 Without an explicit `--root` or `--context`, this mode starts as a broker-only
-connection and advertises the two dispatch tools. It works from an unregistered
+connection and advertises the broker tools. It works from an unregistered
 cwd and does not pick a default from client roots. With an explicit selection it
 also advertises that context's native tools.
 
@@ -531,6 +531,39 @@ and no implicit cross-branch search. Context listing is bounded at 1,024 resolve
 choices; registry status is separately paginated. Context IDs must be obtained
 from the running broker; a removed or no-longer-indexed ID is `unknown_context`,
 and a changed checkout/configuration incarnation is `stale_generation`.
+
+### Keep the connection open during a load failure
+
+For a registered project, enable recovery with
+`goplsd mcp --multi --resilient --root /absolute/path/to/repo`. Install the
+same version of the service and launcher. An ordinary `--multi --root`
+connection still fails initialization if its primary project cannot load.
+
+With recovery enabled, missing module inputs, missing workspace checksums,
+inventory limits and other recoverable load errors leave the broker available.
+The session advertises `goplsd_workspace_status`, `goplsd_contexts`,
+`goplsd_dispatch` and `goplsd_search`. It withholds the default workspace's
+Go tools until that workspace attaches. Explicit calls to a healthy context
+do not change the default.
+
+Use the MCP client's tool inspector to call `goplsd_workspace_status` with
+`{}`. The response reports the last attachment outcome. It does not check
+the freshness of an individual answer.
+
+| State | What to do |
+| --- | --- |
+| `inactive` | No default was selected. Use an explicit context ID. |
+| `degraded` | Read `failure.code`, `failure.message` and `nextStep`. Check the same profile with `goplsd doctor --root /absolute/path/to/repo --json`. |
+| `retrying` | Another call is checking this workspace. Other contexts are still available. |
+| `attached` | The default workspace has a live attachment. Use the Go tools or dispatch to the returned `contextId`. |
+
+After correcting the problem, call the tool again with `{"retry":true}`.
+That retries the original selection once, within the service's ordinary
+request timeout. It cannot change the path or profile, start a download or
+edit project files. A successful retry sends `notifications/tools/list_changed`.
+Clients that cache the original catalog can still use `goplsd_dispatch`.
+If the service is unreachable or the selection itself is invalid, fix the
+connection or configuration and reconnect.
 
 ## Profiles and dependency scope
 

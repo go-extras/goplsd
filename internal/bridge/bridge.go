@@ -34,6 +34,7 @@ type Selection struct {
 	Profile       string   `json:"profile,omitempty"`
 	CWD           string   `json:"cwd"`
 	Multi         bool     `json:"multi,omitempty"`
+	Resilient     bool     `json:"resilient,omitempty"`
 	Indexed       bool     `json:"indexed,omitempty"`
 	Hybrid        bool     `json:"hybrid,omitempty"`
 	Roots         []string `json:"-"`
@@ -99,6 +100,7 @@ type connection struct {
 	lifetime  context.Context
 	mu        sync.Mutex
 	binding   Binding
+	workspace workspaceAttachment
 	err       error
 	ready     chan struct{}
 	readyOnce sync.Once
@@ -134,7 +136,7 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
 	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m2"}, &mcp.ServerOptions{
 		SupportedProtocolVersions: []string{"2025-11-25"},
-		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: selection.Resilient}},
 		Logger:                    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		InitializedHandler:        c.initialized,
 		RootsListChangedHandler:   c.rootsChanged, //nolint:staticcheck // The qualified backend intentionally uses MCP 2025-11-25, whose roots feature remains supported.
@@ -191,6 +193,9 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 }
 
 func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, request mcp.Request) (mcp.Result, error) {
+	if c.selection.Resilient && (!c.selection.Multi || c.selection.EditorSession != "") {
+		return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
+	}
 	if (c.selection.Indexed || c.selection.Hybrid) && (c.selection.Multi || c.selection.EditorSession != "") || c.selection.Indexed && c.selection.Hybrid {
 		return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 	}
@@ -207,6 +212,15 @@ func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, req
 		return nil, rpcError(contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil))
 	}
 	if c.selection.Multi && c.selection.Root == "" && c.selection.ContextID == "" && c.selection.EditorSession == "" {
+		c.readyOnce.Do(func() { close(c.ready) })
+		return initialized, nil
+	}
+	if c.selection.Resilient {
+		instructions, _, err := c.startWorkspace(ctx, true)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		initialized.Instructions = instructions
 		c.readyOnce.Do(func() { close(c.ready) })
 		return initialized, nil
 	}
@@ -407,6 +421,9 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			if _, ok := c.router.(SearchRouter); ok {
 				listed.Tools = append(listed.Tools, searchTool())
 			}
+			if c.selection.Resilient {
+				listed.Tools = append(listed.Tools, workspaceStatusTool())
+			}
 		}
 		result = listed
 	} else {
@@ -415,6 +432,8 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 		}
 		switch {
+		case c.selection.Resilient && params.Name == workspaceStatusToolName:
+			result, err = c.workspaceStatus(ctx, params.Arguments)
 		case c.selection.Multi && params.Name == SearchTool:
 			result, err = c.search(ctx, params.Arguments, minimum)
 		case c.selection.Multi && (params.Name == "goplsd_contexts" || params.Name == "goplsd_dispatch"):
@@ -596,7 +615,7 @@ func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (
 		Tool      string          `json:"tool"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
-	if err := json.Unmarshal(params.Arguments, &arguments); err != nil || arguments.ContextID == "" || arguments.Tool == "" || arguments.Tool == "goplsd_dispatch" || arguments.Tool == "goplsd_contexts" || arguments.Tool == SearchTool {
+	if err := json.Unmarshal(params.Arguments, &arguments); err != nil || arguments.ContextID == "" || arguments.Tool == "" || arguments.Tool == "goplsd_dispatch" || arguments.Tool == "goplsd_contexts" || arguments.Tool == SearchTool || arguments.Tool == workspaceStatusToolName {
 		return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
 	}
 	binding, err := c.router.Attach(ctx, Selection{ContextID: arguments.ContextID}, c.clientID)
