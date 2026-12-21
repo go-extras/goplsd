@@ -37,6 +37,7 @@ SHARED = "shared-gopls"
 # sharing, queried over LSP like the shared-gopls arm. It is not a default
 # arm; docs/shared-engine-qualification.md selects it.
 ENGINE = "shared-engine"
+INDEXED_CORPORA = ("ptah", "x-tools")
 ARMS = (shared.INDEPENDENT, SHARED, INDEXED)
 SCENARIOS = ("saved", "mixed-editor")
 CONTEXT_META = "go-extras.github.io/goplsd/context"
@@ -157,9 +158,9 @@ def reference_checks(args):
 def engine_options(parser):
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--engine-batch", action="store_true",
-                       help="run the Ptah batch pair with a standalone engine and no artifact store")
+                       help="run the Ptah or x/tools batch pair with a standalone engine and no artifact store")
     modes.add_argument("--engine-single", choices=("default", "off"), metavar="STORE",
-                       help="run one Ptah indexed operation with the standalone engine and default or off storage")
+                       help="run one Ptah or x/tools indexed operation with the standalone engine and default or off storage")
 
 
 def validate_single_schedule(parser, args, *, mac):
@@ -169,11 +170,11 @@ def validate_single_schedule(parser, args, *, mac):
         valid = (args.contexts == [10] and args.repeats == 5 and args.extended and args.scenarios == ["saved"]
                  and not args.shared_prepared_go_caches and args.service_request_timeout is None
                  and args.variant == "identical" and not args.smoke and not args.index_tests and not args.analysis_target)
-    if (not valid or args.corpus != "ptah" or set(args.arms) != {INDEXED, SHARED}
+    if (not valid or args.corpus not in INDEXED_CORPORA or set(args.arms) != {INDEXED, SHARED}
             or not args.operation or args.rounds not in (1, 8) or args.cold_build_cache or args.trace_log
             or args.max_reference_load1 is None or not math.isfinite(args.max_reference_load1)
             or args.max_reference_load1 < 0):
-        parser.error("--engine-single requires the Ptah indexed pair with one operation, 1 or 8 requests per agent, "
+        parser.error("--engine-single requires the Ptah or x/tools indexed pair with one operation, 1 or 8 requests per agent, "
                      "ten worktrees, five repetitions, warm caches and a load limit")
     args.engine = True
 
@@ -996,12 +997,12 @@ def main():
     if args.engine_single:
         validate_single_schedule(parser, args, mac=False)
     elif args.engine_batch:
-        if (args.corpus != "ptah" or set(args.arms) != {INDEXED_BATCH, SHARED} or args.scenarios != ["saved"]
+        if (args.corpus not in INDEXED_CORPORA or set(args.arms) != {INDEXED_BATCH, SHARED} or args.scenarios != ["saved"]
                 or args.contexts != [10] or (args.rounds, args.repeats) != (8, 5) or not args.extended
                 or args.max_reference_load1 is None or args.cold_build_cache or args.shared_prepared_go_caches
                 or args.service_request_timeout is not None or args.variant != "identical" or args.smoke
                 or args.index_tests or args.analysis_target):
-            parser.error("--engine-batch requires the extended Ptah batch pair with warm caches and a load limit")
+            parser.error("--engine-batch requires the extended Ptah or x/tools batch pair with warm caches and a load limit")
         args.engine = True
     elif args.max_reference_load1 is not None:
         if not reference_checks(args):

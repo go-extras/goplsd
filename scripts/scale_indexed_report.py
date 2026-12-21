@@ -75,8 +75,8 @@ def indexed_engine_mode(raw, row, arm):
     return batch or single is not None
 
 
-def paired_warm_batch(raw):
-    """Reduce only the five alternating Ptah batch pairs from one recording.
+def paired_warm_batch(raw, *, corpus="ptah"):
+    """Reduce the five alternating batch pairs for the selected corpus.
 
     This compares latency, leaving host eligibility and qualification of
     the build and oracle to the campaign. An LSP pair is never an MCP batch.
@@ -96,13 +96,16 @@ def paired_warm_batch(raw):
                     and raw["variant"] == "identical" and not raw.get("saveVariant")
                     and not raw["smoke"] and not raw["indexTests"] and not raw.get("afterRestart"))
     fixture = raw["fixture"]
-    ptah = json.loads(benchmark.oracle.BASE_MANIFEST.read_text(encoding="utf-8"))["corpora"]["ptah"]
+    if corpus not in benchmark.INDEXED_CORPORA:
+        raise ValueError("unknown indexed corpus")
+    pin = benchmark.oracle.engine_manifest(corpus)
+    source = benchmark.oracle.qualification_protocol(pin)["corpora"][corpus]
     arms = raw["arms"]
     rows = raw["observations"]
-    if (not schedule or raw.get("engineSingle") is not None or fixture["corpus"] != "ptah" or fixture["revision"] != ptah["revision"]
+    if (not schedule or raw.get("engineSingle") is not None or fixture["corpus"] != corpus or fixture["revision"] != source["revision"]
             or fixture.get("analysisTarget") or raw["worktreeState"] not in ("identical", "diverged")
             or sorted(arms) != sorted((benchmark.INDEXED_BATCH, benchmark.SHARED)) or len(rows) != 10):
-        raise ValueError("paired batch latency requires the ten-worktree Ptah schedule")
+        raise ValueError(f"paired batch latency requires the ten-worktree {corpus} schedule")
     pairs = []
     expected = None
     for repeat in range(5):
