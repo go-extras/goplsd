@@ -2,9 +2,11 @@ package workspace
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +15,80 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
 )
+
+func TestWorkspaceReplacementPatterns(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name          string
+		modules, want []string
+	}{
+		{name: "duplicates and nested paths", modules: []string{"example.org/lib/v2", "example.org/lib", "example.org/lib"},
+			want: []string{"example.org/lib/...", "example.org/lib/v2/..."}},
+		{name: "flag", modules: []string{"-e", "example.org/lib"}, want: []string{"all"}},
+		{name: "literal dots", modules: []string{"example.org/a...b"}, want: []string{"all"}},
+		{name: "version query", modules: []string{"example.org/lib@latest"}, want: []string{"all"}},
+		{name: "empty path", modules: []string{"example.org/lib", ""}, want: []string{"all"}},
+		{name: "large inputs", modules: []string{"example.org/" + strings.Repeat("x/", 8192) + "lib"}, want: []string{"all"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			before := slices.Clone(row.modules)
+			c.Assert(workspaceReplacementPatterns(row.modules), qt.DeepEquals, row.want)
+			c.Assert(row.modules, qt.DeepEquals, before)
+		})
+	}
+}
+
+func TestWorkspaceReplacementSelectionWithUnusedAndOverriddenPaths(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := canonical(t, t.TempDir())
+	app := filepath.Join(root, "app")
+	lib := filepath.Join(root, "lib")
+	extra := filepath.Join(root, "extra")
+	singleModule(t, app, "example.org/app")
+	singleModule(t, lib, "example.org/lib")
+	singleModule(t, extra, "example.org/extra")
+	writeFixture(t, filepath.Join(app, "go.mod"), "module example.org/app\n\ngo 1.26.11\n\n"+
+		"require (\nexample.org/lib v1.0.0\nexample.org/extra v1.0.0\n)\n"+
+		"replace example.org/extra => ../missing\nreplace example.org/lib => ../lib\n")
+	writeFixture(t, filepath.Join(root, "go.work"), "go 1.26.11\nuse ./app\n"+
+		"replace example.org/unused => ./unused\nreplace example.org/extra => ./extra\n")
+	p := registration(t, root)
+	p.Discovery = "none"
+	resolved, err := testResolver(t).Resolve(t.Context(), p, "", "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(resolved.SourceRoots, qt.DeepEquals, uniquePaths([]string{app, lib, extra}))
+}
+
+func TestWorkspaceReplacementWarningsDoNotBreakSelection(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := canonical(t, t.TempDir())
+	app := filepath.Join(root, "app")
+	lib := filepath.Join(root, "lib")
+	singleModule(t, app, "example.test/app")
+	singleModule(t, lib, "example.test/lib")
+	writeFixture(t, filepath.Join(app, "go.mod"), "module example.test/app\n\ngo 1.26.11\n\nrequire example.test/lib v1.0.0\n")
+	var work strings.Builder
+	work.WriteString("go 1.26.11\nuse ./app\nreplace example.test/lib => ./lib\n")
+	// Together the unmatched-module warnings exceed 8 KiB on Go 1.27.
+	for i := range 140 {
+		fmt.Fprintf(&work, "replace example.test/unused%03d => ./unused%03d\n", i, i)
+	}
+	writeFixture(t, filepath.Join(root, "go.work"), work.String())
+	p := registration(t, root)
+	p.Discovery = "none"
+	resolver := testResolver(t)
+	resolved, err := resolver.Resolve(t.Context(), p, "", "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(resolved.SourceRoots, qt.DeepEquals, uniquePaths([]string{app, lib}))
+	// An unavailable required module must still fail with the warnings present.
+	writeFixture(t, filepath.Join(app, "go.mod"), "module example.test/app\n\ngo 1.26.11\n\nrequire example.test/lib v1.0.0\nrequire example.test/missing v1.0.0\n")
+	_, err = resolver.Resolve(t.Context(), p, "", "", "backend")
+	c.Assert(err, qt.IsNotNil)
+}
 
 func TestReplacementSelectionIgnoresUnselectedVersions(t *testing.T) {
 	t.Parallel()
