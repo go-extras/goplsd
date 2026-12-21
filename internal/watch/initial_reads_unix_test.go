@@ -53,6 +53,7 @@ func TestInitialReadsJoinBeforeOtherRoots(t *testing.T) {
 	for i := range 96 {
 		write(t, filepath.Join(nested, fmt.Sprintf("p%02d.go", i)), "package p\n")
 	}
+	symlink(t, "../../tests/ex/example_test.go", filepath.Join(nested, "p97.go"))
 	later := f.path("tests/ex")
 	write(t, filepath.Join(later, "later.go"), "package ex\n")
 	options := f.options
@@ -67,6 +68,7 @@ func TestInitialReadsJoinBeforeOtherRoots(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Revision, qt.Equals, want.Revision)
 	c.Assert(got.Entries, qt.DeepEquals, want.Entries)
+	c.Assert(got.GoAliases, qt.IsTrue)
 	c.Assert(got.SameFileLinks(want), qt.IsTrue)
 	c.Assert(got.HashedBytes, qt.Equals, want.HashedBytes)
 	for _, limit := range []string{"files", "bytes"} {
