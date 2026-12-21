@@ -114,6 +114,50 @@ class NavigationTests(unittest.TestCase):
                 raw["observations"].append(row)
         return raw, (oracle, backend, manifest["revision"], archive, scale.digest(archive))
 
+    def test_digest_identifies_the_navigation_bytes_that_passed(self):
+        raw, (oracle, backend, revision, archive, sha) = self.recording(False)
+        source = oracle.with_name("navigation.json")
+        output = source.with_name("report.json")
+        source.write_bytes((json.dumps(raw, indent=1) + "\r\n").encode())
+        expected = scale.digest(source)
+        qualify = report.qualify
+
+        def publish_next(*args, **kwargs):
+            result = qualify(*args, **kwargs)
+            other = source.with_suffix(".pending")
+            scale.dump(other, {"observations": []})
+            other.replace(source)
+            return result
+
+        argv = ["report", str(source), "--output", str(output), "--candidate", revision,
+                "--archive", str(archive), "--sha256", sha, "--oracle", str(oracle), "--backend-manifest", str(backend)]
+        with mock.patch("sys.argv", argv), mock.patch.object(report, "qualify", publish_next):
+            self.assertEqual(report.main(), 0)
+        self.assertNotEqual(scale.digest(source), expected)
+        result = scale.read_manifest(output)
+        self.assertEqual(result["cellsCompleted"], 10)
+        self.assertEqual(result["observationSHA256"], expected)
+
+    def test_oracle_and_backend_must_match_at_parse_time(self):
+        for index in (0, 1):
+            # The Darwin fixture creates private copies of both files.
+            raw, inputs = self.recording(True)
+            path = inputs[index]
+            expected = path.read_bytes()
+            path.write_bytes(b" \r\n" + expected)
+            parse = scale.parse_manifest
+
+            def publish_expected(data, name):
+                result = parse(data, name)
+                if name == path.name:
+                    path.write_bytes(expected)
+                return result
+
+            with self.subTest(path=path.name), mock.patch.object(scale, "parse_manifest", publish_expected):
+                with self.assertRaisesRegex(ValueError, "must match the frozen"):
+                    report.qualify(raw, *inputs)
+                self.assertEqual(path.read_bytes(), expected)
+
     def test_attachment_time_includes_readiness_and_queries(self):
         for mac in (False, True):
             for count in (1, 5, 10):

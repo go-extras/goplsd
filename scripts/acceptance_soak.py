@@ -1453,8 +1453,7 @@ class Soak:
                                       inputs=result["projects"],
                                       steady=(args.steady_cycles, steady_seconds, steady_schedule))
         if args.envelope:
-            self.envelope = scale.read_manifest(args.envelope)
-            result["envelopeSHA256"] = scale.digest(args.envelope)
+            self.envelope, result["envelopeSHA256"] = scale.read_manifest_with_digest(args.envelope)
         else:
             self.envelope = None
         with tempfile.TemporaryDirectory(prefix="goplsd-soak-", dir=args.runtime_parent) as runtime:
