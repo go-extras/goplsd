@@ -3,6 +3,7 @@
 import copy
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -209,6 +210,28 @@ class NavigationTests(unittest.TestCase):
             for sample in row["steady"]:
                 sample.update(rootProcessCount=len(row["initial"]), processCount=2 * len(row["initial"]))
         return control
+
+    def test_oversized_independent_reading_is_a_cli_input_error(self):
+        for mac in (False, True):
+            with self.subTest(mac=mac):
+                pair, (oracle, backend, revision, archive, sha) = self.recording(mac)
+                control = self.independent(pair, mac)
+                key = "attachTreeCPUSeconds" if mac else "attachCPUSeconds"
+                control["observations"][-1][key] = 10**400
+                source = oracle.with_name("pair.json")
+                independent = oracle.with_name("control.json")
+                output = oracle.with_name("report.json")
+                scale.dump(source, pair)
+                scale.dump(independent, control)
+                argv = ["report", str(source), "--output", str(output), "--candidate", revision,
+                        "--archive", str(archive), "--sha256", sha, "--oracle", str(oracle),
+                        "--backend-manifest", str(backend), "--independent-control", str(independent)]
+                with mock.patch("sys.argv", argv), mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    with self.assertRaises(SystemExit) as exc:
+                        report.main()
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("error:", stderr.getvalue())
+                self.assertFalse(output.exists())
 
     def test_check_independent_without_changing_the_comparison(self):
         for mac in (False, True):

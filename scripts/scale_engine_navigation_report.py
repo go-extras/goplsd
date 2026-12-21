@@ -400,7 +400,7 @@ def main():
                          args.candidate, args.archive, args.sha256, batch_platform=args.batch_platform,
                          single=single if all(single) else None, contexts=args.contexts,
                          indexed_corpus=args.indexed_corpus, independent=args.independent_control)
-    except (ValueError, KeyError, TypeError, IndexError, OSError) as exc:
+    except (ValueError, KeyError, TypeError, IndexError, OSError, OverflowError) as exc:
         parser.error(str(exc))
     report["observationSHA256"] = digest
     scale.dump(args.output, report)
