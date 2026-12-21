@@ -4062,6 +4062,10 @@ target without a pinned digest, or without a published archive, it writes
 reason instead of passing. With `GOPLSD_TEST_PREVIOUS_REQUIRED=1`, as in the
 native release job, receiving neither a package nor a reason fails the test.
 `release.py record --previous-release` binds the verdict to the test outcome.
+On Linux and macOS, keep the three `TestEngineCgo*PkgConfig*` checks in
+the packaged service run. Recording and collecting evidence both require
+passing results for the launcher, profile search, and selected file checks
+in `internal/service`, even when the package as a whole passed.
 The opt-in `TestNativeSoak` reads
 `GOPLSD_SOAK_DURATION`, `GOPLSD_SOAK_SEED` and absolute `GOPLSD_SOAK_REPORT`.
 The release collector requires at least 900 seconds, every native target and

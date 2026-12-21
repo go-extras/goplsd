@@ -42,9 +42,15 @@ MAX_FILES = 64
 MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
 USERDAEMON = "github.com/go-extras/goplsd/internal/userdaemon"
+SERVICE = "github.com/go-extras/goplsd/internal/service"
+PKG_CONFIG_TESTS = {
+    "TestEngineCgoRevalidatesPkgConfigLauncher",
+    "TestEngineCgoPkgConfigSearchByProfile",
+    "TestEngineCgoPkgConfigRevalidatesSelectedFiles",
+}
 REQUIRED_TESTS = {
     "github.com/go-extras/goplsd/internal/supervisor": {"TestPrivateBackendIsolationLifecycle"},
-    "github.com/go-extras/goplsd/internal/service": {"TestNativeSharedWorktrees", "TestNativeEditorIsolation", "TestNativeEditorSurvivesDiskIdleEviction", "TestNativeCrossProjectSearch"},
+    SERVICE: {"TestNativeSharedWorktrees", "TestNativeEditorIsolation", "TestNativeEditorSurvivesDiskIdleEviction", "TestNativeCrossProjectSearch"},
     "github.com/go-extras/goplsd/internal/cli": {"TestNativeCLIStdio"},
     USERDAEMON: {"TestNativeUserDaemonLifecycle", "TestNativeLifecycleRefusalAndRecovery"},
     "github.com/go-extras/goplsd/internal/project": {"TestRegistryMigrationAndCorruptionPreserveAcceptedBytes", "TestRegistryProcessCrashRecovery"},
@@ -668,12 +674,14 @@ def test_outcomes(paths, *, require_userdaemon=False):
     return results, failures
 
 
-def test_evidence(paths, require_soak=False):
+def test_evidence(paths, *, target, require_soak=False):
     results, failures = test_outcomes(paths, require_userdaemon=True)
     missing = []
     required = {package: set(names) for package, names in REQUIRED_TESTS.items()}
+    if target in STANDALONE_TARGETS:
+        required[SERVICE].update(PKG_CONFIG_TESTS)
     if require_soak:
-        required["github.com/go-extras/goplsd/internal/service"].add("TestNativeSoak")
+        required[SERVICE].add("TestNativeSoak")
     for package, names in required.items():
         for name in names:
             outcomes = results.get((package, name), [])
@@ -841,11 +849,13 @@ def record_evidence(args):
     manifest = verify_archive(archive, args.sha256)
     if manifest.get("dirty") is not False or not reproduced_binaries(manifest):
         raise ValueError("Release evidence requires a clean source and independently reproduced binaries")
+    target = manifest["goos"] + "/" + manifest["goarch"]
     report = {
         "format": 1, "phase": "qualification" if args.soak else "smoke", "revision": manifest["revision"],
-        "version": manifest["version"], "target": manifest["goos"] + "/" + manifest["goarch"],
+        "version": manifest["version"], "target": target,
         "archive": archive.name, "sha256": args.sha256, "manifestSHA256": hashlib.sha256(encoded(manifest)).hexdigest(),
-        "tests": test_evidence(args.tests, require_soak=bool(args.soak)), "testLogs": {Path(path).name: digest(path) for path in args.tests},
+        "tests": test_evidence(args.tests, target=target, require_soak=bool(args.soak)),
+        "testLogs": {Path(path).name: digest(path) for path in args.tests},
         "backend": manifest["backend"], "goVersion": manifest["goVersion"], "cleanup": True,
     }
     macos_path = getattr(args, "macos_evidence", None)
@@ -1002,16 +1012,13 @@ def collect_evidence(directory, jobs, expected_revision, require_macos_signing=F
             raise ValueError("Publication requires Developer ID signatures and notarization for both macOS targets")
         elif windows_publisher_subject and manifest["goos"] == "windows":
             raise ValueError("Publication requires Authenticode signatures for both Windows executables")
-        expected_tests = {package + "/" + name: "pass" for package, names in REQUIRED_TESTS.items() for name in names}
-        expected_tests["github.com/go-extras/goplsd/internal/service/TestNativeSoak"] = "pass"
-        if report.get("tests") != expected_tests:
-            raise ValueError("Mandatory semantic/lifecycle/migration tests are missing")
         logs = []
         for name, checksum in report.get("testLogs", {}).items():
             if "/" in str(portable_name(name)) or digest(Path(directory) / name) != checksum:
                 raise ValueError("Native test log digest mismatch")
             logs.append(Path(directory) / name)
-        test_evidence(logs, require_soak=True)
+        if report.get("tests") != test_evidence(logs, target=report["target"], require_soak=True):
+            raise ValueError("Recorded mandatory tests do not match the native test logs")
         upgrade = report.get("previousRelease")
         if not isinstance(upgrade, dict):
             raise ValueError("Native evidence lacks the previous-release upgrade verdict")
