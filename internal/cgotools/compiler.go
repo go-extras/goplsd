@@ -531,6 +531,9 @@ func (c compilerCall) replay(ctx context.Context, compiler []string, workDir str
 			}
 		}
 	}
+	if c.pairedClangReplay(compiler) {
+		return c.readClangInputs(ctx, compiler, source, workDir)
+	}
 	if err := c.verifyDriverPlan(ctx, compiler, source); err != nil {
 		return nil, err
 	}
@@ -549,6 +552,10 @@ func (c compilerCall) replay(ctx context.Context, compiler []string, workDir str
 	if err != nil {
 		return nil, err
 	}
+	return c.checkedInputs(inputs)
+}
+
+func (c compilerCall) checkedInputs(inputs compilerInputs) ([]string, error) {
 	if inputs.assembly && c.Assembly == nil || !samePreprocessing(c.Preprocessed, inputs.processed) {
 		return nil, safefs.ErrChanged
 	}
