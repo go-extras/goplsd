@@ -1,9 +1,9 @@
-name: Test Linux watch quota recovery
+name: Check Linux Kubernetes refresh costs
 on:
   workflow_dispatch:
     inputs:
       standalone:
-        description: Exercise the quota retry path
+        description: Exercise the checkout scanner
         type: boolean
         default: true
 
@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   diagnose:
-    name: Recheck Linux snapshots during watch pressure
+    name: Check Linux Kubernetes refresh costs
     runs-on: ubuntu-26.04
-    timeout-minutes: 12
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -28,28 +28,90 @@ jobs:
         with:
           persist-credentials: false
           ref: f2d61d17fd32deb62b737c32d9563ae7be1aab36
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: kubernetes/kubernetes
+          persist-credentials: false
+          ref: 1713caffe1c7b5c1a8c96d96864bafd21663cb15
+          path: .kubernetes
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache: false
-      - name: Require coverage and retry behavior
-        shell: bash
+      - name: Verify the prepared checkout and compare refresh costs
         run: |
           set -euo pipefail
+          umask 077
+          export PYTHONDONTWRITEBYTECODE=1
           test "$(git rev-parse HEAD)" = f2d61d17fd32deb62b737c32d9563ae7be1aab36
-          go version
-          go vet ./internal/watch
-          mkdir "$RUNNER_TEMP/build"
-          export GOTMPDIR="$RUNNER_TEMP/build" TMPDIR=/dev/shm
-          go test -race -v -count=8 -run '^TestSnapshotWatchQuota$' ./internal/watch | tee "$RUNNER_TEMP/all"
-          test "$(grep -c '^--- PASS: TestSnapshotWatchQuota ' "$RUNNER_TEMP/all")" = 8
-          if grep -F -- '--- SKIP:' "$RUNNER_TEMP/all"; then exit 1; fi
-          go test -race -count=1 -run 'TestSnapshotObservation|TestSnapshotJournal|TestSnapshotWatchQuota|TestTrackedScan' ./internal/watch
-          file=internal/watch/snapshot_journal_linux.go
-          sed -i 's/if time.Now().Before(setup.retryAfter)/if false/' "$file"
-          if go test -run '^TestSnapshotWatchQuota$' ./internal/watch > "$RUNNER_TEMP/mutant" 2>&1; then
-            echo "Removing the retry delay did not break a test"
-            exit 1
-          fi
-          grep -F -- '--- FAIL: TestSnapshotWatchQuota/root_quota' "$RUNNER_TEMP/mutant"
-          grep -F -- '--- FAIL: TestSnapshotWatchQuota/nested_quota' "$RUNNER_TEMP/mutant"
+          test "$(go env GOVERSION)" = go1.27.5
+          w="$RUNNER_TEMP"
+          export KUBE="$PWD/.kubernetes"
+          export ROOTLIST="$w/roots"
+          test "$(git -C .kubernetes rev-parse HEAD)" = 1713caffe1c7b5c1a8c96d96864bafd21663cb15
+          (cd "$KUBE" && go work edit -json go.work) | python3 -c 'import json,sys; print(*(r["DiskPath"] for r in json.load(sys.stdin)["Use"]))' > "$ROOTLIST"
+          wc -w "$ROOTLIST"
+          cat >internal/watch/kube550_linux_test.go <<'ENDGO'
+          package watch
+
+          import (
+           "fmt"
+           "golang.org/x/sys/unix"
+           "os"
+           "path/filepath"
+           "testing"
+           "time"
+           "strings"
+           "sort"
+          )
+          func TestFirstKubernetesInventory(t *testing.T) {
+            path:=os.Getenv("KUBE")
+            data,err:=os.ReadFile(os.Getenv("ROOTLIST"));if err!=nil {t.Fatal(err)}
+            o:=Options{MaxFiles: 500000, MaxBytes: 4<<30, MaxRegistrations:64,IdentityRoots:[]string{path},LinkRoot:path,FilterRoot:path}
+            for _,mod:=range strings.Fields(string(data)) {
+              dir:=filepath.Join(path,mod)
+              o.Roots=append(o.Roots,dir)
+              o.Files=append(o.Files, filepath.Join(dir,"go.mod"), filepath.Join(dir,"go.sum"))
+            }
+            o.Roots=append(o.Roots,filepath.Join(path,"vendor"));sort.Strings(o.Roots)
+            if o.Roots[0]!=path||len(o.Roots)<2 {t.Fatal(len(o.Roots))}
+            o.Files=append(o.Files,filepath.Join(path,"go.work"),filepath.Join(path,"go.work.sum"),filepath.Join(path,"vendor/modules.txt"))
+            p,err:=Pin(o);if err!=nil {t.Fatal(err)}
+            now:=time.Now()
+            result,err:=Scan(t.Context(),p);if err!=nil {t.Fatal(err)}
+            fmt.Println("scan",time.Since(now).Milliseconds(),len(o.Roots),len(result.Entries),result.Bytes,result.HashedBytes,result.Revision)
+            dirs,files,links,md,slow:=0,0,0,0,0
+            grouped:=map[string][]string{}
+            for name, f:=range result.Entries{
+              if f.Mode.IsDir(){dirs++}else{files++}
+              if result.fileAliases.target(name)!=""||result.goLinks[name]!=""{links++}
+              if f.ReuseIdentity==([reuseIdentitySize]byte{}){md++}
+              if f.Modified.After(time.Now().Add(-sourceModTimeCutoff)){slow++}
+              if name!=path {grouped[filepath.Dir(name)]=append(grouped[filepath.Dir(name)],filepath.Base(name))}
+            }
+            fmt.Println("Counts",dirs,files,links,md,slow,"plan",result.reuseTree!=nil,"aliases",result.HasAliases,len(result.goLinks),"unfiltered",p.unfilteredProofs(),"content",contentReuseFilesystem(path))
+            for i:=range 5{
+              now=time.Now()
+              other,err:=scan(t.Context(),p,result,nil,reusePolledCheckout)
+              if err!=nil||other.Revision!=result.Revision {t.Fatal(err)}
+              fmt.Println("Original",i,time.Since(now).Milliseconds(),other.HashedBytes,other.ReusedBytes)
+            }
+            for i:=range 5{
+              now=time.Now()
+              var st unix.Stat_t
+              for dir,names:=range grouped {
+                fd,err:=unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC,0);if err!=nil{t.Fatal(err)}
+                for _,name:=range names {
+                  if err:=unix.Fstatat(fd,name,&st,unix.AT_SYMLINK_NOFOLLOW);err!=nil{t.Fatal(err)}
+                }
+                if err:=unix.Close(fd);err!=nil{t.Fatal(err)}
+              }
+              fmt.Println("StatOnly",i,time.Since(now).Milliseconds())
+            }
+          }
+          ENDGO
+          find .kubernetes -type l | head -6 |cut -c1-105 || :
+          uname -r
+          stat -f -c %T .kubernetes
+          go test -c -o "$w/probe" ./internal/watch
+          "$w/probe" -test.run=^TestFirstKubernetesInventory$ -test.v
