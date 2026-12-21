@@ -1,4 +1,4 @@
-name: Check edits in the attached eleventh worktree
+name: Measure physical footprint on macOS with x/tools
 on:
   workflow_dispatch:
     inputs:
@@ -12,14 +12,14 @@ permissions:
 
 jobs:
   diagnose:
-    name: Save to a live eleventh editor
-    runs-on: ubuntu-26.04
+    name: Compare x/tools editor attachments
+    runs-on: macos-15
     timeout-minutes: 342
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        arm: [ptah]
+        arm: [diverged-memory, identical-memory]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -42,7 +42,11 @@ jobs:
       - name: Build the pinned broker and its standalone archive
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
+          test "$(uname -m)" = arm64
+          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files
           export PYTHONDONTWRITEBYTECODE=1
           test "$(git rev-parse HEAD)" = a0c73030da67272db105068720455b247b9fbb42
           test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
@@ -99,8 +103,8 @@ jobs:
           test -z "$(git status --porcelain)"
           python3 -B scripts/release.py build --version v0.0.0-team.a0c73030da67 --engine --output "$w/dist" >"$w/info.json"
           go mod verify
-          archive=$(realpath "$w"/dist/*linux_amd64.zip)
-          digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+          archive=$(realpath "$w"/dist/*darwin_arm64.zip)
+          digest="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
           python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
           {
             echo "archive=$archive"
@@ -108,75 +112,105 @@ jobs:
             echo "candidate=$(git rev-parse HEAD)"
           } >>"$GITHUB_ENV"
           echo "archive $digest"
-          sha256sum "$w/engine/bin/goplsd"
-          if [[ "$digest" != a19646acc245a4d5494cf6599b33f86183197e2041e53f621f267661b1acf138 ]]; then cp "$archive" "$w/alternate.zip"; fi
-          echo "0a16390cfcf9968a2efd041060a4a4609f1eae1b270f30cffcbb8fcbbb9b008c  $w/engine/bin/goplsd" | sha256sum -c -
+          shasum -a 256 "$w/engine/bin/goplsd"
+          cp "$archive" "$w/alternate.zip"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: a6a92b619293d4db80313fe92768b0d0a1e580d9
+          ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
           path: .driver
-      - name: Prepare the pinned checkout and independent oracle
+      - name: Prepare the pinned x-tools checkout and independent oracle
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
           sdk="$(go env GOROOT)/bin/go"
           w="$RUNNER_TEMP"
           cd .driver
-          test "$(git rev-parse HEAD)" = a6a92b619293d4db80313fe92768b0d0a1e580d9
-          python3 -B scripts/scale_steady_mix.py manifest "$ARM" --output "$w/input.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/input.json"
-          python3 -B scripts/shared_index_oracle.py prepare "$ARM" --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle "$ARM" --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
+          python3 -B scripts/scale_steady_mix.py manifest x-tools --output "$w/x-tools.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          python3 -B scripts/shared_index_oracle.py prepare x-tools --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle x-tools --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
           df -h "$w"
-      - name: Replay saved changes to a warm eleventh worktree
+      - name: Check the real saved-file workload with paired load and cache controls
         working-directory: .driver
         run: |
           set -euo pipefail
+          ulimit -Sn 4096
+          ulimit -Hn 4096
           umask 077
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
           be="$GITHUB_WORKSPACE/.tools/private-gopls"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/input.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          echo "A11 physical footprint. Dedicated macOS arm64 host with preflight load1 at most 1.5."
+          sysctl hw.ncpu hw.memsize kern.maxfiles kern.num_files; uptime; df -h "$w"
           mkdir "$w/cells"
-          common=("$ARM" --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --backend "$be/gopls" --manifest "$be/gopls.manifest.json")
-          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --freeze-edits --output "$w/cells/editor.json"
-          sha256sum "$w/cells/editor.json"
-          python3 -B - "$w/cells/editor.json" <<'PY'
+          common=(x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --repetitions 5 --max-reference-load1 1.5 --footprint-limit-gib 5)
+          checked=(--candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json")
+          case "$ARM" in
+            diverged-*) state=diverged ;;
+            identical-*) state=identical ;;
+            *) exit 2 ;;
+          esac
+          run_group() {
+            local name="$1" count="$2" mode="$3" timing="$4"
+            local -a config=()
+            local status=0
+            case "$mode" in
+              mem|control)
+                if [[ "$mode" == mem ]];then
+                  config=(--arms shared-gopls shared-engine --rounds 8)
+                else
+                  config=(--arms independent-gopls --rounds 8)
+                fi
+                if [[ "$timing" == cold ]];then config+=(--cold-build-cache); fi ;;
+              *) exit 3 ;;
+            esac
+            local output="$w/cells/$name"
+            date -u; echo "Begin $name"
+            python3 -Bu scripts/scale_agent_worktrees_darwin.py "${common[@]}" --contexts "$count" --worktree-state "$state" "${config[@]}" --output "$output.json" || {
+              python3 -B -c 'import json,sys; print([(k,str(v)[:192]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$output.json"
+              return 1
+            }
+            shasum -a 256 "$output.json"
+            if [[ "$mode" == control ]];then
+              python3 -B - "$output.json" <<'PY'
           import json,sys
-          p=json.load(open(sys.argv[1]))
-          print("Selection hashes",list(x[:10] for x in p["selectionSHA256"].values()), "Reverse closure",len(p["affectedPackages"]["api"]))
+          r=json.load(open(sys.argv[1]))
+          assert len(r["observations"]) == 5
+          assert all(a["mode"]=="independent-gopls" and "failure" not in a and a["agentClients"]==r["contexts"] and len(a["steady"])==5 and a["referenceLoadBefore"][0]<=1.5 for a in r["observations"])
+          print("Five independent controls complete")
           PY
-          result=0
-          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --arms shared-gopls shared-engine --max-reference-load1 1 --broker "$w/engine/bin/goplsd" --attached-edits "$w/cells/editor.json" --output "$w/cells/results.json" || result=$?
-          python3 -B - "$w/cells/results.json" <<'PY'
+              return
+            fi
+            python3 -B scripts/scale_engine_navigation_report.py "$output.json" "${checked[@]}" --contexts "$count" --output "$output-summary.json" || status=$?
+            test "$status" -le 1
+            python3 -B - "$output-summary.json" <<'PY'
           import json,sys
-          d=json.load(open(sys.argv[1]))
-          rows=d['observations']
-          print("Finished",len(rows),"errors",sum(not r.get('complete') for r in rows))
-          print([(r.get('scenario'),r.get('failurePhase'),str(r.get('failure',''))[:140]) for r in rows if not r.get('complete')][:2])
-          assert len(rows)==30 and all(r['complete'] for r in rows)
-          assert all(bool(r["boundary"].get("saved")) == (r["scenario"]!="attached-idle") for r in rows)
+          r=json.load(open(sys.argv[1]))
+          assert len(r["trials"]) == 5 and r["cellsExpected"]==r["cellsCompleted"]==10
+          assert not r["failedCells"] and not r["blockedCells"]
+          print("Verification",r["status"],r["fixture"]["corpus"],r["cellsCompleted"],r["observationSHA256"])
           PY
-          test "$result" = 0
-          test "$(git -C "$w/fixture/repository" worktree list --porcelain |grep -c '^worktree ')" = 14
-          test -z "$(find "$w/fixture" -maxdepth 1 -name 'w11-*' -print -quit)"
-          python3 -B scripts/scale_indexed_boundary_report.py "$w/cells/results.json" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json" --candidate "$candidate" --attached-edits "$w/cells/editor.json" --archive "$archive" --sha256 "$digest" --output "$w/cells/results-summary.json"
-          python3 -B - "$w/cells/results-summary.json" <<'PY'
-          import json,sys,statistics
-          d=json.load(open(sys.argv[1]))
-          assert d['status']=='PASS' and d['cellsCompleted']==30 and d['workload']=='attached-edits'
-          for case in ('attached-body','attached-api'):
-              for arm in ('shared-gopls','shared-engine'):
-                  rows=[p['cells'][arm] for p in d['editComparisons'] if p['scenario']==case]
-                  assert len(rows)==5
-                  print('Save',case,arm,'first ms',round(statistics.median(r['firstCorrectMs'] for r in rows),2),'CPU seconds',[round(r['incrementalCPUSeconds'],3) for r in rows])
-          PY
+          }
+          case "$ARM" in
+            *-memory)
+              for count in 1 5 10; do
+                run_group "mem-x-tools-$state-warm-$count" "$count" mem warm
+                run_group "control-x-tools-$state-warm-$count" "$count" control warm
+              done
+              run_group "mem-x-tools-$state-cold-10" 10 mem cold
+              run_group "control-x-tools-$state-cold-10" 10 control cold ;;
+            *) exit 3 ;;
+          esac
       - name: Save the paired observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: attached-${{ matrix.arm }}
+          name: x-tools-${{ matrix.arm }}
           if-no-files-found: warn
           retention-days: 7
           path: |
