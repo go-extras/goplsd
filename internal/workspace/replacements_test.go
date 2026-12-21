@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,6 +60,34 @@ func TestWorkspaceReplacementSelectionWithUnusedAndOverriddenPaths(t *testing.T)
 	resolved, err := testResolver(t).Resolve(t.Context(), p, "", "", "backend")
 	c.Assert(err, qt.IsNil)
 	c.Assert(resolved.SourceRoots, qt.DeepEquals, uniquePaths([]string{app, lib, extra}))
+}
+
+func TestWorkspaceReplacementWarningsDoNotBreakSelection(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := canonical(t, t.TempDir())
+	app := filepath.Join(root, "app")
+	lib := filepath.Join(root, "lib")
+	singleModule(t, app, "example.test/app")
+	singleModule(t, lib, "example.test/lib")
+	writeFixture(t, filepath.Join(app, "go.mod"), "module example.test/app\n\ngo 1.26.11\n\nrequire example.test/lib v1.0.0\n")
+	var work strings.Builder
+	work.WriteString("go 1.26.11\nuse ./app\nreplace example.test/lib => ./lib\n")
+	// Together the unmatched-module warnings exceed 8 KiB on Go 1.27.
+	for i := range 140 {
+		fmt.Fprintf(&work, "replace example.test/unused%03d => ./unused%03d\n", i, i)
+	}
+	writeFixture(t, filepath.Join(root, "go.work"), work.String())
+	p := registration(t, root)
+	p.Discovery = "none"
+	resolver := testResolver(t)
+	resolved, err := resolver.Resolve(t.Context(), p, "", "", "backend")
+	c.Assert(err, qt.IsNil)
+	c.Assert(resolved.SourceRoots, qt.DeepEquals, uniquePaths([]string{app, lib}))
+	// An unavailable required module must still fail with the warnings present.
+	writeFixture(t, filepath.Join(app, "go.mod"), "module example.test/app\n\ngo 1.26.11\n\nrequire example.test/lib v1.0.0\nrequire example.test/missing v1.0.0\n")
+	_, err = resolver.Resolve(t.Context(), p, "", "", "backend")
+	c.Assert(err, qt.IsNotNil)
 }
 
 func TestReplacementSelectionIgnoresUnselectedVersions(t *testing.T) {
