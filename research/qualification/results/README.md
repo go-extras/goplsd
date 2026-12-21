@@ -48,7 +48,9 @@ programs.
 
 The [ten-worktree comparison](worktrees-linux-kubernetes/) includes the
 original first-client miss, both follow-up recordings and the time and
-memory limits for #550. The eleventh worktree is tracked in #559.
+memory limits for #550. The [eleventh-worktree comparison](worktrees-linux-kubernetes/admission.md)
+shows both earlier CPU misses and the effect of reusing a verified
+workspace package list in #559.
 
 ## Evidence map
 

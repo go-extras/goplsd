@@ -14,11 +14,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestSiblingSourceProof(t *testing.T) {
+func siblingSDK(t *testing.T) (sdk, cache string) {
+	t.Helper()
 	c := qt.New(t)
 	base := sourceTempDir(t)
-	ctx := t.Context()
-	sdk, cache := filepath.Join(base, "sdk"), filepath.Join(base, "modules")
+	sdk, cache = filepath.Join(base, "sdk"), filepath.Join(base, "modules")
 	bin := filepath.Join(sdk, "bin")
 	for _, d := range []string{bin, cache} {
 		c.Assert(os.MkdirAll(d, 0o700), qt.IsNil)
@@ -28,6 +28,13 @@ func TestSiblingSourceProof(t *testing.T) {
 	// #nosec G302 -- The isolated fake SDK needs an executable for LookPath.
 	c.Assert(os.Chmod(command, 0o700), qt.IsNil)
 	t.Setenv("PATH", bin)
+	return sdk, cache
+}
+
+func TestSiblingSourceProof(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	sdk, cache := siblingSDK(t)
 	v := &sourceVerifier{scans: make(map[sourceRoot]*sourceScan)}
 	module := map[string]string{"go.mod": "module example.org/p\ngo 1.27\n", "a/answer.go": "package a\nconst X=1\n", "b/data": ""}
 	first, second := writeWorktree(t, module), writeWorktree(t, module)
@@ -164,16 +171,7 @@ func TestSiblingSourceBranchLimits(t *testing.T) {
 // the checkout to the same live inputs.
 func TestSiblingSourceOverlappingSessions(t *testing.T) {
 	c := qt.New(t)
-	base := sourceTempDir(t)
-	sdk, cache := filepath.Join(base, "sdk"), filepath.Join(base, "modules")
-	bin := filepath.Join(sdk, "bin")
-	c.Assert(os.MkdirAll(bin, 0o700), qt.IsNil)
-	c.Assert(os.MkdirAll(cache, 0o700), qt.IsNil)
-	goFile := filepath.Join(bin, "go")
-	c.Assert(os.WriteFile(goFile, nil, 0o600), qt.IsNil)
-	// #nosec G302 -- The isolated fake SDK needs an executable for LookPath.
-	c.Assert(os.Chmod(goFile, 0o700), qt.IsNil)
-	t.Setenv("PATH", bin)
+	sdk, cache := siblingSDK(t)
 
 	module := map[string]string{"go.mod": "module example.org/p\ngo 1.27\n", "a.go": "package a\nconst X=1\n"}
 	first, second := writeWorktree(t, module), writeWorktree(t, module)

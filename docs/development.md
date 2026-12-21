@@ -229,12 +229,27 @@ embedded data. Up to eight ordinary, non-test Go files may differ after
 the package clause and imports if their build directives also match.
 The server reads both versions again and checks their digests before
 comparing their headers. Each session still checks its own changes.
-Local replacements, cgo, overlays, symlinks, incomplete observations and
-ambiguous changes fall back to a local load. The comparison covers at
-most 16,384 entries and 64 MiB in total. Individual files are limited to
-4 MiB and the header comparison accepts changed files up to 1 MiB.
+The engine runs a local load for cgo, overlays, incomplete observations
+and ambiguous changes. The header comparison accepts changed files up
+to 1 MiB.
 
-When two sessions on one engine use the same root, the Linux verifier
+For a single read-only module, local replacements or symlinks require a
+local load. The comparison covers up to 16,384 entries and 64 MiB in
+total, with a 4 MiB limit on individual files.
+
+An explicit vendored workspace on Linux needs a complete inventory even
+when two sessions use the same root. The root's `go.work` must select
+physical modules inside the checkout. Every local replacement must point
+to one of those modules. The verifier checks each declaration against
+the bytes it saw in the walk. It records a relative link only if it can
+identify the target directly in the inventory, without following a link
+or leaving the link's parent tree. Go sources, module declarations and
+vendor metadata cannot be links. The workspace limits are 65,536 entries,
+384 MiB total and 8 MiB per file. A mismatch or a limit sends the load
+through the ordinary package driver. Only a fresh, successful load can
+supply a list to another worktree.
+
+When two sessions on one engine use the same single module, the Linux verifier
 still checks the full checkout, SDK and module cache. It skips reading
 file contents for the optional comparison with another worktree. The
 session can take a verified list from the same root. If no such list
