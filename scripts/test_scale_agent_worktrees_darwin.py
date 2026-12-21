@@ -53,7 +53,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
     def failing_agent(self, *_args, **_kwargs):
         yield self.Client()
 
-    def run_failure(self, seed, product=None, interrupt_reason=None, interrupt_phase=None, tree=None):
+    def run_failure(self, seed, product=None, interrupt_reason=None, interrupt_phase=None, tree=None, limit=None):
         if product is None:
             product = contextlib.nullcontext()
         with tempfile.TemporaryDirectory() as directory:
@@ -69,6 +69,9 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 go=prepared / "go",
                 maximum_fd_drop=100,
                 rounds=8,
+                arms=[agent_scale.benchmark.shared.INDEPENDENT] if limit is not None else [agent_scale.benchmark.SHARED],
+                max_reference_load1=limit,
+                timeout=60,
                 runtime_parent=prepared,
                 start_fd_floor=100,
                 stop_fd_floor=50,
@@ -101,8 +104,42 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 for patch in patches:
                     stack.enter_context(patch)
                 return agent_scale.run_cell(
-                    args, agent_scale.benchmark.SHARED, targets, prepared, [probe, probe] if seed else None
+                    args, args.arms[0], targets, prepared, [probe, probe] if seed else None
                 )
+
+    def test_failed_clients_and_guard_keep_the_checked_load(self):
+        before = (1.25, 2, 3)
+        with mock.patch.object(agent_scale.benchmark, "reference_start", return_value=before):
+            for seed in (False, True):
+                row = self.run_failure(seed=seed, limit=2)
+                self.assertEqual(row["failurePhase"], "seed-initialize" if seed else "client-initialize")
+                self.assertEqual(row["referenceLoadBefore"], list(before))
+            row = self.run_failure(seed=False, limit=2, interrupt_reason="descriptor floor", interrupt_phase="start")
+            self.assertEqual(row["failurePhase"], "resource-guard")
+            self.assertEqual(row["referenceLoadBefore"], list(before))
+
+    def test_seed_is_followed_by_a_second_load_check_without_resetting_caches(self):
+        preflight = [1.25, 2, 3]
+        timed = [1.75, 4, 5]
+        for load in (timed, ValueError("load over limit")):
+            with (self.subTest(blocked=load != timed),
+                  mock.patch.object(agent_scale.benchmark, "reference_start", return_value=preflight) as first,
+                  mock.patch.object(agent_scale.acceptance_runtime, "reference_start", side_effect=[load]) as again,
+                  mock.patch.object(self.Client, "initialize", side_effect=[(1, 2), RuntimeError("client")]) as init,
+                  mock.patch.object(agent_scale.benchmark, "observe_query", return_value={}) as query):
+                row = self.run_failure(seed=True, limit=2)
+                first.assert_called_once()
+                again.assert_called_once_with(2, 60, agent_scale.benchmark.shared.INDEPENDENT)
+                self.assertEqual(row["seedReferenceLoadBefore"], preflight)
+                self.assertEqual(query.call_count, 2)
+                if load == timed:
+                    self.assertEqual(row["referenceLoadBefore"], timed)
+                    self.assertEqual(row["failurePhase"], "client-initialize")
+                    self.assertEqual(init.call_count, 2)
+                else:
+                    self.assertNotIn("referenceLoadBefore", row)
+                    self.assertEqual(row["failurePhase"], "reference-preflight")
+                    init.assert_called_once()
 
     def test_seed_initialize_failure_is_preserved_without_guard_sample(self):
         row = self.run_failure(seed=True)
@@ -225,6 +262,26 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
             with mock.patch.object(agent_scale.oracle, "verify_prepared", return_value={"manifestSHA256": "fixture"}):
                 with self.assertRaisesRegex(ValueError, "prepared corpus and oracle differ"):
                     agent_scale.evaluate(args)
+
+    def test_independent_reference_accepts_a_load_limit_with_no_engine(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = ["measure", "ptah", "--prepared", work, "--oracle", "oracle.json", "--output", str(Path(work) / "out"),
+                    "--broker", "broker", "--backend", "gopls", "--manifest", "manifest.json", "--go", "go",
+                    "--arms", "independent-gopls", "--max-reference-load1", "2.5"]
+            with (mock.patch.object(agent_scale.scale, "absolute_program", side_effect=Path),
+                  mock.patch.object(agent_scale.scale, "resolve_go", side_effect=Path),
+                  mock.patch.object(agent_scale.resource, "setrlimit"),
+                  mock.patch.object(agent_scale, "evaluate") as evaluate,
+                  mock.patch("sys.argv", args)):
+                agent_scale.main()
+                run, = evaluate.call_args.args
+                self.assertTrue(agent_scale.benchmark.reference_checks(run))
+                self.assertFalse(getattr(run, "engine", False))
+                with mock.patch("sys.argv", args + ["--arms", "shared-gopls"]), mock.patch("sys.stderr"):
+                    with self.assertRaises(SystemExit) as exc:
+                        agent_scale.main()
+                    self.assertEqual(exc.exception.code, 2)
+                evaluate.assert_called_once()
 
     def test_single_engine_schedule_selects_the_indexed_pair(self):
         with tempfile.TemporaryDirectory() as work:
@@ -413,6 +470,28 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 agent_scale.evaluate(args)
             run.assert_called_once()
 
+    def test_independent_control_isolates_go_caches_and_records_the_load_limit(self):
+        with self.comparison() as (args, run):
+            arm = "independent-gopls"
+            args.max_reference_load1 = 2.5
+            args.arms = [arm]
+            run.return_value = {"mode": arm, "referenceLoadBefore": [2.4, 2, 1], "attachMs": [2], "warmP50Ms": 1}
+            with (mock.patch.object(agent_scale.scale, "host_info", return_value={}),
+                  mock.patch.object(agent_scale, "executable_record", return_value={"sha256": "digest"})):
+                agent_scale.evaluate(args)
+                record = json.loads(args.output.read_text())
+                self.assertTrue(args.isolated_go_caches)
+                self.assertEqual(record["maxReferenceLoad1Before"], 2.5)
+                self.assertIn("per-observation copy", record["cache"]["goBuild"])
+                self.assertEqual(record["observations"][0]["referenceLoadBefore"][0], 2.4)
+                self.assertNotIn("pairedEngineFootprint", record)
+                args.resume = True
+                agent_scale.evaluate(args)
+                for args.max_reference_load1 in (None, 5):
+                    with self.assertRaisesRegex(ValueError, "resume output does not match"):
+                        agent_scale.evaluate(args)
+                run.assert_called_once()
+
     def test_reference_load_checked_before_each_cell_and_bound_on_resume(self):
         with self.comparison() as (args, run):
             args.max_reference_load1 = 4.5
@@ -453,7 +532,7 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                 mock.patch.object(agent_scale.scale, "run", return_value="go version"),
                 mock.patch.object(agent_scale.scale, "digest", return_value="digest"),
                 mock.patch.object(agent_scale, "worktree_targets", side_effect=lambda *a: contextlib.nullcontext(([], None))),
-                mock.patch.object(agent_scale, "run_cell", side_effect=ValueError("changed broker")) as run,
+                mock.patch.object(agent_scale, "measure_cell", side_effect=ValueError("changed broker")) as run,
             ):
                 with self.assertRaisesRegex(RuntimeError, "changed broker"):
                     agent_scale.evaluate(args)
