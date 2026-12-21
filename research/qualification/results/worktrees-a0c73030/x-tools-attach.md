@@ -6,6 +6,8 @@ GoPLSD uses its embedded engine with package sharing. The baseline uses one priv
 
 Each cell has five rounds with alternating arm order. The ratio is the median of the five same-round GoPLSD to gopls ratios. The limit is 1.10 for the first correct result at **each** attachment and 0.70 for steady memory across the process tree. Absolute columns show separate medians, so dividing them need not give the paired ratio. Attach CPU covers all ten attachments and is reported in seconds. The absolute answer times below refer to `a0c73030`.
 
+The [eleventh worktree](x-tools-boundary.md) has its own measurement with a fixed background workload.
+
 ## Independent edits
 
 | Run | Steady memory, GoPLSD / gopls (MiB) | Paired ratio | Attach CPU, GoPLSD / gopls (s) | First answers over 1.10 |
