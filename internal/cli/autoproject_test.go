@@ -20,6 +20,7 @@ func TestLaunchRoot(t *testing.T) {
 		{name: "module from package", cwd: "one/pkg", markers: []string{"one/go.mod"}, want: "one"},
 		{name: "nearest module", cwd: "one/sub", markers: []string{"one/go.mod", "one/sub/go.mod"}, want: "one/sub"},
 		{name: "workspace owns nested module", cwd: "one/pkg/internal", markers: []string{"one/.git", "one/go.work", "one/pkg/go.mod"}, want: "one"},
+		{name: "workspace excludes nested module", cwd: "one/other/internal", markers: []string{"one/.git", "one/go.work", "one/pkg/go.mod", "one/other/go.mod"}},
 		{name: "linked checkout", cwd: "one/w1/dir", markers: []string{"one/go.work", "one/w1/.git", "one/w1/go.mod"}, want: "one/w1"},
 		{name: "no parent checkout leak", cwd: "one/w1/dir", markers: []string{"one/go.mod", "one/w1/.git"}},
 		{name: "single child module", cwd: "one", markers: []string{"one/.git", "one/backend/go.mod", "one/node_modules/go.mod", "one/vendor/go.mod"}, want: "one/backend"},
@@ -40,9 +41,13 @@ func TestLaunchRoot(t *testing.T) {
 			for _, name := range tc.markers {
 				target := filepath.Join(home, name)
 				c.Assert(os.MkdirAll(filepath.Dir(target), 0o700), qt.IsNil)
-				c.Assert(os.WriteFile(target, nil, 0o600), qt.IsNil)
+				var data []byte
+				if filepath.Base(target) == "go.work" {
+					data = []byte("go 1.26.11\nuse ./pkg\n")
+				}
+				c.Assert(os.WriteFile(target, data, 0o600), qt.IsNil)
 			}
-			got, err := launchRoot(cwd, home)
+			got, err := launchRoot(t.Context(), cwd, home)
 			c.Assert(err, qt.IsNil)
 			want := tc.want
 			if want != "" {

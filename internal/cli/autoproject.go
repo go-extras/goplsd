@@ -26,13 +26,14 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 	if err != nil {
 		return err
 	}
-	root, err := launchRoot(selection.CWD, home)
+	root, err := launchRoot(ctx, selection.CWD, home)
 	if err != nil {
 		return err
 	}
 	if root == "" {
 		if selection.Multi {
-			return nil
+			_, err := fmt.Fprintln(stderr, "goplsd: no unambiguous Go project here; use goplsd_contexts or select a module explicitly")
+			return err
 		}
 		return errors.New("no unambiguous Go project here; start in a module directory or use --multi")
 	}
@@ -67,7 +68,7 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 // launchRoot never leaves the current checkout. Workspace files take
 // precedence over the nearest module. A checkout root without either marker
 // may contain a single module in an immediate subdirectory.
-func launchRoot(cwd, home string) (string, error) {
+func launchRoot(ctx context.Context, cwd, home string) (string, error) {
 	start, err := project.CanonicalPath(cwd)
 	if err != nil {
 		return "", err
@@ -78,11 +79,19 @@ func launchRoot(cwd, home string) (string, error) {
 	}
 	var nearest string
 	for dir := start; dir != boundary && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		marker, err := launchMarker(dir)
 		if err != nil {
 			return "", err
 		}
 		if marker == "go.work" {
+			// A workspace may intentionally leave out a nested module. Do
+			// not attach to its siblings or prepare their dependencies.
+			if nearest != "" && !workspaceUses(ctx, filepath.Join(dir, marker), nearest) {
+				return "", ctx.Err()
+			}
 			return dir, nil
 		}
 		if nearest == "" && marker == "go.mod" {

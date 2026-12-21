@@ -122,6 +122,9 @@ goplsd mcp --auto-project --multi --resilient
 The launcher resolves its own startup directory before reading any MCP
 messages. It selects a containing `go.work` or the nearest `go.mod`, stopping
 at a Git checkout boundary, the home directory or the filesystem root.
+If a containing workspace leaves out the launch module, automatic mode
+declines to select the other members. Use an explicit root and a profile
+with `gowork` set to `off` for an independent module.
 When started at a checkout root with neither file, it can select one
 unambiguous module or workspace in an immediate child. This check reads
 at most 257 entries and declines directories with more than 256. It skips
