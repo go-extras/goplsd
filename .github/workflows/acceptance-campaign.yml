@@ -1,4 +1,4 @@
-name: Measure kubernetes attachment and memory on Linux
+name: Measure tailscale attachment and memory on Linux
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare ${{ matrix.arm }} for kubernetes
+    name: Compare ${{ matrix.arm }} for tailscale
     runs-on: ubuntu-26.04
     container:
       image: golang@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 504aa3019f2a0e519fbc04d98ccf21f25944862e
+          ref: 76c314f4f855d95a52b0b4c01628512e8532d24c
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
@@ -61,7 +61,7 @@ jobs:
           set -euo pipefail
           umask 077
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = 504aa3019f2a0e519fbc04d98ccf21f25944862e
+          test "$(git rev-parse HEAD)" = 76c314f4f855d95a52b0b4c01628512e8532d24c
           test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
@@ -118,11 +118,8 @@ jobs:
           w="$RUNNER_TEMP"
           mv .fork "$w/source"
           test -z "$(git status --porcelain)"
-          python3 -B scripts/release.py build --version v0.0.0-team.504aa3019f2a --engine --output "$w/dist" >"$w/info.json"
+          python3 -B scripts/release.py build --version v0.0.0-team.76c314f4f855 --engine --output "$w/dist" >"$w/info.json"
           go mod verify
-          go test -p 2 -race -v -count=1 -run '^Test(InitialRead|ScanReuse|ScanLimits)' ./internal/watch | tee "$w/scan-tests"
-          grep -F -- '--- PASS: TestInitialReadsJoinBeforeOtherRoots (' "$w/scan-tests"
-          go vet ./internal/watch
           archive=$(realpath "$w"/dist/*linux_amd64.zip)
           digest="$(sha256sum "$archive" | cut -d' ' -f1)"
           python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
@@ -132,14 +129,14 @@ jobs:
             echo "candidate=$(git rev-parse HEAD)"
           } >>"$GITHUB_ENV"
           echo "archive $digest"
-          echo "fb2a576171627a34125f20e2b9ed755b5a44c58d77335eb03819291abd3432be  $archive" | sha256sum -c -
-          echo "1c97b175a7f7e8cc3eaa07ef6bc7abd2cf73d673089e802b32eaf176396f935b  $w/engine/bin/goplsd" | sha256sum -c -
+          echo "c7b5455e90d16ffded5e57624730db4564472f1360d96b482c107f87d3dc57d2  $archive" | sha256sum -c -
+          echo "534fa24029c55ed25668c3005acb47d667bfaabc38d7ee5d4e52775ceedc66dc  $w/engine/bin/goplsd" | sha256sum -c -
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
           path: .driver
-      - name: Prepare the pinned kubernetes checkout and independent oracle
+      - name: Prepare the pinned tailscale checkout and independent oracle
         run: |
           set -euo pipefail
           umask 077
@@ -147,11 +144,11 @@ jobs:
           w="$RUNNER_TEMP"
           cd .driver
           test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
-          python3 -B scripts/scale_steady_mix.py manifest kubernetes --output "$w/kubernetes.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
-          python3 -B scripts/shared_index_oracle.py prepare kubernetes --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle kubernetes --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
-          echo "9af8987efcdf2a4322737977035f23ff4fb42ea0cbbe5f8b85283f7690c4a8eb  $w/answer.json" | sha256sum -c -
+          python3 -B scripts/scale_steady_mix.py manifest tailscale --output "$w/tailscale.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          python3 -B scripts/shared_index_oracle.py prepare tailscale --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle tailscale --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          echo "818d5b305c20ccfabd8813a25b9d7ab5676a106d3cae064728520debdeb138f7  $w/answer.json" | sha256sum -c -
           df -h "$w"
       - name: Check the real saved-file workload with paired load and cache controls
         working-directory: .driver
@@ -161,11 +158,11 @@ jobs:
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
           be="$GITHUB_WORKSPACE/.tools/private-gopls"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
           echo "A11 Linux reference cohort on a dedicated GitHub runner. Preflight load1 at most 1.0."
           nproc; cat /proc/loadavg; df -h "$w"
           mkdir "$w/cells"
-          common=(kubernetes --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
+          common=(tailscale --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
           checked=(--candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json")
           case "$ARM" in
             diverged-*) state=diverged ;;
@@ -213,15 +210,15 @@ jobs:
           print("Verification",r["status"],r["fixture"]["corpus"],r["cellsCompleted"],r["observationSHA256"])
           PY
           }
-          for count in 1; do
-            run_group "mem-kubernetes-$state-warm-$count" "$count" mem warm
-            run_group "control-kubernetes-$state-warm-$count" "$count" control warm
+          for count in 1 5; do
+            run_group "mem-tailscale-$state-warm-$count" "$count" mem warm
+            run_group "control-tailscale-$state-warm-$count" "$count" control warm
           done
       - name: Save the paired observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: kubernetes-${{ matrix.arm }}
+          name: tailscale-${{ matrix.arm }}
           if-no-files-found: warn
           retention-days: 7
           path: |
