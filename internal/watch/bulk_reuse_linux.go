@@ -18,6 +18,9 @@ import (
 type bulkDirectoryProof struct {
 	page  []byte
 	names []string
+	// A scanner owns this set for one walk. On fallback, retrying each
+	// suffix of the failed path would revisit the same descendants.
+	failed map[int]bool
 }
 
 type linuxSubtree struct {
@@ -32,7 +35,7 @@ type linuxSubtree struct {
 func (proof *bulkDirectoryProof) openVerifiedDeepChild(ctx context.Context, parent *os.Root, name string, mode fs.FileMode,
 	tree *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
 ) (*os.File, fs.FileInfo) {
-	if tree == nil || !tree.subtrees || tree.nodes[index].alias || !mode.IsDir() || ctx.Err() != nil {
+	if tree == nil || !tree.subtrees || tree.nodes[index].alias || !mode.IsDir() || ctx.Err() != nil || proof.failed[index] {
 		return nil, nil
 	}
 	stream, err := parent.OpenFile(name, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
@@ -60,6 +63,21 @@ func readSubtreeStat(fd int, name string, stat *unix.Statx_t) bool {
 }
 
 func (walk *linuxSubtree) directory(ctx context.Context, fd, index, parent int, name string) bool {
+	if walk.verifyDirectory(ctx, fd, index, parent, name) {
+		return true
+	}
+	// Only the failing path unwinds here. Other branches may still use
+	// the bulk check when the ordinary walk descends into them.
+	if ctx.Err() == nil {
+		if walk.failed == nil {
+			walk.failed = make(map[int]bool)
+		}
+		walk.failed[index] = true
+	}
+	return false
+}
+
+func (walk *linuxSubtree) verifyDirectory(ctx context.Context, fd, index, parent int, name string) bool {
 	node := walk.manifest.nodes[index]
 	entry := walk.entries[node.path]
 	var opened unix.Statx_t

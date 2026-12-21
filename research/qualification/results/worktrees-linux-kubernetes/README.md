@@ -125,3 +125,8 @@ the input paths.
 --arms shared-gopls shared-engine --contexts 10 --rounds 8 --extended
 --scenarios saved --repeats 5 --worktree-state STATE --max-reference-load1 3
 ```
+
+A later review change skips another bulk check of each directory on the
+path of a failed check during that scan. The failed path still goes
+through the ordinary walker. The Linux tests cover this fallback. The
+timings above predate that change.

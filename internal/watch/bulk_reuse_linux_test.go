@@ -17,6 +17,7 @@ func TestLinuxSubtreeWithSiblingLink(t *testing.T) {
 	plain := filepath.Join(root, "plain")
 	empty := filepath.Join(plain, "nested", "empty")
 	c.Assert(os.MkdirAll(empty, 0o700), qt.IsNil)
+	c.Assert(os.Mkdir(filepath.Join(plain, "clean"), 0o700), qt.IsNil)
 	old := time.Now().Add(-time.Hour)
 	for i := range minimumParallelReuseEntries {
 		path := filepath.Join(plain, "nested", fmt.Sprintf("source-%04d.go", i))
@@ -50,6 +51,8 @@ func TestLinuxSubtreeWithSiblingLink(t *testing.T) {
 	}
 	check := func(expected bool) {
 		t.Helper()
+		// Each independent scan starts with a new proof.
+		s.bulk = bulkDirectoryProof{}
 		c.Assert(match(), qt.Equals, expected)
 		next, err := ScanReuse(t.Context(), options, initial)
 		c.Assert(err, qt.IsNil)
@@ -83,6 +86,20 @@ func TestLinuxSubtreeWithSiblingLink(t *testing.T) {
 	write(t, extra, "package p\n")
 	check(false)
 	c.Assert(os.Remove(extra), qt.IsNil)
+	// Even if the tree is restored before fallback gets there, it must
+	// not retry the same suffix at each level. A sibling is still eligible.
+	for _, path := range []string{filepath.Dir(empty), empty, plain, filepath.Join(plain, "clean")} {
+		parent, err := os.OpenRoot(filepath.Dir(path))
+		c.Assert(err, qt.IsNil)
+		name := filepath.Base(path)
+		info, err := parent.Lstat(name)
+		c.Assert(err, qt.IsNil)
+		child, found := s.bulkSubtreeIndex(path)
+		c.Assert(found, qt.IsTrue)
+		ok := s.verifyBulkSubtree(parent, name, info, child, &s.bulk)
+		c.Assert(parent.Close(), qt.IsNil)
+		c.Assert(ok, qt.Equals, name == "clean", qt.Commentf("revisited %s", name))
+	}
 	check(true)
 
 	source := filepath.Join(plain, "nested", "source-0001.go")
