@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,10 +10,52 @@ import (
 	"testing"
 	"time"
 
+	qt "github.com/frankban/quicktest"
+
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
 )
+
+func TestCanceledAttachKeepsOtherClients(t *testing.T) {
+	c := qt.New(t)
+	s, _ := testService(t)
+	root, err := project.CanonicalPath(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/attach\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte("package attach\nconst Value = 1\n"), 0o600), qt.IsNil)
+
+	// A profile with editor settings requires a full resolution check after
+	// acquiring the lease. Cancel only once both leases share one keeper.
+	profile := project.Profile{GOWORK: "off", CGO: "0", Settings: map[string]json.RawMessage{
+		"verboseWorkDoneProgress": json.RawMessage("true"),
+	}}
+	ctx := t.Context()
+	_, err = s.registry.Add(ctx, project.Config{Root: root, Discovery: "none", Profiles: map[string]project.Profile{"default": profile}})
+	c.Assert(err, qt.IsNil)
+	joining, cancel := context.WithCancel(ctx)
+	defer cancel()
+	run := s.resolver.Run
+	s.resolver.Run = func(ctx context.Context, exe, dir string, env, args []string) ([]byte, error) {
+		if keepers := s.manager.Status().Contexts; len(keepers) == 1 && keepers[0].Clients == 2 {
+			cancel()
+			return nil, ctx.Err()
+		}
+		return run(ctx, exe, dir, env, args)
+	}
+	selection := bridge.Selection{Root: root, Indexed: true}
+	first, err := s.AttachInitialization(ctx, selection, "first")
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(first.Release(), qt.IsNil) }()
+	_, err = s.AttachInitialization(joining, selection, "joining")
+	c.Assert(joining.Err(), qt.ErrorIs, context.Canceled)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	keepers := s.manager.Status().Contexts
+	c.Assert(keepers, qt.HasLen, 1)
+	c.Assert(keepers[0].Clients, qt.Equals, 1)
+	_, _, err = first.ListTools(ctx, nil, 1)
+	c.Assert(err, qt.IsNil)
+}
 
 func TestAttachResolvesGoAfterScopeGate(t *testing.T) {
 	for _, changeDefault := range []bool{false, true} {

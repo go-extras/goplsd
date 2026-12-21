@@ -110,11 +110,12 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	if specErr != nil {
 		return nil, specErr
 	}
-	// A cold build for a macOS cgo profile can outlast an ordinary
+	// A cold build for a cgo profile can outlast an ordinary
 	// tool call. This profile has no indexed route, so initialize its
 	// embedded keeper under the connection's startup deadline.
 	nativeOnly := hybrid != nil && !spec.Indexed
-	warmCgo := initializing && s.embedded && runtime.GOOS == "darwin" && resolved.Profile.CGO == "1"
+	warmCgo := initializing && s.embedded && resolved.Profile.CGO == "1" &&
+		(runtime.GOOS == "linux" || runtime.GOOS == "darwin")
 	if nativeOnly && !warmCgo {
 		return hybrid, nil
 	}
@@ -129,6 +130,11 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	}
 	binding := &checkedBinding{service: s, resolved: *resolved, lease: lease, indexed: spec.Indexed}
 	if err := binding.check(ctx); err != nil {
+		// A canceled check says nothing about the keeper's validity.
+		// Other clients may still be using it.
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.Join(err, lease.Release())
+		}
 		return nil, errors.Join(err, lease.Release(), s.manager.Remove(ctx, spec.Key))
 	}
 	if nativeOnly {
