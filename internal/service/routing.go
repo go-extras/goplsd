@@ -130,6 +130,11 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 	}
 	binding := &checkedBinding{service: s, resolved: *resolved, lease: lease, indexed: spec.Indexed}
 	if err := binding.check(ctx); err != nil {
+		// A canceled check says nothing about the keeper's validity.
+		// Other clients may still be using it.
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.Join(err, lease.Release())
+		}
 		return nil, errors.Join(err, lease.Release(), s.manager.Remove(ctx, spec.Key))
 	}
 	if nativeOnly {
