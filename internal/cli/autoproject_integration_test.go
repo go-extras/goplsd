@@ -1,0 +1,128 @@
+package cli_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/version"
+)
+
+// Use the same CLI fixture for source and extracted release packages. In
+// particular, no test consults a running user's registry or Go workspace.
+func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk string) {
+	t.Helper()
+	c := qt.New(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	t.Setenv("HOME", home)
+	root := filepath.Join(home, "new")
+	pkg := filepath.Join(root, "pkg")
+	c.Assert(os.MkdirAll(pkg, 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/second\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(pkg, "pkg.go"), []byte("package pkg\nfunc AutomaticMarker() {}\n"), 0o600), qt.IsNil)
+	t.Chdir(pkg)
+	// Have two fresh launches compete to register the same physical module.
+	first := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+	second := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+	for _, launch := range []automaticLauncher{first, second} {
+		client := launch.connect(t, ctx)
+		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_workspace", Arguments: map[string]any{}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(res.IsError, qt.IsFalse)
+		data, err := json.Marshal(res.Content)
+		c.Assert(err, qt.IsNil)
+		c.Check(string(data), qt.Contains, "example.test/second")
+		c.Check(string(data), qt.Not(qt.Contains), "example.com/cli")
+		c.Assert(client.Close(), qt.IsNil)
+		launch.wait(t)
+	}
+	var out, diagnostic strings.Builder
+	code := runNativeCLI(ctx, []string{"project", "list", "--runtime-dir", runtimeDir, "--json"}, strings.NewReader(""), &out, &diagnostic, version.Info{})
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostic.String()))
+	var list struct{ Result []project.Project }
+	c.Assert(json.Unmarshal([]byte(out.String()), &list), qt.IsNil)
+	c.Assert(list.Result, qt.HasLen, 2)
+	var match *project.Project
+	for i, p := range list.Result {
+		if p.ResolvedRoot == root {
+			match = &list.Result[i]
+		}
+	}
+	c.Assert(match, qt.IsNotNil)
+	c.Check(match.Discovery, qt.Equals, "none")
+	c.Check(match.Revision, qt.Equals, uint64(1))
+	// Launching outside a Go project retains explicit broker tools only.
+	t.Chdir(home)
+	outside := startAutomaticCLI(t, ctx, runtimeDir, sdk)
+	client := outside.connect(t, ctx)
+	tools, err := client.ListTools(ctx, nil)
+	c.Assert(err, qt.IsNil)
+	var names []string
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+	}
+	c.Check(names, qt.Contains, "goplsd_contexts")
+	c.Check(names, qt.Contains, "goplsd_dispatch")
+	c.Check(names, qt.Not(qt.Contains), "go_workspace")
+	c.Assert(client.Close(), qt.IsNil)
+	outside.wait(t)
+}
+
+type automaticLauncher struct {
+	pipe   *mcp.IOTransport
+	done   <-chan int
+	stderr *strings.Builder
+}
+
+func startAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk string) automaticLauncher {
+	t.Helper()
+	in, write := io.Pipe()
+	read, out := io.Pipe()
+	t.Cleanup(func() {
+		c := qt.New(t)
+		c.Check(in.Close(), qt.IsNil)
+		c.Check(read.Close(), qt.IsNil)
+		c.Check(write.Close(), qt.IsNil)
+	})
+	done := make(chan int, 1)
+	var stderr strings.Builder
+	go func() {
+		code := runNativeCLI(ctx, []string{"mcp", "--auto-project", "--multi", "--prepare-public", "--go", sdk, "--runtime-dir", runtimeDir}, in, out, &stderr, version.Info{})
+		if err := out.Close(); err != nil {
+			code = 1
+		}
+		done <- code
+	}()
+	return automaticLauncher{pipe: &mcp.IOTransport{Reader: read, Writer: write, MaxLineLength: 4 << 20}, done: done, stderr: &stderr}
+}
+
+func (a automaticLauncher) connect(t *testing.T, ctx context.Context) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "automatic-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, a.pipe, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	if err != nil {
+		a.wait(t)
+		t.Fatalf("connect: %v", err)
+	}
+	return session
+}
+
+func (a automaticLauncher) wait(t *testing.T) {
+	t.Helper()
+	select {
+	case code := <-a.done:
+		qt.New(t).Assert(code, qt.Equals, 0, qt.Commentf("%s", a.stderr.String()))
+	case <-time.After(15 * time.Second):
+		t.Fatal("automatic MCP client did not exit")
+	}
+}

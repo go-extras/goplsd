@@ -1,4 +1,8 @@
 {
+  "automatic": {
+    "command": "/absolute/path/to/goplsd",
+    "args": ["mcp", "--auto-project", "--multi"]
+  },
   "savedFiles": {
     "command": "/absolute/path/to/goplsd",
     "args": ["mcp", "--root", "/absolute/path/to/repo"]

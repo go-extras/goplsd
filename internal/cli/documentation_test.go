@@ -20,7 +20,7 @@ func TestDocumentedClientCommandsMatchParser(t *testing.T) {
 		Args    []string `json:"args"`
 	}
 	c.Assert(json.Unmarshal(data, &clients), qt.IsNil)
-	c.Assert(clients, qt.HasLen, 5)
+	c.Assert(clients, qt.HasLen, 6)
 	for name, client := range clients {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
