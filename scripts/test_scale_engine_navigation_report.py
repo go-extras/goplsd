@@ -455,6 +455,84 @@ class NavigationTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "candidate inputs differ"):
                             report.qualify(raw, *inputs)
 
+    def test_missing_pss_keeps_the_first_answers_and_all_pairs(self):
+        for arm in (report.SHARED, report.ENGINE):
+            for contexts in (1, 5, 10):
+                with self.subTest(arm=arm, contexts=contexts):
+                    raw, inputs = self.recording(False, contexts=contexts)
+                    row = next(r for r in raw["observations"] if r["repeat"] == 1 and r["arm"] == arm)
+                    row["steady"][1].update(pssBytes=None, descriptors=None)
+                    row["steadyPSSBytes"] = None
+                    result = report.qualify(raw, *inputs, contexts=contexts)
+                    self.assertEqual(result["status"], "BLOCKED")
+                    self.assertEqual(result["cellsCompleted"], 9)
+                    self.assertEqual(result["blockedCells"], [
+                        {"arm": arm, "repeat": 1, "reason": "missing Linux process-tree PSS",
+                         "missingSampleIndexes": [1]}])
+                    memory = result["steadyMemoryGate" if contexts == 10 else "steadyMemoryComparison"]
+                    self.assertIsNone(memory["medianRatio"])
+                    self.assertEqual([p["repeat"] for p in memory["pairs"] if p["ratio"] is None], [1])
+                    self.assertEqual(len(memory["pairs"]), 5)
+                    for timing in result["firstCorrectMsByAttachment"]:
+                        self.assertIsNotNone(timing["medianRatio"])
+                    if contexts == 10:
+                        for measured in raw["observations"]:
+                            if measured["arm"] == report.ENGINE:
+                                measured["initial"][0]["firstCorrectMs"] = 120
+                        failed = report.qualify(raw, *inputs)
+                        self.assertEqual(failed["firstCorrectMsByAttachment"][0]["status"], "FAIL")
+                        self.assertEqual(failed["status"], "FAIL")
+                    else:
+                        raw["observations"][0]["complete"] = False
+                        self.assertEqual(report.qualify(raw, *inputs, contexts=contexts)["status"], "FAIL")
+
+    def test_missing_pss_blocks_indexed_comparisons(self):
+        single = report.Single("off", "definition", 1)
+        for batch in (False, True):
+            with self.subTest(batch=batch):
+                if batch:
+                    raw, inputs = self.batch_recording(mac=False)
+                    options = dict(batch_platform="Linux")
+                else:
+                    raw, inputs = self.single_recording(False, single)
+                    options = dict(single=single)
+                row = raw["observations"][-1]
+                for sample in row["steady"]:
+                    sample.update(pssBytes=None, descriptors=None)
+                row.update(steadyPSSBytes=None, peakPSSBytes=None)
+                result = report.qualify(raw, *inputs, **options)
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["blockedCells"][0]["missingSampleIndexes"], list(range(5)))
+                if batch:
+                    self.assertIsNone(result["pairedWarmBatch"]["p95"]["medianRatio"])
+                else:
+                    self.assertNotIn("pooledMs", result["singleOperation"])
+
+    def test_missing_pss_still_requires_consistent_evidence(self):
+        for case in ("median", "peak", "sample", "topology", "descriptors", "missing counter", "mac"):
+            with self.subTest(case=case):
+                raw, inputs = self.recording(case == "mac")
+                row = raw["observations"][0]
+                if case == "mac":
+                    row["steady"][1].update(physicalFootprintBytes=None, descriptors=None)
+                    row["steadyPhysicalFootprintBytes"] = None
+                else:
+                    row["steady"][1].update(pssBytes=None, descriptors=None)
+                    if case != "median":
+                        row["steadyPSSBytes"] = None
+                    if case == "peak":
+                        row["peakPSSBytes"] = 1
+                    if case == "sample":
+                        row["steady"][0]["pssBytes"] = 0
+                    if case == "topology":
+                        row["steady"][1]["rootProcessCount"] = 0
+                    if case == "descriptors":
+                        row["steady"][1]["descriptors"] = 12
+                    if case == "missing counter":
+                        del row["steady"][1]["descriptors"]
+                with self.assertRaises(ValueError):
+                    report.qualify(raw, *inputs)
+
     def test_incomplete_or_failed_run_cannot_pass(self):
         raw, inputs = self.recording(False)
         raw["observations"][-1] = dict(repeat=4, arm=report.ENGINE, complete=False, failurePhase="reference-preflight",
