@@ -309,10 +309,12 @@ and an explicit `--editor-session` handle.
 | Symptom | Check or action |
 | --- | --- |
 | Failed, zero tools, or `Transport closed` | Run `goplsd status --json` on the client host. Check the absolute binary path, matching versions and client stderr. If the service is installed but stopped, run `goplsd daemon start`. Check that the host supports local stdio and MCP `2025-11-25`. |
+| The first connection times out | Try the offline arguments first. Public preparation can take a minute before the MCP handshake begins. Allow time for both phases in the client's startup timeout. |
+| Go works in a terminal but the login service stalls | Run `/absolute/path/to/go env GOCACHE GOMODCACHE`. Check that the service can read and write those directories. On macOS, access to a removable volume can require separate approval for `goplsd`. |
 | Connected to the wrong module | Stop using the selection for edits. Check for duplicate entries, a fixed `cwd`, a wrapper with `cd` or an explicit `--root`. Reconnect in the intended checkout and verify the root. |
 | `inactive` | No default was selected. Start in the module, set an explicit root, or dispatch by context ID. |
 | `degraded` | Read `failure.code` and `nextStep`. Run `goplsd doctor --root /absolute/path/to/repo --json` with the same profile. Other projects remain available through explicit dispatch. |
-| Missing inputs or `workspace_checksum_missing` | Check the selected Go SDK and cache, private module settings and the project's approved dependency setup. A retry stays offline. Reconnect for opt-in public preparation. Never disable checksum verification to make this pass. |
+| Missing inputs or `workspace_checksum_missing` | Check the selected Go SDK and cache, private module settings and the project's approved dependency setup. With `--prepare-public`, look in the client's server logs for the module and version the proxy could not supply. A retry stays offline. Reconnect for opt-in public preparation. Keep checksum verification enabled. |
 | Only broker tools after repair | Call `goplsd_workspace_status` with `{"retry":true}`. If the state is `attached` and the client cached its tool list, refresh it or use `goplsd_dispatch`. |
 | Only index tools | Check for `--indexed`. Use the command in this guide for the ordinary Go tool set. |
 
@@ -332,7 +334,8 @@ cache intact.
 
 The repository checks the example arguments against the CLI and exercises
 automatic selection and failure recovery with temporary workspaces over MCP.
-The linked client manuals describe where to enter those settings. Configuration
-checks do not establish end-to-end compatibility with every host, version,
-remote environment or enterprise policy. Verify the selected checkout in each
-client you use.
+On macOS, Codex CLI 0.179.0's app server listed the tools, returned the
+expected module through `go_workspace` and dispatched a query to a second
+project without changing the first session's selection. The linked client
+manuals describe where to enter the other settings. Verify the selected
+checkout in each client you use, especially on remote hosts.
