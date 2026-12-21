@@ -3004,6 +3004,10 @@ disk reads and writes alongside the admission timings.
 warm batch and single-operation recordings against the same archive. It
 accepts the Linux and macOS recording formats. It rejects a reference arm that
 started without a load1 observation or above the frozen load1 limit.
+For indexed singles or batches on x/tools, pass `x-tools` to the driver
+with the generated engine manifest and `--indexed-corpus x-tools` to
+the report. The default indexed report requires Ptah, including the
+macOS batch check for #228.
 For a Linux engine comparison, a steady PSS slot allows one immediate
 reread if a descendant exits during the walk. The second walk starts
 at all original roots and must see the same root processes. The raw sample

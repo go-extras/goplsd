@@ -168,11 +168,11 @@ class NavigationTests(unittest.TestCase):
                     raw["observations"].pop()
                     self.assertEqual(report.qualify(raw, *inputs, contexts=contexts)["status"], "BLOCKED")
 
-    def batch_recording(self, mac=True):
-        raw, inputs = self.recording(mac)
+    def batch_recording(self, mac=True, corpus="ptah"):
+        raw, inputs = self.recording(mac, corpus)
         batch = report.benchmark.INDEXED_BATCH
         raw.update(engineBatch=True, arms=[report.SHARED, batch], worktreeState="diverged",
-                   divergedChanges=oracle_driver.diverged_changes("ptah", 10))
+                   divergedChanges=oracle_driver.diverged_changes(corpus, 10))
         if mac:
             raw["cache"]["goBuild"] = "per-observation copy of prepared cache"
         key = "mode" if mac else "arm"
@@ -189,8 +189,8 @@ class NavigationTests(unittest.TestCase):
                     sample["ms"] = 110 if row[key] == batch else 100
         return raw, inputs
 
-    def single_recording(self, mac, single):
-        raw, inputs = self.batch_recording(mac)
+    def single_recording(self, mac, single, corpus="ptah"):
+        raw, inputs = self.batch_recording(mac, corpus)
         raw.pop("engineBatch")
         raw.update(engineSingle=single.storage, arms=[report.SHARED, report.benchmark.INDEXED])
         schedule = raw if mac else raw["samples"]
@@ -215,6 +215,50 @@ class NavigationTests(unittest.TestCase):
                                  operation=single.operation, answerSHA256=digests[i % 2])
                             for i in range(single.rounds)] for _ in range(10)]
         return raw, inputs
+
+    def test_indexed_x_tools_has_its_own_oracle_and_never_grades_ptah(self):
+        for mac, platform in ((True, "darwin"), (False, "Linux")):
+            with self.subTest(platform=platform):
+                raw, inputs = self.batch_recording(mac, "x-tools")
+                result = report.qualify(raw, *inputs, batch_platform=platform, indexed_corpus="x-tools")
+                self.assertEqual(result["status"], "PASS")
+                self.assertEqual(result["fixture"]["corpus"], "x-tools")
+                self.assertEqual(len(result["trials"]), 5)
+                self.assertEqual(result["pairedWarmBatch"]["p95"]["medianRatio"], 1.10)
+                with self.assertRaisesRegex(ValueError, "indexed corpus"):
+                    report.qualify(raw, *inputs, batch_platform=platform)
+                with self.assertRaises(ValueError):
+                    report.indexed.paired_warm_batch(raw)
+                wrong = copy.deepcopy(raw)
+                wrong["fixture"]["revision"] = "0" * 40
+                with self.assertRaises(ValueError):
+                    report.indexed.paired_warm_batch(wrong, corpus="x-tools")
+                with self.assertRaises(ValueError):
+                    report.qualify(wrong, *inputs, batch_platform=platform, indexed_corpus="x-tools")
+                raw["observations"][0]["warm"][0][0]["answerSHA256"] = "0" * 64
+                with self.assertRaises(ValueError):
+                    report.qualify(raw, *inputs, batch_platform=platform, indexed_corpus="x-tools")
+
+    def test_indexed_single_requires_the_selected_corpus_and_store(self):
+        for mac in (False, True):
+            for single in (report.Single("default", "references", 8), report.Single("off", "definition", 1)):
+                with self.subTest(mac=mac, single=single):
+                    raw, inputs = self.single_recording(mac, single, "x-tools")
+                    result = report.qualify(raw, *inputs, single=single, indexed_corpus="x-tools")
+                    self.assertEqual(result["status"], "PASS")
+                    self.assertEqual(result["singleOperation"]["pooledMs"]["indexed-mcp"]["p95"], 300)
+                    with self.assertRaisesRegex(ValueError, "indexed corpus"):
+                        report.qualify(raw, *inputs, single=single)
+                    wrong = single._replace(storage="off" if single.storage == "default" else "default")
+                    with self.assertRaisesRegex(ValueError, "protocol"):
+                        report.qualify(raw, *inputs, single=wrong, indexed_corpus="x-tools")
+                    for corpus in ("ptah", "tailscale"):
+                        raw, inputs = self.single_recording(mac, single, corpus)
+                        with self.assertRaisesRegex(ValueError, "indexed corpus"):
+                            report.qualify(raw, *inputs, single=single, indexed_corpus="x-tools")
+        raw, inputs = self.recording(False, "x-tools")
+        with self.assertRaisesRegex(ValueError, "indexed corpus"):
+            report.qualify(raw, *inputs, indexed_corpus="x-tools")
 
     def test_single_gate_pools_all_five_rounds_and_retains_paired_ratios(self):
         for mac, single in ((True, report.Single("default", "definition", 8)),

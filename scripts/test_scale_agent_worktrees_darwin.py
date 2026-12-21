@@ -283,6 +283,35 @@ class AgentWorktreeDarwinTests(unittest.TestCase):
                     self.assertEqual(exc.exception.code, 2)
                 evaluate.assert_called_once()
 
+    def test_frozen_x_tools_indexed_schedules(self):
+        with tempfile.TemporaryDirectory() as work:
+            oracle = agent_scale.oracle
+            manifest = Path(work) / "x-tools.json"
+            manifest.write_bytes(oracle.engine_manifest_bytes(oracle.engine_manifest("x-tools")))
+            args = ["measure", "x-tools", "--prepared", work, "--oracle", "oracle.json", "--go", "go",
+                    "--output", str(Path(work) / "out"), "--broker", "broker", "--backend", "gopls",
+                    "--manifest", "manifest.json", "--contexts", "10", "--worktree-state", "diverged",
+                    "--max-reference-load1", "1.5"]
+            for flags in (["--engine-batch", "--arms", "indexed-batch", "shared-gopls"],
+                          ["--engine-single", "off", "--operation", "definition", "--rounds", "1",
+                           "--arms", "indexed-mcp", "shared-gopls"]):
+                with (self.subTest(mode=flags[0]), mock.patch.object(oracle, "MANIFEST", manifest),
+                      mock.patch.object(agent_scale.scale, "absolute_program", side_effect=Path),
+                      mock.patch.object(agent_scale.scale, "resolve_go", side_effect=Path),
+                      mock.patch.object(agent_scale.resource, "setrlimit"),
+                      mock.patch.object(agent_scale, "evaluate", return_value=True) as evaluate,
+                      mock.patch("sys.argv", args + flags)):
+                    agent_scale.main()
+                    run, = evaluate.call_args.args
+                    self.assertTrue(agent_scale.benchmark.indexed_engine(run))
+                    self.assertEqual(run.corpus, "x-tools")
+                    self.assertEqual(run.arms, flags[-2:])
+                    with mock.patch("sys.argv", args + flags + ["--cold-build-cache"]), mock.patch("sys.stderr"):
+                        with self.assertRaises(SystemExit) as exc:
+                            agent_scale.main()
+                        self.assertEqual(exc.exception.code, 2)
+                    evaluate.assert_called_once()
+
     def test_single_engine_schedule_selects_the_indexed_pair(self):
         with tempfile.TemporaryDirectory() as work:
             args = ["measure", "ptah", "--prepared", work, "--oracle", "oracle.json", "--output", str(Path(work) / "out"),

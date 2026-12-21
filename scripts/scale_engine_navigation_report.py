@@ -49,7 +49,7 @@ def measurement_inputs(raw, mac):
             "backendManifestSHA256": records["backendManifestSHA256"]}
 
 
-def verify_schedule(raw, mac, batch, single, contexts):
+def verify_schedule(raw, mac, batch, single, contexts, indexed_corpus=None):
     require(raw.get("engineBatch", False) is batch and raw.get("engineSingle") == (single.storage if single else None),
             "the requested protocol differs from the recording")
     schedule = raw if mac else raw["samples"]
@@ -78,8 +78,12 @@ def verify_schedule(raw, mac, batch, single, contexts):
         modules, disk = "copied offline cache", "empty per cell"
     cache = raw["cache"]
     corpus = raw["fixture"]["corpus"]
+    if indexed_corpus is not None:
+        require((batch or single) and indexed_corpus in benchmark.INDEXED_CORPORA,
+                "select an indexed corpus only for a single or batch run")
     if batch or single:
-        require(corpus == "ptah" and cache["goBuild"] == builds[1], "the indexed run needs Ptah with warm caches")
+        require(corpus == (indexed_corpus or "ptah"), "the indexed corpus differs from the requested workload")
+        require(cache["goBuild"] == builds[1], "the indexed run needs warm caches")
         if mac:
             require(raw["platform"]["architecture"] == "arm64" and raw["host"]["logicalCPUs"] == 18
                     and (not batch or raw["worktreeState"] == "diverged"),
@@ -230,7 +234,8 @@ def single_gate(single, trials, pooled, failures):
     return gate
 
 
-def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_platform=None, single=None, contexts=10):
+def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *,
+            batch_platform=None, single=None, contexts=10, indexed_corpus=None):
     batch = batch_platform is not None
     require(type(contexts) is int and contexts in (1, 5, 10) and (contexts == 10 or not (batch or single)),
             "warm operation and batch gates require ten worktrees")
@@ -238,7 +243,7 @@ def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_
         require(batch_platform in ("Linux", "darwin") and raw["platform"]["os"] == batch_platform,
                 "the selected batch gate requires its own reference platform")
     mac = raw["platform"]["os"] == "darwin"
-    verify_schedule(raw, mac, batch, single, contexts)
+    verify_schedule(raw, mac, batch, single, contexts, indexed_corpus)
     inputs = measurement_inputs(raw, mac)
     answers, _, source = boundary.verify_inputs(inputs, oracle, backend_manifest)
     package = boundary.verify_broker(inputs, candidate, archive, sha256)
@@ -284,7 +289,7 @@ def qualify(raw, oracle, backend_manifest, candidate, archive, sha256, *, batch_
         statuses = {gates["singleOperation"]["status"]}
     elif batch:
         if len(rows) == len(expected) and not failures and not blocked:
-            paired = indexed.paired_warm_batch(raw)
+            paired = indexed.paired_warm_batch(raw, corpus=indexed_corpus or "ptah")
         else:
             paired = {key: {"status": "BLOCKED", "medianRatio": None, "maxRatio": 1.10} for key in ("p50", "p95")}
         gates = {"pairedWarmBatch": paired, "batchTarget": platform_target(batch_platform, inputs["platform"]["arch"])}
@@ -329,11 +334,13 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--engine-batch", dest="batch_platform", action="store_const", const="darwin",
-                       help="verify the macOS Ptah warm batch gate for #228")
+                       help="verify warm batches on macOS (only Ptah qualifies #228)")
     modes.add_argument("--linux-batch", dest="batch_platform", action="store_const", const="Linux",
-                       help="verify the separate Linux Ptah warm batch gate for #251")
+                       help="verify the Linux warm batch gate for #251")
     modes.add_argument("--engine-single", choices=("default", "off"),
-                       help="verify the indexed Ptah single-operation gate with this storage setting")
+                       help="verify indexed single requests with this storage setting")
+    parser.add_argument("--indexed-corpus", choices=benchmark.INDEXED_CORPORA,
+                        help="require this single or batch workload (default ptah)")
     parser.add_argument("--operation", choices=benchmark.oracle.OPERATIONS)
     parser.add_argument("--rounds", type=int, choices=(1, 8))
     parser.add_argument("--contexts", type=int, choices=(1, 5, 10), default=10,
@@ -347,7 +354,8 @@ def main():
     try:
         report = qualify(scale.read_manifest(args.input), args.oracle, args.backend_manifest,
                          args.candidate, args.archive, args.sha256, batch_platform=args.batch_platform,
-                         single=single if all(single) else None, contexts=args.contexts)
+                         single=single if all(single) else None, contexts=args.contexts,
+                         indexed_corpus=args.indexed_corpus)
     except (ValueError, KeyError, TypeError, IndexError, OSError) as exc:
         parser.error(str(exc))
     report["observationSHA256"] = scale.digest(args.input)

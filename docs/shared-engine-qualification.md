@@ -217,6 +217,24 @@ the paired report. Only the retained shared gopls server supplies the
 denominator for the engine gates. The navigation reducer rejects the
 independent control as a paired result.
 
+### Selecting a corpus for indexed requests
+
+The batch and single-request examples below use Ptah. Run x/tools
+separately with the generated x/tools manifest in
+`GOPLSD_QUALIFICATION_MANIFEST`, its prepared tree and its oracle.
+Replace the driver's positional `ptah` with `x-tools` and add
+`--indexed-corpus x-tools` to `scale_engine_navigation_report.py`.
+Use new output paths for every corpus, operation, store and tree state.
+Keep the same ten clients, cache settings, starting load checks and five
+pairs. The two x/tools probes cover the call to `packages.Load` and its
+declaration. The report checks their answers against the x/tools oracle.
+
+Without a corpus flag, the indexed report requires Ptah. Only the
+diverged macOS Ptah batch can qualify #228. The older
+`scale_indexed_report.py --paired-batch` also remains specific to Ptah.
+Attachment and memory reports select their fixture separately and reject
+`--indexed-corpus`.
+
 ### Checking the Linux warm batch
 
 For #251, run the Ptah batch pair on the idle Linux amd64 reference
