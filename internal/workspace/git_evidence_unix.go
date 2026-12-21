@@ -137,24 +137,42 @@ func (r *Resolver) cachedGitEvidence(ctx context.Context, key string, capture fu
 }
 
 func (r *Resolver) cachedGitCheckouts(ctx context.Context, p project.Project, target string) ([]Checkout, bool) {
+	return r.lookupGitEvidence(ctx, p).checkouts(ctx, p, target)
+}
+
+func (r *Resolver) cachedGitContaining(ctx context.Context, p project.Project, target string) ([]Checkout, bool) {
+	e := r.lookupGitEvidence(ctx, p)
+	if e == nil || p.ID != e.projectID || p.ResolvedRoot != e.repositoryRoot || !e.configMatches(ctx) {
+		return nil, false
+	}
+	scope := checkoutScope{target: target}
+	first, ok := e.project(ctx, p, scope)
+	if !ok || len(first) == 0 {
+		return nil, false
+	}
+	second, ok := e.project(ctx, p, scope)
+	if !ok || !sameRoutingCheckouts(first, second) || !e.configMatches(ctx) {
+		return nil, false
+	}
+	return second, true
+}
+
+func (r *Resolver) lookupGitEvidence(ctx context.Context, p project.Project) *gitEvidence {
 	key := p.ID + "\x00" + p.ResolvedRoot
 	r.gitEvidenceMu.Lock()
 	entry := r.gitEvidence[key]
 	if entry == nil {
 		r.gitEvidenceMu.Unlock()
-		return nil, false
+		return nil
 	}
 	ready := entry.ready
 	r.gitEvidenceMu.Unlock()
 	select {
 	case <-ready:
+		return entry.proof
 	case <-ctx.Done():
-		return nil, false
+		return nil
 	}
-	if entry.proof == nil {
-		return nil, false
-	}
-	return entry.proof.checkouts(ctx, p, target)
 }
 
 func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Project, target string, expected []Checkout, environment map[string]string, git string) *gitEvidence {
@@ -205,11 +223,12 @@ func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Pro
 			return nil
 		}
 	}
-	first, ok := proof.project(ctx, p, target)
+	scope := checkoutScope{target: target, includeNested: true}
+	first, ok := proof.project(ctx, p, scope)
 	if !ok || !sameRoutingCheckouts(first, expected) {
 		return nil
 	}
-	second, ok := proof.project(ctx, p, target)
+	second, ok := proof.project(ctx, p, scope)
 	if !ok || !sameRoutingCheckouts(first, second) || !proof.configMatches(ctx) {
 		return nil
 	}
@@ -238,11 +257,12 @@ func (e *gitEvidence) checkouts(ctx context.Context, p project.Project, target s
 		}
 		return nil, false
 	}
-	first, ok := e.project(ctx, p, target)
+	scope := checkoutScope{target: target, includeNested: true}
+	first, ok := e.project(ctx, p, scope)
 	if !ok {
 		return nil, false
 	}
-	second, ok := e.project(ctx, p, target)
+	second, ok := e.project(ctx, p, scope)
 	if !ok || !sameRoutingCheckouts(first, second) || !e.configMatches(ctx) {
 		return nil, false
 	}
@@ -562,11 +582,11 @@ func (p gitLinkProof) matches(now time.Time) bool {
 
 func (e *gitEvidence) configMatches(ctx context.Context) bool {
 	now := time.Now()
+	path, err := executablePath("git", map[string]string{"PATH": e.gitPath})
+	if err != nil || path != "/usr/bin/git" {
+		return false
+	}
 	if runtime.GOOS == "linux" {
-		path, err := executablePath("git", map[string]string{"PATH": e.gitPath})
-		if err != nil || path != "/usr/bin/git" {
-			return false
-		}
 		info, err := os.Lstat(path)
 		if err != nil || e.systemGit == nil || !os.SameFile(info, e.systemGit) ||
 			info.Mode() != e.systemGit.Mode() || info.Size() != e.systemGit.Size() || !info.ModTime().Equal(e.systemGit.ModTime()) {
@@ -617,7 +637,7 @@ func gitPathAbsent(path string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-func (e *gitEvidence) project(ctx context.Context, p project.Project, target string) ([]Checkout, bool) {
+func (e *gitEvidence) project(ctx context.Context, p project.Project, scope checkoutScope) ([]Checkout, bool) {
 	root, common := e.repositoryRoot, e.common
 	primary, err := os.Lstat(common)
 	if err != nil || !primary.IsDir() || !ownedDirectory(root) || !ownedDirectory(common) || ctx.Err() != nil {
@@ -632,7 +652,7 @@ func (e *gitEvidence) project(ctx context.Context, p project.Project, target str
 	all := []Checkout{{Root: root, OriginalRoot: root, GitDirectory: common}}
 	registry := filepath.Join(common, "worktrees")
 	if gitPathAbsent(registry) {
-		return e.finishProjection(ctx, p, target, primary, nil, all)
+		return e.finishProjection(ctx, p, scope, primary, nil, all)
 	}
 	if !ownedDirectory(registry) {
 		return nil, false
@@ -683,10 +703,10 @@ func (e *gitEvidence) project(ctx context.Context, p project.Project, target str
 		}
 		all = append(all, Checkout{Root: worktree, OriginalRoot: worktree, GitDirectory: admin})
 	}
-	return e.finishProjection(ctx, p, target, primary, opened, all)
+	return e.finishProjection(ctx, p, scope, primary, opened, all)
 }
 
-func (e *gitEvidence) finishProjection(ctx context.Context, p project.Project, target string, primary, registry os.FileInfo, all []Checkout) ([]Checkout, bool) {
+func (e *gitEvidence) finishProjection(ctx context.Context, p project.Project, scope checkoutScope, primary, registry os.FileInfo, all []Checkout) ([]Checkout, bool) {
 	after, err := os.Lstat(e.common)
 	if err != nil || !os.SameFile(primary, after) {
 		return nil, false
@@ -699,7 +719,7 @@ func (e *gitEvidence) finishProjection(ctx context.Context, p project.Project, t
 	} else if !gitPathAbsent(filepath.Join(e.common, "worktrees")) {
 		return nil, false
 	}
-	scoped, err := scopeCheckouts(all, checkoutScope{target: target, includeNested: true})
+	scoped, err := scopeCheckouts(all, scope)
 	if err != nil {
 		return nil, false
 	}

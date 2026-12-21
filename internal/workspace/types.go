@@ -98,6 +98,7 @@ type Context struct {
 	registrationDigest   string
 	registrationRoot     string
 	indexedWorkspace     bool
+	sessionInputs        bool
 	workspaceUsesSibling bool
 }
 

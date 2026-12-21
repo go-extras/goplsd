@@ -97,6 +97,11 @@ within a type-checking batch after the source batch finishes. The source
 file set and both workspace roots must match.
 The [workspace resolution guide](workspace-resolution.md) specifies registration
 schema, path/incarnation rules, offline profiles and read/edit authority.
+For explicit `GOWORK=off`, `CGO_ENABLED=0` profiles, a native session
+reuses verified Git and Go command inputs across admission checks. Run
+`go test ./internal/workspace -run '^$' -bench '^BenchmarkSessionAdmission$' -benchtime=1x`
+on Linux or macOS to compare the command counts for a new resolver. This
+times admission checks only. The A11 workload measures the first answer.
 On Windows, `go test ./internal/service -run '^TestLinkedGoSDK$'` exercises
 indexed attachment through a directory symlink and a junction, a switch to
 another SDK with the same executable bytes and a missing target. The test
