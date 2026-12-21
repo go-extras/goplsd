@@ -1,6 +1,7 @@
 """Exercise real disposable worktrees and the two sides of an editor save."""
 
 from contextlib import ExitStack, nullcontext
+import hashlib
 import os
 from pathlib import Path
 import tempfile
@@ -35,6 +36,66 @@ class AttachedTests(unittest.TestCase):
         self.plan = {"selectionSHA256": {k: scale.semantic_digest(k) for k in self.data},
                      "positions": edits.positions(self.data), "file": "p.go",
                      "affectedPackages": {"body": ["p"], "api": ["p", "q"]}}
+
+    def test_driver_keeps_the_three_digests_when_inputs_are_replaced(self):
+        root = self.prepared
+        args = SimpleNamespace(
+            prepared=root, corpus="ptah", broker=root / "broker", backend=root / "backend", go="go",
+            oracle=root / "oracle.json", manifest=root / "manifest.json", attached_edits=root / "edit.json",
+            output=root / "run.json", freeze_edits=False, repeats=1, settle_seconds=1, resume=False,
+            arms=[boundary.benchmark.SHARED], scenarios=[edits.CONTROL], experimental_artifact_store=False,
+        )
+        info = {"manifestSHA256": "a" * 64}
+        scale.dump(args.manifest, {"format": 1})
+        tools = {"backendManifestSHA256": scale.digest(args.manifest)}
+        scale.dump(args.oracle, dict(info, corpus=args.corpus, tools=tools, variants=dict.fromkeys(edits.STATES, {})))
+        answers = scale.digest(args.oracle)
+        scale.dump(args.attached_edits, dict(self.plan, format=1, fixture=info, tools=tools, oracleSHA256=answers,
+                                            sourceSHA256={k: hashlib.sha256(v).hexdigest() for k, v in self.data.items()}))
+        plan = scale.digest(args.attached_edits)
+        protocol = {"qualification": {"backendManifest": True}, "profile": {"tests": False}, "comparison": {"queryWorkers": 6}}
+        validate = edits.validate
+
+        def replace_inputs(record, identity):
+            validate(record, identity)
+            for path in (args.manifest, args.oracle, args.attached_edits):
+                scale.dump(path, {})
+
+        with (
+            patch.object(oracle, "verify_prepared", return_value=info),
+            patch.object(oracle, "validate_tools", return_value=tools),
+            patch.object(oracle, "query_fixture", return_value=self.fixture),
+            patch.object(oracle, "manifest", return_value=protocol),
+            patch.object(edits, "validate", side_effect=replace_inputs),
+            patch.object(boundary.shared, "probes", return_value=[]),
+            patch.object(boundary, "tool_record", return_value={}),
+            patch.object(boundary, "execute_cell", return_value={"complete": True}),
+        ):
+            self.assertTrue(boundary.evaluate(args))
+        actual = scale.read_manifest(args.output)
+        for key, expected in (("editOracleSHA256", plan), ("oracleSHA256", answers),
+                              ("backendManifestSHA256", tools["backendManifestSHA256"])):
+            with self.subTest(key=key):
+                self.assertEqual(actual[key], expected)
+
+    def test_reviewer_does_not_bind_an_edit_to_a_replacement(self):
+        path = self.prepared / "edit.json"
+        identity = dict(fixture={}, tools={}, oracleSHA256="a" * 64)
+        plan = dict(self.plan, **identity, format=1,
+                    sourceSHA256={k: hashlib.sha256(v).hexdigest() for k, v in self.data.items()})
+        scale.dump(path, plan)
+        digest = scale.digest(path)
+        parse = scale.parse_manifest
+
+        def replace_after_read(data, name):
+            parsed = parse(data, name)
+            scale.dump(path, {})
+            return parsed
+
+        raw = dict(identity, editOracleSHA256=digest, editHarnessSHA256="b" * 64, settleSeconds=1)
+        with patch.object(scale, "parse_manifest", side_effect=replace_after_read):
+            self.assertEqual(edits.checked_plan(path, raw, self.fixture), plan)
+        self.assertNotEqual(scale.digest(path), digest)
 
     def test_patch_requires_exact_bytes(self):
         self.assertEqual(edits.sources(self.prepared, self.fixture), self.data)
@@ -103,7 +164,7 @@ class AttachedTests(unittest.TestCase):
         client = Mock()
         client.initialize.return_value = (1, 2)
         variants = dict.fromkeys(edits.STATES, {})
-        trial = edits.Edit(self.plan, self.data, self.fixture, variants)
+        trial = edits.Edit(self.plan, self.data, self.fixture, variants, "e" * 64)
         for case, state in ((edits.CONTROL, None), ("attached-body", "body"), ("attached-api", "api"),
                             ("attached-api", "stale")):
             filename.write_bytes(self.data["identical"])

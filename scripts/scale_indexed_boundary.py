@@ -349,7 +349,7 @@ def arm_order(arms, repeat):
 def evaluate(args):
     analysis_target = getattr(args, "analysis_target", None)
     prepared = oracle.verify_prepared(args.prepared, args.corpus, analysis_target, go=args.go)
-    expected = json.loads(args.oracle.read_text(encoding="utf-8"))
+    expected, oracle_digest = scale.read_manifest_with_digest(args.oracle)
     tools = oracle.validate_tools(args, exact=True, expected=expected["tools"])
     protocol = oracle.manifest()
     if (
@@ -372,7 +372,7 @@ def evaluate(args):
     if edit or getattr(args, "freeze_edits", False):
         if not args.frozen_comparison or expected.get("indexTests") or analysis_target:
             raise ValueError("the attached editor requires the frozen production gopls profile")
-        args.edit_plan = attached_worktree.prepare(args, fixture, expected, prepared)
+        args.edit_plan = attached_worktree.prepare(args, fixture, expected, prepared, oracle_digest)
         if args.freeze_edits:
             return True
     reference_limit = getattr(args, "max_reference_load1", None)
@@ -397,9 +397,9 @@ def evaluate(args):
         "platform": {"os": platform.system(), "arch": platform.machine()},
         "tools": tools,
         "broker": tool_record(args.go, args.broker),
-        "backendManifestSHA256": scale.digest(args.manifest),
+        "backendManifestSHA256": tools.get("backendManifestSHA256") or scale.digest(args.manifest),
         "harnessSHA256": scale.digest(Path(__file__)),
-        "oracleSHA256": scale.digest(args.oracle),
+        "oracleSHA256": oracle_digest,
         "repeats": args.repeats,
         "initialContexts": 10,
         "backgroundPairs": 10,
@@ -437,7 +437,7 @@ def evaluate(args):
             header["maxReferenceLoad1Before"] = reference_limit
     if edit:
         additions = dict.fromkeys(attached_worktree.CASES)
-        header.update(format=3, saveOnController=True, editOracleSHA256=scale.digest(edit),
+        header.update(format=3, saveOnController=True, editOracleSHA256=args.edit_plan.digest,
                       editHarnessSHA256=scale.digest(Path(attached_worktree.__file__)))
     result = header
     if args.resume:

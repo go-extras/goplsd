@@ -128,9 +128,9 @@ def validate(plan, identity):
             and affected["api"] == sorted(set(affected["api"])), "invalid package closure")
 
 
-def prepare(args, fixture, expected, info):
+def prepare(args, fixture, expected, info, oracle_digest):
     data = sources(args.prepared, fixture)
-    identity = {"format": 1, "fixture": info, "tools": expected["tools"], "oracleSHA256": scale.digest(args.oracle),
+    identity = {"format": 1, "fixture": info, "tools": expected["tools"], "oracleSHA256": oracle_digest,
                 "file": changed_file(fixture).as_posix(), "positions": positions(data),
                 "sourceSHA256": {s: hashlib.sha256(b).hexdigest() for s, b in data.items()}}
     if args.freeze_edits:
@@ -138,9 +138,9 @@ def prepare(args, fixture, expected, info):
         validate(result, identity)
         scale.dump(args.output, result)
         return None
-    plan = scale.read_manifest(args.attached_edits)
+    plan, digest = scale.read_manifest_with_digest(args.attached_edits)
     validate(plan, identity)
-    return Edit(plan, data, fixture, expected["variants"])
+    return Edit(plan, data, fixture, expected["variants"], digest)
 
 
 @contextmanager
@@ -158,7 +158,8 @@ def checkout(prepared, env, revision):
 
 
 class Edit:
-    def __init__(self, plan, data, fixture, variants):
+    def __init__(self, plan, data, fixture, variants, digest):
+        self.digest = digest
         self.plan = plan
         self.data = data
         self.fixture = fixture
@@ -201,8 +202,8 @@ class Edit:
 
 
 def checked_plan(path, raw, fixture):
-    plan = scale.read_manifest(path)
-    require(scale.digest(path) == raw["editOracleSHA256"] and raw["settleSeconds"] == 1 and type(raw["settleSeconds"]) is not bool
+    plan, digest = scale.read_manifest_with_digest(path)
+    require(digest == raw["editOracleSHA256"] and raw["settleSeconds"] == 1 and type(raw["settleSeconds"]) is not bool
             and re.fullmatch(r"[a-f0-9]{64}", raw["editHarnessSHA256"]), "different edit oracle or schedule")
     validate(plan, {"format": 1, "fixture": raw["fixture"], "tools": raw["tools"],
                     "oracleSHA256": raw["oracleSHA256"], "file": changed_file(fixture).as_posix()})
