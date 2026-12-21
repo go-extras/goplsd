@@ -56,6 +56,7 @@ workspace package list in #559.
 
 | Workload | Platform | Raw observations | Validated reducer output |
 | --- | --- | --- | --- |
+| Tailscale, ten worktrees (#548) | Linux amd64 | [All seven recordings](worktrees-linux-tailscale/README.md) | [Paired memory and time measurements](worktrees-linux-tailscale/README.md#time-to-first-answer) |
 | Ptah, editor completion and first-minute timing on ten worktrees (#492, #536) | Linux amd64 | [Operation ledgers and load samples](ptah-completion/) | [Recheck the observations](ptah-completion/README.md#recheck-the-observations) |
 | x/tools, adding worktree 11 (#519) | Linux amd64 | [Original](worktrees-022ce56c/x-tools-linux.md) and [follow-up](worktrees-5d6e02e4/x-tools-linux.md) | [Paired CPU and time ratios](worktrees-5d6e02e4/linux-amd64/boundary-x-tools-summary.json) |
 | x/tools, ten clients (#526) | Linux amd64 | [All four builds](worktrees-a0c73030/x-tools-attach.md) | [First answers](worktrees-a0c73030/x-tools-attach.md#independent-edits) and [worktree 11](worktrees-a0c73030/x-tools-boundary.md) |
