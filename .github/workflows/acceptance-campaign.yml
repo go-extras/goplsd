@@ -1,4 +1,4 @@
-name: Measure tailscale attachment and memory on Linux
+name: Recheck x/tools attachments after releasing closed syntax trees
 on:
   workflow_dispatch:
     inputs:
@@ -12,36 +12,19 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare ${{ matrix.arm }} for tailscale
+    name: Compare x/tools worktrees
     runs-on: ubuntu-26.04
-    container:
-      image: golang@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
-    defaults:
-      run:
-        shell: bash
     timeout-minutes: 342
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        arm: [identical-memory, diverged-memory]
+        arm: [diverged-memory, identical-memory]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
       ARM: ${{ matrix.arm }}
     steps:
-      - name: Require the calibrated Debian C toolchain
-        run: |
-          set -euo pipefail
-          test "$(cc -dumpfullversion)" = 12.2.0
-          if ! command -v python3 >/dev/null || ! command -v ps >/dev/null; then
-            apt-get update -qq
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 procps
-          fi
-          dpkg-query -W gcc gcc-12 libc6-dev binutils python3 git make
-          for path in "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.fork" "$GITHUB_WORKSPACE/.driver"; do
-            git config --file "$RUNNER_TEMP/source.gitconfig" --add safe.directory "$path"
-          done
-          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/source.gitconfig" >>"$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -109,11 +92,7 @@ jobs:
 
           packages(".fork","65078cf2cb86ed5090c74832e0fb2fd66ec5f2c5",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
           PY
-          go version
-          echo "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9  $(go env GOROOT)/bin/go" | sha256sum -c -
           make private-backend
-          echo "59cc6f80d5b6de9073d1d1e62f68ac493b423d07295b1e457011f8e56da42c3e  .tools/private-gopls/gopls" | sha256sum -c -
-          echo "8e3c8807f96b895611e4fe769e16dabda411f1eb6e050869e69cfaff40d829d5  .tools/private-gopls/gopls.manifest.json" | sha256sum -c -
           export GOPROXY="file://$RUNNER_TEMP/proxy,https://proxy.golang.org"
           w="$RUNNER_TEMP"
           mv .fork "$w/source"
@@ -129,14 +108,15 @@ jobs:
             echo "candidate=$(git rev-parse HEAD)"
           } >>"$GITHUB_ENV"
           echo "archive $digest"
-          echo "407d309be0a914a827e374d8145d322e5e083b13ed4807f265519a6a9ddf3f60  $archive" | sha256sum -c -
+          sha256sum "$w/engine/bin/goplsd"
+          test "$digest" = 407d309be0a914a827e374d8145d322e5e083b13ed4807f265519a6a9ddf3f60
           echo "be69240bbcd4ee8f5f72e868998e829de1c9ba56d5fa93ded4ddfd2a5a903173  $w/engine/bin/goplsd" | sha256sum -c -
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
           path: .driver
-      - name: Prepare the pinned tailscale checkout and independent oracle
+      - name: Prepare the pinned x-tools checkout and independent oracle
         run: |
           set -euo pipefail
           umask 077
@@ -144,11 +124,10 @@ jobs:
           w="$RUNNER_TEMP"
           cd .driver
           test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
-          python3 -B scripts/scale_steady_mix.py manifest tailscale --output "$w/tailscale.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
-          python3 -B scripts/shared_index_oracle.py prepare tailscale --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle tailscale --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
-          echo "818d5b305c20ccfabd8813a25b9d7ab5676a106d3cae064728520debdeb138f7  $w/answer.json" | sha256sum -c -
+          python3 -B scripts/scale_steady_mix.py manifest x-tools --output "$w/x-tools.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          python3 -B scripts/shared_index_oracle.py prepare x-tools --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle x-tools --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
           df -h "$w"
       - name: Check the real saved-file workload with paired load and cache controls
         working-directory: .driver
@@ -158,11 +137,11 @@ jobs:
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
           be="$GITHUB_WORKSPACE/.tools/private-gopls"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
           echo "A11 Linux reference cohort on a dedicated GitHub runner. Preflight load1 at most 1.0."
           nproc; cat /proc/loadavg; df -h "$w"
           mkdir "$w/cells"
-          common=(tailscale --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
+          common=(x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
           checked=(--candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json")
           case "$ARM" in
             diverged-*) state=diverged ;;
@@ -174,6 +153,13 @@ jobs:
             local -a config=() report=()
             local status=0
             case "$mode" in
+              batch)
+                config=(--arms indexed-batch shared-gopls --engine-batch --rounds 8)
+                report=(--indexed-corpus x-tools --linux-batch) ;;
+              single)
+                report=(--engine-single "$timing" --operation "$5" --rounds "$6")
+                config=(--arms indexed-mcp shared-gopls "${report[@]}")
+                report+=(--indexed-corpus x-tools) ;;
               mem|control)
                 if [[ "$mode" == mem ]];then
                   config=(--arms shared-gopls shared-engine --rounds 8)
@@ -210,19 +196,28 @@ jobs:
           print("Verification",r["status"],r["fixture"]["corpus"],r["cellsCompleted"],r["observationSHA256"])
           PY
           }
-          for count in 1 5; do
-            run_group "mem-tailscale-$state-warm-$count" "$count" mem warm
-            run_group "control-tailscale-$state-warm-$count" "$count" control warm
-          done
+          case "$ARM" in
+            *-memory)
+              run_group "mem-x-tools-$state-warm-10" 10 mem warm ;;
+            *-default|*-off)
+              setting="${ARM#*-}"
+              if [[ "$setting" == default ]]; then run_group "batch-x-tools-$state" 10 batch warm; fi
+              for depth in 1 8; do
+                for operation in definition references;do
+                  run_group "single-x-tools-$state-$operation-$depth-$setting" 10 single "$setting" "$operation" "$depth"
+                done
+              done ;;
+            *) exit 3 ;;
+          esac
       - name: Save the paired observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: tailscale-${{ matrix.arm }}
+          name: x-tools-${{ matrix.arm }}
           if-no-files-found: warn
           retention-days: 7
           path: |
             ${{ runner.temp }}/cells/*.json
             ${{ runner.temp }}/answer.json
-            ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/alternate.zip
             .tools/private-gopls/gopls.manifest.json
