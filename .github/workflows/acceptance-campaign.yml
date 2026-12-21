@@ -1,4 +1,4 @@
-name: Check live saves in a Tailscale worktree
+name: Measure one syntax owner across ten Tailscale worktrees
 on:
   workflow_dispatch:
     inputs:
@@ -12,18 +12,18 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare saves in an eleventh Tailscale checkout
+    name: Measure ten tailscale worktrees against one shared daemon
     runs-on: ubuntu-26.04
     container:
       image: golang@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
     defaults:
       run:
         shell: bash
-    timeout-minutes: 342
+    timeout-minutes: 245
     strategy:
       fail-fast: false
       matrix:
-        arm: [tailscale]
+        arm: [standalone]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -45,12 +45,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 76c314f4f855d95a52b0b4c01628512e8532d24c
+          ref: c2a05cea7d3262ac7052d9d9a76bc6cbf05e4980
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
           persist-credentials: false
-          ref: 45c186f717a81e8cc383e8e782dcdbbe187e5936
+          ref: 65078cf2cb86ed5090c74832e0fb2fd66ec5f2c5
           path: .fork
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
@@ -61,8 +61,8 @@ jobs:
           set -euo pipefail
           umask 077
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = 76c314f4f855d95a52b0b4c01628512e8532d24c
-          test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
+          test "$(git rev-parse HEAD)" = c2a05cea7d3262ac7052d9d9a76bc6cbf05e4980
+          test "$(git -C .fork rev-parse HEAD)" = 65078cf2cb86ed5090c74832e0fb2fd66ec5f2c5
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
           from pathlib import Path, PurePosixPath
@@ -107,7 +107,7 @@ jobs:
                       json.dump({"Version": version, "Time": stamp}, f)
                   print(module, version, len(entries))
 
-          packages(".fork","45c186f717a81e8cc383e8e782dcdbbe187e5936",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
+          packages(".fork","65078cf2cb86ed5090c74832e0fb2fd66ec5f2c5",Path("go.mod").read_text(),set(Path("go.sum").read_text().splitlines()), Path(sys.argv[1]))
           PY
           go version
           echo "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9  $(go env GOROOT)/bin/go" | sha256sum -c -
@@ -118,7 +118,7 @@ jobs:
           w="$RUNNER_TEMP"
           mv .fork "$w/source"
           test -z "$(git status --porcelain)"
-          python3 -B scripts/release.py build --version v0.0.0-team.76c314f4f855 --engine --output "$w/dist" >"$w/info.json"
+          python3 -B scripts/release.py build --version v0.0.0-team.c2a05cea7d32 --engine --output "$w/dist" >"$w/info.json"
           go mod verify
           archive=$(realpath "$w"/dist/*linux_amd64.zip)
           digest="$(sha256sum "$archive" | cut -d' ' -f1)"
@@ -129,12 +129,12 @@ jobs:
             echo "candidate=$(git rev-parse HEAD)"
           } >>"$GITHUB_ENV"
           echo "archive $digest"
-          echo "c7b5455e90d16ffded5e57624730db4564472f1360d96b482c107f87d3dc57d2  $archive" | sha256sum -c -
-          echo "534fa24029c55ed25668c3005acb47d667bfaabc38d7ee5d4e52775ceedc66dc  $w/engine/bin/goplsd" | sha256sum -c -
+          echo "407d309be0a914a827e374d8145d322e5e083b13ed4807f265519a6a9ddf3f60  $archive" | sha256sum -c -
+          echo "be69240bbcd4ee8f5f72e868998e829de1c9ba56d5fa93ded4ddfd2a5a903173  $w/engine/bin/goplsd" | sha256sum -c -
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: c905d8942d1c0c313dbf458d352140629f11bb24
+          ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
           path: .driver
       - name: Prepare the pinned tailscale checkout and independent oracle
         run: |
@@ -143,14 +143,14 @@ jobs:
           sdk="$(go env GOROOT)/bin/go"
           w="$RUNNER_TEMP"
           cd .driver
-          test "$(git rev-parse HEAD)" = c905d8942d1c0c313dbf458d352140629f11bb24
+          test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
           python3 -B scripts/scale_steady_mix.py manifest tailscale --output "$w/tailscale.json"
           export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
           python3 -B scripts/shared_index_oracle.py prepare tailscale --go "$sdk" --prepared "$w/fixture" --timeout 1200
           python3 -B scripts/shared_index_oracle.py oracle tailscale --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
           echo "818d5b305c20ccfabd8813a25b9d7ab5676a106d3cae064728520debdeb138f7  $w/answer.json" | sha256sum -c -
           df -h "$w"
-      - name: Replay saved changes to a warm eleventh worktree
+      - name: Check the real saved-file workload with warm build caches
         working-directory: .driver
         run: |
           set -euo pipefail
@@ -159,51 +159,38 @@ jobs:
           sdk="$(go env GOROOT)/bin/go"
           be="$GITHUB_WORKSPACE/.tools/private-gopls"
           export GOPLSD_QUALIFICATION_MANIFEST="$w/tailscale.json"
+          echo "Record an isolated Linux runner as a separate host."
           mkdir "$w/cells"
-          common=("$ARM" --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --backend "$be/gopls" --manifest "$be/gopls.manifest.json")
-          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --freeze-edits --output "$w/cells/editor.json"
-          sha256sum "$w/cells/editor.json"
-          python3 -B - "$w/cells/editor.json" <<'PY'
+          nproc; cat /proc/loadavg; df -h "$w"
+          umask 077
+          for state in diverged identical;do
+            date -u
+            output="$w/cells/$state"
+            python3 -Bu scripts/scale_indexed_mcp.py tailscale --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --arms shared-gopls shared-engine --contexts 10 --rounds 8 --extended --scenarios saved --repeats 5 --worktree-state "$state" --max-reference-load1 2 --output "$output.json" || {
+              python3 -B -c 'import json,sys; print([(k,str(v)[:192]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$output.json"
+              exit 1
+            }
+            status=0
+            python3 -B scripts/scale_engine_navigation_report.py "$output.json" --candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json" --contexts 10 --output "$output-summary.json" || status=$?
+            test "$status" -le 1
+            python3 -B - "$output-summary.json" <<'PY'
           import json,sys
-          p=json.load(open(sys.argv[1]))
-          print("Selection hashes",list(x[:10] for x in p["selectionSHA256"].values()), "Reverse closure",len(p["affectedPackages"]["api"]))
+          r=json.load(open(sys.argv[1]))
+          assert len(r["trials"]) == 5 and r["cellsExpected"]==r["cellsCompleted"]==10
+          assert not r["failedCells"] and not r["blockedCells"]
+          print("Verification",r["status"],r["fixture"]["corpus"],r["cellsCompleted"],r["observationSHA256"])
           PY
-          result=0
-          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --arms shared-gopls shared-engine --max-reference-load1 1 --broker "$w/engine/bin/goplsd" --attached-edits "$w/cells/editor.json" --output "$w/cells/results.json" || result=$?
-          python3 -B - "$w/cells/results.json" <<'PY'
-          import json,sys
-          d=json.load(open(sys.argv[1]))
-          rows=d['observations']
-          print("Finished",len(rows),"errors",sum(not r.get('complete') for r in rows))
-          print([(r.get('scenario'),r.get('failurePhase'),str(r.get('failure',''))[:140]) for r in rows if not r.get('complete')][:2])
-          assert d["saveOnController"] is True
-          assert len(rows)==30 and all(r['complete'] for r in rows)
-          assert all(bool(r["boundary"].get("saved")) == (r["scenario"]!="attached-idle") for r in rows)
-          PY
-          test "$result" = 0
-          test "$(git -C "$w/fixture/repository" worktree list --porcelain |grep -c '^worktree ')" = 14
-          test -z "$(find "$w/fixture" -maxdepth 1 -name 'w11-*' -print -quit)"
-          python3 -B scripts/scale_indexed_boundary_report.py "$w/cells/results.json" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json" --candidate "$candidate" --attached-edits "$w/cells/editor.json" --archive "$archive" --sha256 "$digest" --output "$w/cells/results-summary.json"
-          python3 -B - "$w/cells/results-summary.json" <<'PY'
-          import json,sys,statistics
-          d=json.load(open(sys.argv[1]))
-          assert d['status']=='PASS' and d['cellsCompleted']==30 and d['workload']=='attached-edits'
-          assert not d['firstCorrectAnswerGates'] and not d['incrementalCPUGates'] and 'corpusBudget' not in d
-          for case in ('attached-body','attached-api'):
-              for arm in ('shared-gopls','shared-engine'):
-                  rows=[p['cells'][arm] for p in d['editComparisons'] if p['scenario']==case]
-                  assert len(rows)==5
-                  print('Save',case,arm,'first ms',round(statistics.median(r['firstCorrectMs'] for r in rows),2),'CPU seconds',[round(r['incrementalCPUSeconds'],3) for r in rows])
-          PY
+            sha256sum "$output.json" "$output-summary.json"
+          done
       - name: Save the paired observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: attached-${{ matrix.arm }}
+          name: tailscale-observations
           if-no-files-found: warn
           retention-days: 7
           path: |
             ${{ runner.temp }}/cells/*.json
             ${{ runner.temp }}/answer.json
-            ${{ runner.temp }}/alternate.zip
+            ${{ runner.temp }}/dist/*.zip
             .tools/private-gopls/gopls.manifest.json
