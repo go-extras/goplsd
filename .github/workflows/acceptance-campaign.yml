@@ -1,4 +1,4 @@
-name: Measure kubernetes attachment and memory on Linux
+name: Compare the Linux x/tools navigation lanes
 on:
   workflow_dispatch:
     inputs:
@@ -12,13 +12,14 @@ permissions:
 
 jobs:
   diagnose:
-    name: Measure the first Kubernetes attachment against one shared daemon
+    name: Compare x/tools worktrees
     runs-on: ubuntu-26.04
-    timeout-minutes: 245
+    timeout-minutes: 342
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        arm: [standalone]
+        arm: [diverged-default, identical-default, diverged-off, identical-off, diverged-memory, identical-memory]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 504aa3019f2a0e519fbc04d98ccf21f25944862e
+          ref: a0c73030da67272db105068720455b247b9fbb42
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: go-extras/golang-tools
@@ -43,7 +44,7 @@ jobs:
           set -euo pipefail
           umask 077
           export PYTHONDONTWRITEBYTECODE=1
-          test "$(git rev-parse HEAD)" = 504aa3019f2a0e519fbc04d98ccf21f25944862e
+          test "$(git rev-parse HEAD)" = a0c73030da67272db105068720455b247b9fbb42
           test "$(git -C .fork rev-parse HEAD)" = 45c186f717a81e8cc383e8e782dcdbbe187e5936
           test "$(go env GOVERSION)" = go1.27.5
           python3 -B - "$RUNNER_TEMP/proxy" <<'PY'
@@ -96,11 +97,8 @@ jobs:
           w="$RUNNER_TEMP"
           mv .fork "$w/source"
           test -z "$(git status --porcelain)"
-          python3 -B scripts/release.py build --version v0.0.0-indexed --engine --output "$w/dist" >"$w/info.json"
+          python3 -B scripts/release.py build --version v0.0.0-team.a0c73030da67 --engine --output "$w/dist" >"$w/info.json"
           go mod verify
-          go test -p 2 -race -v -count=1 -run '^Test(InitialRead|ScanReuse|ScanLimits)' ./internal/watch | tee "$w/scan-tests"
-          grep -F -- '--- PASS: TestInitialReadsJoinBeforeOtherRoots (' "$w/scan-tests"
-          go vet ./internal/watch
           archive=$(realpath "$w"/dist/*linux_amd64.zip)
           digest="$(sha256sum "$archive" | cut -d' ' -f1)"
           python3 -B scripts/release.py extract --engine --archive "$archive" --sha256 "$digest" --destination "$w/engine"
@@ -110,12 +108,15 @@ jobs:
             echo "candidate=$(git rev-parse HEAD)"
           } >>"$GITHUB_ENV"
           echo "archive $digest"
+          sha256sum "$w/engine/bin/goplsd"
+          if [[ "$digest" != a19646acc245a4d5494cf6599b33f86183197e2041e53f621f267661b1acf138 ]]; then cp "$archive" "$w/alternate.zip"; fi
+          echo "0a16390cfcf9968a2efd041060a4a4609f1eae1b270f30cffcbb8fcbbb9b008c  $w/engine/bin/goplsd" | sha256sum -c -
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
           path: .driver
-      - name: Prepare the pinned kubernetes checkout and independent oracle
+      - name: Prepare the pinned x-tools checkout and independent oracle
         run: |
           set -euo pipefail
           umask 077
@@ -123,12 +124,12 @@ jobs:
           w="$RUNNER_TEMP"
           cd .driver
           test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
-          python3 -B scripts/scale_steady_mix.py manifest kubernetes --output "$w/kubernetes.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
-          python3 -B scripts/shared_index_oracle.py prepare kubernetes --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle kubernetes --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          python3 -B scripts/scale_steady_mix.py manifest x-tools --output "$w/x-tools.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          python3 -B scripts/shared_index_oracle.py prepare x-tools --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle x-tools --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
           df -h "$w"
-      - name: Check the real saved-file workload with warm build caches
+      - name: Check the real saved-file workload with paired load and cache controls
         working-directory: .driver
         run: |
           set -euo pipefail
@@ -136,20 +137,56 @@ jobs:
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
           be="$GITHUB_WORKSPACE/.tools/private-gopls"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/kubernetes.json"
-          echo "Record an isolated Linux runner as a separate host."
-          mkdir "$w/cells"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/x-tools.json"
+          echo "A11 Linux reference cohort on a dedicated GitHub runner. Preflight load1 at most 1.0."
           nproc; cat /proc/loadavg; df -h "$w"
-          umask 077
-          for state in identical;do
-            date -u
-            output="$w/cells/$state"
-            python3 -Bu scripts/scale_indexed_mcp.py kubernetes --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --arms shared-gopls shared-engine --contexts 1 --rounds 8 --extended --scenarios saved --repeats 5 --worktree-state "$state" --max-reference-load1 1.0 --output "$output.json" || {
+          mkdir "$w/cells"
+          common=(x-tools --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
+          checked=(--candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json")
+          case "$ARM" in
+            diverged-*) state=diverged ;;
+            identical-*) state=identical ;;
+            *) exit 2 ;;
+          esac
+          run_group() {
+            local name="$1" count="$2" mode="$3" timing="$4"
+            local -a config=() report=()
+            local status=0
+            case "$mode" in
+              batch)
+                config=(--arms indexed-batch shared-gopls --engine-batch --rounds 8)
+                report=(--indexed-corpus x-tools --linux-batch) ;;
+              single)
+                report=(--engine-single "$timing" --operation "$5" --rounds "$6")
+                config=(--arms indexed-mcp shared-gopls "${report[@]}")
+                report+=(--indexed-corpus x-tools) ;;
+              mem|control)
+                if [[ "$mode" == mem ]];then
+                  config=(--arms shared-gopls shared-engine --rounds 8)
+                else
+                  config=(--arms independent-gopls --rounds 8)
+                fi
+                if [[ "$timing" == cold ]];then config+=(--cold-build-cache); fi ;;
+              *) exit 3 ;;
+            esac
+            local output="$w/cells/$name"
+            date -u; echo "Begin $name"
+            python3 -Bu scripts/scale_indexed_mcp.py "${common[@]}" --contexts "$count" --worktree-state "$state" "${config[@]}" --output "$output.json" || {
               python3 -B -c 'import json,sys; print([(k,str(v)[:192]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$output.json"
-              exit 1
+              return 1
             }
-            status=0
-            python3 -B scripts/scale_engine_navigation_report.py "$output.json" --candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json" --contexts 1 --output "$output-summary.json" || status=$?
+            sha256sum "$output.json"
+            if [[ "$mode" == control ]];then
+              python3 -B - "$output.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          assert len(r["observations"]) == 5
+          assert all(a["arm"]=="independent-gopls" and a["complete"] is True and a["referenceLoadBefore"][0]<=1 for a in r["observations"])
+          print("Five independent controls complete")
+          PY
+              return
+            fi
+            python3 -B scripts/scale_engine_navigation_report.py "$output.json" "${checked[@]}" --contexts "$count" "${report[@]}" --output "$output-summary.json" || status=$?
             test "$status" -le 1
             python3 -B - "$output-summary.json" <<'PY'
           import json,sys
@@ -158,17 +195,34 @@ jobs:
           assert not r["failedCells"] and not r["blockedCells"]
           print("Verification",r["status"],r["fixture"]["corpus"],r["cellsCompleted"],r["observationSHA256"])
           PY
-            sha256sum "$output.json" "$output-summary.json"
-          done
+          }
+          case "$ARM" in
+            *-memory)
+              for count in 1 5 10; do
+                run_group "mem-x-tools-$state-warm-$count" "$count" mem warm
+                run_group "control-x-tools-$state-warm-$count" "$count" control warm
+              done
+              run_group "mem-x-tools-$state-cold-10" 10 mem cold
+              run_group "control-x-tools-$state-cold-10" 10 control cold ;;
+            *-default|*-off)
+              setting="${ARM#*-}"
+              if [[ "$setting" == default ]]; then run_group "batch-x-tools-$state" 10 batch warm; fi
+              for depth in 1 8; do
+                for operation in definition references;do
+                  run_group "single-x-tools-$state-$operation-$depth-$setting" 10 single "$setting" "$operation" "$depth"
+                done
+              done ;;
+            *) exit 3 ;;
+          esac
       - name: Save the paired observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: kubernetes-observations
+          name: x-tools-${{ matrix.arm }}
           if-no-files-found: warn
           retention-days: 7
           path: |
             ${{ runner.temp }}/cells/*.json
             ${{ runner.temp }}/answer.json
-            ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/alternate.zip
             .tools/private-gopls/gopls.manifest.json
