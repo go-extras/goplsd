@@ -207,6 +207,13 @@ func parallelReuseLayout(options Options, snapshot Snapshot) bool {
 // permits subtree proofs, with ordinary traversal of the prefixes leading to
 // the included paths.
 func bulkSubtreeLayout(options Options, snapshot Snapshot) bool {
+	if runtime.GOOS == "linux" {
+		// A literal exclusion such as node_modules is safe here. If that
+		// name occurs, the listing differs and the ordinary walk applies
+		// the filter. Keep shallow scopes and complex filters out.
+		return snapshot.HasAliases && options.unfilteredProofs() && len(options.ExcludedRoots) == 0 &&
+			len(options.ShallowRoots) == 0 && len(options.GoCandidates) == 0 && options.goHeaders == nil
+	}
 	if !supportsShallowBulk || len(options.ExcludedRoots) != 0 {
 		return false
 	}

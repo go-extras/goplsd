@@ -3258,17 +3258,28 @@ the tree layout. Other changes, including another changed source, take
 the ordinary scan. Run `TestCheckoutRechecksOneSavedSource` and
 `TestCheckoutEdit` on APFS to exercise both paths.
 
-On macOS, the first scan of a single read root can walk sibling entries
-concurrently. After the first 32 entries, up to six readers including the
-caller share the file and byte limits. Each reader checks files through the
-open parent directory. The caller waits for child reads before rechecking
-and closing their parent and combines all results before scanning explicit
+On Linux, a first scan with no journal can read sibling entries concurrently
+under its first read root, even when a workspace has multiple modules. On
+macOS this requires a single read root. After the first 32 entries, up to
+six readers including the caller share the file and byte limits. Each
+reader checks files through the open parent directory. The caller waits
+for child reads before rechecking and closing their parent. It combines
+the results before scanning a nested root, a separate root or explicit
 configuration paths. Run `BenchmarkScanExistingTreeCold` with
 `GOPLSD_WATCH_BENCH_ROOT` pointing to a disposable checkout to measure
 this step separately from Go package loading.
 
-Unfiltered checkouts with aliases can use the same bulk proof for ordinary
-subtrees. The scanner follows and verifies aliases through the usual rooted
+On Linux, when a symbolic link rules out reusing the whole checkout,
+the scanner can still verify disjoint subtrees without links. It compares
+the live directory names, directory identities and stable file metadata
+through open parents. A recent write, a different name, a missing
+`statx` field or a changed directory takes the ordinary scan path. This
+also applies if a listing includes a name excluded by the default
+`node_modules` filter. Links still go through the rooted resolver.
+The scanner keeps no descriptors between Linux scans.
+
+On macOS, unfiltered checkouts with aliases can use APFS bulk reads for
+ordinary subtrees. The scanner follows and verifies aliases through the usual rooted
 resolver. Large inventories can verify independent subtrees concurrently
 within a fixed worker limit. An unfiltered directory already covered by a
 deep read does not need a second traversal when named as an explicit input.

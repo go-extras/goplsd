@@ -318,20 +318,6 @@ func bulkFileMatches(fields []byte, device uint32, entry Fingerprint) bool {
 	return darwinReuseKey(device, inode, bornSeconds, bornNanos, generation) == entry.ReuseIdentity
 }
 
-func bulkFileMode(mode fs.FileMode) uint32 {
-	permissions := uint32(mode.Perm())
-	if mode&fs.ModeSetuid != 0 {
-		permissions |= unix.S_ISUID
-	}
-	if mode&fs.ModeSetgid != 0 {
-		permissions |= unix.S_ISGID
-	}
-	if mode&fs.ModeSticky != 0 {
-		permissions |= unix.S_ISVTX
-	}
-	return permissions
-}
-
 // matchesDeepTree keeps one directory descriptor for both the APFS bulk cursor
 // and recursive child opens. The portable authority remains responsible for
 // opening the partition root. Nested directories no longer need one os.Root
