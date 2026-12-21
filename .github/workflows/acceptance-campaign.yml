@@ -1,4 +1,4 @@
-name: Compare the Linux Ptah navigation lanes
+name: Check edits in the attached eleventh worktree
 on:
   workflow_dispatch:
     inputs:
@@ -12,14 +12,14 @@ permissions:
 
 jobs:
   diagnose:
-    name: Compare Ptah worktrees
+    name: Save to a live eleventh editor
     runs-on: ubuntu-26.04
     timeout-minutes: 342
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        arm: [identical-default, diverged-off, identical-off, diverged-memory, identical-memory]
+        arm: [x-tools, small]
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -114,22 +114,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 343335fbed3a27ea43372f9f9aeccd8ad34f012c
+          ref: d6a39fe11e721e78cc58377a2993e0a6d8882110
           path: .driver
-      - name: Prepare the pinned ptah checkout and independent oracle
+      - name: Prepare the pinned checkout and independent oracle
         run: |
           set -euo pipefail
           umask 077
           sdk="$(go env GOROOT)/bin/go"
           w="$RUNNER_TEMP"
           cd .driver
-          test "$(git rev-parse HEAD)" = 343335fbed3a27ea43372f9f9aeccd8ad34f012c
-          cp research/qualification/shared-engine-ptah.json "$w/ptah.json"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/ptah.json"
-          python3 -B scripts/shared_index_oracle.py prepare ptah --go "$sdk" --prepared "$w/fixture" --timeout 1200
-          python3 -B scripts/shared_index_oracle.py oracle ptah --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
+          test "$(git rev-parse HEAD)" = d6a39fe11e721e78cc58377a2993e0a6d8882110
+          python3 -B scripts/scale_steady_mix.py manifest "$ARM" --output "$w/input.json"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/input.json"
+          python3 -B scripts/shared_index_oracle.py prepare "$ARM" --go "$sdk" --prepared "$w/fixture" --timeout 1200
+          python3 -B scripts/shared_index_oracle.py oracle "$ARM" --go "$sdk" --prepared "$w/fixture" --backend "$GITHUB_WORKSPACE/.tools/private-gopls/gopls" --backend-manifest "$GITHUB_WORKSPACE/.tools/private-gopls/gopls.manifest.json" --output "$w/answer.json"
           df -h "$w"
-      - name: Check the real saved-file workload with paired load and cache controls
+      - name: Replay saved changes to a warm eleventh worktree
         working-directory: .driver
         run: |
           set -euo pipefail
@@ -137,88 +137,35 @@ jobs:
           w="$RUNNER_TEMP"
           sdk="$(go env GOROOT)/bin/go"
           be="$GITHUB_WORKSPACE/.tools/private-gopls"
-          export GOPLSD_QUALIFICATION_MANIFEST="$w/ptah.json"
-          echo "A11 on a dedicated Linux runner. Starting load1 at most 1.0. Independent controls at one and five clients."
-          nproc; cat /proc/loadavg; df -h "$w"
+          export GOPLSD_QUALIFICATION_MANIFEST="$w/input.json"
           mkdir "$w/cells"
-          common=(ptah --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --broker "$w/engine/bin/goplsd" --backend "$be/gopls" --manifest "$be/gopls.manifest.json" --extended --scenarios saved --repeats 5 --max-reference-load1 1)
-          checked=(--candidate "$candidate" --archive "$archive" --sha256 "$digest" --oracle "$w/answer.json" --backend-manifest "$be/gopls.manifest.json")
-          case "$ARM" in
-            diverged-*) state=diverged ;;
-            identical-*) state=identical ;;
-            *) exit 2 ;;
-          esac
-          run_group() {
-            local name="$1" count="$2" mode="$3" timing="$4"
-            local -a config=() report=()
-            local status=0
-            case "$mode" in
-              batch)
-                config=(--arms indexed-batch shared-gopls --engine-batch --rounds 8)
-                report=(--indexed-corpus ptah --linux-batch) ;;
-              single)
-                report=(--engine-single "$timing" --operation "$5" --rounds "$6")
-                config=(--arms indexed-mcp shared-gopls "${report[@]}")
-                report+=(--indexed-corpus ptah) ;;
-              mem|control)
-                if [[ "$mode" == mem ]];then
-                  config=(--arms shared-gopls shared-engine --rounds 8)
-                else
-                  config=(--arms independent-gopls --rounds 8)
-                fi
-                if [[ "$timing" == cold ]];then config+=(--cold-build-cache); fi ;;
-              *) exit 3 ;;
-            esac
-            local output="$w/cells/$name"
-            date -u; echo "Begin $name"
-            python3 -Bu scripts/scale_indexed_mcp.py "${common[@]}" --contexts "$count" --worktree-state "$state" "${config[@]}" --output "$output.json" || {
-              python3 -B -c 'import json,sys; print([(k,str(v)[:192]) for k,v in json.load(open(sys.argv[1]))["observations"][-1].items() if k in ("reason","error","failure","status")])' "$output.json"
-              return 1
-            }
-            sha256sum "$output.json"
-            if [[ "$mode" == control ]];then
-              python3 -B - "$output.json" <<'PY'
+          common=("$ARM" --go "$sdk" --prepared "$w/fixture" --oracle "$w/answer.json" --backend "$be/gopls" --manifest "$be/gopls.manifest.json")
+          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --freeze-edits --output "$w/cells/editor.json"
+          sha256sum "$w/cells/editor.json"
+          python3 -B - "$w/cells/editor.json" <<'PY'
           import json,sys
-          r=json.load(open(sys.argv[1]))
-          assert len(r["observations"]) == 5
-          assert all(a["arm"]=="independent-gopls" and a["complete"] is True and a["referenceLoadBefore"][0]<=1 for a in r["observations"])
-          print("Five independent controls complete")
+          p=json.load(open(sys.argv[1]))
+          print("Selection hashes",list(x[:10] for x in p["selectionSHA256"].values()), "Reverse closure",len(p["affectedPackages"]["api"]))
           PY
-              return
-            fi
-            python3 -B scripts/scale_engine_navigation_report.py "$output.json" "${checked[@]}" --contexts "$count" "${report[@]}" --output "$output-summary.json" || status=$?
-            test "$status" -le 1
-            python3 -B - "$output-summary.json" <<'PY'
+          result=0
+          python3 -Bu scripts/scale_indexed_boundary.py "${common[@]}" --arms shared-gopls shared-engine --max-reference-load1 1 --broker "$w/engine/bin/goplsd" --attached-edits "$w/cells/editor.json" --output "$w/cells/results.json" || result=$?
+          python3 -B - "$w/cells/results.json" <<'PY'
           import json,sys
-          r=json.load(open(sys.argv[1]))
-          assert len(r["trials"]) == 5 and r["cellsExpected"]==r["cellsCompleted"]==10
-          assert not r["failedCells"] and not r["blockedCells"]
-          print("Verification",r["status"],r["fixture"]["corpus"],r["cellsCompleted"],r["observationSHA256"])
+          d=json.load(open(sys.argv[1]))
+          rows=d['observations']
+          print("Finished",len(rows),"errors",sum(not r.get('complete') for r in rows))
+          print([(r.get('scenario'),r.get('failurePhase'),str(r.get('failure',''))[:140]) for r in rows if not r.get('complete')][:2])
+          assert len(rows)==30 and all(r['complete'] for r in rows)
+          assert all(bool(r["boundary"].get("saved")) == (r["scenario"]!="attached-idle") for r in rows)
           PY
-          }
-          case "$ARM" in
-            *-memory)
-              for count in 1 5; do
-                run_group "mem-ptah-$state-warm-$count" "$count" mem warm
-                run_group "control-ptah-$state-warm-$count" "$count" control warm
-              done
-              run_group "mem-ptah-$state-cold-10" 10 mem cold
-              ;;
-            *-default|*-off)
-              setting="${ARM#*-}"
-
-              for depth in 1 8; do
-                for operation in definition references;do
-                  run_group "single-ptah-$state-$operation-$depth-$setting" 10 single "$setting" "$operation" "$depth"
-                done
-              done ;;
-            *) exit 3 ;;
-          esac
+          test "$result" = 0
+          test "$(git -C "$w/fixture/repository" worktree list --porcelain |grep -c '^worktree ')" = 14
+          test -z "$(find "$w/fixture" -maxdepth 1 -name 'w11-*' -print -quit)"
       - name: Save the paired observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ptah-${{ matrix.arm }}
+          name: attached-${{ matrix.arm }}
           if-no-files-found: warn
           retention-days: 7
           path: |
