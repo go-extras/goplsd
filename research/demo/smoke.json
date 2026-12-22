@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "name": "smoke-4",
+  "title": "Reference lookups in a generated module, one agent per worktree",
+  "files": {
+    "go.mod": "module example.com/shapes\n\ngo 1.26\n",
+    "area/area.go": "// Package area computes areas.\npackage area\n\n// Square returns the area of a square.\nfunc Square(side int) int {\n\ttotal := side * side\n\treturn total\n}\n",
+    "cmd/shapes/main.go": "package main\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/shapes/area\"\n)\n\nfunc main() {\n\tfmt.Println(area.Square(3))\n}\n",
+    "area/area_test.go": "package area\n\nimport \"testing\"\n\nfunc TestSquare(t *testing.T) {\n\tif Square(2) != 4 {\n\t\tt.Fatal(Square(2))\n\t}\n}\n"
+  },
+  "license": "generated",
+  "scope": {"cgo": "0", "gowork": "off", "tests": true, "includeDeclaration": true},
+  "gopls": {"module": "golang.org/x/tools/gopls", "version": "v0.25.0"},
+  "probes": [
+    {"id": "square", "file": "area/area.go", "symbol": "Square", "anchor": "func Square(side int)", "token": "Square"}
+  ],
+  "variants": {
+    "body": {"label": "function body", "edits": [{"file": "area/area.go", "old": "total := side * side", "new": "total := side * side // worktree {tree}"}]},
+    "caller": {"label": "new caller of Square", "base": "body", "edits": [{"file": "area/area.go", "old": "// Square returns", "new": "func twice(side int) int { return 2 * Square(side) }\n\n// Square returns"}]},
+    "api": {"label": "exported signature", "edits": [
+      {"file": "area/area.go", "old": "func Square(side int) int {", "new": "func Square(side int) int64 {"},
+      {"file": "area/area.go", "old": "return total", "new": "return int64(total)"}
+    ]}
+  },
+  "stages": [
+    {"id": "start", "title": "One worktree", "steps": [
+      {"kind": "start"},
+      {"kind": "attach", "trees": [1]},
+      {"kind": "queries", "trees": [1], "probes": "all", "repeat": 3}
+    ]},
+    {"id": "grow", "title": "Add worktrees", "steps": [
+      {"kind": "background", "trees": "active", "periodMs": 200, "count": 5, "during": [{"kind": "attach", "trees": [2], "delayMs": 200}]},
+      {"kind": "grow", "from": 3, "to": 4, "variants": {"4": "body"}, "probes": "all", "round": 1, "milestones": [4], "milestoneRounds": 2}
+    ]},
+    {"id": "diverge", "title": "Edit worktrees", "steps": [
+      {"kind": "edit", "tree": 2, "variant": "body"},
+      {"kind": "edit", "tree": 2, "variant": "caller"},
+      {"kind": "queries", "trees": [2], "probes": ["square"], "repeat": 1},
+      {"kind": "edit", "tree": 3, "variant": "api"},
+      {"kind": "queries", "trees": [3], "probes": ["square"], "repeat": 1},
+      {"kind": "queries", "trees": "active", "probes": "all", "repeat": 2}
+    ]}
+  ],
+  "limits": {"startSeconds": 60, "attachSeconds": 60, "requestSeconds": 30, "runSeconds": 300},
+  "telemetry": {"intervalMs": 250},
+  "preflight": {"waitSeconds": 0, "windowSeconds": 1, "maximumForeignCores": 1000, "maximumLoad1": 1000, "minimumFreePercent": 0},
+  "contamination": {"maximumMeanForeignCores": 1000},
+  "pairs": 1
+}
