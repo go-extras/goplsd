@@ -28,6 +28,7 @@ type sourceReaders struct {
 // metadata walk. Readers reserve entries and bytes before opening a file.
 type sourceInventoryBudget struct {
 	entries, bytes atomic.Int64
+	workspace      bool
 }
 
 func (t *sourceTree) takeSource() bool {

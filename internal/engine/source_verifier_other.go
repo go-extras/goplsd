@@ -2,4 +2,8 @@
 
 package engine
 
-func enableSourceVerification(any) {}
+type sourceVerifier struct{}
+
+func enableSourceVerification(any) *sourceVerifier { return nil }
+
+func (*sourceVerifier) enter(string) func() { return func() {} }

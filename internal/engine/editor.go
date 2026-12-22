@@ -45,7 +45,9 @@ func (f *Factory) OpenEditor(ctx context.Context, spec supervisor.SessionSpec) (
 		return nil, contract.NewError(contract.CodeWorkspaceLoadFailed, identity, errors.Join(err, conn.Close(), server.Close(), os.RemoveAll(u.cacheRoot)))
 	}
 	go func() {
+		leave := engine.sources.enter(spec.Root)
 		serveErr := engine.ServeLSP(serveCtx, server)
+		leave()
 		u.inputsMu.Lock()
 		u.inputsClosed = true
 		u.servedErr = errors.Join(serveErr, os.RemoveAll(u.cacheRoot))
