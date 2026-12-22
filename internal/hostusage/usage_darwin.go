@@ -77,6 +77,7 @@ func descriptors(pid int) *uint64 {
 		buffer := make([]byte, size+32*descriptorSize)
 		var used int
 		if used, ok = procInfo(callPIDInfo, uintptr(pid), listDescriptors, buffer, len(buffer)); ok && used < len(buffer) {
+			// #nosec G115 -- a successful call returns no negative size.
 			return new(uint64(used / descriptorSize))
 		}
 		size = 2 * len(buffer)

@@ -16,6 +16,13 @@ attachment handles and `mcp --editor-session` explicitly selects their unsaved
 state. `daemon` provides optional per-user install/start/stop/update/rollback/
 uninstall operations; `shutdown` drains a foreground broker. The [runtime guide](runtime.md)
 documents command examples, configuration, routing, freshness and policy limits.
+`dashboard` serves a read-only [live view](dashboard.md) of the status on a
+loopback port. It is a separate process. `internal/dashboard` turns each status
+reply into a view without absolute paths, derives rates and changes from
+consecutive samples and holds a bounded history while a page is open.
+`internal/hostusage` reads process and system counters without starting a
+process. The page is plain JavaScript without a build step. Its tests in
+`internal/dashboard/testdata` need Node and are skipped without it.
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.

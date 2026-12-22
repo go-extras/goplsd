@@ -108,6 +108,7 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 		return nil, err
 	}
 	if specErr != nil {
+		s.manager.RecordFailure(resolved.ProjectID, specErr)
 		return nil, specErr
 	}
 	// A cold build for a cgo profile can outlast an ordinary

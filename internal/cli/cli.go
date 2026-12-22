@@ -48,6 +48,7 @@ Commands:
   lsp         Forward one independent editor LSP session over stdio
   editor      list live sessions for explicit agent attachment
   status      Inspect registry, contexts, limits and metrics
+  dashboard   Show the same data as a live read-only web page
   doctor      Resolve and diagnose a workspace without activating it
   support     Export a redacted JSON support bundle
   help        Show this help
@@ -65,6 +66,8 @@ the SDK and registry. --no-artifact-store disables persistent artifacts.
 --max-inventory-bytes sets the per-context inventory budget in bytes.
 --initialization-timeout sets the cold startup budget (default 2m).
 --request-timeout sets the per-request budget (default 30s).
+dashboard --open shows the page in the default browser. --include-paths adds
+project folders to it. The command stops when no page has been open for 5 minutes.
 daemon --help describes optional login services.
 Documentation: https://github.com/go-extras/goplsd/tree/master/docs
 `
@@ -79,7 +82,7 @@ type options struct {
 	runtimeDir, configDir, goPath, backend, manifest, root, contextID, profile, configFile, name, discovery, id string
 	artifactStore                                                                                               string
 	noArtifactStore, embedded, sharePackages                                                                    bool
-	json, multi, indexed, hybrid, includePaths                                                                  bool
+	json, multi, indexed, hybrid, includePaths, open                                                            bool
 	resilient                                                                                                   bool
 	autoProject, preparePublic                                                                                  bool
 	revision                                                                                                    uint64
@@ -176,6 +179,12 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		return exitOK
 	}
+	if operation == "dashboard" {
+		if err := runDashboard(ctx, opt, stdout, stderr); err != nil {
+			return fail(stderr, err, exitFailure)
+		}
+		return exitOK
+	}
 	request := service.Request{Version: service.ProtocolVersion, Operation: operation, Selection: selection, ID: opt.id, Revision: opt.revision, Offset: opt.offset, Limit: opt.limit, IncludePaths: opt.includePaths, Executable: opt.backend, Manifest: opt.manifest, ClientName: opt.clientName}
 	if operation == "project.add" || operation == "project.update" {
 		config, err := readConfig(opt)
@@ -235,7 +244,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 
 func known(operation string) bool {
 	switch operation {
-	case "serve", "shutdown", "mcp", "lsp", "editor.list", "status", "doctor", "support", "project.add", "project.list", "project.get", "project.update", "project.remove", "project.refresh", "context.list", "context.close", "context.refresh", "backend.restart", "backend.upgrade":
+	case "serve", "shutdown", "mcp", "lsp", "editor.list", "status", "dashboard", "doctor", "support", "project.add", "project.list", "project.get", "project.update", "project.remove", "project.refresh", "context.list", "context.close", "context.refresh", "backend.restart", "backend.upgrade":
 		return true
 	default:
 		return false
@@ -304,7 +313,10 @@ func parse(operation string, args []string) (options, error) {
 	}
 	fs.BoolVar(&opt.indexed, "indexed", false, "select saved-file semantic index tools")
 	fs.BoolVar(&opt.hybrid, "hybrid", false, "select saved-file index and native navigation tools")
-	fs.BoolVar(&opt.includePaths, "include-paths", false, "include project names and paths in support export")
+	fs.BoolVar(&opt.includePaths, "include-paths", false, "include project names and paths in a support export, or project folders in the dashboard")
+	if operation == "dashboard" {
+		fs.BoolVar(&opt.open, "open", false, "open the page in the default browser")
+	}
 	fs.IntVar(&opt.offset, "offset", 0, "registry page offset")
 	fs.IntVar(&opt.limit, "limit", 100, "registry page size")
 	fs.IntVar(&opt.maxBackends, "max-backends", 4, "maximum process shards")

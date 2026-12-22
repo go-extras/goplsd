@@ -38,15 +38,16 @@ func TestSelfCountsOpenFiles(t *testing.T) {
 	path := filepath.Join(c.TempDir(), "file")
 	c.Assert(os.WriteFile(path, nil, 0o600), qt.IsNil)
 	for range added {
+		// #nosec G304 -- the test created this file.
 		file, err := os.Open(path)
 		c.Assert(err, qt.IsNil)
-		defer func() { c.Check(file.Close(), qt.IsNil) }()
+		t.Cleanup(func() { c.Check(file.Close(), qt.IsNil) })
 	}
 	after := hostusage.Self()
 	c.Assert(after.OpenFiles, qt.IsNotNil)
 	// The runtime can open a few descriptors or handles of its own.
-	grown := int64(*after.OpenFiles) - int64(*before.OpenFiles)
-	c.Assert(grown >= added-2 && grown < added+30, qt.IsTrue, qt.Commentf("%d descriptors appeared after opening %d files", grown, added))
+	first, last := *before.OpenFiles, *after.OpenFiles
+	c.Assert(last+2 >= first+added && last < first+added+30, qt.IsTrue, qt.Commentf("%d descriptors before opening %d files and %d after", first, added, last))
 	if runtime.GOOS == "windows" {
 		c.Assert(after.OpenFilesLimit, qt.IsNil)
 		return
@@ -76,14 +77,15 @@ func TestSelfMeasuresMemoryAndCPU(t *testing.T) {
 	spent := *after.CPUMillis - *before.CPUMillis
 	// A loaded host can leave this loop little CPU, but never more than
 	// every core for the whole interval.
-	limit := uint64(time.Since(started).Milliseconds()+100) * uint64(runtime.NumCPU())
-	c.Assert(spent > 0 && spent <= limit, qt.IsTrue, qt.Commentf("%d ms of CPU time", spent))
+	limit := (time.Since(started).Seconds() + .1) * 1000 * float64(runtime.NumCPU())
+	c.Assert(spent > 0 && float64(spent) <= limit, qt.IsTrue, qt.Commentf("%d ms of CPU time", spent))
 }
 
 func TestRunningChildren(t *testing.T) {
 	c := qt.New(t)
 	executable, err := os.Executable()
 	c.Assert(err, qt.IsNil)
+	// #nosec G204 -- the test starts its own binary again.
 	child := exec.Command(executable)
 	child.Env = append(os.Environ(), "GOPLSD_HOSTUSAGE_CHILD=1")
 	stdin, err := child.StdinPipe()

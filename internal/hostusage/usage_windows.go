@@ -44,17 +44,23 @@ func sample(handle windows.Handle) Process {
 	var memory memoryCounters
 	memory.size = uint32(unsafe.Sizeof(memory))
 	// #nosec G103 -- the call fills memory, which outlives it.
-	if ok, _, _ := getProcessMemoryInfo.Call(uintptr(handle), uintptr(unsafe.Pointer(&memory)), uintptr(memory.size)); ok != 0 {
+	ok, _, err := getProcessMemoryInfo.Call(uintptr(handle), uintptr(unsafe.Pointer(&memory)), uintptr(memory.size))
+	if succeeded(ok, err) {
 		result.MemoryBytes = new(uint64(memory.private))
 		result.PeakMemoryBytes = new(uint64(memory.peakPagefile))
 	}
 	var handles uint32
 	// #nosec G103 -- the call fills handles, which outlives it.
-	if ok, _, _ := getHandleCount.Call(uintptr(handle), uintptr(unsafe.Pointer(&handles))); ok != 0 {
+	ok, _, err = getHandleCount.Call(uintptr(handle), uintptr(unsafe.Pointer(&handles)))
+	if succeeded(ok, err) {
 		result.OpenFiles = new(uint64(handles))
 	}
 	return result
 }
+
+// succeeded reads the result of a call that returns zero on failure. The
+// error is always set and means something only then.
+func succeeded(result uintptr, err error) bool { return result != 0 || err == nil }
 
 func ticks(value windows.Filetime) uint64 {
 	return uint64(value.HighDateTime)<<32 | uint64(value.LowDateTime)

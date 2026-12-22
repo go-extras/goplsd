@@ -33,7 +33,7 @@ func (m *Manager) RecordFailure(projectID string, err error) {
 	switch data.Code {
 	case contract.CodeInvalidConfiguration, contract.CodeUnavailableRoot, contract.CodeWorkspaceLoadFailed,
 		contract.CodeCacheUnavailable, contract.CodeModuleInputsUnavailable, contract.CodeWorkspaceChecksumMissing,
-		contract.CodeResourceExhausted:
+		contract.CodeResourceExhausted, contract.CodeIndexProfile:
 	default:
 		return
 	}

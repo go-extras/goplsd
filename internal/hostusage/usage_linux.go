@@ -29,11 +29,11 @@ func process(pid int) Process {
 // statCPU reads utime and stime. The command name before them can contain
 // spaces and parentheses, so fields count from the last closing one.
 func statCPU(stat []byte) *uint64 {
-	end := bytes.LastIndexByte(stat, ')')
-	if end < 0 {
+	_, rest, found := bytes.CutLast(stat, []byte(")"))
+	if !found {
 		return nil
 	}
-	fields := strings.Fields(string(stat[end+1:]))
+	fields := strings.Fields(string(rest))
 	const user, system = 11, 12
 	if len(fields) <= system {
 		return nil
@@ -68,6 +68,7 @@ func statusBytes(status []byte, name string) *uint64 {
 // Linux 6.2. Older kernels report zero there and need a listing.
 func descriptors(directory string) *uint64 {
 	if info, err := os.Stat(directory); err == nil && info.Size() > 0 {
+		// #nosec G115 -- the size is positive.
 		return new(uint64(info.Size()))
 	}
 	entries, err := os.ReadDir(directory)
