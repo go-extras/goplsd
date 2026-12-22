@@ -167,7 +167,7 @@ func (c *connection) startWorkspace(ctx context.Context, initial bool) (string, 
 func recoverable(code contract.Code) bool {
 	switch code {
 	case contract.CodeWorkspaceLoadFailed, contract.CodeCacheUnavailable, contract.CodeModuleInputsUnavailable,
-		contract.CodeWorkspaceChecksumMissing, contract.CodeResourceExhausted, contract.CodeUnavailableRoot,
+		contract.CodeWorkspaceChecksumMissing, contract.CodeToolchainUnavailable, contract.CodeResourceExhausted, contract.CodeUnavailableRoot,
 		contract.CodeNotReady, contract.CodeOverloaded, contract.CodeBackendFailure, contract.CodeTimeout:
 		return true
 	}

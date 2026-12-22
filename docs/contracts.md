@@ -103,6 +103,7 @@ are omitted from errors.
 | `cache_unavailable` | Selected Go cache path is invalid or unavailable | No |
 | `module_inputs_unavailable` | Required inputs are absent from the selected offline module cache | No |
 | `workspace_checksum_missing` | `go.work.sum` lacks entries required by the selected workspace | No |
+| `toolchain_unavailable` | The selected Go SDK is older than the workspace or a dependency requires, and downloads are disabled | No |
 | `backend_failure` | Backend operation or connection failed | Yes |
 | `permission_denied` | Requested access is unavailable | No |
 | `timeout` | End-to-end deadline expired | Yes |

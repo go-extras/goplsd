@@ -487,8 +487,14 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 }
 
 func compatibleGo(required, selected string) error {
-	if required != "" && (!version.IsValid("go"+required) || version.Compare("go"+required, selected) > 0) {
-		return failure(contract.CodeWorkspaceLoadFailed, errors.New("declared Go version requires another toolchain; downloads are disabled"))
+	if required == "" {
+		return nil
+	}
+	if !version.IsValid("go"+required) || !version.IsValid(selected) {
+		return failure(contract.CodeWorkspaceLoadFailed, errors.New("declared or selected Go version is invalid"))
+	}
+	if version.Compare("go"+required, selected) > 0 {
+		return failure(contract.CodeToolchainUnavailable, errors.New("declared Go version requires another toolchain; downloads are disabled"))
 	}
 	return nil
 }
