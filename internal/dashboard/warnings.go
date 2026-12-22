@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 const (
@@ -47,6 +48,18 @@ func (v *View) addWarnings(s *status) {
 		v.warn(Warning{ID: "queue", Severity: severityWarning, Title: "Requests are waiting for a free slot",
 			Detail: fmt.Sprintf("%d requests are running, which is the limit, and %d more are queued.", s.Manager.Active, s.Manager.Queued),
 			Action: "This passes on its own after a burst. If it stays, look for a long load on the timeline or raise --max-concurrent."})
+	}
+	// The quota belongs to the user, so one warning covers every checkout.
+	slow := 0
+	for _, c := range s.Manager.Contexts {
+		if c.FullScans == watch.FullScansWatchLimit {
+			slow++
+		}
+	}
+	if slow > 0 {
+		v.warn(Warning{ID: "watches", Severity: severityWarning, Title: "Linux allows no more file watches",
+			Detail: fmt.Sprintf("Open checkouts without watches: %d. goplsd compares all their files for each request, so answers are slower.", slow),
+			Action: "Raise fs.inotify.max_user_watches and fs.fanotify.max_user_marks with sysctl, or close other programs of this user that watch many files."})
 	}
 	if s.Index.ArtifactStoreUnavailable != "" {
 		v.warn(Warning{ID: "store", Severity: severityWarning, Title: "Saved index data is unavailable",

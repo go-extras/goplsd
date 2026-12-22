@@ -11,6 +11,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/service"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 func TestViewSeparatesRegisteredFromAnalyzedProjects(t *testing.T) {
@@ -150,6 +151,19 @@ func TestSystemFileWarningSeparatesOwnFilesFromOtherPrograms(t *testing.T) {
 	w = warning(v, "daemon-files")
 	c.Assert(w.Severity, qt.Equals, severityCritical)
 	c.Assert(w.Detail, qt.Contains, "8,000 files open and may open 8,192")
+}
+
+func TestOneWarningCoversAllCheckoutsWithoutWatches(t *testing.T) {
+	c := qt.New(t)
+	s := fixture(start.Add(time.Minute))
+	c.Assert(warning(view(c, s), "watches"), qt.IsNil)
+	s.Manager.Contexts[0].FullScans = watch.FullScansNoFileEvents
+	c.Assert(warning(view(c, s), "watches"), qt.IsNil)
+	s.Manager.Contexts[0].FullScans = watch.FullScansWatchLimit
+	s.Manager.Contexts[1].FullScans = watch.FullScansWatchLimit
+	v := view(c, s)
+	c.Assert(warning(v, "watches").Detail, qt.Contains, "without watches: 2.")
+	c.Assert(warning(v, "watches").Action, qt.Contains, "fs.inotify.max_user_watches")
 }
 
 func TestUnavailableFolderIsAProblem(t *testing.T) {
