@@ -165,4 +165,6 @@ func (s *compilerSelection) pinGCCIncludes(trace string) ([]string, bool) {
 
 func (*compilerSearch) frameworkLookup(*compilerSelection, string) bool { return true }
 
-func (*compilerSearch) sdkHeaderAlias(compilerFile) bool { return false }
+func (*compilerSearch) headerParent(f compilerFile) (string, bool) {
+	return filepath.Dir(f.Path), f.Path == f.Physical
+}

@@ -145,14 +145,24 @@ The engine checks actual invocations as well as the resolved profile.
   unresolved include expressions cause a replay.
 - On macOS, the first check replays every recorded command. For ordinary
   C compiled by a single Apple Clang frontend, the broker can retain the
-  verified inputs for this session. It checks the SDK, compiler search
-  order, journal contents, selected files and earlier candidates on each
-  use. For example, a new header in an earlier `-I` directory requires
+  verified inputs for this session. This covers the `clang` of Xcode or the
+  Command Line Tools and `/usr/bin/clang`, the default `CC` of Go, which
+  selects one of them. On each use the broker asks the driver for its plan
+  (`-###`). The plan names the selected compiler, linker, SDK and search
+  directories, and the driver starts none of the tools. The broker also
+  checks the journal contents, selected files and earlier candidates.
+  For example, a new header in an earlier `-I` directory requires
   a fresh comparison even if the old header has the same contents.
   An expression such as `__has_include(<optional.h>)` also depends on
   whether the name exists. If the broker cannot account for every lookup,
   it replays that command. Other commands in the same journal can still
   use their verified inputs.
+  The link that lists the dynamic imports of a package is retained in the
+  same way if its options only name search directories, libraries and Go's
+  own objects. A `.S` source is retained if its preprocessed text has no
+  directive that can read a file or build such a directive: `.include`,
+  `.incbin`, `.macro`, `.irp` or an escape. Otherwise the broker assembles
+  it again and compares the object.
 - A Clang C action may contain symbol labels from system headers or
   empty assembly templates used as compiler barriers. During replay the
   broker compares the expanded source, selected headers, compiler plan
