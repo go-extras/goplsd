@@ -188,6 +188,13 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 			s.bulk.enableSubtreeWorkers()
 		}
 	}
+	release, err := reserveScanRoots(ctx, options)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if release != nil {
+		defer release()
+	}
 	roots := make(map[string]scanRoot, len(options.bindings))
 	defer func() {
 		for _, root := range roots {

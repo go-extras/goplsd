@@ -3364,6 +3364,14 @@ fails, it drops the other idle descriptors for this checkout. This avoids
 repeated fallbacks when several directories change timestamps but keep
 the same contents. Workers finish checking any descriptors they already hold.
 
+On macOS, each full scan with multiple read roots reserves space for its
+pinned directories before opening them. Concurrent scans share a quarter
+of the process's soft file limit. At a limit of 224, two editors cannot
+both hold 36 module roots during a poll. A scan larger than the budget
+runs alone and still checks every binding. A canceled wait opens no roots.
+The scanner releases its reservation after closing the directories,
+including on failure. Single-root scans do not wait for this budget.
+
 `watch.Options.LinkRoot` names the selected checkout for symbolic links that
 leave the read roots. `internal/watch/checkout_links.go` holds the rule: every
 directory that the link passes must belong to that checkout, and only the final
