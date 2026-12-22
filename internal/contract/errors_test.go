@@ -30,6 +30,7 @@ func TestBrokerFailuresHaveTransportSpecificEnvelopes(t *testing.T) {
 		{name: "cache unavailable", code: contract.CodeCacheUnavailable, lsp: -32803},
 		{name: "module inputs unavailable", code: contract.CodeModuleInputsUnavailable, lsp: -32803},
 		{name: "workspace checksum missing", code: contract.CodeWorkspaceChecksumMissing, lsp: -32803},
+		{name: "toolchain unavailable", code: contract.CodeToolchainUnavailable, lsp: -32803},
 		{name: "backend failure", code: contract.CodeBackendFailure, lsp: -32803},
 		{name: "permission denied", code: contract.CodePermissionDenied, lsp: -32803},
 		{name: "timeout", code: contract.CodeTimeout, lsp: -32803},

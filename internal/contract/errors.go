@@ -26,6 +26,7 @@ const (
 	CodeCacheUnavailable         Code = "cache_unavailable"
 	CodeModuleInputsUnavailable  Code = "module_inputs_unavailable"
 	CodeWorkspaceChecksumMissing Code = "workspace_checksum_missing"
+	CodeToolchainUnavailable     Code = "toolchain_unavailable"
 	CodeBackendFailure           Code = "backend_failure"
 	CodePermissionDenied         Code = "permission_denied"
 	CodeTimeout                  Code = "timeout"
@@ -161,6 +162,8 @@ func description(code Code) (string, bool) {
 		return "required module inputs are unavailable in the selected offline cache", false
 	case CodeWorkspaceChecksumMissing:
 		return "the workspace checksum file is missing required entries", false
+	case CodeToolchainUnavailable:
+		return "the selected Go SDK is older than the workspace or a dependency requires and toolchain downloads are disabled", false
 	case CodeBackendFailure:
 		return "backend operation failed", true
 	case CodePermissionDenied:
