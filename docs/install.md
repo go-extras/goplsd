@@ -183,6 +183,13 @@ a LaunchAgent into `~/Library/LaunchAgents`; non-login definitions live in the
 private installation directory. A GUI launchd domain must exist to start a
 LaunchAgent. No root LaunchDaemon is installed.
 
+The service runs with the priority of an ordinary program, because an agent
+or an editor waits for its answers. On macOS the definition sets
+`ProcessType` to `Interactive`. The launchd default throttles CPU and disk
+access, and a first load can take minutes on a busy machine. On Windows the
+task has priority 5 instead of the default 7, which is below normal.
+An installation from an older version gets this with the next `daemon update`.
+
 Linux requires an available systemd user manager for `daemon` start/stop. A
 desktop logout may stop that manager; SSH and lingering behavior follow the
 host's existing configuration. macOS LaunchAgents are scoped to GUI login. A

@@ -194,15 +194,24 @@ func (m *Manager) stage(ctx context.Context, snapshot Snapshot, options Options)
 	type stagedFile struct {
 		source, name, digest string
 		executable           bool
+		content              []byte // replaces source and digest
 	}
 	files := []stagedFile{
-		{options.Executable, "goplsd", snapshot.DaemonSHA256, true},
+		{source: options.Executable, name: "goplsd", digest: snapshot.DaemonSHA256, executable: true},
 	}
 	if !snapshot.embedded() {
 		files = append(files,
-			stagedFile{options.Backend, "gopls", snapshot.BackendSHA256, true},
-			stagedFile{options.Manifest, "backend.json", snapshot.ManifestSHA256, false},
+			stagedFile{source: options.Backend, name: "gopls", digest: snapshot.BackendSHA256, executable: true},
+			stagedFile{source: options.Manifest, name: "backend.json", digest: snapshot.ManifestSHA256},
 		)
+	}
+	// This program can vouch only for the definition that it renders itself.
+	own, err := m.ownDigest(ctx)
+	if err != nil {
+		return errors.Join(err, os.Remove(temporary))
+	}
+	if own == snapshot.DaemonSHA256 {
+		files = append(files, stagedFile{name: definitionRevisionName, content: fmt.Appendf(nil, "%d\n", definitionRevision)})
 	}
 	published := false
 	defer func() {
@@ -233,6 +242,12 @@ func (m *Manager) stage(ctx context.Context, snapshot Snapshot, options Options)
 		name := item.name
 		if runtime.GOOS == "windows" && item.executable {
 			name += ".exe"
+		}
+		if item.content != nil {
+			if err := atomicPrivate(filepath.Join(temporary, name), item.content); err != nil {
+				return fmt.Errorf("stage immutable version (retained at %s): %w", temporary, err)
+			}
+			continue
 		}
 		if err := copyVerified(ctx, item.source, filepath.Join(temporary, name), item.digest, item.executable); err != nil {
 			return fmt.Errorf("stage immutable version (retained at %s): %w", temporary, err)
