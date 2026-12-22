@@ -54,23 +54,13 @@ class PtahEditorResults(unittest.TestCase):
                     self.assertEqual(topology["editorSessions"], 10)
                     self.assertEqual(topology["indexedClients"], 10)
 
-                ledger = steady_mix.Ledger(plan)
-                for answer in row["ledger"]:
-                    key = answer["id"]
-                    self.assertNotIn(key, ledger.rows)
-                    event = ledger.expected[key]
-                    for field in ("client", "worktree", "minute", "kind"):
-                        self.assertEqual(answer[field], event[field])
-                    ledger.rows[key] = answer
-                self.assertFalse(ledger.missing())
-                summary = steady_mix.reduce(ledger)
-                self.assertEqual(summary, row["mix"])
+                # A late run fails its verdict but still has to use the
+                # expected routes and record valid times.
+                summary = checks.check_replies(row, plan)
                 self.assertEqual(summary["outcomes"], {"correct": 8300})
                 self.assertEqual(summary["lateCount"], late)
                 self.assertEqual(row["status"], "FAIL" if late else "PASS")
                 self.assertEqual(row["status"], summary["status"])
-                if not late:
-                    checks.check_ledger(row, plan)
                 completion = summary["kinds"]["completion"]
                 self.assertEqual(completion["samples"], 500)
                 self.assertEqual(round(completion["p95Ms"], 2), p95)
