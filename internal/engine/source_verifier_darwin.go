@@ -8,6 +8,11 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
+// The macOS walk collects no checkout inventory.
+type sourceInventoryBudget struct {
+	workspace bool
+}
+
 func sourceFilesystem(fd int) bool {
 	var st unix.Statfs_t
 	return unix.Fstatfs(fd, &st) == nil && unix.ByteSliceToString(st.Fstypename[:]) == "apfs"
