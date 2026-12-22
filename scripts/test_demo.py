@@ -13,6 +13,9 @@ import threading
 from types import SimpleNamespace
 import unittest
 
+if sys.platform == "win32":
+    raise unittest.SkipTest("the demo driver needs Unix sockets and Unix process counters")
+
 import demo_clients as clients
 import demo_report as report
 import demo_run
@@ -212,7 +215,6 @@ class ClientTest(unittest.TestCase):
                 events.put(None)
                 server.shutdown()
 
-    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs Unix sockets")
     def test_editor_session_answers_the_server_and_waits_for_its_view(self):
         with tempfile.TemporaryDirectory(prefix="gd-") as temporary:
             path, seen = Path(temporary) / "s", []
@@ -250,7 +252,6 @@ class ClientTest(unittest.TestCase):
 
 
 class RunTest(unittest.TestCase):
-    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs Unix sockets")
     def test_a_bound_socket_is_not_yet_a_server(self):
         with tempfile.TemporaryDirectory(prefix="gd-") as temporary, socket.socket(socket.AF_UNIX) as server:
             path = str(Path(temporary) / "s")
