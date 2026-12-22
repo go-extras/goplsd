@@ -24,6 +24,10 @@ macOS arm64 store mode has its own reference, limits and verification.
 The report includes the two earlier incomplete or failed attempts and
 the start delays observed during the Linux runs.
 
+The [Ptah follow-up](soak-start-lag/README.md) compares the original
+Linux schedule with two more runs after changing directory selection.
+It tracks how long a busy client waited to begin each operation.
+
 ## Shared-engine baseline calibrations for #251
 
 The [eight compressed recordings](calibration-251/) support the four

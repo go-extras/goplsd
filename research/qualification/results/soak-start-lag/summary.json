@@ -1,0 +1,226 @@
+[
+  {
+    "revision": "aabc6de4418f1a8745f1897cbc2d5c301681655d",
+    "store": "default",
+    "sourceSHA256": "224d3b26a65825c8936ea14d0f106ed5c3173d91f96f50a0721749fa13377b0c",
+    "activeSeconds": 7596.305,
+    "otherMaxMs": 17210,
+    "diagnosticsSeconds": 4660.248,
+    "sampleSeconds": 7580.4,
+    "cpuSeconds": 30961.18,
+    "cores": 4.084,
+    "peakPSSMiB": 6989.2,
+    "p95Descriptors": 325,
+    "peakDescriptors": 843,
+    "halfHours": [
+      {
+        "events": 280,
+        "medianMs": 41721.0,
+        "p95Ms": 75916,
+        "maxMs": 87666,
+        "lastMs": 85937,
+        "withinOneSecond": 4,
+        "pendingStarts": 6,
+        "over120s": 0
+      },
+      {
+        "events": 365,
+        "medianMs": 191558,
+        "p95Ms": 210958,
+        "maxMs": 217262,
+        "lastMs": 212742,
+        "withinOneSecond": 0,
+        "pendingStarts": 40,
+        "over120s": 303
+      },
+      {
+        "events": 367,
+        "medianMs": 259258,
+        "p95Ms": 330518,
+        "maxMs": 335021,
+        "lastMs": 332534,
+        "withinOneSecond": 0,
+        "pendingStarts": 67,
+        "over120s": 367
+      },
+      {
+        "events": 277,
+        "medianMs": 364402,
+        "p95Ms": 391603,
+        "maxMs": 400084,
+        "lastMs": 395002,
+        "withinOneSecond": 0,
+        "pendingStarts": 6,
+        "over120s": 277
+      }
+    ]
+  },
+  {
+    "revision": "f1e6f2b2caf18e86f2c48f632ba44eda43d2570e",
+    "store": "default",
+    "sourceSHA256": "ded72f43185ef6b0062bbf78610a89806a0a82d431a845f27382971f7d410cdb",
+    "activeSeconds": 7199.902,
+    "otherMaxMs": 12644,
+    "diagnosticsSeconds": 1058.585,
+    "sampleSeconds": 7156.6,
+    "cpuSeconds": 12772.53,
+    "cores": 1.785,
+    "peakPSSMiB": 6746.9,
+    "p95Descriptors": 236,
+    "peakDescriptors": 1594,
+    "halfHours": [
+      {
+        "events": 280,
+        "medianMs": 0.0,
+        "p95Ms": 0,
+        "maxMs": 1766,
+        "lastMs": 0,
+        "withinOneSecond": 278,
+        "pendingStarts": 0,
+        "over120s": 0
+      },
+      {
+        "events": 365,
+        "medianMs": 0,
+        "p95Ms": 0,
+        "maxMs": 74,
+        "lastMs": 0,
+        "withinOneSecond": 365,
+        "pendingStarts": 0,
+        "over120s": 0
+      },
+      {
+        "events": 367,
+        "medianMs": 0,
+        "p95Ms": 0,
+        "maxMs": 3529,
+        "lastMs": 0,
+        "withinOneSecond": 366,
+        "pendingStarts": 0,
+        "over120s": 0
+      },
+      {
+        "events": 277,
+        "medianMs": 0,
+        "p95Ms": 0,
+        "maxMs": 688,
+        "lastMs": 0,
+        "withinOneSecond": 277,
+        "pendingStarts": 0,
+        "over120s": 0
+      }
+    ]
+  },
+  {
+    "revision": "2943c985401a35a5e0168c0c2a34870564e61168",
+    "store": "memory",
+    "sourceSHA256": "fb493bbee3b1c4ea5957727874458183a45ac70c3e0b930ea4b9c67062f01fc8",
+    "activeSeconds": 7883.706,
+    "otherMaxMs": 18628,
+    "diagnosticsSeconds": 4855.03,
+    "sampleSeconds": 7830.7,
+    "cpuSeconds": 36766.45,
+    "cores": 4.695,
+    "peakPSSMiB": 8985.1,
+    "p95Descriptors": 766,
+    "peakDescriptors": 869,
+    "halfHours": [
+      {
+        "events": 280,
+        "medianMs": 77662.0,
+        "p95Ms": 153530,
+        "maxMs": 166743,
+        "lastMs": 165769,
+        "withinOneSecond": 3,
+        "pendingStarts": 6,
+        "over120s": 97
+      },
+      {
+        "events": 365,
+        "medianMs": 317840,
+        "p95Ms": 381818,
+        "maxMs": 390526,
+        "lastMs": 390526,
+        "withinOneSecond": 0,
+        "pendingStarts": 70,
+        "over120s": 365
+      },
+      {
+        "events": 367,
+        "medianMs": 464737,
+        "p95Ms": 650793,
+        "maxMs": 679534,
+        "lastMs": 679534,
+        "withinOneSecond": 0,
+        "pendingStarts": 114,
+        "over120s": 367
+      },
+      {
+        "events": 277,
+        "medianMs": 737934,
+        "p95Ms": 762272,
+        "maxMs": 775422,
+        "lastMs": 682386,
+        "withinOneSecond": 0,
+        "pendingStarts": 71,
+        "over120s": 277
+      }
+    ]
+  },
+  {
+    "revision": "f1e6f2b2caf18e86f2c48f632ba44eda43d2570e",
+    "store": "memory",
+    "sourceSHA256": "0b034b23b83f28dbaf316655ff9c0a9688d41aa9d14797c5ecb8e0a10e12355b",
+    "activeSeconds": 7199.863,
+    "otherMaxMs": 12611,
+    "diagnosticsSeconds": 1107.133,
+    "sampleSeconds": 7163.9,
+    "cpuSeconds": 17812.79,
+    "cores": 2.486,
+    "peakPSSMiB": 9210.5,
+    "p95Descriptors": 688,
+    "peakDescriptors": 758,
+    "halfHours": [
+      {
+        "events": 280,
+        "medianMs": 0.0,
+        "p95Ms": 0,
+        "maxMs": 2081,
+        "lastMs": 1,
+        "withinOneSecond": 279,
+        "pendingStarts": 0,
+        "over120s": 0
+      },
+      {
+        "events": 365,
+        "medianMs": 0,
+        "p95Ms": 0,
+        "maxMs": 39,
+        "lastMs": 0,
+        "withinOneSecond": 365,
+        "pendingStarts": 0,
+        "over120s": 0
+      },
+      {
+        "events": 367,
+        "medianMs": 0,
+        "p95Ms": 0,
+        "maxMs": 3753,
+        "lastMs": 0,
+        "withinOneSecond": 366,
+        "pendingStarts": 0,
+        "over120s": 0
+      },
+      {
+        "events": 277,
+        "medianMs": 0,
+        "p95Ms": 0,
+        "maxMs": 691,
+        "lastMs": 0,
+        "withinOneSecond": 277,
+        "pendingStarts": 0,
+        "over120s": 0
+      }
+    ]
+  }
+]
