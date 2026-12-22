@@ -888,6 +888,23 @@ of the production package. The expected counts include the edited
 package and are 2 for the small fixture, 8 for Ptah and 35 for x/tools.
 A different closure or an unselected probe file blocks the freeze.
 
+The native arm runs gopls v0.24.0 and the engine is based on v0.25.0. The
+newer release reports more, for example an unused struct field in x/tools.
+Build that release without changes, using the same Go release as the
+measurement, and add it to the freeze command:
+
+```bash
+GOBIN="$tools" GOTOOLCHAIN=go1.27.5 go install golang.org/x/tools/gopls@v0.25.0
+# Add to the freeze command: --edits --engine-gopls "$tools/gopls"
+```
+
+The freeze checks the module version, its checksum, the absence of
+replacements and the Go release in the executable. The engine arm must
+then match the answers of this executable, and the native arm those of its
+own release. The report lists every probe that the two releases answer
+differently. Without `--engine-gopls`, both arms are compared with the
+native answers.
+
 Keep all ten agents and editors connected. Open the unmodified file in
 the first editor and verify the original answers. Save each change in
 turn. Derive both patches from the pristine bytes and replace the body

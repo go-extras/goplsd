@@ -2188,9 +2188,10 @@ marks for file changes. File marks target the same leased inode that supplied
 the input proof. A rename or an outside hard link cannot silently redirect
 the mark. Both event queues must still establish freshness. The journal keeps
 the same bounded read leases, content proof, and invalidation on uncertain
-events. Systems without fanotify file identifiers can use the existing
-inotify journal. If the journal cannot establish coverage, the observer scans
-the inventory.
+events. If the journal cannot establish coverage, the observer scans the
+inventory. A system without fanotify file identifiers has no journal. Earlier
+builds, including the inotify runs below, watched every file with inotify
+there.
 
 All journals of one process share one fanotify group. Sibling build profiles
 track largely the same module cache and SDK files, and the kernel limits inode

@@ -98,6 +98,19 @@ def observation(arm, frozen, digest, index, package=None):
                 mix=steady_mix.reduce(ledger), ledger=list(ledger.rows.values()), **mix.harness_digests())
 
 
+def newer_pair(frozen, digest):
+    """One observation per arm from a broker whose engine is based on gopls v0.25.0."""
+    root = "github.com/go-extras/golang-tools"
+    native, engine = (observation(arm, frozen, digest, 0) for arm in mix.ARMS)
+    native["forkModules"] = engine["forkModules"] = {root: "v0.53.1-goplsd.1", root + "/gopls": "v0.25.0-goplsd.1"}
+    hints = {"idempotentHint": False, "readOnlyHint": True}
+    for name in mix.default_catalog():
+        engine["hybridCatalog"][name].update(readOnlyHint=True, annotationsSHA256=steady_mix.digest(hints))
+    for sample in engine["attachments"]:
+        sample["catalogSHA256"] = steady_mix.digest(engine["hybridCatalog"])
+    return native, engine
+
+
 class SteadyReportTests(unittest.TestCase):
     def package(self, target):
         fixture = test_release.ReleaseTests("test_engine_bundle_requires_explicit_selection")
@@ -197,15 +210,8 @@ class SteadyReportTests(unittest.TestCase):
             frozen, digest = prepare(directory)
             tools = report.read_freeze(directory)[1]["tools"]
             root = "github.com/go-extras/golang-tools"
-            fork = {root: "v0.53.1-goplsd.1", root + "/gopls": "v0.25.0-goplsd.1"}
-            native, engine = (observation(arm, frozen, digest, 0) for arm in mix.ARMS)
-            native["forkModules"] = engine["forkModules"] = fork
-            catalog = engine["hybridCatalog"]
-            hints = {"idempotentHint": False, "readOnlyHint": True}
-            for name in mix.default_catalog():
-                catalog[name].update(readOnlyHint=True, annotationsSHA256=steady_mix.digest(hints))
-            for sample in engine["attachments"]:
-                sample["catalogSHA256"] = steady_mix.digest(catalog)
+            native, engine = newer_pair(frozen, digest)
+            fork, catalog = engine["forkModules"], engine["hybridCatalog"]
             paths = [directory / f"{index}.json" for index in range(10)]
             for index, row in enumerate((engine, native, native, engine) * 2 + (engine, native)):
                 scale.dump(paths[index], dict(row, startedAt=f"2026-01-01T{index+1:02}:00:00Z",

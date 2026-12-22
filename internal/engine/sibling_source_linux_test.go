@@ -14,11 +14,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestSiblingSourceProof(t *testing.T) {
+func siblingSDK(t *testing.T) (sdk, cache string) {
+	t.Helper()
 	c := qt.New(t)
 	base := sourceTempDir(t)
-	ctx := t.Context()
-	sdk, cache := filepath.Join(base, "sdk"), filepath.Join(base, "modules")
+	sdk, cache = filepath.Join(base, "sdk"), filepath.Join(base, "modules")
 	bin := filepath.Join(sdk, "bin")
 	for _, d := range []string{bin, cache} {
 		c.Assert(os.MkdirAll(d, 0o700), qt.IsNil)
@@ -28,6 +28,13 @@ func TestSiblingSourceProof(t *testing.T) {
 	// #nosec G302 -- The isolated fake SDK needs an executable for LookPath.
 	c.Assert(os.Chmod(command, 0o700), qt.IsNil)
 	t.Setenv("PATH", bin)
+	return sdk, cache
+}
+
+func TestSiblingSourceProof(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	sdk, cache := siblingSDK(t)
 	v := &sourceVerifier{scans: make(map[sourceRoot]*sourceScan)}
 	module := map[string]string{"go.mod": "module example.org/p\ngo 1.27\n", "a/answer.go": "package a\nconst X=1\n", "b/data": ""}
 	first, second := writeWorktree(t, module), writeWorktree(t, module)
@@ -157,4 +164,60 @@ func TestSiblingSourceBranchLimits(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.files, qt.IsNil)
 	c.Assert(got.inputs, qt.Not(qt.Equals), before.inputs)
+}
+
+// A second session on one root can take a same-root list but must never
+// offer its abbreviated result to a sibling. Both proof paths still bind
+// the checkout to the same live inputs.
+func TestSiblingSourceOverlappingSessions(t *testing.T) {
+	c := qt.New(t)
+	sdk, cache := siblingSDK(t)
+
+	module := map[string]string{"go.mod": "module example.org/p\ngo 1.27\n", "a.go": "package a\nconst X=1\n"}
+	first, second := writeWorktree(t, module), writeWorktree(t, module)
+	v := &sourceVerifier{scans: make(map[sourceRoot]*sourceScan)}
+	one := v.enter(first)
+	two := v.enter(second)
+	original, fence, shared, files, ok := v.verifyModule(t.Context(), first, sdk, cache)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(files, qt.HasLen, len(module))
+	other := v.enter(first)
+	same, end, empty, none, ok := v.verifyModule(t.Context(), first, sdk, cache)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(same, qt.Equals, original)
+	c.Assert(end, qt.Equals, fence)
+	c.Assert(empty, qt.Equals, [32]byte{})
+	c.Assert(none, qt.IsNil)
+	_, _, external, unaffected, ok := v.verifyModule(t.Context(), second, sdk, cache)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(external, qt.Equals, shared)
+	c.Assert(unaffected, qt.DeepEquals, files)
+	name := filepath.Join(first, "a.go")
+	st, err := os.Stat(name)
+	c.Assert(err, qt.IsNil)
+	replacement := filepath.Join(first, "fresh")
+	c.Assert(os.WriteFile(replacement, []byte("package a\nconst X=2\n"), 0o600), qt.IsNil)
+	c.Assert(os.Chtimes(replacement, st.ModTime(), st.ModTime()), qt.IsNil)
+	c.Assert(os.Rename(replacement, name), qt.IsNil)
+	changed, _, _, none, ok := v.verifyModule(t.Context(), first, sdk, cache)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(changed, qt.Not(qt.Equals), original)
+	c.Assert(none, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(cache, "x"), nil, 0o600), qt.IsNil)
+	resolved, _, _, _, ok := v.verifyModule(t.Context(), first, sdk, cache)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(resolved, qt.Not(qt.Equals), changed)
+	c.Assert(os.Symlink(name, filepath.Join(first, "alias")), qt.IsNil)
+	_, _, _, _, ok = v.verifyModule(t.Context(), first, sdk, cache)
+	c.Assert(ok, qt.IsFalse)
+	c.Assert(os.Remove(filepath.Join(first, "alias")), qt.IsNil)
+	one()
+	_, _, _, restored, ok := v.verifyModule(t.Context(), first, sdk, cache)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(restored, qt.HasLen, len(module))
+	c.Assert(restored["a.go"], qt.Not(qt.Equals), files["a.go"])
+	two()
+	other()
+	c.Assert(v.sessions, qt.HasLen, 0)
+	c.Assert(v.scans, qt.HasLen, 0)
 }

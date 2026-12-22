@@ -135,7 +135,12 @@ func (f *Factory) Open(ctx context.Context, spec manager.Spec, generation uint64
 		spec.WorkspaceDisabled && len(spec.ModuleRoots) == 1 && spec.ModuleRoots[0] == spec.Root {
 		serve = core.ServeKeeper
 	}
-	go func() { served <- serve(serveCtx, server) }()
+	go func() {
+		leave := engine.sources.enter(spec.Root)
+		serveErr := serve(serveCtx, server)
+		leave()
+		served <- serveErr
+	}()
 	client, err := keeper.New(conn, keeper.Options{Identity: identity, Root: spec.Root, Roots: []string{spec.Root},
 		Environment: environment, Settings: spec.Configuration, Watcher: watcher})
 	if err != nil {

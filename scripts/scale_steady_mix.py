@@ -963,8 +963,8 @@ def freeze_editor(session, events):
     return expected
 
 
-def freeze_edits(args, work, env, workload, revision, names):
-    root = work / "edit-oracle"
+def freeze_edits(args, work, env, workload, revision, names, name="edit-oracle"):
+    root = work / name
     oracle.add_worktree(work / "repository", root, revision, env)
     corpus = workload["corpus"]
     profile = profile_environment(workload, root)
@@ -974,6 +974,22 @@ def freeze_edits(args, work, env, workload, revision, names):
         editor = EditorSession(peer, root, spellings({"<root>": root, **names}))
         samples = steady_edits.replay([editor], corpus)
     return {sample["state"]: sample["answers"] for sample in samples}
+
+
+def freeze_engine_edits(args, work, env, workload, revision, names):
+    """Ask the upstream release behind the engine. The engine never supplies its own answers."""
+    program = args.engine_gopls
+    try:
+        identity = steady_edits.release_identity(scale.run(args.go, "version", "-m", program, env=env),
+                                                 scale.run(args.go, "env", "GOVERSION", env=env).strip())
+    except ValueError as error:
+        raise Blocked(str(error)) from None
+    digest = scale.digest(program)
+    peer = argparse.Namespace(**dict(vars(args), backend=program))
+    answers = freeze_edits(peer, work, env, workload, revision, names, "engine-edit-oracle")
+    if scale.digest(program) != digest:
+        raise Blocked("the engine oracle changed during capture")
+    return dict(identity, executableSHA256=digest, answers=answers)
 
 
 def freeze_admission(args, work, env, workload, revision):
@@ -1039,14 +1055,16 @@ def freeze(args):
             raise Blocked(f"editor saves change agent answers: {', '.join(changed[:5])}")
         admission = freeze_admission(args, work, env, workload, revision) if args.boundary else None
         edits = freeze_edits(args, work, env, workload, revision, names) if args.edits or args.boundary else None
+        engine_edits = freeze_engine_edits(args, work, env, workload, revision, names) if args.engine_gopls else None
         check_backend(args, tools)
         if (scale.digest(args.go) != tools["goExecutableSHA256"]
                 or go_tool_digests(args, env) != tools["goToolSHA256"]):
             raise Blocked("the Go toolchain changed during oracle capture")
         if module_cache_digest(args.prepared / "modcache", workload["corpus"]) != caches["goModuleSHA256"]:
             raise Blocked("the prepared module cache changed during oracle capture")
+    captured = {"engineEdits": engine_edits} if engine_edits else {}
     return frozen, {
-        "cacheState": caches, "divergedChanges": changes, "editAnswers": edits,
+        **captured, "cacheState": caches, "divergedChanges": changes, "editAnswers": edits,
         "admissionNavigation": admission,
         "format": FORMAT, "corpus": workload["corpus"], "revision": revision,
         "preparedManifestSHA256": prepared["manifestSHA256"], "scheduleSHA256": frozen["scheduleSHA256"],
@@ -1359,7 +1377,7 @@ def run_arm(args, report):
         if not expectations.get("editAnswers"):
             raise Blocked("the edits command needs a freeze captured with --edits")
         try:
-            steady_edits.check_answers(steady_edits.recipe(frozen["corpus"]), expectations["editAnswers"])
+            steady_edits.check_frozen(expectations)
         except (ValueError, KeyError, TypeError) as error:
             raise Blocked("invalid frozen edit answers") from error
     if recovery:
@@ -1383,6 +1401,7 @@ def run_arm(args, report):
             raise Blocked("the starting caches differ from the frozen oracle inputs")
         report.update(run_identity(args, env))
         defaults = hybrid_defaults(args.arm, report["forkModules"])
+        expectations = steady_edits.for_arm(expectations, report)
         if args.command == "run" or boundary:
             expectations = rename_expectations(expectations, args.arm, report["forkModules"])
         # Keep Git discovery identical in the control. Only the clients and
@@ -1716,6 +1735,8 @@ def main(argv=None):
     commands.choices["boundary"].add_argument("--scenario", required=True,
                                              choices=(steady_admission.CONTROL, *steady_admission.CELLS))
     freezer.add_argument("--edits", action="store_true", help="capture diagnostics, selection and caller hover for step 3")
+    freezer.add_argument("--engine-gopls", type=scale.absolute_program,
+                         help="unmodified upstream gopls of the release behind the engine; it supplies the engine's edit answers")
     freezer.add_argument("--max-reference-load1", type=float, help="frozen starting load limit for a paired comparison")
     attach = commands.choices["attach"]
     attach.add_argument("--worktrees", type=int, choices=ATTACH_COUNTS, required=True)
@@ -1736,6 +1757,8 @@ def main(argv=None):
     if (args.command == "freeze" and args.max_reference_load1 is not None
             and not acceptance_verdict.metric(args.max_reference_load1)):
         parser.error("--max-reference-load1 needs a finite nonnegative limit")
+    if args.command == "freeze" and args.engine_gopls and not (args.edits or args.boundary):
+        parser.error("--engine-gopls needs --edits or --boundary")
     args.prepared = args.prepared.resolve()
     # Ten hybrid agents lease ten indexed contexts and ten editors hold native ones;
     # the default of eight contexts would refuse attaches as overloaded.

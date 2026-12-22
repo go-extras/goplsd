@@ -22,6 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/testdir"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -93,7 +94,7 @@ func nativeWorktreeCase(t *testing.T, backendPath string, nested, ignored bool) 
 	_, err = os.Lstat(runtimeDir)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
-	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
+	t.Cleanup(func() { c.Check(testdir.Remove(runtimeDir), qt.IsNil) })
 	pool, err := supervisor.New(supervisor.Options{RuntimeDir: runtimeDir, Executable: backendPath, Manifest: backendPath + ".manifest.json", MaxBackends: 2})
 	c.Assert(err, qt.IsNil)
 	factory := &capturingFactory{pool: pool, sessions: make(map[string]*poolSession)}

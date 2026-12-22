@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 )
 
@@ -83,6 +84,8 @@ type snapshotObservationState struct {
 	journal  *SnapshotJournal
 	onScan   func(Snapshot)
 	closed   bool
+	// fullScans holds the reason while there is no journal. Status reads it.
+	fullScans atomic.Pointer[string]
 }
 
 // NewSnapshotObservation batches concurrent callers like NewObservation and,
@@ -91,7 +94,9 @@ type snapshotObservationState struct {
 // a new complete tracked scan.
 func NewSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
 	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
-	return newObservationWithCleanup(state.scanner(reuseUnchangedSnapshot), state.close)
+	observation := newObservationWithCleanup(state.scanner(reuseUnchangedSnapshot), state.close)
+	observation.fullScans = &state.fullScans
+	return observation
 }
 
 // NewCheckoutSnapshotObservation uses the indexed checkout verifier when
@@ -103,6 +108,7 @@ func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan fu
 	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
 	observation := newObservationWithCleanup(state.scanner(reuseCheckoutSnapshot), state.close)
 	observation.pollScan = state.scanner(reusePolledCheckout)
+	observation.fullScans = &state.fullScans
 	observation.startDelay = checkoutProofCohortWindow
 	return observation
 }
@@ -147,6 +153,11 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 		s.options.checkoutCursors.clear()
 	}
 	s.previous, s.journal = snapshot, journal
+	var missing *string
+	if reason := s.setup.fullScans(); journal == nil && reason != "" {
+		missing = &reason
+	}
+	s.fullScans.Store(missing)
 	if s.onScan != nil {
 		s.onScan(snapshot)
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/localipc"
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 func privateFixture(t *testing.T) (*Pool, string, []string, string) {
@@ -40,7 +41,7 @@ func privateFixture(t *testing.T) (*Pool, string, []string, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.RemoveAll(runtimeDir); err != nil {
+		if err := testdir.Remove(runtimeDir); err != nil {
 			t.Error(err)
 		}
 	})

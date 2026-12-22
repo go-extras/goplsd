@@ -27,8 +27,7 @@ def caller_workload(workload):
 
 
 def check_freeze(expected):
-    plan = steady_edits.recipe(expected["corpus"])
-    steady_edits.check_answers(plan, expected["editAnswers"])
+    steady_edits.check_frozen(expected)
     navigation = expected["admissionNavigation"]
     require(set(navigation) == set(STATES), "missing an admission variant")
     for result in navigation.values():
@@ -88,6 +87,7 @@ def check_attachment(sample, number, row, allowed_routes):
 
 
 def check_result(row, expected, minutes, count, allowed_routes):
+    expected = steady_edits.for_arm(expected, row)
     case = row["admissionCase"]
     window = row["admissionWindow"]
     check_window(window, minutes, row["mixWallMs"])

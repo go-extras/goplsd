@@ -10,7 +10,7 @@ import scale
 import scale_steady_mix as mix
 import scale_steady_mix_report as report
 import steady_edits as edits
-from test_scale_steady_mix_report import REVISION, observation, prepare
+from test_scale_steady_mix_report import REVISION, newer_pair, observation, prepare
 
 
 def answers(plan):
@@ -134,6 +134,88 @@ class EditTests(unittest.TestCase):
                 edits.check_samples(plan, expected, changed, 10)
         with self.assertRaisesRegex(ValueError, "sequence"):
             edits.check_samples(plan, expected, rows[:-1], 10)
+
+    def test_accept_only_the_unmodified_release_as_the_engine_oracle(self):
+        module = f"\tmod\t{edits.GOPLS}\tv0.25.0\t{edits.ENGINE_RELEASE['moduleSum']}\n"
+        build = f"/tools/gopls: go1.27.5\n\tpath\t{edits.GOPLS}\n{module}\tdep\tgolang.org/x/tools\tv0.49.0\th1:x=\n"
+        self.assertEqual(edits.release_identity(build, "go1.27.5"), edits.ENGINE_RELEASE)
+        for changed, version in ((build, "go1.27.4"), ("", "go1.27.5"),
+                                 (build.replace("v0.25.0", "v0.25.1"), "go1.27.5"),
+                                 (build.replace("BF5h3", "other"), "go1.27.5"),
+                                 (build.replace(module, module + "\t=>\texample.test/fork\tv0.25.0\th1:y=\n"), "go1.27.5"),
+                                 (build.replace(f"path\t{edits.GOPLS}", "path\texample.test/other"), "go1.27.5"),
+                                 (build + "\t=>\texample.test/fork\tv0.49.0\th1:y=\n", "go1.27.5")):
+            with self.subTest(build=changed, version=version), self.assertRaises(ValueError):
+                edits.release_identity(changed, version)
+
+    def test_select_the_answers_of_the_release_behind_each_arm(self):
+        plan = edits.recipe("x-tools")
+        native, engine = answers(plan), answers(plan)
+        probe = "diagnostic:" + plan["reverseDependents"][0]
+        for state in ("base", "api", "syntax", "repair"):
+            engine[state][probe] = edits.digest("unused field")
+        captured = dict(edits.ENGINE_RELEASE, executableSHA256="0" * 64, answers=engine)
+        expected = {"corpus": "x-tools", "editAnswers": native, "engineEdits": captured}
+        edits.check_frozen(expected)
+        row = {"arm": mix.ENGINE, "forkModules": {"github.com/go-extras/golang-tools/gopls": "v0.25.0-goplsd.21"}}
+        self.assertEqual(edits.for_arm(expected, row)["editAnswers"], engine)
+        self.assertEqual(expected["editAnswers"], native)
+        old = {"github.com/go-extras/golang-tools/gopls": "v0.24.0-goplsd.4"}
+        for other in (dict(row, arm=mix.NATIVE), dict(row, forkModules=old)):
+            self.assertIs(edits.for_arm(expected, other), expected)
+        without = {k: v for k, v in expected.items() if k != "engineEdits"}
+        self.assertIs(edits.for_arm(without, row), without)
+        self.assertEqual(edits.release_differences(expected)["differentAnswers"],
+                         [f"{state}:{probe}" for state in ("base", "api", "syntax", "repair")])
+        for broken in (dict(captured, version="v0.25.1"), dict(captured, executableSHA256="x"),
+                       dict(captured, answers={k: v for k, v in engine.items() if k != "repair"})):
+            with self.assertRaises(ValueError):
+                edits.check_frozen(dict(expected, engineEdits=broken))
+
+    def test_the_paired_report_checks_each_arm_against_its_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            frozen, _ = prepare(directory)
+            path = directory / "expectations.json"
+            expected = scale.read_manifest(path)
+            plan = edits.recipe("ptah")
+            native, engine = answers(plan), answers(plan)
+            probe = "diagnostic:" + plan["reverseDependents"][0]
+            engine["base"][probe] = edits.digest("unused field")
+            expected.update(editAnswers=native, engineEdits=dict(
+                edits.ENGINE_RELEASE, executableSHA256="0" * 64, answers=engine))
+            scale.dump(path, expected)
+            paths = [directory / f"{index}.json" for index in range(10)]
+
+            digest = scale.digest(path)
+            newer = dict(zip(mix.ARMS, newer_pair(frozen, digest)))
+            older = {arm: observation(arm, frozen, digest, 0) for arm in mix.ARMS}
+
+            def record(selected, templates=newer):
+                for index, arm in enumerate((mix.ARMS + mix.ARMS[::-1]) * 2 + mix.ARMS):
+                    row = copy.deepcopy(templates[arm])
+                    for key in ("ledger", "mix", "mixWallMs", "mixCPUSeconds", "loadAtMix", "loadAfterMix", "steadyMemoryBytes"):
+                        del row[key]
+                    row["sampledResources"].pop("memorySamplesBytes")
+                    row.update(loadAtEdits=[1, 2, 3], loadAfterEdits=[4, 5, 6], editCPUSeconds=2,
+                               startedAt=f"2026-01-01T{index+1:02}:00:00Z", finishedAt=f"2026-01-01T{index+1:02}:01:00Z",
+                               edits=samples(plan, selected[arm], 10))
+                    scale.dump(paths[index], row)
+
+            # An engine based on gopls v0.24.0 has to give the native answers.
+            record({mix.NATIVE: native, mix.ENGINE: native}, older)
+            verdict = report.compare(directory, paths, REVISION, edits=True)
+            self.assertEqual(verdict["status"], "PASS")
+            self.assertIs(verdict["engineEditOracle"]["applied"], False)
+            record({mix.NATIVE: native, mix.ENGINE: engine})
+            verdict = report.compare(directory, paths, REVISION, edits=True)
+            self.assertEqual(verdict["status"], "PASS")
+            self.assertEqual(verdict["engineEditOracle"]["differentAnswers"], ["base:" + probe])
+            self.assertIs(verdict["engineEditOracle"]["applied"], True)
+            for selected in ({mix.NATIVE: engine, mix.ENGINE: engine}, {mix.NATIVE: native, mix.ENGINE: native}):
+                record(selected)
+                with self.assertRaisesRegex(ValueError, "wrong edit answers"):
+                    report.compare(directory, paths, REVISION, edits=True)
 
     def test_compare_diagnostics_and_closure_results_at_separate_budgets(self):
         with tempfile.TemporaryDirectory() as tmp:
