@@ -165,6 +165,12 @@ func (s *scene) correctness(c *canvas, y float64) {
 		if failed := total - outcomes["ok"]; failed > 0 {
 			text, tone = fmt.Sprintf("%s: %s of %s tasks wrong or failed", style.title, group(failed), group(total)), critical
 		}
+		if failed := s.film.Summary.ControlFailures[a.Name]; failed > 0 {
+			c.text(x+44, y+31, medium, 22, tone, left, text)
+			c.text(x+44, y+58, medium, 19, critical, left, fmt.Sprintf("The cost of worktree %d is not shown: %s tasks of the control runs failed",
+				s.film.Summary.Joining, group(failed)))
+			continue
+		}
 		added := s.film.Summary.Added[a.Name]["identical"]
 		if added["cpuSeconds"] == nil || added["footprintBytes"] == nil {
 			c.text(x+44, y+45, medium, 24, tone, left, text)

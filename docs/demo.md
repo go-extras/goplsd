@@ -63,7 +63,9 @@ then lets them ask at a fixed rate for 20 seconds. Worktree 11 joins after four
 seconds without a change, with the body edit or with the API change. In the
 fourth control nobody joins. The added processor time, memory, open files and
 disk traffic are the difference between a run with worktree 11 and the run of
-the same repeat without it. The controls run three times on each side.
+the same repeat without it. The controls run three times on each side. If any
+task of a control fails, that side gets no added cost for the case, and the
+final screen shows the number of failed tasks.
 
 ## Correct answers
 
@@ -101,8 +103,14 @@ shared by both sides.
 Before each run the driver waits until the host is idle: other processes use
 at most one core for a minute, the load average is at most 4, at least 30% of
 memory is free, and the Mac has mains power and no thermal warning. If other
-processes use more than 1.5 cores on average during a run, the pair or the
-control is repeated. The first attempt stays in the results with its reason.
+processes use more than 1.5 cores on average during a run, or if their use is
+not known, the pair or the control is repeated. The first attempt stays in the
+results with its reason.
+
+Only one driver can use a work directory at a time. A driver that is stopped
+with `SIGTERM` or Ctrl-C stops its services, removes its worktrees and keeps
+the record of the unfinished run. If the driver was killed, the next command
+that creates worktrees does this cleanup first.
 
 The collector reads the counters of the product's process tree every 250 ms.
 

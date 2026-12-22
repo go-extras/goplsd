@@ -68,10 +68,11 @@ class Connection:
             number = self.number
             self.waiting[number] = waiter
         started = time.monotonic()
-        self.write(dict(jsonrpc="2.0", id=number, method=method, params=params))
         try:
-            finished, message = waiter.get(timeout=timeout)
-        except queue.Empty:
+            # One deadline covers the send and the reply.
+            self.write(dict(jsonrpc="2.0", id=number, method=method, params=params), timeout)
+            finished, message = waiter.get(timeout=max(0, started + timeout - time.monotonic()))
+        except (queue.Empty, TimeoutError):
             with self.lock:
                 self.waiting.pop(number, None)
             raise TimeoutError(f"no reply to {method} within {timeout} s") from None
@@ -107,7 +108,7 @@ class Lines(Connection):
         self.sending = threading.Lock()
         self.reader.start()
 
-    def write(self, message):
+    def write(self, message, _timeout=None):
         with self.sending:
             self.process.stdin.write(json.dumps(message).encode() + b"\n")
             self.process.stdin.flush()
@@ -145,7 +146,7 @@ class Editor(Connection):
         self.sending = threading.Lock()
         self.reader.start()
 
-    def write(self, message):
+    def write(self, message, _timeout=None):
         data = json.dumps(message).encode()
         with self.sending:
             self.socket.sendall(b"Content-Length: %d\r\n\r\n" % len(data) + data)
@@ -209,7 +210,7 @@ class Events(Connection):
         self.endpoint = data
         # The stream stays open without traffic. Calls have their own deadlines.
         self.wire.settimeout(None)
-        self.outgoing = http.client.HTTPConnection(*self.address, timeout=timeout)
+        self.outgoing, self.timeout = http.client.HTTPConnection(*self.address, timeout=timeout), timeout
         self.sending = threading.Lock()
         self.reader.start()
 
@@ -230,11 +231,18 @@ class Events(Connection):
     def read_message(self):
         return json.loads(self.event()[1])
 
-    def write(self, message):
+    def write(self, message, timeout=None):
         with self.sending:
-            self.outgoing.request("POST", self.endpoint, json.dumps(message), {"Content-Type": "application/json"})
-            response = self.outgoing.getresponse()
-            response.read()
+            self.outgoing.timeout = timeout or self.timeout
+            if self.outgoing.sock:
+                self.outgoing.sock.settimeout(self.outgoing.timeout)
+            try:
+                self.outgoing.request("POST", self.endpoint, json.dumps(message), {"Content-Type": "application/json"})
+                response = self.outgoing.getresponse()
+                response.read()
+            except BaseException:
+                self.outgoing.close()  # The next message opens a new connection.
+                raise
             if response.status not in (200, 202):
                 raise ConnectionError(f"the MCP endpoint answered {response.status}")
 

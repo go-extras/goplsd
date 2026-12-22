@@ -32,7 +32,7 @@ func sampleFilm(t *testing.T) *film {
 				item.Variant = "body"
 			}
 			a.Tasks = append(a.Tasks, item)
-			a.Samples = append(a.Samples, sample{T: item.End, Cores: 1, Memory: float64(1+index) * (1 << 28), Files: 40})
+			a.Samples = append(a.Samples, sample{T: item.End, Cores: 1, Memory: float64(1+index) * (1 << 28), Files: new(40.0)})
 		}
 		arms = append(arms, a)
 	}
@@ -181,6 +181,29 @@ func TestFinalScreenNamesTheCostOfOneMoreWorktree(t *testing.T) {
 		"goplsd": {"identical": {"cpuSeconds": {1.5, 1, 2, 3}, "footprintBytes": {1 << 25, 1 << 24, 1 << 26, 3}}}}
 	if with := drawn(t, s, last); bytes.Equal(without.Pix, with.Pix) {
 		t.Error("the final screen ignores the control runs")
+	}
+	area := image.Rect(screenWidth/2, 0, screenWidth, screenHeight)
+	before := count(drawn(t, s, last), area, critical)
+	f.Summary.ControlFailures = map[string]int{"goplsd": 2}
+	if after := count(drawn(t, s, last), area, critical); after <= before {
+		t.Error("the final screen hides the failures of the control runs")
+	}
+}
+
+func TestUnknownFileCountIsNotZero(t *testing.T) {
+	f := sampleFilm(t)
+	s := &scene{film: f, speed: 1}
+	pictures := map[[sha256.Size]byte]bool{}
+	for _, files := range []*float64{nil, new(0.0), new(40.0)} {
+		for _, a := range f.Arms {
+			for index := range a.Samples {
+				a.Samples[index].Files = files
+			}
+		}
+		pictures[sha256.Sum256(drawn(t, s, introSeconds+3).Pix)] = true
+	}
+	if len(pictures) != 3 {
+		t.Error("an unknown count, a zero and a known count look alike")
 	}
 }
 

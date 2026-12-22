@@ -143,11 +143,12 @@ class Reduced:
             done = [self.results[number]["t"] for number in ids if number in self.results]
             started = [self.begins[number] for number in ids if number in self.begins]
             if len(done) == len(ids) == len(started):
-                row["sustainedAnswersPerSecond"] = round(len(self.rows(sustained["stage"])) / (max(done) - min(started)), 1)
+                correct = sum(self.results[number]["outcome"] == "ok" for number in ids)
+                row["sustainedAnswersPerSecond"] = round(correct / (max(done) - min(started)), 1)
         if self.samples:
-            last = self.samples[-1]
+            last, opened = self.samples[-1], [sample["descriptors"] for sample in self.samples if sample["descriptors"] is not None]
             row.update(cpuSeconds=last["cpuSeconds"], peakFootprintBytes=max(sample["footprintBytes"] for sample in self.samples),
-                       finalFootprintBytes=last["footprintBytes"], peakDescriptors=max(sample["descriptors"] or 0 for sample in self.samples),
+                       finalFootprintBytes=last["footprintBytes"], peakDescriptors=max(opened, default=None),
                        diskReadBytes=last["diskReadBytes"], diskWrittenBytes=last["diskWrittenBytes"],
                        collectorSeconds=next((event["collectorSeconds"] for event in self.events if "collectorSeconds" in event), None))
         else:
@@ -241,16 +242,18 @@ def marginal(directory, manifest_path, expected_path):
             for attempt in attempts if attempt["valid"]}
     plan = next(iter(runs.values())).manifest["controls"]
     base = next(case for case, variant in plan["cases"].items() if variant is None)
-    added = {}
+    added = {arm: {} for arm in ARMS}
     for arm in ARMS:
         for case in plan["cases"]:
             if case == base:
                 continue
             repeats = [(rows[arm, case, repeat], rows[arm, base, repeat]) for repeat in range(1, plan["repeats"] + 1)]
+            if any(row["outcomes"][name] for pair in repeats for row in pair for name in workload.OUTCOMES if name != "ok"):
+                continue  # A worktree that did not join, or that got a wrong answer, has no cost to report.
             differences = {name: spread([None if None in (joined[name], alone[name]) else round(joined[name] - alone[name], 3)
                                          for joined, alone in repeats])
                            for name in ("cpuSeconds", "footprintBytes", "descriptors", "diskReadBytes", "diskWrittenBytes", "backgroundP95Ms")}
-            added.setdefault(arm, {})[case] = dict(differences, firstAnswerMs=spread([joined["firstAnswerMs"] for joined, _ in repeats]))
+            added[arm][case] = dict(differences, firstAnswerMs=spread([joined["firstAnswerMs"] for joined, _ in repeats]))
     outcomes = {arm: {name: sum(row["outcomes"][name] for (side, _, _), row in rows.items() if side == arm) for name in workload.OUTCOMES}
                 for arm in ARMS}
     detail = [dict(rows[key], arm=key[0], case=key[1], repeat=key[2]) for key in sorted(rows)]
@@ -294,7 +297,9 @@ def build(directory, manifest_path, expected_path, controls=None):
         "arms": [runs[shown, arm].film() for arm in ARMS],
         "summary": {"shownPair": shown, "pairs": len(pairs), "values": report["values"], "ratios": report["ratios"], "outcomes": report["outcomes"],
                     "growth": {arm: median_growth(pairs, arm) for arm in ARMS}, "joining": report.get("controls", {}).get("joining", 0),
-                    "added": report.get("controls", {}).get("added", {})},
+                    "added": report.get("controls", {}).get("added", {}),
+                    "controlFailures": {arm: sum(count for name, count in counts.items() if name != "ok")
+                                        for arm, counts in report.get("controls", {}).get("outcomes", {}).items()}},
         "host": report["host"], "go": report["go"]["version"],
     }
     return report, film

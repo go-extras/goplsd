@@ -347,7 +347,10 @@ func (s *scene) numbers(c *canvas, x, y float64, a *arm, current *sample, now fl
 	}
 	files, disk := "n/a", "n/a"
 	if current != nil {
-		files, disk = group(int(current.Files)), fmt.Sprintf("%.1f / %.1f", current.Read/(1<<20), current.Written/(1<<20))
+		disk = fmt.Sprintf("%.1f / %.1f", current.Read/(1<<20), current.Written/(1<<20))
+		if current.Files != nil {
+			files = group(int(*current.Files))
+		}
 	}
 	failed := a.failures(now)
 	tone := ink

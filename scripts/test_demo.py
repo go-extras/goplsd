@@ -1,17 +1,25 @@
 """Check the plan, the judgment, the clients and the reducer of the worktree demo without a language server."""
 
+import contextlib
 import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
+import os
 from pathlib import Path
 import queue
+import shutil
+import signal
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 if sys.platform == "win32":
     raise unittest.SkipTest("the demo driver needs Unix sockets and Unix process counters")
@@ -192,12 +200,14 @@ class ClientTest(unittest.TestCase):
 
             def do_POST(self):
                 message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                time.sleep((message.get("params") or {}).get("acknowledgeAfter", 0))
                 self.server.paths.append(self.path)
                 self.send_response(202)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 if "id" in message:
-                    events.put({"jsonrpc": "2.0", "id": message["id"], "result": {"method": message["method"]}})
+                    if not (message.get("params") or {}).get("silent"):
+                        events.put({"jsonrpc": "2.0", "id": message["id"], "result": {"method": message["method"]}})
 
             def log_message(self, *_):
                 pass
@@ -210,6 +220,13 @@ class ClientTest(unittest.TestCase):
                 client.initialize_mcp(20)
                 self.assertEqual(client.call("tools/list", {}, 20)[0], {"method": "tools/list"})
                 self.assertEqual(server.paths, ["/sessions/1?sessionid=x"] * 3)
+                # The deadline covers the acknowledgment and the reply together.
+                for wait in (.6, 5):
+                    begun = time.monotonic()
+                    with self.assertRaisesRegex(TimeoutError, "within 1 s"):
+                        client.call("tools/call", {"acknowledgeAfter": wait, "silent": True}, 1)
+                    self.assertLess(time.monotonic() - begun, 1.5)
+                self.assertEqual(client.call("tools/list", {}, 20)[0], {"method": "tools/list"})
             finally:
                 client.close()
                 events.put(None)
@@ -261,14 +278,109 @@ class RunTest(unittest.TestCase):
             server.listen()
             self.assertTrue(demo_run.accepts(socket.AF_UNIX, path))
 
-    def test_only_a_correct_answer_makes_a_worktree_ready(self):
-        for correct in (False, True):
-            with self.subTest(correct=correct):
-                written = []
-                run = SimpleNamespace(guarded=lambda *_: correct, query=lambda _, ok=correct: ok,
-                                      trace=SimpleNamespace(write=lambda kind, **fields: written.append((kind, fields["tree"]))))
-                demo_run.Run.attach(run, {"tree": 2, "task": {}, "first": {}})
-                self.assertEqual(written, [("ready", 2)] if correct else [])
+    def test_the_first_correct_answer_makes_a_worktree_ready(self):
+        first = {"kind": "query", "tree": 2}
+        for verdicts, ready_after in (([True, True], 1), ([False, True, True], 2), ([False, False], None)):
+            with self.subTest(verdicts=verdicts):
+                written, left = [], list(verdicts)
+                run = SimpleNamespace(joined={}, clients={2: None}, trace=SimpleNamespace(write=lambda kind, **fields: written.append((kind, fields["tree"]))))
+                run.guarded = lambda task, _: left.pop(0) if task else run.clients.update({2: object()})
+                run.query = lambda task: demo_run.Run.query(run, task)
+                demo_run.Run.attach(run, {"tree": 2, "task": {}, "first": first})
+                for asked in range(1, len(verdicts) + 1):
+                    if asked > 1:
+                        run.query(first)
+                    self.assertEqual(written, [("ready", 2)] if ready_after and asked >= ready_after else [])
+
+    def record_of(self, action):
+        """Execute a run that has no samples. Return its record and the exception that it raised."""
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, raised = Path(temporary), None
+
+            class Unobserved:
+                def __init__(self, *_):
+                    self.trace, self.outcomes, self.private = demo_run.Trace(directory / "trace.jsonl"), {"ok": 1}, str
+                    self.arm, self.execute = SimpleNamespace(command=["/x/gopls", "serve"]), action
+
+                def close(self):
+                    self.trace.close()
+                    (directory / "answers.json.gz").write_bytes(gzip.compress(b"{}"))
+                    return []
+            args = SimpleNamespace(plan=SimpleNamespace(manifest={"contamination": {"maximumMeanForeignCores": 1}}))
+            with mock.patch.multiple(demo_run, Run=Unobserved, record=lambda *_: {}, wait_for_idle=lambda _: []), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    demo_run.execute(args, report.GOPLSD, directory)
+                except TimeoutError as error:
+                    raised = error
+            kept = json.loads((directory / "run.json").read_text())
+            self.assertEqual(kept["traceSHA256"], demo_run.digest(directory / "trace.jsonl"))
+            return kept, raised
+
+    def test_an_aborted_run_keeps_its_record(self):
+        late = TimeoutError("the service was not ready in time")
+        kept, raised = self.record_of(mock.Mock(side_effect=late))
+        self.assertIs(raised, late)
+        self.assertEqual((kept["valid"], kept["invalidReason"]), (False, "the run was aborted"))
+
+    def test_a_run_without_host_samples_is_not_valid(self):
+        kept, raised = self.record_of(lambda: 0)
+        self.assertIsNone(raised)
+        self.assertEqual((kept["valid"], kept["invalidReason"]), (False, "the load of the host during the run is unknown"))
+
+    def test_a_stop_signal_waits_for_the_cleanup(self):
+        stop, steps = demo_run.Stop(), []
+        with self.assertRaises(SystemExit) as raised, stop.hold(True):
+            try:
+                with stop.hold(False):
+                    stop(signal.SIGTERM, None)
+                    steps.append("the run went on")
+            except SystemExit:
+                steps.append("stopped")
+            stop(signal.SIGTERM, None)
+            steps.append("cleaned")
+        self.assertEqual((raised.exception.code, steps), (128 + signal.SIGTERM, ["stopped", "cleaned"]))
+        late = demo_run.Stop()
+        with self.assertRaises(SystemExit), late.hold(True):
+            with late.hold(False):
+                steps.append("finished")
+            late(signal.SIGTERM, None)
+            steps.append("cleaned again")
+        self.assertEqual(steps[2:], ["finished", "cleaned again"])
+
+    def test_one_driver_uses_a_work_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            args = SimpleNamespace(work=Path(temporary) / "work")
+            with demo_run.lock(args), self.assertRaisesRegex(RuntimeError, "another demo run"):
+                demo_run.lock(args)
+            demo_run.lock(args).close()
+
+    def test_the_remains_of_a_killed_run_are_removed(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as home:
+            work, env = Path(temporary).resolve(), {"PATH": os.environ["PATH"], "HOME": home, "GIT_CONFIG_GLOBAL": os.devnull, "LC_ALL": "C"}
+            repository, base, other = work / "repository", work / "gd-1", work / "kept"
+            demo_run.output("git", "init", "-q", repository, env=env)
+            demo_run.git(repository, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x", env=env)
+            for root in (base / "w01", base / "w02", other):
+                demo_run.git(repository, "worktree", "add", "-q", "--detach", root, "HEAD", env=env)
+            shutil.rmtree(base / "w02")
+            with subprocess.Popen(["sleep", "60"]) as owned, subprocess.Popen(["sleep", "60"]) as foreign:
+                try:
+                    demo_run.remember(base, owned, env)
+                    # The number of the second process was once ours. Its start time says that it no longer is.
+                    with (base / "services").open("a") as target:
+                        target.write(json.dumps([foreign.pid, "Thu Jan  1 00:00:00 1970"]) + "\n")
+                    threading.Thread(target=owned.wait, daemon=True).start()
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        demo_run.reclaim(SimpleNamespace(work=work), env)
+                    self.assertEqual(owned.wait(20), -signal.SIGTERM)
+                    self.assertIsNone(foreign.poll())
+                finally:
+                    owned.kill()
+                    foreign.kill()
+            self.assertFalse(base.exists())
+            listed = demo_run.git(repository, "worktree", "list", "--porcelain", env=env)
+            self.assertEqual([line for line in listed.splitlines() if line.startswith("worktree ")], [f"worktree {repository}", f"worktree {other}"])
 
     def test_recorded_text_has_no_path_of_the_host(self):
         run = SimpleNamespace(runtime=Path("/tmp/gd-1"), args=SimpleNamespace(work=Path.home() / "work", go=Path("/sdk/go/bin/go")))
@@ -402,6 +514,38 @@ class ReportTest(unittest.TestCase):
             self.assertEqual((added["footprintBytes"]["median"], added["firstAnswerMs"]["median"]), (extra, pace * 1000))
             self.assertEqual(result["controls"]["outcomes"][arm]["ok"], len(joined) + len(alone))
         self.assertEqual((film["summary"]["joining"], film["summary"]["added"]), (3, result["controls"]["added"]))
+
+    def test_a_failed_join_has_no_cost(self):
+        def refused(task, row, _):
+            if task["kind"] == "attach" and task["tree"] == 3:
+                row["outcome"] = "refused"
+        self.series([(.2, .1)])
+        attempts = []
+        for case in ("none", "body"):
+            for arm in report.ARMS:
+                self.write(0, arm, .1, control=case, change=refused if (case, arm) == ("body", report.GOPLSD) else None)
+                attempts.append({"directory": f"{case}-{arm}", "case": case, "arm": arm, "repeat": 1, "valid": True})
+        (self.root / "controls.json").write_text(json.dumps({"attempts": attempts}))
+        result, film = report.build(self.root, self.manifest_path, self.expected_path, self.root)
+        self.assertEqual(result["controls"]["added"][report.GOPLSD], {})
+        self.assertIn("body", result["controls"]["added"][report.SHARED])
+        self.assertEqual(film["summary"]["controlFailures"], {report.SHARED: 0, report.GOPLSD: 1})
+
+    def test_an_unknown_descriptor_count_is_not_zero(self):
+        directory = self.write(1, report.GOPLSD, .1)
+        reduced = report.Reduced(directory, self.manifest_path, self.expected_path)
+        self.assertEqual(reduced.summary()["peakDescriptors"], 10)
+        reduced.samples[0]["descriptors"] = None
+        self.assertEqual(reduced.summary()["peakDescriptors"], 10)
+        for sample in reduced.samples:
+            sample["descriptors"] = None
+        self.assertIsNone(reduced.summary()["peakDescriptors"])
+
+    def test_the_rate_counts_the_last_step_only(self):
+        pace = .1
+        summary = report.Reduced(self.write(1, report.GOPLSD, pace), self.manifest_path, self.expected_path).summary()
+        self.assertGreater(len(summary["stages"]), 1)
+        self.assertEqual(summary["sustainedAnswersPerSecond"], 1 / pace)
 
     def test_changed_evidence_is_refused(self):
         self.series([(.2, .1)])

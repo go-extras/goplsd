@@ -13,6 +13,8 @@ See docs/demo.md.
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
+import fcntl
 import gzip
 import hashlib
 import http.client
@@ -22,6 +24,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -105,8 +108,89 @@ def prepare(args):
     print(f"prepared {revision}")
 
 
+class Stop:
+    """Turn a stop signal into an exit, but not while a run is being prepared or cleaned up."""
+
+    def __init__(self):
+        self.held, self.asked = False, None
+
+    def __call__(self, number, _):
+        self.asked = number
+        self.check()
+
+    def check(self):
+        if self.asked and not self.held:
+            sys.exit(128 + self.asked)
+
+    @contextlib.contextmanager
+    def hold(self, held):
+        before, self.held = self.held, held
+        try:
+            self.check()
+            yield
+        finally:
+            self.held = before
+        self.check()
+
+
+STOP = Stop()
+
+
+def lock(args):
+    """Allow one driver per work directory. The system releases the lock when the driver ends in any way."""
+    args.work.mkdir(parents=True, exist_ok=True)
+    held = (args.work / "lock").open("w")
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        held.close()
+        raise RuntimeError(f"another demo run uses {args.work}") from None
+    return held
+
+
+def start_time(number, env):
+    """Return when a process started. The answer is empty when the process is gone."""
+    return subprocess.run(["ps", "-o", "lstart=", "-p", str(number)], env=env, capture_output=True, text=True, check=False).stdout.strip()
+
+
+def remember(base, process, env):
+    """Note a service, so that a later run can stop it if this driver is killed."""
+    with (base / "services").open("a", encoding="utf-8") as target:
+        target.write(json.dumps([process.pid, start_time(process.pid, env)]) + "\n")
+
+
+def stop_remembered(base, env):
+    """Stop the noted services. The start time guards against a number that the system gave to another process."""
+    if not (base / "services").exists():
+        return
+    for line in (base / "services").read_text(encoding="utf-8").splitlines():
+        number, begun = json.loads(line)
+        for kind in (signal.SIGTERM, signal.SIGKILL):
+            if not begun or start_time(number, env) != begun:
+                break
+            os.kill(number, kind)
+            deadline = time.monotonic() + 10
+            while start_time(number, env) == begun and time.monotonic() < deadline:
+                time.sleep(.05)
+
+
+def reclaim(args, env):
+    """Remove the services and the checkouts of an interrupted run. The lock says that its driver is gone."""
+    repository = args.work / "repository"
+    listed = [Path(line.removeprefix("worktree ")) for line in git(repository, "worktree", "list", "--porcelain", env=env).splitlines()
+              if line.startswith("worktree ")]
+    for base in sorted({root.parent for root in listed if root.parent.name.startswith("gd-")}):
+        stop_remembered(base, env)
+        for root in listed:
+            if root.parent == base:
+                git(repository, "worktree", "remove", "--force", "--force", root, env=env)
+        shutil.rmtree(base, ignore_errors=True)
+        print(f"removed the remains of an interrupted run: {base.name}", flush=True)
+
+
 def worktrees(args, base, env, variants):
     """Create one checkout per tree. The edits that a tree brings along are applied before the measurement."""
+    reclaim(args, env)
     repository, roots = args.work / "repository", {}
     for tree, variant in variants.items():
         root = base / f"w{tree:02}"
@@ -136,6 +220,7 @@ def expected_answers(args):
             with subprocess.Popen([args.gopls, "serve", f"-listen=unix;{endpoint}"], env=env, cwd=base,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
                 try:
+                    remember(base, process, env)
                     wait_until(endpoint.is_socket, process, 60)
                     editor = clients.Editor(endpoint, 60)
                     editor.open(roots[tree], 180)
@@ -298,6 +383,7 @@ class Run:
         self.arm = {SHARED: Shared, GOPLSD: Goplsd}[arm](self)
         self.limits = self.plan.manifest["limits"]
         self.clients, self.answers, self.done = {}, {}, set()
+        self.joined = {}  # worktrees without a correct answer yet -> when they attached
         self.answers_lock = threading.Lock()
         self.outcomes = dict.fromkeys(workload.OUTCOMES, 0)
         self.stopped = None
@@ -366,7 +452,11 @@ class Run:
             rows, elapsed = client.references(probe, self.limits["requestSeconds"])
             outcome = workload.judge(rows, task["variant"], task["probe"], self.expected["answers"], self.plan.manifest)
             return outcome, {"ms": round(elapsed * 1000, 3), "count": len(rows), "answer": self.keep(rows)}
-        return self.guarded(task, ask)
+        correct = self.guarded(task, ask)
+        # A worktree is ready when it has given its first correct answer, whichever request that was.
+        if correct and (started := self.joined.pop(task["tree"], None)) is not None:
+            self.trace.write("ready", tree=task["tree"], ms=round((time.monotonic() - started) * 1000, 3))
+        return correct
 
     def lane(self, tasks):
         for task in tasks:
@@ -385,11 +475,9 @@ class Run:
         def connect():
             self.clients[tree] = self.arm.client(self.roots[tree], self.limits["attachSeconds"])
             return "ok", {}
-        started = time.monotonic()
+        self.joined[tree] = time.monotonic()
         self.guarded(step["task"], connect)
-        # A worktree is ready when it has given its first correct answer.
-        if self.query(step["first"]):
-            self.trace.write("ready", tree=tree, ms=round((time.monotonic() - started) * 1000, 3))
+        self.query(step["first"])
 
     def edit(self, step):
         def save():
@@ -433,6 +521,7 @@ class Run:
                 self.trace.write("begin", at=begun, id=step["task"]["id"])
                 self.arm.start(self.limits["startSeconds"])
                 self.finish(step["task"], "ok", ms=round((time.monotonic() - begun) * 1000, 3))
+                remember(self.runtime, self.arm.process, self.env)
             else:
                 self.step(step)
         failed = sum(count for name, count in self.outcomes.items() if name != "ok")
@@ -508,23 +597,31 @@ def execute(args, arm, directory, control=None):
         args = argparse.Namespace(**dict(vars(args), plan=workload.Plan(workload.control(args.plan.manifest, control))))
     readings = wait_for_idle(args.plan.manifest)
     details = dict(record(args, arm, readings), control=control)
-    run = Run(args, arm, directory)
+    with STOP.hold(True):
+        return measure(args, arm, directory, details)
+
+
+def measure(args, arm, directory, details):
+    run, failed, aborted = Run(args, arm, directory), None, None
     try:
-        failed = run.execute()
-    except BaseException as error:
+        with STOP.hold(False):
+            failed = run.execute()
+    except BaseException as error:  # Record the run first. It is raised again below.
         run.trace.write("end", outcome="aborted", reason=run.private(repr(error))[:300])
-        raise
-    finally:
-        problems = run.close()
+        aborted = error
+    problems = run.close()
     limit = args.plan.manifest["contamination"]["maximumMeanForeignCores"]
     details.update(outcomes=run.outcomes, cleanup=problems, traceSHA256=digest(directory / "trace.jsonl"),
                    answersSHA256=digest(directory / "answers.json.gz"), command=[run.private(word) for word in run.arm.command],
                    foreignCores=(cores := foreign_cores(directory / "trace.jsonl")))
     details["command"][0] = Path(details["command"][0]).name
-    details["valid"] = cores is None or cores <= limit
-    details["invalidReason"] = None if details["valid"] else f"other processes used {cores} cores on average, the limit is {limit}"
+    details["invalidReason"] = ("the run was aborted" if aborted else "the load of the host during the run is unknown" if cores is None
+                                else f"other processes used {cores} cores on average, the limit is {limit}" if cores > limit else None)
+    details["valid"] = details["invalidReason"] is None
     dump(directory / "run.json", details)
-    print(json.dumps({"arm": arm, "control": control, "failed": failed, "valid": details["valid"], "foreignCores": cores}), flush=True)
+    if aborted:
+        raise aborted
+    print(json.dumps({"arm": arm, "control": details["control"], "failed": failed, "valid": details["valid"], "foreignCores": cores}), flush=True)
     return details
 
 
@@ -650,10 +747,13 @@ def main(argv=None):
             setattr(args, name, getattr(args, name).resolve())
     args.expected = args.expected or args.manifest.with_name(args.manifest.stem + ".expected.json")
     args.plan = workload.Plan(json.loads(args.manifest.read_text()))
+    for kind in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(kind, STOP)
     if args.gopls:
         check_gopls(args)
     commands = {"prepare": prepare, "expect": expect, "run": run_one, "series": series, "controls": controls, "all": everything}
-    return commands[args.command](args) or 0
+    with lock(args):
+        return commands[args.command](args) or 0
 
 
 if __name__ == "__main__":

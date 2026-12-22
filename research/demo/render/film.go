@@ -85,13 +85,13 @@ type tree struct {
 }
 
 type sample struct {
-	T         float64 `json:"t"`
-	Cores     float64 `json:"cores"`
-	Memory    float64 `json:"memory"`
-	Files     float64 `json:"files"`
-	Processes int     `json:"processes"`
-	Read      float64 `json:"read"`
-	Written   float64 `json:"written"`
+	T         float64  `json:"t"`
+	Cores     float64  `json:"cores"`
+	Memory    float64  `json:"memory"`
+	Files     *float64 `json:"files"` // nil when the count is not known
+	Processes int      `json:"processes"`
+	Read      float64  `json:"read"`
+	Written   float64  `json:"written"`
 }
 
 type spread struct {
@@ -118,6 +118,8 @@ type summary struct {
 	// variant and metric. Joining is the number of that worktree.
 	Joining int                                      `json:"joining"`
 	Added   map[string]map[string]map[string]*spread `json:"added"`
+	// ControlFailures counts the wrong or failed tasks of the runs behind Added.
+	ControlFailures map[string]int `json:"controlFailures"`
 }
 
 func load(path string) (*film, error) {
