@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"slices"
 	"sort"
 	"sync"
 
@@ -35,6 +36,9 @@ type Info struct {
 	DiskHashedBytes  int64             `json:"diskHashedBytes"`
 	DiskReusedBytes  int64             `json:"diskReusedBytes"`
 	Clients          int               `json:"clients"`
+	// ClientIDs lists the generated ID of each attached agent, once per
+	// binding.
+	ClientIDs []string `json:"clientIds,omitempty"`
 }
 
 // Registry owns all sessions until Open returns. Counts include initialization
@@ -48,7 +52,12 @@ type Registry struct {
 	closed       bool
 	generation   uint64
 	initializing chan struct{}
+	ready        func(projectID string)
 }
+
+// OnReady sets a function that runs once for each session whose workspace
+// has loaded. Set it before the first Open. It must not call the registry.
+func (r *Registry) OnReady(ready func(projectID string)) { r.ready = ready }
 
 func New(backend Backend, limits manager.Options, logger *slog.Logger) (*Registry, error) {
 	if backend == nil || limits.MaxContexts < 1 || limits.MaxInitializations < 1 || limits.MaxPending < 1 || limits.MaxPendingPerClient < 1 || limits.MaxQueuedBytes < 1 || limits.MaxResultBytes < 1 || limits.RequestTimeout <= 0 || limits.InitializationTimeout <= 0 || limits.CloseTimeout <= 0 || limits.PollInterval <= 0 {
@@ -171,6 +180,10 @@ func (r *Registry) List() []Info {
 		s.mu.Lock()
 		info := s.info
 		info.Clients = len(s.bindings)
+		for binding := range s.bindings {
+			info.ClientIDs = append(info.ClientIDs, binding.clientID)
+		}
+		slices.Sort(info.ClientIDs)
 		s.mu.Unlock()
 		result = append(result, info)
 	}

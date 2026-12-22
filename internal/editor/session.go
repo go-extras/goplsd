@@ -119,6 +119,14 @@ func (s *session) identity() contract.Identity {
 	return s.info.Identity
 }
 func (s *session) failure(code contract.Code, err error) error { return fail(code, s.identity(), err) }
+
+// ErrProtocol marks an error that the editor's own messages caused. It says
+// nothing about the workspace.
+var ErrProtocol = errors.New("invalid editor message")
+
+func (s *session) protocolFailure(err error) error {
+	return s.failure(contract.CodeInvalidConfiguration, errors.Join(ErrProtocol, err))
+}
 func (s *session) closeTransports() error {
 	s.mu.Lock()
 	up := s.upstream
@@ -230,7 +238,7 @@ func (s *session) start(ctx context.Context) error {
 		return errors.Join(scanErr, err)
 	}
 	if message.Method != "initialize" || len(message.ID) == 0 {
-		return errors.Join(scanErr, s.failure(contract.CodeInvalidConfiguration, errors.New("first LSP request must initialize")))
+		return errors.Join(scanErr, s.protocolFailure(errors.New("first LSP request must initialize")))
 	}
 	if scanErr != nil {
 		return s.refuseInitialize(message.ID, scanErr)
@@ -247,7 +255,7 @@ func (s *session) forwardInitialize(ctx context.Context, message envelope) error
 	if err := s.prepareInitialize(&message); err != nil {
 		if _, typed := errors.AsType[*contract.Error](err); !typed {
 			// Untyped errors come from decoding the editor's parameters.
-			err = s.failure(contract.CodeInvalidConfiguration, err)
+			err = s.protocolFailure(err)
 		}
 		return err
 	}
@@ -637,7 +645,7 @@ func (s *session) readDown() error {
 			return err
 		}
 		if !validClientKind(message) {
-			return s.failure(contract.CodeInvalidConfiguration, errors.New("LSP request/notification kind does not match method"))
+			return s.protocolFailure(errors.New("LSP request/notification kind does not match method"))
 		}
 		if message.Method == "" {
 			s.mu.Lock()
@@ -645,7 +653,7 @@ func (s *session) readDown() error {
 			delete(s.callbacks, message.key)
 			s.mu.Unlock()
 			if !ok {
-				return s.failure(contract.CodeInvalidConfiguration, errors.New("response does not belong to this editor"))
+				return s.protocolFailure(errors.New("response does not belong to this editor"))
 			}
 			if callback.method == "workspace/configuration" && len(message.Error) == 0 {
 				if err := s.prepareConfiguration(&message); err != nil {
@@ -741,7 +749,7 @@ func (s *session) admitRequest(message envelope) (bool, error) {
 	s.mu.Unlock()
 	switch {
 	case queued || sent:
-		return false, s.failure(contract.CodeInvalidConfiguration, errors.New("duplicate active LSP request ID"))
+		return false, s.protocolFailure(errors.New("duplicate active LSP request ID"))
 	case full:
 		raw, err := marshalFrame(map[string]any{"jsonrpc": "2.0", "id": message.ID, "error": fail(contract.CodeOverloaded, s.identity(), nil).LSPError()})
 		if err != nil {
@@ -860,7 +868,7 @@ func (s *session) dispatch(startup context.Context) error {
 func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 	message := q.message
 	if !validClientKind(message) {
-		return s.failure(contract.CodeInvalidConfiguration, errors.New("LSP request/notification kind does not match method"))
+		return s.protocolFailure(errors.New("LSP request/notification kind does not match method"))
 	}
 	// Responses and cancellations bypass the semantic lane so a blocked native
 	// request cannot prevent the editor from answering its callback or cancelling.
@@ -896,7 +904,7 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 	s.mu.Unlock()
 	if message.Method == "initialized" {
 		if state != "initializing" || len(initResult) == 0 {
-			return s.failure(contract.CodeInvalidConfiguration, nil)
+			return s.protocolFailure(nil)
 		}
 		if err := s.writeUp(ctx, q.raw); err != nil {
 			return err
@@ -910,7 +918,12 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 		s.mu.Lock()
 		s.info.State = "ready"
 		s.mu.Unlock()
-		s.readyOnce.Do(func() { close(s.ready) })
+		s.readyOnce.Do(func() {
+			close(s.ready)
+			if s.registry.ready != nil {
+				s.registry.ready(s.spec.ProjectID)
+			}
+		})
 		return nil
 	}
 	if state != "ready" {

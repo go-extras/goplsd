@@ -108,6 +108,7 @@ func (s *Service) attach(ctx context.Context, selection bridge.Selection, client
 		return nil, err
 	}
 	if specErr != nil {
+		s.manager.RecordFailure(resolved.ProjectID, specErr)
 		return nil, specErr
 	}
 	// A cold build for a cgo profile can outlast an ordinary
@@ -208,6 +209,9 @@ func (s *Service) resolveForAttach(ctx context.Context, selection bridge.Selecti
 	resolved, err := s.resolveTarget(ctx, selection, *target)
 	if err != nil || resolved == nil {
 		unlock()
+		// No context exists yet, so nothing else would show why the
+		// project cannot be opened.
+		s.manager.RecordFailure(target.project.ID, err)
 		return nil, nil, err
 	}
 	if resolutionScope(resolved.ProjectID, resolved.Root, resolved.Profile.Name) != key {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 )
@@ -88,6 +89,13 @@ func (t *sourceTree) read(ctx context.Context, f *os.File, fd int, dir *unix.Sta
 		}
 	}
 	return false
+}
+
+// The separate, optional checkout inventory has tighter limits than the
+// metadata walk. Readers reserve entries and bytes before opening a file.
+type sourceInventoryBudget struct {
+	entries, bytes atomic.Int64
+	workspace      bool
 }
 
 // record binds names in the checkout to the file data observed through

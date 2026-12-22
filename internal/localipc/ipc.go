@@ -70,11 +70,12 @@ func (l *Listener) Close() error {
 
 // Dial verifies owner-only path access before connecting and checks peer UID on
 // platforms that expose it. The application must still perform its handshake.
+// A missing directory stays missing: only its owner creates it.
 func Dial(ctx context.Context, path string) (net.Conn, error) {
 	if !filepath.IsAbs(path) {
 		return nil, pathError(nil)
 	}
-	if err := Prepare(filepath.Dir(path)); err != nil {
+	if err := verify(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	if err := checkSocket(path); err != nil {

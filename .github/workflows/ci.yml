@@ -88,6 +88,10 @@ jobs:
             tools/versions.env
       - name: Check formatting and all linters
         run: make fmt-check lint
+      - name: Check the files for macOS and Windows
+        run: |
+          GOOS=darwin make lint
+          GOOS=windows make lint
       - name: Check module tidiness
         run: make mod-check
       - name: Check the gopls fork and x/tools pins

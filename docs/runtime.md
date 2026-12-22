@@ -967,6 +967,26 @@ Context state, generation, epoch, lease/request counts, freshness, queues,
 watch registrations, configured budgets and recent removal events are distinct
 from process state. A live PID alone never means ready.
 
+The [live dashboard](dashboard.md) draws the same status as a local web page.
+
+`startedAt` and `sampledAt` date the reply. `processes` separates the daemon,
+private backends and the Go and Git commands running at that moment. It
+reports CPU time, memory, open files and the daemon's own file limit.
+A null value means that the platform does not report it. `memoryKind` names the
+measurement: `footprint` and `resident` count physical memory on macOS and Linux.
+`private` on Windows counts committed private memory, which may not all be in
+physical memory. All projects share the daemon, so nothing here belongs to a
+single project.
+`system` holds the file table of the whole computer.
+
+`worktrees` names the checkout, branch and profile behind each context ID. A
+context reports its request count, client IDs, the times of its last analysis
+and failure, and that failure. `manager.projects` keeps the last outcome of a
+project after its context is gone, and of one that failed before it had a
+context. Reading the status does not extend an idle period. A support bundle
+omits worktree names and branches, except with `--include-paths`. Check them
+before you share that bundle.
+
 The `index` section counts resident profile groups, checkouts, snapshots,
 package artifact entries, replacement handoffs, and occupied engine slots.
 It also totals metadata commands, verified metadata matches, artifact hits,
@@ -1002,7 +1022,10 @@ and scalar counters, without per-project/request label cardinality.
 Broker and LSP use private owner-checked pathname sockets. Raw native MCP is
 still loopback TCP but requires a random per-epoch bearer, read from a private
 owned credential file. Every route authenticates before serving SSE or POST.
-No token is placed in a URL or ordinary log. Debug listeners are disabled.
+No token is placed in a URL or ordinary log. The optional dashboard is a
+separate process with its own [access rules](dashboard.md#access-and-privacy);
+its link carries a one-time code in the fragment, never a token. Debug
+listeners are disabled.
 Same-user authentication does not sandbox code against a compromised process
 running as that user, and this is not a remote multi-tenant service.
 

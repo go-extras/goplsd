@@ -380,6 +380,9 @@ func (c *compilerCall) runObserved(ctx context.Context, config compilerConfig, s
 		if err != nil {
 			return compilerFailure(stderr)
 		}
+		if c.appleAssembly(config.Command) && inputs.processed != nil && !inputs.directives {
+			c.Assembly.NoAssemblyInputs = true
+		}
 	} else {
 		status = compilerExit(c.command(ctx, config.Command, flags), bytes.NewReader(c.Input), stdout, stderr)
 	}
