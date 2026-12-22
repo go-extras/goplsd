@@ -34,6 +34,9 @@ func classifyPackageLoad(detail string) contract.Code {
 	switch {
 	case strings.Contains(detail, "go: updates to go.sum needed, but go.sum is part of the overlay"):
 		return contract.CodeWorkspaceChecksumMissing
+	case strings.Contains(detail, " requires go >= ") && strings.Contains(detail, "gotoolchain=local)"):
+		// The frozen launcher cannot switch to the declared toolchain.
+		return contract.CodeToolchainUnavailable
 	case strings.Contains(detail, "failed to initialize build cache"),
 		strings.Contains(detail, "could not create module cache"),
 		strings.Contains(detail, "gocache is disabled"),
