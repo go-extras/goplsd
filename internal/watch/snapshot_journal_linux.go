@@ -27,10 +27,6 @@ const snapshotDirectoryMask = unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_CRE
 	unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_UNMOUNT | unix.IN_DONT_FOLLOW |
 	unix.IN_EXCL_UNLINK | unix.IN_ONLYDIR
 
-const snapshotFileMask = unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_DELETE_SELF |
-	unix.IN_MODIFY | unix.IN_MOVE_SELF | unix.IN_OPEN | unix.IN_UNMOUNT |
-	unix.IN_DONT_FOLLOW | unix.IN_EXCL_UNLINK
-
 type platformSnapshotJournal struct {
 	setup   *journalSetup
 	mu      sync.Mutex
@@ -44,7 +40,6 @@ type platformSnapshotJournal struct {
 	maximum    int
 	roots      map[string]rootBinding
 	watched    map[string]int32
-	proofs     map[int32]snapshotFileProof
 	// downloads holds the module cache download directories whose only
 	// tracked entries are .ziphash and .partial files. filtered marks their
 	// watches while no other use needs every entry. A watch that any use
@@ -81,6 +76,42 @@ type snapshotFileProof struct {
 type journalSetup struct {
 	retryAfter time.Time
 	install    func(int, string, uint32) (int, error)
+	files      func(int, func()) *fanotifyFileJournal
+	mark       func(int, uint, uint64, int, string) error
+	// declined is the reason why the system did not support a journal at
+	// the last attempt.
+	declined string
+}
+
+func (setup *journalSetup) fullScans() string { return setup.declined }
+
+// backOff declines a journal for a minute. Its next attempt would install and
+// discard thousands of watches or marks again.
+func (setup *journalSetup) backOff(reason string) {
+	setup.declined, setup.retryAfter = reason, time.Now().Add(time.Minute)
+}
+
+// markFiles returns the file half of a journal, or nil without fanotify inode
+// marks. Containers often deny them, and some filesystems and older kernels do
+// not have them. An inotify watch per file is no substitute. Reading a file to
+// verify it queues an event in every other journal of the same checkout, so
+// two journals keep invalidating each other, and a few large checkouts use up
+// the watch limit of the user.
+func (setup *journalSetup) markFiles(options Options, idle func()) *fanotifyFileJournal {
+	files := setup.files(options.MaxFiles, idle)
+	if files == nil {
+		setup.declined = FullScansNoFileEvents
+		return nil
+	}
+	files.mark = setup.mark
+	for _, binding := range options.bindings {
+		if !files.supports(binding.physical) {
+			setup.declined = FullScansNoFileEvents
+			_ = files.close() //nolint:errcheck // The new journal holds no marks yet.
+			return nil
+		}
+	}
+	return files
 }
 
 func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
@@ -89,8 +120,15 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 	if time.Now().Before(setup.retryAfter) {
 		return nil
 	}
+	setup.declined = ""
 	if setup.install == nil {
 		setup.install = unix.InotifyAddWatch
+	}
+	if setup.files == nil {
+		setup.files = newFanotifyFileJournal
+	}
+	if setup.mark == nil {
+		setup.mark = unix.FanotifyMark
 	}
 	// Only the explicit poll in current may consume this descriptor's mount event.
 	mountFD, err := unix.Open("/proc/self/mountinfo", unix.O_RDONLY|unix.O_CLOEXEC, 0)
@@ -109,6 +147,7 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 	}
 	for path, binding := range options.bindings {
 		if filepath.Clean(path) != filepath.Clean(binding.physical) || !snapshotJournalFilesystem(binding.physical) {
+			setup.declined = FullScansFilesystem
 			return nil
 		}
 	}
@@ -129,17 +168,11 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 		return nil
 	}
 	journal := &platformSnapshotJournal{setup: setup, fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
-		proofs: make(map[int32]snapshotFileProof), downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory),
-		widened: make(map[int32]bool)}
-	if files := newFanotifyFileJournal(options.MaxFiles, journal.settleIdleOpens); files != nil {
-		journal.files = files
-		for _, binding := range options.bindings {
-			if !files.supports(binding.physical) {
-				_ = files.close() //nolint:errcheck // Unsupported FID roots use the inotify fallback.
-				journal.files = nil
-				break
-			}
-		}
+		downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory), widened: make(map[int32]bool)}
+	journal.files = setup.markFiles(options, journal.settleIdleOpens)
+	if journal.files == nil {
+		_ = journal.close() //nolint:errcheck // The new inotify descriptor holds no watches yet.
+		return nil
 	}
 	for _, binding := range options.bindings {
 		path := filepath.Clean(binding.physical)
@@ -240,7 +273,7 @@ func (j *platformSnapshotJournal) watchDirectoryAs(path string, download bool) {
 		j.invalidate()
 		return
 	}
-	watch, watched := j.addWatch(path, path, snapshotDirectoryMask)
+	watch, watched := j.addWatch(path)
 	if !watched {
 		return
 	}
@@ -334,25 +367,18 @@ func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root
 		j.invalidate()
 		return failure(contract.CodeNotReady, err)
 	}
-	// Resolve the watch through the leased descriptor. The original path can
-	// move while the watch is installed, even when it later names this file again.
-	if j.files != nil {
-		j.mu.Lock()
-		if !j.dirty && !j.closed && !j.files.add(ctx, file, path, leased, fingerprint) {
-			j.dirty = true
-		}
-		j.mu.Unlock()
-	} else {
-		target := "/proc/self/fd/" + strconv.FormatUint(uint64(file.Fd()), 10)
-		watch, watched := j.addWatch(path, target, snapshotFileMask&^unix.IN_DONT_FOLLOW)
-		if watched {
-			j.mu.Lock()
-			if !j.dirty && !j.closed {
-				j.proofs[watch] = snapshotFileProof{path: path, info: leased, fingerprint: fingerprint}
-			}
-			j.mu.Unlock()
+	// Mark the file through the leased descriptor. The original path can move
+	// in the meantime, even when it later names this file again.
+	j.mu.Lock()
+	if !j.dirty && !j.closed && !j.files.add(ctx, file, path, leased, fingerprint) {
+		j.dirty = true
+		if refused := j.files.refused; errors.Is(refused, unix.ENOSPC) {
+			j.setup.backOff(FullScansWatchLimit)
+		} else if refused != nil {
+			j.setup.backOff(FullScansNoFileEvents)
 		}
 	}
+	j.mu.Unlock()
 	after, afterErr := parent.Lstat(name)
 	if afterErr != nil || !sameSnapshotFile(leased, after) || !snapshotReadLeaseCurrent(file) {
 		j.invalidate()
@@ -381,7 +407,7 @@ func sameSnapshotFile(left, right fs.FileInfo) bool {
 	return os.SameFile(left, right) && left.Mode() == right.Mode() && left.Size() == right.Size() && left.ModTime().Equal(right.ModTime())
 }
 
-func (j *platformSnapshotJournal) addWatch(path, target string, mask uint32) (int32, bool) {
+func (j *platformSnapshotJournal) addWatch(path string) (int32, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.dirty || j.closed {
@@ -395,10 +421,10 @@ func (j *platformSnapshotJournal) addWatch(path, target string, mask uint32) (in
 		j.dirty = true
 		return 0, false
 	}
-	watch, err := j.setup.install(j.fd, target, mask)
+	watch, err := j.setup.install(j.fd, path, snapshotDirectoryMask)
 	if err != nil {
 		if errors.Is(err, unix.ENOSPC) {
-			j.setup.retryAfter = time.Now().Add(time.Minute)
+			j.setup.backOff(FullScansWatchLimit)
 		}
 		j.dirty = true
 		return 0, false
@@ -482,69 +508,61 @@ func (j *platformSnapshotJournal) currentLocked(ctx context.Context, waitForPeer
 			}
 		}
 	}
-	opens, changed, err := j.drainEvents(ctx, edit)
-	if changed || err != nil {
+	if changed, err := j.drain(ctx, edit); changed || err != nil {
 		return false, err
 	}
 	if edit != nil && edit.name != "" {
-		if len(opens) != 0 || !j.refreshFile(ctx, edit) {
+		if !j.refreshFile(ctx, edit) {
 			return false, nil
 		}
 		// Check the directory again after reading the file. The ordinary
 		// file checks below also cover every open queued during the read.
-		opens, changed, err = j.drain(ctx)
-		if changed || err != nil {
+		if changed, err := j.drain(ctx, nil); changed || err != nil {
 			return false, err
 		}
 	}
-	if j.files != nil {
-		pending, changed, err := j.files.pending(ctx)
-		if err != nil || changed || len(opens) != 0 {
-			return false, err
-		}
-		if !pending {
-			return true, nil
-		}
-		if waitForPeers {
-			if !j.files.beginRevalidation(ctx) {
-				return false, ctx.Err()
-			}
-		} else if wait, reserved := j.files.reserveRevalidation(); !reserved {
-			return false, nil
-		} else if wait != nil {
-			deferred = true
-			return false, nil
-		}
-		defer j.files.endRevalidation()
-		// Take the remaining opens and any events queued during the wait.
-		// Even when a peer proved every open, recheck directories below.
-		fileOpens, changed, err := j.files.drain(ctx, nil)
-		if err != nil || changed {
-			return false, err
-		}
-		var leased []leasedSnapshotFile
-		verify := func(ctx context.Context, proof snapshotFileProof) (*os.File, error) {
-			file, err := j.verifyOpenedFile(ctx, proof)
-			if file != nil {
-				leased = append(leased, leasedSnapshotFile{file: file, proof: proof})
-			}
-			return file, err
-		}
-		current, err := revalidateSnapshotOpens(ctx, fileOpens, j.files.proofs, verify, func() (map[fanotifyFileKey]int, bool, error) {
-			opens, changed, err := j.files.drain(ctx, leased)
-			leased = leased[:0]
-			return opens, changed, err
-		})
-		if err != nil || !current {
-			return false, err
-		}
-		_, changed, err = j.drain(ctx)
-		return !changed && err == nil, err
+	pending, changed, err := j.files.pending(ctx)
+	if err != nil || changed {
+		return false, err
 	}
-	if len(opens) == 0 {
+	if !pending {
 		return true, nil
 	}
-	return revalidateSnapshotOpens(ctx, opens, j.proofs, j.verifyOpenedFile, func() (map[int32]int, bool, error) { return j.drain(ctx) })
+	if waitForPeers {
+		if !j.files.beginRevalidation(ctx) {
+			return false, ctx.Err()
+		}
+	} else if wait, reserved := j.files.reserveRevalidation(); !reserved {
+		return false, nil
+	} else if wait != nil {
+		deferred = true
+		return false, nil
+	}
+	defer j.files.endRevalidation()
+	// Take the remaining opens and any events queued during the wait.
+	// Even when a peer proved every open, recheck directories below.
+	opens, changed, err := j.files.drain(ctx, nil)
+	if err != nil || changed {
+		return false, err
+	}
+	var leased []leasedSnapshotFile
+	verify := func(ctx context.Context, proof snapshotFileProof) (*os.File, error) {
+		file, err := j.verifyOpenedFile(ctx, proof)
+		if file != nil {
+			leased = append(leased, leasedSnapshotFile{file: file, proof: proof})
+		}
+		return file, err
+	}
+	unchanged, err := revalidateSnapshotOpens(ctx, opens, j.files.proofs, verify, func() (map[fanotifyFileKey]int, bool, error) {
+		opens, changed, err := j.files.drain(ctx, leased)
+		leased = leased[:0]
+		return opens, changed, err
+	})
+	if err != nil || !unchanged {
+		return false, err
+	}
+	changed, err = j.drain(ctx, nil)
+	return !changed && err == nil, err
 }
 
 // mountsCurrent reports whether no mount that matters to the roots changed.
@@ -691,20 +709,13 @@ func revalidateSnapshotOpens[K comparable](ctx context.Context, opens map[K]int,
 	return revalidateSnapshotOpenBatches(ctx, opens, proofs, verify, snapshotReadLeaseCurrent, drain)
 }
 
-// drain distinguishes definite content/topology events from IN_OPEN. Inotify
-// does not expose an open's access mode, so an open without a write event is
-// revalidated below rather than invalidating the entire snapshot. A writer
-// either conflicts with the short read lease, emits a definite event, or
-// changes the exact content proof.
-func (j *platformSnapshotJournal) drain(ctx context.Context) (map[int32]int, bool, error) {
-	return j.drainEvents(ctx, nil)
-}
-
-func (j *platformSnapshotJournal) drainEvents(ctx context.Context, edit *journalWrite) (map[int32]int, bool, error) {
-	opens := make(map[int32]int)
+// drain reads the queued directory events and reports whether one of them
+// changes the snapshot. It accepts the one file write that edit is prepared
+// to read again.
+func (j *platformSnapshotJournal) drain(ctx context.Context, edit *journalWrite) (bool, error) {
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return false, err
 		}
 		count, err := unix.Read(j.fd, j.buffer[:])
 		switch {
@@ -714,28 +725,25 @@ func (j *platformSnapshotJournal) drainEvents(ctx context.Context, edit *journal
 				watch := int32(binary.NativeEndian.Uint32(j.buffer[offset : offset+4]))
 				mask := binary.NativeEndian.Uint32(j.buffer[offset+4 : offset+8])
 				length := int(binary.NativeEndian.Uint32(j.buffer[offset+12 : offset+16]))
-				if mask&^uint32(unix.IN_OPEN) != 0 {
-					directory, filtered := j.filtered[watch]
-					if (filtered || edit != nil) && offset+unix.SizeofInotifyEvent+length <= count {
-						name := strings.TrimRight(string(j.buffer[offset+unix.SizeofInotifyEvent:offset+unix.SizeofInotifyEvent+length]), "\x00")
-						if (filtered && transientDownload(directory, mask, name)) || (edit != nil && edit.accept(watch, mask, name)) {
-							offset += unix.SizeofInotifyEvent + length
-							continue
-						}
-					}
-					return opens, true, nil
+				offset += unix.SizeofInotifyEvent
+				if offset+length > count {
+					return true, nil
 				}
-				opens[watch]++
-				offset += unix.SizeofInotifyEvent + length
+				name := strings.TrimRight(string(j.buffer[offset:offset+length]), "\x00")
+				offset += length
+				directory, filtered := j.filtered[watch]
+				if (!filtered || !transientDownload(directory, mask, name)) && (edit == nil || !edit.accept(watch, mask, name)) {
+					return true, nil
+				}
 			}
 		case err == nil:
 			continue
 		case errors.Is(err, unix.EINTR):
 			continue
 		case errors.Is(err, unix.EAGAIN), errors.Is(err, unix.EWOULDBLOCK):
-			return opens, false, nil
+			return false, nil
 		default:
-			return nil, false, err
+			return false, err
 		}
 	}
 }

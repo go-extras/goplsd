@@ -3307,6 +3307,10 @@ the root or a nested directory. It verifies detection of edits and
 membership changes throughout the one-minute retry delay, followed by
 recovery. Only watch installation backs off. A missing path and an
 unrelated observation still get an immediate attempt.
+`TestRefusedFileMarksLeaveNoJournal` does the same for a refused fanotify
+mark, and `TestDeniedFanotifyInstallsNoWatches` checks that a system without
+fanotify installs no watches at all. The journal tests skip on such a system.
+Set `GOPLSD_TEST_REQUIRE_FANOTIFY=1` to make them fail instead.
 
 The Linux file journals share a fanotify group. Journals that track at
 least one common file take turns revalidating pending opens so they can

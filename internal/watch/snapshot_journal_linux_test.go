@@ -27,7 +27,7 @@ func TestSnapshotJournalRejectsReplacedRootAncestor(t *testing.T) {
 		t.Fatal(err)
 	}
 	if journal == nil {
-		if snapshotJournalFilesystem(root) {
+		if journalSupported(t, root) {
 			t.Fatal("snapshot journal setup failed on a claimed supported filesystem")
 		}
 		t.Skip("filesystem does not support the snapshot journal")
@@ -61,7 +61,7 @@ func TestSnapshotJournalRejectsNewNestedGoCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if journal == nil {
-		if snapshotJournalFilesystem(root) {
+		if journalSupported(t, root) {
 			t.Fatal("snapshot journal setup failed on a claimed supported filesystem")
 		}
 		t.Skip("filesystem does not support the snapshot journal")
@@ -100,7 +100,7 @@ func TestSnapshotJournalRejectsChangeBeforeFileWatch(t *testing.T) {
 	}
 	journal := new(journalSetup).open(pinned)
 	if journal == nil {
-		if snapshotJournalFilesystem(root) {
+		if journalSupported(t, root) {
 			t.Fatal("snapshot journal setup failed on a claimed supported filesystem")
 		}
 		t.Skip("filesystem does not support the snapshot journal")
@@ -153,7 +153,7 @@ func trackedSnapshotFile(t *testing.T) (string, Snapshot, *SnapshotJournal) {
 		t.Fatal(err)
 	}
 	if journal == nil {
-		if snapshotJournalFilesystem(root) {
+		if journalSupported(t, root) {
 			t.Fatal("snapshot journal setup failed on a claimed supported filesystem")
 		}
 		t.Skip("filesystem does not support the snapshot journal")
@@ -374,7 +374,7 @@ func TestSnapshotObservationCachesOnlyCurrentJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	if scans.Load() != 1 {
-		if snapshotJournalFilesystem(root) {
+		if journalSupported(t, root) {
 			t.Fatal("snapshot observation did not retain a journal on a claimed supported filesystem")
 		}
 		t.Skip("filesystem does not support a retained snapshot journal")
@@ -444,7 +444,7 @@ func TestSnapshotObservationRevalidatesManyReadOnlyOpensWithoutRescan(t *testing
 	}
 	observe("first observation", 1, false)
 	if _, err := observer.Observe(t.Context()); err != nil || scans.Load() != 1 {
-		if snapshotJournalFilesystem(root) {
+		if journalSupported(t, root) {
 			t.Fatalf("snapshot observation did not retain a journal on a claimed supported filesystem: %v", err)
 		}
 		t.Skip("filesystem does not support a retained snapshot journal")
@@ -524,7 +524,7 @@ func TestSnapshotJournalCoversLinks(t *testing.T) {
 				t.Fatalf("inventory did not follow the links: %+v", snapshot.Entries)
 			}
 			if journal == nil {
-				if snapshotJournalFilesystem(root) {
+				if journalSupported(t, root) {
 					t.Fatal("links cost the journal on a claimed supported filesystem")
 				}
 				t.Skip("filesystem does not support the snapshot journal")

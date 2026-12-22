@@ -30,6 +30,7 @@ import (
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/semanticindex"
 	"github.com/go-extras/goplsd/internal/supervisor"
+	"github.com/go-extras/goplsd/internal/testdir"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -87,7 +88,7 @@ func newEditorFixtureDirs(t *testing.T) *editorFixtureDirs {
 	parent, err := filepath.EvalSymlinks(os.TempDir())
 	c.Assert(err, qt.IsNil)
 	runtimeDir := filepath.Join(parent, "gde-"+rand.Text()[:12])
-	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
+	t.Cleanup(func() { c.Check(testdir.Remove(runtimeDir), qt.IsNil) })
 	return &editorFixtureDirs{runtime: runtimeDir, config: filepath.Join(t.TempDir(), "config"), root: t.TempDir(), sentinel: t.TempDir()}
 }
 

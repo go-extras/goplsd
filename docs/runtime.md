@@ -520,11 +520,27 @@ symbolic link, the journal also watches every directory that the link passes. A
 link that leaves the checkout's read roots ends the journal. The
 public journal only proves the absence of changes.
 
-If Linux reports an exhausted inotify watch quota during installation,
-the broker discards the incomplete journal. For one minute that observation
-uses the portable file checks on every poll and request. The next check
-after the minute tries to install watches again. Other observations can
-still establish or use their own journals.
+If Linux reports an exhausted quota of inotify watches or fanotify marks
+during installation, the broker discards the incomplete journal. For one
+minute that observation uses the portable file checks on every poll and
+request. The next check after the minute tries again. Other observations
+can still establish or use their own journals.
+
+The journal needs fanotify to watch the files. Docker's default seccomp
+profile denies it, and older kernels and some filesystems do not report file
+identifiers. There every request compares the metadata of the whole checkout
+with the last snapshot, which takes tens of milliseconds for a checkout of
+10,000 files. The broker does not put an inotify watch on every file
+instead. Reading a file to verify it wakes every other observer of that
+file, so two observations of one checkout would keep invalidating each
+other, and a few large checkouts would use up the watch limit of the user.
+
+`goplsd status --json` reports the reason in the `fullScans` field of a
+context: `watch-limit`, `no-file-events` or `unsupported-filesystem`. The
+field is absent while a journal is in use, and always on macOS and Windows.
+Raise `fs.inotify.max_user_watches` or `fs.fanotify.max_user_marks` for
+`watch-limit`. A container that reports `no-file-events` has to be allowed to
+call `fanotify_init`.
 
 A retained observation can also refresh one regular file of up to 1 MiB
 after an in-place save. Linux must report a single name through inotify

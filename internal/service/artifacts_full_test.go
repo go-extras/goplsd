@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/artifactstore"
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 // Only the file system failing lets the service run without the store; an
@@ -62,7 +63,7 @@ func TestServiceRunsWithoutTheStoreWhenTheFileSystemIsFull(t *testing.T) {
 	}
 	root, err := os.MkdirTemp(small, "service-")
 	c.Assert(err, qt.IsNil)
-	t.Cleanup(func() { c.Check(os.RemoveAll(root), qt.IsNil) }) // #nosec G703 -- root is the test's own temporary directory.
+	t.Cleanup(func() { c.Check(testdir.Remove(root), qt.IsNil) }) // #nosec G703 -- root is the test's own temporary directory.
 	dir := filepath.Join(root, "store")
 	c.Assert(makePrivateStoreTestDir(dir), qt.IsNil)
 	ctx := t.Context()

@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,6 +32,33 @@ type Observation[T any] struct {
 	startTimer *time.Timer
 	closed     bool
 	once       sync.Once
+	fullScans  *atomic.Pointer[string]
+}
+
+// The reasons that FullScans reports.
+const (
+	// FullScansWatchLimit: the user has no inotify watches or fanotify marks
+	// left.
+	FullScansWatchLimit = "watch-limit"
+	// FullScansNoFileEvents: fanotify cannot report changes of the files,
+	// for example because the container denies it.
+	FullScansNoFileEvents = "no-file-events"
+	// FullScansFilesystem: the checkout is on a filesystem other than ext4,
+	// XFS, Btrfs or tmpfs, or is reached through a link.
+	FullScansFilesystem = "unsupported-filesystem"
+)
+
+// FullScans says why each observation has to read the whole scope although
+// this system can report changes. It is empty when kernel events can prove
+// that nothing changed, and on systems where goplsd always scans.
+func (b *Observation[T]) FullScans() string {
+	if b == nil || b.fullScans == nil {
+		return ""
+	}
+	if reason := b.fullScans.Load(); reason != nil {
+		return *reason
+	}
+	return ""
 }
 
 func NewObservation[T any](scan func(context.Context) (T, error)) *Observation[T] {

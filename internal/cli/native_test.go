@@ -26,6 +26,7 @@ import (
 	"github.com/go-extras/goplsd/internal/lspwire"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/service"
+	"github.com/go-extras/goplsd/internal/testdir"
 	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/version"
 	"github.com/go-extras/goplsd/internal/watch"
@@ -68,7 +69,7 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 	_, err = os.Lstat(runtimeDir)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
-	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
+	t.Cleanup(func() { c.Check(testdir.Remove(runtimeDir), qt.IsNil) })
 	root := t.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte("package fixture\nfunc CLISentinel() {}\n"), 0o600), qt.IsNil)
 	goPath := os.Getenv("GO")

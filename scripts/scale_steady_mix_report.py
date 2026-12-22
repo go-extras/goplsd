@@ -131,6 +131,7 @@ def check_edit_run(row, expected, count):
     require(load_observation(row["loadAtEdits"]) and load_observation(row["loadAfterEdits"])
             and metric(row["editCPUSeconds"]), "invalid edit measurements")
     check_connected_clients(row, count)
+    expected = steady_edits.for_arm(expected, row)
     steady_edits.check_samples(steady_edits.recipe(expected["corpus"]), expected["editAnswers"], row["edits"], count)
 
 
@@ -301,7 +302,7 @@ def compare(directory, paths, revision, *, attach=None, recover=None, edits=Fals
         binding["admissionCase"] = boundary
     if edits:
         require(attach is None and recover is None and expected.get("editAnswers"), "expected a freeze with edits")
-        steady_edits.check_answers(steady_edits.recipe(frozen["corpus"]), expected["editAnswers"])
+        steady_edits.check_frozen(expected)
     if recover is not None:
         require(attach is None and recover in ("restart", "engine-kill"), "invalid recovery scenario")
         binding["fault"] = recover
@@ -430,7 +431,9 @@ def compare(directory, paths, revision, *, attach=None, recover=None, edits=Fals
         scope = "steady development mix"
         results = gates(pairs)
     statuses = {result["status"] for result in results.values()}
-    return {**binding, **inputs, "hybridCatalogs": catalogs, "scope": scope, "candidateRevision": revision,
+    oracles = ({"engineEditOracle": steady_edits.release_differences(expected)}
+               if (edits or boundary is not None) and expected.get("engineEdits") else {})
+    return {**binding, **inputs, **oracles, "hybridCatalogs": catalogs, "scope": scope, "candidateRevision": revision,
             "corpus": frozen["corpus"], "sourceRevision": expected["revision"], "profile": expected["profile"],
             "tools": expected["tools"], "maxReferenceLoad1Before": limit, "observations": observations,
             "workloadSHA256": frozen["workloadSHA256"], "seed": frozen["seed"],
