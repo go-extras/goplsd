@@ -127,7 +127,7 @@ func TestSourceListScanLifetime(t *testing.T) {
 	for range 24 {
 		group.Go(func() {
 			got, err := v.observe(t.Context(), sourceRoot{path: dir})
-			if err != nil || got != one {
+			if err != nil || got.inputs != one.inputs || got.fence != one.fence || got.files != nil {
 				t.Errorf("inconsistent observation, error %v", err)
 			}
 		})
@@ -142,5 +142,5 @@ func TestSourceListScanLifetime(t *testing.T) {
 	c.Assert(os.Rename(name, filepath.Join(dir, "y")), qt.IsNil)
 	two, err := v.observe(t.Context(), sourceRoot{path: dir})
 	c.Assert(err, qt.IsNil)
-	c.Assert(two, qt.Not(qt.Equals), one)
+	c.Assert(two.inputs, qt.Not(qt.Equals), one.inputs)
 }

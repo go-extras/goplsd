@@ -55,15 +55,23 @@ func TestEmbeddedCacheMigration(t *testing.T) {
 	copyPath := filepath.Join(dir, "installed")
 	c.Assert(os.WriteFile(path, []byte("first"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(copyPath, []byte("first"), 0o600), qt.IsNil)
-	first := binaryIdentity(path)
-	c.Assert(first, qt.Equals, binaryIdentity(copyPath))
+	var bound [][32]byte
+	bind := func(sum [32]byte) bool {
+		bound = append(bound, sum)
+		return true
+	}
+	first := binaryIdentity(path, bind)
+	c.Assert(first, qt.Equals, binaryIdentity(copyPath, bind))
 	info, err := os.Stat(path)
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(path, []byte("other"), 0o600), qt.IsNil)
 	c.Assert(os.Chtimes(path, info.ModTime(), info.ModTime()), qt.IsNil)
-	c.Assert(binaryIdentity(path), qt.Not(qt.Equals), first)
+	c.Assert(binaryIdentity(path, bind), qt.Not(qt.Equals), first)
 
 	missing := filepath.Join(dir, "missing")
-	c.Assert(binaryIdentity(missing), qt.Not(qt.Equals), binaryIdentity(missing))
-	c.Assert(binaryIdentity(""), qt.Contains, "process:")
+	c.Assert(binaryIdentity(missing, bind), qt.Not(qt.Equals), binaryIdentity(missing, bind))
+	c.Assert(binaryIdentity("", bind), qt.Contains, "process:")
+	a, b := sha256.Sum256([]byte("first")), sha256.Sum256([]byte("other"))
+	c.Assert(bound, qt.DeepEquals, [][32]byte{a, a, b})
+	c.Assert(binaryIdentity(path, func([32]byte) bool { return false }), qt.Contains, "process:")
 }
