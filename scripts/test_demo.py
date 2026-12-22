@@ -249,6 +249,11 @@ class RunTest(unittest.TestCase):
                 demo_run.Run.attach(run, {"delayMs": 0, "tree": 2, "task": {}, "first": {}}, 0)
                 self.assertEqual(written, [("ready", 2)] if correct else [])
 
+    def test_recorded_text_has_no_path_of_the_host(self):
+        run = SimpleNamespace(runtime=Path("/tmp/gd-1"), args=SimpleNamespace(work=Path.home() / "work", go=Path("/sdk/go/bin/go")))
+        text = f"/tmp/gd-1/w01 {Path.home() / 'work/modules'} /sdk/go/src {Path.home() / 'x'}"
+        self.assertEqual(demo_run.Run.private(run, text), f"RUN/w01 {Path('WORK/modules')} GOROOT/src {Path('HOME/x')}")
+
     def test_the_short_video_has_a_whole_speed(self):
         for ends, speed in (((10, 20), 1), ((150, 90), 1), ((150.1, 90), 2), ((890, 400), 6)):
             self.assertEqual(demo_run.short_speed({"arms": [{"end": end} for end in ends]}), speed)

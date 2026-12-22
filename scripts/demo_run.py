@@ -349,7 +349,10 @@ class Run:
         return outcome == "ok"
 
     def private(self, text):
-        return text.replace(str(self.runtime), "RUN").replace(str(self.args.work), "WORK")
+        """Remove the paths of this host. The recorded files can then be published as they are."""
+        for path, name in ((self.runtime, "RUN"), (self.args.work, "WORK"), (self.args.go.parent.parent, "GOROOT"), (Path.home(), "HOME")):
+            text = text.replace(str(path), name)
+        return text
 
     def query(self, task):
         client = self.clients.get(task["tree"])
@@ -457,6 +460,8 @@ class Run:
                 problems.append("the service had to be killed")
         self.trace.close()
         self.log.close()
+        log = Path(self.log.name)
+        log.write_text(self.private(log.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
         with gzip.GzipFile(self.output / "answers.json.gz", "wb", mtime=0) as target:
             target.write(json.dumps({name: json.loads(text) for name, text in sorted(self.answers.items())}, separators=(",", ":")).encode())
         remove_worktrees(self.args, self.roots, self.env)
