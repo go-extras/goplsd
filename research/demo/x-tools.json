@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "x-tools-16",
-  "title": "Reference lookups in golang/tools, one agent per worktree",
+  "title": "Sixteen worktrees of golang/tools",
   "repository": "https://github.com/golang/tools.git",
   "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
   "license": "BSD-3-Clause",

@@ -109,7 +109,7 @@ class Reduced:
         return out
 
     def growth(self):
-        """Levels at each worktree count: the last sample before the next worktree joins."""
+        """Levels at each worktree count: the last sample before the next worktree joins, or before the next stage for the last one."""
         attaches = {task["tree"]: task for task in self.plan.tasks if task["kind"] == "attach"}
         ready = {row["tree"]: row["ms"] for row in self.events if row["type"] == "ready"}
         out = []
@@ -117,7 +117,11 @@ class Reduced:
             if task["id"] not in self.begins:
                 break
             following = attaches.get(tree + 1)
-            limit = self.begins.get(following["id"]) if following else self.end["t"]
+            if following:
+                limit = self.begins.get(following["id"])
+            else:
+                later = [row["t"] for row in self.events if row["type"] == "stage" and row["t"] > self.begins[task["id"]]]
+                limit = min(later, default=self.end["t"])
             level = self.at(limit) if limit is not None else None
             out.append({"worktrees": tree, "variant": task["variant"], "firstAnswerMs": ready.get(tree),
                         "footprintBytes": level and level["footprintBytes"], "descriptors": level and level["descriptors"],

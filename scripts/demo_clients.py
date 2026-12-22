@@ -198,6 +198,8 @@ class Events(Connection):
         self.address = (target.hostname, target.port)
         self.incoming = http.client.HTTPConnection(*self.address, timeout=timeout)
         self.incoming.request("GET", target.path, headers={"Accept": "text/event-stream"})
+        # The connection gives its socket away when the reply has no end.
+        self.wire = self.incoming.sock
         self.stream = self.incoming.getresponse()
         if self.stream.status != 200:
             raise ConnectionError(f"the MCP endpoint answered {self.stream.status}")
@@ -206,7 +208,7 @@ class Events(Connection):
             raise ConnectionError("the MCP event stream has no endpoint")
         self.endpoint = data
         # The stream stays open without traffic. Calls have their own deadlines.
-        self.incoming.sock.settimeout(None)
+        self.wire.settimeout(None)
         self.outgoing = http.client.HTTPConnection(*self.address, timeout=timeout)
         self.sending = threading.Lock()
         self.reader.start()
@@ -239,10 +241,11 @@ class Events(Connection):
     def close(self):
         self.outgoing.close()
         try:
-            self.incoming.sock.shutdown(socket.SHUT_RDWR)
-        except (OSError, AttributeError):
+            self.wire.shutdown(socket.SHUT_RDWR)
+        except OSError:
             pass
         self.reader.join(10)
+        self.stream.close()
         self.incoming.close()
 
 

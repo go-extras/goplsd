@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "smoke-4",
-  "title": "Reference lookups in a generated module, one agent per worktree",
+  "title": "Four worktrees of a small module",
   "files": {
     "go.mod": "module example.com/shapes\n\ngo 1.26\n",
     "area/area.go": "// Package area computes areas.\npackage area\n\n// Square returns the area of a square.\nfunc Square(side int) int {\n\ttotal := side * side\n\treturn total\n}\n",
@@ -15,7 +15,7 @@
     {"id": "square", "file": "area/area.go", "symbol": "Square", "anchor": "func Square(side int)", "token": "Square"}
   ],
   "variants": {
-    "body": {"label": "function body", "edits": [{"file": "area/area.go", "old": "total := side * side", "new": "total := side * side // worktree {tree}"}]},
+    "body": {"label": "function body", "edits": [{"file": "area/area.go", "old": "total := side * side", "new": "total := (side * side) // worktree {tree}"}]},
     "caller": {"label": "new caller of Square", "base": "body", "edits": [{"file": "area/area.go", "old": "// Square returns", "new": "func twice(side int) int { return 2 * Square(side) }\n\n// Square returns"}]},
     "api": {"label": "exported signature", "edits": [
       {"file": "area/area.go", "old": "func Square(side int) int {", "new": "func Square(side int) int64 {"},

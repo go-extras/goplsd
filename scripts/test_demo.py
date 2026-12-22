@@ -1,0 +1,361 @@
+"""Check the plan, the judgment, the clients and the reducer of the worktree demo without a language server."""
+
+import gzip
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import queue
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+
+import demo_clients as clients
+import demo_report as report
+import demo_run
+import demo_telemetry as telemetry
+import demo_workload as workload
+
+DEMO = Path(__file__).resolve().parents[1] / "research/demo"
+
+
+def manifest(name="smoke"):
+    return json.loads((DEMO / f"{name}.json").read_text())
+
+
+def fixture(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+class PlanTest(unittest.TestCase):
+    def test_full_scenario_has_the_required_milestones(self):
+        plan = workload.Plan(manifest("x-tools"))
+        self.assertEqual(plan.trees, 16)
+        self.assertEqual([task["id"] for task in plan.tasks], list(range(1, len(plan.tasks) + 1)))
+        self.assertEqual([task["tree"] for task in plan.tasks if task["kind"] == "attach"], list(range(1, 17)))
+        self.assertEqual([task["variant"] for task in plan.tasks if task["kind"] == "edit"], ["body", "caller", "api"])
+        self.assertEqual({tree for tree, variant in plan.attached.items() if variant == "body"}, {14, 15, 16})
+        joining = next(step for step in plan.steps if step["kind"] == "background")
+        self.assertEqual((len(joining["lanes"]), joining["during"][0]["tree"]), (10, 11))
+        self.assertTrue(all(lane[0]["tree"] <= 10 for lane in joining["lanes"]))
+        last = plan.steps[-1]["lanes"]
+        self.assertEqual(len(last), 16)
+        self.assertEqual({(task["tree"], task["variant"]) for lane in last for task in lane if task["variant"] != "identical"},
+                         {(3, "caller"), (5, "api"), (14, "body"), (15, "body"), (16, "body")})
+
+    def test_an_impossible_scenario_is_refused(self):
+        def changed(steps):
+            value = manifest()
+            value["stages"] = [{"id": "s", "title": "S", "steps": [{"kind": "start"}, {"kind": "attach", "trees": [1]}, *steps]}]
+            return value
+        for name, steps in {
+            "gap": [{"kind": "attach", "trees": [3]}],
+            "twice": [{"kind": "attach", "trees": [1]}],
+            "query without a client": [{"kind": "queries", "trees": [2], "probes": "all", "repeat": 1}],
+            "edit without its base": [{"kind": "edit", "tree": 1, "variant": "caller"}],
+            "unknown step": [{"kind": "sleep"}],
+            "unknown probe": [{"kind": "queries", "trees": [1], "probes": ["other"], "repeat": 1}],
+        }.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                workload.Plan(changed(steps))
+
+    def test_frozen_answers_belong_to_the_manifest(self):
+        for path in DEMO.glob("*.expected.json"):
+            with self.subTest(path.name):
+                name = path.name.removesuffix(".expected.json")
+                record = json.loads(path.read_text())
+                self.assertEqual(record["manifestSHA256"], demo_run.digest(DEMO / f"{name}.json"))
+                self.assertEqual(record["gopls"]["version"], manifest(name)["gopls"]["version"])
+                workload.compare_scope(manifest(name), record["answers"])
+
+
+class JudgmentTest(unittest.TestCase):
+    def setUp(self):
+        self.manifest = manifest()
+        self.expected = json.loads((DEMO / "smoke.expected.json").read_text())["answers"]
+
+    def judge(self, rows, variant):
+        return workload.judge(rows, variant, "square", self.expected, self.manifest)
+
+    def test_outcomes(self):
+        before, after = self.expected["identical"]["square"], self.expected["caller"]["square"]
+        self.assertEqual(len(after), len(before) + 1)
+        self.assertEqual(self.judge(after, "caller"), "ok")
+        self.assertEqual(self.judge([row[:2] for row in reversed(after)], "caller"), "ok")
+        self.assertEqual(self.judge(before, "caller"), "stale")
+        self.assertEqual(self.judge(after, "identical"), "wrong")
+        self.assertEqual(self.judge(after[1:], "caller"), "wrong")
+        self.assertEqual(self.judge([*after, after[0]], "caller"), "wrong")
+        self.assertEqual(self.judge([], "caller"), "wrong")
+        self.assertEqual(self.judge([[None, *after[0][1:]], *after[1:]], "caller"), "foreign")
+
+    def test_text_of_the_native_tool(self):
+        text = ("The object has 2 references. Their locations are listed below\nReference 1\nLocated in the file: /w/a.go\n"
+                "The reference is located on line 5, which has content `func Square(side int) int {`\n\nReference 2\n"
+                "Located in the file: /other/b.go\nThe reference is located on line 9, which has content `Square(3)`\n\n")
+        self.assertEqual(workload.native_references(text), [("/w/a.go", 4), ("/other/b.go", 8)])
+        self.assertEqual([workload.relative(Path("/w"), path) for path, _ in workload.native_references(text)], ["a.go", None])
+        with self.assertRaises(ValueError):
+            workload.native_references(text.replace("has 2", "has 3"))
+        with self.assertRaises(ValueError):
+            workload.native_references("no references found")
+
+    def test_edits_apply_once_and_move_the_anchor(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fixture(root, self.manifest["files"])
+            probe = self.manifest["probes"][0]
+            offset, line, column = workload.point(root, probe)
+            self.assertEqual((line, column), (4, 5))
+            self.assertEqual((root / probe["file"]).read_bytes()[offset:offset + 6], b"Square")
+            self.assertEqual(workload.apply(root, self.manifest, "body", 7), [root / "area/area.go"])
+            self.assertIn("// worktree 7", (root / "area/area.go").read_text())
+            workload.apply(root, self.manifest, "caller", 7)
+            self.assertEqual(workload.point(root, probe)[1], 6)
+            with self.assertRaises(ValueError):
+                workload.apply(root, self.manifest, "body", 7)
+        self.assertEqual(workload.lineage(self.manifest, "caller"), ["identical", "body", "caller"])
+
+    def test_frozen_answers_must_show_freshness(self):
+        same = dict.fromkeys(self.expected, self.expected["identical"])
+        for answers in (same, {"identical": self.expected["identical"]}, dict(self.expected, api={"square": []})):
+            with self.assertRaises(ValueError):
+                workload.compare_scope(self.manifest, answers)
+
+
+class ClientTest(unittest.TestCase):
+    def test_pipe_client_matches_replies_and_reports_a_closed_process(self):
+        server = ("import json,sys\n"
+                  "for line in sys.stdin:\n"
+                  "    m=json.loads(line)\n"
+                  "    if m.get('method')=='die': sys.exit()\n"
+                  "    if m.get('method')=='refuse': print(json.dumps({'jsonrpc':'2.0','id':m['id'],'error':{'code':1,'message':'no'}}),flush=True)\n"
+                  "    elif m.get('method')=='quiet': pass\n"
+                  "    elif 'id' in m:\n"
+                  "        print(json.dumps({'jsonrpc':'2.0','method':'notifications/progress'}),flush=True)\n"
+                  "        print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':m['params']}),flush=True)\n")
+        client = clients.Lines([sys.executable, "-c", server], None, None, None)
+        try:
+            self.assertEqual(client.call("echo", {"a": 1}, 20)[0], {"a": 1})
+            with self.assertRaises(TimeoutError):
+                client.call("quiet", {}, .05)
+            with self.assertRaises(clients.ToolRefused):
+                client.call("refuse", {}, 20)
+            with self.assertRaises(ConnectionError):
+                client.call("die", {}, 20)
+            with self.assertRaises(ConnectionError):
+                client.call("echo", {}, 20)
+        finally:
+            client.close()
+
+    def test_event_stream_client(self):
+        events = queue.Queue()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b"event: endpoint\ndata: /sessions/1?sessionid=x\n\n")
+                self.wfile.flush()
+                while (message := events.get()) is not None:
+                    self.wfile.write(b"event: message\ndata: " + json.dumps(message).encode() + b"\n\n")
+                    self.wfile.flush()
+
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.server.paths.append(self.path)
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                if "id" in message:
+                    events.put({"jsonrpc": "2.0", "id": message["id"], "result": {"method": message["method"]}})
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            server.paths, server.daemon_threads = [], True
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            client = clients.Events(f"http://127.0.0.1:{server.server_port}/sessions/1", 20)
+            try:
+                client.initialize_mcp(20)
+                self.assertEqual(client.call("tools/list", {}, 20)[0], {"method": "tools/list"})
+                self.assertEqual(server.paths, ["/sessions/1?sessionid=x"] * 3)
+            finally:
+                client.close()
+                events.put(None)
+                server.shutdown()
+
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs Unix sockets")
+    def test_editor_session_answers_the_server_and_waits_for_its_view(self):
+        with tempfile.TemporaryDirectory(prefix="gd-") as temporary:
+            path, seen = Path(temporary) / "s", []
+            listener = socket.socket(socket.AF_UNIX)
+            listener.bind(str(path))
+            listener.listen()
+
+            def frame(message):
+                data = json.dumps(message).encode()
+                return b"Content-Length: %d\r\n\r\n" % len(data) + data
+
+            def serve():
+                peer, _ = listener.accept()
+                with peer, peer.makefile("rb") as stream:
+                    while header := stream.readline():
+                        stream.readline()
+                        message = json.loads(stream.read(int(header.split(b":")[1])))
+                        seen.append(message.get("method", "reply"))
+                        if message.get("method") == "initialized":
+                            peer.sendall(frame({"jsonrpc": "2.0", "id": 9, "method": "workspace/configuration", "params": {"items": [{}, {}]}}))
+                        elif "method" in message and "id" in message:
+                            peer.sendall(frame({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionID": "4"}}))
+                        elif "result" in message:
+                            seen.append(message["result"])
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            editor = clients.Editor(path, 20)
+            self.assertEqual(editor.open(Path(temporary), 20), "4")
+            editor.close()
+            thread.join(20)
+            listener.close()
+            self.assertEqual(seen[:3], ["gopls/handshake", "initialize", "initialized"])
+            self.assertIn([None, None], seen)
+            self.assertIn("workspace/executeCommand", seen)
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.manifest_path, self.expected_path = DEMO / "smoke.json", DEMO / "smoke.expected.json"
+        self.expected = json.loads(self.expected_path.read_text())["answers"]
+        self.plan = workload.Plan(manifest())
+
+    def write(self, pair, arm, pace, change=None, record=None):
+        """Write a run in which every task takes the same time."""
+        directory = self.root / f"pair{pair:02}-{arm}"
+        directory.mkdir()
+        answers, events, stage = {}, [{"t": 0, "type": "run"}, {"t": 0, "type": "telemetry", "available": True}], None
+        clock, results = 0.0, {}
+        for task in self.plan.tasks:
+            if task["stage"] != stage:
+                stage = task["stage"]
+                events.append({"t": clock, "type": "stage", "stage": stage})
+            events.append({"t": clock, "type": "begin", "id": task["id"]})
+            clock = round(clock + pace, 6)
+            row = {"t": clock, "type": "result", "id": task["id"], "outcome": "ok", "ms": pace * 1000}
+            if task["kind"] == "query":
+                rows = self.expected[task["variant"]][task["probe"]]
+                name = hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16]
+                answers[name] = rows
+                row.update(count=len(rows), answer=name)
+            results[task["id"]] = row
+            if change:
+                change(task, row, answers)
+            events.append(row)
+            if task["kind"] == "attach":
+                events.append({"t": clock, "type": "ready", "tree": task["tree"], "ms": pace * 1000})
+            events.append({"t": clock, "type": "sample", "cpuSeconds": clock * 2, "footprintBytes": 1000 + task["id"], "descriptors": 10,
+                           "processes": 2, "diskReadBytes": 0, "diskWrittenBytes": int(clock * 1e6), "hostBusySeconds": clock * 3, "driverSeconds": 0})
+        failed = sum(row["outcome"] != "ok" for row in results.values())
+        events.append({"t": clock, "type": "end", "outcome": "failed" if failed else "completed", "failed": failed, "reason": None})
+        events.append({"t": clock, "type": "telemetry", "collectorSeconds": .1})
+        (directory / "trace.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+        (directory / "answers.json.gz").write_bytes(gzip.compress(json.dumps(answers).encode(), mtime=0))
+        outcomes = dict.fromkeys(workload.OUTCOMES, 0)
+        for row in results.values():
+            outcomes[row["outcome"]] += 1
+        (directory / "run.json").write_text(json.dumps({
+            "arm": arm, "manifestSHA256": demo_run.digest(self.manifest_path), "expectedSHA256": demo_run.digest(self.expected_path),
+            "traceSHA256": demo_run.digest(directory / "trace.jsonl"), "answersSHA256": demo_run.digest(directory / "answers.json.gz"),
+            "outcomes": outcomes, "host": {"model": "m"}, "go": {"version": "go1"}, "gopls": {"version": "v1"}, "goplsd": {"version": "v2"},
+            "driver": {}, **(record or {})}))
+        return directory
+
+    def series(self, paces, valid=None):
+        for number, (shared, goplsd) in enumerate(paces, 1):
+            self.write(number, report.SHARED, shared)
+            self.write(number, report.GOPLSD, goplsd)
+        pairs = valid or list(range(1, len(paces) + 1))
+        (self.root / "series.json").write_text(json.dumps({"manifest": "smoke-4", "pairs": pairs, "complete": True, "attempts": [
+            {"pair": number, "valid": number in pairs} for number in range(1, len(paces) + 1)]}))
+
+    def build(self):
+        return report.build(self.root, self.manifest_path, self.expected_path)
+
+    def test_series_keeps_invalid_attempts_and_shows_the_median_pair(self):
+        self.series([(.2, .1), (.2, .02), (.2, .04), (.2, .06)], valid=[1, 3, 4])
+        result, film = self.build()
+        self.assertEqual(result["shownPair"], 4)
+        self.assertEqual(len(result["attempts"]), 4)
+        self.assertEqual(result["ratios"]["seconds"], {"median": .3, "min": .2, "max": .5, "count": 3})
+        self.assertEqual(result["ratios"]["cpuSeconds"]["median"], .3)
+        self.assertEqual(film["summary"]["pairs"], 3)
+        self.assertEqual([arm["arm"] for arm in film["arms"]], list(report.ARMS))
+        self.assertEqual(sum(stage["tasks"] for stage in film["stages"]), film["tasks"])
+        self.assertEqual(result["outcomes"][report.GOPLSD]["ok"], 3 * len(self.plan.tasks))
+        rows = result["pairs"]["4"][report.SHARED]["growth"]
+        self.assertEqual([row["worktrees"] for row in rows], [1, 2, 3, 4])
+        joins = {task["tree"]: task["id"] for task in self.plan.tasks if task["kind"] == "attach"}
+        self.assertEqual(rows[0]["footprintBytes"], 1000 + joins[2] - 1)
+        first = film["arms"][0]["samples"][-1]
+        self.assertAlmostEqual(first["cores"], 2, places=3)
+
+    def test_a_recorded_verdict_is_judged_again(self):
+        target = next(task["id"] for task in self.plan.tasks if task.get("variant") == "caller" and task["kind"] == "query")
+
+        def stale(task, row, answers):
+            if task["id"] == target:
+                name = next(name for name, rows in answers.items() if rows == self.expected["body"]["square"])
+                row.update(answer=name, count=len(answers[name]))
+        self.write(1, report.GOPLSD, .1, stale)
+        with self.assertRaisesRegex(ValueError, "does not match its answer"):
+            report.Reduced(self.root / "pair01-goplsd", self.manifest_path, self.expected_path)
+
+        def honest(task, row, answers):
+            stale(task, row, answers)
+            if task["id"] == target:
+                row["outcome"] = "stale"
+        self.write(2, report.GOPLSD, .1, honest)
+        summary = report.Reduced(self.root / "pair02-goplsd", self.manifest_path, self.expected_path).summary()
+        self.assertEqual((summary["outcome"], summary["outcomes"]["stale"], summary["failedKinds"]), ("failed", 1, ["stale"]))
+        self.assertEqual(summary["answers"]["count"], sum(task["kind"] == "query" for task in self.plan.tasks) - 1)
+
+    def test_changed_evidence_is_refused(self):
+        self.series([(.2, .1)])
+        path = self.root / "pair01-goplsd/trace.jsonl"
+        path.write_text(path.read_text().replace('"ms": 100.0', '"ms": 10.0', 1))
+        with self.assertRaisesRegex(ValueError, "traceSHA256"):
+            self.build()
+
+    def test_runs_with_different_programs_are_refused(self):
+        self.write(1, report.SHARED, .2)
+        self.write(1, report.GOPLSD, .1, record={"goplsd": {"version": "other"}})
+        (self.root / "series.json").write_text(json.dumps({"manifest": "smoke-4", "pairs": [1], "complete": True, "attempts": [{"pair": 1}]}))
+        with self.assertRaisesRegex(ValueError, "different programs"):
+            self.build()
+
+    def test_foreign_load_excludes_the_product_and_the_driver(self):
+        directory = self.write(1, report.GOPLSD, .1)
+        self.assertAlmostEqual(demo_run.foreign_cores(directory / "trace.jsonl"), 1, places=2)
+
+    def test_percentiles_use_the_nearest_rank(self):
+        self.assertEqual([report.rank(range(1, 21), share) for share in (.5, .95, 1)], [10, 19, 20])
+        self.assertIsNone(report.rank([], .5))
+
+
+class IdleTest(unittest.TestCase):
+    def test_this_host_can_be_observed(self):
+        readings, missed = telemetry.quiet(manifest()["preflight"], .05)
+        self.assertEqual(missed, [])
+        self.assertIn("load1", readings)
+
+
+if __name__ == "__main__":
+    unittest.main()
