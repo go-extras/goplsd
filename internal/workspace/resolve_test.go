@@ -458,7 +458,7 @@ func TestExplicitToolchainAndInconsistentResolutionFailClosed(t *testing.T) {
 	r.ReadFile = originalRead
 	writeFixture(t, filepath.Join(root, "go.mod"), "module example.com/future\n\ngo 1.99.0\n")
 	_, err = r.Resolve(t.Context(), p, "", "", "backend")
-	c.Assert(code(t, err), qt.Equals, contract.CodeWorkspaceLoadFailed)
+	c.Assert(code(t, err), qt.Equals, contract.CodeToolchainUnavailable)
 }
 
 func TestUnavailableGoCacheSelectionHasItsOwnFailureCode(t *testing.T) {
@@ -539,4 +539,30 @@ func TestOfflinePrivateModuleCannotTakeTheDirectVCSRoute(t *testing.T) {
 	c.Assert(ctx.Err(), qt.IsNil)
 	_, err = os.Stat(filepath.Join(root, "go.sum"))
 	c.Assert(os.IsNotExist(err), qt.IsTrue)
+}
+
+func TestOnlyANewerDeclaredGoVersionNamesTheToolchain(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, required, selected string
+		want                     contract.Code
+	}{
+		{name: "older declaration", required: "1.26.0", selected: "go1.27.0"},
+		{name: "same declaration", required: "1.27.0", selected: "go1.27.0"},
+		{name: "newer declaration", required: "1.27.1", selected: "go1.27.0", want: contract.CodeToolchainUnavailable},
+		{name: "invalid declaration", required: "1.x", selected: "go1.27.0", want: contract.CodeWorkspaceLoadFailed},
+		{name: "invalid selection", required: "1.27.0", selected: "", want: contract.CodeWorkspaceLoadFailed},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			err := compatibleGo(test.required, test.selected)
+			if test.want == "" {
+				c.Assert(err, qt.IsNil)
+				return
+			}
+			c.Assert(code(t, err), qt.Equals, test.want)
+		})
+	}
 }
