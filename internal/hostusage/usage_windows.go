@@ -24,12 +24,15 @@ func current() Current { return Current{Process: sample(windows.CurrentProcess()
 
 func process(pid int) Process {
 	// #nosec G115 -- a process identifier is a DWORD.
-	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		return Process{MemoryKind: MemoryPrivate}
 	}
 	result := sample(handle)
-	if err := windows.CloseHandle(handle); err != nil {
+	// An exited process stays readable while any handle to it is open. Its
+	// handle is signaled then. Only a running process has a usage.
+	state, waitErr := windows.WaitForSingleObject(handle, 0)
+	if err := windows.CloseHandle(handle); err != nil || waitErr != nil || state != uint32(windows.WAIT_TIMEOUT) {
 		return Process{MemoryKind: MemoryPrivate}
 	}
 	return result
