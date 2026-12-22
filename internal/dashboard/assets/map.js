@@ -18,7 +18,8 @@ export class Seats {
   }
   sort(items, name) {
     const seat = (item) => {
-      const key = `${name}:${item.id}`;
+      // A checkout that is opened again returns to its place.
+      const key = item.checkoutId && item.mode !== "editor" ? `${name}:${item.checkoutId}:${item.mode}` : `${name}:${item.id}`;
       if (!this.order.has(key)) this.order.set(key, this.next++);
       return this.order.get(key);
     };

@@ -452,3 +452,34 @@ func TestSessionDoneWaitsForKeeperCallbackCleanup(t *testing.T) {
 		t.Fatal("completed keeper cleanup retained process ownership", owned)
 	}
 }
+
+// A backend that is not ready yet is reported as a backend, not as one of
+// the commands that the service runs.
+func TestLiveUsageKnowsAStartingBackend(t *testing.T) {
+	p := lifecyclePool(t, 1)
+	launched, release := make(chan struct{}), make(chan struct{})
+	refused := errors.New("not ready")
+	p.launchBackend = func(_ context.Context, options Options, _ SessionSpec, _ *backend.Executable, _ uint64) (*process, error) {
+		options.started(os.Getpid())
+		close(launched)
+		<-release
+		return nil, refused
+	}
+	opened := make(chan error, 1)
+	go func() {
+		_, err := p.Open(t.Context(), lifecycleSpec(p, "one"))
+		opened <- err
+	}()
+	<-launched
+	backends, _, _ := p.LiveUsage()
+	if len(backends) != 1 || backends[0].Epoch != 2 {
+		t.Errorf("starting backends: %+v", backends)
+	}
+	close(release)
+	if err := <-opened; !errors.Is(err, refused) {
+		t.Fatal(err)
+	}
+	if backends, _, _ = p.LiveUsage(); len(backends) != 0 {
+		t.Fatalf("a failed start is still reported: %+v", backends)
+	}
+}

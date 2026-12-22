@@ -82,6 +82,7 @@ type Failure struct {
 // Context is one analyzed checkout and profile, or one editor session, which
 // has its own unsaved state.
 type Context struct {
+	// ID is new when a released checkout is opened again.
 	ID string `json:"id"`
 	// CheckoutID is the same for every analysis of one checkout and profile.
 	CheckoutID string `json:"checkoutId"`
@@ -126,6 +127,8 @@ type Process struct {
 	// Count is the number of processes summed in this row.
 	Count int    `json:"count"`
 	Note  string `json:"note,omitempty"`
+	// epoch tells one backend process from the next.
+	epoch uint64
 }
 
 // Budget is a limit together with what counts against it now.
@@ -217,26 +220,30 @@ func buildView(raw json.RawMessage, includePaths bool) (*View, error) {
 		worktrees[w.ContextID] = w
 	}
 	clients := make(map[string]*Client)
-	for _, c := range s.Manager.Contexts {
-		entry := managedContext(c)
-		entry.describe(names, worktrees[c.ContextID], includePaths)
-		v.Contexts = append(v.Contexts, entry)
-		for _, id := range slices.Compact(slices.Clone(c.ClientIDs)) {
+	connect := func(contextID string, agents []string) {
+		for _, id := range agents {
 			client := clients[id]
 			if client == nil {
 				client = &Client{ID: id, Kind: "agent", Name: "Agent " + id[:min(4, len(id))]}
 				clients[id] = client
 			}
-			if !slices.Contains(client.Contexts, entry.ID) {
-				client.Contexts = append(client.Contexts, entry.ID)
+			if !slices.Contains(client.Contexts, contextID) {
+				client.Contexts = append(client.Contexts, contextID)
 			}
 		}
+	}
+	for _, c := range s.Manager.Contexts {
+		entry := managedContext(c)
+		entry.describe(names, worktrees[c.ContextID], includePaths)
+		v.Contexts = append(v.Contexts, entry)
+		connect(entry.ID, c.ClientIDs)
 	}
 	for _, info := range s.Editors {
 		entry := editorContext(info)
 		entry.describe(names, worktrees[info.ContextID], includePaths)
 		v.Contexts = append(v.Contexts, entry)
 		clients[entry.ID] = &Client{ID: entry.ID + "-client", Kind: "editor", Name: cmp.Or(info.Client, "Editor"), Contexts: []string{entry.ID}}
+		connect(entry.ID, info.ClientIDs)
 	}
 	for _, client := range clients {
 		v.Clients = append(v.Clients, *client)
@@ -262,9 +269,9 @@ func buildView(raw json.RawMessage, includePaths bool) (*View, error) {
 }
 
 func managedContext(c manager.ContextStatus) Context {
-	mode, id := modeEngine, c.ContextID
+	mode, id := modeEngine, fmt.Sprintf("%s-%d", c.ContextID, c.Instance)
 	if c.Indexed {
-		mode, id = modeIndex, c.ContextID+"-index"
+		mode = modeIndex
 	}
 	return Context{ID: id, CheckoutID: c.ContextID, ProjectID: c.ProjectID, Mode: mode, State: c.State, Phase: phase(c.State, c.Fresh),
 		Generation: c.Identity.Generation, Clients: c.Clients, Active: c.Active, Requests: &c.Requests,
@@ -385,7 +392,7 @@ func (v *View) addProcesses(s *status) {
 	daemon := s.Processes.Daemon
 	v.Processes = []Process{{Role: roleDaemon, Name: "goplsd service", Process: daemon.Process, OpenFilesLimit: daemon.OpenFilesLimit, Count: 1}}
 	for i, backend := range s.Processes.Backends {
-		v.Processes = append(v.Processes, Process{Role: roleBackend, Name: fmt.Sprintf("gopls backend %d", i+1), Process: backend.Process, Count: 1})
+		v.Processes = append(v.Processes, Process{Role: roleBackend, Name: fmt.Sprintf("gopls backend %d", i+1), Process: backend.Process, Count: 1, epoch: backend.Epoch})
 	}
 	helpers := Process{Role: roleHelpers, Name: "Go and Git commands", Note: "CPU time counts commands that have finished.",
 		CPUMillis: daemon.FinishedChildrenCPUMillis}

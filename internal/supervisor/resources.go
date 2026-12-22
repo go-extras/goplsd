@@ -59,9 +59,16 @@ func (p *Pool) LiveUsage() ([]BackendUsage, hostusage.Children, bool) {
 	result := []BackendUsage{}
 	p.mu.Lock()
 	for _, entry := range p.entries {
-		if process := entry.process; process != nil && process.cmd.Process != nil && !channelClosed(process.done) {
-			owned[process.cmd.Process.Pid] = true
-			result = append(result, BackendUsage{Epoch: process.epoch, Process: hostusage.Of(process.cmd.Process.Pid)})
+		pid, epoch := entry.startingPID, entry.epoch
+		if process := entry.process; process != nil {
+			if process.cmd.Process == nil || channelClosed(process.done) {
+				continue
+			}
+			pid, epoch = process.cmd.Process.Pid, process.epoch
+		}
+		if pid != 0 {
+			owned[pid] = true
+			result = append(result, BackendUsage{Epoch: epoch, Process: hostusage.Of(pid)})
 		}
 	}
 	p.mu.Unlock()

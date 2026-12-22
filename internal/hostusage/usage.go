@@ -81,8 +81,9 @@ func RunningChildren(skip map[int]bool) (Children, bool) {
 			continue
 		}
 		usage := process(pid)
-		// The child can exit between the listing and its sample.
-		if usage.MemoryBytes == nil && usage.OpenFiles == nil {
+		// The child can exit between the listing and its sample. A service
+		// that is out of descriptors cannot read a running child either.
+		if usage.MemoryBytes == nil && usage.OpenFiles == nil && exited(pid) {
 			continue
 		}
 		total.Running++

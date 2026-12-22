@@ -182,12 +182,20 @@ function render() {
   patch(root, content.filter(Boolean));
 }
 
+// successor finds the checkout that was opened again after the selected one
+// was released.
+function successor(view, id) {
+  const old = page.selection;
+  if (old?.id !== id || old.mode === "editor") return undefined;
+  return view.contexts.find((c) => c.checkoutId === old.checkoutId && c.mode === old.mode);
+}
+
 function resolve(kind, id) {
   const view = page.view;
   if (kind === "project") return { kind, id, projectId: id };
   if (kind === "context") {
-    const context = view.contexts.find((c) => c.id === id);
-    return context && { kind, id, projectId: context.projectId };
+    const context = view.contexts.find((c) => c.id === id) ?? successor(view, id);
+    return context && { kind, id: context.id, projectId: context.projectId, checkoutId: context.checkoutId, mode: context.mode };
   }
   return { kind, id };
 }

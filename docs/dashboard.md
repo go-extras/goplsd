@@ -131,23 +131,31 @@ index, extend an idle period or prevent an eviction.
 ## What watching costs
 
 Three clients searched a twelve-package module in two worktrees, each waiting
-0.1 seconds between requests. Blocks of 20 seconds with the view closed and
-open alternated, three of each. The table shows medians on an Apple silicon Mac.
+0.1 seconds between requests. After a warm-up, blocks with the view closed and
+open alternated: five of each for 30 seconds on Linux, and three of each for
+20 seconds on macOS. The table shows medians.
 
-| | Closed | Open |
-| --- | ---: | ---: |
-| Service, cores under load | 0.257 | 0.241 |
-| Service, cores with no requests | 0.003 | 0.005 |
-| Service, open files | 16 | 16 |
-| Request p50, ms | 112 | 124 |
-| Request p95, ms | 241 | 212 |
-| Dashboard process, cores | | 0.0025 |
-| Dashboard process, memory | | 38 MiB |
-| Dashboard process, open files | | 7 |
-| Samples per second | | 1.0 |
+| | Linux, closed | Linux, open | macOS, closed | macOS, open |
+| --- | ---: | ---: | ---: | ---: |
+| Service, cores under load | 0.131 | 0.134 | 0.257 | 0.241 |
+| Service, cores with no requests | 0.0004 | 0.0035 | 0.003 | 0.005 |
+| Service, open files | 21 | 21 | 16 | 16 |
+| Request p50, ms | 13.8 | 14.0 | 112 | 124 |
+| Request p95, ms | 16.3 | 16.7 | 241 | 212 |
+| Dashboard process, cores | | 0.0027 | | 0.0025 |
+| Dashboard process, memory | | 47 MiB | | 38 MiB |
+| Dashboard process, open files | | 7 | | 7 |
+| Samples per second | | 1.0 | | 1.0 |
 
-The Mac was busy with other work, with a load average between 11 and 53. The
-latency differences point in opposite directions and are within that noise, so
-they do not show an effect of the view. After ten more views were opened and
-closed, the service had the same number of goroutines and open files as before.
-With a view open and all clients gone, every checkout was still released.
+The Linux host was idle, with 6 cores and Ubuntu 24.04. An open view added about
+0.003 cores to the service there. The five open blocks had a median p50 0.25 ms
+above that of the closed ones, and the two ranges overlap: 13.8 to 14.1 ms
+against 13.7 to 14.2 ms.
+
+The Mac, with Apple silicon, was busy with other work and had a load average
+between 11 and 53. Its latency differences point in opposite directions and are
+within that noise, so they do not show an effect of the view.
+
+After ten more views were opened and closed, the service had the same number of
+goroutines and open files as before on both systems. With a view open and all
+clients gone, every checkout was still released.

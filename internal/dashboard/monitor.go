@@ -125,13 +125,14 @@ func (m *monitor) periodLocked(now time.Time) time.Duration {
 }
 
 func (m *monitor) releaseLocked() {
+	// The next contact wakes the monitor, also from a page in the background.
+	m.visible = time.Time{}
 	if m.history.last == nil && len(m.history.samples) == 0 && len(m.history.events) == 0 {
 		return
 	}
 	m.history = history{seq: m.history.seq + 1}
 	m.epoch = m.history.seq
 	m.connection, m.since, m.sampled = connectionStarting, m.now(), time.Time{}
-	m.visible = time.Time{}
 }
 
 func (m *monitor) sample(ctx context.Context) {

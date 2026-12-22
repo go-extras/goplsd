@@ -12,9 +12,13 @@ const verb = (n, one, many) => (n === 1 ? one : many);
 export function headline(view) {
   const total = view.projects.length;
   if (total === 0) return "No projects are registered yet.";
-  const held = view.projects.filter((p) => ["fresh", "stale"].includes(p.state)).length;
-  const loading = view.projects.filter((p) => p.state === "analyzing").length;
-  const parts = [held === 0 && loading === 0 ? `${total === 1 ? "The registered project is" : `None of the ${total} registered projects is`}${total === 1 ? " not" : ""} open right now.` : `${held} of ${plural(total, "project")} ${verb(held, "is", "are")} analyzed${loading ? `, ${loading} ${verb(loading, "is", "are")} loading` : ""}.`];
+  // A project's own state is that of its worst checkout, so count checkouts.
+  const having = (...phases) => new Set(view.contexts.filter((c) => phases.includes(c.phase)).map((c) => c.projectId));
+  const analyzed = having("fresh", "stale");
+  const held = view.projects.filter((p) => analyzed.has(p.id)).length;
+  const loading = view.projects.filter((p) => having("analyzing").has(p.id) && !analyzed.has(p.id)).length;
+  const idle = view.contexts.length === 0 ? "open" : "analyzed";
+  const parts = [held === 0 && loading === 0 ? `${total === 1 ? "The registered project is not" : `None of the ${total} registered projects is`} ${idle} right now.` : `${held} of ${plural(total, "project")} ${verb(held, "is", "are")} analyzed${loading ? `, ${loading} ${verb(loading, "is", "are")} loading` : ""}.`];
   const contexts = new Set(view.contexts.filter((c) => c.phase !== "failed").map((c) => c.checkoutId)).size;
   if (contexts > 0) {
     const engines = view.embedded ? "one engine" : "gopls backends";
@@ -100,7 +104,7 @@ export function latency(view) {
 }
 
 export function changes(events, selection, now, all) {
-  const chosen = selection ? events.filter((e) => !e.projectId || e.projectId === selection.projectId) : events;
+  const chosen = selection?.projectId ? events.filter((e) => !e.projectId || e.projectId === selection.projectId) : events;
   const shown = [...chosen].reverse().slice(0, all ? 100 : 10);
   return h("section", { key: "changes" }, h("h2", {}, "Recent changes"), h("p", { class: "lead" }, "Each was seen between two samples. Choose one to inspect that moment."),
     shown.length === 0 ? h("p", {}, "Nothing has changed since this view opened.") :

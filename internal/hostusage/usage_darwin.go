@@ -18,6 +18,7 @@ const (
 	callPIDRusage = 9
 
 	parentOnly      = 6
+	maxPIDList      = 1 << 20
 	listDescriptors = 1
 	descriptorSize  = 8
 	rusageV4        = 4
@@ -86,18 +87,25 @@ func descriptors(pid int) *uint64 {
 }
 
 func childPIDs(parent int) ([]int, bool) {
-	buffer := make([]byte, 4*1024)
-	used, ok := procInfo(callListPIDs, parentOnly, uintptr(parent), buffer, len(buffer))
-	if !ok {
-		return nil, false
-	}
-	var result []int
-	for offset := 0; offset+4 <= min(used, len(buffer)); offset += 4 {
-		if pid := binary.NativeEndian.Uint32(buffer[offset:]); pid != 0 {
-			result = append(result, int(pid))
+	// A full buffer means that the kernel left out the rest.
+	for size := 4 * 1024; size <= maxPIDList; size *= 4 {
+		buffer := make([]byte, size)
+		used, ok := procInfo(callListPIDs, parentOnly, uintptr(parent), buffer, size)
+		if !ok {
+			return nil, false
 		}
+		if used >= size {
+			continue
+		}
+		var result []int
+		for offset := 0; offset+4 <= used; offset += 4 {
+			if pid := binary.NativeEndian.Uint32(buffer[offset:]); pid != 0 {
+				result = append(result, int(pid))
+			}
+		}
+		return result, true
 	}
-	return result, true
+	return nil, false
 }
 
 func fileTable() (open, maximum *uint64) {

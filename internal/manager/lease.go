@@ -262,10 +262,14 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 				return err
 			}
 			m.mu.Lock()
+			// This confirms an earlier analysis. It counts as a new one only
+			// when it ends a failure.
+			if e.failure != nil {
+				m.recordAnalysisLocked(e)
+			}
 			e.fresh = true
 			e.failure = nil
 			e.state = "ready"
-			m.recordAnalysisLocked(e)
 			m.mu.Unlock()
 			return nil
 		}

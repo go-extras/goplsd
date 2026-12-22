@@ -233,3 +233,26 @@ func TestMonitorReportsAnOlderService(t *testing.T) {
 		c.Assert(m.update(0, true).Connection, qt.Equals, connectionOld)
 	})
 }
+
+// A page that returns in the background wakes the monitor even when the
+// service never answered and there is no history to release.
+func TestMonitorResumesForAHiddenPageAfterFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		var reads atomic.Int32
+		m := newMonitor(func(context.Context) (json.RawMessage, error) {
+			reads.Add(1)
+			return nil, errors.New("no service")
+		}, false, DefaultTiming())
+		go m.run(t.Context())
+		m.update(0, true)
+		time.Sleep(DefaultTiming().Release + time.Minute)
+		synctest.Wait()
+		before := reads.Load()
+		c.Assert(before > 0, qt.IsTrue)
+		m.update(0, false)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		c.Assert(reads.Load() > before, qt.IsTrue)
+	})
+}

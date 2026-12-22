@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"slices"
 	"sort"
 	"sync"
 
@@ -35,6 +36,9 @@ type Info struct {
 	DiskHashedBytes  int64             `json:"diskHashedBytes"`
 	DiskReusedBytes  int64             `json:"diskReusedBytes"`
 	Clients          int               `json:"clients"`
+	// ClientIDs lists the generated ID of each attached agent, once per
+	// binding.
+	ClientIDs []string `json:"clientIds,omitempty"`
 }
 
 // Registry owns all sessions until Open returns. Counts include initialization
@@ -176,6 +180,10 @@ func (r *Registry) List() []Info {
 		s.mu.Lock()
 		info := s.info
 		info.Clients = len(s.bindings)
+		for binding := range s.bindings {
+			info.ClientIDs = append(info.ClientIDs, binding.clientID)
+		}
+		slices.Sort(info.ClientIDs)
 		s.mu.Unlock()
 		result = append(result, info)
 	}

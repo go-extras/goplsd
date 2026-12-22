@@ -59,6 +59,7 @@ type entry struct {
 	active           int
 	leases           map[*Lease]struct{}
 	lastUsed         time.Time
+	instance         uint64
 	recoveryAttempts int
 	created          time.Time
 	analyzed         time.Time
@@ -89,6 +90,7 @@ type Manager struct {
 	closed                bool
 	closing               int
 	nextGeneration        uint64
+	nextInstance          uint64
 	shardUses             map[string]int
 	draining              map[string]bool
 	retiring              map[*entry]struct{}
@@ -242,7 +244,8 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 				continue
 			}
 			lifetime, stop := context.WithCancel(m.ctx)
-			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now()}
+			m.nextInstance++
+			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), instance: m.nextInstance}
 			m.entries[spec.Key] = e
 			startup := lifetime
 			if requestStartup {
@@ -1309,7 +1312,7 @@ func (m *Manager) Status() Status {
 		entries = append(entries, e)
 	}
 	for _, e := range entries {
-		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedProofAttempts: e.indexedProofs, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
+		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedProofAttempts: e.indexedProofs, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, Instance: e.instance, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
 		s.CheckoutWakeups = e.checkoutWakeups
 		s.Requests = e.requests
 		s.CreatedAt, s.AnalyzedAt, s.FailedAt = e.created, e.analyzed, e.failed

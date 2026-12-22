@@ -951,10 +951,12 @@ The [live dashboard](dashboard.md) draws the same status as a local web page.
 
 `startedAt` and `sampledAt` date the reply. `processes` separates the daemon,
 private backends and the Go and Git commands running at that moment. It
-reports CPU time, physical memory, open files and the daemon's own file limit.
+reports CPU time, memory, open files and the daemon's own file limit.
 A null value means that the platform does not report it. `memoryKind` names the
-measurement: `footprint` on macOS, `resident` on Linux and `private` on Windows. All
-projects share the daemon, so nothing here belongs to a single project.
+measurement: `footprint` and `resident` count physical memory on macOS and Linux.
+`private` on Windows counts committed private memory, which may not all be in
+physical memory. All projects share the daemon, so nothing here belongs to a
+single project.
 `system` holds the file table of the whole computer.
 
 `worktrees` names the checkout, branch and profile behind each context ID. A
@@ -962,7 +964,8 @@ context reports its request count, client IDs, the times of its last analysis
 and failure, and that failure. `manager.projects` keeps the last outcome of a
 project after its context is gone, and of one that failed before it had a
 context. Reading the status does not extend an idle period. A support bundle
-omits worktree names.
+omits worktree names and branches, except with `--include-paths`. Check them
+before you share that bundle.
 
 The `index` section counts resident profile groups, checkouts, snapshots,
 package artifact entries, replacement handoffs, and occupied engine slots.

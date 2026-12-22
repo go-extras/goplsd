@@ -8,7 +8,9 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/service"
+	"github.com/go-extras/goplsd/internal/supervisor"
 )
 
 const gapAfter = 15 * time.Second
@@ -30,7 +32,7 @@ func TestHistoryTurnsCountersIntoRates(t *testing.T) {
 	c.Assert(*sample.HelperCPU, qt.Equals, 0.0)
 	c.Assert(sample.BackendCPU, qt.IsNil)
 	c.Assert(sample.Requests, qt.Equals, 5.0)
-	c.Assert(sample.Busy, qt.DeepEquals, []Busy{{ContextID: "c-main", ProjectID: "p-pay", Requests: 10}})
+	c.Assert(sample.Busy, qt.DeepEquals, []Busy{{ContextID: "c-main-1", ProjectID: "p-pay", Requests: 10}})
 	c.Assert(eventKinds(&h), qt.DeepEquals, []string{eventLoad})
 	c.Assert(h.events[0].Text, qt.Equals, "1 package load returned 30 packages.")
 	c.Assert(h.events[0].After, qt.Equals, start.Add(10*time.Second))
@@ -117,4 +119,56 @@ func TestHistoryIsBounded(t *testing.T) {
 	c.Assert(h.samples, qt.HasLen, maxSamples)
 	c.Assert(h.events, qt.HasLen, maxEvents)
 	c.Assert(h.samples[len(h.samples)-1].Seq, qt.Equals, h.seq)
+}
+
+// A checkout can be opened again while its earlier instance still closes.
+func TestHistorySeparatesAClosingContextFromItsReplacement(t *testing.T) {
+	c := qt.New(t)
+	var h history
+	first := fixture(start.Add(10 * time.Second))
+	h.add(view(c, first), gapAfter)
+	for i := range 2 {
+		s := fixture(start.Add(time.Duration(11+i) * time.Second))
+		closing, replacement := s.Manager.Contexts[0], s.Manager.Contexts[0]
+		closing.State, closing.Clients, closing.ClientIDs = "closing", 0, nil
+		replacement.Instance, replacement.CreatedAt = 3, start.Add(11*time.Second)
+		s.Manager.Contexts = []manager.ContextStatus{closing, replacement, s.Manager.Contexts[1]}
+		h.events = nil
+		v := view(c, s)
+		h.add(v, gapAfter)
+		ids := map[string]string{}
+		for _, entry := range v.Contexts {
+			ids[entry.ID] = entry.CheckoutID
+		}
+		c.Assert(ids["c-main-1"], qt.Equals, "c-main")
+		c.Assert(ids["c-main-3"], qt.Equals, "c-main")
+		if i == 0 {
+			c.Assert(eventKinds(&h), qt.Contains, eventOpen)
+		} else {
+			c.Assert(eventKinds(&h), qt.HasLen, 0)
+		}
+	}
+}
+
+func TestHistoryMeasuresEachBackendProcess(t *testing.T) {
+	c := qt.New(t)
+	var h history
+	at := start.Add(10 * time.Second)
+	step := func(cpu map[uint64]uint64) *float64 {
+		at = at.Add(time.Second)
+		s := fixture(at)
+		for epoch, millis := range cpu {
+			s.Processes.Backends = append(s.Processes.Backends, supervisor.BackendUsage{Epoch: epoch, CPUMillis: new(millis)})
+		}
+		h.add(view(c, s), gapAfter)
+		return h.samples[len(h.samples)-1].BackendCPU
+	}
+	c.Assert(step(map[uint64]uint64{1: 1000, 2: 9000}), qt.IsNil)
+	c.Assert(*step(map[uint64]uint64{1: 1500, 2: 9500}), qt.Equals, 1.0)
+	// The time that the second one used before it ended is not known.
+	c.Assert(step(map[uint64]uint64{1: 2500}), qt.IsNil)
+	// A new one used all of its time since the previous sample.
+	c.Assert(*step(map[uint64]uint64{1: 3500, 3: 500}), qt.Equals, 1.5)
+	c.Assert(step(nil), qt.IsNil)
+	c.Assert(step(nil), qt.IsNil)
 }

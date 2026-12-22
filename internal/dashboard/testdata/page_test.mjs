@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { bytes, duration, percent, range } from "../assets/format.js";
 import { layout, related, Seats } from "../assets/map.js";
-import { headline, inspectMoment, listRows, sortRows } from "../assets/panels.js";
-import { ceiling, clusters, nearest, segments } from "../assets/timeline.js";
+import { changes, headline, inspectMoment, listRows, sortRows } from "../assets/panels.js";
+import { ceiling, clusters, missing, nearest, segments } from "../assets/timeline.js";
 
 const context = (id, projectId, more = {}) => ({ id, checkoutId: id, projectId, project: projectId, worktree: id, mode: "engine", phase: "fresh", clients: 1, ...more });
 const view = (projects, contexts, clients) => ({
@@ -73,6 +73,37 @@ test("a gap or an unknown value breaks the line and a spike survives", () => {
   const samples = [{ time: 0, v: 1 }, { time: 1, v: 9 }, { time: 2, v: 2 }, { time: 100, v: 3, gap: true }, { time: 200, v: null }, { time: 300, v: 4 }];
   const runs = segments(samples, "v", (at) => at / 10);
   assert.deepEqual(runs, [[[0, 9]], [[10, 3]], [[30, 4]]]);
+});
+
+test("a failed checkout does not hide an open one of its project", () => {
+  const v = view(["a"], [context("a1", "a"), context("a2", "a", { phase: "failed" })], [["x", "a1"]]);
+  v.projects[0].state = "failed";
+  assert.match(headline(v), /^1 of 1 project is analyzed\. 1 client uses 1 checkout/);
+  v.contexts = [context("a2", "a", { phase: "failed" })];
+  assert.match(headline(v), /^The registered project is not analyzed right now\./);
+  v.contexts = [];
+  assert.match(headline(v), /^The registered project is not open right now\./);
+});
+
+test("a selected client keeps the changes of its projects", () => {
+  const events = [{ seq: 1, time: 1, at: "", kind: "load", text: "in a", projectId: "a" }, { seq: 2, time: 2, at: "", kind: "load", text: "in b", projectId: "b" }];
+  const shown = (selection) => text(changes(events, selection, 3, false));
+  assert.match(shown({ kind: "client", id: "x" }), /in b.*in a/);
+  assert.doesNotMatch(shown({ kind: "project", id: "a", projectId: "a" }), /in b/);
+});
+
+test("a gap that began before the window is still shown", () => {
+  const samples = [{ time: 300 }, { time: 840, gap: true, reset: true }, { time: 841 }];
+  assert.deepEqual(missing(samples, 600, 900), [[600, 840, true]]);
+  assert.deepEqual(missing(samples, 0, 500), [[300, 500, false]]);
+  assert.deepEqual(missing(samples, 841, 900), []);
+});
+
+test("a checkout that is opened again keeps its seat", () => {
+  const seats = new Seats();
+  layout(view(["a"], [context("a1-1", "a", { checkoutId: "a1" }), context("a2-2", "a", { checkoutId: "a2" })], []), seats, 1200);
+  const after = layout(view(["a"], [context("a2-2", "a", { checkoutId: "a2" }), context("a1-3", "a", { checkoutId: "a1" })], []), seats, 1200);
+  assert.deepEqual(after.projects[0].contexts.map((c) => c.id), ["a1-3", "a2-2"]);
 });
 
 test("axis tops are round and cover the data", () => {

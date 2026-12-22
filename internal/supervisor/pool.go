@@ -43,6 +43,9 @@ type Options struct {
 	MaxBackends         int
 	IdleTTL             time.Duration
 	MaxSessionsPerShard int
+
+	// started receives the ID of a backend process before it is ready.
+	started func(pid int)
 }
 
 // SessionSpec is a snapshot of the resolved context and effective profile.
@@ -89,12 +92,15 @@ type Pool struct {
 }
 
 type entry struct {
-	ready    chan struct{}
-	process  *process
-	err      error
-	draining bool
-	drained  chan struct{}
-	drainErr error
+	ready   chan struct{}
+	process *process
+	// startingPID and epoch name the process before the field above does.
+	startingPID int
+	epoch       uint64
+	err         error
+	draining    bool
+	drained     chan struct{}
+	drainErr    error
 }
 
 type process struct {
@@ -290,6 +296,11 @@ func (p *Pool) start(spec SessionSpec, e *entry, options Options, executable *ba
 	defer p.wg.Done()
 	ctx, cancel := context.WithTimeout(p.ctx, startupTimeout)
 	defer cancel()
+	options.started = func(pid int) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		e.startingPID, e.epoch = pid, epoch
+	}
 	process, err := p.launchBackend(ctx, options, spec, executable, epoch)
 	p.mu.Lock()
 	e.process, e.err = process, err
@@ -406,6 +417,9 @@ func launch(ctx context.Context, options Options, spec SessionSpec, executable *
 	}
 	if err := cmd.Start(); err != nil {
 		return nil, failure(contract.CodeBackendFailure, spec.Identity, err)
+	}
+	if options.started != nil {
+		options.started(cmd.Process.Pid)
 	}
 	resultErr = errors.Join(resultErr, closeFile(reader))
 	proc = &process{cmd: cmd, adapter: adapter, epoch: epoch, dir: dir, socket: socket, owner: writer, done: make(chan struct{}), sessions: make(map[*Session]struct{}), editors: make(map[*EditorSession]struct{}), stopped: make(chan struct{})}

@@ -146,7 +146,7 @@ func (h *history) compare(before, view *View, sample *Sample) {
 	}
 	sample.DaemonCPU = cpuRate(before, view, roleDaemon, elapsed)
 	sample.HelperCPU = cpuRate(before, view, roleHelpers, elapsed)
-	sample.BackendCPU = cpuRate(before, view, roleBackend, elapsed)
+	sample.BackendCPU = backendRate(before, view, elapsed)
 	sample.Requests = float64(increase(before.Counters.Requests, view.Counters.Requests)) / elapsed.Seconds()
 	sample.Failures = increase(before.Counters.Failures, view.Counters.Failures)
 	note := func(kind, projectID, contextID, text string) {
@@ -247,21 +247,57 @@ func releaseReason(reason, mode string) string {
 
 func cpuRate(before, view *View, role string, elapsed time.Duration) *float64 {
 	total := func(v *View) *uint64 {
-		var result *uint64
 		for _, p := range v.Processes {
 			if p.Role == role {
-				result = sum(result, p.CPUMillis)
+				return p.CPUMillis
 			}
 		}
-		return result
+		return nil
 	}
 	old, now := total(before), total(view)
 	if old == nil || now == nil {
 		return nil
 	}
-	// The result is the number of processor cores kept busy.
-	rate := float64(increase(*old, *now)) / (elapsed.Seconds() * 1000)
-	return &rate
+	return new(busyCores(increase(*old, *now), elapsed))
+}
+
+// backendRate adds up the backends that ran for the whole time or started in
+// it. What a backend used before it ended is not known, so the sum is not
+// known either.
+func backendRate(before, view *View, elapsed time.Duration) *float64 {
+	earlier := make(map[uint64]*uint64)
+	for _, p := range before.Processes {
+		if p.Role == roleBackend {
+			earlier[p.epoch] = p.CPUMillis
+		}
+	}
+	var spent uint64
+	found := false
+	for _, p := range view.Processes {
+		if p.Role != roleBackend {
+			continue
+		}
+		old, existed := earlier[p.epoch]
+		delete(earlier, p.epoch)
+		if p.CPUMillis == nil || existed && old == nil {
+			return nil
+		}
+		if existed {
+			spent += increase(*old, *p.CPUMillis)
+		} else {
+			spent += *p.CPUMillis
+		}
+		found = true
+	}
+	if !found || len(earlier) > 0 {
+		return nil
+	}
+	return new(busyCores(spent, elapsed))
+}
+
+// busyCores is the number of processor cores kept busy.
+func busyCores(millis uint64, elapsed time.Duration) float64 {
+	return float64(millis) / (elapsed.Seconds() * 1000)
 }
 
 func increase(before, now uint64) uint64 {

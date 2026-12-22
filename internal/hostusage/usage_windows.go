@@ -69,3 +69,5 @@ func ticks(value windows.Filetime) uint64 {
 func childPIDs(int) ([]int, bool) { return nil, false }
 
 func fileTable() (open, maximum *uint64) { return nil, nil }
+
+func exited(int) bool { return true }

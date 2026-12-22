@@ -50,10 +50,6 @@ func runDashboard(ctx context.Context, opt options, stdout, stderr io.Writer) (r
 }
 
 func readStatus(ctx context.Context, runtimeDir string) (json.RawMessage, error) {
-	// Dialing prepares a missing runtime directory. A view must not create it.
-	if _, err := os.Lstat(runtimeDir); err != nil {
-		return nil, err
-	}
 	reply, err := control(ctx, runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "status", Limit: maxDashboardProjects})
 	if err != nil {
 		return nil, err

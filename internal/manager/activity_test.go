@@ -35,12 +35,15 @@ func TestStatusReportsClientsRequestsAndLastAnalysis(t *testing.T) {
 	analyzed := status.AnalyzedAt
 
 	// Reading an unchanged workspace is not another analysis; a change is.
-	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("changed"), 0o600), qt.IsNil)
 	_, _, err := search(t, first)
+	c.Assert(err, qt.IsNil)
+	c.Assert(m.Status().Contexts[0].AnalyzedAt, qt.Equals, analyzed)
+	c.Assert(os.WriteFile(filepath.Join(spec.Root, "data.txt"), []byte("changed"), 0o600), qt.IsNil)
+	_, _, err = search(t, first)
 	c.Assert(err, qt.IsNil)
 	c.Assert(m.Status().Contexts[0].AnalyzedAt.After(analyzed), qt.IsTrue)
 	// Reading the status is not a request.
-	c.Assert(m.Status().Contexts[0].Requests, qt.Equals, uint64(4))
+	c.Assert(m.Status().Contexts[0].Requests, qt.Equals, uint64(5))
 }
 
 func TestStatusKeepsTheLastFailureAfterRecoveryAndClose(t *testing.T) {
@@ -88,6 +91,10 @@ func TestProjectActivityIsBoundedAndIgnoresCancellation(t *testing.T) {
 	}
 	canceled := &entry{spec: Spec{ProjectID: "canceled"}, failure: contract.NewError(contract.CodeCancelled, contract.Identity{}, nil)}
 	m.recordFailureLocked(canceled)
+	canceled.failure = context.Canceled
+	m.recordFailureLocked(canceled)
+	late := &entry{failure: context.DeadlineExceeded}
+	m.recordFailureLocked(late)
 	m.now = time.Now
 	m.mu.Unlock()
 
@@ -95,4 +102,5 @@ func TestProjectActivityIsBoundedAndIgnoresCancellation(t *testing.T) {
 	c.Assert(projects, qt.HasLen, maxProjectActivity)
 	c.Assert(projects[0].ProjectID, qt.Equals, "project-0002")
 	c.Assert(canceled.lastFailure, qt.IsNil)
+	c.Assert(late.lastFailure.Code, qt.Equals, contract.CodeTimeout)
 }

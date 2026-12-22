@@ -27,9 +27,9 @@ func fixture(at time.Time) service.Status {
 			{ID: "p-old", Name: "legacy", Root: "/private/home/legacy", Available: true},
 		},
 		Manager: manager.Status{Limits: limits, Contexts: []manager.ContextStatus{
-			{ContextID: "c-main", ProjectID: "p-pay", State: "ready", Fresh: true, Identity: contract.Identity{ContextID: "c-main", BackendEpoch: 1, Generation: 1},
+			{ContextID: "c-main", Instance: 1, ProjectID: "p-pay", State: "ready", Fresh: true, Identity: contract.Identity{ContextID: "c-main", BackendEpoch: 1, Generation: 1},
 				Clients: 2, ClientIDs: []string{"aaaa1111", "bbbb2222"}, Requests: 4, CreatedAt: start, AnalyzedAt: start.Add(time.Second), InventoryFiles: 120, InventoryBytes: 4 << 20, Registrations: 6, PhysicalWatches: 2},
-			{ContextID: "c-feature", ProjectID: "p-pay", State: "initializing", Identity: contract.Identity{ContextID: "c-feature", BackendEpoch: 1, Generation: 2},
+			{ContextID: "c-feature", Instance: 2, ProjectID: "p-pay", State: "initializing", Identity: contract.Identity{ContextID: "c-feature", BackendEpoch: 1, Generation: 2},
 				Clients: 1, ClientIDs: []string{"bbbb2222"}, CreatedAt: start, InventoryFiles: 120, InventoryBytes: 4 << 20},
 		}, Projects: []manager.ProjectActivity{
 			{ProjectID: "p-pay", AnalyzedAt: start.Add(time.Second)},

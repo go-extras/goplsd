@@ -76,6 +76,17 @@ export function segments(samples, key, x) {
   return runs;
 }
 
+// missing returns the times without samples that reach into a window, cut to
+// that window. The sample before such a time can be outside of it.
+export function missing(samples, from, to) {
+  const result = [];
+  samples.forEach((s, i) => {
+    if (!s.gap || i === 0 || s.time < from || samples[i - 1].time > to) return;
+    result.push([Math.max(samples[i - 1].time, from), Math.min(s.time, to), Boolean(s.reset) && s.time <= to]);
+  });
+  return result;
+}
+
 export function drawTimeline({ samples, events, view, width, from, to, cursor, pinned, highlight, tableOpen }) {
   const inner = Math.max(width - left - right, 100);
   const x = (at) => left + ((at - from) / (to - from)) * inner;
@@ -83,10 +94,7 @@ export function drawTimeline({ samples, events, view, width, from, to, cursor, p
   const at = cursor ?? pinned;
   const focus = at === null ? null : nearest(shown, at);
   const latest = shown[shown.length - 1];
-  const gaps = [];
-  shown.forEach((s, i) => {
-    if (s.gap && i > 0) gaps.push([Math.max(x(shown[i - 1].time), left), x(s.time), s.reset]);
-  });
+  const gaps = missing(samples, from, to).map(([start, end, reset]) => [x(start), x(end), reset]);
   const band = highlight?.map(([start, end]) => [Math.max(x(start), left), Math.min(x(end), left + inner)]).filter(([a, b]) => b > a) ?? [];
   const rows = charts.map((chart) => {
     const series = chart.series.filter(([key]) => shown.some((s) => known(s[key])));

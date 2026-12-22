@@ -30,7 +30,12 @@ func trustedAncestor(info os.FileInfo) bool {
 // directories. Ancestors must belong to this user or root. Trusted sticky OS
 // temporary directories are allowed as ancestors; the
 // selected runtime itself must be owned by this user with exact mode 0700.
-func Prepare(dir string) error {
+func Prepare(dir string) error { return walk(dir, true) }
+
+// verify is Prepare for a directory that must exist already.
+func verify(dir string) error { return walk(dir, false) }
+
+func walk(dir string, create bool) error {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == string(filepath.Separator) {
 		return pathError(nil)
 	}
@@ -38,7 +43,7 @@ func Prepare(dir string) error {
 	for part := range strings.SplitSeq(strings.TrimPrefix(dir, string(filepath.Separator)), string(filepath.Separator)) {
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)
-		if errors.Is(err, os.ErrNotExist) {
+		if create && errors.Is(err, os.ErrNotExist) {
 			if err := os.Mkdir(current, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 				return pathError(err)
 			}

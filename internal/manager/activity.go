@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -54,10 +55,19 @@ func (m *Manager) recordAnalysisLocked(e *entry) {
 // recordFailureLocked keeps e.failure as the last failure. A canceled call
 // says nothing about the workspace, so it leaves the record alone.
 func (m *Manager) recordFailureLocked(e *entry) {
-	data := contract.NewError(contract.CodeBackendFailure, e.identity, nil).Data()
-	if typed, ok := errors.AsType[*contract.Error](e.failure); ok {
-		data = typed.Data()
+	typed, ok := errors.AsType[*contract.Error](e.failure)
+	if !ok {
+		// Some callers pass their context's error on as it is.
+		code := contract.CodeBackendFailure
+		switch {
+		case errors.Is(e.failure, context.Canceled):
+			code = contract.CodeCancelled
+		case errors.Is(e.failure, context.DeadlineExceeded):
+			code = contract.CodeTimeout
+		}
+		typed = contract.NewError(code, e.identity, nil)
 	}
+	data := typed.Data()
 	if data.Code == contract.CodeCancelled {
 		return
 	}

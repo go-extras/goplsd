@@ -31,8 +31,8 @@ func TestViewSeparatesRegisteredFromAnalyzedProjects(t *testing.T) {
 	for _, client := range v.Clients {
 		kinds[client.Name] = client.Contexts
 	}
-	c.Assert(kinds["Agent aaaa"], qt.DeepEquals, []string{"c-main"})
-	c.Assert(kinds["Agent bbbb"], qt.DeepEquals, []string{"c-main", "c-feature"})
+	c.Assert(kinds["Agent aaaa"], qt.DeepEquals, []string{"c-main-1"})
+	c.Assert(kinds["Agent bbbb"], qt.DeepEquals, []string{"c-main-1", "c-feature-2"})
 	c.Assert(kinds["VS Code"], qt.HasLen, 1)
 
 	s := fixture(start.Add(time.Minute))
@@ -120,9 +120,9 @@ func TestViewRefusesAnOlderService(t *testing.T) {
 func TestInventoryWarningNamesTheCheckoutAndTheFilter(t *testing.T) {
 	c := qt.New(t)
 	s := fixture(start.Add(time.Minute))
-	c.Assert(warning(view(c, s), "inventory---max-files-c-main"), qt.IsNil)
+	c.Assert(warning(view(c, s), "inventory---max-files-c-main-1"), qt.IsNil)
 	s.Manager.Contexts[0].InventoryFiles = 960
-	w := warning(view(c, s), "inventory---max-files-c-main")
+	w := warning(view(c, s), "inventory---max-files-c-main-1")
 	c.Assert(w, qt.IsNotNil)
 	c.Assert(w.Severity, qt.Equals, severityCritical)
 	c.Assert(w.Title, qt.Equals, "payments is close to its inventory limit")
@@ -130,7 +130,7 @@ func TestInventoryWarningNamesTheCheckoutAndTheFilter(t *testing.T) {
 	c.Assert(w.Detail, qt.Contains, "1,000")
 	c.Assert(w.Action, qt.Contains, "directoryFilters")
 	c.Assert(w.Action, qt.Contains, "--max-files")
-	c.Assert(w.ContextID, qt.Equals, "c-main")
+	c.Assert(w.ContextID, qt.Equals, "c-main-1")
 }
 
 func TestSystemFileWarningSeparatesOwnFilesFromOtherPrograms(t *testing.T) {
@@ -174,7 +174,22 @@ func TestWarningsDescribeStalledWork(t *testing.T) {
 	v := view(c, s)
 	c.Assert(warning(v, "queue").Detail, qt.Contains, "3 more are queued")
 	c.Assert(warning(v, "contexts"), qt.IsNotNil)
-	c.Assert(warning(v, "slow-c-feature").Detail, qt.Contains, "45 seconds")
-	c.Assert(warning(v, "slow-c-main"), qt.IsNil)
+	c.Assert(warning(v, "slow-c-feature-2").Detail, qt.Contains, "45 seconds")
+	c.Assert(warning(v, "slow-c-main-1"), qt.IsNil)
 	c.Assert(warning(v, "failed-p-old").Action, qt.Equals, contract.Remediation(contract.CodeResourceExhausted))
+}
+
+func TestViewConnectsAgentsToEditorSessions(t *testing.T) {
+	c := qt.New(t)
+	s := fixture(start.Add(time.Minute))
+	s.Editors[0].Clients, s.Editors[0].ClientIDs = 2, []string{"aaaa1111", "dddd4444"}
+	v := view(c, s)
+	editorID := editorContext(s.Editors[0]).ID
+	contexts := map[string][]string{}
+	for _, client := range v.Clients {
+		contexts[client.Name] = client.Contexts
+	}
+	c.Assert(contexts["Agent aaaa"], qt.DeepEquals, []string{"c-main-1", editorID})
+	c.Assert(contexts["Agent dddd"], qt.DeepEquals, []string{editorID})
+	c.Assert(contexts["VS Code"], qt.DeepEquals, []string{editorID})
 }

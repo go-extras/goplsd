@@ -74,9 +74,10 @@ func TestStatusNamesWorktreesWithoutKeepingThemAlive(t *testing.T) {
 		c.Assert(status.Manager.Projects[0].ProjectID, qt.Equals, contexts[0].ProjectID)
 	}
 	s.mu.Lock()
-	c.Assert(s.contexts, qt.HasLen, 1)
-	c.Assert(s.contexts[id].Used, qt.Equals, used)
+	open, usedNow := len(s.contexts), s.contexts[id].Used
 	s.mu.Unlock()
+	c.Assert(open, qt.Equals, 1)
+	c.Assert(usedNow, qt.Equals, used)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 
 	support, data := readStatus(ctx, c, s, "support")
