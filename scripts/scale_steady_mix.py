@@ -979,12 +979,13 @@ def freeze_edits(args, work, env, workload, revision, names, name="edit-oracle")
 def freeze_engine_edits(args, work, env, workload, revision, names):
     """Ask the upstream release behind the engine. The engine never supplies its own answers."""
     program = args.engine_gopls
+    # Take the digest first. It then covers the reading of the release as well.
+    digest = scale.digest(program)
     try:
         identity = steady_edits.release_identity(scale.run(args.go, "version", "-m", program, env=env),
                                                  scale.run(args.go, "env", "GOVERSION", env=env).strip())
     except ValueError as error:
         raise Blocked(str(error)) from None
-    digest = scale.digest(program)
     peer = argparse.Namespace(**dict(vars(args), backend=program))
     answers = freeze_edits(peer, work, env, workload, revision, names, "engine-edit-oracle")
     if scale.digest(program) != digest:

@@ -1398,6 +1398,30 @@ class SourceCheckTests(unittest.TestCase):
                 __import__("shutil").rmtree(prepared)
 
 
+class EngineOracleTests(unittest.TestCase):
+    def test_a_replaced_executable_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            program = Path(directory) / "gopls"
+            args = SimpleNamespace(engine_gopls=program, go="go")
+            for moment in ("never", "version", "answers"):
+                with self.subTest(moment):
+                    program.write_bytes(b"first")
+
+                    def reached(now, value, moment=moment):
+                        if now == moment:
+                            program.write_bytes(b"second")
+                        return value
+                    with (patch.object(mix.scale, "run", lambda *_, **__: reached("version", "go1")),
+                          patch.object(mix.steady_edits, "release_identity", return_value={"version": "v1"}),
+                          patch.object(mix, "freeze_edits", lambda *_: reached("answers", {}))):
+                        if moment == "never":
+                            result = mix.freeze_engine_edits(args, None, {}, {}, "", {})
+                            self.assertEqual(result["executableSHA256"], mix.scale.digest(program))
+                        else:
+                            with self.assertRaisesRegex(mix.Blocked, "changed during capture"):
+                                mix.freeze_engine_edits(args, None, {}, {}, "", {})
+
+
 class CommandTests(unittest.TestCase):
     def test_late_guard_error_overrides_success_without_discarding_the_result(self):
         @contextmanager
