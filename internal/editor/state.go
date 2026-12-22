@@ -24,7 +24,7 @@ import (
 func (s *session) prepareInitialize(message *envelope) error {
 	var params map[string]json.RawMessage
 	if json.Unmarshal(message.Params, &params) != nil {
-		return s.failure(contract.CodeInvalidConfiguration, nil)
+		return s.protocolFailure(nil)
 	}
 	var root string
 	if raw := params["rootUri"]; len(raw) > 0 && string(raw) != "null" {
@@ -323,11 +323,11 @@ func (s *session) updatedDocuments(message envelope) (map[string]editguard.Docum
 			}
 			start, ok := offset(doc.Content, change.Range.Start)
 			if !ok {
-				return nil, s.failure(contract.CodeInvalidConfiguration, nil)
+				return nil, s.protocolFailure(nil)
 			}
 			end, ok := offset(doc.Content, change.Range.End)
 			if !ok || end < start {
-				return nil, s.failure(contract.CodeInvalidConfiguration, nil)
+				return nil, s.protocolFailure(nil)
 			}
 			if len(doc.Content)-end+start+len(change.Text) > s.registry.limits.MaxResultBytes {
 				return nil, s.failure(contract.CodeResourceExhausted, nil)

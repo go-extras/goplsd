@@ -190,8 +190,15 @@ func TestEditorInitializeRefusalIsAnsweredBeforeClose(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("refused editor session did not close")
 			}
+			if test.failure == contract.CodeInvalidConfiguration {
+				// A malformed message says nothing about the project.
+				c.Assert(s.manager.Status().Projects, qt.HasLen, 0)
+			}
 		})
 	}
+	projects := s.manager.Status().Projects
+	c.Assert(projects, qt.HasLen, 1)
+	c.Assert(projects[0].LastFailure.Code, qt.Equals, contract.CodeResourceExhausted)
 	c.Assert(s.editors.List(), qt.HasLen, 0)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 }

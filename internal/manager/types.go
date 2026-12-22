@@ -213,26 +213,29 @@ type Metadata struct {
 }
 
 type ContextStatus struct {
-	WatchingCheckout      bool              `json:"watchingCheckout,omitempty"`
-	CheckoutWakeups       uint64            `json:"checkoutWakeups,omitempty"`
-	ObservedUpdates       uint64            `json:"observedUpdates,omitempty"`
-	Indexed               bool              `json:"indexed,omitempty"`
-	IndexedInventoryScans uint64            `json:"indexedInventoryScans,omitempty"`
-	IndexedProofAttempts  uint64            `json:"indexedProofAttempts,omitempty"`
-	IndexedCohortWaits    uint64            `json:"indexedCohortWaits,omitempty"`
-	IndexedCohortJoins    uint64            `json:"indexedCohortJoins,omitempty"`
-	IndexedCohortTimeouts uint64            `json:"indexedCohortTimeouts,omitempty"`
-	ContextID             string            `json:"contextId"`
-	ProjectID             string            `json:"projectId"`
-	ShardKey              string            `json:"shardKey"`
-	Identity              contract.Identity `json:"identity"`
-	State                 string            `json:"state"`
-	Sequence              uint64            `json:"sequence"`
-	Fresh                 bool              `json:"fresh"`
-	Clients               int               `json:"clients"`
-	Active                int               `json:"active"`
-	Registrations         int               `json:"registrations"`
-	PhysicalWatches       int               `json:"physicalWatches"`
+	WatchingCheckout      bool   `json:"watchingCheckout,omitempty"`
+	CheckoutWakeups       uint64 `json:"checkoutWakeups,omitempty"`
+	ObservedUpdates       uint64 `json:"observedUpdates,omitempty"`
+	Indexed               bool   `json:"indexed,omitempty"`
+	IndexedInventoryScans uint64 `json:"indexedInventoryScans,omitempty"`
+	IndexedProofAttempts  uint64 `json:"indexedProofAttempts,omitempty"`
+	IndexedCohortWaits    uint64 `json:"indexedCohortWaits,omitempty"`
+	IndexedCohortJoins    uint64 `json:"indexedCohortJoins,omitempty"`
+	IndexedCohortTimeouts uint64 `json:"indexedCohortTimeouts,omitempty"`
+	ContextID             string `json:"contextId"`
+	// Instance tells a context from the closing one that it replaced. It
+	// stays the same while the context reloads.
+	Instance        uint64            `json:"instance"`
+	ProjectID       string            `json:"projectId"`
+	ShardKey        string            `json:"shardKey"`
+	Identity        contract.Identity `json:"identity"`
+	State           string            `json:"state"`
+	Sequence        uint64            `json:"sequence"`
+	Fresh           bool              `json:"fresh"`
+	Clients         int               `json:"clients"`
+	Active          int               `json:"active"`
+	Registrations   int               `json:"registrations"`
+	PhysicalWatches int               `json:"physicalWatches"`
 	// FullScans says why each request on Linux reads the whole checkout to
 	// prove it current: "watch-limit", "no-file-events" or
 	// "unsupported-filesystem".
@@ -241,28 +244,51 @@ type ContextStatus struct {
 	InventoryBytes   int64             `json:"inventoryBytes"`
 	RecoveryAttempts int               `json:"recoveryAttempts"`
 	Failure          *contract.Failure `json:"failure,omitempty"`
+	// Requests counts calls admitted to this context since CreatedAt.
+	Requests uint64 `json:"requests"`
+	// ClientIDs lists the generated ID of each attached client, once per
+	// lease. The IDs match the service log and carry no client input.
+	ClientIDs []string  `json:"clientIds,omitempty"`
+	CreatedAt time.Time `json:"createdAt,omitzero"`
+	// AnalyzedAt is when the context last published an analysis or recovered
+	// from a failure, and FailedAt when an attempt last failed. LastFailure outlives a
+	// recovery, unlike Failure.
+	AnalyzedAt  time.Time         `json:"analyzedAt,omitzero"`
+	FailedAt    time.Time         `json:"failedAt,omitzero"`
+	LastFailure *contract.Failure `json:"lastFailure,omitempty"`
+}
+
+// ProjectActivity remembers the last outcomes of a project's contexts after
+// those contexts are gone. It says nothing about the current state.
+type ProjectActivity struct {
+	ProjectID   string            `json:"projectId"`
+	AnalyzedAt  time.Time         `json:"analyzedAt,omitzero"`
+	FailedAt    time.Time         `json:"failedAt,omitzero"`
+	LastFailure *contract.Failure `json:"lastFailure,omitempty"`
 }
 
 type Status struct {
-	Limits                Options         `json:"limits"`
-	Contexts              []ContextStatus `json:"contexts"`
-	Pending               int             `json:"pending"`
-	Active                int             `json:"active"`
-	Queued                int             `json:"queued"`
-	Closing               int             `json:"closing"`
-	Deliveries            int             `json:"deliveries"`
-	QueuedBytes           int64           `json:"queuedBytes"`
-	Initializations       int             `json:"initializations"`
-	LastEviction          string          `json:"lastEviction,omitempty"`
-	LastDrain             string          `json:"lastDrain,omitempty"`
-	Restarts              uint64          `json:"restarts"`
-	FreshnessFailures     uint64          `json:"freshnessFailures"`
-	WatcherFailures       uint64          `json:"watcherFailures"`
-	IndexedInventoryScans uint64          `json:"indexedInventoryScans"`
-	IndexedInventorySeeds uint64          `json:"indexedInventorySeeds"`
-	NativeInventorySeeds  uint64          `json:"nativeInventorySeeds"`
-	IndexedProofAttempts  uint64          `json:"indexedProofAttempts"`
-	IndexedCohortWaits    uint64          `json:"indexedCohortWaits"`
-	IndexedCohortJoins    uint64          `json:"indexedCohortJoins"`
-	IndexedCohortTimeouts uint64          `json:"indexedCohortTimeouts"`
+	Limits   Options         `json:"limits"`
+	Contexts []ContextStatus `json:"contexts"`
+	// Projects covers projects analyzed since the service started.
+	Projects              []ProjectActivity `json:"projects,omitempty"`
+	Pending               int               `json:"pending"`
+	Active                int               `json:"active"`
+	Queued                int               `json:"queued"`
+	Closing               int               `json:"closing"`
+	Deliveries            int               `json:"deliveries"`
+	QueuedBytes           int64             `json:"queuedBytes"`
+	Initializations       int               `json:"initializations"`
+	LastEviction          string            `json:"lastEviction,omitempty"`
+	LastDrain             string            `json:"lastDrain,omitempty"`
+	Restarts              uint64            `json:"restarts"`
+	FreshnessFailures     uint64            `json:"freshnessFailures"`
+	WatcherFailures       uint64            `json:"watcherFailures"`
+	IndexedInventoryScans uint64            `json:"indexedInventoryScans"`
+	IndexedInventorySeeds uint64            `json:"indexedInventorySeeds"`
+	NativeInventorySeeds  uint64            `json:"nativeInventorySeeds"`
+	IndexedProofAttempts  uint64            `json:"indexedProofAttempts"`
+	IndexedCohortWaits    uint64            `json:"indexedCohortWaits"`
+	IndexedCohortJoins    uint64            `json:"indexedCohortJoins"`
+	IndexedCohortTimeouts uint64            `json:"indexedCohortTimeouts"`
 }

@@ -59,7 +59,13 @@ type entry struct {
 	active           int
 	leases           map[*Lease]struct{}
 	lastUsed         time.Time
+	instance         uint64
 	recoveryAttempts int
+	created          time.Time
+	analyzed         time.Time
+	failed           time.Time
+	lastFailure      *contract.Failure
+	requests         uint64
 	deliveries       map[*deliveryPin]struct{}
 	deliveryChanged  chan struct{}
 	retired          chan struct{}
@@ -84,6 +90,7 @@ type Manager struct {
 	closed                bool
 	closing               int
 	nextGeneration        uint64
+	nextInstance          uint64
 	shardUses             map[string]int
 	draining              map[string]bool
 	retiring              map[*entry]struct{}
@@ -112,6 +119,7 @@ type Manager struct {
 	deliveries            int
 	clientDeliveries      map[string]int
 	scanEquivalent        equivalentCheckoutScanner
+	projects              map[string]*ProjectActivity
 }
 
 func New(factory Factory, options Options) (*Manager, error) {
@@ -124,7 +132,7 @@ func New(factory Factory, options Options) (*Manager, error) {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now, scanEquivalent: watch.ScanGitEquivalentCheckout}
+	m := &Manager{factory: factory, options: options, ctx: ctx, cancel: cancel, entries: make(map[string]*entry), initializing: make(chan struct{}, options.MaxInitializations), shardUses: make(map[string]int), draining: make(map[string]bool), retiring: make(map[*entry]struct{}), clientPending: make(map[string]int), clientDeliveries: make(map[string]int), queues: make(map[string][]*admission), laneQueues: make(map[*entry][]*admission), joined: make(chan struct{}), now: time.Now, scanEquivalent: watch.ScanGitEquivalentCheckout, projects: make(map[string]*ProjectActivity)}
 	m.changedCheckouts = make(chan checkoutWake, min(32, options.MaxContexts))
 	m.workers.Go(m.observeChanges)
 	m.workers.Go(m.maintain)
@@ -236,7 +244,8 @@ func (m *Manager) acquire(parent context.Context, spec Spec, clientID string, qu
 				continue
 			}
 			lifetime, stop := context.WithCancel(m.ctx)
-			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), lastUsed: m.now()}
+			m.nextInstance++
+			e = &entry{spec: spec, ctx: lifetime, cancel: stop, ready: make(chan struct{}), op: make(chan struct{}, 1), retired: make(chan struct{}), deliveries: make(map[*deliveryPin]struct{}), deliveryChanged: make(chan struct{}), indexedChanged: make(chan struct{}), state: "creating", leases: make(map[*Lease]struct{}), created: m.now(), lastUsed: m.now(), instance: m.nextInstance}
 			m.entries[spec.Key] = e
 			startup := lifetime
 			if requestStartup {
@@ -481,6 +490,7 @@ func (m *Manager) initialize(startup context.Context, e *entry) {
 		e.failure = err
 		e.fresh = false
 		e.state = "failed"
+		m.recordFailureLocked(e)
 	} else if len(e.leases) == 0 {
 		e.state = "idle"
 	}
@@ -602,6 +612,7 @@ func (m *Manager) build(ctx context.Context, e *entry) error {
 			e.fresh = true
 			e.state = "ready"
 			e.lastUsed = m.now()
+			m.recordAnalysisLocked(e)
 			m.mu.Unlock()
 			return nil
 		}
@@ -972,6 +983,7 @@ func (m *Manager) sweep() {
 				e.fresh = false
 				e.state = "degraded"
 				e.failure = err
+				m.recordFailureLocked(e)
 			} else if snapshot.Revision != e.inventory.Revision || !current {
 				e.fresh = false
 				e.state = "degraded"
@@ -1302,9 +1314,16 @@ func (m *Manager) Status() Status {
 		entries = append(entries, e)
 	}
 	for _, e := range entries {
-		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedProofAttempts: e.indexedProofs, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
+		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedProofAttempts: e.indexedProofs, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, Instance: e.instance, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
 		s.CheckoutWakeups = e.checkoutWakeups
 		s.FullScans = cmp.Or(e.indexedInventory.FullScans(), e.nativeInventory.FullScans())
+		s.Requests = e.requests
+		s.CreatedAt, s.AnalyzedAt, s.FailedAt = e.created, e.analyzed, e.failed
+		s.LastFailure = e.lastFailure
+		for lease := range e.leases {
+			s.ClientIDs = append(s.ClientIDs, lease.clientID)
+		}
+		slices.Sort(s.ClientIDs)
 		if _, retiring := m.retiring[e]; retiring {
 			s.State = "closing"
 		}
@@ -1323,6 +1342,10 @@ func (m *Manager) Status() Status {
 		}
 		return cmp.Compare(a.Identity.Generation, b.Identity.Generation)
 	})
+	for _, activity := range m.projects {
+		status.Projects = append(status.Projects, *activity)
+	}
+	slices.SortFunc(status.Projects, func(a, b ProjectActivity) int { return strings.Compare(a.ProjectID, b.ProjectID) })
 	return status
 }
 

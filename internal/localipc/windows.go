@@ -22,7 +22,12 @@ import (
 
 // Prepare creates missing directories with a protected owner-only DACL. It
 // rejects symlinks, junctions, remote UNC paths and untrusted existing leaves.
-func Prepare(directory string) error {
+func Prepare(directory string) error { return walk(directory, true) }
+
+// verify is Prepare for a directory that must exist already.
+func verify(directory string) error { return walk(directory, false) }
+
+func walk(directory string, create bool) error {
 	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || strings.HasPrefix(directory, `\\`) {
 		return pathError(nil)
 	}
@@ -34,7 +39,7 @@ func Prepare(directory string) error {
 	for part := range strings.SplitSeq(strings.TrimPrefix(directory, current), string(filepath.Separator)) {
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)
-		if errors.Is(err, os.ErrNotExist) {
+		if create && errors.Is(err, os.ErrNotExist) {
 			if err := ownerfs.Mkdir(current); err != nil && !errors.Is(err, os.ErrExist) {
 				return pathError(err)
 			}

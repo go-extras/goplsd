@@ -153,6 +153,7 @@ func (l *Lease) beginOperation(parent context.Context, bytes int64, minSequence 
 		return nil, nil, Metadata{}, nil, nil, err
 	}
 	e.active++
+	e.requests++
 	m.mu.Unlock()
 	detached := false
 	finish := func() {
@@ -261,6 +262,11 @@ func (m *Manager) refreshObserved(ctx context.Context, e *entry, snapshot watch.
 				return err
 			}
 			m.mu.Lock()
+			// This confirms an earlier analysis. It counts as a new one only
+			// when it ends a failure.
+			if e.failure != nil {
+				m.recordAnalysisLocked(e)
+			}
 			e.fresh = true
 			e.failure = nil
 			e.state = "ready"
@@ -457,6 +463,7 @@ func (m *Manager) reconcileSnapshot(ctx context.Context, e *entry, session Sessi
 	e.failure = nil
 	e.state = "ready"
 	e.lastUsed = m.now()
+	m.recordAnalysisLocked(e)
 	return nil
 }
 
@@ -467,6 +474,7 @@ func (m *Manager) markDegraded(e *entry, err error) {
 	e.state = "degraded"
 	e.failure = err
 	m.freshnessFailures++
+	m.recordFailureLocked(e)
 }
 
 func snapshotCurrent(ctx context.Context, session Session) (bool, error) {
@@ -556,6 +564,7 @@ func (l *Lease) acceptObserved(ctx context.Context, metadata Metadata, result an
 	if err != nil {
 		m.freshnessFailures++
 		e.fresh, e.state, e.failure = false, "degraded", err
+		m.recordFailureLocked(e)
 		return err
 	}
 	if err := l.checkSessionAliveLocked(ctx); err != nil {
@@ -644,6 +653,7 @@ func (l *Lease) checkSessionAliveLocked(ctx context.Context) error {
 		e.fresh = false
 		e.state = "failed"
 		e.failure = requestError(ctx, e.identity, contract.CodeBackendFailure, e.session.Err())
+		l.manager.recordFailureLocked(e)
 		return e.failure
 	default:
 	}

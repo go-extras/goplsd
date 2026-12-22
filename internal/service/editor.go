@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editor"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/workspace"
 )
@@ -100,6 +101,9 @@ func (s *Service) forwardEditor(ctx context.Context, conn net.Conn, reader *bufi
 	}
 	if err != nil {
 		s.config.Logger.Info("editor_closed", "code", failureData(err).Code)
+		if !errors.Is(err, editor.ErrProtocol) {
+			s.manager.RecordFailure(spec.ProjectID, err)
+		}
 	}
 }
 

@@ -53,7 +53,9 @@ func Run(ctx context.Context, config Config, options supervisor.Options) (err er
 	if err != nil {
 		return err
 	}
+	s.editors.OnReady(s.manager.RecordAnalysis)
 	s.backendStatus = func() any { return pool.Status() }
+	s.backendUsage = pool.LiveUsage
 	s.backendIdentity = pool.Identity
 	s.upgrade = func(ctx context.Context, executable, manifest string) (err error) {
 		// Qualification failure must leave the live backend and its leases intact.
