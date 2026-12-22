@@ -3,7 +3,6 @@ package golaunch
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -43,7 +42,7 @@ func TestSpawnSharedOutput(t *testing.T) {
 	wait, err := Start(cmd)
 	c.Assert(err, qt.IsNil)
 	var exit *exec.ExitError
-	c.Assert(errors.As(wait(), &exit), qt.IsTrue)
+	c.Assert(wait(), qt.ErrorAs, &exit)
 	c.Assert(exit.ProcessState, qt.Equals, cmd.ProcessState)
 	c.Assert(exit.ExitCode(), qt.Equals, 7)
 	c.Assert(buf.String(), qt.Equals, strings.Repeat("oe", 100))
@@ -62,7 +61,7 @@ func TestSpawnProcessGroup(t *testing.T) {
 	c.Check(pgid, qt.Equals, pid)
 	c.Check(cmd.Process.Kill(), qt.IsNil)
 	var exit *exec.ExitError
-	c.Assert(errors.As(wait(), &exit), qt.IsTrue)
+	c.Assert(wait(), qt.ErrorAs, &exit)
 	c.Check(exit.ExitCode(), qt.Equals, -1)
 }
 
@@ -77,7 +76,7 @@ func TestSpawnCancellation(t *testing.T) {
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "printf ready; exec /bin/sleep 15")
 	cmd.Stdout = onWrite(cancel)
 	var exit *exec.ExitError
-	c.Assert(errors.As(Run(ctx, cmd), &exit), qt.IsTrue)
+	c.Assert(Run(ctx, cmd), qt.ErrorAs, &exit)
 	c.Assert(ctx.Err(), qt.Equals, context.Canceled)
 	c.Assert(exit.ExitCode(), qt.Equals, -1)
 	canceled := exec.CommandContext(ctx, "/usr/bin/true")
@@ -99,11 +98,12 @@ func TestSpawnDescriptors(t *testing.T) {
 	c := qt.New(t)
 	file, err := os.CreateTemp(t.TempDir(), "out")
 	c.Assert(err, qt.IsNil)
-	t.Cleanup(func() { file.Close() })
+	t.Cleanup(func() { c.Check(file.Close(), qt.IsNil) })
 	// Deliberately leave this extra descriptor inheritable.
 	duplicate, err := unix.FcntlInt(file.Fd(), unix.F_DUPFD, 70)
 	c.Assert(err, qt.IsNil)
-	t.Cleanup(func() { unix.Close(duplicate) })
+	t.Cleanup(func() { c.Check(unix.Close(duplicate), qt.IsNil) })
+	// #nosec G204 -- Fixed shell and the number of a descriptor that this test opened.
 	cmd := exec.Command("/bin/sh", "-c", fmt.Sprintf("test ! -e /dev/fd/%d && printf child", duplicate))
 	cmd.Stdout = file
 	wait, err := Start(cmd)
@@ -159,8 +159,6 @@ func TestSpawnTimeoutAfterWriterExit(t *testing.T) {
 		c := qt.New(t)
 		reader, writer, err := os.Pipe()
 		c.Assert(err, qt.IsNil)
-		defer reader.Close()
-		defer writer.Close()
 		_, err = writer.WriteString("complete response")
 		c.Assert(err, qt.IsNil)
 		pipe := outputPipe{read: reader}
@@ -175,7 +173,7 @@ func TestSpawnTimeoutAfterWriterExit(t *testing.T) {
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
 		data, readErr := io.ReadAll(reader)
-		reader.Close()
+		c.Check(reader.Close(), qt.IsNil)
 		done <- readErr
 		c.Assert(<-result, qt.IsNil)
 		c.Assert(readErr, qt.IsNil)

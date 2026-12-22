@@ -93,7 +93,8 @@ func (s *streams) writer(w io.Writer) (*os.File, error) {
 
 func (s *streams) closeReaders() {
 	for _, p := range s.pipes {
-		p.read.Close()
+		//nolint:errcheck // No output is read after this point.
+		_ = p.read.Close()
 	}
 }
 
@@ -123,7 +124,8 @@ func spawn(ctx context.Context, cmd *exec.Cmd) (func() error, error) {
 	s := &streams{owned: []*os.File{devnull}}
 	defer func() {
 		for _, f := range s.owned {
-			f.Close()
+			//nolint:errcheck // The child has its own copies of these descriptors.
+			_ = f.Close()
 		}
 		if cmd.Process == nil {
 			s.closeReaders()
@@ -150,7 +152,8 @@ func spawn(ctx context.Context, cmd *exec.Cmd) (func() error, error) {
 	for _, pipe := range s.pipes {
 		go func() {
 			_, err := io.Copy(pipe.dst, pipe.read)
-			pipe.read.Close()
+			//nolint:errcheck // The copy result decides, and a timeout may have closed the pipe.
+			_ = pipe.read.Close()
 			done <- err
 		}()
 	}
@@ -192,7 +195,8 @@ func (s *streams) finish(delay time.Duration, done <-chan error) error {
 			// that may still have a writer.
 			for _, pipe := range s.pipes {
 				if !pipe.finishedWriting() {
-					pipe.read.Close()
+					//nolint:errcheck // The copier may have closed the pipe.
+					_ = pipe.read.Close()
 					first = exec.ErrWaitDelay
 				}
 			}
@@ -211,6 +215,7 @@ func (p outputPipe) finishedWriting() bool {
 	}
 	var closed bool
 	err = raw.Control(func(fd uintptr) {
+		// #nosec G115 -- Descriptors are C ints.
 		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 		n, pollErr := unix.Poll(fds, 0)
 		closed = pollErr == nil && n == 1 && fds[0].Revents&unix.POLLHUP != 0 &&
