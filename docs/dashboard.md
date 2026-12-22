@@ -5,6 +5,11 @@ which projects it has analyzed, what the connected clients share, and which
 limits are close. It only reads. It cannot change a project, a context or a
 setting.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="dashboard/overview-dark.png">
+  <img alt="Five clients use three checkouts of two projects through one shared engine. A third project has not been opened. Below, processor use, memory and open files share one time axis." src="dashboard/overview-light.png">
+</picture>
+
 ## Open and close it
 
 ```sh
@@ -57,6 +62,11 @@ A project is in one of these states:
 | Released | It was analyzed earlier and holds no analysis now. |
 | Folder unavailable | The registered folder cannot be read. |
 
+This recording adds two agents, an editor and a second worktree, isolates one
+project, then inspects a processor spike. The projects are made up.
+
+![Clients connect one by one and share an engine; then a spike on the timeline is selected](dashboard/sharing.gif)
+
 ## How to read the numbers
 
 The page samples the service once a second while it is visible and every five
@@ -89,6 +99,7 @@ and a red line marks a restart of the service, when its counters begin at zero.
 | A checkout is close to its inventory limit, or has too many files | Exclude large directories without Go code with `directoryFilters`, or raise `goplsd serve --max-files` or `--max-inventory-bytes`. |
 | The computer is running out of open files | The text separates goplsd from other programs. If most files are not goplsd's, look for their owner with `lsof` first. |
 | The service is close to its own file limit | Close idle clients, or start the service with a higher `ulimit -n`. |
+| The folder of a project cannot be read | Reconnect its disk or restore the folder, or remove the project with `goplsd project remove`. |
 | No more checkouts can be opened | Close clients, or raise `--max-contexts`. |
 | Requests are waiting for a free slot | It passes after a burst. Otherwise look for a long load on the timeline. |
 | A checkout is still loading after 30 seconds | Look for an access prompt, a slow disk or a waiting Go command. `goplsd doctor --root PATH` checks the workspace. |
@@ -116,3 +127,27 @@ The command reads the service over the same owner-checked local connection as
 
 Watching keeps nothing alive. A sample does not open a project, refresh an
 index, extend an idle period or prevent an eviction.
+
+## What watching costs
+
+Three clients searched a twelve-package module in two worktrees, each waiting
+0.1 seconds between requests. Blocks of 20 seconds with the view closed and
+open alternated, three of each. The table shows medians on an Apple silicon Mac.
+
+| | Closed | Open |
+| --- | ---: | ---: |
+| Service, cores under load | 0.257 | 0.241 |
+| Service, cores with no requests | 0.003 | 0.005 |
+| Service, open files | 16 | 16 |
+| Request p50, ms | 112 | 124 |
+| Request p95, ms | 241 | 212 |
+| Dashboard process, cores | | 0.0025 |
+| Dashboard process, memory | | 38 MiB |
+| Dashboard process, open files | | 7 |
+| Samples per second | | 1.0 |
+
+The Mac was busy with other work, with a load average between 11 and 53. The
+latency differences point in opposite directions and are within that noise, so
+they do not show an effect of the view. After ten more views were opened and
+closed, the service had the same number of goroutines and open files as before.
+With a view open and all clients gone, every checkout was still released.

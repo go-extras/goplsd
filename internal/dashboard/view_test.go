@@ -140,7 +140,7 @@ func TestSystemFileWarningSeparatesOwnFilesFromOtherPrograms(t *testing.T) {
 	w := warning(view(c, s), "system-files")
 	c.Assert(w, qt.IsNotNil)
 	c.Assert(w.Severity, qt.Equals, severityWarning)
-	c.Assert(w.Detail, qt.Contains, "goplsd and its helpers hold 40 of them, about less than 1%")
+	c.Assert(w.Detail, qt.Contains, "goplsd and its helpers hold 40 of them (less than 1%)")
 	c.Assert(w.Action, qt.Contains, "other programs")
 
 	s.Processes.Daemon.OpenFiles = new(uint64(8000))
@@ -150,6 +150,18 @@ func TestSystemFileWarningSeparatesOwnFilesFromOtherPrograms(t *testing.T) {
 	w = warning(v, "daemon-files")
 	c.Assert(w.Severity, qt.Equals, severityCritical)
 	c.Assert(w.Detail, qt.Contains, "8,000 files open and may open 8,192")
+}
+
+func TestUnavailableFolderIsAProblem(t *testing.T) {
+	c := qt.New(t)
+	s := fixture(start.Add(time.Minute))
+	s.Projects[1].Available = false
+	v := view(c, s)
+	c.Assert(v.Projects[2].State, qt.Equals, stateUnavailable)
+	w := warning(v, "unavailable-"+v.Projects[2].ID)
+	c.Assert(w, qt.IsNotNil)
+	c.Assert(w.ProjectID, qt.Equals, v.Projects[2].ID)
+	c.Assert(w.Action, qt.Contains, "goplsd project remove")
 }
 
 func TestWarningsDescribeStalledWork(t *testing.T) {

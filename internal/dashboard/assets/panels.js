@@ -64,16 +64,16 @@ export function processes(view, rates) {
   return h("section", { key: "processes" }, h("h2", {}, "Processes"),
     h("p", { class: "lead" }, "Every project shares the service, so its memory belongs to no single one."),
     h("div", { class: "scroll", tabindex: 0, role: "region", "aria-label": "Processes" }, h("table", { class: "processes" },
-      h("thead", {}, h("tr", {}, ["Process", "Cores now", "CPU time", "Memory", "Peak", "Open files", "File limit"].map((n) => h("th", { scope: "col" }, n)))),
+      h("thead", {}, h("tr", {}, ["Process", "Cores now", "CPU time", "Memory", "Peak", "Open files"].map((n) => h("th", { scope: "col" }, n)))),
       h("tbody", {}, view.processes.map((p) => h("tr", { key: p.role + p.name },
         h("th", { scope: "row" }, p.name, p.role === "helpers" && known(p.count) && h("span", { class: "none" }, ` ${p.count} running`)),
         h("td", {}, known(rates[p.role]) && view.processes.filter((o) => o.role === p.role).length === 1 ? cores(rates[p.role]) : h("span", { class: "none" }, "n/a")),
-        cell(p, "cpuMillis", seconds), cell(p, "memoryBytes", bytes), cell(p, "peakMemoryBytes", bytes), cell(p, "openFiles", count), cell(p, "openFilesLimit", count)))))),
-    h("p", { class: "note" }, `Memory is the ${memoryKind(kind)} of each process. The Go heap in use inside the service is ${bytes(view.goHeapLiveBytes)} and is part of that memory. `, view.processes.find((p) => p.role === "helpers")?.note));
+        cell(p, "cpuMillis", seconds), cell(p, "memoryBytes", bytes), cell(p, "peakMemoryBytes", bytes), cell(p, "openFiles", (n) => known(p.openFilesLimit) ? `${count(n)} of ${count(p.openFilesLimit)}` : count(n))))))),
+    h("p", { class: "note" }, `Memory is ${memoryKind(kind)}. The Go heap in use inside the service is ${bytes(view.goHeapLiveBytes)} and is part of that memory. `, view.processes.find((p) => p.role === "helpers")?.note));
 }
 
 function memoryKind(kind) {
-  return { footprint: "physical footprint reported by macOS", resident: "resident set size", private: "private memory" }[kind] ?? kind ?? "physical memory";
+  return { footprint: "the physical footprint that macOS reports for each process", resident: "the resident set size of each process", private: "the private memory of each process" }[kind] ?? "the physical memory of each process";
 }
 
 export function sharing(view) {

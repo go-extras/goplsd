@@ -198,6 +198,9 @@ tbody th { font-weight: 500; }
 .scroll caption { text-align: left; padding: 6px 0; }
 .none { color: var(--faint); }
 .processes td, .processes thead th:not(:first-child), td.number { text-align: right; }
+.processes { width: 100%; }
+.processes th:first-child { white-space: normal; min-width: 130px; }
+.processes th:last-child, .processes td:last-child { padding-right: 0; }
 .list { background: var(--panel); border-radius: 3px; padding: 6px 18px; }
 .list table { width: 100%; }
 .list tbody tr { border-bottom: 1px solid var(--rule); }
@@ -211,9 +214,11 @@ tbody th { font-weight: 500; }
 .histogram td { padding: 2px 0; }
 .histogram .bar { display: inline-block; height: 12px; background: var(--trunk); border-radius: 0 4px 4px 0; vertical-align: -1px; margin-right: 8px; }
 
+@media (max-width: 1100px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 860px) {
   #app { padding: 0 16px 48px; }
-  .columns { grid-template-columns: minmax(0, 1fr); }
   .warning { grid-template-columns: 20px 1fr; }
   .warning button { grid-column: 2; justify-self: start; }
   .budgets li { grid-template-columns: minmax(0, 1fr); gap: 4px; }

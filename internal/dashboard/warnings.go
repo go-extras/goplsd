@@ -86,7 +86,7 @@ func (v *View) warnSystemFiles(s *status) {
 			own += *p.OpenFiles
 		}
 	}
-	detail := fmt.Sprintf("%s of %s file table entries are in use. goplsd and its helpers hold %s of them, about %s.",
+	detail := fmt.Sprintf("%s of %s file table entries are in use. goplsd and its helpers hold %s of them (%s).",
 		number(used), number(limit), number(own), percent(share(own, used)))
 	action := "Close clients of the worktrees you no longer need. They release their files after the idle period."
 	if share(own, used) < .5 {
@@ -161,6 +161,13 @@ func (v *View) warnContexts(s *status) {
 func (v *View) warnProjects(s *status) {
 	limits := s.Manager.Limits
 	for _, p := range v.Projects {
+		if p.State == stateUnavailable {
+			v.warn(Warning{ID: "unavailable-" + p.ID, Severity: severityWarning, Title: "The folder of " + p.Name + " cannot be read",
+				Detail:    "It was moved or deleted, its disk is not connected, or this user may not open it.",
+				Action:    "Make the folder available again, or remove the project with goplsd project remove.",
+				ProjectID: p.ID})
+			continue
+		}
 		if p.State != stateFailed || p.Failure == nil {
 			continue
 		}
