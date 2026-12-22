@@ -5,10 +5,9 @@ import (
 	"runtime/debug"
 )
 
-// The broker retains its indexes alongside native backends or, with package
-// sharing, alongside the analysis heap. At the runtime default of 100 the
-// space between collections can grow to the size of the live data. Limit
-// that headroom in the native service and in the sharing broker on macOS.
+// The native broker retains its indexes alongside backend processes.
+// Limit its heap headroom. The embedded engine keeps the runtime target
+// because it also allocates the syntax and type data during attachment.
 const serviceGCPercent = 50
 
 // TuneServiceGC applies serviceGCPercent to this process unless the

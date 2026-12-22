@@ -39,11 +39,11 @@ The local [automatic project launcher](runtime.md#automatic-project-selection)
 can register the checkout containing its startup directory. Its optional
 public module preparation runs before IPC attachment in a temporary module.
 The broker, `doctor` and MCP tool calls retain the offline policy.
-Unless `GOGC` is set, the broker sets its garbage collection target to 50
-when supervising native backends or running the shared engine on macOS.
-The shared engine on Linux uses the Go default. This leaves more space
-between collections while loading multiple worktrees. The setting affects
-only the broker. Child processes keep their own defaults.
+The shared engine keeps Go's garbage collection target on Linux and macOS.
+This leaves room for syntax trees and type information while worktrees
+attach. The broker that supervises native backends sets its target to 50
+unless `GOGC` is set. Both honor `GOGC`, and child processes keep their own
+defaults.
 On Linux and macOS, the server does not sample heap allocations for
 profiles. Each sampled call stack keeps a bucket for the life of the
 process, so the buckets grew with every load cycle while nothing read them.
