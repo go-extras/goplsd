@@ -47,6 +47,9 @@ type fanotifyFileJournal struct {
 	// idle verifies this journal's queued opens when no request is
 	// checking it. The group calls it without holding its mutex.
 	idle func()
+	// mark asks the kernel for a new mark. refused is its error.
+	mark    func(int, uint, uint64, int, string) error
+	refused error
 }
 
 // leasedSnapshotFile is a file whose recorded content was verified while its
@@ -161,6 +164,7 @@ func newFanotifyFileJournal(maximum int, idle func()) *fanotifyFileJournal {
 		fsidByDevice: make(map[uint64][2]int32),
 		opens:        make(map[fanotifyFileKey]int),
 		idle:         idle,
+		mark:         unix.FanotifyMark,
 	}
 	group.mu.Lock()
 	group.members[journal] = struct{}{}
@@ -207,7 +211,8 @@ func (j *fanotifyFileJournal) add(ctx context.Context, file *os.File, path strin
 				return false
 			}
 		}
-		if err := unix.FanotifyMark(group.fd, unix.FAN_MARK_ADD, snapshotFanotifyMask, int(file.Fd()), ""); err != nil {
+		if err := j.mark(group.fd, unix.FAN_MARK_ADD, snapshotFanotifyMask, int(file.Fd()), ""); err != nil {
+			j.refused = err
 			return false
 		}
 		delete(group.stranded, key)

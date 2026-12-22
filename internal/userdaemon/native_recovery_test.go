@@ -22,6 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 var errInjectedStart = errors.New("injected native start failure")
@@ -142,7 +143,7 @@ func newNativeInstallation(t *testing.T, ctx context.Context, goPath string, pro
 	c.Assert(err, qt.IsNil)
 	n := &nativeInstallation{t: t, c: c, ctx: ctx, goPath: goPath, profiles: profiles, runtimeDir: filepath.Join(parent, "gdi-"+rand.Text()[:10])}
 	c.Assert(localipc.Prepare(n.runtimeDir), qt.IsNil)
-	t.Cleanup(func() { c.Check(os.RemoveAll(n.runtimeDir), qt.IsNil) })
+	t.Cleanup(func() { c.Check(testdir.Remove(n.runtimeDir), qt.IsNil) })
 	n.base, err = filepath.EvalSymlinks(t.TempDir())
 	c.Assert(err, qt.IsNil)
 	n.installDir = filepath.Join(n.base, "installation space ž")

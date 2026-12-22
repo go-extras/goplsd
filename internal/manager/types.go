@@ -233,10 +233,14 @@ type ContextStatus struct {
 	Active                int               `json:"active"`
 	Registrations         int               `json:"registrations"`
 	PhysicalWatches       int               `json:"physicalWatches"`
-	InventoryFiles        int               `json:"inventoryFiles"`
-	InventoryBytes        int64             `json:"inventoryBytes"`
-	RecoveryAttempts      int               `json:"recoveryAttempts"`
-	Failure               *contract.Failure `json:"failure,omitempty"`
+	// FullScans says why each request on Linux reads the whole checkout to
+	// prove it current: "watch-limit", "no-file-events" or
+	// "unsupported-filesystem".
+	FullScans        string            `json:"fullScans,omitempty"`
+	InventoryFiles   int               `json:"inventoryFiles"`
+	InventoryBytes   int64             `json:"inventoryBytes"`
+	RecoveryAttempts int               `json:"recoveryAttempts"`
+	Failure          *contract.Failure `json:"failure,omitempty"`
 }
 
 type Status struct {
