@@ -197,6 +197,19 @@ def spread(values):
     return {"median": statistics.median(known), "min": min(known), "max": max(known), "count": len(known)} if known else None
 
 
+def median_growth(pairs, arm):
+    """The curves by worktree count. A point needs a value from every pair."""
+    curves = [{row["worktrees"]: row for row in pair[arm]["growth"]} for pair in pairs.values()]
+    out = []
+    for tree in sorted(curves[0]):
+        point = {"worktrees": tree}
+        for name in ("firstAnswerMs", "footprintBytes"):
+            values = [curve.get(tree, {}).get(name) for curve in curves]
+            point[name] = None if None in values else statistics.median(values)
+        out.append(point)
+    return out
+
+
 def representative(pairs):
     """The pair whose ratio of total times is closest to the median; the earliest one on a tie."""
     ratios = {number: ratio(pair, METRICS["seconds"]) for number, pair in pairs.items()}
@@ -237,7 +250,7 @@ def build(directory, manifest_path, expected_path):
         "variants": {name: variant["label"] for name, variant in manifest["variants"].items()},
         "arms": [runs[shown, arm].film() for arm in ARMS],
         "summary": {"shownPair": shown, "pairs": len(pairs), "values": report["values"], "ratios": report["ratios"], "outcomes": report["outcomes"],
-                    "growth": {arm: pairs[shown][arm]["growth"] for arm in ARMS}},
+                    "growth": {arm: median_growth(pairs, arm) for arm in ARMS}},
         "host": report["host"], "go": report["go"]["version"],
     }
     return report, film

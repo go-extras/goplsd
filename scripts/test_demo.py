@@ -335,6 +335,10 @@ class ReportTest(unittest.TestCase):
         self.assertEqual([row["worktrees"] for row in rows], [1, 2, 3, 4])
         joins = {task["tree"]: task["id"] for task in self.plan.tasks if task["kind"] == "attach"}
         self.assertEqual(rows[0]["footprintBytes"], 1000 + joins[2] - 1)
+        curve = film["summary"]["growth"][report.GOPLSD]
+        self.assertEqual([row["worktrees"] for row in curve], [1, 2, 3, 4])
+        times = [result["pairs"][number][report.GOPLSD]["growth"][0]["firstAnswerMs"] for number in ("1", "3", "4")]
+        self.assertEqual(curve[0]["firstAnswerMs"], sorted(times)[1])
         first = film["arms"][0]["samples"][-1]
         self.assertAlmostEqual(first["cores"], 2, places=3)
 
@@ -375,6 +379,12 @@ class ReportTest(unittest.TestCase):
     def test_foreign_load_excludes_the_product_and_the_driver(self):
         directory = self.write(1, report.GOPLSD, .1)
         self.assertAlmostEqual(demo_run.foreign_cores(directory / "trace.jsonl"), 1, places=2)
+
+    def test_a_curve_has_no_point_where_a_pair_has_no_value(self):
+        def pair(*values):
+            return {report.GOPLSD: {"growth": [{"worktrees": tree, "firstAnswerMs": value, "footprintBytes": 1} for tree, value in enumerate(values, 1)]}}
+        rows = report.median_growth({1: pair(1, 2, 3), 2: pair(3, None)}, report.GOPLSD)
+        self.assertEqual([row["firstAnswerMs"] for row in rows], [2, None, None])
 
     def test_percentiles_use_the_nearest_rank(self):
         self.assertEqual([report.rank(range(1, 21), share) for share in (.5, .95, 1)], [10, 19, 20])
