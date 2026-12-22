@@ -14,6 +14,10 @@ from steady_mix import digest, package_of
 
 MANIFEST = oracle.BASE_MANIFEST.parents[1] / "qualification/steady-mix/edits.json"
 STATES = ("base", "body", "api", "syntax", "repair")
+GOPLS = "golang.org/x/tools/gopls"
+# The upstream release that the embedded engine is based on. The native arm
+# still runs an older one, and a release can add its own diagnostics.
+ENGINE_RELEASE = {"version": "v0.25.0", "moduleSum": "h1:BF5h3/yaq+++w+mMRlp1Iggdt7sgCRrCIXoWAcgises="}
 
 
 def recipe(corpus):
@@ -116,6 +120,47 @@ def check_samples(plan, expected, samples, count):
         require(isinstance(elapsed, list) and len(elapsed) == len(probes(plan, state))
                 and all(metric(t) and t > 0 for t in elapsed) and elapsed == sorted(elapsed)
                 and metric(row["firstCorrectMs"]) and elapsed[-1] == row["firstCorrectMs"], "invalid edit timing")
+
+
+def release_identity(build, go_version):
+    """Accept only the unmodified release, as recorded in the executable by the go command."""
+    lines = [line.split() for line in build.splitlines()]
+    module = [GOPLS, ENGINE_RELEASE["version"], ENGINE_RELEASE["moduleSum"]]
+    require(lines and lines[0][-1:] == [go_version], "the engine oracle was built with another Go release")
+    require(["path", GOPLS] in lines and [line[1:] for line in lines if line[:1] == ["mod"]] == [module]
+            and not any(line[:1] == ["=>"] for line in lines),
+            f"the engine oracle is not an unmodified gopls {ENGINE_RELEASE['version']}")
+    return dict(ENGINE_RELEASE)
+
+
+def check_frozen(expected):
+    """Check every set of saved-edit answers in a freeze."""
+    plan = recipe(expected["corpus"])
+    check_answers(plan, expected["editAnswers"])
+    engine = expected.get("engineEdits")
+    if engine is not None:
+        require({k: engine[k] for k in ENGINE_RELEASE} == ENGINE_RELEASE
+                and re.fullmatch("[0-9a-f]{64}", engine["executableSHA256"]), "unknown engine oracle")
+        check_answers(plan, engine["answers"])
+
+
+def for_arm(expected, row):
+    """Compare the embedded engine with its own upstream release, if that was captured."""
+    engine = expected.get("engineEdits")
+    if engine is None or row["arm"] != "shared-engine":
+        return expected
+    fork = row["forkModules"]["github.com/go-extras/golang-tools/gopls"]
+    if not fork.startswith(engine["version"] + "-"):
+        return expected
+    return dict(expected, editAnswers=engine["answers"])
+
+
+def release_differences(expected):
+    """Name the probes that the two upstream releases answer differently."""
+    engine = expected["engineEdits"]
+    return {k: engine[k] for k in (*ENGINE_RELEASE, "executableSHA256")} | {"differentAnswers": [
+        f"{state}:{probe}" for state in STATES for probe, answer in sorted(expected["editAnswers"][state].items())
+        if engine["answers"][state][probe] != answer]}
 
 
 def request(root, file, **params):
