@@ -168,6 +168,19 @@ Periodic keeper maintenance takes one retained observation for the
 registered patterns and the inventory check. When it sends notifications,
 it checks the inventory again after delivery. A change during delivery
 stays pending for the next poll.
+
+For a workspace that excludes everything first and then includes only
+literal paths, the scanner sorts the paths once per filter set. An exact
+match on a path or its ancestor selects the subtree. A directory can also
+be on the way to a selection, so the scanner checks for a descendant
+before pruning it. Globs, later exclusions and paths with newlines or
+invalid UTF-8 use the existing matcher. To exercise the 688-rule shape
+from the Ptah mixed-project workload, run
+`go test -run '^TestLiteralDirectory' -bench '^BenchmarkLiteralDirectoryFilters$' ./internal/watch`.
+The benchmark measures path selection only. The mixed-project check
+includes scan costs, diagnostics on both sides of each repair, and
+editor traffic.
+
 The embedded hybrid catalog carries v0.25's read-only annotations.
 Edit proposals still pass through the edit guard. The editor contract
 accounts for the removal of the excluded Move Type action. Its settings

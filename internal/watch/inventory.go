@@ -400,11 +400,16 @@ type directoryFilter struct {
 	name string
 }
 
-func parseFilters(values []string) ([]directoryFilter, error) {
+type directoryFilters struct {
+	ordered []directoryFilter
+	paths   []string
+}
+
+func parseFilters(values []string) (directoryFilters, error) {
 	filters := make([]directoryFilter, 0, len(values))
 	for _, value := range values {
 		if len(value) == 0 || (value[0] != '+' && value[0] != '-') {
-			return nil, failure(contract.CodeInvalidConfiguration, nil)
+			return directoryFilters{}, failure(contract.CodeInvalidConfiguration, nil)
 		}
 		pattern := strings.TrimSuffix(filepath.ToSlash(value[1:]), "/")
 		if pattern == "" {
@@ -412,12 +417,51 @@ func parseFilters(values []string) ([]directoryFilter, error) {
 		}
 		expression, err := compileGlob(pattern)
 		if err != nil {
-			return nil, failure(contract.CodeInvalidConfiguration, err)
+			return directoryFilters{}, failure(contract.CodeInvalidConfiguration, err)
 		}
 		name, _ := excludedName(value)
 		filters = append(filters, directoryFilter{include: value[0] == '+', pattern: pattern, expression: expression, name: name})
 	}
-	return filters, nil
+	return directoryFilters{ordered: filters, paths: selectedDirectories(filters)}, nil
+}
+
+// A leading exclusion of everything followed by literal inclusions is
+// independent of order. Keep the validated rules for all other cases.
+func selectedDirectories(filters []directoryFilter) []string {
+	if len(filters) < 2 || filters[0].include || filters[0].pattern != "**" {
+		return nil
+	}
+	paths := make([]string, 0, len(filters)-1)
+	for _, rule := range filters[1:] {
+		if !rule.include || !fs.ValidPath(rule.pattern) || strings.ContainsAny(rule.pattern, "*?[{") {
+			return nil
+		}
+		paths = append(paths, rule.pattern)
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// A match on the path or an ancestor selects the entire subtree. A
+// strict ancestor of a selected path must still be walked. Search with
+// the slash so a sibling such as "lib-extra" cannot hide "lib/pkg".
+func selectLiteralDirectory(paths []string, relative string) (include, descend bool) {
+	for candidate := relative; ; {
+		if _, ok := slices.BinarySearch(paths, candidate); ok {
+			return true, true
+		}
+		i := strings.LastIndexByte(candidate, '/')
+		if i < 0 {
+			break
+		}
+		candidate = candidate[:i]
+	}
+	if relative == "." {
+		return false, true
+	}
+	prefix := relative + "/"
+	i, _ := slices.BinarySearch(paths, prefix)
+	return false, i < len(paths) && strings.HasPrefix(paths[i], prefix)
 }
 
 // excludedName returns name for a filter of the form "-**/name" where name is
@@ -484,7 +528,8 @@ func filterByNames(filters []directoryFilter, relative string) (excluded, ok boo
 
 // Exclusions prune subtrees unless a later inclusion may select a descendant.
 // Matching ancestors implements gopls' ordered directory-prefix semantics.
-func filterPath(roots []string, filters []directoryFilter, path string) (include, descend bool) {
+func filterPath(roots []string, set directoryFilters, path string) (include, descend bool) {
+	filters := set.ordered
 	include = true
 	for _, root := range roots {
 		if !Within(root, path) {
@@ -495,6 +540,11 @@ func filterPath(roots []string, filters []directoryFilter, path string) (include
 			continue
 		}
 		relative = filepath.ToSlash(relative)
+		// Glob ** uses dot, which does not match a newline. A regexp
+		// also decodes invalid UTF-8 bytes as replacement characters.
+		if len(set.paths) != 0 && !strings.ContainsAny(relative, "\n\uFFFD") {
+			return selectLiteralDirectory(set.paths, relative)
+		}
 		if excluded, ok := filterByNames(filters, relative); ok {
 			return !excluded, !excluded
 		}

@@ -8,6 +8,7 @@ from pathlib import Path
 import unittest
 
 import acceptance_soak as soak
+import soak_start_lag
 
 
 RECORDS = Path(__file__).resolve().parents[1] / "research/qualification/results/soak"
@@ -96,25 +97,103 @@ class SoakEvidenceTests(unittest.TestCase):
                     self.assertEqual(run["gates"]["resources"]["limits"], limits["metrics"])
                     self.assertEqual(run["gates"]["resources"]["reference"], limits["reference"])
 
+    def test_start_lag_uses_scheduled_time(self):
+        # A late start does not move an event into the next half hour.
+        # The backlog includes older cohorts, even if an event starts
+        # exactly on a boundary. Request duration does not affect it.
+        agent = [[n, n + n / 1000, 5, "query", "ok", 1] for n in range(19)]
+        agent.extend([
+            [1799, 3600, 5, "diagnostics", "ok", 10],
+            [1800, 3600.01, 5, "query", "ok", 1],
+            [3599, 3600.02, 5, "query", "ok", 100_000],
+            [3600, 3700.02, 5, "query", "ok", 1],
+        ])
+        first = soak_start_lag.half_hour(agent, 0)
+        second = soak_start_lag.half_hour(agent, 1800)
+        self.assertEqual((first["events"], second["events"]), (20, 2))
+        self.assertEqual((first["pendingStarts"], second["pendingStarts"]), (1, 3))
+        self.assertEqual((first["p95Ms"], first["maxMs"]), (18, 1_801_000))
+        self.assertEqual((second["lastMs"], second["over120s"]), (1020, 1))
+        self.assertEqual((first["withinOneSecond"], second["withinOneSecond"]), (19, 0))
+
+    def test_start_lag_rejects_an_impossible_recovery(self):
+        rows = [
+            [0, 0.125, 5, "diagnostics", "ok", 2001],
+            [1, 1, 6, "query", "ok", 10],
+            [1, 2.125, 5, "query", "ok", 12],
+        ]
+        soak_start_lag.check_stream_times(rows)
+        # Replacing a late start with its schedule would hide the backlog.
+        rows[2][1] = 1
+        with self.assertRaisesRegex(ValueError, "overlapping events for worker 5"):
+            soak_start_lag.check_stream_times(rows)
+        rows[2][1] = 0.9
+        with self.assertRaisesRegex(ValueError, "invalid event timing"):
+            soak_start_lag.check_stream_times(rows)
+
+    def test_native_start_lag(self):
+        # This comparison replays only the active plan, idle period and reactivation.
+        # It cannot establish a resource budget or the six-cycle retention verdict.
+        root = RECORDS.parent / "soak-start-lag"
+        inputs = json.loads((RECORDS / "inputs.json").read_bytes())
+        stats = []
+        for store in BUILDS:
+            previous = read(f"linux-amd64-{store}-verification")
+            run = soak_start_lag.read(root / f"{store}.json.gz")
+            self.assertEqual(run["archiveSHA256"],
+                             "8bcb035fe19e1025acade26055674c5b55356e2017c7ee76f6814f711b186381")
+            self.assertEqual(run["candidateSHA256"],
+                             "cea25c19427bea0c29c7240409570923eb546fffd0b33ce87fe4ed32f5ba88c6")
+            for key in ("backendSHA256", "backendManifestSHA256", "sdkSHA256"):
+                self.assertEqual(run[key], previous[key], key)
+            build = ("f1e6f2b2caf18e86f2c48f632ba44eda43d2570e", BUILDS["memory"][1])
+            # The repeat specified --duration-seconds 7200. argparse
+            # parsed it as 7200.0. The original runs used the integer
+            # default. The frozen workload digest distinguishes them.
+            self.check_measurement(run, "linux/amd64", store, inputs, build,
+                                   duration=float(DURATION), cycles=0, blocked={"resources", "steadyRetention"})
+            for result in (previous, run):
+                row = soak_start_lag.summarize(result)
+                self.assertEqual([half["events"] for half in row["halfHours"]], [280, 365, 367, 277])
+                stats.append(row)
+            # In the original recordings Ptah never caught up in the
+            # last 90 minutes. The same worker must regain its schedule
+            # in each half hour and have no starts over two minutes late.
+            for old, new in zip(stats[-2]["halfHours"][1:], stats[-1]["halfHours"][1:], strict=True):
+                self.assertEqual(old["withinOneSecond"], 0)
+                self.assertGreater(new["withinOneSecond"], 0)
+            for interval in stats[-1]["halfHours"]:
+                self.assertEqual(interval["over120s"], 0)
+        self.assertEqual(stats, json.loads((root / "summary.json").read_bytes()))
+
     def check_record(self, run, target, store, inputs, reference):
+        blocked = {"resources"} if reference else set()
+        return self.check_measurement(run, target, store, inputs, BUILDS[store], DURATION, CYCLES, blocked)
+
+    def check_measurement(self, run, target, store, inputs, build, duration, cycles, blocked):
         self.assertEqual(run["arm"], "shared-engine")
         self.assertEqual(run["system"]["target"], target)
         self.assertEqual(run["cell"]["store"], store)
-        self.assertEqual((run["candidateRevision"], run["harnessSHA256"]), BUILDS[store])
+        self.assertEqual((run["candidateRevision"], run["harnessSHA256"]), build)
         self.assertEqual(run["stage"], "verdict")
-        self.assertEqual(run["status"], "BLOCKED" if reference else "PASS")
+        self.assertEqual(run["status"], "BLOCKED" if blocked else "PASS")
         self.assertRegex(run["publication"]["sourceSHA256"], r"^[a-f0-9]{64}$")
         self.assertFalse(run.get("engineFailure"))
         self.assertFalse(run.get("missingEngineSample"))
-        for samples in (run["baselineSamples"], run["samples"], run["idleSamples"], run["steadySamples"],
-                        *(cycle["idleSamples"] for cycle in run["steadyCycles"])):
+        series = [run["baselineSamples"], run["samples"], run["idleSamples"]]
+        if cycles:
+            series.append(run["steadySamples"])
+            series.extend(cycle["idleSamples"] for cycle in run["steadyCycles"])
+        else:
+            self.assertEqual(run["steadySamples"], [])
+        for samples in series:
             self.assertTrue(samples)
             for sample in samples:
                 self.assertTrue(soak.navigation.checked_engine(sample, run["candidateSHA256"]))
                 self.assertEqual(sample["backends"], 0)
         self.assertEqual(set(run["gates"]), GATES)
         for key, gate in run["gates"].items():
-            self.assertEqual(gate["status"], "BLOCKED" if reference and key == "resources" else "PASS", key)
+            self.assertEqual(gate["status"], "BLOCKED" if key in blocked else "PASS", key)
         self.assertEqual(set(run["projects"]), set(inputs))
         for name, project in run["projects"].items():
             source = inputs[name]
@@ -124,19 +203,19 @@ class SoakEvidenceTests(unittest.TestCase):
                 self.assertEqual(project[key], source["hosts"][target][key])
             for key in ("beforeSHA256", "afterSHA256"):
                 self.assertEqual(project["checkout"][key], source["checkoutSHA256"])
-        self.check_workload(run, store)
+        self.check_workload(run, store, duration, cycles)
         self.check_release(run)
         observed = soak.observed_envelope(run["samples"], run["idleSamples"], DURATION // PERIOD)
         self.assertEqual(run["resourceSeries"], observed)
         return observed, soak.run_identity(run, store, run["samples"][0]["memoryMetric"])
 
-    def check_workload(self, run, store):
-        main = soak.plan(DURATION, TTL)
+    def check_workload(self, run, store, duration, cycles):
+        main = soak.plan(duration, TTL)
         cycle = soak.plan(PERIOD, TTL)
-        plan = soak.plan_summary(main, DURATION, TTL, store, run["projects"], (CYCLES, PERIOD, cycle))
+        plan = soak.plan_summary(main, duration, TTL, store, run["projects"], (cycles, PERIOD, cycle))
         self.assertEqual(plan, run["plan"])
         self.assertTrue(soak.schedule_complete(run["schedule"], plan["events"]))
-        self.assertEqual(len(run["steadyCycles"]), CYCLES)
+        self.assertEqual(len(run["steadyCycles"]), cycles)
         for row in run["steadyCycles"]:
             self.assertTrue(soak.schedule_complete(row["schedule"], plan["steadyEventsPerCycle"]))
         self.check_events(run["eventLog"], expected_events(main, DURATION), run["activeSeconds"])
@@ -144,12 +223,15 @@ class SoakEvidenceTests(unittest.TestCase):
         expected = expected_events(cycle, PERIOD)
         length = sum(expected.values())
         log = run["steadyEventLog"]
-        self.assertEqual(len(log), length * CYCLES)
+        self.assertEqual(len(log), length * cycles)
         for i, row in enumerate(run["steadyCycles"]):
             self.assertEqual(row["cycle"], i + 1)
             self.check_events(log[i * length:(i + 1) * length], expected, row["activeSeconds"])
-        self.check_calls(run["steadyLedger"], True, sum(c["activeSeconds"] for c in run["steadyCycles"]))
-        self.assertEqual(len(run["topologies"]), CYCLES + 2)
+        if cycles:
+            self.check_calls(run["steadyLedger"], True, sum(c["activeSeconds"] for c in run["steadyCycles"]))
+        else:
+            self.assertEqual(run["steadyLedger"]["counts"], {})
+        self.assertEqual(len(run["topologies"]), cycles + 2)
         for row in run["topologies"]:
             keys = ("clients", "editors", "indexedContexts", "contexts", "checkouts", "backends")
             self.assertEqual(tuple(row[key] for key in keys), (10, 1, 9, 13, 9, 0))
@@ -190,7 +272,7 @@ class SoakEvidenceTests(unittest.TestCase):
         cycles = run["steadyCycles"]
         settled = [soak.idle_point(row["settled"], row["idleSamples"]) for row in cycles]
         retention = soak.steady_retention(baseline, settled, CYCLES)
-        self.assertEqual(retention["status"], "PASS")
+        self.assertEqual(retention["status"], "PASS" if cycles else "BLOCKED")
         if run["candidateRevision"] == BUILDS["default"][0]:
             # The first harness predates the recent-artifact counter.
             for cycle in retention["cycles"]:

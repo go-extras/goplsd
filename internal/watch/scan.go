@@ -46,7 +46,7 @@ type scanner struct {
 	equivalent       bool
 	reusePath        contentReuseDomains
 	reuseFS          map[uint64]bool
-	filters          []directoryFilter
+	filters          directoryFilters
 	result           Snapshot
 	scopes           []scanScope
 	linkRoot         scanRoot // Opened when a link leaves the read roots.
@@ -620,7 +620,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 	}
 	// Without selection filters, an explicit scope sees exactly the entries
 	// that a previous deep walk already verified.
-	if wasForced, visited := s.traversed[logical]; visited && (!forced || wasForced || len(s.filters) == 0) {
+	if wasForced, visited := s.traversed[logical]; visited && (!forced || wasForced || len(s.filters.ordered) == 0) {
 		return nil
 	}
 	if s.previous[logical].Mode.IsDir() && s.inDeferredSubtree(logical) {
@@ -722,7 +722,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 
 // selects applies the directory filters to a logical path.
 func (s *scanner) selects(logical string) (include, descend bool) {
-	if len(s.filters) == 0 {
+	if len(s.filters.ordered) == 0 {
 		return true, true
 	}
 	roots := s.options.Roots
