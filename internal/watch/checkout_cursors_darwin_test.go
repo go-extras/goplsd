@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -216,14 +217,13 @@ func TestCheckoutCursorSharesTheLaunchBudget(t *testing.T) {
 	b.limit = a.limit
 	park := func(c *checkoutDirectoryCursors) bool {
 		dir := t.TempDir()
-		f, err := os.Open(dir)
+		f, err := os.Open(dir) // #nosec G304 -- The test created this directory.
 		if err != nil {
 			t.Fatal(err)
 		}
 		info, err := f.Stat()
 		if err != nil {
-			f.Close()
-			t.Fatal(err)
+			t.Fatal(errors.Join(err, f.Close()))
 		}
 		if c.retain(dir, f, info, false) {
 			return true

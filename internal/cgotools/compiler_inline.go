@@ -60,9 +60,10 @@ func samePreprocessing(saved, current *preprocessorObservation) bool {
 }
 
 type compilerInputs struct {
-	paths     []string
-	assembly  bool
-	processed *preprocessorObservation
+	paths      []string
+	assembly   bool
+	directives bool // an assembly source may read files or build such a directive
+	processed  *preprocessorObservation
 }
 
 func (c compilerCall) discoversMacros(workDir string) bool {
@@ -71,7 +72,7 @@ func (c compilerCall) discoversMacros(workDir string) bool {
 
 func (c compilerCall) preprocesses(workDir string, compiler []string) bool {
 	return c.inlineOutput(workDir) >= 0 || c.discoversMacros(workDir) ||
-		(assemblyOutput(c.Args, workDir) >= 0 && filepath.Ext(c.source()) == ".S" && gccTarget(compiler) != "")
+		(assemblyOutput(c.Args, workDir) >= 0 && filepath.Ext(c.source()) == ".S" && (gccTarget(compiler) != "" || c.appleAssembly(compiler)))
 }
 
 // observeInputs avoids expanding large C macros a second time when the
@@ -145,8 +146,11 @@ func (c compilerCall) inspectTranslationUnit(ctx context.Context, compiler []str
 		io.Writer
 		needsObject() bool
 	} = &assemblyProbe{}
+	apple := c.appleAssembly(compiler)
 	if runtime.GOOS == "darwin" && c.clangC(compiler) {
 		source = &clangAssemblyProbe{}
+	} else if apple {
+		source = &directiveProbe{}
 	}
 	digest, diagnostic := sha256.New(), sha256.New()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(c.Input), io.MultiWriter(source, digest), diagnostic
@@ -180,6 +184,7 @@ func (c compilerCall) inspectTranslationUnit(ctx context.Context, compiler []str
 	}
 	return compilerInputs{
 		paths: paths, assembly: source.needsObject() && c.inlineOutput(workDir) >= 0, processed: observation,
+		directives: !apple || source.needsObject(),
 	}, err
 }
 

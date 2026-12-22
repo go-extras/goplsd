@@ -4257,7 +4257,7 @@ and obsolete runs for the same ref are cancelled.
 | Gate | Environment and coverage |
 | --- | --- |
 | Repository policy | Ubuntu, preferred Go; skill metadata, size budgets, routing, local links, action pins, and tooling fixtures |
-| Lint and dependencies | Ubuntu, preferred Go; formatting, all analyzers, module tidiness, and govulncheck |
+| Lint and dependencies | Ubuntu, preferred Go; formatting, all analyzers for Linux, macOS and Windows files, module tidiness, and govulncheck |
 | Native tests and CLI smoke | Ubuntu on minimum and preferred Go; macOS and Windows on preferred Go; Python tooling fixtures on each platform |
 | Race detector | Ubuntu on preferred Go; internal packages |
 | Stock gopls worktree feasibility | Ubuntu on preferred Go; every qualified backend version, three real executions per version through the adapter, two same-module-path worktrees, native MCP tools, retention/retirement, and cleanup assertions |

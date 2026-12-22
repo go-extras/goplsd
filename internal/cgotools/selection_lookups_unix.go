@@ -44,14 +44,11 @@ func (g *compilerSearch) headerLookups(ctx context.Context, s *compilerSelection
 		if file.Physical == "" || file.Tool {
 			return false
 		}
-		parent := filepath.Dir(file.Path)
-		if file.Path != file.Physical {
-			if !g.sdkHeaderAlias(file) {
-				return false
-			}
-			// A quoted search might use the spelling or the target's
-			// parent. Require a search independent of either directory.
-			parent = ""
+		// Without a parent, a quoted search might use the spelling or the
+		// target's directory. pinHeader then refuses quoted names.
+		parent, ok := g.headerParent(file)
+		if !ok {
+			return false
 		}
 		headers = append(headers, translatedHeader{parent, g.readHeader(ctx, file)})
 	}

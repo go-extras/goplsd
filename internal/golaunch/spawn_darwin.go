@@ -81,6 +81,11 @@ func vector(pin *runtime.Pinner, args []string) (**byte, error) {
 	return &values[0], nil
 }
 
+// spawnError converts the error number that the posix_spawn functions return.
+func spawnError(code int32) error {
+	return syscall.Errno(code) // #nosec G115 -- Error numbers are small and positive.
+}
+
 func (l *libc) start(cmd *exec.Cmd, files [3]*os.File) (*os.Process, error) {
 	if strings.IndexByte(cmd.Dir, 0) >= 0 || strings.IndexByte(cmd.Path, 0) >= 0 {
 		return nil, syscall.EINVAL
@@ -103,19 +108,26 @@ func (l *libc) start(cmd *exec.Cmd, files [3]*os.File) (*os.Process, error) {
 	}
 	var actions, attr uintptr
 	if code := l.initActions(&actions); code != 0 {
-		return nil, syscall.Errno(code)
+		return nil, spawnError(code)
 	}
 	defer l.destroyActions(&actions)
 	if code := l.initAttr(&attr); code != 0 {
-		return nil, syscall.Errno(code)
+		return nil, spawnError(code)
 	}
 	defer l.destroyAttr(&attr)
 	if cmd.Dir != "" {
 		if code := l.chdir(&actions, cmd.Dir); code != 0 {
-			return nil, syscall.Errno(code)
+			return nil, spawnError(code)
 		}
 	}
 	defer runtime.KeepAlive(files)
+	var copies []int
+	defer func() {
+		for _, fd := range copies {
+			//nolint:errcheck // The child has its own copy of this descriptor.
+			_ = unix.Close(fd)
+		}
+	}()
 	for i, file := range files {
 		fd := file.Fd()
 		if fd > 1<<31-1 {
@@ -128,11 +140,11 @@ func (l *libc) start(cmd *exec.Cmd, files [3]*os.File) (*os.Process, error) {
 			if err != nil {
 				return nil, err
 			}
-			defer unix.Close(copyFD)
-			fd = uintptr(copyFD)
+			copies = append(copies, copyFD)
+			fd = uintptr(copyFD) // #nosec G115 -- fcntl returned a valid descriptor.
 		}
 		if code := l.dup(&actions, int32(fd), int32(i)); code != 0 {
-			return nil, syscall.Errno(code)
+			return nil, spawnError(code)
 		}
 	}
 	// POSIX_SPAWN_CLOEXEC_DEFAULT closes every unrelated descriptor, even
@@ -146,19 +158,19 @@ func (l *libc) start(cmd *exec.Cmd, files [3]*os.File) (*os.Process, error) {
 	if cmd.SysProcAttr != nil {
 		flags |= setPGID
 		if code := l.setGroup(&attr, 0); code != 0 {
-			return nil, syscall.Errno(code)
+			return nil, spawnError(code)
 		}
 	}
 	var mask uint32
 	if code := l.setMask(&attr, &mask); code != 0 {
-		return nil, syscall.Errno(code)
+		return nil, spawnError(code)
 	}
 	if code := l.setFlags(&attr, flags); code != 0 {
-		return nil, syscall.Errno(code)
+		return nil, spawnError(code)
 	}
 	var pid int32
 	if code := l.spawn(&pid, cmd.Path, &actions, &attr, argv, envp); code != 0 {
-		return nil, &os.PathError{Op: "posix_spawn", Path: cmd.Path, Err: syscall.Errno(code)}
+		return nil, &os.PathError{Op: "posix_spawn", Path: cmd.Path, Err: spawnError(code)}
 	}
 	if pid <= 0 {
 		return nil, errors.New("posix_spawn returned an invalid PID")

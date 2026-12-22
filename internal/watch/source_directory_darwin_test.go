@@ -25,7 +25,7 @@ func TestSourceDirectoryMatchesStat(t *testing.T) {
 	}
 	visit := func(ctx context.Context, accept bool) (bool, int) {
 		t.Helper()
-		dir, err := os.Open(root)
+		dir, err := os.Open(root) // #nosec G304 -- The test created this directory.
 		c.Assert(err, qt.IsNil)
 		fd := int(dir.Fd())
 		seen := make(map[string]bool)
