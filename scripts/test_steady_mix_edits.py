@@ -187,8 +187,11 @@ class EditTests(unittest.TestCase):
             scale.dump(path, expected)
             paths = [directory / f"{index}.json" for index in range(10)]
 
-            def record(selected):
-                templates = dict(zip(mix.ARMS, newer_pair(frozen, scale.digest(path))))
+            digest = scale.digest(path)
+            newer = dict(zip(mix.ARMS, newer_pair(frozen, digest)))
+            older = {arm: observation(arm, frozen, digest, 0) for arm in mix.ARMS}
+
+            def record(selected, templates=newer):
                 for index, arm in enumerate((mix.ARMS + mix.ARMS[::-1]) * 2 + mix.ARMS):
                     row = copy.deepcopy(templates[arm])
                     for key in ("ledger", "mix", "mixWallMs", "mixCPUSeconds", "loadAtMix", "loadAfterMix", "steadyMemoryBytes"):
@@ -199,10 +202,16 @@ class EditTests(unittest.TestCase):
                                edits=samples(plan, selected[arm], 10))
                     scale.dump(paths[index], row)
 
+            # An engine based on gopls v0.24.0 has to give the native answers.
+            record({mix.NATIVE: native, mix.ENGINE: native}, older)
+            verdict = report.compare(directory, paths, REVISION, edits=True)
+            self.assertEqual(verdict["status"], "PASS")
+            self.assertIs(verdict["engineEditOracle"]["applied"], False)
             record({mix.NATIVE: native, mix.ENGINE: engine})
             verdict = report.compare(directory, paths, REVISION, edits=True)
             self.assertEqual(verdict["status"], "PASS")
             self.assertEqual(verdict["engineEditOracle"]["differentAnswers"], ["base:" + probe])
+            self.assertIs(verdict["engineEditOracle"]["applied"], True)
             for selected in ({mix.NATIVE: engine, mix.ENGINE: engine}, {mix.NATIVE: native, mix.ENGINE: native}):
                 record(selected)
                 with self.assertRaisesRegex(ValueError, "wrong edit answers"):

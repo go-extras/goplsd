@@ -91,6 +91,17 @@ func (setup *journalSetup) backOff(reason string) {
 	setup.declined, setup.retryAfter = reason, time.Now().Add(time.Minute)
 }
 
+// refuseFilesystem backs off when the scope contains a filesystem whose changes
+// the journal cannot follow, such as one mounted below the checkout root.
+func (j *platformSnapshotJournal) refuseFilesystem() {
+	j.mu.Lock()
+	if !j.dirty {
+		j.setup.backOff(FullScansFilesystem)
+	}
+	j.dirty = true
+	j.mu.Unlock()
+}
+
 // markFiles returns the file half of a journal, or nil without fanotify inode
 // marks. Containers often deny them, and some filesystems and older kernels do
 // not have them. An inotify watch per file is no substitute. Reading a file to
@@ -153,6 +164,9 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 	}
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
+		if errors.Is(err, unix.EMFILE) {
+			setup.declined = FullScansWatchLimit
+		}
 		return nil
 	}
 	owned = true
@@ -186,8 +200,16 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 }
 
 func snapshotJournalFilesystem(path string) bool {
+	supported, err := journalFilesystem(path)
+	return supported && err == nil
+}
+
+func journalFilesystem(path string) (bool, error) {
 	var info unix.Statfs_t
-	return unix.Statfs(path, &info) == nil && supportedJournalFilesystem(info)
+	if err := unix.Statfs(path, &info); err != nil {
+		return false, err
+	}
+	return supportedJournalFilesystem(info), nil
 }
 
 func supportedJournalFilesystem(info unix.Statfs_t) bool {
@@ -269,8 +291,11 @@ func (j *platformSnapshotJournal) watchDirectoryAs(path string, download bool) {
 	if skip {
 		return
 	}
-	if !snapshotJournalFilesystem(path) {
+	if supported, err := journalFilesystem(path); err != nil {
 		j.invalidate()
+		return
+	} else if !supported {
+		j.refuseFilesystem()
 		return
 	}
 	watch, watched := j.addWatch(path)
@@ -349,7 +374,15 @@ func (j *platformSnapshotJournal) watchFile(ctx context.Context, parent *os.Root
 		}
 	}()
 	var filesystem unix.Statfs_t
-	if unix.Fstatfs(int(file.Fd()), &filesystem) != nil || !supportedJournalFilesystem(filesystem) || !leaseSnapshotFile(file) {
+	if unix.Fstatfs(int(file.Fd()), &filesystem) != nil {
+		j.invalidate()
+		return nil
+	}
+	if !supportedJournalFilesystem(filesystem) {
+		j.refuseFilesystem()
+		return nil
+	}
+	if !leaseSnapshotFile(file) {
 		j.invalidate()
 		return nil
 	}

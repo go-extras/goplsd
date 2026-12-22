@@ -80,6 +80,49 @@ func fullScans(state *snapshotObservationState) string {
 	return (&Observation[Snapshot]{fullScans: &state.fullScans}).FullScans()
 }
 
+// A filesystem mounted below the checkout root does not go away between two
+// requests, so the reason stays and the next attempt waits.
+func TestForeignFilesystemBelowTheRootLeavesNoJournal(t *testing.T) {
+	c := qt.New(t)
+	proc, err := os.OpenRoot("/proc")
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(proc.Close(), qt.IsNil) })
+	version, err := proc.Lstat("version")
+	c.Assert(err, qt.IsNil)
+	for _, row := range []struct {
+		name   string
+		path   string
+		file   bool
+		reason string
+	}{
+		{"directory", "/proc", false, FullScansFilesystem},
+		{"file", "/proc/version", true, FullScansFilesystem},
+		{"missing directory", "/proc/goplsd-missing", false, ""},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			root := t.TempDir()
+			if !journalSupported(t, root) {
+				t.Skip("the system cannot keep a journal")
+			}
+			options, err := Pin(testOptions(root))
+			c.Assert(err, qt.IsNil)
+			setup := &journalSetup{}
+			journal := setup.open(options)
+			c.Assert(journal, qt.IsNotNil)
+			if row.file {
+				c.Assert(journal.watchFile(t.Context(), proc, filepath.Base(row.path), row.path, version, version, Fingerprint{}), qt.IsNil)
+			} else {
+				journal.watchDirectory(row.path)
+			}
+			c.Assert(journal.dirty, qt.IsTrue)
+			c.Assert(journal.close(), qt.IsNil)
+			c.Assert(setup.fullScans(), qt.Equals, row.reason)
+			c.Assert(time.Now().Before(setup.retryAfter), qt.Equals, row.reason != "")
+		})
+	}
+}
+
 // Without file marks no journal is kept, and the next attempt waits like
 // after an exhausted watch limit.
 func TestRefusedFileMarksLeaveNoJournal(t *testing.T) {

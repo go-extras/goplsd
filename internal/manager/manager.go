@@ -382,10 +382,7 @@ func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {
 	// The keeper has its own subscriptions and post-load fence. Only the
 	// saved checkout observation can come from an indexed peer. Do not
 	// hold a reference between calls or hold m.mu during filesystem I/O.
-	var peer *watch.Observation[watch.Snapshot]
-	if runtime.GOOS == "linux" && !indexed && nativeInventory != nil {
-		peer = m.indexedPeerLocked(options)
-	}
+	peer := m.checkoutPeerLocked(e)
 	m.mu.Unlock()
 	if indexed {
 		return watch.ScanIndexedCheckout(ctx, options, previous)
@@ -405,6 +402,15 @@ func (m *Manager) scan(ctx context.Context, e *entry) (watch.Snapshot, error) {
 		return nativeInventory.Observe(ctx)
 	}
 	return watch.ScanReuse(ctx, options, previous)
+}
+
+// checkoutPeerLocked returns the observation of an indexed peer that verifies
+// the checkout for a native entry, if there is one. It requires m.mu.
+func (m *Manager) checkoutPeerLocked(e *entry) *watch.Observation[watch.Snapshot] {
+	if runtime.GOOS != "linux" || e.spec.Indexed || e.nativeInventory == nil {
+		return nil
+	}
+	return m.indexedPeerLocked(e.watchOptions)
 }
 
 // indexedPeerLocked requires m.mu. Closing ready publishes watchOptions
@@ -1316,7 +1322,7 @@ func (m *Manager) Status() Status {
 	for _, e := range entries {
 		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedProofAttempts: e.indexedProofs, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, Instance: e.instance, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
 		s.CheckoutWakeups = e.checkoutWakeups
-		s.FullScans = cmp.Or(e.indexedInventory.FullScans(), e.nativeInventory.FullScans())
+		s.FullScans = cmp.Or(m.checkoutPeerLocked(e), e.indexedInventory, e.nativeInventory).FullScans()
 		s.Requests = e.requests
 		s.CreatedAt, s.AnalyzedAt, s.FailedAt = e.created, e.analyzed, e.failed
 		s.LastFailure = e.lastFailure

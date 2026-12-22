@@ -536,9 +536,13 @@ file, so two observations of one checkout would keep invalidating each
 other, and a few large checkouts would use up the watch limit of the user.
 
 `goplsd status --json` reports the reason in the `fullScans` field of a
-context: `watch-limit`, `no-file-events` or `unsupported-filesystem`. The
-field is absent while a journal is in use, and always on macOS and Windows.
-Raise `fs.inotify.max_user_watches` or `fs.fanotify.max_user_marks` for
+context: `watch-limit`, `no-file-events` or `unsupported-filesystem`. A
+context whose requests use the observation of another context reports the
+reason of that observation. The field is absent while a journal is in use,
+and always on macOS and Windows. It is also absent when the journal is missing
+for a passing reason, such as a file that another program has open for
+writing. Raise `fs.inotify.max_user_watches`,
+`fs.inotify.max_user_instances` or `fs.fanotify.max_user_marks` for
 `watch-limit`. A container that reports `no-file-events` has to be allowed to
 call `fanotify_init`.
 
