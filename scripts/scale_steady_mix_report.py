@@ -48,7 +48,7 @@ def gates(pairs):
     return results
 
 
-def check_replies(row, frozen):
+def check_replies(row, frozen, *, refusals=False):
     """Rebuild the distributions from individual replies, including all window samples.
 
     This applies to a run with late starts as well. The caller decides on the verdict.
@@ -60,9 +60,12 @@ def check_replies(row, frozen):
             result[key] == event[key] for key in ("client", "kind", "worktree", "minute")),
             "unexpected, duplicate or mislabeled event")
         require(metric(result["elapsedMs"]) and metric(result["startedLateSeconds"]), "invalid event timing")
-        require(result["outcome"] == "correct", "the pinned workloads admit only positive probes")
+        refused = refusals and result["outcome"] == "refused"
+        require(refused or result["outcome"] == "correct", "the pinned workloads admit only positive probes")
         kind = event["kind"]
-        if kind == "batch" or kind.removesuffix("-window") in ("definition", "references"):
+        if refused:
+            pass
+        elif kind == "batch" or kind.removesuffix("-window") in ("definition", "references"):
             routes = result.get("routes")
             calls = 2 if kind == "batch" and row["arm"] == mix.NATIVE else len(event.get("probes", [None]))
             require(isinstance(routes, list) and len(routes) == calls and
@@ -72,13 +75,35 @@ def check_replies(row, frozen):
         ledger.rows[result["id"]] = result
     require(not ledger.missing(), "ledger differs from a complete passing run")
     summary = steady_mix.reduce(ledger)
-    require(summary == row["mix"], "ledger differs from its recorded summary")
+    # The driver lists the first 20 failures in the order in which they ended.
+    # The saved ledger is sorted by operation, so compare them as a set.
+    recorded = row["mix"]
+    failed = {result["id"]: result for result in ledger.rows.values() if result["outcome"] not in steady_mix.PASSING}
+    listed = {result["id"]: result for result in recorded["failures"]}
+    require(dict(summary, failures=None) == dict(recorded, failures=None)
+            and len(listed) == len(recorded["failures"]) == min(20, len(failed))
+            and all(failed.get(name) == result for name, result in listed.items()),
+            "ledger differs from its recorded summary")
     require(row["mixWallMs"] >= frozen["events"][-1]["at"] * 1000, "run ended before its last scheduled event")
     return summary
 
 
 def check_ledger(row, frozen):
     require(check_replies(row, frozen)["status"] == "PASS", "ledger differs from a complete passing run")
+
+
+def slow_baseline(row, frozen):
+    """Whether the baseline ran the whole workload, but too late or with refused requests.
+
+    Its remaining replies can only favor the baseline: a refused request has no
+    latency, and the load is lower than scheduled.
+    """
+    if row.get("arm") != mix.NATIVE or row["status"] != "FAIL" or "reason" in row or "mix" not in row:
+        return False
+    try:
+        return check_replies(row, frozen, refusals=True)["unmeasuredCount"] == 0
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
 
 
 def check_attachments(row, count):
@@ -284,6 +309,7 @@ def read_freeze(directory):
 
 
 def incomplete(problems, *, defer_validation=False):
+    """Give the verdict of a series in which a run did not pass."""
     # A bad PASS on its own remains a validation error. For admission, inspect
     # both the baseline and the trial before deciding if this is the only issue.
     if not defer_validation and all(item.get("reportedStatus") == "PASS" for item in problems):
@@ -317,18 +343,27 @@ def compare(directory, paths, revision, *, attach=None, recover=None, edits=Fals
     limit = expected["maxReferenceLoad1Before"]
     inputs, catalogs, observations, pairs = {}, {}, [], []
     problems = []
+    comparable = True
+    paced = not edits and attach is None and recover is None
     previous = None
     for index, path in enumerate(paths):
         try:
             row = scale.read_manifest(path)
             require(isinstance(row, dict) and row.get("status") in ("FAIL", "BLOCKED", "PASS"), "unknown arm verdict")
-            if row["status"] == "PASS" and problems:
+            if row["status"] == "PASS" and not comparable:
                 continue
             digest = scale.digest(path)
             if row["status"] != "PASS":
-                problems.append({"run": index + 1, "status": row["status"], "sha256": digest})
-                continue
+                problem = {"run": index + 1, "status": row["status"], "sha256": digest}
+                if row.get("arm") in mix.ARMS:
+                    problem["arm"] = row["arm"]
+                    problem["reasons"] = [row["reason"]] if "reason" in row else row.get("mix", {}).get("reasons", [])
+                problems.append(problem)
+                comparable = comparable and paced and slow_baseline(row, frozen)
+                if not comparable:
+                    continue
         except (OSError, ValueError):
+            comparable = False
             problems.append({"run": index + 1, "status": "BLOCKED", "reason": "missing or invalid arm report"})
             continue
         try:
@@ -377,7 +412,8 @@ def compare(directory, paths, revision, *, attach=None, recover=None, edits=Fals
             elif attach is None:
                 require("attachCell" not in row, "attachment run supplied for a steady mix")
                 require(load_observation(row["loadAtMix"]) and load_observation(row["loadAfterMix"]), "missing load readings")
-                check_ledger(row, frozen)
+                if row["status"] == "PASS":
+                    check_ledger(row, frozen)
                 check_resources(row)
                 fields = ("loadAtMix", "loadAfterMix", "mixCPUSeconds", "mixWallMs", "steadyMemoryBytes",
                           "mix", "topologyBefore", "topologyAfter")
@@ -409,9 +445,13 @@ def compare(directory, paths, revision, *, attach=None, recover=None, edits=Fals
                 pairs.append((previous, row) if arm == mix.ENGINE else (row, previous))
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError, IndexError) as error:
             # Stop comparing, but keep reading verdicts through the end of the series.
-            problems.append({"run": index + 1, "status": "BLOCKED", "reportedStatus": "PASS",
-                             "sha256": digest, "reason": str(error)})
-    if problems:
+            comparable = False
+            if row["status"] == "PASS":
+                problems.append({"run": index + 1, "status": "BLOCKED", "reportedStatus": "PASS",
+                                 "sha256": digest, "reason": str(error)})
+            else:
+                problems[-1]["invalid"] = str(error)
+    if not comparable:
         return incomplete(problems, defer_validation=boundary is not None)
     if edits:
         scope = "saved editor changes"
@@ -436,11 +476,18 @@ def compare(directory, paths, revision, *, attach=None, recover=None, edits=Fals
         # An engine based on another release was compared with the answers of the native backend.
         oracles["engineEditOracle"] = steady_edits.release_differences(expected) | {
             "applied": steady_edits.for_arm(expected, pairs[0][1]) is not expected}
-    return {**binding, **inputs, **oracles, "hybridCatalogs": catalogs, "scope": scope, "candidateRevision": revision,
-            "corpus": frozen["corpus"], "sourceRevision": expected["revision"], "profile": expected["profile"],
-            "tools": expected["tools"], "maxReferenceLoad1Before": limit, "observations": observations,
-            "workloadSHA256": frozen["workloadSHA256"], "seed": frozen["seed"],
-            "gates": results, "status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"}
+    result = {**binding, **inputs, **oracles, "hybridCatalogs": catalogs, "scope": scope, "candidateRevision": revision,
+              "corpus": frozen["corpus"], "sourceRevision": expected["revision"], "profile": expected["profile"],
+              "tools": expected["tools"], "maxReferenceLoad1Before": limit, "observations": observations,
+              "workloadSHA256": frozen["workloadSHA256"], "seed": frozen["seed"],
+              "gates": results, "status": "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"}
+    return slow_baseline_result(result, problems) if problems else result
+
+
+def slow_baseline_result(result, problems):
+    """Keep the frozen verdict, but show the candidate's budgets apart from it."""
+    return {"status": "FAIL", "reason": "the baseline did not keep the frozen workload", "problems": problems,
+            "slowBaseline": result}
 
 
 def incremental_gates(case, observations, controls):
@@ -482,7 +529,8 @@ def compare_boundary(directory, paths, controls, revision, case):
     result = compare(directory, paths, revision, boundary=case)
     problems = [{"case": name, **item} for name, run in ((steady_admission.CONTROL, baseline), (case, result))
                 for item in run.get("problems", [])]
-    if problems:
+    baseline, result = (run.get("slowBaseline", run) for run in (baseline, result))
+    if any("observations" not in run for run in (baseline, result)):
         return incomplete(problems)
     require(all(baseline[k] == result[k] for k in (*SHARED, "hybridCatalogs", "scheduleSHA256", "expectationsSHA256", "cacheState",
                                                     "tools", "workloadSHA256")),
@@ -491,7 +539,7 @@ def compare_boundary(directory, paths, controls, revision, case):
     result.update(scope="eleventh worktree", controls=baseline["observations"], gates=extra)
     statuses = {entry["status"] for entry in extra.values()}
     result["status"] = "FAIL" if "FAIL" in statuses else "BLOCKED" if "BLOCKED" in statuses else "PASS"
-    return result
+    return slow_baseline_result(result, problems) if problems else result
 
 
 def check_package(result, archive, sha256):
@@ -529,8 +577,9 @@ def main(argv=None):
         else:
             result = compare(args.freeze, args.reports, args.candidate_revision, attach=args.attach, recover=args.recover,
                              edits=args.edits)
-        if "observations" in result:
-            result["archiveSHA256"] = check_package(result, args.archive, args.sha256)
+        comparison = result.get("slowBaseline", result)
+        if "observations" in comparison:
+            comparison["archiveSHA256"] = check_package(comparison, args.archive, args.sha256)
     except (OSError, KeyError, TypeError, ValueError, AttributeError, OverflowError, zipfile.BadZipFile) as error:
         result = {"status": "BLOCKED", "reason": str(error)}
     with args.output.open("x", encoding="utf-8") as output:

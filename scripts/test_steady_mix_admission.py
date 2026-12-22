@@ -12,7 +12,7 @@ import scale_steady_mix_report as report
 import steady_admission as admission
 import steady_edits
 import steady_mix
-from test_scale_steady_mix_report import REVISION, observation, prepare
+from test_scale_steady_mix_report import REVISION, observation, prepare, slow
 from test_steady_mix_edits import answers
 
 
@@ -168,6 +168,21 @@ class AdmissionTests(unittest.TestCase):
                 report.compare(directory, trial, REVISION)
             with self.assertRaises(ValueError):
                 report.compare_boundary(directory, trial, controls, REVISION, "api")
+            # A baseline that starts late in the control or beside the admission
+            # fails the comparison. The CPU differences stay visible.
+            for group, bad, label in ((controls, 0, admission.CONTROL), (trial, 0, "attached-api")):
+                with self.subTest(late=label):
+                    kept = scale.read_manifest(group[bad])
+                    self.assertEqual(kept["arm"], mix.NATIVE)
+                    scale.dump(group[bad], slow(kept, frozen, late=2, refused=1))
+                    result = report.compare_boundary(directory, trial, controls, REVISION, "attached-api")
+                    self.assertEqual(result["status"], "FAIL")
+                    self.assertNotIn("gates", result)
+                    self.assertEqual([(item["case"], item["arm"]) for item in result["problems"]], [(label, mix.NATIVE)])
+                    self.assertEqual(result["slowBaseline"]["status"], "PASS")
+                    self.assertEqual(result["slowBaseline"]["gates"], value["gates"])
+                    self.assertEqual(len(result["slowBaseline"]["controls"]), 10)
+                    scale.dump(group[bad], kept)
             # The ten-only arm can be blocked independently of a failed admission.
             scale.dump(controls[0], {"status": "BLOCKED"})
             scale.dump(trial[0], {"status": "FAIL"})

@@ -871,6 +871,19 @@ continues reading verdicts in both series. When another run reports
 with `status: BLOCKED`, `reportedStatus: PASS` and the validation error.
 Incomplete pairs produce no performance ratios.
 
+The baseline itself can miss the schedule. On a 12-core host it started
+hundreds of Ptah operations late and refused a few after 30 seconds. The
+comparison still returns `FAIL`, and each entry in `problems` names the arm
+and the reasons. When only baseline runs failed, and only because of late or
+refused operations, the report adds a `slowBaseline` section with all
+pairs, the budgets and their own verdict. The replies that are left favor
+the baseline: a refused request is missing from its percentiles, and its
+load is lower than scheduled. A wrong or missing answer in the baseline, a
+stopped run, or any failure of the candidate gives no such section. The
+admission comparison does the same for its runs and controls. This section
+does not change the frozen rules. Whoever accepts the result has to
+decide about it explicitly.
+
 Only the step 2 budgets below contribute to this result. The original #44
 and #251 workloads, macOS warm batch check, attach, edit and restart
 measurements have separate verdicts. The exit codes are 0 for PASS, 1 for

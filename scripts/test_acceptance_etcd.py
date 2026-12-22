@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -67,6 +68,15 @@ def write(root, files):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
+
+
+class ErrorCodeTest(unittest.TestCase):
+    def test_every_code_of_the_service_is_known(self):
+        source = (Path(__file__).resolve().parents[1] / "internal/contract/errors.go").read_text(encoding="utf-8")
+        codes = set(re.findall(r'^\s+Code\w+\s+(?:Code )?= "([a-z_]+)"$', source, re.MULTILINE))
+        self.assertIn("workspace_load_failed", codes)
+        # "conflict" is left out on purpose: the word is common in messages of Git and the go command.
+        self.assertEqual(codes ^ set(etcd.CODES), {"conflict"})
 
 
 class FixtureTest(unittest.TestCase):
