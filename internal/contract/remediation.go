@@ -20,6 +20,8 @@ func Remediation(code Code) string {
 		return "Restore the selected cache volume or reinstall/update with the intended Go SDK and cache paths; then rerun doctor."
 	case CodeModuleInputsUnavailable:
 		return "Check go.sum and populate the selected GOMODCACHE with the required versions. Run goplsd doctor to verify the result."
+	case CodeToolchainUnavailable:
+		return "Select a Go SDK with --go or the profile's go setting that is at least as new as the Go version required by go.mod, go.work or a dependency. A toolchain fetched by GOTOOLCHAIN=auto is under GOMODCACHE/golang.org/toolchain@*/bin/go."
 	case CodeWorkspaceChecksumMissing:
 		return "Restore the required go.work.sum entries with a trusted Go command in a workspace member, then retry the attachment."
 	case CodeStaleGeneration:
