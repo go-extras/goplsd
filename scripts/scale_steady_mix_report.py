@@ -431,8 +431,11 @@ def compare(directory, paths, revision, *, attach=None, recover=None, edits=Fals
         scope = "steady development mix"
         results = gates(pairs)
     statuses = {result["status"] for result in results.values()}
-    oracles = ({"engineEditOracle": steady_edits.release_differences(expected)}
-               if (edits or boundary is not None) and expected.get("engineEdits") else {})
+    oracles = {}
+    if (edits or boundary is not None) and expected.get("engineEdits"):
+        # An engine based on another release was compared with the answers of the native backend.
+        oracles["engineEditOracle"] = steady_edits.release_differences(expected) | {
+            "applied": steady_edits.for_arm(expected, pairs[0][1]) is not expected}
     return {**binding, **inputs, **oracles, "hybridCatalogs": catalogs, "scope": scope, "candidateRevision": revision,
             "corpus": frozen["corpus"], "sourceRevision": expected["revision"], "profile": expected["profile"],
             "tools": expected["tools"], "maxReferenceLoad1Before": limit, "observations": observations,

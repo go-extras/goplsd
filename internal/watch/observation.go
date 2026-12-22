@@ -37,20 +37,22 @@ type Observation[T any] struct {
 
 // The reasons that FullScans reports.
 const (
-	// FullScansWatchLimit: the user has no inotify watches or fanotify marks
-	// left.
+	// FullScansWatchLimit: the user has no inotify instances or watches, or no
+	// fanotify marks left.
 	FullScansWatchLimit = "watch-limit"
 	// FullScansNoFileEvents: fanotify cannot report changes of the files,
 	// for example because the container denies it.
 	FullScansNoFileEvents = "no-file-events"
-	// FullScansFilesystem: the checkout is on a filesystem other than ext4,
-	// XFS, Btrfs or tmpfs, or is reached through a link.
+	// FullScansFilesystem: part of the checkout is on a filesystem other than
+	// ext4, XFS, Btrfs or tmpfs, or is reached through a link.
 	FullScansFilesystem = "unsupported-filesystem"
 )
 
 // FullScans says why each observation has to read the whole scope although
-// this system can report changes. It is empty when kernel events can prove
-// that nothing changed, and on systems where goplsd always scans.
+// this system can report changes. It names only reasons that last. It is
+// empty when kernel events can prove that nothing changed, after a passing
+// failure such as a file open for writing, and on systems where goplsd always
+// scans.
 func (b *Observation[T]) FullScans() string {
 	if b == nil || b.fullScans == nil {
 		return ""
