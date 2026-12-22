@@ -83,7 +83,7 @@ GENERATION_RACES = ("changed index generation", "generation changed during")
 # The typed failure categories of docs/contracts.md.
 CODES = ("invalid_configuration", "unsupported_backend", "unavailable_root", "unknown_context", "ambiguous_context",
          "stale_generation", "not_ready", "workspace_load_failed", "cache_unavailable", "module_inputs_unavailable",
-         "workspace_checksum_missing", "backend_failure", "permission_denied", "timeout", "cancelled",
+         "workspace_checksum_missing", "toolchain_unavailable", "backend_failure", "permission_denied", "timeout", "cancelled",
          "resource_exhausted", "overloaded", "unsupported_index_profile", "unsupported_index_query")
 CODE = re.compile(r"\b(" + "|".join(CODES) + r")\b")
 REVISION = re.compile(r"[0-9a-f]{40}")

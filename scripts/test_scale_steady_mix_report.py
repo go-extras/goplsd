@@ -1,5 +1,6 @@
 """Replay the frozen steady workload using synthetic observations only."""
 
+import copy
 import json
 from pathlib import Path
 import tempfile
@@ -96,6 +97,25 @@ def observation(arm, frozen, digest, index, package=None):
                                   firstCorrectMs=67, routes=["shared-index", "shared-index"]) for i in range(10)],
                 limits=dict(maxContexts=24, maxInitializing=6), sampledResources=resources,
                 mix=steady_mix.reduce(ledger), ledger=list(ledger.rows.values()), **mix.harness_digests())
+
+
+def slow(row, frozen, *, late=1, refused=0, wrong=0):
+    """The same run with late starts and refused or wrong answers."""
+    row = copy.deepcopy(row)
+    ledger = steady_mix.Ledger(frozen)
+    for number, result in enumerate(row["ledger"]):
+        if number < late:
+            result["startedLateSeconds"] = 6
+        elif number < late + refused:
+            result.update(outcome="refused", detail="timeout")
+            result.pop("routes", None)
+        elif number < late + refused + wrong:
+            result["outcome"] = "incorrect"
+        ledger.rows[result["id"]] = result
+    # A real run reduces its ledger in the order in which the operations ended.
+    ledger.rows = dict(reversed(ledger.rows.items()))
+    mixed = steady_mix.reduce(ledger)
+    return dict(row, mix=mixed, status=mixed["status"])
 
 
 def newer_pair(frozen, digest):
@@ -473,6 +493,54 @@ class SteadyReportTests(unittest.TestCase):
                 self.assertNotIn("sha256", item)
             self.assertEqual(result["problems"][-1], {"run": 10, "status": "FAIL", "sha256": scale.digest(paths[-1])})
             self.assertEqual(len(result["problems"]), 10)
+
+    def test_a_slow_baseline_fails_the_series_but_keeps_the_budgets(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            frozen, digest = prepare(directory)
+            templates = {arm: observation(arm, frozen, digest, 0) for arm in mix.ARMS}
+            paths = [directory / f"{index}.json" for index in range(10)]
+            order = (mix.ARMS + mix.ARMS[::-1]) * 2 + mix.ARMS
+
+            def record(changed):
+                for index, arm in enumerate(order):
+                    row = changed.get(index, templates[arm])
+                    scale.dump(paths[index], dict(row, startedAt=f"2026-01-01T{index+1:02}:00:00Z",
+                                                  finishedAt=f"2026-01-01T{index+1:02}:11:00Z"))
+
+            native = slow(templates[mix.NATIVE], frozen, late=3, refused=2)
+            self.assertEqual(native["status"], "FAIL")
+            record({0: native, 4: native})
+            result = report.compare(directory, paths, REVISION)
+            self.assertEqual(result["status"], "FAIL")
+            self.assertNotIn("gates", result)
+            self.assertEqual([(item["run"], item["arm"]) for item in result["problems"]], [(1, mix.NATIVE), (5, mix.NATIVE)])
+            self.assertEqual(result["problems"][0]["reasons"], native["mix"]["reasons"])
+            comparison = result["slowBaseline"]
+            self.assertEqual(comparison["status"], "PASS")
+            self.assertEqual(len(comparison["observations"]), 10)
+            self.assertEqual(comparison["gates"]["steadyMemoryBytes"]["medianRatio"], .70)
+            self.assertEqual(comparison["observations"][0]["mix"]["lateCount"], 3)
+            engine = slow(templates[mix.ENGINE], frozen)
+            stopped = dict(native, reason="the workload stopped")
+            wrong = slow(templates[mix.NATIVE], frozen, wrong=1)
+            missing = dict(native, ledger=native["ledger"][1:])
+            many = slow(templates[mix.NATIVE], frozen, refused=25)
+            self.assertEqual(len(many["mix"]["failures"]), 20)
+            record({0: many})
+            self.assertEqual(report.compare(directory, paths, REVISION)["slowBaseline"]["status"], "PASS")
+            hidden = copy.deepcopy(many)
+            hidden["mix"]["failures"][0] = dict(hidden["mix"]["failures"][0], detail="not_ready")
+            changed = dict(native, forkModules={})
+            for name, rows in (("late engine", {1: engine}), ("late engine and baseline", {0: native, 1: engine}),
+                               ("stopped baseline", {0: stopped}), ("wrong baseline answer", {0: wrong}),
+                               ("incomplete ledger", {0: missing}), ("changed failure", {0: hidden}), ("different build", {0: native, 4: changed})):
+                with self.subTest(name):
+                    record(rows)
+                    result = report.compare(directory, paths, REVISION)
+                    self.assertEqual(result["status"], "FAIL")
+                    self.assertNotIn("slowBaseline", result)
+                    self.assertNotIn("gates", result)
 
     def test_incomplete_pass_cannot_hide_a_later_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
