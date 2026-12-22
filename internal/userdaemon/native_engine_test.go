@@ -16,6 +16,7 @@ import (
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
@@ -35,7 +36,7 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	runtimeDir := filepath.Join(parent, "gde-"+rand.Text()[:10])
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
-	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
+	t.Cleanup(func() { c.Check(testdir.Remove(runtimeDir), qt.IsNil) })
 	installDir := filepath.Join(base, "install")
 	configDir := filepath.Join(base, "config")
 	root := filepath.Join(base, "workspace")

@@ -22,6 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/semanticindex"
+	"github.com/go-extras/goplsd/internal/testdir"
 	"github.com/go-extras/goplsd/internal/testmodule"
 	"github.com/go-extras/goplsd/internal/watch"
 )
@@ -491,7 +492,7 @@ func serveTestService(t *testing.T, ctx context.Context, s *Service) string {
 	_, err = os.Lstat(runtimeDir)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
-	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
+	t.Cleanup(func() { c.Check(testdir.Remove(runtimeDir), qt.IsNil) })
 	s.config.RuntimeDir = runtimeDir
 	serveCtx, stopServing := context.WithCancel(ctx)
 	served := make(chan error, 1)

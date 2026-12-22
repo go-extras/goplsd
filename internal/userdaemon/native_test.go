@@ -22,6 +22,7 @@ import (
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/service"
+	"github.com/go-extras/goplsd/internal/testdir"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -54,7 +55,7 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	runtimeDir := filepath.Join(parent, "gdi-"+rand.Text()[:10])
 	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
-	t.Cleanup(func() { c.Check(os.RemoveAll(runtimeDir), qt.IsNil) })
+	t.Cleanup(func() { c.Check(testdir.Remove(runtimeDir), qt.IsNil) })
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	c.Assert(err, qt.IsNil)
 	installDir := filepath.Join(base, "installation space ž")
