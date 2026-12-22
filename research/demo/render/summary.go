@@ -165,7 +165,14 @@ func (s *scene) correctness(c *canvas, y float64) {
 		if failed := total - outcomes["ok"]; failed > 0 {
 			text, tone = fmt.Sprintf("%s: %s of %s tasks wrong or failed", style.title, group(failed), group(total)), critical
 		}
-		c.text(x+44, y+45, medium, 24, tone, left, text)
+		added := s.film.Summary.Added[a.Name]["identical"]
+		if added["cpuSeconds"] == nil || added["footprintBytes"] == nil {
+			c.text(x+44, y+45, medium, 24, tone, left, text)
+			continue
+		}
+		c.text(x+44, y+31, medium, 22, tone, left, text)
+		c.text(x+44, y+58, regular, 19, muted, left, fmt.Sprintf("Worktree %d beside %d busy ones adds %.1f s of processor time and %s of memory",
+			s.film.Summary.Joining, s.film.Summary.Joining-1, added["cpuSeconds"].Median, join(gib(added["footprintBytes"].Median))))
 	}
 	f := s.film
 	c.text(margin, y+116, regular, 20, muted, left, fmt.Sprintf("%s, %d GiB, macOS %s, %s, gopls %s without changes. Answers were checked against a separate gopls.",

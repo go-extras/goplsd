@@ -69,6 +69,19 @@
       {"kind": "queries", "trees": "active", "probes": "all", "repeat": 10}
     ]}
   ],
+  "controls": {"repeats": 3, "joining": 11, "cases": {"none": null, "identical": "identical", "body": "body", "api": "api"}, "stages": [
+    {"id": "prepare", "title": "Ten warm worktrees", "steps": [
+      {"kind": "start"},
+      {"kind": "attach", "trees": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]},
+      {"kind": "queries", "trees": "active", "probes": "all", "repeat": 4}
+    ]},
+    {"id": "join", "title": "Ten busy, one joins", "steps": [
+      {"kind": "background", "trees": "active", "periodMs": 1000, "count": 20, "during": [
+        {"kind": "attach", "trees": [11], "delayMs": 4000},
+        {"kind": "queries", "trees": [11], "probes": "all", "repeat": 1}
+      ]}
+    ]}
+  ]},
   "limits": {"startSeconds": 60, "attachSeconds": 180, "requestSeconds": 30, "runSeconds": 1800},
   "telemetry": {"intervalMs": 250},
   "preflight": {"waitSeconds": 14400, "windowSeconds": 60, "maximumForeignCores": 1.0, "maximumLoad1": 4.0, "minimumFreePercent": 30},

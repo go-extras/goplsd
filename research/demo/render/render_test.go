@@ -172,6 +172,18 @@ func TestTextLineFollowsTheEditedWorktree(t *testing.T) {
 	}
 }
 
+func TestFinalScreenNamesTheCostOfOneMoreWorktree(t *testing.T) {
+	f := sampleFilm(t)
+	s := &scene{film: f, speed: 1}
+	last := introSeconds + s.replaySeconds() + holdSeconds + 1
+	without := drawn(t, s, last)
+	f.Summary.Joining, f.Summary.Added = 3, map[string]map[string]map[string]*spread{
+		"goplsd": {"identical": {"cpuSeconds": {1.5, 1, 2, 3}, "footprintBytes": {1 << 25, 1 << 24, 1 << 26, 3}}}}
+	if with := drawn(t, s, last); bytes.Equal(without.Pix, with.Pix) {
+		t.Error("the final screen ignores the control runs")
+	}
+}
+
 func TestVerdictStatesTheDirection(t *testing.T) {
 	for ratio, want := range map[float64]string{.45: "goplsd 55% less", .97: "about the same", 1: "about the same", 1.4: "goplsd 40% more", 3.14: "goplsd 3.1 times as much"} {
 		text, tone := verdict(ratio)

@@ -114,6 +114,10 @@ type summary struct {
 	Ratios    map[string]*spread            `json:"ratios"`
 	Outcomes  map[string]map[string]int     `json:"outcomes"`
 	Growth    map[string][]growth           `json:"growth"`
+	// Added holds what one more worktree costs beside busy ones, by arm,
+	// variant and metric. Joining is the number of that worktree.
+	Joining int                                      `json:"joining"`
+	Added   map[string]map[string]map[string]*spread `json:"added"`
 }
 
 func load(path string) (*film, error) {

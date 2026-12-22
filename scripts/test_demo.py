@@ -68,6 +68,22 @@ class PlanTest(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValueError):
                 workload.Plan(changed(steps))
 
+    def test_controls_differ_only_in_the_joining_worktree(self):
+        value = manifest("x-tools")
+        self.assertEqual(list(value["controls"]["cases"].items()), [("none", None), ("identical", "identical"), ("body", "body"), ("api", "api")])
+        plans = {case: workload.Plan(workload.control(value, case)) for case in value["controls"]["cases"]}
+        base = plans["none"]
+        self.assertEqual(base.trees, 10)
+        self.assertEqual(len([task for task in base.tasks if task.get("group") == "background"]), 200)
+        for case in ("identical", "body", "api"):
+            plan = plans[case]
+            self.assertEqual((plan.trees, plan.attached[11]), (11, case))
+            self.assertEqual([task for task in plan.tasks if task["tree"] != 11], base.tasks)
+        self.assertNotIn("variant", value["controls"]["stages"][1]["steps"][0]["during"][0])
+        value["controls"]["stages"][1]["steps"][0]["during"][1]["trees"] = [10]
+        with self.assertRaises(ValueError):
+            workload.control(value, "body")
+
     def test_frozen_answers_belong_to_the_manifest(self):
         for path in DEMO.glob("*.expected.json"):
             with self.subTest(path.name):
@@ -272,13 +288,14 @@ class ReportTest(unittest.TestCase):
         self.expected = json.loads(self.expected_path.read_text())["answers"]
         self.plan = workload.Plan(manifest())
 
-    def write(self, pair, arm, pace, change=None, record=None):
+    def write(self, pair, arm, pace, change=None, record=None, control=None):
         """Write a run in which every task takes the same time."""
-        directory = self.root / f"pair{pair:02}-{arm}"
+        directory = self.root / (f"{control}-{arm}" if control else f"pair{pair:02}-{arm}")
+        plan = workload.Plan(workload.control(manifest(), control)) if control else self.plan
         directory.mkdir()
         answers, events, stage = {}, [{"t": 0, "type": "run"}, {"t": 0, "type": "telemetry", "available": True}], None
         clock, results = 0.0, {}
-        for task in self.plan.tasks:
+        for task in plan.tasks:
             if task["stage"] != stage:
                 stage = task["stage"]
                 events.append({"t": clock, "type": "stage", "stage": stage})
@@ -310,7 +327,7 @@ class ReportTest(unittest.TestCase):
             "arm": arm, "manifestSHA256": demo_run.digest(self.manifest_path), "expectedSHA256": demo_run.digest(self.expected_path),
             "traceSHA256": demo_run.digest(directory / "trace.jsonl"), "answersSHA256": demo_run.digest(directory / "answers.json.gz"),
             "outcomes": outcomes, "host": {"model": "m"}, "go": {"version": "go1"}, "gopls": {"version": "v1"}, "goplsd": {"version": "v2"},
-            "driver": {}, **(record or {})}))
+            "driver": {}, "control": control, **(record or {})}))
         return directory
 
     def series(self, paces, valid=None):
@@ -365,6 +382,25 @@ class ReportTest(unittest.TestCase):
         summary = report.Reduced(self.root / "pair02-goplsd", self.manifest_path, self.expected_path).summary()
         self.assertEqual((summary["outcome"], summary["outcomes"]["stale"], summary["failedKinds"]), ("failed", 1, ["stale"]))
         self.assertEqual(summary["answers"]["count"], sum(task["kind"] == "query" for task in self.plan.tasks) - 1)
+
+    def test_the_cost_of_one_more_worktree_excludes_the_busy_ones(self):
+        self.series([(.2, .1)])
+        attempts = []
+        for case in ("none", "body"):
+            for arm, pace in ((report.SHARED, .2), (report.GOPLSD, .1)):
+                self.write(0, arm, pace, control=case)
+                attempts.append({"directory": f"{case}-{arm}", "case": case, "arm": arm, "repeat": 1, "valid": True})
+        (self.root / "controls.json").write_text(json.dumps({"attempts": attempts}))
+        result, film = report.build(self.root, self.manifest_path, self.expected_path, self.root)
+        joined, alone = (workload.Plan(workload.control(manifest(), case)).tasks for case in ("body", "none"))
+        extra = len(joined) - len(alone)
+        self.assertGreater(extra, 1)
+        for arm, pace in ((report.SHARED, .2), (report.GOPLSD, .1)):
+            added = result["controls"]["added"][arm]["body"]
+            self.assertAlmostEqual(added["cpuSeconds"]["median"], 2 * pace * extra, places=3)
+            self.assertEqual((added["footprintBytes"]["median"], added["firstAnswerMs"]["median"]), (extra, pace * 1000))
+            self.assertEqual(result["controls"]["outcomes"][arm]["ok"], len(joined) + len(alone))
+        self.assertEqual((film["summary"]["joining"], film["summary"]["added"]), (3, result["controls"]["added"]))
 
     def test_changed_evidence_is_refused(self):
         self.series([(.2, .1)])

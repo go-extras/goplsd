@@ -45,7 +45,8 @@ class Reduced:
             if self.record[name] != digest(path):
                 raise ValueError(f"{directory.name}: {name} does not match its file")
         self.arm, self.manifest = self.record["arm"], json.loads(manifest_path.read_text())
-        self.plan = workload.Plan(self.manifest)
+        self.control = self.record.get("control")
+        self.plan = workload.Plan(workload.control(self.manifest, self.control) if self.control else self.manifest)
         self.expected = json.loads(expected_path.read_text())["answers"]
         self.answers = json.loads(gzip.decompress((directory / "answers.json.gz").read_bytes()))
         self.events = [json.loads(line) for line in (directory / "trace.jsonl").read_text().splitlines()]
@@ -154,6 +155,20 @@ class Reduced:
                                     "the run ended before the first sample")
         return row
 
+    def joining(self):
+        """What the last stage of a control run cost, from its first moment to its end."""
+        begun = max(row["t"] for row in self.events if row["type"] == "stage")
+        tree = self.manifest["controls"]["joining"]
+        row = {"outcomes": self.outcomes(), "seconds": round(self.end["t"] - begun, 3),
+               "backgroundP95Ms": latency(self.rows(group="background"))["p95Ms"],
+               "firstAnswerMs": next((event["ms"] for event in self.events if event["type"] == "ready" and event["tree"] == tree), None)}
+        for name in ("cpuSeconds", "footprintBytes", "descriptors", "diskReadBytes", "diskWrittenBytes"):
+            # A sample has no descriptor count when a process ended while it was read. The one before it counts then.
+            known = [(sample["t"], sample[name]) for sample in self.samples if sample[name] is not None]
+            before = [value for moment, value in known if moment <= begun]
+            row[name] = round(known[-1][1] - before[-1], 3) if before else None
+        return row
+
     def film(self):
         """The events the film replays, without a private path."""
         series = []
@@ -218,7 +233,31 @@ def representative(pairs):
     return min(ratios, key=lambda number: (round(abs(ratios[number] - middle), 6), number))
 
 
-def build(directory, manifest_path, expected_path):
+def marginal(directory, manifest_path, expected_path):
+    """Compare each case with the run of the same repeat in which no worktree joined."""
+    attempts = json.loads((directory / "controls.json").read_text())["attempts"]
+    runs = {attempt["directory"]: Reduced(directory / attempt["directory"], manifest_path, expected_path) for attempt in attempts}
+    rows = {(attempt["arm"], attempt["case"], attempt["repeat"]): runs[attempt["directory"]].joining()
+            for attempt in attempts if attempt["valid"]}
+    plan = next(iter(runs.values())).manifest["controls"]
+    base = next(case for case, variant in plan["cases"].items() if variant is None)
+    added = {}
+    for arm in ARMS:
+        for case in plan["cases"]:
+            if case == base:
+                continue
+            repeats = [(rows[arm, case, repeat], rows[arm, base, repeat]) for repeat in range(1, plan["repeats"] + 1)]
+            differences = {name: spread([None if None in (joined[name], alone[name]) else round(joined[name] - alone[name], 3)
+                                         for joined, alone in repeats])
+                           for name in ("cpuSeconds", "footprintBytes", "descriptors", "diskReadBytes", "diskWrittenBytes", "backgroundP95Ms")}
+            added.setdefault(arm, {})[case] = dict(differences, firstAnswerMs=spread([joined["firstAnswerMs"] for joined, _ in repeats]))
+    outcomes = {arm: {name: sum(row["outcomes"][name] for (side, _, _), row in rows.items() if side == arm) for name in workload.OUTCOMES}
+                for arm in ARMS}
+    detail = [dict(rows[key], arm=key[0], case=key[1], repeat=key[2]) for key in sorted(rows)]
+    return {"joining": plan["joining"], "added": added, "outcomes": outcomes, "runs": detail, "attempts": attempts}, list(runs.values())
+
+
+def build(directory, manifest_path, expected_path, controls=None):
     series = json.loads((directory / "series.json").read_text())
     runs = {}
     for attempt in series["attempts"]:
@@ -238,8 +277,11 @@ def build(directory, manifest_path, expected_path):
         "ratios": {name: spread([ratio(pair, value) for pair in pairs.values()]) for name, value in METRICS.items()},
         "outcomes": {arm: {name: sum(pair[arm]["outcomes"][name] for pair in pairs.values()) for name in workload.OUTCOMES} for arm in ARMS},
     }
+    others = []
+    if controls:
+        report["controls"], others = marginal(controls, manifest_path, expected_path)
     # Runs of one series must use the same programs on the same host.
-    for run in runs.values():
+    for run in [*runs.values(), *others]:
         if any(run.record[name] != first.record[name] for name in ("host", "go", "gopls", "goplsd", "driver")):
             raise ValueError("the runs of the series used different programs or hosts")
     manifest = first.manifest
@@ -251,7 +293,8 @@ def build(directory, manifest_path, expected_path):
         "variants": {name: variant["label"] for name, variant in manifest["variants"].items()},
         "arms": [runs[shown, arm].film() for arm in ARMS],
         "summary": {"shownPair": shown, "pairs": len(pairs), "values": report["values"], "ratios": report["ratios"], "outcomes": report["outcomes"],
-                    "growth": {arm: median_growth(pairs, arm) for arm in ARMS}},
+                    "growth": {arm: median_growth(pairs, arm) for arm in ARMS}, "joining": report.get("controls", {}).get("joining", 0),
+                    "added": report.get("controls", {}).get("added", {})},
         "host": report["host"], "go": report["go"]["version"],
     }
     return report, film
@@ -260,13 +303,14 @@ def build(directory, manifest_path, expected_path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--series", type=Path, required=True)
+    parser.add_argument("--controls", type=Path, help="directory written by demo_run.py controls")
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--expected", type=Path)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--film", type=Path, required=True)
     args = parser.parse_args(argv)
     expected = args.expected or args.manifest.with_name(args.manifest.stem + ".expected.json")
-    report, film = build(args.series, args.manifest, expected)
+    report, film = build(args.series, args.manifest, expected, args.controls)
     for path, value in ((args.report, report), (args.film, film)):
         path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({"shownPair": report["shownPair"], "ratios": {name: row and row["median"] for name, row in report["ratios"].items()},

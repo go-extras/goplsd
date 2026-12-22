@@ -3,6 +3,7 @@
 Nothing here starts a process. Both arms execute the same plan. See docs/demo.md.
 """
 
+import json
 import re
 
 OUTCOMES = ("ok", "wrong", "stale", "foreign", "refused", "timeout", "transport", "skipped")
@@ -112,6 +113,22 @@ class Plan:
                 raise ValueError("a background client of this demo step asks about a worktree that is edited")
             return [{"kind": "background", "stage": stage, "lanes": lanes, "periodMs": step["periodMs"], "during": during}]
         raise ValueError(f"unknown demo step: {kind}")
+
+
+def control(manifest, case):
+    """The manifest of one control run. The last worktree joins with the variant of the case, or not at all."""
+    plan = manifest["controls"]
+    variant, stages = plan["cases"][case], json.loads(json.dumps(plan["stages"]))
+    during = [step for stage in stages for outer in stage["steps"] for step in outer.get("during", ())]
+    if [step["trees"] for step in during] != [[plan["joining"]]] * len(during) or not during or during[0]["kind"] != "attach":
+        raise ValueError("a demo control must attach one worktree and ask only about it")
+    during[0]["variant"] = variant
+    if variant is None:
+        for stage in stages:
+            for outer in stage["steps"]:
+                if "during" in outer:
+                    outer["during"] = []
+    return dict(manifest, stages=stages)
 
 
 def edits(manifest, variant, tree):

@@ -43,6 +43,18 @@
       {"kind": "queries", "trees": "active", "probes": "all", "repeat": 2}
     ]}
   ],
+  "controls": {"repeats": 1, "joining": 3, "cases": {"none": null, "body": "body"}, "stages": [
+    {"id": "prepare", "title": "Two warm worktrees", "steps": [
+      {"kind": "start"},
+      {"kind": "attach", "trees": [1, 2]}
+    ]},
+    {"id": "join", "title": "Two busy, one joins", "steps": [
+      {"kind": "background", "trees": "active", "periodMs": 500, "count": 3, "during": [
+        {"kind": "attach", "trees": [3], "delayMs": 500},
+        {"kind": "queries", "trees": [3], "probes": "all", "repeat": 1}
+      ]}
+    ]}
+  ]},
   "limits": {"startSeconds": 60, "attachSeconds": 60, "requestSeconds": 30, "runSeconds": 300},
   "telemetry": {"intervalMs": 250},
   "preflight": {"waitSeconds": 0, "windowSeconds": 1, "maximumForeignCores": 1000, "maximumLoad1": 1000, "minimumFreePercent": 0},

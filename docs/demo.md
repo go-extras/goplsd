@@ -54,6 +54,17 @@ as ready when it has given its first correct answer.
 with a generated module, four worktrees and 49 tasks. It checks the tools, not
 the performance.
 
+### What the eleventh worktree adds
+
+The replay cannot show the cost of one more worktree, because other work runs
+at the same time. Separate control runs measure it. Each one starts a new
+service, attaches ten worktrees, warms them with four rounds of lookups and
+then lets them ask at a fixed rate for 20 seconds. Worktree 11 joins after four
+seconds without a change, with the body edit or with the API change. In the
+fourth control nobody joins. The added processor time, memory, open files and
+disk traffic are the difference between a run with worktree 11 and the run of
+the same repeat without it. The controls run three times on each side.
+
 ## Correct answers
 
 An independent gopls computes the expected places before the measured runs,
@@ -90,8 +101,8 @@ shared by both sides.
 Before each run the driver waits until the host is idle: other processes use
 at most one core for a minute, the load average is at most 4, at least 30% of
 memory is free, and the Mac has mains power and no thermal warning. If other
-processes use more than 1.5 cores on average during a run, the pair is
-repeated. The first attempt stays in the results with its reason.
+processes use more than 1.5 cores on average during a run, the pair or the
+control is repeated. The first attempt stays in the results with its reason.
 
 The collector reads the counters of the product's process tree every 250 ms.
 
@@ -122,7 +133,7 @@ The final screen shows medians and ranges over all pairs.
 | 5 seconds | The two sides, the task and the host |
 | Replay | The seven chapters. Each half has the worktrees, the current request, memory, processor use, the time to each answer, and counters |
 | 1.5 seconds | The last measured moment |
-| 14 seconds | Totals, memory by number of worktrees, time until a new worktree has its first answer, and the counts of correct answers |
+| 14 seconds | Totals, memory by number of worktrees, time until a new worktree has its first answer, the counts of correct answers, and what worktree 11 adds |
 
 Large numbers with a chart below them were easier to read than numbers or
 charts alone, so memory and processor use have both. The charts of the two
@@ -148,9 +159,9 @@ python3 scripts/demo_run.py all \
 ```
 
 The command prepares the sources, installs gopls, checks the frozen answers,
-measures the pairs, writes `report.json` and `film.json`, renders the videos
+measures the pairs and the controls, writes `report.json` and `film.json`, renders the videos
 and lists the checksums of all files. Try it with
-`research/demo/smoke.json` first, which takes less than a minute after the
+`research/demo/smoke.json` first, which takes about a minute after the
 caches are warm.
 
 To draw the video again from published data, without a measurement:

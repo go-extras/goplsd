@@ -5,6 +5,7 @@ prepare  fetch the pinned sources and warm the caches that both arms share
 expect   compute the answers with an independent gopls, or check the frozen ones
 run      execute one arm and record its trace
 series   run the pairs in alternating order on an idle host
+controls measure what the eleventh worktree adds to ten busy ones
 all      do all of the above, reduce the traces and render both videos
 
 See docs/demo.md.
@@ -502,9 +503,11 @@ def wait_for_idle(manifest):
         print("waiting:", ", ".join(missed), readings, flush=True)
 
 
-def execute(args, arm, directory):
+def execute(args, arm, directory, control=None):
+    if control:
+        args = argparse.Namespace(**dict(vars(args), plan=workload.Plan(workload.control(args.plan.manifest, control))))
     readings = wait_for_idle(args.plan.manifest)
-    details = record(args, arm, readings)
+    details = dict(record(args, arm, readings), control=control)
     run = Run(args, arm, directory)
     try:
         failed = run.execute()
@@ -521,7 +524,7 @@ def execute(args, arm, directory):
     details["valid"] = cores is None or cores <= limit
     details["invalidReason"] = None if details["valid"] else f"other processes used {cores} cores on average, the limit is {limit}"
     dump(directory / "run.json", details)
-    print(json.dumps({"arm": arm, "failed": failed, "valid": details["valid"], "foreignCores": cores}), flush=True)
+    print(json.dumps({"arm": arm, "control": control, "failed": failed, "valid": details["valid"], "foreignCores": cores}), flush=True)
     return details
 
 
@@ -545,6 +548,25 @@ def series(args):
         dump(args.output / "series.json", {"format": 1, "manifest": args.plan.manifest["name"], "attempts": attempts, "pairs": order,
                                            "complete": len(order) == pairs})
     return 0 if len(order) == pairs else 1
+
+
+def controls(args):
+    """Repeat every control on both sides. Each run prepares the same worktrees in a new service."""
+    args.output.mkdir(parents=True)
+    plan, attempts, missing = args.plan.manifest["controls"], [], 0
+    for repeat in range(1, plan["repeats"] + 1):
+        for case in plan["cases"]:
+            for arm in ARMS if repeat % 2 else ARMS[::-1]:
+                for attempt in range(1, 4):
+                    name = f"control{repeat:02}-{case}-{arm}-{attempt}"
+                    row = execute(args, arm, args.output / name, case)
+                    attempts.append({"directory": name, "repeat": repeat, "case": case, "arm": arm, "valid": row["valid"],
+                                     "reason": row["invalidReason"]})
+                    if row["valid"]:
+                        break
+                missing += not attempts[-1]["valid"]
+                dump(args.output / "controls.json", {"format": 1, "manifest": args.plan.manifest["name"], "attempts": attempts})
+    return 1 if missing else 0
 
 
 def install_gopls(args):
@@ -593,7 +615,10 @@ def everything(args):
     args.output = directory / "series"
     if code := series(args):
         return code
-    summary, film = report.build(args.output, args.manifest, args.expected)
+    pairs, args.output = args.output, directory / "controls"
+    if code := controls(args):
+        return code
+    summary, film = report.build(pairs, args.manifest, args.expected, args.output)
     dump(directory / "report.json", summary)
     dump(directory / "film.json", film)
     dump(directory / "videos.json", render(args, directory / "film.json", directory))
@@ -604,7 +629,7 @@ def everything(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("prepare", "expect", "run", "series", "all"))
+    parser.add_argument("command", choices=("prepare", "expect", "run", "series", "controls", "all"))
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True, help="directory for the repository and the shared Go caches")
     parser.add_argument("--go", type=Path, required=True, help="go executable of the pinned SDK, not a version manager's shim")
@@ -617,7 +642,7 @@ def main(argv=None):
     parser.add_argument("--ffmpeg", default=shutil.which("ffmpeg"), help="ffmpeg executable for the videos")
     args = parser.parse_args(argv)
     required = {"prepare": (), "expect": ("gopls",), "run": ("gopls", "goplsd", "arm", "output"), "series": ("gopls", "goplsd", "output"),
-                "all": ("goplsd", "output", "ffmpeg")}
+                "controls": ("gopls", "goplsd", "output"), "all": ("goplsd", "output", "ffmpeg")}
     if missing := [name for name in required[args.command] if getattr(args, name) is None]:
         parser.error("missing " + ", ".join("--" + name for name in missing))
     for name in ("manifest", "work", "go", "gopls", "goplsd", "output"):
@@ -627,7 +652,8 @@ def main(argv=None):
     args.plan = workload.Plan(json.loads(args.manifest.read_text()))
     if args.gopls:
         check_gopls(args)
-    return {"prepare": prepare, "expect": expect, "run": run_one, "series": series, "all": everything}[args.command](args) or 0
+    commands = {"prepare": prepare, "expect": expect, "run": run_one, "series": series, "controls": controls, "all": everything}
+    return commands[args.command](args) or 0
 
 
 if __name__ == "__main__":
