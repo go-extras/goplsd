@@ -37,6 +37,8 @@ jobs:
           cache-dependency-path: go.sum
       - name: Check documentation, policies, and skills
         run: make check-repo
+      - name: Test the demo renderer
+        run: go -C research/demo/render test ./...
       - name: Read Go and backend compatibility matrices
         id: versions
         run: |
