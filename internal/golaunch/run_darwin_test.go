@@ -3,6 +3,7 @@ package golaunch
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -159,6 +160,14 @@ func TestSpawnTimeoutAfterWriterExit(t *testing.T) {
 		c := qt.New(t)
 		reader, writer, err := os.Pipe()
 		c.Assert(err, qt.IsNil)
+		defer func() {
+			// The test closes both ends itself unless an assertion fails first.
+			for _, end := range []*os.File{reader, writer} {
+				if err := end.Close(); !errors.Is(err, os.ErrClosed) {
+					c.Check(err, qt.IsNil)
+				}
+			}
+		}()
 		_, err = writer.WriteString("complete response")
 		c.Assert(err, qt.IsNil)
 		pipe := outputPipe{read: reader}
