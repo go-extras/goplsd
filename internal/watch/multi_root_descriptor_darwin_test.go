@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -52,6 +53,7 @@ func TestConcurrentMultiRootScanFitsDescriptorBudget(t *testing.T) {
 		write(t, filepath.Join(dir, "go.mod"), "module example.com/m\n")
 		opts.Roots = append(opts.Roots, dir)
 	}
+	checkSharedScanBudget(t, opts, limit.Cur/4)
 	pinned, err := Pin(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +80,37 @@ func TestConcurrentMultiRootScanFitsDescriptorBudget(t *testing.T) {
 	group.Wait()
 	if err := errors.Join(failures[:]...); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Two smaller walks can hold their roots at once. In the 128-descriptor
+// child each reserves 16 slots, leaving no room for another directory.
+func checkSharedScanBudget(t *testing.T, options Options, budget uint64) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	reserve := func(roots []string) func() {
+		t.Helper()
+		subset := options
+		subset.Roots = roots
+		pinned, err := Pin(subset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, err := reserveScanRoots(ctx, pinned)
+		if err != nil || release == nil {
+			t.Fatalf("reserve %d roots with a budget of %d: %v", len(roots), budget, err)
+		}
+		return release
+	}
+	first := reserve(options.Roots[:budget/2])
+	defer first()
+	second := reserve(options.Roots[budget/2 : budget])
+	defer second()
+	slots, _ := multiRootBudget()
+	if slots.TryAcquire(1) {
+		slots.Release(1)
+		t.Fatal("extra root available after reserving a quarter of the file limit")
 	}
 }
 
