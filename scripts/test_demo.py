@@ -10,6 +10,7 @@ import socket
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 
 import demo_clients as clients
@@ -226,6 +227,31 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(seen[:3], ["gopls/handshake", "initialize", "initialized"])
             self.assertIn([None, None], seen)
             self.assertIn("workspace/executeCommand", seen)
+
+
+class RunTest(unittest.TestCase):
+    @unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs Unix sockets")
+    def test_a_bound_socket_is_not_yet_a_server(self):
+        with tempfile.TemporaryDirectory(prefix="gd-") as temporary, socket.socket(socket.AF_UNIX) as server:
+            path = str(Path(temporary) / "s")
+            self.assertFalse(demo_run.accepts(socket.AF_UNIX, path))
+            server.bind(path)
+            self.assertFalse(demo_run.accepts(socket.AF_UNIX, path))
+            server.listen()
+            self.assertTrue(demo_run.accepts(socket.AF_UNIX, path))
+
+    def test_only_a_correct_answer_makes_a_worktree_ready(self):
+        for correct in (False, True):
+            with self.subTest(correct=correct):
+                written = []
+                run = SimpleNamespace(guarded=lambda *_: correct, query=lambda _, ok=correct: ok,
+                                      trace=SimpleNamespace(write=lambda kind, **fields: written.append((kind, fields["tree"]))))
+                demo_run.Run.attach(run, {"delayMs": 0, "tree": 2, "task": {}, "first": {}}, 0)
+                self.assertEqual(written, [("ready", 2)] if correct else [])
+
+    def test_the_short_video_has_a_whole_speed(self):
+        for ends, speed in (((10, 20), 1), ((150, 90), 1), ((150.1, 90), 2), ((890, 400), 6)):
+            self.assertEqual(demo_run.short_speed({"arms": [{"end": end} for end in ends]}), speed)
 
 
 class ReportTest(unittest.TestCase):

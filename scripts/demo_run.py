@@ -5,6 +5,7 @@ prepare  fetch the pinned sources and warm the caches that both arms share
 expect   compute the answers with an independent gopls, or check the frozen ones
 run      execute one arm and record its trace
 series   run the pairs in alternating order on an idle host
+all      do all of the above, reduce the traces and render both videos
 
 See docs/demo.md.
 """
@@ -15,6 +16,7 @@ import gzip
 import hashlib
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -27,11 +29,15 @@ import threading
 import time
 
 import demo_clients as clients
+import demo_report as report
 import demo_telemetry as telemetry
 import demo_workload as workload
 
 SHARED, GOPLSD = "shared-gopls", "goplsd"
 ARMS = (SHARED, GOPLSD)
+RENDERER = Path(__file__).resolve().parents[1] / "research/demo/render"
+# The short video plays at the smallest whole speed that keeps the replay within this time.
+SHORT_REPLAY_SECONDS = 150
 TRANSPORT_ERRORS = (OSError, EOFError, http.client.HTTPException)
 
 
@@ -191,6 +197,12 @@ def wait_until(ready, process, seconds):
         time.sleep(.01)
 
 
+def accepts(family, address):
+    """Report whether a server accepts connections. The file of a Unix socket exists before that."""
+    with socket.socket(family) as probe:
+        return probe.connect_ex(address) == 0
+
+
 class Trace:
     """Append events with one monotonic clock. The clock starts with the product."""
 
@@ -218,8 +230,7 @@ class Shared:
 
     def listening(self):
         host, port = self.address.split(":")
-        with socket.socket() as probe:
-            return self.socket.is_socket() and probe.connect_ex((host, int(port))) == 0
+        return accepts(socket.AF_UNIX, str(self.socket)) and accepts(socket.AF_INET, (host, int(port)))
 
     def start(self, seconds):
         self.process = self.run.launch(self.command, "daemon")
@@ -246,7 +257,8 @@ class Goplsd:
     def start(self, seconds):
         (self.run.runtime / "run").mkdir(mode=0o700)
         self.process = self.run.launch(self.command, "service")
-        wait_until((self.run.runtime / "run" / "broker.sock").exists, self.process, seconds)
+        control = str(self.run.runtime / "run" / "broker.sock")
+        wait_until(lambda: accepts(socket.AF_UNIX, control), self.process, seconds)
         scope, target = self.run.plan.manifest["scope"], self.run.target
         config = self.run.runtime / "project.json"
         dump(config, {"root": str(self.run.args.work / "repository"), "discovery": "git", "profiles": {"default": {
@@ -373,9 +385,9 @@ class Run:
             return "ok", {}
         started = time.monotonic()
         self.guarded(step["task"], connect)
-        self.query(step["first"])
         # A worktree is ready when it has given its first correct answer.
-        self.trace.write("ready", tree=tree, ms=round((time.monotonic() - started) * 1000, 3))
+        if self.query(step["first"]):
+            self.trace.write("ready", tree=tree, ms=round((time.monotonic() - started) * 1000, 3))
 
     def edit(self, step):
         def save():
@@ -533,9 +545,64 @@ def series(args):
     return 0 if len(order) == pairs else 1
 
 
+def install_gopls(args):
+    """Install the release named by the manifest from the module proxy."""
+    pin = args.plan.manifest["gopls"]
+    target = args.work / f"gopls-{pin['version']}"
+    env = environment(args, args.work / "home", offline=False) | {"GOBIN": str(target)}
+    output(args.go, "install", f"{pin['module']}@{pin['version']}", env=env)
+    return target / "gopls"
+
+
+def check_gopls(args):
+    pin, found = args.plan.manifest["gopls"], executable(args, args.gopls)
+    if (found.get("module"), found.get("version")) != (pin["module"], pin["version"]) or not found["sum"].startswith("h1:"):
+        raise ValueError(f"--gopls is not the unmodified release {pin['version']}")
+
+
+def short_speed(film):
+    return max(1, math.ceil(max(arm["end"] for arm in film["arms"]) / SHORT_REPLAY_SECONDS))
+
+
+def render(args, film_path, directory):
+    """Draw the short video and the uncut replay in real time."""
+    env = environment(args, args.work / "home", offline=False)
+    renderer = args.work / "render"
+    output(args.go, "build", "-trimpath", "-o", renderer, ".", env=env, cwd=RENDERER)
+    speed = short_speed(json.loads(film_path.read_text()))
+    videos = {"goplsd-demo.mp4": speed}
+    if speed > 1:
+        videos["goplsd-demo-full.mp4"] = 1
+    rows = {}
+    for name, value in videos.items():
+        fields = output(renderer, "--film", film_path, "--ffmpeg", args.ffmpeg, "--speed", value, "--output", directory / name,
+                        env=env, timeout=4 * 3600).split()
+        rows[name] = {"speed": value, "frames": int(fields[1]), "seconds": float(fields[3]), "framesSHA256": fields[5]}
+    return rows
+
+
+def everything(args):
+    directory = args.output
+    directory.mkdir(parents=True)
+    prepare(args)
+    args.gopls = args.gopls or install_gopls(args)
+    check_gopls(args)
+    expect(args)
+    args.output = directory / "series"
+    if code := series(args):
+        return code
+    summary, film = report.build(args.output, args.manifest, args.expected)
+    dump(directory / "report.json", summary)
+    dump(directory / "film.json", film)
+    dump(directory / "videos.json", render(args, directory / "film.json", directory))
+    files = sorted(path for path in directory.rglob("*") if path.is_file())
+    (directory / "SHA256SUMS").write_text("".join(f"{digest(path)}  {path.relative_to(directory)}\n" for path in files))
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("prepare", "expect", "run", "series"))
+    parser.add_argument("command", choices=("prepare", "expect", "run", "series", "all"))
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True, help="directory for the repository and the shared Go caches")
     parser.add_argument("--go", type=Path, required=True, help="go executable of the pinned SDK, not a version manager's shim")
@@ -545,8 +612,10 @@ def main(argv=None):
     parser.add_argument("--freeze", action="store_true", help="write the answers instead of comparing them")
     parser.add_argument("--arm", choices=ARMS)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--ffmpeg", default=shutil.which("ffmpeg"), help="ffmpeg executable for the videos")
     args = parser.parse_args(argv)
-    required = {"prepare": (), "expect": ("gopls",), "run": ("gopls", "goplsd", "arm", "output"), "series": ("gopls", "goplsd", "output")}
+    required = {"prepare": (), "expect": ("gopls",), "run": ("gopls", "goplsd", "arm", "output"), "series": ("gopls", "goplsd", "output"),
+                "all": ("goplsd", "output", "ffmpeg")}
     if missing := [name for name in required[args.command] if getattr(args, name) is None]:
         parser.error("missing " + ", ".join("--" + name for name in missing))
     for name in ("manifest", "work", "go", "gopls", "goplsd", "output"):
@@ -555,10 +624,8 @@ def main(argv=None):
     args.expected = args.expected or args.manifest.with_name(args.manifest.stem + ".expected.json")
     args.plan = workload.Plan(json.loads(args.manifest.read_text()))
     if args.gopls:
-        pin, found = args.plan.manifest["gopls"], executable(args, args.gopls)
-        if (found.get("module"), found.get("version")) != (pin["module"], pin["version"]) or not found["sum"].startswith("h1:"):
-            parser.error(f"--gopls is not the unmodified release {pin['version']}")
-    return {"prepare": prepare, "expect": expect, "run": run_one, "series": series}[args.command](args) or 0
+        check_gopls(args)
+    return {"prepare": prepare, "expect": expect, "run": run_one, "series": series, "all": everything}[args.command](args) or 0
 
 
 if __name__ == "__main__":

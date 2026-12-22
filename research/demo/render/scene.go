@@ -70,6 +70,11 @@ func (s *scene) seconds() float64 {
 	return introSeconds + s.replaySeconds() + holdSeconds + summarySeconds
 }
 
+// moment is the measured time that both sides show at one second of the video.
+func (s *scene) moment(at float64) float64 {
+	return min(s.film.end, max(0, at-introSeconds)*s.speed)
+}
+
 func (s *scene) draw(c *canvas, at float64) {
 	c.clear(page)
 	if at >= introSeconds+s.replaySeconds()+holdSeconds {
@@ -80,7 +85,7 @@ func (s *scene) draw(c *canvas, at float64) {
 		s.intro(c)
 		return
 	}
-	now := min(s.film.end, (at-introSeconds)*s.speed)
+	now := s.moment(at)
 	for index, a := range s.film.Arms {
 		s.half(c, margin+float64(index)*(halfWidth+gutter), a, now)
 	}
@@ -127,19 +132,23 @@ func (s *scene) half(c *canvas, x float64, a *arm, now float64) {
 	c.box(x, 34, 12, 58, 3, style.tint)
 	c.text(x+28, 68, bold, 40, ink, left, style.title)
 	c.text(x+28, 96, regular, 20, muted, left, style.mode)
-	shown, state := now, "running"
-	if now >= a.End {
-		shown, state = a.End, "finished"
-		if a.Outcome != "completed" {
-			state = a.Outcome
-		}
-	}
-	tone := muted
-	if state != "running" {
-		tone = ink
+	shown, state := a.clock(now)
+	tone := ink
+	switch state {
+	case "running":
+		tone = muted
+	case "finished":
+	default:
+		tone = critical
 	}
 	c.text(x+halfWidth, 70, monoBold, 44, ink, right, clock(shown))
-	c.text(x+halfWidth, 96, medium, 20, tone, right, state)
+	joined := 0
+	for _, tree := range a.trees {
+		if tree.ready >= 0 && now >= tree.ready {
+			joined++
+		}
+	}
+	c.text(x+halfWidth, 96, medium, 20, tone, right, fmt.Sprintf("%s, %d of %d worktrees", state, joined, s.film.Trees))
 
 	s.tiles(c, x, 116, a, style, now)
 	s.operation(c, x, 346, a, now)
@@ -170,6 +179,10 @@ func (s *scene) tiles(c *canvas, x, y float64, a *arm, style look, now float64) 
 			c.box(left0, top, width, height, 8, surface)
 			c.frame(left0, top, width, height, 8, 2, style.tint)
 			c.text(left0+12, top+30, medium, 20, ink, left, label)
+			if tree.refused >= 0 && now >= tree.refused {
+				c.text(left0+12, top+height-14, medium, 17, critical, left, "failed")
+				continue
+			}
 			c.text(left0+12, top+height-14, regular, 17, muted, left, "loading")
 			continue
 		}
@@ -339,7 +352,7 @@ func (s *scene) numbers(c *canvas, x, y float64, a *arm, current *sample, now fl
 	}
 	files, disk := "n/a", "n/a"
 	if current != nil {
-		files, disk = group(int(current.Files)), fmt.Sprintf("%.1f MB/s", (current.Read+current.Written)/1e6)
+		files, disk = group(int(current.Files)), fmt.Sprintf("%.1f / %.1f", current.Read/(1<<20), current.Written/(1<<20))
 	}
 	failed := a.failures(now)
 	tone := ink
@@ -349,7 +362,7 @@ func (s *scene) numbers(c *canvas, x, y float64, a *arm, current *sample, now fl
 	for index, item := range []struct {
 		value, label string
 		tone         color.NRGBA
-	}{{group(second), "answers in the last second", ink}, {files, "open files", ink}, {disk, "disk reads and writes", ink}, {group(failed), "wrong or failed", tone}} {
+	}{{group(second), "answers in the last second", ink}, {files, "open files", ink}, {disk, "disk MiB/s, read / written", ink}, {group(failed), "wrong or failed", tone}} {
 		left0 := x + float64(index)*halfWidth/4
 		c.text(left0, y+26, bold, 28, item.tone, left, item.value)
 		c.text(left0, y+50, regular, 17, muted, left, item.label)

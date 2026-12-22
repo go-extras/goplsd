@@ -1,6 +1,6 @@
 module github.com/go-extras/goplsd/research/demo/render
 
-go 1.26.11
+go 1.27.5
 
 require golang.org/x/image v0.49.0
 

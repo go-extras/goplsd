@@ -56,7 +56,6 @@ type arm struct {
 	Build   build              `json:"build"`
 
 	finished []*task         // by end
-	started  []*task         // by start
 	answers  map[int][]*task // finished queries by tree
 	trees    map[int]*tree
 	counts   map[string][]float64 // ends of the tasks of a stage
@@ -78,6 +77,7 @@ type task struct {
 
 type tree struct {
 	attach, ready float64
+	refused       float64 // when the attachment failed, or -1
 	edits         []*task
 }
 
@@ -140,15 +140,16 @@ func (a *arm) index() {
 	for number := range a.Tasks {
 		t := &a.Tasks[number]
 		a.finished = append(a.finished, t)
-		a.started = append(a.started, t)
 	}
 	sort.SliceStable(a.finished, func(i, j int) bool { return a.finished[i].End < a.finished[j].End })
-	sort.SliceStable(a.started, func(i, j int) bool { return a.started[i].Start < a.started[j].Start })
 	for _, t := range a.finished {
 		a.counts[t.Stage] = append(a.counts[t.Stage], t.End)
 		switch t.Kind {
 		case "attach":
-			a.trees[t.Tree] = &tree{attach: t.Start, ready: -1}
+			a.trees[t.Tree] = &tree{attach: t.Start, ready: -1, refused: -1}
+			if t.Outcome != "ok" {
+				a.trees[t.Tree].refused = t.End
+			}
 		case "edit":
 			if at := a.trees[t.Tree]; at != nil {
 				at.edits = append(at.edits, t)
@@ -166,6 +167,18 @@ func (a *arm) index() {
 // before counts the items whose key is at most now.
 func before(count int, key func(int) float64, now float64) int {
 	return sort.Search(count, func(i int) bool { return key(i) > now })
+}
+
+// clock returns the elapsed time of the arm, which stops at its recorded end, and its state.
+func (a *arm) clock(now float64) (float64, string) {
+	switch {
+	case now < a.End:
+		return now, "running"
+	case a.Outcome == "completed":
+		return a.End, "finished"
+	default:
+		return a.End, a.Outcome
+	}
 }
 
 func (a *arm) done(now float64) int {

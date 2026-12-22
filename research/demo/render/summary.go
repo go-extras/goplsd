@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 )
 
@@ -38,7 +39,7 @@ func (s *scene) summary(c *canvas) {
 }
 
 func (s *scene) bars(c *canvas, x, y float64, row compared) {
-	const width, name = 900.0, 250.0
+	const width, name = 900.0, 270.0
 	c.box(x, y, width, 112, 10, surface)
 	c.text(x+18, y+46, medium, 22, ink, left, row.title)
 	values := s.film.Summary.Values[row.key]
@@ -48,14 +49,7 @@ func (s *scene) bars(c *canvas, x, y float64, row compared) {
 		return
 	}
 	if ratio := s.film.Summary.Ratios[row.key]; ratio != nil && ratio.Median > 0 {
-		// State the direction in words. A larger value is worse in every row.
-		text, tone := fmt.Sprintf("goplsd %.1fx less", 1/ratio.Median), good
-		if ratio.Median > 1 {
-			text, tone = fmt.Sprintf("goplsd %.1fx more", ratio.Median), critical
-		}
-		if ratio.Median > .95 && ratio.Median < 1.05 {
-			text, tone = "about the same", muted
-		}
+		text, tone := verdict(ratio.Median)
 		c.text(x+18, y+80, medium, 20, tone, left, text)
 	}
 	limit := max(first.Max, second.Max)
@@ -71,6 +65,20 @@ func (s *scene) bars(c *canvas, x, y float64, row compared) {
 			end = max(end, high)
 		}
 		c.text(x+name+end+12, line+24, medium, 22, ink, left, row.format(value.Median))
+	}
+}
+
+// verdict states a ratio of goplsd to shared gopls in words. A larger value is worse in every row.
+func verdict(ratio float64) (string, color.NRGBA) {
+	switch {
+	case ratio <= .95:
+		return fmt.Sprintf("goplsd %.0f%% less", 100-100*ratio), good
+	case ratio < 1.05:
+		return "about the same", muted
+	case ratio < 2:
+		return fmt.Sprintf("goplsd %.0f%% more", 100*ratio-100), critical
+	default:
+		return fmt.Sprintf("goplsd %.1f times as much", ratio), critical
 	}
 }
 
