@@ -314,6 +314,9 @@ func TestSharingChecksIdenticalWorktreePackagesOnce(t *testing.T) {
 			e := prototypeEngine(t, sharing)
 			// Results that earlier tests left in the process must not match.
 			module := uniqueModule(sharedModule)
+			// As in x/tools, a dependency mentions line directives in prose
+			// and in a generator string. Its importers should still share.
+			module["api/api.go"] += "\n// Prefix introduces a //line directive.\nconst Prefix = \"//line \"\n"
 			first, second := writeWorktree(t, module), writeWorktree(t, module)
 
 			before := settle(t)

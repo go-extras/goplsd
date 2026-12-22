@@ -10,6 +10,8 @@ import (
 	"runtime/debug"
 	"sync"
 
+	"golang.org/x/tools/gopls/goplsdengine"
+
 	"github.com/go-extras/goplsd/internal/safefs"
 )
 
@@ -22,17 +24,20 @@ var processIdentity = sync.OnceValue(func() string {
 	if err != nil {
 		exe = ""
 	}
-	return coreIdentity() + ":" + runtime.Version() + ":" + binaryIdentity(exe)
+	return coreIdentity() + ":" + runtime.Version() + ":" + binaryIdentity(exe, goplsdengine.UseExecutableHash)
 })
 
-func binaryIdentity(exe string) string {
+func binaryIdentity(exe string, bind func([32]byte) bool) string {
 	// Match the installer's 300 MiB executable limit. An unreadable or
 	// replaced executable must not make unrelated builds share an index.
 	if filepath.IsAbs(exe) {
 		root, err := safefs.OpenRoot(filepath.Dir(exe))
 		if err == nil {
 			digest, _, err := safefs.HashFile(context.Background(), root, filepath.Base(exe), 300<<20)
-			if root.Close() == nil && err == nil {
+			// Supply exactly the bytes verified for this identity. If the
+			// file cache has already selected another key, keep saved
+			// index keys local to this process.
+			if root.Close() == nil && err == nil && bind(digest) {
 				return "sha256:" + hex.EncodeToString(digest[:])
 			}
 		}
