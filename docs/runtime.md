@@ -524,7 +524,12 @@ If Linux reports an exhausted inotify watch quota during installation,
 the broker discards the incomplete journal. For one minute that observation
 uses the portable file checks on every poll and request. The next check
 after the minute tries to install watches again. Other observations can
-still establish or use their own journals.
+still establish or use their own journals. Requests on a large checkout are
+noticeably slower during that time, and `goplsd status --json` reports
+`watchLimitReached: true` for the context. The limit is
+`fs.inotify.max_user_watches` and counts all programs of the user. The broker
+needs one watch for each directory of every checkout and one for each SDK and
+module cache directory that any of them uses.
 
 A retained observation can also refresh one regular file of up to 1 MiB
 after an in-place save. Linux must report a single name through inotify

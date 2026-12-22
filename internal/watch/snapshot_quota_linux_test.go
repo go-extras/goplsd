@@ -48,6 +48,7 @@ func TestSnapshotWatchQuota(t *testing.T) {
 			c.Assert(calls, qt.Equals, row.failure)
 			c.Assert(state.journal, qt.IsNil)
 			c.Assert(time.Now().Before(state.setup.retryAfter), qt.Equals, row.delayed)
+			c.Assert(state.limited.Load(), qt.Equals, row.delayed)
 			if row.delayed {
 				// A second observation and explicit ScanTracked calls have their
 				// own watch budget even while this observation is backing off.
@@ -64,6 +65,7 @@ func TestSnapshotWatchQuota(t *testing.T) {
 			recovered, err := state.scan(t.Context(), reuseCheckoutSnapshot)
 			c.Assert(err, qt.IsNil)
 			c.Assert(state.journal, qt.IsNotNil)
+			c.Assert(state.limited.Load(), qt.IsFalse)
 			c.Assert(calls > row.failure, qt.IsTrue)
 			previous := calls
 			again, err := state.scan(t.Context(), reusePolledCheckout)

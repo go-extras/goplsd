@@ -2201,6 +2201,12 @@ overflow invalidates every journal, and one package load opens more tracked
 files than that, so the group reads its queue whenever it becomes readable
 rather than only when a journal checks freshness.
 
+Directory watches are shared in the same way. With an inotify instance per
+journal, every checkout paid again for the SDK and module cache directories:
+10,611 watches for Ptah, of which 1,240 belong to the checkout. Ten checkouts
+did not fit into a quota of 65,536
+([#602](https://github.com/go-extras/goplsd/issues/602)).
+
 When more than 64 files were opened since the last check, the journal proves
 them again in batches of 64 read leases instead of scanning the checkout. A
 batch fails the check if a file changed, lost its lease or lacks its own

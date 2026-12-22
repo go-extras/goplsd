@@ -233,10 +233,13 @@ type ContextStatus struct {
 	Active                int               `json:"active"`
 	Registrations         int               `json:"registrations"`
 	PhysicalWatches       int               `json:"physicalWatches"`
-	InventoryFiles        int               `json:"inventoryFiles"`
-	InventoryBytes        int64             `json:"inventoryBytes"`
-	RecoveryAttempts      int               `json:"recoveryAttempts"`
-	Failure               *contract.Failure `json:"failure,omitempty"`
+	// WatchLimitReached reports that the system allows no more directory
+	// watches, so each request reads the whole checkout to prove it current.
+	WatchLimitReached bool              `json:"watchLimitReached,omitempty"`
+	InventoryFiles    int               `json:"inventoryFiles"`
+	InventoryBytes    int64             `json:"inventoryBytes"`
+	RecoveryAttempts  int               `json:"recoveryAttempts"`
+	Failure           *contract.Failure `json:"failure,omitempty"`
 }
 
 type Status struct {

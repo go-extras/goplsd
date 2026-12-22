@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,6 +32,7 @@ type Observation[T any] struct {
 	startTimer *time.Timer
 	closed     bool
 	once       sync.Once
+	limited    *atomic.Bool
 }
 
 func NewObservation[T any](scan func(context.Context) (T, error)) *Observation[T] {
@@ -39,6 +41,13 @@ func NewObservation[T any](scan func(context.Context) (T, error)) *Observation[T
 
 func newObservationWithCleanup[T any](scan func(context.Context) (T, error), cleanup func()) *Observation[T] {
 	return &Observation[T]{scan: scan, cleanup: cleanup}
+}
+
+// WatchLimitReached reports whether the last observation had to read the
+// whole scope because the system allows no more directory watches. Until
+// watches are free again, every later observation does the same.
+func (b *Observation[T]) WatchLimitReached() bool {
+	return b != nil && b.limited != nil && b.limited.Load()
 }
 
 func (b *Observation[T]) Observe(ctx context.Context) (T, error) {

@@ -32,10 +32,14 @@ const snapshotFileMask = unix.IN_ATTRIB | unix.IN_CLOSE_WRITE | unix.IN_DELETE_S
 	unix.IN_DONT_FOLLOW | unix.IN_EXCL_UNLINK
 
 type platformSnapshotJournal struct {
-	setup   *journalSetup
-	mu      sync.Mutex
-	fd      int
-	mountFD int
+	setup *journalSetup
+	mu    sync.Mutex
+	// directories shares directory watches with the other journals of the
+	// process. A filesystem without fanotify file marks needs a watch for each
+	// file as well; such a journal keeps an inotify instance of its own in fd.
+	directories *directoryWatches
+	fd          int
+	mountFD     int
 	// mounts holds the mount table lines that can change what a path below
 	// mountRoots resolves to, as read after mountFD was opened.
 	mounts     []string
@@ -83,10 +87,14 @@ type journalSetup struct {
 	install    func(int, string, uint32) (int, error)
 }
 
+// limited reports whether the system's watch limit keeps this observation
+// from having a journal.
+func (setup *journalSetup) limited() bool { return time.Now().Before(setup.retryAfter) }
+
 func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 	// Skip only the optional journal. scanTracked still checks the entire
 	// scope using the same fallback as an unsupported filesystem.
-	if time.Now().Before(setup.retryAfter) {
+	if setup.limited() {
 		return nil
 	}
 	if setup.install == nil {
@@ -112,11 +120,6 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 			return nil
 		}
 	}
-	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
-	if err != nil {
-		return nil
-	}
-	owned = true
 	maximum := options.MaxFiles
 	if len(options.bindings) <= int(^uint(0)>>1)-maximum {
 		maximum += len(options.bindings)
@@ -124,11 +127,9 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 	mountRoots := snapshotMountRoots(options)
 	mounts, err := relevantMounts(mountRoots)
 	if err != nil {
-		_ = unix.Close(fd) //nolint:errcheck // The new inotify descriptor holds no watches yet.
-		owned = false
 		return nil
 	}
-	journal := &platformSnapshotJournal{setup: setup, fd: fd, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
+	journal := &platformSnapshotJournal{setup: setup, fd: -1, mountFD: mountFD, mounts: mounts, mountRoots: mountRoots, maximum: maximum, roots: options.bindings, watched: make(map[string]int32),
 		proofs: make(map[int32]snapshotFileProof), downloads: downloadDirectories(options), filtered: make(map[int32]downloadDirectory),
 		widened: make(map[int32]bool)}
 	if files := newFanotifyFileJournal(options.MaxFiles, journal.settleIdleOpens); files != nil {
@@ -141,6 +142,17 @@ func (setup *journalSetup) open(options Options) *platformSnapshotJournal {
 			}
 		}
 	}
+	if journal.files != nil {
+		journal.directories = newDirectoryWatches()
+	}
+	if journal.directories == nil {
+		journal.fd, err = unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+		if err != nil {
+			_ = journal.files.close() //nolint:errcheck // This constructor declined the optional kernel observation.
+			return nil
+		}
+	}
+	owned = true
 	for _, binding := range options.bindings {
 		path := filepath.Clean(binding.physical)
 		journal.watchDirectoryAs(path, journal.downloads[path].names != nil)
@@ -395,7 +407,7 @@ func (j *platformSnapshotJournal) addWatch(path, target string, mask uint32) (in
 		j.dirty = true
 		return 0, false
 	}
-	watch, err := j.setup.install(j.fd, target, mask)
+	watch, err := j.install(target, mask)
 	if err != nil {
 		if errors.Is(err, unix.ENOSPC) {
 			j.setup.retryAfter = time.Now().Add(time.Minute)
@@ -407,6 +419,13 @@ func (j *platformSnapshotJournal) addWatch(path, target string, mask uint32) (in
 	descriptor := int32(watch)
 	j.watched[path] = descriptor
 	return descriptor, true
+}
+
+func (j *platformSnapshotJournal) install(target string, mask uint32) (int, error) {
+	if j.directories != nil {
+		return j.directories.add(j.setup.install, target, mask)
+	}
+	return j.setup.install(j.fd, target, mask)
 }
 
 func (j *platformSnapshotJournal) invalidate() {
@@ -701,6 +720,18 @@ func (j *platformSnapshotJournal) drain(ctx context.Context) (map[int32]int, boo
 }
 
 func (j *platformSnapshotJournal) drainEvents(ctx context.Context, edit *journalWrite) (map[int32]int, bool, error) {
+	if j.directories != nil {
+		events, lost, err := j.directories.take(ctx)
+		if err != nil || lost {
+			return nil, lost && ctx.Err() == nil, ctx.Err()
+		}
+		for _, event := range events {
+			if !j.harmless(event.watch, event.mask, event.name, edit) {
+				return nil, true, nil
+			}
+		}
+		return nil, false, nil
+	}
 	opens := make(map[int32]int)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -715,10 +746,9 @@ func (j *platformSnapshotJournal) drainEvents(ctx context.Context, edit *journal
 				mask := binary.NativeEndian.Uint32(j.buffer[offset+4 : offset+8])
 				length := int(binary.NativeEndian.Uint32(j.buffer[offset+12 : offset+16]))
 				if mask&^uint32(unix.IN_OPEN) != 0 {
-					directory, filtered := j.filtered[watch]
-					if (filtered || edit != nil) && offset+unix.SizeofInotifyEvent+length <= count {
+					if offset+unix.SizeofInotifyEvent+length <= count {
 						name := strings.TrimRight(string(j.buffer[offset+unix.SizeofInotifyEvent:offset+unix.SizeofInotifyEvent+length]), "\x00")
-						if (filtered && transientDownload(directory, mask, name)) || (edit != nil && edit.accept(watch, mask, name)) {
+						if j.harmless(watch, mask, name, edit) {
 							offset += unix.SizeofInotifyEvent + length
 							continue
 						}
@@ -738,6 +768,14 @@ func (j *platformSnapshotJournal) drainEvents(ctx context.Context, edit *journal
 			return nil, false, err
 		}
 	}
+}
+
+// harmless reports whether a directory event leaves the snapshot usable: it
+// belongs to a failed module download, or to the one file write that the
+// caller is prepared to read again.
+func (j *platformSnapshotJournal) harmless(watch int32, mask uint32, name string, edit *journalWrite) bool {
+	directory, filtered := j.filtered[watch]
+	return filtered && transientDownload(directory, mask, name) || edit != nil && edit.accept(watch, mask, name)
 }
 
 func openSnapshotFile(proof snapshotFileProof) (*os.File, error) {
@@ -836,5 +874,9 @@ func (j *platformSnapshotJournal) close() error {
 		return nil
 	}
 	j.closed = true
-	return errors.Join(unix.Close(j.fd), unix.Close(j.mountFD), j.files.close())
+	var private error
+	if j.fd >= 0 {
+		private = unix.Close(j.fd)
+	}
+	return errors.Join(private, j.directories.close(), unix.Close(j.mountFD), j.files.close())
 }
