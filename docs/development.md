@@ -207,6 +207,14 @@ hold it identically, and reads that package's analyzer results instead of
 running the analyzers again; the measurements are in the
 [architecture page](shared-engine-architecture.md#shared-analysis).
 
+With sharing enabled and the diagnostics delay set to zero, the embedded
+server first checks the narrowest workspace package containing a single
+edited Go file. Completion can use that result while diagnostics continue
+across the workspace. This check shares the diagnostics concurrency limit.
+Only the regular diagnostics pass publishes results. A nonzero delay
+already gives open files priority. Type checking can also read a completed
+parse directly, leaving only outstanding parses for the worker pool.
+
 The embedded saved-file keeper adds a private checksum overlay to its Go
 environment before starting a `go.work` load. The overlay lasts as long as
 the keeper. A change to workspace configuration replaces the keeper and
