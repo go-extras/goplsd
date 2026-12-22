@@ -84,7 +84,8 @@ type snapshotObservationState struct {
 	journal  *SnapshotJournal
 	onScan   func(Snapshot)
 	closed   bool
-	limited  atomic.Bool
+	// fullScans holds the reason while there is no journal. Status reads it.
+	fullScans atomic.Pointer[string]
 }
 
 // NewSnapshotObservation batches concurrent callers like NewObservation and,
@@ -94,7 +95,7 @@ type snapshotObservationState struct {
 func NewSnapshotObservation(options Options, initial Snapshot, onScan func(Snapshot)) *Observation[Snapshot] {
 	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
 	observation := newObservationWithCleanup(state.scanner(reuseUnchangedSnapshot), state.close)
-	observation.limited = &state.limited
+	observation.fullScans = &state.fullScans
 	return observation
 }
 
@@ -107,7 +108,7 @@ func NewCheckoutSnapshotObservation(options Options, initial Snapshot, onScan fu
 	state := &snapshotObservationState{options: options, previous: initial, onScan: onScan}
 	observation := newObservationWithCleanup(state.scanner(reuseCheckoutSnapshot), state.close)
 	observation.pollScan = state.scanner(reusePolledCheckout)
-	observation.limited = &state.limited
+	observation.fullScans = &state.fullScans
 	observation.startDelay = checkoutProofCohortWindow
 	return observation
 }
@@ -152,7 +153,11 @@ func (s *snapshotObservationState) scan(ctx context.Context, reuse snapshotReuse
 		s.options.checkoutCursors.clear()
 	}
 	s.previous, s.journal = snapshot, journal
-	s.limited.Store(journal == nil && s.setup.limited())
+	var missing *string
+	if reason := s.setup.fullScans(); journal == nil && reason != "" {
+		missing = &reason
+	}
+	s.fullScans.Store(missing)
 	if s.onScan != nil {
 		s.onScan(snapshot)
 	}

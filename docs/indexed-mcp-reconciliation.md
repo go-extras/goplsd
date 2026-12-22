@@ -2188,9 +2188,10 @@ marks for file changes. File marks target the same leased inode that supplied
 the input proof. A rename or an outside hard link cannot silently redirect
 the mark. Both event queues must still establish freshness. The journal keeps
 the same bounded read leases, content proof, and invalidation on uncertain
-events. Systems without fanotify file identifiers can use the existing
-inotify journal. If the journal cannot establish coverage, the observer scans
-the inventory.
+events. If the journal cannot establish coverage, the observer scans the
+inventory. A system without fanotify file identifiers has no journal. Earlier
+builds, including the inotify runs below, watched every file with inotify
+there.
 
 All journals of one process share one fanotify group. Sibling build profiles
 track largely the same module cache and SDK files, and the kernel limits inode
@@ -2200,12 +2201,6 @@ grow past `fs.fanotify.max_queued_events`, 16384 events by default. An
 overflow invalidates every journal, and one package load opens more tracked
 files than that, so the group reads its queue whenever it becomes readable
 rather than only when a journal checks freshness.
-
-Directory watches are shared in the same way. With an inotify instance per
-journal, every checkout paid again for the SDK and module cache directories:
-10,611 watches for Ptah, of which 1,240 belong to the checkout. Ten checkouts
-did not fit into a quota of 65,536
-([#602](https://github.com/go-extras/goplsd/issues/602)).
 
 When more than 64 files were opened since the last check, the journal proves
 them again in batches of 64 read leases instead of scanning the checkout. A

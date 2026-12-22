@@ -3268,18 +3268,11 @@ On Linux, `TestSnapshotWatchQuota` injects `ENOSPC` while installing
 the root or a nested directory. It verifies detection of edits and
 membership changes throughout the one-minute retry delay, followed by
 recovery. Only watch installation backs off. A missing path and an
-unrelated observation still get an immediate attempt. During the delay
-`goplsd status` reports `watchLimitReached` for the context.
-
-The Linux file journals share one inotify instance, so a directory of the
-SDK or module cache costs one watch however many worktrees use it. The
-instance reads its queue whenever it becomes readable and keeps the events
-of each journal until that journal is checked. An overflow invalidates all
-of them. A filesystem without fanotify file marks also needs a watch per
-file, and its journals keep an instance each. Run
-`TestJournalsShareDirectoryWatches` and the other tests in
-`internal/watch/snapshot_directories_linux_test.go` on Linux with
-`GOPLSD_TEST_REQUIRE_FANOTIFY=1` to exercise the sharing.
+unrelated observation still get an immediate attempt.
+`TestRefusedFileMarksLeaveNoJournal` does the same for a refused fanotify
+mark, and `TestDeniedFanotifyInstallsNoWatches` checks that a system without
+fanotify installs no watches at all. The journal tests skip on such a system.
+Set `GOPLSD_TEST_REQUIRE_FANOTIFY=1` to make them fail instead.
 
 The Linux file journals share a fanotify group. Journals that track at
 least one common file take turns revalidating pending opens so they can

@@ -15,12 +15,37 @@ import (
 	"github.com/go-extras/goplsd/internal/contract"
 )
 
+// journalSupported reports whether this system can keep a journal of root. It
+// needs fanotify file marks, which containers often deny.
+func journalSupported(t *testing.T, root string) bool {
+	t.Helper()
+	probe := filepath.Join(t.TempDir(), "probe.go")
+	write(t, probe, "package probe\n")
+	// #nosec G304 -- The test owns the file created above.
+	file, err := os.Open(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close() //nolint:errcheck // A read-only descriptor has nothing to flush.
+	marked := false
+	if files := newFanotifyFileJournal(1, nil); files != nil {
+		marked = files.supports(root) && files.mark(files.group.fd, unix.FAN_MARK_ADD, snapshotFanotifyMask, int(file.Fd()), "") == nil
+		if err := files.close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !marked && os.Getenv("GOPLSD_TEST_REQUIRE_FANOTIFY") == "1" {
+		t.Fatal("required fanotify inode marks were unavailable")
+	}
+	return marked && snapshotJournalFilesystem(root)
+}
+
 func requireCoveredJournal(t *testing.T, options Options) (Snapshot, *SnapshotJournal) {
 	t.Helper()
 	c := qt.New(t)
 	snapshot, journal, err := ScanTracked(t.Context(), options, Snapshot{})
 	c.Assert(err, qt.IsNil)
-	if journal == nil && !snapshotJournalFilesystem(options.Roots[0]) {
+	if journal == nil && !journalSupported(t, options.Roots[0]) {
 		t.Skip("filesystem is outside Linux journal qualification")
 	}
 	c.Assert(journal, qt.IsNotNil)
@@ -34,7 +59,7 @@ func TestTrackedScanDiscardsInventoryAfterObservedChange(t *testing.T) {
 	options, err := Pin(testOptions(root))
 	c.Assert(err, qt.IsNil)
 	journal := new(journalSetup).open(options)
-	if journal == nil && !snapshotJournalFilesystem(root) {
+	if journal == nil && !journalSupported(t, root) {
 		t.Skip("filesystem is outside Linux journal qualification")
 	}
 	c.Assert(journal, qt.IsNotNil)
@@ -112,7 +137,7 @@ func TestSnapshotJournalDeclinesUnsupportedDirectoryAndFileMounts(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
 			root := t.TempDir()
-			if !snapshotJournalFilesystem(root) {
+			if !journalSupported(t, root) {
 				t.Skip("filesystem is outside Linux journal qualification")
 			}
 			mount := filepath.Join(root, "mounted")

@@ -1304,7 +1304,7 @@ func (m *Manager) Status() Status {
 	for _, e := range entries {
 		s := ContextStatus{WatchingCheckout: e.watchingCheckout, ObservedUpdates: e.observedUpdates, Indexed: e.spec.Indexed, IndexedInventoryScans: e.indexedScans, IndexedProofAttempts: e.indexedProofs, IndexedCohortWaits: e.indexedWaits, IndexedCohortJoins: e.indexedJoins, IndexedCohortTimeouts: e.indexedTimeouts, ContextID: e.spec.ContextID, ProjectID: e.spec.ProjectID, ShardKey: e.spec.ShardKey, Identity: e.identity, State: e.state, Sequence: e.sequence, Fresh: e.fresh, Clients: len(e.leases), Active: e.active, InventoryFiles: len(e.inventory.Entries), InventoryBytes: e.inventory.Bytes, RecoveryAttempts: e.recoveryAttempts}
 		s.CheckoutWakeups = e.checkoutWakeups
-		s.WatchLimitReached = e.indexedInventory.WatchLimitReached() || e.nativeInventory.WatchLimitReached()
+		s.FullScans = cmp.Or(e.indexedInventory.FullScans(), e.nativeInventory.FullScans())
 		if _, retiring := m.retiring[e]; retiring {
 			s.State = "closing"
 		}

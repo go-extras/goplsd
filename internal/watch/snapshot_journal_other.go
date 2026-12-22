@@ -13,7 +13,7 @@ type platformSnapshotJournal struct{}
 type journalSetup struct{}
 
 func (*journalSetup) open(Options) *platformSnapshotJournal       { return nil }
-func (*journalSetup) limited() bool                               { return false }
+func (*journalSetup) fullScans() string                           { return "" }
 func (*platformSnapshotJournal) watchDirectory(string)            {}
 func (*platformSnapshotJournal) watchDirectoryFor(string, string) {}
 func (*platformSnapshotJournal) invalidate()                      {}
