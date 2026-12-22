@@ -33,9 +33,11 @@
       {"kind": "grow", "from": 3, "to": 4, "variants": {"4": "body"}, "probes": "all", "round": 1, "milestones": [4], "milestoneRounds": 2}
     ]},
     {"id": "diverge", "title": "Edit worktrees", "steps": [
-      {"kind": "edit", "tree": 2, "variant": "body"},
-      {"kind": "edit", "tree": 2, "variant": "caller"},
-      {"kind": "queries", "trees": [2], "probes": ["square"], "repeat": 1},
+      {"kind": "background", "trees": [1, 4], "periodMs": 200, "count": 3, "during": [
+        {"kind": "edit", "tree": 2, "variant": "body"},
+        {"kind": "edit", "tree": 2, "variant": "caller", "delayMs": 200},
+        {"kind": "queries", "trees": [2], "probes": ["square"], "repeat": 1}
+      ]},
       {"kind": "edit", "tree": 3, "variant": "api"},
       {"kind": "queries", "trees": [3], "probes": ["square"], "repeat": 1},
       {"kind": "queries", "trees": "active", "probes": "all", "repeat": 2}

@@ -40,7 +40,9 @@ class PlanTest(unittest.TestCase):
         self.assertEqual([task["tree"] for task in plan.tasks if task["kind"] == "attach"], list(range(1, 17)))
         self.assertEqual([task["variant"] for task in plan.tasks if task["kind"] == "edit"], ["body", "caller", "api"])
         self.assertEqual({tree for tree, variant in plan.attached.items() if variant == "body"}, {14, 15, 16})
-        joining = next(step for step in plan.steps if step["kind"] == "background")
+        joining, diverging, changing = (step for step in plan.steps if step["kind"] == "background")
+        self.assertEqual([step["delayMs"] for step in diverging["during"] if step["kind"] == "edit"], [2000, 7000])
+        self.assertEqual([step["tree"] for step in changing["during"] if step["kind"] == "edit"], [5])
         self.assertEqual((len(joining["lanes"]), joining["during"][0]["tree"]), (10, 11))
         self.assertTrue(all(lane[0]["tree"] <= 10 for lane in joining["lanes"]))
         last = plan.steps[-1]["lanes"]
@@ -58,6 +60,8 @@ class PlanTest(unittest.TestCase):
             "twice": [{"kind": "attach", "trees": [1]}],
             "query without a client": [{"kind": "queries", "trees": [2], "probes": "all", "repeat": 1}],
             "edit without its base": [{"kind": "edit", "tree": 1, "variant": "caller"}],
+            "edit under a background client": [{"kind": "background", "trees": [1], "periodMs": 1, "count": 1,
+                                                 "during": [{"kind": "edit", "tree": 1, "variant": "body"}]}],
             "unknown step": [{"kind": "sleep"}],
             "unknown probe": [{"kind": "queries", "trees": [1], "probes": ["other"], "repeat": 1}],
         }.items():
@@ -246,7 +250,7 @@ class RunTest(unittest.TestCase):
                 written = []
                 run = SimpleNamespace(guarded=lambda *_: correct, query=lambda _, ok=correct: ok,
                                       trace=SimpleNamespace(write=lambda kind, **fields: written.append((kind, fields["tree"]))))
-                demo_run.Run.attach(run, {"delayMs": 0, "tree": 2, "task": {}, "first": {}}, 0)
+                demo_run.Run.attach(run, {"tree": 2, "task": {}, "first": {}})
                 self.assertEqual(written, [("ready", 2)] if correct else [])
 
     def test_recorded_text_has_no_path_of_the_host(self):

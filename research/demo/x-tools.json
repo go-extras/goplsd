@@ -49,16 +49,18 @@
       ]}
     ]},
     {"id": "diverge", "title": "Edit one worktree", "steps": [
-      {"kind": "edit", "tree": 3, "variant": "body"},
-      {"kind": "queries", "trees": [3], "probes": ["load", "print-errors"], "repeat": 1},
-      {"kind": "edit", "tree": 3, "variant": "caller"},
-      {"kind": "queries", "trees": [3], "probes": ["load"], "repeat": 1},
-      {"kind": "queries", "trees": [2, 4], "probes": ["load"], "repeat": 1}
+      {"kind": "background", "trees": [1, 2, 4, 5, 6, 7, 8, 9, 10, 11], "periodMs": 1000, "count": 12, "during": [
+        {"kind": "edit", "tree": 3, "variant": "body", "delayMs": 2000},
+        {"kind": "queries", "trees": [3], "probes": ["load", "print-errors"], "repeat": 1},
+        {"kind": "edit", "tree": 3, "variant": "caller", "delayMs": 7000},
+        {"kind": "queries", "trees": [3], "probes": ["load"], "repeat": 1}
+      ]}
     ]},
     {"id": "api", "title": "Change an API", "steps": [
-      {"kind": "edit", "tree": 5, "variant": "api"},
-      {"kind": "queries", "trees": [5], "probes": ["print-errors", "load"], "repeat": 1},
-      {"kind": "queries", "trees": [6], "probes": ["print-errors"], "repeat": 1}
+      {"kind": "background", "trees": [1, 2, 3, 4, 6, 7, 8, 9, 10, 11], "periodMs": 1000, "count": 8, "during": [
+        {"kind": "edit", "tree": 5, "variant": "api", "delayMs": 2000},
+        {"kind": "queries", "trees": [5], "probes": ["print-errors", "load"], "repeat": 1}
+      ]}
     ]},
     {"id": "sixteen", "title": "Up to sixteen", "steps": [
       {"kind": "grow", "from": 12, "to": 16, "variants": {"14": "body", "15": "body", "16": "body"}, "probes": "all", "round": 1, "milestones": [16], "milestoneRounds": 4}

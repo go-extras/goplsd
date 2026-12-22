@@ -378,9 +378,7 @@ class Run:
                 time.sleep(wait)
             self.query(task)
 
-    def attach(self, step, begun):
-        if (wait := begun + step["delayMs"] / 1000 - time.monotonic()) > 0:
-            time.sleep(wait)
+    def attach(self, step):
         tree = step["tree"]
 
         def connect():
@@ -403,7 +401,7 @@ class Run:
     def step(self, step):
         begun = time.monotonic()
         if step["kind"] == "attach":
-            self.attach(step, begun)
+            self.attach(step)
         elif step["kind"] == "edit":
             self.edit(step)
         elif step["kind"] == "queries":
@@ -414,10 +412,9 @@ class Run:
             with ThreadPoolExecutor(len(lanes)) as pool:
                 running = [pool.submit(self.paced, lane, begun, period, period * number / len(lanes)) for number, lane in enumerate(lanes)]
                 for inner in step["during"]:
-                    if inner["kind"] == "attach":
-                        self.attach(inner, begun)
-                    else:
-                        self.step(inner)
+                    if (wait := begun + inner.get("delayMs", 0) / 1000 - time.monotonic()) > 0:
+                        time.sleep(wait)
+                    self.step(inner)
                 for future in running:
                     future.result()
 

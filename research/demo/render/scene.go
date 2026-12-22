@@ -19,6 +19,7 @@ const (
 	holdSeconds    = 1.5
 	summarySeconds = 14.0
 	flashSeconds   = 0.35
+	captionSeconds = 1.5 // how long a saved edit stays in the text line
 )
 
 func rgb(value uint32) color.NRGBA {
@@ -216,13 +217,7 @@ func (s *scene) tiles(c *canvas, x, y float64, a *arm, style look, now float64) 
 }
 
 func (s *scene) operation(c *canvas, x, y float64, a *arm, now float64) {
-	var current *task
-	for index := a.done(now) - 1; index >= 0; index-- {
-		if a.finished[index].Kind != "start" {
-			current = a.finished[index]
-			break
-		}
-	}
+	current := a.narrated(now, captionSeconds*s.speed)
 	if current == nil {
 		c.text(x, y, regular, 20, muted, left, "The service starts.")
 		return

@@ -149,6 +149,29 @@ func TestFailuresStayVisible(t *testing.T) {
 	}
 }
 
+func TestTextLineFollowsTheEditedWorktree(t *testing.T) {
+	a := &arm{Tasks: []task{
+		{ID: 1, Kind: "query", Stage: "grow", End: 1},
+		{ID: 2, Kind: "query", Stage: "diverge", Background: true, End: 2},
+		{ID: 3, Kind: "edit", Stage: "diverge", End: 3},
+		{ID: 4, Kind: "query", Stage: "diverge", End: 3.1},
+		{ID: 5, Kind: "query", Stage: "diverge", Background: true, End: 6},
+		{ID: 6, Kind: "query", Stage: "next", Background: true, End: 7},
+	}}
+	a.index()
+	for _, test := range []struct {
+		now  float64
+		want int
+	}{{1, 1}, {2, 2}, {3, 3}, {3.5, 3}, {4.5, 4}, {6, 4}, {7, 6}} {
+		if got := a.narrated(test.now, 1); got == nil || got.ID != test.want {
+			t.Errorf("at %v the line shows %+v, want task %d", test.now, got, test.want)
+		}
+	}
+	if got := a.narrated(.5, 1); got != nil {
+		t.Errorf("before the first task the line shows %+v", got)
+	}
+}
+
 func TestVerdictStatesTheDirection(t *testing.T) {
 	for ratio, want := range map[float64]string{.45: "goplsd 55% less", .97: "about the same", 1: "about the same", 1.4: "goplsd 40% more", 3.14: "goplsd 3.1 times as much"} {
 		text, tone := verdict(ratio)

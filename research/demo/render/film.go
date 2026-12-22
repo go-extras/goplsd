@@ -73,6 +73,9 @@ type task struct {
 	MS      float64 `json:"ms"`
 	Outcome string  `json:"outcome"`
 	Count   int     `json:"count"`
+	// Background marks a request that keeps a worktree busy while another
+	// one joins or saves an edit.
+	Background bool `json:"background"`
 }
 
 type tree struct {
@@ -183,6 +186,35 @@ func (a *arm) clock(now float64) (float64, string) {
 
 func (a *arm) done(now float64) int {
 	return before(len(a.finished), func(i int) float64 { return a.finished[i].End }, now)
+}
+
+// narrated picks the task for the text line. A joining or edited worktree has
+// priority over the requests that go on beside it in the same chapter, and a
+// saved edit stays for hold seconds, because its answers follow at once.
+func (a *arm) narrated(now, hold float64) *task {
+	var latest, chosen *task
+	for index := a.done(now) - 1; index >= 0; index-- {
+		t := a.finished[index]
+		if t.Kind == "start" {
+			continue
+		}
+		if latest == nil {
+			latest = t
+		}
+		if t.Stage != latest.Stage {
+			break
+		}
+		if t.Kind == "edit" && t.End > now-hold {
+			return t
+		}
+		if chosen == nil && !t.Background {
+			chosen = t
+		}
+	}
+	if chosen == nil {
+		return latest
+	}
+	return chosen
 }
 
 func (a *arm) sampleAt(now float64) *sample {

@@ -48,7 +48,7 @@ class Plan:
             raise ValueError(f"demo queries worktrees that are not attached: {missing}")
         return trees
 
-    def attach(self, stage, tree, variant=IDENTICAL, delay=0):
+    def attach(self, stage, tree, variant=IDENTICAL):
         if tree in self.attached:
             raise ValueError(f"demo worktree {tree} attaches twice")
         if variant != IDENTICAL and variant not in self.manifest["variants"]:
@@ -56,7 +56,7 @@ class Plan:
         self.attached[tree] = self.variants[tree] = variant
         self.active.append(tree)
         first = self.manifest["probes"][0]["id"]
-        return {"kind": "attach", "stage": stage, "tree": tree, "variant": variant, "delayMs": delay,
+        return {"kind": "attach", "stage": stage, "tree": tree, "variant": variant,
                 "task": self.task(stage, "attach", tree, variant=variant),
                 "first": self.request(stage, tree, first, "first")}
 
@@ -75,7 +75,7 @@ class Plan:
         if kind == "start":
             return [{"kind": "start", "stage": stage, "task": self.task(stage, "start")}]
         if kind == "attach":
-            return [self.attach(stage, tree, step.get("variant", IDENTICAL), step.get("delayMs", 0)) for tree in step["trees"]]
+            return [self.attach(stage, tree, step.get("variant", IDENTICAL)) for tree in step["trees"]]
         if kind == "queries":
             trees = self.trees_of(step["trees"])
             return [self.queries(stage, trees, probes(self.manifest, step["probes"]), step["repeat"],
@@ -101,7 +101,15 @@ class Plan:
             names = probes(self.manifest, "all")
             lanes = [[self.request(stage, tree, names[(position + number) % len(names)], "background")
                       for number in range(step["count"])] for position, tree in enumerate(self.trees_of(step["trees"]))]
-            during = [item for inner in step["during"] for item in self.expand(stage, inner)]
+            during = []
+            for inner in step["during"]:
+                # Every inner step waits for the one before it, and for its own time.
+                items = self.expand(stage, inner)
+                items[0]["delayMs"] = inner.get("delayMs", 0)
+                during.extend(items)
+            busy = {lane[0]["tree"] for lane in lanes}
+            if busy & {item["tree"] for item in during if item["kind"] == "edit"}:
+                raise ValueError("a background client of this demo step asks about a worktree that is edited")
             return [{"kind": "background", "stage": stage, "lanes": lanes, "periodMs": step["periodMs"], "during": during}]
         raise ValueError(f"unknown demo step: {kind}")
 

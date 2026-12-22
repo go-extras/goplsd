@@ -172,7 +172,8 @@ class Reduced:
                 continue
             tasks.append({"id": task["id"], "kind": task["kind"], "stage": task["stage"], "tree": task["tree"] or 0, "probe": task.get("probe", ""),
                           "variant": task.get("variant", ""), "start": self.begins.get(task["id"], row["t"]), "end": row["t"],
-                          "ms": row.get("ms", 0), "outcome": row["outcome"], "count": row.get("count", 0)})
+                          "ms": row.get("ms", 0), "outcome": row["outcome"], "count": row.get("count", 0),
+                          "background": task.get("group") == "background"})
         return {"arm": self.arm, "tasks": tasks, "samples": series, "end": self.end["t"], "outcome": self.end["outcome"],
                 "stages": {name: row["startSeconds"] for name, row in self.stages().items()},
                 "build": self.record["goplsd" if self.arm == GOPLSD else "gopls"]}

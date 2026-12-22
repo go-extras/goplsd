@@ -33,7 +33,7 @@ completion, unsaved buffers or other operations of a language server.
 ## Scenario
 
 [research/demo/x-tools.json](../research/demo/x-tools.json) freezes the source
-revision, the probes, the edits, the order of all 2,776 tasks, the
+revision, the probes, the edits, the order of all 2,973 tasks, the
 concurrency, the time limits and the idle limits of the host.
 
 | Chapter | What happens |
@@ -41,16 +41,17 @@ concurrency, the time limits and the idle limits of the host.
 | One worktree | The service starts, the first agent joins and repeats six lookups |
 | Add worktrees | Agents 2 to 10 join one by one. Every active agent asks again after each join |
 | Ten busy, one joins | Ten agents keep asking at a fixed rate while agent 11 joins |
-| Edit one worktree | Worktree 3 gets a change in a function body and then a new caller. Its answer must change, and the answers of its neighbors must not |
-| Change an API | Worktree 5 changes an exported signature |
+| Edit one worktree | Ten agents keep asking. Worktree 3 gets a change in a function body and, five seconds later, a new caller. Its answer must change, and the answers of its neighbors must not |
+| Change an API | Ten agents keep asking while worktree 5 changes an exported signature |
 | Up to sixteen | Agents 12 to 16 join. Three of them bring their own change |
 | All at once | All sixteen agents ask at the same time |
 
-A step begins when the step before it has finished. A worktree counts as ready
-when it has given its first correct answer.
+A step begins when the step before it has finished. In the three chapters with
+a fixed rate the join and the edits also have a fixed time. A worktree counts
+as ready when it has given its first correct answer.
 
 [research/demo/smoke.json](../research/demo/smoke.json) is a small version
-with a generated module, four worktrees and 43 tasks. It checks the tools, not
+with a generated module, four worktrees and 49 tasks. It checks the tools, not
 the performance.
 
 ## Correct answers
