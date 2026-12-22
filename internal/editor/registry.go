@@ -48,7 +48,12 @@ type Registry struct {
 	closed       bool
 	generation   uint64
 	initializing chan struct{}
+	ready        func(projectID string)
 }
+
+// OnReady sets a function that runs once for each session whose workspace
+// has loaded. Set it before the first Open. It must not call the registry.
+func (r *Registry) OnReady(ready func(projectID string)) { r.ready = ready }
 
 func New(backend Backend, limits manager.Options, logger *slog.Logger) (*Registry, error) {
 	if backend == nil || limits.MaxContexts < 1 || limits.MaxInitializations < 1 || limits.MaxPending < 1 || limits.MaxPendingPerClient < 1 || limits.MaxQueuedBytes < 1 || limits.MaxResultBytes < 1 || limits.RequestTimeout <= 0 || limits.InitializationTimeout <= 0 || limits.CloseTimeout <= 0 || limits.PollInterval <= 0 {

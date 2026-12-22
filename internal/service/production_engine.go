@@ -67,6 +67,7 @@ func RunEmbedded(ctx context.Context, config Config, sharing bool) (err error) {
 	if err != nil {
 		return err
 	}
+	s.editors.OnReady(s.manager.RecordAnalysis)
 	s.backendStatus = factory.Status
 	s.backendIdentity = factory.Identity
 	s.embedded = true

@@ -208,6 +208,9 @@ func (s *Service) resolveForAttach(ctx context.Context, selection bridge.Selecti
 	resolved, err := s.resolveTarget(ctx, selection, *target)
 	if err != nil || resolved == nil {
 		unlock()
+		// No context exists yet, so nothing else would show why the
+		// project cannot be opened.
+		s.manager.RecordFailure(target.project.ID, err)
 		return nil, nil, err
 	}
 	if resolutionScope(resolved.ProjectID, resolved.Root, resolved.Profile.Name) != key {

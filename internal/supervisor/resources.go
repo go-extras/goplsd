@@ -1,9 +1,13 @@
 package supervisor
 
 import (
+	"cmp"
 	"context"
 	"os"
+	"slices"
 	"sort"
+
+	"github.com/go-extras/goplsd/internal/hostusage"
 )
 
 // ProcessUsage is an observation, never an admission limit or process handle.
@@ -39,6 +43,31 @@ func (p *Pool) ResourceUsage(ctx context.Context) []ProcessUsage {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Epoch < result[j].Epoch })
 	return result
+}
+
+// BackendUsage is a live observation of one owned backend process.
+type BackendUsage struct {
+	Epoch uint64 `json:"epoch"`
+	hostusage.Process
+}
+
+// LiveUsage samples the owned backends without starting a process, and sums
+// the other running children of this process. The last result is false where
+// the platform cannot list children.
+func (p *Pool) LiveUsage() ([]BackendUsage, hostusage.Children, bool) {
+	owned := make(map[int]bool)
+	result := []BackendUsage{}
+	p.mu.Lock()
+	for _, entry := range p.entries {
+		if process := entry.process; process != nil && process.cmd.Process != nil && !channelClosed(process.done) {
+			owned[process.cmd.Process.Pid] = true
+			result = append(result, BackendUsage{Epoch: process.epoch, Process: hostusage.Of(process.cmd.Process.Pid)})
+		}
+	}
+	p.mu.Unlock()
+	slices.SortFunc(result, func(a, b BackendUsage) int { return cmp.Compare(a.Epoch, b.Epoch) })
+	helpers, ok := hostusage.RunningChildren(owned)
+	return result, helpers, ok
 }
 
 // CurrentProcessUsage allows qualification to distinguish manager memory from

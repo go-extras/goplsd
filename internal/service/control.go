@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editor"
+	"github.com/go-extras/goplsd/internal/hostusage"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/supervisor"
@@ -37,6 +39,13 @@ type Status struct {
 	Metrics          Metrics          `json:"metrics"`
 	Editors          []editor.Info    `json:"editors,omitempty"`
 	Runtime          RuntimeStatus    `json:"runtime"`
+	StartedAt        time.Time        `json:"startedAt"`
+	SampledAt        time.Time        `json:"sampledAt"`
+	Processes        ProcessStatus    `json:"processes"`
+	System           hostusage.System `json:"system"`
+	// Worktrees names the checkouts of the listed contexts and editors. A
+	// support bundle omits them.
+	Worktrees []WorktreeStatus `json:"worktrees,omitempty"`
 }
 type Doctor struct {
 	SchemaVersion int                `json:"schemaVersion"`
@@ -224,6 +233,7 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 		SchemaVersion: ProtocolVersion, InstanceID: s.config.InstanceID, Backend: s.identity(),
 		Manager: s.manager.Status(), Index: s.index.status(), Workspace: s.resolver.Stats(), Metrics: s.observer.Snapshot(), Runtime: readRuntimeStatus(),
 		Projects: []ProjectStatus{}, Removed: []RemovedContext{},
+		StartedAt: s.started, SampledAt: time.Now(), Processes: s.processStatus(), System: hostusage.Host(),
 	}
 	if redacted && result.Index.ArtifactStoreUnavailable != "" {
 		result.Index.ArtifactStoreUnavailable = "unavailable"
@@ -266,6 +276,9 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 			}
 			result.Manager.Contexts = append(result.Manager.Contexts, manager.ContextStatus{ContextID: request.ID, State: "registered"})
 		}
+	}
+	if !redacted {
+		result.Worktrees = s.worktrees(result.Manager.Contexts, result.Editors)
 	}
 	return result, nil
 }

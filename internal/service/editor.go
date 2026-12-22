@@ -100,6 +100,7 @@ func (s *Service) forwardEditor(ctx context.Context, conn net.Conn, reader *bufi
 	}
 	if err != nil {
 		s.config.Logger.Info("editor_closed", "code", failureData(err).Code)
+		s.manager.RecordFailure(spec.ProjectID, err)
 	}
 }
 

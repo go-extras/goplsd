@@ -17,10 +17,12 @@ import (
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editor"
+	"github.com/go-extras/goplsd/internal/hostusage"
 	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/semanticindex"
+	"github.com/go-extras/goplsd/internal/supervisor"
 	"github.com/go-extras/goplsd/internal/workspace"
 )
 
@@ -97,21 +99,24 @@ type RemovedContext struct {
 }
 
 type Service struct {
-	config          Config
-	registry        *project.Registry
-	resolver        *workspace.Resolver
-	manager         *manager.Manager
-	index           *indexPool
-	editors         *editor.Registry
-	observer        *Observer
-	mu              sync.Mutex
-	contexts        map[string]ContextRecord
-	scopeGates      map[string]*scopeGate
-	removed         []RemovedContext
-	connections     map[net.Conn]struct{}
-	workers         sync.WaitGroup
-	searchSlots     chan struct{}
-	backendStatus   func() any
+	config        Config
+	started       time.Time
+	registry      *project.Registry
+	resolver      *workspace.Resolver
+	manager       *manager.Manager
+	index         *indexPool
+	editors       *editor.Registry
+	observer      *Observer
+	mu            sync.Mutex
+	contexts      map[string]ContextRecord
+	scopeGates    map[string]*scopeGate
+	removed       []RemovedContext
+	connections   map[net.Conn]struct{}
+	workers       sync.WaitGroup
+	searchSlots   chan struct{}
+	backendStatus func() any
+	// backendUsage samples owned backend processes. The embedded engine has none.
+	backendUsage    func() ([]supervisor.BackendUsage, hostusage.Children, bool)
 	upgrade         func(context.Context, string, string) error
 	backendIdentity func() string
 	// embedded reports that sessions run on the in-process engine rather
@@ -145,7 +150,7 @@ func New(config Config, factory manager.Factory) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{config: config, registry: registry, resolver: workspace.NewResolver(config.Go, config.Environment), manager: contexts, index: index, observer: observer, contexts: make(map[string]ContextRecord), connections: make(map[net.Conn]struct{}), searchSlots: make(chan struct{}, min(4, config.Limits.MaxConcurrent))}, nil
+	return &Service{config: config, started: time.Now(), registry: registry, resolver: workspace.NewResolver(config.Go, config.Environment), manager: contexts, index: index, observer: observer, contexts: make(map[string]ContextRecord), connections: make(map[net.Conn]struct{}), searchSlots: make(chan struct{}, min(4, config.Limits.MaxConcurrent))}, nil
 }
 
 func (s *Service) identity() string {

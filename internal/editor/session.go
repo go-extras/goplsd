@@ -910,7 +910,12 @@ func (s *session) dispatchOne(ctx context.Context, q queuedFrame) error {
 		s.mu.Lock()
 		s.info.State = "ready"
 		s.mu.Unlock()
-		s.readyOnce.Do(func() { close(s.ready) })
+		s.readyOnce.Do(func() {
+			close(s.ready)
+			if s.registry.ready != nil {
+				s.registry.ready(s.spec.ProjectID)
+			}
+		})
 		return nil
 	}
 	if state != "ready" {
