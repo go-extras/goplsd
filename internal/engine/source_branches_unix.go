@@ -24,13 +24,6 @@ type sourceReaders struct {
 	inventory *sourceInventoryBudget
 }
 
-// The separate, optional checkout inventory has tighter limits than the
-// metadata walk. Readers reserve entries and bytes before opening a file.
-type sourceInventoryBudget struct {
-	entries, bytes atomic.Int64
-	workspace      bool
-}
-
 func (t *sourceTree) takeSource() bool {
 	if t.budget != nil {
 		return t.budget.Add(-1) >= 0
