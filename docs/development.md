@@ -537,6 +537,12 @@ If the Linux cgroup's OOM kill count changes during an observation,
 starting another arm or repetition. The count covers the whole cgroup.
 Check memory pressure and use a new output file for the next run.
 `--resume` preserves the failed record and exits unsuccessfully.
+For long runs on either host, keep the prepared repository, oracle and
+output outside directories subject to periodic cleanup. If Git cannot
+remove a diverged checkout, the driver tries the remaining checkouts and
+names the ones it could not remove. A setup or measurement failure stays
+the primary error. A cleanup failure alone also fails the command.
+
 For a separate target comparison, pass the same `--analysis-target`, such as
 `darwin/arm64`, to `shared_index_oracle.py prepare`,
 `shared_index_oracle.py oracle`, and `scale_indexed_mcp.py`. The fixture and

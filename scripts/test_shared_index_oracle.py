@@ -1,6 +1,8 @@
 """Focused regressions for frozen-oracle scope projection."""
 
+import io
 import json
+import shutil
 import tempfile
 from pathlib import Path
 import unittest
@@ -73,18 +75,71 @@ class OracleScopeTests(unittest.TestCase):
             with self.subTest(corpus=corpus):
                 self.check_diverged_worktrees(corpus)
 
+    def divergence_repository(self, prepared, corpus):
+        repository = prepared / "repository"
+        go = prepared / "go"
+        env = oracle.environment(prepared, go, prepared)
+        original = "package fixture\n"
+        markers, new_file, package = oracle.ATTACH_EDITS[corpus]
+        files = {path: original for path, _ in markers}
+        files[str(Path(new_file).with_name("existing.go"))] = f"package {package}\n"
+        oracle.create_small(repository, {"files": files}, env)
+        revision = oracle.scale.git(repository, "rev-parse", "HEAD", env=env)
+        return go, repository, env, revision
+
+    def test_cleanup_removes_metadata_for_a_missing_checkout_and_skips_foreign_trees(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            prepared = Path(temporary).resolve()
+            go, repo, env, revision = self.divergence_repository(prepared, "x-tools")
+            foreign = prepared / "diverged-02"
+            oracle.add_worktree(repo, foreign, revision, env)
+            with mock.patch.object(oracle, "time"):
+                with self.assertRaisesRegex(ValueError, "already exists"):
+                    with oracle.diverged_worktrees(prepared, go, revision, 2, corpus="x-tools"):
+                        self.fail("the driver reused an existing worktree")
+                with oracle.diverged_worktrees(prepared, go, revision, 1, corpus="x-tools") as roots:
+                    shutil.rmtree(roots[0])
+                    roots.append(foreign)
+            self.assertTrue(foreign.is_dir())
+            listing = oracle.scale.git(repo, "worktree", "list", "--porcelain", env=env)
+            self.assertNotIn("diverged-01", listing)
+            self.assertIn("diverged-02", listing)
+
+    def test_one_locked_worktree_does_not_prevent_other_removals(self):
+        for interrupted, write_error in ((False, None), (True, None), (True, BrokenPipeError), (True, ValueError)):
+            with self.subTest(interrupted=interrupted, write_error=write_error), tempfile.TemporaryDirectory() as temporary:
+                prepared = Path(temporary).resolve()
+                go, repo, env, revision = self.divergence_repository(prepared, "tailscale")
+                failure = TimeoutError("measurement timed out")
+                error = TimeoutError if interrupted else RuntimeError
+                with mock.patch.object(oracle, "time"), mock.patch("sys.stderr", new_callable=io.StringIO) as log:
+                    if write_error:
+                        log.write = mock.Mock(side_effect=write_error)
+                    with self.assertRaises(error) as caught:
+                        with oracle.diverged_worktrees(prepared, go, revision, 3, corpus="tailscale") as roots:
+                            oracle.scale.git(repo, "worktree", "lock", str(roots[1]), env=env)
+                            if interrupted:
+                                raise failure
+                if interrupted:
+                    self.assertIs(caught.exception, failure)
+                    if write_error:
+                        log.write.assert_called()
+                    else:
+                        self.assertIn("diverged-02", log.getvalue())
+                else:
+                    self.assertIn("diverged-02", str(caught.exception))
+                self.assertEqual(list(prepared.glob("diverged-*")), [roots[1]])
+                listing = oracle.scale.git(repo, "worktree", "list", "--porcelain", env=env)
+                self.assertNotIn("diverged-01", listing)
+                self.assertNotIn("diverged-03", listing)
+                self.assertIn("locked", listing)
+
     def check_diverged_worktrees(self, corpus):
         with tempfile.TemporaryDirectory() as temporary:
             prepared = Path(temporary).resolve()
-            repository = prepared / "repository"
-            go = prepared / "go"
-            env = oracle.environment(prepared, go, prepared)
-            original = "package fixture\n"
+            go, repository, env, revision = self.divergence_repository(prepared, corpus)
             markers, new_file, package = oracle.ATTACH_EDITS[corpus]
-            files = {path: original for path, _ in markers}
-            files[str(Path(new_file).with_name("existing.go"))] = f"package {package}\n"
-            oracle.create_small(repository, {"files": files}, env)
-            revision = oracle.scale.git(repository, "rev-parse", "HEAD", env=env)
+            original = "package fixture\n"
 
             # Subprocess polling uses the shared time module.
             with mock.patch.object(oracle, "time") as clock:
