@@ -48,8 +48,11 @@ def gates(pairs):
     return results
 
 
-def check_ledger(row, frozen):
-    """Rebuild the distributions from individual replies, including all window samples."""
+def check_replies(row, frozen):
+    """Rebuild the distributions from individual replies, including all window samples.
+
+    This applies to a run with late starts as well. The caller decides on the verdict.
+    """
     ledger = steady_mix.Ledger(frozen)
     for result in row["ledger"]:
         event = ledger.expected.get(result["id"])
@@ -67,9 +70,15 @@ def check_ledger(row, frozen):
             if kind == "batch" and row["arm"] == mix.ENGINE:
                 require(routes == ["shared-index"], "missing atomic batch")
         ledger.rows[result["id"]] = result
+    require(not ledger.missing(), "ledger differs from a complete passing run")
     summary = steady_mix.reduce(ledger)
-    require(summary["status"] == "PASS" and summary == row["mix"], "ledger differs from a complete passing run")
+    require(summary == row["mix"], "ledger differs from its recorded summary")
     require(row["mixWallMs"] >= frozen["events"][-1]["at"] * 1000, "run ended before its last scheduled event")
+    return summary
+
+
+def check_ledger(row, frozen):
+    require(check_replies(row, frozen)["status"] == "PASS", "ledger differs from a complete passing run")
 
 
 def check_attachments(row, count):
