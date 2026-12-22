@@ -64,7 +64,14 @@ func TestHistoryReportsWhatChanged(t *testing.T) {
 		s.Manager.Contexts[0].Identity.Generation = 2
 		s.Manager.Contexts[0].FailedAt = at
 		s.Manager.Contexts[0].LastFailure = new(contract.NewError(contract.CodeWorkspaceLoadFailed, contract.Identity{}, nil).Data())
+		s.Manager.Projects[0].FailedAt, s.Manager.Projects[0].LastFailure = at, s.Manager.Contexts[0].LastFailure
 	}), qt.DeepEquals, []string{eventError})
+	// Another worktree of the same project fails to open and gets no context.
+	c.Assert(step(func(s *service.Status) {
+		s.Manager.Projects[0].FailedAt = at
+		s.Manager.Projects[0].LastFailure = new(contract.NewError(contract.CodeWorkspaceLoadFailed, contract.Identity{}, nil).Data())
+	}), qt.DeepEquals, []string{eventError})
+	c.Assert(h.events[0].Text, qt.Equals, "payments: Workspace loading failed.")
 	c.Assert(step(func(s *service.Status) {
 		s.Manager.Contexts = s.Manager.Contexts[1:]
 		s.Manager.LastEviction = "idle_ttl"

@@ -205,19 +205,17 @@ func (h *history) compare(before, view *View, sample *Sample) {
 	h.compareProjects(before, view, note)
 }
 
-// compareProjects reports failures of projects that never got a context.
+// compareProjects reports failures that no listed context accounts for, such
+// as a worktree that could not be opened while another one is in use.
 func (h *history) compareProjects(before, view *View, note func(kind, projectID, contextID, text string)) {
-	live := make(map[string]bool)
-	for _, c := range view.Contexts {
-		live[c.ProjectID] = true
-	}
 	earlier := make(map[string]Project, len(before.Projects))
 	for _, p := range before.Projects {
 		earlier[p.ID] = p
 	}
 	for _, p := range view.Projects {
 		old, existed := earlier[p.ID]
-		if existed && !live[p.ID] && p.Failure != nil && p.FailedAt.After(old.FailedAt) {
+		reported := slices.ContainsFunc(view.Contexts, func(c Context) bool { return c.ProjectID == p.ID && c.FailedAt.Equal(p.FailedAt) })
+		if existed && !reported && p.Failure != nil && p.FailedAt.After(old.FailedAt) {
 			note(eventError, p.ID, "", p.Name+": "+sentence(p.Failure.Message))
 		}
 	}
