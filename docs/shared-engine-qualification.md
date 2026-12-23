@@ -1021,8 +1021,13 @@ python3 scripts/scale_steady_mix_report.py --freeze "$frozen" --boundary body \
   "$results"/body/{n1,e1,e2,n2,n3,e3,e4,n4,n5,e5}/report.json
 ```
 
-Subtract each arm's own control CPU from its process-tree CPU in the
-same round. A nonpositive native difference or a negative engine
+The driver reads the process-tree CPU immediately before the action and
+60 seconds after the midpoint. The control reads it at the same moments.
+Subtract each arm's own control from its foreground run in the same
+round. The CPU of the whole ten minutes stays in the report, but it
+varies between runs by more than one worktree adds. Work of the eleventh
+worktree after this minute does not count. An action that takes longer
+than the minute, a nonpositive native difference or a negative engine
 difference blocks the CPU comparison. Keep all five pairs. The median
 of their ratios must be at most 50% for identical and body cases and
 100% for API cases, including patches saved after connection. Step 2

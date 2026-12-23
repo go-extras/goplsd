@@ -12,6 +12,7 @@ import steady_mix
 CONTROL = "ten-only"
 CELLS = ("identical", "body", "api", "attached-body", "attached-api")
 STATES = ("base", "body", "api")
+CPU_WINDOW_SECONDS = 60
 COUNTERS = ("Loads", "LoadedPackages", "Parses", "ParseHits", "SyntaxChecks", "ImportChecks",
             "ExportHits", "OverlayChecks", "SharedBinds", "AnalysisRuns", "AnalysisHits")
 GAUGES = ("SharedCores", "Retained", "RetainedBytes")
@@ -35,18 +36,30 @@ def check_freeze(expected):
             item["selected"] and item["spans"] for item in result.values()), "missing an admission probe")
 
 
-def during_mix(origin, minutes, action, *, clock=time.monotonic, sleep=time.sleep):
-    """Use the same CPU window even when a client finishes its work early."""
+def cpu_window_ms(minutes):
+    """The measured interval from the midpoint. A short trial has less time left."""
+    return min(CPU_WINDOW_SECONDS, minutes * steady_mix.MINUTE_SECONDS / 2) * 1000
+
+
+def during_mix(origin, minutes, action, cpu, *, clock=time.monotonic, sleep=time.sleep):
+    """Read the CPU at the same two moments with and without an admission."""
     duration = minutes * steady_mix.MINUTE_SECONDS
     middle = origin + duration / 2
     sleep(max(0, middle - clock()))
+    before = cpu()
     started = clock()
     result = action() if action else None
     finished = clock()
     require(middle <= started <= middle + steady_mix.LATE_SECONDS, "late worktree admission")
     require(finished <= origin + duration, "admission outlasted the background workload")
+    end = middle + cpu_window_ms(minutes) / 1000
+    sleep(max(0, end - clock()))
+    # A longer admission has no reading at the moment that the control uses.
+    after = cpu() if finished <= end else None
+    sampled = clock()
     sleep(max(0, origin + duration - clock()))
-    return dict(startedMs=(started - origin) * 1000, finishedMs=(finished - origin) * 1000, result=result)
+    return dict(startedMs=(started - origin) * 1000, finishedMs=(finished - origin) * 1000, result=result,
+                cpuBeforeSeconds=before, cpuAfterSeconds=after, cpuSampledMs=(sampled - origin) * 1000)
 
 
 def check_window(window, minutes, wall_ms):
@@ -56,6 +69,24 @@ def check_window(window, minutes, wall_ms):
     require(metric(start) and metric(finish) and length / 2 <= start <= length / 2 + slack
             and start <= finish <= length and metric(wall_ms) and length <= wall_ms <= length + slack,
             "invalid background duration or worktree admission time")
+    if "cpuSampledMs" not in window:
+        return  # An older driver only recorded the CPU of the whole mix.
+    before, after, sampled = (window[k] for k in ("cpuBeforeSeconds", "cpuAfterSeconds", "cpuSampledMs"))
+    end = length / 2 + cpu_window_ms(minutes)
+    require(all(value is None or metric(value) for value in (before, after)) and metric(sampled) and sampled <= length + slack,
+            "invalid admission CPU reading")
+    require(None in (before, after) or (after >= before and finish <= end <= sampled <= end + slack),
+            "the admission CPU was not read at the frozen moments")
+
+
+def cpu_seconds(row):
+    """Return the CPU around the admission, or of the whole mix from an older driver."""
+    window = row["admissionWindow"]
+    if "cpuSampledMs" not in window:
+        return row["mixCPUSeconds"]
+    if None in (window["cpuBeforeSeconds"], window["cpuAfterSeconds"]):
+        return None
+    return window["cpuAfterSeconds"] - window["cpuBeforeSeconds"]
 
 
 def valid_work(sample):
