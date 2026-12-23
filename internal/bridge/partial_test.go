@@ -156,3 +156,71 @@ func TestPartialAnswerOfABrokenProject(t *testing.T) {
 		closeClient()
 	})
 }
+
+// The files that the build leaves out complete an answer, but they never spoil
+// or delay it for long. Only a resilient connection changes native answers.
+func TestAnswerTellsAboutOtherBuilds(t *testing.T) {
+	t.Parallel()
+	native := func(text string, failed bool) *mcp.CallToolResult {
+		return &mcp.CallToolResult{IsError: failed, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+	}
+	for _, test := range []struct {
+		name          string
+		result        *mcp.CallToolResult
+		other         OtherBuilds
+		err           error
+		wait          bool
+		plain         bool
+		empty, failed bool
+		want          []string
+		wantFailed    bool
+	}{
+		{name: "addition", result: native("one", false), other: OtherBuilds{Text: "two"}, want: []string{"one", "two"}},
+		{name: "nothing found", result: native("No symbols found.", false), other: OtherBuilds{Text: "two"}, empty: true, want: []string{"No symbols found.", "two"}},
+		{name: "nothing to add", result: native("one", false), want: []string{"one"}},
+		{name: "explained refusal", result: native("no metadata", true), other: OtherBuilds{Text: "two"}, failed: true, want: []string{"no metadata", "two"}, wantFailed: true},
+		{name: "answer instead of a refusal", result: native("no metadata", true), other: OtherBuilds{Partial: &SourceAnswer{Text: "two", CanMiss: "types"}},
+			failed: true, want: []string{"PARTIAL ANSWER from the source files, without type information. It can miss types.", "two"}},
+		{name: "problem", result: native("one", false), other: OtherBuilds{Text: "two"}, err: refusal(contract.CodeNotReady), want: []string{"one"}},
+		{name: "slow", result: native("one", false), wait: true, want: []string{"one"}},
+		{name: "native connection", result: native("one", false), other: OtherBuilds{Text: "two"}, plain: true, want: []string{"one"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := qt.New(t)
+				router := &testRouter{
+					onCall: func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+						return test.result, nil
+					},
+					otherBuilds: func(ctx context.Context, tool string, empty, failed bool) (OtherBuilds, error) {
+						c.Check(tool, qt.Equals, "go_native")
+						c.Check(empty, qt.Equals, test.empty)
+						c.Check(failed, qt.Equals, test.failed)
+						if test.wait {
+							<-ctx.Done()
+							return OtherBuilds{}, ctx.Err()
+						}
+						return test.other, test.err
+					},
+				}
+				client, closeClient := connectClientTestWithLookup(t, router, Selection{Root: "/a", Multi: true, Resilient: !test.plain}, nil,
+					mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil), nil, 30*time.Second, 2*time.Minute)
+				defer closeClient()
+				start := time.Now()
+				result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native", Arguments: map[string]any{"query": "x"}})
+				c.Assert(err, qt.IsNil)
+				c.Assert(time.Since(start) <= otherBuildsWait, qt.IsTrue)
+				c.Assert(result.IsError, qt.Equals, test.wantFailed)
+				var texts []string
+				for _, content := range result.Content {
+					text, ok := content.(*mcp.TextContent)
+					c.Assert(ok, qt.IsTrue)
+					texts = append(texts, text.Text)
+				}
+				c.Assert(texts, qt.DeepEquals, test.want)
+				c.Assert(result.Meta[PartialMetadataKey] != nil, qt.Equals, test.other.Partial != nil)
+				c.Assert(result.Meta[MetadataKey], qt.IsNotNil)
+			})
+		})
+	}
+}

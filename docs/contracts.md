@@ -137,6 +137,10 @@ project, four Go tools can answer from the source files. Their result is not an
 error, begins with `PARTIAL ANSWER` and carries
 `go-extras.github.io/goplsd/partial` instead of context metadata. See
 [Keep the connection open during a load failure](runtime.md#keep-the-connection-open-during-a-load-failure).
+A resilient connection also answers for files that the build of a loaded
+project leaves out. It appends a text part to the native content, and only
+`go_file_context` for such a file replaces a native error with a partial answer.
+See [Files that the build leaves out](runtime.md#files-that-the-build-leaves-out).
 Malformed JSON, invalid requests, unknown
 methods, and unknown tool names use their separate JSON-RPC errors; unknown
 tools map to `-32602`. A frame that cannot be decoded gets a null-ID error,

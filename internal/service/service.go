@@ -121,6 +121,7 @@ type Service struct {
 	workers       sync.WaitGroup
 	searchSlots   chan struct{}
 	sourceSlots   chan struct{}
+	leftOut       leftOutCache
 	backendStatus func() any
 	// backendUsage samples owned backend processes. The embedded engine has none.
 	backendUsage    func() ([]supervisor.BackendUsage, hostusage.Children, bool)

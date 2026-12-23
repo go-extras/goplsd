@@ -92,6 +92,19 @@ func (v *View) files(ctx context.Context) (*watch.GoTree, error) {
 
 // importPath returns the path of the package in a directory of the workspace.
 func (v *View) importPath(directory string) (string, bool) {
+	module, ok := v.module(directory)
+	if !ok {
+		return "", false
+	}
+	relative, err := filepath.Rel(module.Directory, directory)
+	if err != nil {
+		return "", false
+	}
+	return path.Join(module.Path, filepath.ToSlash(relative)), true
+}
+
+// module returns the innermost module of the workspace around a directory.
+func (v *View) module(directory string) (Module, bool) {
 	best := -1
 	for i, module := range v.Modules {
 		if watch.Within(module.Directory, directory) && (best < 0 || len(module.Directory) > len(v.Modules[best].Directory)) {
@@ -99,13 +112,9 @@ func (v *View) importPath(directory string) (string, bool) {
 		}
 	}
 	if best < 0 {
-		return "", false
+		return Module{}, false
 	}
-	relative, err := filepath.Rel(v.Modules[best].Directory, directory)
-	if err != nil {
-		return "", false
-	}
-	return path.Join(v.Modules[best].Path, filepath.ToSlash(relative)), true
+	return v.Modules[best], true
 }
 
 // selected reports whether the build constraints of a file select it, by name

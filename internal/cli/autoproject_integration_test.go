@@ -30,6 +30,8 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c.Assert(os.MkdirAll(pkg, 0o700), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/second\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(pkg, "pkg.go"), []byte("package pkg\nfunc AutomaticMarker() {}\n"), 0o600), qt.IsNil)
+	tagged := filepath.Join(pkg, "tagged.go")
+	c.Assert(os.WriteFile(tagged, []byte("//go:build special\n\npackage pkg\n\nfunc TaggedMarker() { AutomaticMarker() }\n"), 0o600), qt.IsNil)
 	t.Chdir(pkg)
 	// Have two fresh launches compete to register the same physical module.
 	first := startAutomaticCLI(t, ctx, runtimeDir, sdk)
@@ -43,6 +45,8 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 		c.Assert(err, qt.IsNil)
 		c.Check(string(data), qt.Contains, "example.test/second")
 		c.Check(string(data), qt.Not(qt.Contains), "example.com/cli")
+		c.Check(string(data), qt.Contains, "This build leaves out 1 Go file:")
+		checkTaggedFile(t, ctx, client, tagged)
 		c.Assert(client.Close(), qt.IsNil)
 		launch.wait(t)
 	}
@@ -103,6 +107,31 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c.Check(names, qt.Not(qt.Contains), "go_workspace")
 	c.Assert(client.Close(), qt.IsNil)
 	outside.wait(t)
+}
+
+// The engine does not know a file that the build leaves out. The answers still
+// lead to it.
+func checkTaggedFile(t *testing.T, ctx context.Context, client *mcp.ClientSession, tagged string) {
+	t.Helper()
+	c := qt.New(t)
+	for _, test := range []struct {
+		tool      string
+		arguments map[string]any
+		want      string
+	}{
+		{"go_search", map[string]any{"query": "TaggedMarker"}, "TaggedMarker (Function in"},
+		{"go_file_context", map[string]any{"file": tagged}, "PARTIAL ANSWER"},
+		{"go_symbol_references", map[string]any{"file": filepath.Join(filepath.Dir(tagged), "pkg.go"), "symbol": "AutomaticMarker"}, "line 5 (selected with -tags="},
+		{"go_package_api", map[string]any{"packagePaths": []string{"example.test/second/pkg"}}, "leaves out these files"},
+	} {
+		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: test.tool, Arguments: test.arguments})
+		c.Assert(err, qt.IsNil)
+		text, err := json.Marshal(answer.Content)
+		c.Assert(err, qt.IsNil)
+		c.Check(answer.IsError, qt.IsFalse, qt.Commentf("%s: %s", test.tool, text))
+		c.Check(string(text), qt.Contains, test.want)
+		c.Check(string(text), qt.Contains, "tagged.go")
+	}
 }
 
 func checkAutomaticStatus(t *testing.T, ctx context.Context, client *mcp.ClientSession, expected ...string) {

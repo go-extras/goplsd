@@ -38,6 +38,13 @@ that file with the pinned engine and rewrites it with
 from `internal/sourceview`. It lists the Go files with `watch.ListGoFiles` and
 parses them without types. The service resolves the build configuration first,
 but it starts no engine and creates no context.
+The same package looks at the files that the build of a loaded context
+[leaves out](runtime.md#files-that-the-build-leaves-out). `View.LeftOut`
+classifies the Go files of the checked inventory and finds a setting that
+selects each other one. The service keeps this per context and reads only
+changed files again. The bridge adds the text after the native answer has been
+checked, and only for `--resilient`, so that comparisons with stock gopls see
+native answers.
 The status tool and `doctor` share recovery advice keyed by public error code.
 `goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
 [serves several checkouts](editors.md#serve-several-checkouts-to-one-client)

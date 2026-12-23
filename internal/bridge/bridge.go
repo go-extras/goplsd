@@ -489,6 +489,13 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 					result, meta, temporary, err = callNative(ctx, binding, call, minimum)
 				}
 			}
+			if native, ok := result.(*mcp.CallToolResult); ok && c.selection.Resilient && err == nil && answer == nil {
+				source := binding
+				if temporary != nil {
+					source = temporary
+				}
+				result = addOtherBuilds(ctx, source, meta, params, native)
+			}
 		}
 		if err != nil {
 			return toolFailure(method, err)

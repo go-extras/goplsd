@@ -41,6 +41,7 @@ type testRouter struct {
 	pinError     error
 	inactive     bool
 	attachError  error
+	otherBuilds  func(ctx context.Context, tool string, empty, failed bool) (OtherBuilds, error)
 }
 
 func (r *testRouter) Attach(ctx context.Context, selection Selection, clientID string) (Binding, error) {
@@ -87,6 +88,13 @@ type testBinding struct {
 	contextID string
 	done      chan struct{}
 	closed    atomic.Bool
+}
+
+func (b *testBinding) OtherBuilds(ctx context.Context, _ manager.Metadata, tool string, _ json.RawMessage, empty, failed bool) (OtherBuilds, error) {
+	if b.router.otherBuilds == nil {
+		return OtherBuilds{}, nil
+	}
+	return b.router.otherBuilds(ctx, tool, empty, failed)
 }
 
 func (b *testBinding) PinDelivery(ctx context.Context, _ manager.Metadata) (context.Context, func(), error) {

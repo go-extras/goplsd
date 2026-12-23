@@ -1,0 +1,385 @@
+package sourceview
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/token"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const (
+	maxLeftOutMatches  = 20
+	maxLeftOutMentions = 40
+	maxMentionedLines  = 8
+)
+
+// Digests has the content digests of the saved Go files and go.mod files of a
+// workspace by absolute path.
+type Digests map[string][sha256.Size]byte
+
+// Read calls visit for those of the saved files that still have the observed
+// content. The calls can come from several goroutines.
+type Read func(ctx context.Context, paths []string, visit func(path string, content []byte)) error
+
+// LeftOut knows the Go files that the build of a loaded workspace leaves out,
+// because they are for another platform or need a build tag. The engine knows
+// nothing about these files.
+type LeftOut struct {
+	view  *View
+	files map[string]classified
+}
+
+type classified struct {
+	digest [sha256.Size]byte
+	out    *variant // A build that selects the file, if this one does not.
+}
+
+// Supplement is what LeftOut adds to an answer of the engine.
+type Supplement struct {
+	Text string
+	// Partial replaces the answer about a file that the engine does not know.
+	Partial *Answer
+}
+
+// LeftOut classifies the Go files of a workspace. It reads only the files that
+// previous, an earlier result for the same view, does not know.
+func (v *View) LeftOut(ctx context.Context, saved Digests, read Read, previous *LeftOut) (*LeftOut, error) {
+	result := &LeftOut{view: v, files: make(map[string]classified)}
+	nested := make(map[string]bool)
+	for file := range saved {
+		if directory := filepath.Dir(file); filepath.Base(file) == "go.mod" &&
+			!slices.ContainsFunc(v.Modules, func(module Module) bool { return module.Directory == directory }) {
+			nested[directory] = true
+		}
+	}
+	var unknown []string
+	for file, digest := range saved {
+		if !v.packageFile(file) || v.inNestedModule(nested, file) {
+			continue
+		}
+		if previous != nil && previous.files[file].digest == digest {
+			result.files[file] = previous.files[file]
+			continue
+		}
+		unknown = append(unknown, file)
+	}
+	slices.Sort(unknown)
+	var mu sync.Mutex
+	err := read(ctx, unknown, func(file string, content []byte) {
+		found := classified{digest: saved[file]}
+		if !v.selected(file, content) {
+			found.out = v.explain(file, content)
+		}
+		mu.Lock()
+		result.files[file] = found
+		mu.Unlock()
+	})
+	return result, err
+}
+
+func (v *View) inNestedModule(nested map[string]bool, file string) bool {
+	module, ok := v.module(filepath.Dir(file))
+	if !ok || len(nested) == 0 {
+		return false
+	}
+	for directory := filepath.Dir(file); directory != module.Directory && directory != filepath.Dir(directory); directory = filepath.Dir(directory) {
+		if nested[directory] {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *LeftOut) paths() (paths []string) {
+	for file, found := range l.files {
+		if found.out != nil {
+			paths = append(paths, file)
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+func (l *LeftOut) platform() string { return l.view.Build.GOOS + "/" + l.view.Build.GOARCH }
+
+// selection tells how to select a file.
+func (l *LeftOut) selection(file string) string {
+	if out := l.files[file].out; out != nil && out.setting != "" {
+		return "selected with " + out.setting
+	}
+	return "not selected by any known platform or tag"
+}
+
+// Supplement tells what an answer of the engine leaves out. The answer has no
+// matches if empty is set. The engine has refused the call if failed is set.
+func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, arguments json.RawMessage, empty, failed bool) (Supplement, error) {
+	paths := l.paths()
+	if len(paths) == 0 {
+		return Supplement{}, nil
+	}
+	var params struct {
+		Query        string   `json:"query"`
+		File         string   `json:"file"`
+		Files        []string `json:"files"`
+		Symbol       string   `json:"symbol"`
+		PackagePaths []string `json:"packagePaths"`
+	}
+	if len(arguments) != 0 && json.Unmarshal(arguments, &params) != nil {
+		return Supplement{}, nil
+	}
+	params.File = filepath.Clean(params.File)
+	switch tool {
+	case "go_workspace":
+		return Supplement{Text: l.summary(paths)}, nil
+	case "go_search":
+		text, err := l.search(ctx, read, paths, params.Query, empty)
+		return Supplement{Text: text}, err
+	case "go_package_api":
+		return Supplement{Text: l.packages(paths, params.PackagePaths)}, nil
+	case "go_file_context":
+		if !failed || l.files[params.File].out == nil {
+			return Supplement{}, nil
+		}
+		return l.fileContext(ctx, params.File, arguments)
+	case "go_diagnostics":
+		if !failed {
+			return Supplement{}, nil
+		}
+		return Supplement{Text: l.diagnostics(params.Files)}, nil
+	case "go_symbol_references", "go_rename_symbol":
+		text, err := l.mentions(ctx, read, params.File, params.Symbol, tool == "go_rename_symbol")
+		return Supplement{Text: text}, err
+	}
+	return Supplement{}, nil
+}
+
+func (l *LeftOut) summary(paths []string) string {
+	counts := make(map[string]int)
+	for _, file := range paths {
+		counts[l.files[file].out.setting]++
+	}
+	settings := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
+		return cmp.Or(cmp.Compare(counts[b], counts[a]), strings.Compare(a, b))
+	})
+	var text strings.Builder
+	fmt.Fprintf(&text, "The project is loaded for %s. This build leaves out %s:\n", l.platform(), countFiles(len(paths)))
+	for i, setting := range settings {
+		if i == 10 {
+			fmt.Fprintf(&text, "\t... and %d more settings\n", len(settings)-i)
+			break
+		}
+		if setting == "" {
+			fmt.Fprintf(&text, "\t%d that no known platform or tag selects\n", counts[setting])
+		} else {
+			fmt.Fprintf(&text, "\t%d selected with %s\n", counts[setting], setting)
+		}
+	}
+	text.WriteString("go_search also finds declarations in these files.\n")
+	return text.String()
+}
+
+func countFiles(count int) string {
+	if count == 1 {
+		return "1 Go file"
+	}
+	return strconv.Itoa(count) + " Go files"
+}
+
+func (l *LeftOut) search(ctx context.Context, read Read, paths []string, query string, empty bool) (string, error) {
+	words := queryWords(query)
+	if len(words) == 0 {
+		return "", nil
+	}
+	var mu sync.Mutex
+	var matches []match
+	if err := read(ctx, paths, func(file string, content []byte) {
+		found := l.view.matches(file, content, words)
+		mu.Lock()
+		matches = append(matches, found...)
+		mu.Unlock()
+	}); err != nil {
+		return "", err
+	}
+	// The name of a type also matches all its fields and methods.
+	if own := slices.DeleteFunc(slices.Clone(matches), func(entry match) bool { return !entry.matchesMember(words) }); len(own) != 0 {
+		matches = own
+	}
+	if len(matches) == 0 {
+		if !empty {
+			return "", nil
+		}
+		return fmt.Sprintf("The %s that the build for %s leaves out have no match either.\n", countFiles(len(paths)), l.platform()), nil
+	}
+	slices.SortFunc(matches, compareMatches)
+	var text strings.Builder
+	fmt.Fprintf(&text, "Matches in files that the build for %s leaves out, found by name only:\n", l.platform())
+	for _, entry := range matches[:min(len(matches), maxLeftOutMatches)] {
+		fmt.Fprintf(&text, "\t%s (%s in `%s`, %s)\n", entry.name, entry.kind, entry.file, l.selection(entry.file))
+	}
+	if len(matches) > maxLeftOutMatches {
+		fmt.Fprintf(&text, "\t... and %d more\n", len(matches)-maxLeftOutMatches)
+	}
+	return text.String(), nil
+}
+
+func (l *LeftOut) packages(paths, importPaths []string) string {
+	var text strings.Builder
+	for _, importPath := range importPaths {
+		directory, ok := l.view.packageDirectory(importPath)
+		if !ok {
+			continue
+		}
+		for _, file := range paths {
+			if filepath.Dir(file) == directory && !isTest(file) {
+				fmt.Fprintf(&text, "\t`%s`, %s\n", file, l.selection(file))
+			}
+		}
+	}
+	if text.Len() == 0 {
+		return ""
+	}
+	return fmt.Sprintf("The build for %s leaves out these files of the package:\n", l.platform()) + text.String()
+}
+
+func (l *LeftOut) fileContext(ctx context.Context, file string, arguments json.RawMessage) (Supplement, error) {
+	view := *l.view
+	if l.files[file].out.setting == "" {
+		return Supplement{Text: l.unknownFile(file)}, nil
+	}
+	view.Build = l.files[file].out.build
+	answer, err := view.fileContext(ctx, arguments)
+	if err != nil {
+		return Supplement{Text: l.unknownFile(file)}, nil
+	}
+	answer.Text = l.unknownFile(file) + "The answer below is for that build.\n" + answer.Text
+	return Supplement{Partial: &answer}, nil
+}
+
+func (l *LeftOut) unknownFile(file string) string {
+	return fmt.Sprintf("The build for %s leaves out `%s`. It is %s.\n", l.platform(), file, l.selection(file))
+}
+
+func (l *LeftOut) diagnostics(files []string) string {
+	var text strings.Builder
+	for _, file := range files {
+		file = filepath.Clean(file)
+		out := l.files[file].out
+		if out == nil {
+			continue
+		}
+		text.WriteString(l.unknownFile(file))
+		if setting := out.setting; setting != "" {
+			environment, tags, _ := strings.Cut(setting, "-tags=")
+			if tags != "" {
+				tags = "-tags=" + tags + " "
+			}
+			fmt.Fprintf(&text, "To check it, run `%sgo vet %s.` in `%s`.\n", environmentPrefix(environment), tags, filepath.Dir(file))
+		}
+	}
+	if text.Len() != 0 {
+		text.WriteString("Repeat the call without such files for the diagnostics of the others.\n")
+	}
+	return text.String()
+}
+
+func environmentPrefix(environment string) string {
+	if environment = strings.TrimSpace(environment); environment == "" {
+		return ""
+	}
+	return environment + " "
+}
+
+// mentions lists the left out files that contain the name of a symbol and can
+// mean it: they are in the same package or import it. If the build leaves out
+// the declaration itself, all files count.
+func (l *LeftOut) mentions(ctx context.Context, read Read, file, name string, rename bool) (string, error) {
+	name = name[strings.LastIndexByte(name, '.')+1:]
+	importPath, ok := l.view.importPath(filepath.Dir(file))
+	if !ok || name == "" {
+		return "", nil
+	}
+	candidates := l.paths()
+	unknown := l.files[file].out != nil
+	if unknown {
+		candidates = slices.Sorted(maps.Keys(l.files))
+	}
+	var mu sync.Mutex
+	lines := make(map[string][]int)
+	if err := read(ctx, candidates, func(candidate string, content []byte) {
+		if !bytes.Contains(content, []byte(name)) {
+			return
+		}
+		if found := mentionedLines(candidate, content, name, importPath, filepath.Dir(candidate) == filepath.Dir(file)); len(found) != 0 {
+			mu.Lock()
+			lines[candidate] = found
+			mu.Unlock()
+		}
+	}); err != nil {
+		return "", err
+	}
+	var text strings.Builder
+	if unknown {
+		text.WriteString(l.unknownFile(file))
+	}
+	if len(lines) == 0 {
+		return text.String(), nil
+	}
+	switch {
+	case unknown:
+		fmt.Fprintf(&text, "These files mention `%s`, found by name only:\n", name)
+	case rename:
+		fmt.Fprintf(&text, "INCOMPLETE: the build for %s leaves out these files, so the edits do not cover them. They mention `%s`, found by name only:\n", l.platform(), name)
+	default:
+		fmt.Fprintf(&text, "The build for %s also leaves out these files. They mention `%s`, found by name only:\n", l.platform(), name)
+	}
+	for i, candidate := range slices.Sorted(maps.Keys(lines)) {
+		if i == maxLeftOutMentions {
+			fmt.Fprintf(&text, "\t... and %d more files\n", len(lines)-i)
+			break
+		}
+		numbers := make([]string, 0, maxMentionedLines+1)
+		for _, line := range lines[candidate] {
+			if len(numbers) == maxMentionedLines {
+				numbers = append(numbers, "...")
+				break
+			}
+			numbers = append(numbers, strconv.Itoa(line))
+		}
+		fmt.Fprintf(&text, "\t`%s`, line %s", candidate, strings.Join(numbers, ", "))
+		if l.files[candidate].out != nil {
+			text.WriteString(" (" + l.selection(candidate) + ")")
+		}
+		text.WriteString("\n")
+	}
+	return text.String(), nil
+}
+
+// mentionedLines returns the lines where a file names a symbol of a package. A
+// file of another directory has to import the package.
+func mentionedLines(file string, content []byte, name, importPath string, samePackage bool) (lines []int) {
+	set := token.NewFileSet()
+	syntax := parseSyntax(set, file, content, 0)
+	if syntax == nil || !samePackage && !slices.ContainsFunc(syntax.Imports, func(spec *ast.ImportSpec) bool {
+		return strings.Trim(spec.Path.Value, "\"`") == importPath
+	}) {
+		return nil
+	}
+	ast.Inspect(syntax, func(node ast.Node) bool {
+		if identifier, ok := node.(*ast.Ident); ok && identifier.Name == name {
+			lines = append(lines, set.PositionFor(identifier.Pos(), false).Line)
+		}
+		return true
+	})
+	slices.Sort(lines)
+	return slices.Compact(lines)
+}
