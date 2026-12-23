@@ -45,6 +45,10 @@ selects each other one. The service keeps this per context and reads only
 changed files again. The bridge adds the text after the native answer has been
 checked, and only for `--resilient`, so that comparisons with stock gopls see
 native answers.
+The launcher of such a session runs `internal/mcprelay`. It
+[outlives the service](runtime.md#keep-the-connection-open-during-a-restart)
+and repeats unanswered requests on the next connection. A tool that changes
+files must not be added to MCP without an exception there.
 The status tool and `doctor` share recovery advice keyed by public error code.
 `goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
 [serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
