@@ -38,6 +38,10 @@ that file with the pinned engine and rewrites it with
 from `internal/sourceview`. It lists the Go files with `watch.ListGoFiles` and
 parses them without types. The service resolves the build configuration first,
 but it starts no engine and creates no context.
+The launcher of such a session runs `internal/mcprelay`. It
+[outlives the service](runtime.md#keep-the-connection-open-during-a-restart)
+and repeats unanswered requests on the next connection. A tool that changes
+files must not be added to MCP without an exception there.
 The status tool and `doctor` share recovery advice keyed by public error code.
 `goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
 [serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
