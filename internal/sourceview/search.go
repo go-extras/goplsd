@@ -106,11 +106,13 @@ func (m match) score(words []string) (int, bool) {
 	member := strings.ToLower(m.name[strings.LastIndexByte(m.name, '.')+1:])
 	name := strings.ToLower(m.name)
 	full := strings.ToLower(m.importPath + "." + m.name)
+	// The directory of a command is not named "main".
+	qualified := strings.ToLower(m.pkg + "." + m.name)
 	total := 0
 	for _, word := range words {
 		switch {
-		case word == member || word == name || strings.HasSuffix(full, "/"+word) || full == word:
-		case strings.HasPrefix(member, word) || strings.HasPrefix(name, word):
+		case word == member || word == name || word == qualified || strings.HasSuffix(full, "/"+word) || full == word:
+		case strings.HasPrefix(member, word) || strings.HasPrefix(name, word) || strings.Contains(word, ".") && strings.HasPrefix(qualified, word):
 			total++
 		case strings.Contains(member, word) || strings.Contains(name, word):
 			total += 2

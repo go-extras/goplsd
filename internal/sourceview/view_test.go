@@ -116,6 +116,7 @@ func TestSearchOrdersDeclarations(t *testing.T) {
 		"list push":                 "\tList.Push (Method",
 		"Generic Get":               "\tGeneric.Get (Method",
 		"'limit$":                   "\tLimit (Constant",
+		"main.main":                 "\tmain.main (Function",
 	} {
 		text, err := ask(t, view, "go_search", map[string]any{"query": query})
 		c.Assert(err, qt.IsNil)

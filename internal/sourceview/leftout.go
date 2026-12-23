@@ -133,11 +133,16 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 		Files        []string `json:"files"`
 		Symbol       string   `json:"symbol"`
 		PackagePaths []string `json:"packagePaths"`
+		Direction    string   `json:"direction"`
+		From         string   `json:"from"`
+		IncludeTests bool     `json:"include_tests"`
 	}
 	if len(arguments) != 0 && json.Unmarshal(arguments, &params) != nil {
 		return Supplement{}, nil
 	}
-	params.File = filepath.Clean(params.File)
+	if params.File != "" {
+		params.File = filepath.Clean(params.File)
+	}
 	switch tool {
 	case "go_workspace":
 		return Supplement{Text: l.summary(paths)}, nil
@@ -157,7 +162,17 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 		}
 		return Supplement{Text: l.diagnostics(params.Files)}, nil
 	case "go_symbol_references", "go_rename_symbol":
-		text, err := l.mentions(ctx, read, params.File, params.Symbol, tool == "go_rename_symbol")
+		text, err := l.mentions(ctx, read, paths, params.File, params.Symbol, tool == "go_rename_symbol")
+		return Supplement{Text: text}, err
+	case "go_call_hierarchy":
+		// Only a list of callers looks complete without these files.
+		if failed || params.From != "" || params.Direction != "" && params.Direction != "callers" {
+			return Supplement{}, nil
+		}
+		if !params.IncludeTests {
+			paths = slices.DeleteFunc(paths, isTest)
+		}
+		text, err := l.mentions(ctx, read, paths, params.File, params.Symbol, false)
 		return Supplement{Text: text}, err
 	}
 	return Supplement{}, nil
@@ -302,16 +317,24 @@ func environmentPrefix(environment string) string {
 // mentions lists the left out files that contain the name of a symbol and can
 // mean it: they are in the same package or import it. If the build leaves out
 // the declaration itself, all files count.
-func (l *LeftOut) mentions(ctx context.Context, read Read, file, name string, rename bool) (string, error) {
-	name = name[strings.LastIndexByte(name, '.')+1:]
-	importPath, ok := l.view.importPath(filepath.Dir(file))
-	if !ok || name == "" {
-		return "", nil
-	}
-	candidates := l.paths()
+func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, file, name string, rename bool) (string, error) {
 	unknown := l.files[file].out != nil
 	if unknown {
 		candidates = slices.Sorted(maps.Keys(l.files))
+	} else if file == "" || strings.Contains(name, ".") {
+		if len(candidates) == 0 {
+			return "", nil
+		}
+		declared, err := l.declaration(ctx, read, name)
+		if err != nil {
+			return "", err
+		}
+		file = cmp.Or(declared, file)
+	}
+	name = name[strings.LastIndexByte(name, '.')+1:]
+	importPath, ok := l.view.importPath(filepath.Dir(file))
+	if !ok || name == "" || file == "" {
+		return "", nil
 	}
 	var mu sync.Mutex
 	lines := make(map[string][]int)
@@ -362,6 +385,43 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, file, name string, re
 		text.WriteString("\n")
 	}
 	return text.String(), nil
+}
+
+// declaration returns the file that declares a symbol such as "Type.Method" or
+// "lib.Function". It returns nothing if several packages have one.
+func (l *LeftOut) declaration(ctx context.Context, read Read, name string) (string, error) {
+	member := []byte(name[strings.LastIndexByte(name, '.')+1:])
+	var mu sync.Mutex
+	found := make(map[string]string)
+	err := read(ctx, slices.Sorted(maps.Keys(l.files)), func(file string, content []byte) {
+		if l.files[file].out != nil || !bytes.Contains(content, member) {
+			return
+		}
+		dir := filepath.Dir(file)
+		importPath, ok := l.view.importPath(dir)
+		if !ok {
+			return
+		}
+		syntax := parseSyntax(token.NewFileSet(), file, content, 0)
+		if syntax == nil {
+			return
+		}
+		for _, declared := range symbols(syntax) {
+			if name == declared.name || name == syntax.Name.Name+"."+declared.name || name == importPath+"."+declared.name {
+				mu.Lock()
+				found[dir] = file
+				mu.Unlock()
+				return
+			}
+		}
+	})
+	if err != nil || len(found) != 1 {
+		return "", err
+	}
+	for _, file := range found {
+		return file, nil
+	}
+	return "", nil
 }
 
 // mentionedLines returns the lines where a file names a symbol of a package. A

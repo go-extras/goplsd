@@ -57,6 +57,7 @@ func builds(t *testing.T) (*sourceview.View, *savedTree, string) {
 		"watch/limit.go":         "//go:build windows && !chosen\n\npackage watch\n\nfunc limit() *Source { return nil }\n",
 		"watch/tools.go":         "//go:build ignore\n\npackage main\n",
 		"cmd/main_test.go":       "//go:build integration\n\npackage main\n\nimport \"example.com/app/watch\"\n\nfunc TestOpen() { watch.Open() }\n",
+		"cmd/user.go":            "package main\n\nimport \"example.com/app/watch\"\n\nvar source = watch.Open()\n",
 		"cmd/other_darwin.go":    "package main\n\n// Open has the same name only.\nfunc Open() {}\n",
 		"cmd/never.go":           "//go:build linux && !linux\n\npackage main\n",
 		"nested/go.mod":          "module example.com/nested\n",
@@ -104,6 +105,25 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		name: "references", tool: "go_symbol_references", arguments: map[string]any{"file": in("watch/watch.go"), "symbol": "Open"},
 		want: "The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only:\n" +
 			"\t`" + in("cmd/main_test.go") + "`, line 7 (selected with -tags=chosen,integration)\n",
+	}, {
+		name: "references of a symbol of another package", tool: "go_symbol_references", arguments: map[string]any{"file": in("cmd/user.go"), "symbol": "watch.Open"},
+		want: "The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only:\n" +
+			"\t`" + in("cmd/main_test.go") + "`, line 7 (selected with -tags=chosen,integration)\n",
+	}, {
+		name: "callers without a file", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "open"},
+		want: "The build for linux/amd64 also leaves out these files. They mention `open`, found by name only:\n" +
+			"\t`" + in("watch/watch_darwin.go") + "`, line 5 (selected with GOOS=darwin)\n" +
+			"\t`" + in("watch/watch_windows.go") + "`, line 3 (selected with GOOS=windows)\n",
+	}, {
+		name: "callers in tests", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "watch.Open", "include_tests": true},
+		want: "The build for linux/amd64 also leaves out these files. They mention `Open`, found by name only:\n" +
+			"\t`" + in("cmd/main_test.go") + "`, line 7 (selected with -tags=chosen,integration)\n",
+	}, {
+		name: "callers without tests", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "example.com/app/watch.Open"},
+	}, {
+		name: "callees", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "open", "direction": "callees"},
+	}, {
+		name: "call path", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "open", "from": "watch.Open"},
 	}, {
 		name: "references of a left out symbol", tool: "go_symbol_references", failed: true,
 		arguments: map[string]any{"file": in("watch/watch_windows.go"), "symbol": "open"},
@@ -155,7 +175,7 @@ func TestLeftOutReadsOnlyChangedFiles(t *testing.T) {
 	view, tree, root := builds(t)
 	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
 	c.Assert(err, qt.IsNil)
-	c.Assert(tree.reads, qt.HasLen, 9)
+	c.Assert(tree.reads, qt.HasLen, 10)
 	changed := filepath.Join(root, "watch", "limit.go")
 	c.Assert(os.WriteFile(changed, []byte("package watch\n\nfunc limit() *Source { return nil }\n"), 0o600), qt.IsNil)
 	tree.scan(root)

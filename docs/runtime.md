@@ -722,7 +722,8 @@ such as `GOOS=linux` or `-tags=integration`.
 | `go_search` | Declarations in these files. If the engine finds nothing either, the answer says that they were searched. |
 | `go_package_api` | The files of the package that are left out. |
 | `go_symbol_references` | Files that mention the name and are in the same package or import it. |
-| `go_rename_symbol` | The same list, marked `INCOMPLETE`: the edits do not cover these files. |
+| `go_call_hierarchy` | The same list for a question about callers. |
+| `go_rename_symbol` | The same list as for references, marked `INCOMPLETE`: the edits do not cover these files. |
 | `go_file_context` | For such a file, a `PARTIAL ANSWER` for the build that selects it, in place of an error. |
 | `go_diagnostics` | For such a file, the reason for the error and a `go vet` command that checks it. |
 
