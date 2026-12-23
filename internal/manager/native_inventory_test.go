@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -140,6 +142,40 @@ func TestNativeSweepSharesObservationUntilDelivery(t *testing.T) {
 	if got := scans.Load(); got != 4 {
 		t.Fatalf("unchanged sweep after delivery brought the total to %d, want four", got)
 	}
+}
+
+func TestAnUnusedContextIsObservedLessOften(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		m := newTestManager(t, &fakeFactory{register: true}, func(o *Options) { o.PollInterval = time.Second })
+		lease := acquire(t, m, fixture(t, "native-idle"), "client")
+		e := lease.entry
+		var scans atomic.Int32
+		m.mu.Lock()
+		e.nativeInventory.Close()
+		e.nativeInventory = watch.NewObservation(func(ctx context.Context) (watch.Snapshot, error) {
+			scans.Add(1)
+			return watch.Scan(ctx, e.watchOptions)
+		})
+		m.mu.Unlock()
+		during := func(d time.Duration) int32 {
+			before := scans.Load()
+			time.Sleep(d)
+			synctest.Wait()
+			return scans.Load() - before
+		}
+		c.Assert(during(10*time.Second), qt.Equals, int32(10))
+		during(290 * time.Second)
+		c.Assert(during(300*time.Second), qt.Equals, int32(10))
+
+		// The first request sees a file that no background observation has seen.
+		c.Assert(os.WriteFile(filepath.Join(e.spec.Root, "new.go"), []byte("package p\n"), 0o600), qt.IsNil)
+		before := lease.Metadata().Sequence
+		_, _, err := search(t, lease)
+		c.Assert(err, qt.IsNil)
+		c.Assert(lease.Metadata().Sequence, qt.Equals, before+1)
+		c.Assert(during(10*time.Second), qt.Equals, int32(10))
+	})
 }
 
 func TestIndexedContextDoesNotCreateNativeInventoryObservation(t *testing.T) {

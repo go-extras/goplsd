@@ -1092,6 +1092,12 @@ pinned or another budget is exhausted, the service returns a typed overload or
 resource error. It does not claim a per-context RSS estimate. Polling cost grows
 with watched source size; benchmark-driven optimization belongs to M3.
 
+A native context or an editor session that nobody uses is polled less often.
+After ten seconds without a request or an editor message the time between two
+polls grows from `--poll-interval` to at most 30 seconds. A request checks the
+files itself, so it sees every saved change at once. Only `status` and the
+diagnostics of a silent editor can lag behind the disk by that time.
+
 Backend failure invalidates its epoch. Recovery is bounded and reconstructs
 from saved files and explicit profiles. Requests are not automatically replayed.
 Ordinary client disconnect releases its MCP transport, not another client's

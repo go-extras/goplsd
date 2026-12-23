@@ -373,3 +373,33 @@ func TestEditorPollReportsLinkedFilesUnderTheirLinkName(t *testing.T) {
 	answerFence(t, f, receive(t, f.backend, f.backendReader))
 	c.Assert(<-polled, qt.IsNil)
 }
+
+func TestEditorPollRestsWhileTheEditorIsSilent(t *testing.T) {
+	c := qt.New(t)
+	f := proxy(t)
+	s := f.session
+	s.registry.limits.PollInterval = time.Second
+	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "$/setTrace", "params": map[string]any{"value": "off"}})
+	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "$/setTrace")
+	s.mu.Lock()
+	heard := s.heard
+	s.mu.Unlock()
+	c.Assert(time.Since(heard) < time.Minute, qt.IsTrue)
+
+	polls := func(from, seconds int) (n int) {
+		for i := range seconds {
+			if !s.resting(heard.Add(time.Duration(from+i) * time.Second)) {
+				n++
+			}
+		}
+		return n
+	}
+	c.Assert(polls(1, 10), qt.Equals, 10)
+	polls(11, 289)
+	c.Assert(polls(300, 300), qt.Equals, 10)
+
+	s.mu.Lock()
+	s.heard = heard.Add(600 * time.Second)
+	s.mu.Unlock()
+	c.Assert(polls(600, 10), qt.Equals, 10)
+}
