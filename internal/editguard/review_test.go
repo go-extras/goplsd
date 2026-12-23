@@ -41,7 +41,11 @@ func checkPreparedSelectors(t *testing.T, root, spelling string) {
 		{"workspace URI", "go_workspace", "dir", watch.PathURI(spelling), watch.PathURI(root)},
 		{"reference location", "go_references", "location", map[string]any{"uri": watch.PathURI(selectorFile), "range": rangeValue, "future": other}, map[string]any{"uri": watch.PathURI(canonicalFile), "range": rangeValue, "future": other}},
 	}
-	for _, tool := range []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol"} {
+	cases = append(cases, struct {
+		name, tool, field string
+		input, want       any
+	}{"path start", "go_call_hierarchy", "from_file", selectorFile, canonicalFile})
+	for _, tool := range []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol", "go_call_hierarchy"} {
 		cases = append(cases, struct {
 			name, tool, field string
 			input, want       any

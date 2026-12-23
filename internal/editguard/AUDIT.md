@@ -14,6 +14,12 @@ tool in `internal/mcp/mcp.go:addToolByName`; unknown tools fail closed.
 | LSP `workspace/applyEdit` | Denied by keeper | Native sessions have no write capability. |
 | LSP `workspace/executeCommand` | Not exposed to native MCP clients | No audited native handler forwards an arbitrary execute command. |
 
+The embedded core adds `go_call_hierarchy`. It is classified as Read:
+`internal/mcp/call_hierarchy.go` in the fork runs reference, implementation and
+symbol queries on one snapshot and returns text. It starts no process and
+proposes no edit. Its `file` and `from_file` arguments pass the same scope check
+as the other file selectors.
+
 Unified diff text remains byte-for-byte native text. Validation covers all file
 headers, including create/delete/rename pairs; paths inside hunks are ordinary
 source text. A failure rejects the entire result. The broker attaches proposal

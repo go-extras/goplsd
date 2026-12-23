@@ -187,6 +187,18 @@
       ]
     },
     {
+      "name": "go_call_hierarchy",
+      "catalog": "engine",
+      "effect": "read_only",
+      "inputs": "symbol, optionally with file, and either direction and depth or from with an optional from_file. include_tests adds test files. The schema is in internal/service/engine_catalog.json.",
+      "outputs": "A tree of callers or callees, or call paths between two functions, with the position of each call.",
+      "configuration": "On by default in the embedded engine. The profile's mcpTools setting can turn it off.",
+      "conformance": [
+        "TestEngineSharedEngineBaseline/mcp/go_call_hierarchy",
+        "TestEngineHybridCatalogMatchesBackend"
+      ]
+    },
+    {
       "name": "go_workspace",
       "catalog": "default",
       "effect": "read_only",

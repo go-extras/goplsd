@@ -156,6 +156,20 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaises(guard.EvidenceError):
             guard.expected_tools("hybrid", self.catalog, {"go_unaudited": True})
 
+    def test_tools_of_the_embedded_engine_are_optional(self):
+        engine = guard.native_catalog(guard.ENGINE_CATALOG)
+        self.assertFalse(set(engine) & set(self.catalog))
+        observed = self.listed(*self.hybrid())
+        observed["tools"] += [dict(tool) for tool in engine.values()]
+        self.assertEqual(guard.check_catalog(observed, "hybrid", self.catalog)["status"], "PASS")
+        off = dict.fromkeys(engine, False)
+        self.assertEqual(guard.check_catalog(observed, "hybrid", self.catalog, off)["problems"],
+                         [{"problem": "unexpected", "tools": sorted(engine)}])
+        self.assertEqual(guard.check_catalog(self.listed(*self.hybrid()), "hybrid", self.catalog, off)["status"], "PASS")
+        observed["tools"][-1]["inputSchema"] = {}
+        self.assertEqual(guard.check_catalog(observed, "hybrid", self.catalog)["problems"],
+                         [{"problem": "schema differs from the captured catalog", "tools": [observed["tools"][-1]["name"]]}])
+
     def test_missing_unexpected_and_drifted_tools_fail(self):
         names = self.hybrid()
         cases = {

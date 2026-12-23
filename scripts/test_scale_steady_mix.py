@@ -250,6 +250,27 @@ class NormalizationTests(unittest.TestCase):
                 self.assertNotEqual(answer(a, ("Server.ID", "Field", b[2]), other), expected)
                 self.assertNotEqual(answer(a, ("Server.Name", "Method", b[2]), other), expected)
 
+    def test_references_ignore_only_the_enclosing_declaration(self):
+        def answer(line, *context):
+            text = ("The object has 1 references. Their locations are listed below\nReference 1\n"
+                    "Located in the file: /w/a.go\nThe reference is located on line %d, which has content `The reference is x`\n" % line)
+            return mix.tool_answer("go_symbol_references", text + "".join(context) + "\n", [("/w", "<root>")])
+
+        oracle = answer(3)
+        self.assertIn("<root>/a.go", oracle)
+        self.assertEqual(answer(3, "The reference is in method (*T).M of package x\n"), oracle)
+        self.assertNotEqual(answer(4, "The reference is in method (*T).M of package x\n"), oracle)
+        self.assertNotEqual(answer(3, "Reference 2\n"), oracle)
+
+    def test_the_engine_arm_expects_its_own_tools_since_goplsd_22(self):
+        root = "github.com/go-extras/golang-tools"
+        engine = set(mix.acceptance_guard.native_catalog(mix.acceptance_guard.ENGINE_CATALOG))
+        for revision, own in ((21, set()), (22, engine)):
+            fork = {root: f"v0.53.1-goplsd.{revision}", root + "/gopls": f"v0.25.0-goplsd.{revision}"}
+            with self.subTest(revision=revision):
+                self.assertEqual(set(mix.hybrid_defaults(mix.ENGINE, fork)) - set(mix.default_catalog()), own)
+                self.assertEqual(set(mix.hybrid_defaults(mix.NATIVE, fork)), set(mix.default_catalog()))
+
     def test_every_spelling_of_a_root_is_replaced(self):
         root = FAKE_ROOT / "work" / "w03"
         pairs = mix.spellings({"<root>": root})

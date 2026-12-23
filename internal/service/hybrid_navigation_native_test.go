@@ -57,7 +57,12 @@ func runHybridCatalogMatchesBackend(t *testing.T, setup editorFixtureSetup) {
 			return err != nil
 		})
 		if profile == "all" {
-			c.Assert(allowed, qt.HasLen, len(toolSettings)-1)
+			// go_vulncheck is refused, and only the embedded core has go_call_hierarchy.
+			missing := 2
+			if setup.embedded {
+				missing = 1
+			}
+			c.Assert(allowed, qt.HasLen, len(toolSettings)-missing)
 		}
 		if os.Getenv("GOPLSD_PRINT_HYBRID_CATALOG") == "1" {
 			if profile == "all" {
