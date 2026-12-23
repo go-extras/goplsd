@@ -181,7 +181,7 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 	case "go_workspace":
 		return Supplement{Text: l.summary(paths)}, nil
 	case "go_search":
-		text, err := l.search(ctx, read, paths, params.Query, outcome.empty())
+		text, err := l.search(ctx, read, paths, params, outcome.empty())
 		return Supplement{Text: text}, err
 	case "go_package_api":
 		return Supplement{Text: l.packages(paths, params.PackagePaths)}, nil
@@ -249,8 +249,8 @@ func countFiles(count int) string {
 	return strconv.Itoa(count) + " Go files"
 }
 
-func (l *LeftOut) search(ctx context.Context, read Read, paths []string, query string, empty bool) (string, error) {
-	words := queryWords(query)
+func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params callArguments, empty bool) (string, error) {
+	words := queryWords(params.Query)
 	if len(words) == 0 {
 		return "", nil
 	}
@@ -263,6 +263,9 @@ func (l *LeftOut) search(ctx context.Context, read Read, paths []string, query s
 		mu.Unlock()
 	}); err != nil {
 		return "", err
+	}
+	if other := params.withoutTests(matches); len(other) != 0 || !empty {
+		matches = other
 	}
 	// The name of a type also matches all its fields and methods.
 	if own := slices.DeleteFunc(slices.Clone(matches), func(entry match) bool { return !entry.matchesMember(words) }); len(own) != 0 {

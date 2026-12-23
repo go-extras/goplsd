@@ -104,11 +104,21 @@ func TestSearchOrdersDeclarations(t *testing.T) {
 	c.Assert(lines[1], qt.Matches, `\tStore \(struct\) store/store\.go:[0-9]+`)
 	// The file with this function does not parse completely.
 	c.Assert(lines[2], qt.Contains, "\tStoreBroken (function) cmd/broken.go:5")
-	for _, wanted := range []string{"\tStore.Add (method)", "\tBeforeStore (function)", "\tStoreChosen (function)", "\tStore.Items (field)", "\tStore.inner.Depth (field)", "\tTestStoreOutside (function)"} {
+	for _, wanted := range []string{"\tStore.Add (method)", "\tBeforeStore (function)", "\tStoreChosen (function)", "\tStore.Items (field)", "\tStore.inner.Depth (field)"} {
 		c.Assert(text, qt.Contains, wanted)
 	}
+	c.Assert(text, qt.Not(qt.Contains), "TestStore")
+	c.Assert(strings.HasSuffix(text, "\nLeft out: _test.go files. Set include_tests to search them.\n"), qt.IsTrue)
+	text, err = ask(t, view, "go_search", map[string]any{"query": "store", "include_tests": true})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Contains, "\tTestStoreOutside (function)")
+	c.Assert(text, qt.Not(qt.Contains), "Left out")
 	// Tests come after other declarations of the same quality.
 	c.Assert(strings.Index(text, "StoreChosen") < strings.Index(text, "TestStore"), qt.IsTrue)
+	// Without another match, the answer has the tests.
+	text, err = ask(t, view, "go_search", map[string]any{"query": "assist"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Equals, header+"\n\tassist (function) store/assist_test.go:3\n")
 
 	for query, wanted := range map[string]string{
 		"store.New":                 "\tstore.New (function)",

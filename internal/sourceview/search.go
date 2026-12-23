@@ -35,9 +35,7 @@ type match struct {
 // search finds declarations whose names contain every word of the query. The
 // complete search also accepts names that contain the letters with gaps.
 func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, error) {
-	var params struct {
-		Query string `json:"query"`
-	}
+	var params callArguments
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return Answer{}, ErrNoAnswer
 	}
@@ -64,7 +62,24 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if err != nil {
 		return Answer{}, err
 	}
-	return Answer{Text: v.matchText(matches, params.Query), CanMiss: tree.canMiss("declarations in dependencies and the standard library, and names that match the query only roughly")}, nil
+	listed := matches
+	if other := params.withoutTests(matches); len(other) != 0 {
+		listed = other
+	}
+	text := v.matchText(listed, params.Query)
+	if len(listed) != len(matches) {
+		text += "Left out: _test.go files. Set include_tests to search them.\n"
+	}
+	return Answer{Text: text, CanMiss: tree.canMiss("declarations in dependencies and the standard library, and names that match the query only roughly")}, nil
+}
+
+// withoutTests follows the rule of the complete search: an agent rarely looks
+// for a test, and in many projects tests declare most of the names.
+func (a callArguments) withoutTests(matches []match) []match {
+	if a.IncludeTests || strings.Contains(strings.ToLower(a.Query), "test") {
+		return matches
+	}
+	return slices.DeleteFunc(slices.Clone(matches), func(entry match) bool { return isTest(entry.file) })
 }
 
 func queryWords(query string) (words []string) {

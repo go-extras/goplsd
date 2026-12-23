@@ -56,7 +56,7 @@ func builds(t *testing.T) (*sourceview.View, *savedTree, string) {
 		"watch/watch_windows.go": "package watch\n\nfunc open() *Source { return limit() }\n",
 		"watch/limit.go":         "//go:build windows && !chosen\n\npackage watch\n\nfunc limit() *Source { return nil }\n",
 		"watch/tools.go":         "//go:build ignore\n\npackage main\n",
-		"cmd/main_test.go":       "//go:build integration\n\npackage main\n\nimport \"example.com/app/watch\"\n\nfunc TestOpen() { watch.Open() }\n",
+		"cmd/main_test.go":       "//go:build integration\n\npackage main\n\nimport \"example.com/app/watch\"\n\nfunc TestOpen() { watch.Open() }\n\nfunc assist() {}\n",
 		"cmd/user.go":            "package main\n\nimport \"example.com/app/watch\"\n\nvar source = watch.Open()\n",
 		"cmd/other_darwin.go":    "package main\n\n// Open has the same name only.\nfunc Open() {}\n",
 		"cmd/never.go":           "//go:build linux && !linux\n\npackage main\n",
@@ -99,6 +99,16 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n",
 	}, {
 		name: "no other match", tool: "go_search", arguments: map[string]any{"query": "absent"},
+	}, {
+		name: "match in a test only", tool: "go_search", arguments: map[string]any{"query": "assist"},
+	}, {
+		name: "only match", tool: "go_search", arguments: map[string]any{"query": "assist"}, outcome: nothing,
+		want: "Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
+			"\tassist (function) cmd/main_test.go:9, selected with -tags=chosen,integration\n",
+	}, {
+		name: "test on request", tool: "go_search", arguments: map[string]any{"query": "assist", "include_tests": true},
+		want: "Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
+			"\tassist (function) cmd/main_test.go:9, selected with -tags=chosen,integration\n",
 	}, {
 		name: "package", tool: "go_package_api", arguments: map[string]any{"packagePaths": []string{"example.com/app/watch", "fmt"}},
 		outcome: sourceview.Outcome{Texts: []string{"\"example.com/app/watch\" (package watch)\n", "\"fmt\" (package fmt)\n"}},
