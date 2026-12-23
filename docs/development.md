@@ -45,7 +45,9 @@ files must not be added to MCP without an exception there.
 The status tool and `doctor` share recovery advice keyed by public error code.
 `goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
 [serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
-to one language client, with an ordinary editor connection for each.
+to one language client, with an ordinary editor connection for each. It connects
+again after a restart too and may send a request twice, so it must not route
+requests that change files.
 `integrations/claude-code/goplsd-lsp` is the Claude Code plugin for it, and
 `.claude-plugin/marketplace.json` offers it to `claude plugin install`.
 The local [automatic project launcher](runtime.md#automatic-project-selection)
