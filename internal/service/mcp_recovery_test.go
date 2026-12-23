@@ -63,6 +63,11 @@ func TestEngineMCPRecoversMissingWorkspaceChecksum(t *testing.T) {
 		return contentText(res)
 	}
 	status := func(retry bool) string { return call("goplsd_workspace_status", map[string]any{"retry": retry}) }
+	// The Go tool waits for the first load and then gives its reason.
+	refused, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "go_workspace", Arguments: map[string]any{}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(refused.IsError, qt.IsTrue)
+	c.Assert(contentText(refused), qt.Contains, "go.work.sum")
 	c.Assert(status(false), qt.Contains, "workspace_checksum_missing")
 	c.Assert(status(true), qt.Contains, "go.work.sum")
 	_, err = os.Stat(work + ".sum")

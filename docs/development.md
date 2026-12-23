@@ -27,17 +27,23 @@ Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
 An opt-in [resilient multi-context MCP session](runtime.md#keep-the-connection-open-during-a-load-failure)
-can report a failed primary attachment and retry the original selection.
-The first attempt runs under a shorter deadline inside initialization so a
-slow SDK probe can leave the broker available. Retries use the tool deadline.
-The connection owns one initial worker and joins it at shutdown. A retry
-cannot overlap the cleanup of a timed-out load.
-The bridge publishes the binding after initialization, serializes attempts
-per connection and keeps explicit dispatch independent of the primary.
+answers `initialize` before its project is loaded. The connection owns one
+load at a time, publishes the binding after it and joins it at shutdown. Go
+tool calls wait for the load for a bounded time. Explicit dispatch does not
+depend on it. Until the first load, the tool list comes from
+`internal/bridge/native_tools.json`. `TestNativeToolsMatchTheEngine` compares
+that file with the pinned engine and rewrites it with
+`GOPLSD_UPDATE_CATALOG=1`.
 The status tool and `doctor` share recovery advice keyed by public error code.
+`goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
+[serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
+to one language client, with an ordinary editor connection for each.
+`integrations/claude-code/goplsd-lsp` is the Claude Code plugin for it, and
+`.claude-plugin/marketplace.json` offers it to `claude plugin install`.
 The local [automatic project launcher](runtime.md#automatic-project-selection)
 can register the checkout containing its startup directory. Its optional
-public module preparation runs before IPC attachment in a temporary module.
+public module preparation runs in a temporary module before the project is
+loaded.
 The broker, `doctor` and MCP tool calls retain the offline policy.
 The shared engine keeps Go's garbage collection target on Linux and macOS.
 This leaves room for syntax trees and type information while worktrees

@@ -66,6 +66,11 @@ type Request struct {
 	Executable       string           `json:"executable,omitempty"`
 	Manifest         string           `json:"manifest,omitempty"`
 	ClientName       string           `json:"clientName,omitempty"`
+	// Lookup names an MCP connection whose launcher is still looking for the
+	// project. The launcher repeats it in mcp.select with the answer.
+	Lookup    string `json:"lookup,omitempty"`
+	Preparing bool   `json:"preparing,omitempty"`
+	Failed    bool   `json:"failed,omitempty"`
 }
 
 type Response struct {
@@ -112,6 +117,7 @@ type Service struct {
 	scopeGates    map[string]*scopeGate
 	removed       []RemovedContext
 	connections   map[net.Conn]struct{}
+	lookups       map[string]chan bridge.Lookup
 	workers       sync.WaitGroup
 	searchSlots   chan struct{}
 	backendStatus func() any
@@ -347,13 +353,22 @@ func (s *Service) handle(parent context.Context, conn net.Conn) {
 		return
 	}
 	if request.Operation == "mcp" {
+		var lookup chan bridge.Lookup
+		if request.Lookup != "" {
+			var err error
+			if lookup, err = s.openLookup(request.Lookup); err != nil {
+				s.respond(conn, Response{Version: ProtocolVersion, Error: failureData(err)})
+				return
+			}
+			defer s.closeLookup(request.Lookup)
+		}
 		if !s.respond(conn, Response{Version: ProtocolVersion, Result: map[string]bool{"connected": true}}) {
 			return
 		}
 		if err := conn.SetDeadline(time.Time{}); err != nil {
 			return
 		}
-		if err := bridge.RunWithLimits(ctx, bridge.NewTransport(conn, reader), s, request.Selection, s.observer, s.config.Limits.RequestTimeout, s.config.Limits.InitializationTimeout); err != nil {
+		if err := bridge.RunWithLookup(ctx, bridge.NewTransport(conn, reader), s, request.Selection, lookup, s.observer, s.config.Limits.RequestTimeout, s.config.Limits.InitializationTimeout); err != nil {
 			s.config.Logger.Info("client_closed", "code", failureData(err).Code)
 		}
 		return

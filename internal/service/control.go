@@ -122,6 +122,8 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 			return nil, err
 		}
 		return map[string]string{"action": "drained"}, nil
+	case "mcp.select":
+		return map[string]string{"action": "selected"}, s.answerLookup(request)
 	case "project.add":
 		if request.Config == nil {
 			return nil, failure(contract.CodeInvalidConfiguration, nil)

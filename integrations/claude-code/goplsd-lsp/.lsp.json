@@ -1,0 +1,9 @@
+{
+  "go": {
+    "command": "goplsd",
+    "args": ["lsp", "--auto-project", "--client-name", "Claude Code"],
+    "extensionToLanguage": {
+      ".go": "go"
+    }
+  }
+}
