@@ -262,14 +262,19 @@ class NormalizationTests(unittest.TestCase):
         self.assertNotEqual(answer(4, "The reference is in method (*T).M of package x\n"), oracle)
         self.assertNotEqual(answer(3, "Reference 2\n"), oracle)
 
-    def test_the_engine_arm_expects_its_own_tools_since_goplsd_22(self):
+    def test_the_engine_arm_expects_its_own_tools_since_goplsd_24(self):
         root = "github.com/go-extras/golang-tools"
         engine = set(mix.acceptance_guard.native_catalog(mix.acceptance_guard.ENGINE_CATALOG))
-        for revision, own in ((21, set()), (22, engine)):
+        for revision, own in ((21, set()), (24, engine)):
             fork = {root: f"v0.53.1-goplsd.{revision}", root + "/gopls": f"v0.25.0-goplsd.{revision}"}
             with self.subTest(revision=revision):
                 self.assertEqual(set(mix.hybrid_defaults(mix.ENGINE, fork)) - set(mix.default_catalog()), own)
                 self.assertEqual(set(mix.hybrid_defaults(mix.NATIVE, fork)), set(mix.default_catalog()))
+                changed = mix.hybrid_defaults(mix.ENGINE, fork)["go_search"]["schemaSHA256"] != mix.default_catalog()["go_search"]["schemaSHA256"]
+                self.assertEqual(changed, revision == 24)
+        fork = {root: "v0.53.1-goplsd.23", root + "/gopls": "v0.25.0-goplsd.23"}
+        with self.assertRaisesRegex(mix.Blocked, "no captured engine catalog"):
+            mix.hybrid_defaults(mix.ENGINE, fork)
 
     def test_every_spelling_of_a_root_is_replaced(self):
         root = FAKE_ROOT / "work" / "w03"

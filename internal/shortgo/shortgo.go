@@ -37,9 +37,7 @@ func Texts(parts []string) (short []string, note string) {
 	if size <= complete {
 		return parts, ""
 	}
-	short = each(parts, func(set *token.FileSet, file *ast.File, source string) string {
-		return shorterComments(set, file, source)
-	})
+	short = each(parts, shorterComments)
 	missing := "Of the comments, it has only first sentences."
 	if total(short) > outlined {
 		short = each(short, outline)

@@ -377,10 +377,13 @@ or packages. A path must contain all of the first and none of the second:
 
 ```json
 {
-  "from": "main.main",
-  "symbol": "engine.Engine.Process",
-  "through": ["engine.Manager"],
-  "avoid": ["main.replay"]
+  "name": "go_call_hierarchy",
+  "arguments": {
+    "from": "main.main",
+    "symbol": "engine.Engine.Process",
+    "through": ["engine.Manager"],
+    "avoid": ["main.replay"]
+  }
 }
 ```
 

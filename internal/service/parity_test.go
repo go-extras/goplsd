@@ -32,6 +32,12 @@ func TestSharedEngineContractMatchesTheMCPCatalog(t *testing.T) {
 		engineNames = append(engineNames, tool.Name)
 	}
 
+	var overrides []*mcp.Tool
+	c.Assert(json.Unmarshal(engineOverrides, &overrides), qt.IsNil)
+	for _, tool := range overrides {
+		c.Assert(catalogNames, qt.Contains, tool.Name)
+	}
+
 	var advertised, defaults, engine, goplsd []string
 	for _, tool := range frozen.Tools {
 		switch tool.Catalog {

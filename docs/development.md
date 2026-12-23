@@ -521,7 +521,8 @@ When intentionally updating the backend, run
 `GOPLSD_PRINT_HYBRID_CATALOG=1 go test -v ./internal/service -run '^TestNativeHybridCatalogMatchesBackend$'`
 with the qualified backend selected and review the emitted descriptors against
 the tool audit. `internal/service/engine_catalog.json` has the tools that only
-the embedded engine offers. After a fork update that changes them, run
+the embedded engine offers, and `internal/service/engine_overrides.json` those
+that it offers with other arguments. After a fork update that changes them, run
 `TestEngineHybridCatalogMatchesBackend` with the same variable and copy the
 descriptors of these tools.
 
@@ -3306,12 +3307,13 @@ python3 scripts/acceptance_guard.py checkout-compare "$before" "$after" \
 mode admits. Indexed mode lists exactly the three `goplsd_index_*` tools.
 Hybrid mode lists `goplsd_definition`, `goplsd_references`, the index batch
 when the profile admits the index, and the native tools selected by the
-profile's `mcpTools` settings over the defaults in `internal/service/hybrid.go`.
-Native tools in every mode must keep the names and schemas captured in
-`internal/service/hybrid_catalog.json`. Both modes also accept the tools of the
-embedded engine with the schemas in `internal/service/engine_catalog.json`. In
-native mode the backend chooses the default set, so pass `--expect` for each
-tool when a fixture freezes it.
+profile's `mcpTools` settings over the defaults in
+`internal/service/hybrid.go`. Native tools in every mode must keep the names
+and schemas captured in `internal/service/hybrid_catalog.json`. Both modes also
+accept the tools of the embedded engine with the schemas in
+`internal/service/engine_catalog.json`, and the changed schemas in
+`internal/service/engine_overrides.json`. In native mode the backend chooses
+the default set, so pass `--expect` for each tool when a fixture freezes it.
 
 ```sh
 python3 scripts/acceptance_guard.py catalog-check "$tools_list" --mode hybrid \
