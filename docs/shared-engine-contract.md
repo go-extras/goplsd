@@ -48,7 +48,7 @@ reason.
 
 | Surface | Entries | Missing | Partial | Shared | Excluded |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| MCP tools and cross-project search | 18 | 0 | 0 | 17 | 1 |
+| MCP tools and cross-project search | 19 | 0 | 0 | 18 | 1 |
 | LSP methods (client and server) | 57 | 0 | 0 | 55 | 2 |
 | `workspace/executeCommand` commands | 50 | 0 | 0 | 11 | 39 |
 | `gopls.apply_fix` fixes | 14 | 0 | 0 | 14 | 0 |
@@ -57,6 +57,13 @@ reason.
 | Inlay hints | 8 | 0 | 0 | 8 | 0 |
 | Settings | 48 | 0 | 2 | 42 | 4 |
 | Analyzer diagnostics | 1 | 0 | 0 | 1 | 0 |
+
+`go_call_hierarchy` is the one MCP tool that the private backend does not
+have. The contract marks it with the catalog `engine`, its schema is in
+`internal/service/engine_catalog.json`, and only the engine runs its case.
+The engine also names the enclosing declaration of each reference in
+`go_references` and `go_symbol_references`. The comparison of both backends
+ignores these lines.
 
 Most shared entries belong to `goplsd-engine`, the gopls core embedded in
 goplsd and selected with `serve --engine`. `TestEngineSharedEngineBaseline`

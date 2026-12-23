@@ -96,6 +96,7 @@ func TestNativeUserDaemonLifecycle(t *testing.T) {
 	c.Assert(json.Unmarshal(invoke("daemon", "doctor", "--install-dir", installDir, "--json"), &initial), qt.IsNil)
 	c.Assert(initial.Ready, qt.IsTrue)
 	c.Assert(initial.Go, qt.Equals, goPath)
+	nativePriority(t, ctx, installDir)
 	storeEnabled := runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 	profiles := map[string]project.Profile{"default": {}}
 	if storeEnabled {
@@ -309,6 +310,26 @@ func nativeIndexStatus(ctx context.Context, binary, runtimeDir string) (service.
 		return index, fmt.Errorf("native artifact store unavailable: %q", index.ArtifactStoreUnavailable)
 	}
 	return index, nil
+}
+
+// nativePriority asks the real service manager which priority it applies.
+func nativePriority(t *testing.T, ctx context.Context, installDir string) {
+	t.Helper()
+	c := qt.New(t)
+	m, err := New(Options{InstallDir: installDir})
+	c.Assert(err, qt.IsNil)
+	state, err := m.load()
+	c.Assert(err, qt.IsNil)
+	switch runtime.GOOS {
+	case "darwin":
+		data, err := m.runner(ctx, "launchctl", "print", domain(state)+"/"+state.Label)
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(data), qt.Contains, "spawn type = interactive")
+	case "windows":
+		data, err := m.runner(ctx, "schtasks.exe", "/Query", "/TN", state.Label, "/XML")
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(data), qt.Contains, normalPriority)
+	}
 }
 
 func nativeArtifactCrashRecovery(t *testing.T, ctx context.Context, binary, installDir, runtimeDir, root string) {

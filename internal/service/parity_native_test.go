@@ -724,12 +724,16 @@ var baselineFixes = map[string]struct {
 
 // The harness cases cover every entry whose conformance names this test,
 // and nothing else. TestSharedEngineBaselineHarnessCoversTheContract checks
-// that without a backend.
-func baselineHarnessCases(frozen *parity.Contract) []string {
+// that without a backend. The embedded engine also has cases of its own.
+func baselineHarnessCases(frozen *parity.Contract, embedded bool) []string {
 	var cases []string
 	frozen.Each(func(_, _ string, r parity.Requirement) {
 		for _, test := range r.Conformance {
-			if name, ok := strings.CutPrefix(test, "TestNativeSharedEngineBaseline/"); ok && !slices.Contains(cases, name) {
+			name, ok := strings.CutPrefix(test, "TestNativeSharedEngineBaseline/")
+			if !ok && embedded {
+				name, ok = strings.CutPrefix(test, "TestEngineSharedEngineBaseline/")
+			}
+			if ok && !slices.Contains(cases, name) {
 				cases = append(cases, name)
 			}
 		}
@@ -792,6 +796,9 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 	}
 
 	runBaselineMCP(t, ctx, f, setup.recording, run)
+	if setup.embedded {
+		run("mcp/go_call_hierarchy", func(t *testing.T) { checkCallHierarchy(t, ctx, f) })
+	}
 	options, ok := initialize["initializationOptions"].(map[string]any)
 	c.Assert(ok, qt.IsTrue)
 	e := openBaselineEditor(t, ctx, f, initialize, options)
@@ -808,7 +815,7 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 	})
 	runBaselineShutdown(t, ctx, f, e, initialize, run)
 
-	c.Assert(slices.Sorted(maps.Keys(seen)), qt.DeepEquals, baselineHarnessCases(frozen))
+	c.Assert(slices.Sorted(maps.Keys(seen)), qt.DeepEquals, baselineHarnessCases(frozen, setup.embedded))
 }
 
 // The engine answers every case of the contract harness as the private
@@ -892,6 +899,12 @@ func normalizeBaselineResult(t *testing.T, key, result string) string {
 		return result
 	}
 	lines := strings.Split(result, "\n")
+	if strings.HasSuffix(key, "go_references") || strings.HasSuffix(key, "go_symbol_references") {
+		// The embedded core also names the declaration around a reference.
+		lines = slices.DeleteFunc(lines, func(line string) bool {
+			return strings.HasPrefix(line, "The reference is ") && !strings.HasPrefix(line, "The reference is located on line ")
+		})
+	}
 	slices.Sort(lines)
 	return strings.Join(lines, "\n")
 }
@@ -952,6 +965,37 @@ func runBaselineInitialize(t *testing.T, frozen *parity.Contract, initialize map
 		c.Check(string(got.Capabilities[key]), qt.JSONEquals, want.Capabilities[key], qt.Commentf("capability %s", key))
 	}
 	c.Assert(slices.Sorted(maps.Keys(got.Capabilities)), qt.DeepEquals, slices.Sorted(maps.Keys(want.Capabilities)))
+}
+
+// checkCallHierarchy covers the tool that only the embedded core has. The
+// baseline comparison has nothing to compare it with, so it is not recorded.
+func checkCallHierarchy(t *testing.T, ctx context.Context, f *editorFixture) {
+	t.Helper()
+	c := qt.New(t)
+	session, closeSession := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root})
+	defer closeSession()
+	call := func(arguments map[string]any) (*mcp.CallToolResult, error) {
+		return session.CallTool(ctx, &mcp.CallToolParams{Name: "go_call_hierarchy", Arguments: arguments})
+	}
+	shapes := filepath.Join(f.root, "shapes.go")
+	for _, test := range []struct {
+		arguments map[string]any
+		contains  string
+	}{
+		{map[string]any{"file": shapes, "symbol": "Measure"}, "- fixture.Describe shapes.go:"},
+		{map[string]any{"symbol": "fixture.Describe", "direction": "callees"}, "- fixture.Measure shapes.go:"},
+		{map[string]any{"from": "fixture.Describe", "symbol": "fixture.Square.Area", "file": shapes, "from_file": shapes}, "through interface fixture.Shape.Area"},
+	} {
+		result, err := call(test.arguments)
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", toolText(result)))
+		c.Assert(toolText(result), qt.Contains, test.contains)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.go")
+	for _, selector := range []string{"file", "from_file"} {
+		result, err := call(map[string]any{"from": "fixture.Describe", "symbol": "fixture.Measure", selector: outside})
+		c.Assert(err != nil || result.IsError, qt.IsTrue, qt.Commentf("%s", selector))
+	}
 }
 
 func runBaselineMCP(t *testing.T, ctx context.Context, f *editorFixture, recording *baselineRecording, run func(string, func(*testing.T))) {
