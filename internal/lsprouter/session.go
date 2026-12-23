@@ -27,6 +27,15 @@ const (
 	openTime        = 3 * time.Minute
 	retryDelay      = time.Second
 	diskInterval    = time.Second
+	// holdTime is how long the router waits for a service that cannot be
+	// reached. An update takes a few seconds.
+	holdTime = 20 * time.Second
+	// maxLosses limits the connections that end soon after each other.
+	maxLosses = 3
+	lossTime  = time.Minute
+	// stopGrace is the time between a request that a stopping service cancels
+	// and the end of the connection.
+	stopGrace = 2 * time.Second
 )
 
 // An event changes one document or asks one question. A session handles its
@@ -50,9 +59,10 @@ func (e event) size() int {
 }
 
 type document struct {
-	uri     string
-	version int
-	text    string
+	uri      string
+	language string
+	version  int
+	text     string
 	// follow is set once the client has saved the file. From then on the disk
 	// has the newer text: agents also edit files with other tools.
 	follow bool
@@ -61,7 +71,8 @@ type document struct {
 	used   time.Time
 }
 
-// A session is one connection to the editor session of one project.
+// A session keeps the editor session of one project. It connects again if the
+// service restarts.
 type session struct {
 	router *Router
 	root   string
@@ -147,31 +158,141 @@ func (s *session) run() {
 	s.queue, s.queued = nil, 0
 	s.mu.Unlock()
 	s.router.abandon(s, cause)
-	if cause != nil {
+	_, err := os.Lstat(s.root)
+	removed := errors.Is(err, fs.ErrNotExist)
+	if cause != nil && !removed {
+		edited := make([]string, 0, len(queue)+1)
 		for _, e := range queue {
-			if e.call == nil && !e.closed && s.router.warn(s.root, e.path, cause) != nil {
+			if e.call == nil && !e.closed {
+				edited = append(edited, e.path)
+			}
+		}
+		if path := s.latest(); path != "" {
+			edited = append(edited, path)
+		}
+		for _, path := range edited {
+			if s.router.warn(s.root, path, cause) != nil {
 				return
 			}
 		}
 	}
-	if _, err := os.Lstat(s.root); errors.Is(err, fs.ErrNotExist) {
-		for path := range s.shown {
-			if s.router.publish(watch.PathURI(path), nil) != nil {
-				return
-			}
+	if removed {
+		if err := s.forget(); err != nil {
+			return
 		}
 	}
+}
+
+// latest is the document that the client used last.
+func (s *session) latest() string {
+	var latest string
+	for path, d := range s.documents {
+		if latest == "" || d.used.After(s.documents[latest].used) {
+			latest = path
+		}
+	}
+	return latest
 }
 
 // serve returns why the project cannot be checked. A session that ends for
 // another reason returns nil, and the next event starts a new one.
 func (s *session) serve() error {
-	reader, err := s.connect()
-	if err != nil {
+	var losses int
+	for {
+		reader, err := s.connect()
+		connected := time.Now()
+		if err == nil {
+			s.work(reader)
+		}
 		if s.ctx.Err() != nil {
 			return nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if time.Since(connected) >= lossTime {
+			losses = 0
+		}
+		if losses++; losses >= maxLosses {
+			return errLost
+		}
+		// A project that nobody works in is loaded again with its next event.
+		if !s.askAgain() && time.Since(s.lastUse()) >= lossTime {
+			select {
+			case <-s.ctx.Done():
+				return nil
+			case <-s.wake:
+			}
+		}
+	}
+}
+
+var errLost = errors.New("the connection to the goplsd service ended several times in a row. Run goplsd doctor")
+
+// forget takes back the errors in other files. A new editor session reports
+// the ones that are left.
+func (s *session) forget() error {
+	for path, visible := range s.shown {
+		if !visible {
+			continue
+		}
+		if err := s.router.publish(watch.PathURI(path), nil); err != nil {
+			return err
+		}
+	}
+	clear(s.shown)
+	return nil
+}
+
+// resume opens the client's files in a new editor session. The service may
+// have stopped before it checked them.
+func (s *session) resume() error {
+	for _, d := range s.documents {
+		d.version = 1
+		if err := s.open(d); err != nil {
+			return err
+		}
+		if d.follow {
+			if err := s.notify("textDocument/didSave", named(d.uri)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// askAgain queues the requests that the lost connection did not answer. They
+// only read, so the service may see them twice. It reports whether any event
+// waits for the next connection.
+func (s *session) askAgain() bool {
+	var again []event
+	s.router.mu.Lock()
+	for _, c := range s.router.calls {
+		if c.session == s && c.sent != "" {
+			c.sent, c.givenUp = "", time.Time{}
+			again = append(again, event{call: c})
+		}
+	}
+	s.router.mu.Unlock()
+	return s.putBack(again) > 0
+}
+
+// putBack queues events before all others. It returns the length of the queue.
+func (s *session) putBack(events []event) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range events {
+		s.queued += e.size()
+	}
+	s.queue = append(events, s.queue...)
+	return len(s.queue)
+}
+
+// work handles events until the connection ends.
+func (s *session) work(reader *bufio.Reader) {
+	defer s.disconnect()
+	if s.router.ready(s.root) != nil || s.forget() != nil {
+		return
 	}
 	read := make(chan struct{})
 	go func() {
@@ -182,26 +303,32 @@ func (s *session) serve() error {
 		s.disconnect()
 		<-read
 	}()
-	if s.router.ready(s.root) != nil {
-		return nil
+	if s.resume() != nil {
+		return
 	}
 	disk := time.NewTicker(diskInterval)
 	defer disk.Stop()
 	for {
-		for _, e := range s.take() {
-			if s.apply(e) != nil {
-				return nil
+		events := s.take()
+		for i, e := range events {
+			if s.apply(e) == nil {
+				continue
 			}
+			if e.call != nil {
+				i++ // askAgain finds it
+			}
+			s.putBack(events[i:])
+			return
 		}
 		select {
 		case <-s.ctx.Done():
-			return nil
+			return
 		case <-read:
-			return nil
+			return
 		case <-s.wake:
 		case <-disk.C:
-			if s.followDisk() != nil {
-				return nil
+			if s.followDisk() != nil || s.settle() != nil {
+				return
 			}
 		}
 	}
@@ -218,15 +345,26 @@ func (s *session) disconnect() {
 // connect opens the editor session. The service gives one load two minutes.
 // The next attempt continues from its caches.
 func (s *session) connect() (*bufio.Reader, error) {
-	for attempt := 1; ; attempt++ {
-		reader, err := s.open()
-		if err == nil || s.ctx.Err() != nil || attempt == maxOpenAttempts || !transient(err) {
+	started, refused := time.Now(), 0
+	for {
+		reader, err := s.dial()
+		switch {
+		case err == nil || s.ctx.Err() != nil:
 			return reader, err
+		case errors.Is(err, ErrUnavailable):
+			if time.Since(started) >= holdTime {
+				return nil, err
+			}
+		case transient(err):
+			if refused++; refused == maxOpenAttempts {
+				return nil, err
+			}
+			started = time.Now()
+		default:
+			return nil, err
 		}
-		select {
-		case <-s.ctx.Done():
+		if !pause(s.ctx, retryDelay) {
 			return nil, s.ctx.Err()
-		case <-time.After(retryDelay):
 		}
 	}
 }
@@ -242,12 +380,18 @@ func failureOf(err error) contract.Failure {
 	return contract.Failure{}
 }
 
+// errStopped tells that the service ended while it loaded the project.
+var errStopped = errors.New("the goplsd service ended while it loaded the project")
+
 func transient(err error) bool {
+	if errors.Is(err, errStopped) {
+		return true
+	}
 	code := failureOf(err).Code
 	return code == contract.CodeTimeout || code == contract.CodeOverloaded || code == contract.CodeNotReady
 }
 
-func (s *session) open() (*bufio.Reader, error) {
+func (s *session) dial() (*bufio.Reader, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, openTime)
 	defer cancel()
 	conn, reader, err := s.router.host.Open(ctx, s.root)
@@ -283,7 +427,7 @@ func (s *session) initialize(ctx context.Context, reader *bufio.Reader) error {
 	for {
 		raw, err := lspwire.Read(reader)
 		if err != nil {
-			return errors.Join(ctx.Err(), err)
+			return errors.Join(ctx.Err(), errStopped, err)
 		}
 		var m message
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -404,10 +548,14 @@ func (s *session) setText(path, language, text string) error {
 	if language == "" {
 		language = "go"
 	}
-	d := &document{uri: watch.PathURI(path), version: 1, text: text, used: now}
+	d := &document{uri: watch.PathURI(path), language: language, version: 1, text: text, used: now}
 	s.documents[path] = d
+	return s.open(d)
+}
+
+func (s *session) open(d *document) error {
 	return s.notify("textDocument/didOpen", map[string]any{
-		"textDocument": map[string]any{"uri": d.uri, "languageId": language, "version": d.version, "text": text},
+		"textDocument": map[string]any{"uri": d.uri, "languageId": d.language, "version": d.version, "text": d.text},
 	})
 }
 
@@ -484,12 +632,15 @@ func (s *session) ask(c *call) error {
 	return s.write(s.ctx, message{ID: json.RawMessage(id), Method: c.method, Params: c.params})
 }
 
-func (s *session) cancelRequest(ctx context.Context, sent string) error {
-	params, err := json.Marshal(map[string]json.RawMessage{"id": json.RawMessage(sent)})
-	if err != nil {
-		return err
+// cancelRequest closes a connection that does not take the cancellation. The
+// session sees that and connects again.
+func (s *session) cancelRequest(ctx context.Context, sent string) {
+	raw := []byte(`{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":` + sent + `}}`)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if lspwire.Write(ctx, s.conn, raw) != nil {
+		s.router.closed(s.conn.Close())
 	}
-	return s.write(ctx, message{Method: "$/cancelRequest", Params: params})
 }
 
 // read handles what the engine sends until the connection ends.
@@ -526,12 +677,37 @@ func (s *session) answer(m message) error {
 			asked = c
 		}
 	}
+	if asked != nil && m.Error != nil && m.Error.Code == codeRequestCancelled {
+		// The client did not cancel it, or the call would be gone.
+		asked.givenUp = time.Now()
+		asked = nil
+	}
 	s.router.mu.Unlock()
 	if asked == nil {
 		return nil // canceled
 	}
 	return s.router.finish(asked, m.Result, m.Error)
 }
+
+// settle answers the requests that the service gave up without stopping.
+func (s *session) settle() error {
+	var left []*call
+	s.router.mu.Lock()
+	for _, c := range s.router.calls {
+		if c.session == s && !c.givenUp.IsZero() && time.Since(c.givenUp) >= stopGrace {
+			left = append(left, c)
+		}
+	}
+	s.router.mu.Unlock()
+	for _, c := range left {
+		if err := s.router.finish(c, nil, &wireError{Code: codeInternal, Message: explain(errGivenUp)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var errGivenUp = errors.New("the goplsd service gave up the request, repeat it")
 
 // diagnose passes everything about the files that the client works on. From
 // other files it passes errors only: an edit can break its callers, but an

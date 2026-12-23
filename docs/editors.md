@@ -91,10 +91,14 @@ because an agent can be talked into editing a file anywhere.
   for them.
 - `workspace/symbol` names no file. It searches the project that was used last.
 - A session closes after 15 minutes without use, when its checkout is removed,
-  or when a ninth project needs room. The next edit opens it again. The client
-  also stays connected when the service restarts.
-- A project that cannot be loaded shows a warning on the edited file, and a new
-  edit tries it again after 10 seconds.
+  or when a ninth project needs room. The next edit opens it again.
+- The client stays connected when the service restarts. The launcher waits for
+  the service up to 20 seconds, opens the files again and repeats the requests
+  that had no answer. Edits made in the meantime are checked afterward. A
+  project that was not used for a minute waits for its next edit.
+- A project that cannot be checked shows a warning on the edited file, and a new
+  edit tries it again after 10 seconds. The same happens if the service does not
+  come back, or if the connection ends three times within a minute.
 
 For a real editor with unsaved buffers, completion and edits, use one
 connection with `--root` per checkout.

@@ -12,8 +12,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// A client keeps its launcher when the service is replaced. It must not notice
-// more than a slow answer.
+// A client keeps its launchers when the service is replaced. It must not notice
+// more than a slow answer, and no edit may go unchecked.
 func exerciseServiceRestart(t *testing.T) {
 	t.Helper()
 	c := qt.New(t)
@@ -48,6 +48,17 @@ func exerciseServiceRestart(t *testing.T) {
 		return nil
 	}
 	c.Assert(search(), qt.IsNil)
+	editor, library := startLSP(t, ctx, runtimeDir, root), filepath.Join(root, "api.go")
+	broken := func(name string) string {
+		return "package restart\n\nfunc RestartMarker() {}\n\nvar _ = " + name + "\n"
+	}
+	diagnosed := func(name string) {
+		t.Helper()
+		editor.diagnosed(t, library, name, func(string) bool { return false })
+	}
+	editor.edit(t, library, broken("beforeStop"))
+	diagnosed("beforeStop")
+	editor.edit(t, library, broken("whileStopping"))
 
 	stop()
 	waiting := make(chan error, 1)
@@ -57,7 +68,7 @@ func exerciseServiceRestart(t *testing.T) {
 		t.Fatalf("answer without a service: %v", err)
 	case <-time.After(300 * time.Millisecond):
 	}
-	serveCLI(t, ctx, runtimeDir, configDir, goPath)
+	stop = serveCLI(t, ctx, runtimeDir, configDir, goPath)
 	c.Assert(<-waiting, qt.IsNil)
 	select {
 	case <-changed:
@@ -65,6 +76,13 @@ func exerciseServiceRestart(t *testing.T) {
 		t.Fatal("the client was not told about the new service")
 	}
 	c.Assert(search(), qt.IsNil)
+	diagnosed("whileStopping")
+	stop()
+	editor.edit(t, library, broken("withoutService"))
+	stop = serveCLI(t, ctx, runtimeDir, configDir, goPath)
+	diagnosed("withoutService")
+	editor.close(t)
+	stop()
 	c.Assert(client.Close(), qt.IsNil)
 	launch.wait(t)
 }
