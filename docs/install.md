@@ -189,6 +189,9 @@ or an editor waits for its answers. On macOS the definition sets
 access, and a first load can take minutes on a busy machine. On Windows the
 task has priority 5 instead of the default 7, which is below normal.
 An installation from an older version gets this with the next `daemon update`.
+Run the update with the new program itself. An older program that installs it
+through `--executable` keeps the old definition, and a later update to the same
+files does not change it.
 
 Linux requires an available systemd user manager for `daemon` start/stop. A
 desktop logout may stop that manager; SSH and lingering behavior follow the

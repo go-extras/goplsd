@@ -70,8 +70,7 @@ func TestNativeInstalledEngineWithoutBackend(t *testing.T) {
 		// #nosec G304 G703 -- Inspects the immutable version below the test installation.
 		files, err := os.ReadDir(filepath.Dir(status.Executable))
 		c.Assert(err, qt.IsNil)
-		c.Assert(files, qt.HasLen, 1)
-		c.Assert(files[0].Name(), qt.Equals, filepath.Base(status.Executable))
+		c.Assert(fileNames(files), qt.DeepEquals, []string{definitionRevisionName, filepath.Base(status.Executable)})
 		installedDigest, err := digestFile(ctx, status.Executable)
 		c.Assert(err, qt.IsNil)
 		c.Assert(installedDigest, qt.Equals, candidateDigest)
@@ -149,8 +148,7 @@ func TestNativePreviousReleaseEngineUpgrade(t *testing.T) {
 	// #nosec G304 G703 -- Inspects the immutable generation below this test's installation.
 	files, err := os.ReadDir(filepath.Dir(upgraded.Executable))
 	c.Assert(err, qt.IsNil)
-	c.Assert(files, qt.HasLen, 1)
-	c.Assert(files[0].Name(), qt.Equals, filepath.Base(upgraded.Executable))
+	c.Assert(fileNames(files), qt.DeepEquals, []string{definitionRevisionName, filepath.Base(upgraded.Executable)})
 	installedDigest, err := digestFile(ctx, upgraded.Executable)
 	c.Assert(err, qt.IsNil)
 	c.Assert(installedDigest, qt.Equals, candidateDigest)
@@ -225,4 +223,12 @@ func nativeEngineLifecycleInputs(c *qt.C) (string, string) {
 		c.Assert(err, qt.IsNil)
 	}
 	return binary, goPath
+}
+
+func fileNames(files []os.DirEntry) []string {
+	names := make([]string, len(files))
+	for i, file := range files {
+		names[i] = file.Name()
+	}
+	return names
 }

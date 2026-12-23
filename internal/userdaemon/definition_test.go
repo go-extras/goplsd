@@ -2,6 +2,7 @@ package userdaemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -90,4 +91,35 @@ func TestDefinitionRevisionRecord(t *testing.T) {
 	}
 	c.Assert(os.Remove(record), qt.IsNil)
 	c.Assert(m.definitionRevision(state.Active), qt.Equals, 1)
+}
+
+// Some systems let a user run a program that they may not read. The update
+// itself does not need to read it.
+func TestUnreadableProgramLeavesTheRevisionOut(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "permission", err: &os.PathError{Op: "open", Path: "goplsd", Err: os.ErrPermission}},
+		{name: "other", err: errors.New("disk failure"), want: ".*disk failure.*"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			m := newFixtureManager(t).manager
+			m.ownDigest = func(context.Context) (string, error) { return "", row.err }
+			_, err := m.Install(t.Context())
+			if row.want != "" {
+				c.Assert(err, qt.ErrorMatches, row.want)
+				return
+			}
+			c.Assert(err, qt.IsNil)
+			state, err := m.load()
+			c.Assert(err, qt.IsNil)
+			_, err = os.Stat(filepath.Join(m.options.InstallDir, "versions", state.Active.ID, definitionRevisionName))
+			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+		})
+	}
 }

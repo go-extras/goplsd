@@ -206,11 +206,12 @@ func (m *Manager) stage(ctx context.Context, snapshot Snapshot, options Options)
 		)
 	}
 	// This program can vouch only for the definition that it renders itself.
+	// It leaves the record out if it may not read its own file.
 	own, err := m.ownDigest(ctx)
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrPermission) {
 		return errors.Join(err, os.Remove(temporary))
 	}
-	if own == snapshot.DaemonSHA256 {
+	if err == nil && own == snapshot.DaemonSHA256 {
 		files = append(files, stagedFile{name: definitionRevisionName, content: fmt.Appendf(nil, "%d\n", definitionRevision)})
 	}
 	published := false
