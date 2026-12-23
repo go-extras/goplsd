@@ -69,6 +69,8 @@ type workspaceAttachment struct {
 	ElapsedMillis int64             `json:"elapsedMillis,omitempty"`
 	Failure       *contract.Failure `json:"failure,omitempty"`
 	NextStep      string            `json:"nextStep,omitempty"`
+	// Incomplete is set if some packages of an attached project did not load.
+	Incomplete *contract.Incomplete `json:"incomplete,omitempty"`
 }
 
 func workspaceStatusTool() *mcp.Tool {
@@ -412,6 +414,7 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 	c.mu.Lock()
 	status := c.workspace
 	started := c.loadStarted
+	binding := c.binding
 	c.mu.Unlock()
 	switch status.State {
 	case stateLoading:
@@ -419,6 +422,8 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 		status.NextStep = "Call the Go tool that you need. It waits for the project."
 	case stateInactive:
 		status.NextStep = "No default workspace. Use goplsd_contexts and goplsd_dispatch or launch with --root."
+	default:
+		status.Incomplete = incomplete(binding)
 	}
 	data, err := json.Marshal(status)
 	if err != nil {

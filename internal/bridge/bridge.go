@@ -124,6 +124,9 @@ type connection struct {
 
 	// Report the first temporary lease cleanup timeout on shutdown.
 	leaseTimeout error
+
+	// The gaps that this client was told about in full, by context.
+	explained map[string]*contract.Incomplete
 }
 
 // Run serves exactly one downstream MCP connection. The pinned backend exposes
@@ -412,6 +415,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 	var result mcp.Result
 	var err error
 	var temporary Binding
+	forget := func() {}
 	defer func() {
 		if temporary != nil {
 			c.releaseTemporary(temporary)
@@ -493,6 +497,16 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		if err != nil {
 			return toolFailure(method, err)
 		}
+		if answer, ok := result.(*mcp.CallToolResult); ok {
+			from, tool := binding, params.Name
+			if temporary != nil {
+				from = temporary
+			}
+			if tool == "goplsd_dispatch" {
+				tool = dispatchedTool(params)
+			}
+			forget = c.noteIncomplete(answer, from, tool, meta.Identity.ContextID)
+		}
 	}
 	if result != nil && meta.Identity.ContextID != "" {
 		values := maps.Clone(result.GetMeta())
@@ -507,17 +521,22 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		}
 		deliveryCtx, release, pinErr := c.pinResult(ctx, selected, meta)
 		if pinErr != nil {
+			forget()
 			err = pinErr
 			return toolFailure(method, err)
 		}
 		leased := temporary
-		finish := func() {
+		finish := func(sent bool) {
+			if !sent {
+				forget()
+			}
 			release()
 			if leased != nil {
 				c.releaseTemporary(leased)
 			}
 		}
 		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
+			forget()
 			release()
 			return toolFailure(method, err)
 		}

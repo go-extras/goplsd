@@ -99,7 +99,7 @@ func TestCancelledResponseWaitingForWriterPreservesConnection(t *testing.T) {
 	second := readRequest(t, wire, right, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	extra, ok := second.Extra.(*mcp.RequestExtra)
 	c.Assert(ok, qt.IsTrue)
-	c.Assert(wire.pin(&mcp.ServerRequest[*mcp.ListToolsParams]{Extra: extra}, t.Context(), func() {}), qt.IsNil)
+	c.Assert(wire.pin(&mcp.ServerRequest[*mcp.ListToolsParams]{Extra: extra}, t.Context(), func(bool) {}), qt.IsNil)
 	firstDone := make(chan error, 1)
 	go func() {
 		firstDone <- wire.Write(t.Context(), &jsonrpc.Response{ID: first.ID, Result: json.RawMessage(`{"tools":[]}`)})

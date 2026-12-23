@@ -670,6 +670,9 @@ func (b *checkedBinding) CallTool(ctx context.Context, params *mcp.CallToolParam
 	return b.lease.CallTool(ctx, params, sequence)
 }
 func (b *checkedBinding) Release() error { return b.lease.Release() }
+
+// Incomplete lets the bridge tell the client that an answer can miss something.
+func (b *checkedBinding) Incomplete() *contract.Incomplete { return b.lease.Incomplete() }
 func (b *checkedBinding) PinDelivery(ctx context.Context, metadata manager.Metadata) (context.Context, func(), error) {
 	return b.lease.PinDelivery(ctx, metadata)
 }

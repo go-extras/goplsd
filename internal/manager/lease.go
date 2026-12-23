@@ -70,6 +70,21 @@ func (l *Lease) Metadata() Metadata {
 		Fresh: e.fresh, Snapshot: e.snapshotToken, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID}
 }
 
+// Incomplete describes the packages of the project that did not load
+// completely. It is nil for a complete project.
+func (l *Lease) Incomplete() *contract.Incomplete {
+	l.manager.mu.Lock()
+	defer l.manager.mu.Unlock()
+	return l.entry.incompleteLocked()
+}
+
+func (e *entry) incompleteLocked() *contract.Incomplete {
+	if partial, ok := e.session.(PartialSession); ok {
+		return partial.Incomplete()
+	}
+	return nil
+}
+
 func (l *Lease) native(ctx context.Context) (Client, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
