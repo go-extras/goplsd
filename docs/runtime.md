@@ -609,7 +609,9 @@ connection and advertises the broker tools. It works from an unregistered
 cwd and does not pick a default from client roots. With an explicit selection it
 also advertises that context's native tools.
 
-- `goplsd_contexts` lists registered context choices without activating them.
+- `goplsd_contexts` lists the registered projects and their worktrees without
+  activating them. With many worktrees the list is long. Set `path` to an
+  absolute file or directory to get only the project that contains it.
 - `goplsd_dispatch` takes `contextId`, a native `tool` name and its `arguments`.
 - [`goplsd_search`](search.md) searches saved-file workspace symbols in an explicit set of contexts and returns each context's outcome.
 
@@ -670,8 +672,9 @@ files alone: an incomplete list would look like a complete one. Their
 The service gives one load attempt two minutes. After a timeout or an
 overload the connection starts the next attempt by itself, up to five in a
 row. Each one continues from the caches that the previous one filled. Other
-failures, such as missing module inputs, a missing workspace checksum or an
-inventory limit, end the load. The Go tools then return the reason and the
+failures, such as a missing workspace checksum or an inventory limit, end the
+load. A missing dependency [ends it only](#work-with-a-project-that-has-missing-dependencies)
+if no package is complete. The Go tools then return the reason and the
 next step. The four tools above still answer from the source files if goplsd
 can read the build configuration, and add the reason. After a repair, the next
 Go tool call repeats the load, at most once in 10 seconds. The client does not
@@ -685,6 +688,39 @@ The tool list before the first load is the default list of the pinned
 engine. If the project turns out to offer other tools, for example because
 its profile sets `mcpTools`, the connection sends
 `notifications/tools/list_changed`.
+
+### Work with a project that has missing dependencies
+
+A project loads if the Go command can list its packages and at least one of
+them is complete. Other packages can have an import without a module, a module
+that is not in the cache or in `go.sum`, or a file with a broken package
+clause. They limit the answers instead of the whole project:
+
+- The first answer to a client starts with a note. It gives the number of
+  packages with a problem in themselves or in a dependency, the file and line
+  of each unresolved import, the module, and a command that can repair it.
+- Later answers that depend on all packages, such as `go_search`,
+  `go_symbol_references`, `go_rename_symbol` and `go_diagnostics`, start with
+  one sentence. A missing package makes such a list shorter without any other
+  sign.
+- `goplsd_workspace_status`, `goplsd doctor`, `goplsd status --json` and the
+  entries of [`goplsd_search`](search.md) have the details in `incomplete`. A
+  support bundle has only the two counts, except with `--include-paths`.
+
+The next Go tool call notices a repair in the project files or a module that
+was added to the module cache, and says when all packages are loaded. goplsd
+lists the packages when it loads the project and when a file with a known
+problem changes. A new import of a missing package does not start the note, but
+`go_diagnostics` reports it.
+
+goplsd still refuses a project in which every package has a problem, and one
+whose packages the Go command cannot list, for example because `go.mod` is
+invalid or `go.work.sum` lacks an entry. In the first case `goplsd doctor`
+lists the problems too. The saved-file index and the separate gopls backend
+need every package. An `--indexed` connection, a `--hybrid` one that can use
+the index, and that backend refuse a project with any gap.
+
+### Read the state of the selected project
 
 Use the MCP client's tool inspector to call `goplsd_workspace_status` with
 `{}`. It answers at once. It does not check the freshness of an individual
@@ -719,14 +755,18 @@ another version.
 
 A call waits up to 20 seconds for the service. After that it returns a
 `not_ready` error with `retryable`, and the text asks the agent to repeat the
-call. If the service stops twice during the same call, the call returns a
-`backend_failure` error and is not sent again.
+call. If eight calls wait already, the next one gets this error at once. If the
+service stops twice during the same call, the call returns a `backend_failure`
+error and is not sent again. Without a service, the launcher answers a `ping`
+itself.
 
 The first connection needs a running service. Without one, `goplsd mcp` ends
 with an error. It also ends if a new service does not support its launcher.
 Then check that the client's configuration names the updated `goplsd` binary,
 and reconnect in the client. Connections without `--resilient` end with the
-service.
+service. The [language server for several
+checkouts](editors.md#serve-several-checkouts-to-one-client) always waits for
+the service.
 
 ## Files that the build leaves out
 
@@ -1111,7 +1151,9 @@ preflight used after keeper initialization, without starting a backend. It
 distinguishes an invalid SDK, an unavailable cache path, inputs absent from the
 selected offline module cache, a missing workspace checksum, and other package
 load failures. Each category has a fixed remediation; native stderr, source
-text, cache values and credentials stay private. The preflight lists packages
+text, cache values and credentials stay private. For a project that works with
+[missing dependencies](#work-with-a-project-that-has-missing-dependencies) it
+is healthy and lists them in `incomplete`. The preflight lists packages
 without compiling them, so it never runs cgo. When a selected package has cgo
 files, it also looks up the C compiler that `go env CC` names, using the
 profile's `PATH`, and reports a missing one as a package load failure
@@ -1120,7 +1162,8 @@ analysis. See [cgo compiler admission](cgo.md#compiler-admission) for the
 launcher lookup and remediation contract.
 
 `support --json` emits a local support bundle with project names and paths
-omitted by default; `--include-paths` explicitly includes them. Neither command
+omitted by default; `--include-paths` explicitly includes them, together with
+the packages and modules that did not load. Neither command
 uploads anything. Environment values, source text, credentials and arbitrary
 backend exception strings are excluded. Opaque IDs and fixed failure categories
 remain for correlation. Structured logs include generated request and client

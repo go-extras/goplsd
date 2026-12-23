@@ -6,7 +6,8 @@ Start a normal [MCP connection](runtime.md) with the additional `--multi` flag:
 goplsd mcp --multi
 ```
 
-Call `goplsd_contexts` to obtain the current context IDs. Each choice identifies
+Call `goplsd_contexts` to obtain the current context IDs. Set its `path`
+argument to a file or directory to get only that project. Each choice identifies
 its project, checkout root, and build profile. Listing choices does not start
 backends. Call `goplsd_search` with an explicit list of IDs:
 
@@ -42,7 +43,10 @@ and the successful observation stays completed.
 | `pending` | The request budget expired or the request was canceled before work started. |
 | `skipped` | Admission or the bounded result size prevented inclusion. |
 
-`complete` is true when every context completed. Inspect each unsuccessful
+`complete` is true when every context completed. A completed entry of a project
+with [missing dependencies](runtime.md#work-with-a-project-that-has-missing-dependencies)
+also has `incomplete`: the counts, the reasons and the packages whose matches
+can be missing. Inspect each unsuccessful
 entry's `failure.code` to decide whether to refresh the context list, restore
 the checkout, or retry a smaller selection. Client cancellation follows normal
 MCP cancellation and can end delivery of the entire response. Pending contexts

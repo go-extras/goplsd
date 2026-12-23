@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"slices"
 	"sync"
@@ -65,7 +66,18 @@ type envelope struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
 	Error  json.RawMessage `json:"error"`
+}
+
+// frame is a message with an ID that the relay has replaced.
+type frame struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
 }
 
 // A call is a request of the client that has no answer yet.
@@ -84,7 +96,13 @@ type call struct {
 type link struct {
 	Link
 	writeMu sync.Mutex
-	asked   map[string]int // requests of the service without an answer
+}
+
+// A question is a request of the service that the client has not answered. The
+// client sees an ID of the relay, because two services can use the same one.
+type question struct {
+	id, shown json.RawMessage
+	link      *link
 }
 
 type relay struct {
@@ -100,9 +118,10 @@ type relay struct {
 	order       uint64
 	initialize  json.RawMessage // parameters of the accepted initialization
 	initialized []byte
-	stale       map[string]int // requests of earlier connections
-	away        bool           // the last connection has ended
-	ended       bool           // the client has closed its side
+	questions   map[string]question
+	asked       uint64
+	away        bool // the last connection has ended
+	ended       bool // the client has closed its side
 }
 
 // Run forwards messages until the client closes in, ctx ends or the service
@@ -111,7 +130,7 @@ type relay struct {
 func Run(parent context.Context, in io.Reader, out io.Writer, open Open) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
-	r := &relay{open: open, cancel: cancel, out: out, calls: make(map[string]*call), stale: make(map[string]int)}
+	r := &relay{open: open, cancel: cancel, out: out, calls: make(map[string]*call), questions: make(map[string]question)}
 	defer r.stopTimers()
 	next, err := open(ctx)
 	if err != nil {
@@ -168,7 +187,7 @@ func (r *relay) finished(ctx context.Context) (bool, error) {
 // connection would not help.
 func (r *relay) serve(parent context.Context, opened Link) error {
 	ctx, cancel := context.WithCancel(parent)
-	current := &link{Link: opened, asked: make(map[string]int)}
+	current := &link{Link: opened}
 	var companions sync.WaitGroup
 	stop := context.AfterFunc(ctx, func() { r.closed(current.Conn.Close()) })
 	defer func() {
@@ -281,9 +300,7 @@ func (r *relay) lost(current *link) {
 	var failed []*call
 	r.mu.Lock()
 	r.link, r.away = nil, true
-	for id, count := range current.asked {
-		r.stale[id] += count
-	}
+	maps.DeleteFunc(r.questions, func(_ string, q question) bool { return q.link == current })
 	for _, c := range r.calls {
 		if c.link != current {
 			continue
@@ -403,14 +420,13 @@ func (r *relay) fromClient(line []byte) {
 		}
 	case m.Method == "" && len(m.ID) != 0:
 		key := keyOf(m.ID)
-		if r.stale[key] > 0 {
-			r.stale[key]--
+		q, ok := r.questions[key]
+		delete(r.questions, key)
+		if !ok {
 			r.mu.Unlock()
-			return
+			return // for an earlier service
 		}
-		if current != nil && current.asked[key] > 0 {
-			current.asked[key]--
-		}
+		line = r.encode(frame{ID: q.id, Result: m.Result, Error: m.Error})
 	}
 	r.mu.Unlock()
 	if current != nil && current.write(line) != nil {
@@ -421,12 +437,23 @@ func (r *relay) fromClient(line []byte) {
 
 func (r *relay) fromService(current *link, line []byte) {
 	var m envelope
-	if json.Unmarshal(line, &m) == nil && len(m.ID) != 0 {
+	if err := json.Unmarshal(line, &m); err != nil {
+		m = envelope{}
+	}
+	switch {
+	case m.Method != "" && len(m.ID) != 0:
+		r.mu.Lock()
+		r.asked++
+		id := json.RawMessage(fmt.Sprintf(`"goplsd-relay-%d"`, r.asked))
+		r.questions[keyOf(id)] = question{id: m.ID, shown: id, link: current}
+		r.mu.Unlock()
+		line = r.encode(frame{ID: id, Method: m.Method, Params: m.Params})
+	case m.Method == "notifications/cancelled":
+		line = r.withdrawn(current, m, line)
+	case m.Method == "" && len(m.ID) != 0:
 		key := keyOf(m.ID)
 		r.mu.Lock()
-		if m.Method != "" {
-			current.asked[key]++
-		} else if c := r.calls[key]; c != nil && failureOf(m.Error).Data.Code == contract.CodeCancelled {
+		if c := r.calls[key]; c != nil && failureOf(m.Error).Data.Code == contract.CodeCancelled {
 			// The client did not cancel the request, or the relay would not
 			// know it anymore. The service gives it up when it stops.
 			r.doubt(c, bytes.Clone(line))
@@ -438,6 +465,36 @@ func (r *relay) fromService(current *link, line []byte) {
 		r.mu.Unlock()
 	}
 	r.toClient(line)
+}
+
+// withdrawn translates the ID in a cancellation of a service's own request.
+func (r *relay) withdrawn(current *link, m envelope, line []byte) []byte {
+	var params map[string]json.RawMessage
+	if json.Unmarshal(m.Params, &params) != nil {
+		return line
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for key, q := range r.questions {
+		if q.link != current || keyOf(q.id) != keyOf(params["requestId"]) {
+			continue
+		}
+		delete(r.questions, key)
+		params["requestId"] = q.shown
+		if raw, err := json.Marshal(params); err == nil {
+			return r.encode(frame{Method: m.Method, Params: raw})
+		}
+	}
+	return line
+}
+
+func (r *relay) encode(message frame) []byte {
+	message.JSONRPC = "2.0"
+	data, err := json.Marshal(message)
+	if err != nil {
+		r.cancel(err)
+	}
+	return append(data, '\n')
 }
 
 func failureOf(raw json.RawMessage) (failed wireError) {

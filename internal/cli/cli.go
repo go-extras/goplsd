@@ -465,12 +465,21 @@ type response struct {
 	Conflict *project.Conflict `json:"conflict,omitempty"`
 }
 
-var errUnsupportedResponse = errors.New("unsupported management response")
+var (
+	errUnsupportedResponse = errors.New("unsupported management response")
+	// errNoService marks a failed connection to the service. It may be
+	// starting again.
+	errNoService = errors.New("the service cannot be reached")
+)
+
+func noService(err error) error {
+	return contract.NewError(contract.CodeBackendFailure, contract.Identity{}, errors.Join(errNoService, err))
+}
 
 func send(ctx context.Context, runtimeDir string, request service.Request) (connection net.Conn, buffer *bufio.Reader, reply response, resultErr error) {
 	conn, err := service.Dial(ctx, runtimeDir)
 	if err != nil {
-		return nil, nil, response{}, contract.NewError(contract.CodeBackendFailure, contract.Identity{}, err)
+		return nil, nil, response{}, noService(err)
 	}
 	return handshake(ctx, conn, request)
 }
@@ -512,10 +521,13 @@ func handshake(ctx context.Context, conn net.Conn, request service.Request) (con
 		return nil, nil, response{}, errors.New("management request exceeds size limit")
 	}
 	if _, err := conn.Write(append(data, '\n')); err != nil {
-		return nil, nil, response{}, err
+		return nil, nil, response{}, noService(err)
 	}
 	reader := bufio.NewReaderSize(conn, (4<<20)+1)
 	line, err := reader.ReadSlice('\n')
+	if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+		return nil, nil, response{}, noService(err)
+	}
 	if err != nil || len(line) > 4<<20 {
 		return nil, nil, response{}, errors.New("invalid management response")
 	}

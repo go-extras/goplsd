@@ -314,7 +314,8 @@ args = ["mcp", "--auto-project", "--multi", "--resilient"]
    can have the same module name.
 3. Start a second session in a different checkout. Its default must point
    at that checkout. To query it from the first session, call
-   `goplsd_contexts` with `{}` and pass the chosen ID to `goplsd_dispatch`.
+   `goplsd_contexts` with `{"path": "/absolute/path/to/checkout"}` and pass
+   the ID to `goplsd_dispatch`. With `{}` the tool lists all projects.
    Use the following tool arguments, replacing the ID with the live value.
 
 ```json
@@ -376,6 +377,7 @@ such as `ServeHTTP` of a handler, but it names the interface. An answer that
 reaches a limit says that it is cut.
 
 `go_symbol_references` names the function or method around each reference.
+`go_diagnostics` counts lines and columns from one, as the Go command does.
 
 ## Arguments of the tools
 
@@ -405,6 +407,7 @@ shell.
 | `inactive` | No default was selected. Start in the module, set an explicit root, or dispatch by context ID. |
 | `degraded` | Read `failure.code` and `nextStep`. Run `goplsd doctor --root /absolute/path/to/repo --json` with the same profile. Other projects remain available through explicit dispatch. |
 | Missing inputs or `workspace_checksum_missing` | Check the selected Go SDK and cache, private module settings and the project's approved dependency setup. With `--prepare-public`, look in the client's server logs for the module and version the proxy could not supply. A retry stays offline. Reconnect for opt-in public preparation. Keep checksum verification enabled. |
+| Answers start with `Incomplete project` | Some packages have an unresolved import or a broken file. The rest works. The note names the import and a command that can repair it. Later answers say when all packages are loaded. |
 | A Go tool still reports the old problem after a repair | Repeat the call after 10 seconds, or call `goplsd_workspace_status` with `{"retry":true}`. |
 | Only index tools | Check for `--indexed`. Use the command in this guide for the ordinary Go tool set. |
 

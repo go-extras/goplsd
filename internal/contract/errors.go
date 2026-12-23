@@ -189,7 +189,7 @@ func NewNotListedError(identity Identity, cause error) *Error {
 // NewOutsideProjectError refuses a file outside the project of a tool call.
 func NewOutsideProjectError(identity Identity, cause error) *Error {
 	err := NewError(CodePermissionDenied, identity, cause)
-	err.failure.Message = "the file is outside this Go project. For a file of another project, call goplsd_dispatch with a context that goplsd_contexts lists, or start a session in that project. For a dependency, use go_package_api"
+	err.failure.Message = "the file is outside this Go project. For a file of another project, call goplsd_contexts with the path of the file and pass the context ID to goplsd_dispatch. For a dependency, use go_package_api"
 	return err
 }
 
@@ -204,6 +204,18 @@ func NewScanRefusedError() *Error {
 func NewUnknownContextError(cause error) *Error {
 	err := NewError(CodeUnknownContext, Identity{}, cause)
 	err.failure.Message += ". goplsd_contexts lists the available ones"
+	return err
+}
+
+// NewContextPathError explains why a path has no context.
+func NewContextPathError(absolute bool) *Error {
+	if !absolute {
+		err := NewError(CodeInvalidConfiguration, Identity{}, nil)
+		err.failure.Message = "path must be an absolute path or a file URI"
+		return err
+	}
+	err := NewError(CodeUnknownContext, Identity{}, nil)
+	err.failure.Message = "no registered Go project contains this path. Start a session in that project, or register it with `goplsd project add --root DIRECTORY`"
 	return err
 }
 

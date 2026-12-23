@@ -313,7 +313,7 @@ func TestIndexedMCPWorkspaceDirectoryExclusions(t *testing.T) {
 	c.Assert(child.Error, qt.IsNil)
 	childProject, ok := child.Result.(project.Project)
 	c.Assert(ok, qt.IsTrue)
-	choices, err := s.Choices(ctx)
+	choices, err := s.Choices(ctx, "")
 	c.Assert(err, qt.IsNil)
 	position := slices.IndexFunc(choices, func(choice bridge.Choice) bool {
 		return choice.ProjectID == childProject.ID && choice.Profile == "child"

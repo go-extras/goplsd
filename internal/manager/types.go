@@ -99,6 +99,13 @@ type SnapshotFreshness interface {
 	SnapshotCurrent(context.Context) (bool, error)
 }
 
+// PartialSession is a session of a project in which some packages cannot be
+// loaded completely. The result is nil for a complete project and must not be
+// changed.
+type PartialSession interface {
+	Incomplete() *contract.Incomplete
+}
+
 // SnapshotObserver may return a reconciler bound to the completed observation.
 // It is usable only by the request that observed the same published generation.
 type SnapshotObserver interface {
@@ -245,6 +252,8 @@ type ContextStatus struct {
 	InventoryBytes   int64             `json:"inventoryBytes"`
 	RecoveryAttempts int               `json:"recoveryAttempts"`
 	Failure          *contract.Failure `json:"failure,omitempty"`
+	// Incomplete is set if some packages of the project did not load.
+	Incomplete *contract.Incomplete `json:"incomplete,omitempty"`
 	// Requests counts calls admitted to this context since CreatedAt.
 	Requests uint64 `json:"requests"`
 	// ClientIDs lists the generated ID of each attached client, once per

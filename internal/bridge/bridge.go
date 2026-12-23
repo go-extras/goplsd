@@ -85,7 +85,8 @@ func (e *SelectionError) Unwrap() error { return e.Failure }
 type Router interface {
 	Attach(context.Context, Selection, string) (Binding, error)
 	AttachInitialization(context.Context, Selection, string) (Binding, error)
-	Choices(context.Context) ([]Choice, error)
+	// Choices lists all contexts, or only those of the project with a path.
+	Choices(ctx context.Context, path string) ([]Choice, error)
 }
 
 // Observer receives only generated IDs, fixed operation names and safe codes.
@@ -124,6 +125,9 @@ type connection struct {
 
 	// Report the first temporary lease cleanup timeout on shutdown.
 	leaseTimeout error
+
+	// The gaps that this client was told about in full, by context.
+	explained map[string]*contract.Incomplete
 }
 
 // Run serves exactly one downstream MCP connection. The pinned backend exposes
@@ -412,6 +416,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 	var result mcp.Result
 	var err error
 	var temporary Binding
+	forget := func() {}
 	defer func() {
 		if temporary != nil {
 			c.releaseTemporary(temporary)
@@ -500,6 +505,16 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		if err != nil {
 			return toolFailure(method, err)
 		}
+		if answer, ok := result.(*mcp.CallToolResult); ok {
+			from, tool := binding, params.Name
+			if temporary != nil {
+				from = temporary
+			}
+			if tool == "goplsd_dispatch" {
+				tool = dispatchedTool(params)
+			}
+			forget = c.noteIncomplete(answer, from, tool, meta.Identity.ContextID)
+		}
 	}
 	if result != nil && meta.Identity.ContextID != "" {
 		values := maps.Clone(result.GetMeta())
@@ -514,17 +529,22 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		}
 		deliveryCtx, release, pinErr := c.pinResult(ctx, selected, meta)
 		if pinErr != nil {
+			forget()
 			err = pinErr
 			return toolFailure(method, err)
 		}
 		leased := temporary
-		finish := func() {
+		finish := func(sent bool) {
+			if !sent {
+				forget()
+			}
 			release()
 			if leased != nil {
 				c.releaseTemporary(leased)
 			}
 		}
 		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
+			forget()
 			release()
 			return toolFailure(method, err)
 		}
@@ -650,14 +670,22 @@ func opaqueID() string {
 
 func multiTools() []*mcp.Tool {
 	return []*mcp.Tool{
-		{Name: "goplsd_contexts", Description: "List registered contexts without starting backends.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}},
+		{Name: "goplsd_contexts", Description: "List the registered Go projects and their worktrees with the context IDs for goplsd_dispatch, without starting backends. Set path to a file or directory to get only the project that contains it, which is faster.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string", "description": "absolute path of a file or directory in the project"}}, "additionalProperties": false}},
 		{Name: "goplsd_dispatch", Description: "Call a native gopls tool in an explicitly selected context.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"contextId": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}, "required": []string{"contextId", "tool"}, "additionalProperties": false}},
 	}
 }
 
 func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (mcp.Result, manager.Metadata, Binding, error) {
 	if params.Name == "goplsd_contexts" {
-		choices, err := c.router.Choices(ctx)
+		var arguments struct {
+			Path string `json:"path"`
+		}
+		if len(params.Arguments) != 0 {
+			if err := json.Unmarshal(params.Arguments, &arguments); err != nil {
+				return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
+			}
+		}
+		choices, err := c.router.Choices(ctx, arguments.Path)
 		if err != nil {
 			return nil, manager.Metadata{}, nil, err
 		}

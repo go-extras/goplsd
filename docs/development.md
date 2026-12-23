@@ -26,6 +26,10 @@ process. The page is plain JavaScript without a build step. Its tests in
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
+The preflight collects packages with load errors (`internal/supervisor/gaps.go`).
+An engine session accepts them and the bridge [notes them in
+answers](runtime.md#work-with-a-project-that-has-missing-dependencies). The
+process backend and the semantic index still refuse such a project.
 An opt-in [resilient multi-context MCP session](runtime.md#keep-the-connection-open-during-a-load-failure)
 answers `initialize` before its project is loaded. The connection owns one
 load at a time, publishes the binding after it and joins it at shutdown. Go
@@ -52,7 +56,9 @@ files must not be added to MCP without an exception there.
 The status tool and `doctor` share recovery advice keyed by public error code.
 `goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
 [serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
-to one language client, with an ordinary editor connection for each.
+to one language client, with an ordinary editor connection for each. It connects
+again after a restart too and may send a request twice, so it must not route
+requests that change files.
 `integrations/claude-code/goplsd-lsp` is the Claude Code plugin for it, and
 `.claude-plugin/marketplace.json` offers it to `claude plugin install`.
 The local [automatic project launcher](runtime.md#automatic-project-selection)

@@ -340,7 +340,12 @@ func TestPackageLoadDiagnosticRemainsPrivateAndBounded(t *testing.T) {
 	for key, value := range map[string]string{"GOENV": "off", "GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly"} {
 		environment = setEnv(environment, key, value)
 	}
-	_, _, err := validatePackages(t.Context(), fixtureGoExecutable(t), root, environment, nil, "")
+	spec := SessionSpec{Root: root, ModuleRoots: []string{root}, GoExecutable: fixtureGoExecutable(t), Environment: environment}
+	refused, ok := errors.AsType[*contract.Error](DiagnoseWorkspace(t.Context(), t.TempDir(), spec))
+	if !ok {
+		t.Fatal("a project without one complete package was accepted")
+	}
+	err := errors.Unwrap(refused)
 	if err == nil || !strings.Contains(err.Error(), "example.invalid/missing-private-import") {
 		t.Fatal("missing import diagnostic lost", err)
 	}

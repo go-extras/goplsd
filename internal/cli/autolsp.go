@@ -38,6 +38,19 @@ var (
 // a document of the client, and an agent can be talked into editing a file
 // anywhere.
 func (h *editorHost) Locate(ctx context.Context, dir string) (string, error) {
+	root, err := h.locate(ctx, dir)
+	return root, unavailable(err)
+}
+
+// unavailable lets the router wait for a service that restarts.
+func unavailable(err error) error {
+	if errors.Is(err, errNoService) {
+		return errors.Join(lsprouter.ErrUnavailable, err)
+	}
+	return err
+}
+
+func (h *editorHost) locate(ctx context.Context, dir string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -91,7 +104,7 @@ func (h *editorHost) Open(ctx context.Context, root string) (net.Conn, *bufio.Re
 	request.Selection.CWD, request.Selection.Root = root, root
 	conn, reader, reply, err := send(ctx, h.runtimeDir, request)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, unavailable(err)
 	}
 	if reply.Error != nil {
 		return nil, nil, errors.Join(contract.NewError(reply.Error.Code, reply.Error.Identity, nil), closeSocket(conn))
