@@ -12,7 +12,10 @@ import (
 // an equivalent ownership and configuration proof.
 type gitEvidence struct{}
 
-type gitEvidenceCacheEntry struct{}
+type gitEvidenceCacheEntry struct {
+	ready chan struct{}
+	proof *gitEvidence
+}
 
 func (r *Resolver) captureGitEvidence(context.Context, project.Project, string, []Checkout) *gitEvidence {
 	return nil
