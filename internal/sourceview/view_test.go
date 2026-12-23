@@ -2,6 +2,7 @@ package sourceview_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/build"
 	"os"
 	"path/filepath"
@@ -252,4 +253,31 @@ func TestLongSourcesAreNotLeftOutSilently(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(answer.Text, qt.Equals, "No symbols found.\n")
 	c.Assert(answer.CanMiss, qt.Contains, "everything in files that goplsd cannot read or that are larger than 16 MiB")
+}
+
+func TestPackageAboveTheLimitIsNamed(t *testing.T) {
+	c := qt.New(t)
+	files := map[string]string{
+		"go.mod":         "module example.com/app\n",
+		"small/small.go": "package small\n\nfunc Small() {}\n",
+		"main.go":        "package main\n\nimport \"example.com/app/huge\"\n\nfunc main() { huge.F0() }\n",
+	}
+	padding := strings.Repeat("//"+strings.Repeat("x", 1<<20)+"\n", 14)
+	for i := range 5 {
+		files[fmt.Sprintf("huge/f%d.go", i)] = fmt.Sprintf("package huge\n\nfunc F%d() {}\n\n%s", i, padding)
+	}
+	view, root := newView(t, files)
+	text, err := ask(t, view, "go_package_api", map[string]any{"packagePaths": []string{"example.com/app/huge", "example.com/app/small"}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Contains, "func Small()")
+	c.Assert(text, qt.Contains, "Too large to show before the project is loaded: example.com/app/huge.")
+	c.Assert(text, qt.Not(qt.Contains), "Not found")
+	_, err = ask(t, view, "go_package_api", map[string]any{"packagePaths": []string{"example.com/app/huge"}})
+	c.Assert(err, qt.ErrorIs, sourceview.ErrNoAnswer)
+
+	data, err := json.Marshal(map[string]string{"file": filepath.Join(root, "main.go")})
+	c.Assert(err, qt.IsNil)
+	answer, err := view.Call(t.Context(), "go_file_context", data)
+	c.Assert(err, qt.IsNil)
+	c.Assert(answer.CanMiss, qt.Contains, "packages with more than 64 MiB of source files")
 }

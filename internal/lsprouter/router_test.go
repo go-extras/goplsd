@@ -657,6 +657,63 @@ func TestRepeatedRequestNeedsTheSameText(t *testing.T) {
 	})
 }
 
+// A request that waits for the connection has the positions of the text that
+// the client had then.
+func TestQueuedRequestKeepsItsText(t *testing.T) {
+	t.Parallel()
+	roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		h := &fakeHost{roots: roots}
+		client := start(t, h, roots[0])
+		hover := func(id int, name string) {
+			client.request(id, "textDocument/hover", fmt.Sprintf(`{"textDocument":{"uri":%q}}`, watch.PathURI(filepath.Join(roots[0], name))))
+		}
+		names := []string{"same.go", "disk.go", "edited.go", "closed.go", "replaced.go"}
+		for _, name := range names {
+			file := filepath.Join(roots[0], name)
+			save(t, file, "one")
+			client.edit("didOpen", file, "one")
+		}
+		hover(2, "closed.go")
+		hover(3, "replaced.go")
+		synctest.Wait()
+
+		// The client closes a file that it did not change.
+		client.notify("textDocument/didClose", fmt.Sprintf(`{"textDocument":{"uri":%q}}`, watch.PathURI(filepath.Join(roots[0], "closed.go"))))
+		client.notify("textDocument/didClose", fmt.Sprintf(`{"textDocument":{"uri":%q}}`, watch.PathURI(filepath.Join(roots[0], "replaced.go"))))
+		synctest.Wait()
+		h.down(roots[0], ErrUnavailable)
+		c.Assert(h.engine(0).conn.Close(), qt.IsNil)
+		synctest.Wait()
+		hover(4, "same.go")
+		hover(5, "disk.go")
+		hover(6, "edited.go")
+		for _, name := range []string{"disk.go", "edited.go", "replaced.go"} {
+			save(t, filepath.Join(roots[0], name), "two")
+		}
+		client.edit("didChange", filepath.Join(roots[0], "edited.go"), "two")
+		hover(7, "edited.go")
+		h.down(roots[0], nil)
+		time.Sleep(retryDelay)
+		synctest.Wait()
+
+		e := h.engine(1)
+		c.Assert(e.asked(), qt.HasLen, 3)
+		for _, id := range e.asked() {
+			e.write(message{ID: id, Result: json.RawMessage(`"text"`)})
+		}
+		for id, changed := range map[int]bool{2: false, 3: true, 4: false, 5: true, 6: true, 7: false} {
+			want := `"text"`
+			if changed {
+				want = "error: " + errChanged.Error()
+			}
+			c.Check(client.answer(id), qt.Equals, want, qt.Commentf("request %d", id))
+		}
+		client.closed()
+	})
+}
+
 // The search for the project of one file waits for the service. The client can
 // still cancel its other requests and leave.
 func TestLookupDoesNotHoldUpTheClient(t *testing.T) {

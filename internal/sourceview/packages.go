@@ -74,6 +74,7 @@ func (v *View) directory(ctx context.Context, tree *sources, directory string, t
 		if source := v.parse(ctx, tree, file); source != nil {
 			parsed = append(parsed, source)
 			if size += len(source.content); size > maxPackageBytes {
+				tree.large[directory] = true
 				return nil
 			}
 		}
@@ -155,10 +156,14 @@ func (v *View) packageAPI(ctx context.Context, arguments json.RawMessage) (Answe
 		return Answer{}, err
 	}
 	var text strings.Builder
-	var missing []string
+	var missing, large []string
 packages:
 	for _, importPath := range params.PackagePaths {
 		files := v.imported(ctx, tree, importPath)
+		if directory, ok := v.packageDirectory(importPath); ok && tree.large[directory] {
+			large = append(large, importPath)
+			continue
+		}
 		if len(files) == 0 {
 			missing = append(missing, importPath)
 			continue
@@ -181,6 +186,9 @@ packages:
 	}
 	if len(missing) != 0 {
 		fmt.Fprintf(&text, "Not found in the source files of the workspace: %s.\n", strings.Join(missing, ", "))
+	}
+	if len(large) != 0 {
+		fmt.Fprintf(&text, "Too large to show before the project is loaded: %s.\n", strings.Join(large, ", "))
 	}
 	return Answer{Text: text.String(), CanMiss: tree.canMiss("packages outside the workspace, such as dependencies and the standard library, and generated cgo files")}, nil
 }

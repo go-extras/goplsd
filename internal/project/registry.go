@@ -102,11 +102,22 @@ func (r *Registry) Add(ctx context.Context, config Config) (result Project, err 
 }
 
 // List returns detached records; unavailable roots retain their registrations.
-func (r *Registry) List(ctx context.Context) (result []Project, err error) {
+func (r *Registry) List(ctx context.Context) ([]Project, error) {
+	result, err := r.Registrations(ctx)
+	// A root on a volume that does not answer must not hold the lock.
+	for i := range result {
+		result[i].Available = available(result[i].ResolvedRoot)
+	}
+	return result, err
+}
+
+// Registrations returns the records without a look at their roots. It does not
+// tell which ones are available.
+func (r *Registry) Registrations(ctx context.Context) (result []Project, err error) {
 	result = []Project{}
 	err = r.transaction(ctx, func(state *diskState) (bool, error) {
 		for _, entry := range state.Projects {
-			result = append(result, snapshot(entry))
+			result = append(result, record(entry))
 		}
 		sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 		return false, nil
@@ -367,10 +378,20 @@ func (r *Registry) writeState(root *os.Root, state diskState) (published bool, e
 }
 
 func snapshot(entry diskProject) Project {
+	p := record(entry)
+	p.Available = available(p.ResolvedRoot)
+	return p
+}
+
+func record(entry diskProject) Project {
 	// The entire state belongs to this operation, so maps/slices are already
 	// detached from other callers and from future reads of the persistent file.
-	info, err := os.Stat(entry.ResolvedRoot)
-	return Project{Config: entry.Config, ID: entry.ID, ResolvedRoot: entry.ResolvedRoot, Revision: entry.Revision, Available: err == nil && info.IsDir()}
+	return Project{Config: entry.Config, ID: entry.ID, ResolvedRoot: entry.ResolvedRoot, Revision: entry.Revision}
+}
+
+func available(root string) bool {
+	info, err := os.Stat(root) // #nosec G703 -- Only looks whether a directory that the user has registered exists.
+	return err == nil && info.IsDir()
 }
 
 func registryError(code contract.Code, cause error) error {

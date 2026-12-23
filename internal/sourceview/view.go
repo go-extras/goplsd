@@ -92,6 +92,7 @@ func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage)
 type sources struct {
 	*watch.GoTree
 	unread atomic.Bool
+	large  map[string]bool // directories of packages above maxPackageBytes
 }
 
 // read returns false for a file that cannot be read. A file that disappears or
@@ -110,6 +111,9 @@ func (s *sources) canMiss(text string) string {
 	if s.unread.Load() {
 		text += ", and everything in files that goplsd cannot read or that are larger than 16 MiB"
 	}
+	if len(s.large) != 0 {
+		text += ", and packages with more than 64 MiB of source files"
+	}
 	return text
 }
 
@@ -119,7 +123,7 @@ func (v *View) files(ctx context.Context) (*sources, error) {
 		options.Roots = append(options.Roots, module.Directory)
 	}
 	tree, err := watch.ListGoFiles(ctx, options)
-	return &sources{GoTree: tree}, err
+	return &sources{GoTree: tree, large: make(map[string]bool)}, err
 }
 
 // importPath returns the path of the package in a directory of the workspace.
