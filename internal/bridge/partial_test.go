@@ -80,6 +80,9 @@ func TestLoadThatWaitsForAccess(t *testing.T) {
 
 		// The reason stays the same after a load that ran out of time.
 		time.Sleep(20 * time.Minute)
+		status := attachmentStatus(t, client, false)
+		c.Assert(status.State, qt.Equals, stateDegraded)
+		c.Assert(status.NextStep, qt.Contains, want)
 		_, text = callFailure(t, client, "go_rename_symbol")
 		c.Assert(text, qt.Contains, want)
 

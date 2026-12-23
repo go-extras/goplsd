@@ -208,6 +208,9 @@ func buildView(raw json.RawMessage, includePaths bool) (*View, error) {
 	if s.SchemaVersion != service.ProtocolVersion || s.SampledAt.IsZero() {
 		return nil, errOldService
 	}
+	if s.Access != nil && !includePaths {
+		*s.Access = s.Access.WithoutPaths()
+	}
 	v := &View{SampledAt: s.SampledAt, StartedAt: s.StartedAt, GoHeap: s.Runtime.HeapLiveBytes, System: s.System,
 		Projects: []Project{}, Contexts: []Context{}, Clients: []Client{}, Warnings: []Warning{}}
 	names := make(map[string]string, len(s.Projects))

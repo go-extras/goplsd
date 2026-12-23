@@ -338,7 +338,14 @@ func (c *connection) blockedAccess(ctx context.Context) error {
 	if !ok || !slow || !target.selected() {
 		return nil
 	}
-	return router.Access(ctx, target)
+	err := router.Access(ctx, target)
+	if err == nil {
+		return nil
+	}
+	if _, _, blocked := safeFailure(err).BlockedAccess(); !blocked {
+		return nil // The check did not finish, so it tells nothing about the load.
+	}
+	return err
 }
 
 // workspaceBinding returns the default workspace for a call of a Go tool. It waits
@@ -467,15 +474,15 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 	case stateLoading:
 		status.ElapsedMillis = time.Since(started).Milliseconds()
 		status.NextStep = "Call the Go tool that you need. It waits for the project."
-		if status.ElapsedMillis > partialWait.Milliseconds() {
-			if err := c.blockedAccess(ctx); err != nil {
-				status.NextStep = safeFailure(err).Message
-			}
-		}
 	case stateInactive:
 		status.NextStep = "No default workspace. Use goplsd_contexts and goplsd_dispatch or launch with --root."
 	default:
 		status.Incomplete = Incomplete(binding)
+	}
+	if status.State == stateDegraded || status.ElapsedMillis > partialWait.Milliseconds() {
+		if err := c.blockedAccess(ctx); err != nil {
+			status.NextStep = safeFailure(err).Message
+		}
 	}
 	data, err := json.Marshal(status)
 	if err != nil {

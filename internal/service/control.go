@@ -251,6 +251,9 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 		result.Manager = result.Manager.WithoutPaths()
 	}
 	if err := s.Access(ctx, bridge.Selection{}); err != nil {
+		if ctx.Err() != nil {
+			return Status{}, err
+		}
 		result.Access = failureData(err)
 		if redacted {
 			without := result.Access.WithoutPaths()

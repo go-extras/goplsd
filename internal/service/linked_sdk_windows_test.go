@@ -12,6 +12,7 @@ import (
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 func linkSDK(t *testing.T, kind, link, sdk string) {
@@ -84,7 +85,7 @@ func TestLinkedGoSDK(t *testing.T) {
 			c.Assert(again.Profile.ShardKey, qt.Not(qt.Equals), resolved.Profile.ShardKey)
 			c.Assert(again.ID, qt.Not(qt.Equals), resolved.ID)
 
-			c.Assert(os.Remove(replacement), qt.IsNil)
+			c.Assert(testdir.Remove(replacement), qt.IsNil) // It has just run.
 			_, err = s.AttachInitialization(t.Context(), bridge.Selection{Root: root, Indexed: true}, "broken")
 			failure, ok := errors.AsType[*contract.Error](err)
 			c.Assert(ok, qt.IsTrue)
