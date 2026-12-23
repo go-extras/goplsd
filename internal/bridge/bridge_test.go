@@ -739,7 +739,8 @@ func TestTransportDeliveryPin(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var releases atomic.Int32
-			c.Assert(wire.pin(request, ctx, func() { releases.Add(1) }), qt.IsNil)
+			var delivered atomic.Bool
+			c.Assert(wire.pin(request, ctx, func(sent bool) { releases.Add(1); delivered.Store(sent) }), qt.IsNil)
 			written := make(chan error, 1)
 			go func() {
 				written <- wire.Write(t.Context(), &jsonrpc.Response{ID: incoming.ID, Result: json.RawMessage(`{"tools":[]}`)})
@@ -766,6 +767,7 @@ func TestTransportDeliveryPin(t *testing.T) {
 				c.Assert(<-written, qt.IsNil)
 			}
 			c.Assert(releases.Load(), qt.Equals, int32(1))
+			c.Assert(delivered.Load(), qt.Equals, !test.cancel)
 			c.Assert(wire.Close(), qt.IsNil)
 			c.Assert(releases.Load(), qt.Equals, int32(1))
 		})
