@@ -413,19 +413,21 @@ func (c *connection) reattach(ctx context.Context, stale Binding, params *mcp.Ca
 
 // catalogLocked lists the Go tools without asking the engine. The catalog
 // stays complete while the project loads and after a failure, so a client that
-// reads it once can use the tools later.
+// reads it once can use the tools later. Without a project of its own, a
+// connection has only the tools that take a path.
 func (c *connection) catalogLocked() []*mcp.Tool {
-	if c.workspace.State == stateInactive {
-		return nil
-	}
 	tools := c.native
 	if tools == nil {
 		tools = nativeTools()
 	}
 	// An agent would only waste a call on a tool that is always refused.
-	return slices.DeleteFunc(slices.Clone(tools), func(tool *mcp.Tool) bool {
+	tools = slices.DeleteFunc(slices.Clone(tools), func(tool *mcp.Tool) bool {
 		return editguard.NativeAudit()[tool.Name] == editguard.DeniedSubprocess
 	})
+	if c.workspace.State == stateInactive {
+		return withPath(tools)
+	}
+	return tools
 }
 
 func (c *connection) resilientTools(ctx context.Context) []*mcp.Tool {
@@ -439,11 +441,12 @@ func (c *connection) resilientTools(ctx context.Context) []*mcp.Tool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.listed = true
+	tools := c.catalogLocked()
 	if c.workspace.State == stateLoading && c.lookup == nil && !c.target.selected() {
 		// The launcher found no project, and the load is about to say so.
-		return nil
+		tools = withPath(tools)
 	}
-	return withDir(c.catalogLocked(), c.target.Root)
+	return withDir(tools, c.target.Root)
 }
 
 func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (*mcp.CallToolResult, error) {

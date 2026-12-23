@@ -76,6 +76,8 @@ type Choice struct {
 	ProjectID string `json:"projectId"`
 	Root      string `json:"root"`
 	Profile   string `json:"profile"`
+	// Default marks the profile that the project uses without a selection.
+	Default bool `json:"-"`
 }
 
 // SelectionError includes explicit choices without choosing an arbitrary root.
@@ -129,7 +131,7 @@ type connection struct {
 	listed      bool        // the client has a catalog
 
 	// Report the first temporary lease cleanup timeout on shutdown.
-	leaseTimeout error
+	releaseErr error // of a lease that ended in the background
 
 	// The gaps that this client was told about in full, by context.
 	explained map[string]*contract.Incomplete
@@ -374,14 +376,15 @@ func (c *connection) release() error {
 		c.mu.Lock()
 	}
 	binding := c.binding
-	timeout := c.leaseTimeout
 	c.binding = nil
 	c.mu.Unlock()
-	timeout = errors.Join(timeout, c.releaseVisits())
+	failure := c.releaseVisits()
 	if binding != nil {
-		return errors.Join(timeout, binding.Release())
+		failure = errors.Join(failure, binding.Release())
 	}
-	return timeout
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return errors.Join(c.releaseErr, failure)
 }
 
 // releaseTemporary only owns this call's lease. An unresponsive tool can
@@ -396,14 +399,19 @@ func (c *connection) releaseTemporary(b Binding) {
 
 func (c *connection) leaseFailed(err error) {
 	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeTimeout {
-		c.mu.Lock()
-		if c.leaseTimeout == nil {
-			c.leaseTimeout = err
-		}
-		c.mu.Unlock()
+		c.reportAtRelease(err)
 		return
 	}
 	c.setFailure(err)
+}
+
+// reportAtRelease keeps the first failure for the end of the connection.
+func (c *connection) reportAtRelease(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.releaseErr == nil {
+		c.releaseErr = err
+	}
 }
 
 func (c *connection) setFailure(err error) {
@@ -431,9 +439,13 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 	var err error
 	var temporary Binding
 	forget := func() {}
+	var leave func() // ends the use of another project
 	defer func() {
 		if temporary != nil {
 			c.releaseTemporary(temporary)
+		}
+		if leave != nil {
+			leave()
 		}
 	}()
 	defer func() {
@@ -481,12 +493,11 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		broker := c.selection.Multi && slices.Contains([]string{SearchTool, "goplsd_contexts", "goplsd_dispatch", workspaceStatusToolName}, params.Name)
 		var answer *mcp.CallToolResult
 		serving := c
+		asked := params
 		if c.selection.Resilient && !broker {
-			var done func()
-			if serving, params, done, err = c.projectOf(ctx, params); err != nil {
+			if serving, params, leave, err = c.projectOf(ctx, asked); err != nil {
 				return toolFailure(method, err)
 			}
-			defer done()
 			if binding, answer, err = serving.workspaceOrSource(ctx, params, minimum); err != nil {
 				return toolFailure(method, err)
 			}
@@ -506,7 +517,9 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
 			result, meta, temporary, err = callNative(ctx, binding, call, minimum)
 			if c.selection.Resilient && isStale(err) {
-				binding, answer, err = serving.reattach(ctx, binding, params, minimum)
+				if serving, leave, err = c.projectAgain(ctx, asked, serving, leave); err == nil {
+					binding, answer, err = serving.reattach(ctx, binding, params, minimum)
+				}
 				switch {
 				case answer != nil:
 					result, meta = answer, manager.Metadata{}
@@ -557,7 +570,8 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			err = pinErr
 			return toolFailure(method, err)
 		}
-		leased := temporary
+		// The writer needs the lease, so the visit goes on until then.
+		leased, left := temporary, leave
 		finish := func(sent bool) {
 			if !sent {
 				forget()
@@ -566,13 +580,16 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			if leased != nil {
 				c.releaseTemporary(leased)
 			}
+			if left != nil {
+				left()
+			}
 		}
 		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
 			forget()
 			release()
 			return toolFailure(method, err)
 		}
-		temporary = nil
+		temporary, leave = nil, nil
 	}
 	return result, nil
 }

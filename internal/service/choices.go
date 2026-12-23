@@ -56,7 +56,7 @@ func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, er
 				failed[i] = err
 				return ctx.Err() // One broken profile must not hide the others.
 			}
-			found[i] = &bridge.Choice{ContextID: resolved.ID, ProjectID: target.project.ID, Root: resolved.Root, Profile: target.profile}
+			found[i] = &bridge.Choice{ContextID: resolved.ID, ProjectID: target.project.ID, Root: resolved.Root, Profile: target.profile, Default: target.profile == target.project.DefaultProfile}
 			return s.remember(resolved)
 		})
 	}
@@ -303,7 +303,7 @@ func (s *Service) Projects(ctx context.Context) ([]bridge.Project, error) {
 				if err := s.remember(resolved); err != nil {
 					return err
 				}
-				projects[i].Contexts = append(projects[i].Contexts, bridge.Choice{ContextID: resolved.ID, ProjectID: p.ID, Root: resolved.Root, Profile: profile})
+				projects[i].Contexts = append(projects[i].Contexts, bridge.Choice{ContextID: resolved.ID, ProjectID: p.ID, Root: resolved.Root, Profile: profile, Default: profile == p.DefaultProfile})
 			}
 			return ctx.Err()
 		})

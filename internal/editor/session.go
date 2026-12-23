@@ -405,6 +405,9 @@ func (s *session) pollInterval(ctx context.Context) error {
 // resting tells whether the periodic observation can wait because the editor
 // has been silent for a while. Otherwise it records that one starts now.
 func (s *session) resting(now time.Time) bool {
+	if s.buildInputs == nil {
+		return false // The requests to a separate gopls do not check the files.
+	}
 	interval := s.registry.limits.PollInterval
 	s.mu.Lock()
 	pause := watch.IdlePause(now.Sub(s.heard), interval)

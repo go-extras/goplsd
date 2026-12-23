@@ -1093,10 +1093,13 @@ resource error. It does not claim a per-context RSS estimate. Polling cost grows
 with watched source size; benchmark-driven optimization belongs to M3.
 
 A native context or an editor session that nobody uses is polled less often.
-After ten seconds without a request or an editor message the time between two
-polls grows from `--poll-interval` to at most 30 seconds. A request checks the
-files itself, so it sees every saved change at once. Only `status` and the
-diagnostics of a silent editor can lag behind the disk by that time.
+The time between two polls is a tenth of the time since the last request or
+editor message, but at least `--poll-interval` and at most 30 seconds. A longer
+`--poll-interval` stays as it is. A request checks the files itself, so it sees
+every saved change at once. Only `status` and the diagnostics of a silent editor
+can lag behind the disk by that time. An editor session on a separate gopls
+(`--backend`) is always polled at `--poll-interval`, because its requests do not
+check the files.
 
 Backend failure invalidates its epoch. Recovery is bounded and reconstructs
 from saved files and explicit profiles. Requests are not automatically replayed.

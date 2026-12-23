@@ -394,6 +394,10 @@ func TestEditorPollRestsWhileTheEditorIsSilent(t *testing.T) {
 		}
 		return n
 	}
+	// Requests to a separate gopls depend on the polls.
+	c.Assert(polls(300, 300), qt.Equals, 300)
+	s.buildInputs = &editorBuildInputs{}
+	s.observed = time.Time{}
 	c.Assert(polls(1, 10), qt.Equals, 10)
 	polls(11, 289)
 	c.Assert(polls(300, 300), qt.Equals, 10)

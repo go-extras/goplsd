@@ -3,7 +3,9 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
@@ -24,6 +27,7 @@ type checkoutRouter struct {
 	*sourceRouter
 	roots   []string // the registered projects, innermost first
 	shared  map[string]string
+	choices []Choice // of every project, if set
 	lookups []string
 	loads   []string
 	load    func(ctx context.Context, name string) error
@@ -61,7 +65,10 @@ func (r *checkoutRouter) Choices(_ context.Context, path string) ([]Choice, erro
 				root = owner
 			}
 			name := filepath.Base(root)
-			return []Choice{{ContextID: name, Root: root, Profile: "default"}, {ContextID: name + "-linux", Root: root, Profile: "linux"}}, nil
+			if r.choices != nil {
+				return r.choices, nil
+			}
+			return []Choice{{ContextID: name, Root: root, Profile: "default", Default: true}, {ContextID: name + "-linux", Root: root, Profile: "linux"}}, nil
 		}
 	}
 	return nil, contract.NewContextPathError(true)
@@ -143,9 +150,11 @@ func TestFileSelectsItsProject(t *testing.T) {
 		}
 		// Each directory needs one lookup, and each project one load.
 		c.Assert(router.lookups, qt.HasLen, 4)
-		c.Assert(router.loads, qt.DeepEquals, []string{"main", "tree", "other", "nested"})
+		c.Assert(router.loads, qt.DeepEquals, []string{"main", "treedefault", "otherdefault", "nesteddefault"})
 
 		mixed := map[string]any{"files": []string{filepath.Join(tree, "a.go"), filepath.Join(mainRoot, "b.go")}}
+		c.Check(answer(t, client, "go_diagnostics", mixed), qt.Contains, "Make one call for each of them")
+		mixed = map[string]any{"files": []string{filepath.Join(tree, "a.go"), "b.go"}}
 		c.Check(answer(t, client, "go_diagnostics", mixed), qt.Contains, "Make one call for each of them")
 		c.Check(answer(t, client, "go_file_context", file(base)), qt.Contains, "no registered Go project contains this path")
 		closeClient()
@@ -166,9 +175,193 @@ func TestDirSelectsAProject(t *testing.T) {
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": roots[0]}), qt.Equals, `main {"query":"x"}`)
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": ""}), qt.Equals, `main {"query":"x"}`)
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x", "dir": "pkg"}), qt.Contains, "absolute path")
+		// A relative path belongs to the project of dir.
+		c.Check(answer(t, client, "go_diagnostics", map[string]any{"files": []string{"x.go"}, "dir": roots[1]}), qt.Equals, `other {"files":["x.go"]}`)
 		// The other project uses the build profile of this session.
 		c.Assert(router.loads, qt.DeepEquals, []string{"mainlinux", "otherlinux"})
 	})
+}
+
+// Two profiles of a project can put one directory into different roots.
+func TestProfileSelectsTheRoot(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main", "main/sub", "other", "other/sub")
+	mainRoot, mainSub, other, otherSub := roots[0], roots[1], roots[2], roots[3]
+	for _, test := range []struct {
+		name, profile, dir string
+		choices            []Choice
+		load               string // of the other project
+	}{
+		{"same profile", "off", otherSub, []Choice{{Root: other, Profile: "default", Default: true}, {Root: otherSub, Profile: "off"}}, "suboff"},
+		{"default profile", "", otherSub, []Choice{{Root: other, Profile: "a"}, {Root: otherSub, Profile: "b", Default: true}}, "subb"},
+		{"no such profile", "x", otherSub, []Choice{{Root: other, Profile: "a"}, {Root: otherSub, Profile: "b", Default: true}}, "subb"},
+		{"default does not work", "", otherSub, []Choice{{Root: otherSub, Profile: "a"}}, "suba"},
+		{"own root with another profile", "off", mainSub, []Choice{{Root: mainRoot, Profile: "default", Default: true}, {Root: mainSub, Profile: "off"}}, "suboff"},
+		{"own root", "off", mainSub, []Choice{{Root: mainRoot, Profile: "off"}, {Root: mainSub, Profile: "default", Default: true}}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			router := newCheckoutRouter(mainSub, mainRoot, other)
+			router.choices = test.choices
+			client, closeClient := resilientClientOf(t, router, Selection{Root: mainRoot, Profile: test.profile})
+			defer closeClient()
+			answer(t, client, "go_search", map[string]any{"query": "x", "dir": test.dir})
+			want := []string{"main" + test.profile}
+			if test.load != "" {
+				want = append(want, test.load)
+			}
+			c.Assert(router.loads, qt.DeepEquals, want)
+		})
+	}
+}
+
+// The service retires a context when its registration changes. The answer then
+// comes from the profile that belongs to the path now.
+func TestChangedRegistrationSelectsTheProfileAgain(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	_, roots := checkouts(t, "main", "other")
+	router := newCheckoutRouter(roots...)
+	router.choices = []Choice{{Root: roots[1], Profile: "default", Default: true}}
+	client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0], Profile: "linux"})
+	defer closeClient()
+	ask := map[string]any{"query": "x", "dir": roots[1]}
+	c.Assert(answer(t, client, "go_search", ask), qt.Contains, "other {")
+
+	router.mu.Lock()
+	router.choices = append(router.choices, Choice{Root: roots[1], Profile: "linux"})
+	router.mu.Unlock()
+	call, retired := router.onCall, false
+	router.onCall = func(ctx context.Context, b *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+		if !retired {
+			retired = true
+			return nil, contract.NewError(contract.CodeStaleGeneration, b.metadata().Identity, nil)
+		}
+		return call(ctx, b, params)
+	}
+	c.Assert(answer(t, client, "go_search", ask), qt.Contains, "other {")
+	c.Assert(router.loads, qt.DeepEquals, []string{"mainlinux", "otherdefault", "otherlinux"})
+}
+
+// visiting returns a connection without a client, and the peer of its wire.
+func visiting(t *testing.T, router Router, root string) (*connection, net.Conn) {
+	t.Helper()
+	left, right := net.Pipe()
+	wire := NewTransport(left, nil)
+	lifetime, cancel := context.WithCancel(t.Context())
+	c := &connection{router: router, wire: wire, lifetime: lifetime, ready: make(chan struct{}), located: make(chan struct{}),
+		selection: Selection{Root: root, Multi: true, Resilient: true}, initializationTimeout: time.Minute}
+	close(c.ready)
+	c.startResilient()
+	t.Cleanup(func() {
+		cancel()
+		qt.New(t).Check(wire.Close(), qt.IsNil)
+		qt.New(t).Check(right.Close(), qt.IsNil)
+	})
+	return c, right
+}
+
+func TestVisitLastsUntilTheAnswerIsWritten(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	_, roots := checkouts(t, "main", "other")
+	conn, peer := visiting(t, newCheckoutRouter(roots...), roots[0])
+	arguments, err := json.Marshal(map[string]string{"file": filepath.Join(roots[1], "x.go")})
+	c.Assert(err, qt.IsNil)
+	params := &mcp.CallToolParamsRaw{Name: "go_file_context", Arguments: arguments}
+	frame := readRequest(t, conn.wire, peer, `{"jsonrpc":"2.0","id":"1","method":"tools/call","params":{"name":"go_file_context"}}`)
+	extra, ok := frame.Extra.(*mcp.RequestExtra)
+	c.Assert(ok, qt.IsTrue)
+	calls := func() int {
+		conn.mu.Lock()
+		defer conn.mu.Unlock()
+		return conn.visits[visitKey{roots[1], "default"}].calls
+	}
+	_, err = conn.tools(t.Context(), "tools/call", &mcp.ServerRequest[*mcp.CallToolParamsRaw]{Extra: extra, Params: params})
+	c.Assert(err, qt.IsNil)
+	c.Assert(calls(), qt.Equals, 1)
+
+	id, err := jsonrpc.MakeID("1")
+	c.Assert(err, qt.IsNil)
+	written := make(chan error, 1)
+	go func() {
+		written <- conn.wire.Write(t.Context(), &jsonrpc.Response{ID: id, Result: json.RawMessage(`{}`)})
+	}()
+	_, err = peer.Read(make([]byte, 1<<10))
+	c.Assert(err, qt.IsNil)
+	c.Assert(<-written, qt.IsNil)
+	c.Assert(calls(), qt.Equals, 0)
+	c.Assert(conn.release(), qt.IsNil)
+}
+
+func TestTimerOfAnEarlierCallDoesNotEndAVisit(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	_, roots := checkouts(t, "main", "other")
+	conn, _ := visiting(t, newCheckoutRouter(roots...), roots[0])
+	target := visitKey{root: roots[1]}
+	call := func() (*visit, *time.Timer) {
+		_, leave, err := conn.enter(target)
+		c.Assert(err, qt.IsNil)
+		leave()
+		conn.mu.Lock()
+		defer conn.mu.Unlock()
+		return conn.visits[target], conn.visits[target].idle
+	}
+	v, first := call()
+	same, second := call()
+	c.Assert(same, qt.Equals, v)
+	conn.expire(target, v, &first)
+	c.Assert(conn.visits[target], qt.Equals, v)
+	conn.expire(target, v, &second)
+	c.Assert(conn.visits, qt.HasLen, 0)
+	c.Assert(conn.release(), qt.IsNil)
+}
+
+type unreleasable struct {
+	Binding
+	err error
+}
+
+func (b unreleasable) Release() error { return errors.Join(b.err, b.Binding.Release()) }
+
+type unreleasableRouter struct {
+	*checkoutRouter
+	err error
+}
+
+func (r unreleasableRouter) AttachInitialization(ctx context.Context, selection Selection, clientID string) (Binding, error) {
+	b, err := r.checkoutRouter.AttachInitialization(ctx, selection, clientID)
+	if err != nil || filepath.Base(selection.Root) == "main" {
+		return b, err
+	}
+	return unreleasable{b, r.err}, nil
+}
+
+// The connection reports such a failure when it ends. Until then its other
+// projects answer.
+func TestFailedReleaseOfAVisitStaysThere(t *testing.T) {
+	t.Parallel()
+	for _, code := range []contract.Code{contract.CodeTimeout, contract.CodeBackendFailure} {
+		t.Run(string(code), func(t *testing.T) {
+			c := qt.New(t)
+			_, roots := checkouts(t, "main", "other")
+			failure := contract.NewError(code, contract.Identity{}, nil)
+			conn, _ := visiting(t, unreleasableRouter{newCheckoutRouter(roots...), failure}, roots[0])
+			target := visitKey{root: roots[1]}
+			other, leave, err := conn.enter(target)
+			c.Assert(err, qt.IsNil)
+			_, _, err = other.workspaceOrSource(t.Context(), &mcp.CallToolParamsRaw{Name: "go_search"}, 0)
+			c.Assert(err, qt.IsNil)
+			leave()
+			conn.mu.Lock()
+			conn.endLocked(target, conn.visits[target])
+			conn.mu.Unlock()
+			// The visit can still be ending when the connection does.
+			c.Assert(conn.release(), qt.ErrorIs, failure)
+			c.Assert(conn.err, qt.IsNil)
+		})
+	}
 }
 
 // Such a call must not load the project first.

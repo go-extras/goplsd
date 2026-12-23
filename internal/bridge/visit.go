@@ -41,7 +41,7 @@ var fileTools = []string{"go_file_context", "go_symbol_references", "go_rename_s
 type visit struct {
 	*connection
 	cancel context.CancelFunc
-	calls  int // running
+	calls  int // running, or with an answer that is not written yet
 	last   time.Time
 	idle   *time.Timer
 }
@@ -57,47 +57,52 @@ type place struct {
 	Dir      string   `json:"dir"`
 }
 
-// placesOf returns the absolute paths in the arguments of a call. It also
-// returns the call without a dir that only this package understands.
-func placesOf(params *mcp.CallToolParamsRaw) ([]string, *mcp.CallToolParamsRaw, error) {
+// placesOf returns the absolute paths in the arguments of a call, and whether
+// the call also has a path that is relative to the connection's own project.
+// It returns the call without a dir that only this package understands.
+func placesOf(params *mcp.CallToolParamsRaw) (paths []string, relative bool, call *mcp.CallToolParamsRaw, err error) {
 	var named place
 	if json.Unmarshal(params.Arguments, &named) != nil {
-		return nil, params, nil // The engine explains wrong arguments.
+		return nil, false, params, nil // The engine explains wrong arguments.
 	}
 	if slices.Contains(fileTools, params.Name) {
 		// The project would load only to say the same.
 		if info, err := os.Stat(absolutePath(named.File)); err == nil && (info.IsDir() || filepath.Ext(named.File) != ".go") {
-			return nil, nil, contract.NewNotGoFileError(info.IsDir())
+			return nil, false, nil, contract.NewNotGoFileError(info.IsDir())
 		}
 	}
 	candidates := append(slices.Clone(named.Files), named.File, named.FromFile)
 	if slices.Contains(dirTools, params.Name) {
 		var arguments map[string]json.RawMessage
 		if err := json.Unmarshal(params.Arguments, &arguments); err != nil {
-			return nil, params, nil //nolint:nilerr // As above.
+			return nil, false, params, nil //nolint:nilerr // As above.
 		}
 		if _, ok := arguments["dir"]; ok {
 			if named.Dir != "" && absolutePath(named.Dir) == "" {
-				return nil, nil, contract.NewContextPathError(false)
+				return nil, false, nil, contract.NewContextPathError(false)
 			}
 			delete(arguments, "dir")
 			data, err := json.Marshal(arguments)
 			if err != nil {
-				return nil, nil, err
+				return nil, false, nil, err
 			}
 			rest := *params
 			rest.Arguments = data
 			params = &rest
 		}
 	}
-	var paths []string
-	for _, candidate := range append(candidates, named.Dir) {
-		// A relative path belongs to the project that serves the call.
+	for _, candidate := range candidates {
 		if path := absolutePath(candidate); path != "" {
 			paths = append(paths, path)
+		} else if candidate != "" {
+			relative = true
 		}
 	}
-	return paths, params, nil
+	if dir := absolutePath(named.Dir); dir != "" {
+		// The other paths can be relative to the project that dir selects.
+		paths, relative = append(paths, dir), false
+	}
+	return paths, relative, params, nil
 }
 
 // absolutePath returns "" for any other value.
@@ -118,7 +123,7 @@ func absolutePath(value string) string {
 // projectOf returns the state of the project that a call is about: this
 // connection, or a visit. The caller calls done after it has the answer.
 func (c *connection) projectOf(ctx context.Context, params *mcp.CallToolParamsRaw) (serving *connection, call *mcp.CallToolParamsRaw, done func(), err error) {
-	paths, call, err := placesOf(params)
+	paths, relative, call, err := placesOf(params)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -136,8 +141,38 @@ func (c *connection) projectOf(ctx context.Context, params *mcp.CallToolParamsRa
 	if target.root == "" {
 		return c, call, func() {}, nil
 	}
+	if relative {
+		return nil, nil, nil, contract.NewSeveralProjectsError()
+	}
 	serving, done, err = c.enter(target)
 	return serving, call, done, err
+}
+
+// projectAgain repeats projectOf for a call whose workspace the service has
+// retired. The registration of a visited project can have changed, and with it
+// the root and the profile that belong to the path.
+func (c *connection) projectAgain(ctx context.Context, params *mcp.CallToolParamsRaw, serving *connection, done func()) (*connection, func(), error) {
+	if serving == c {
+		return serving, done, nil
+	}
+	c.mu.Lock()
+	for target, v := range c.visits {
+		if v.connection == serving {
+			c.forgetLocked(target)
+		}
+	}
+	c.mu.Unlock()
+	again, _, left, err := c.projectOf(ctx, params)
+	if err != nil {
+		return serving, done, err
+	}
+	done()
+	return again, left, nil
+}
+
+// forgetLocked makes the next call look up the paths of a visit again.
+func (c *connection) forgetLocked(target visitKey) {
+	maps.DeleteFunc(c.places, func(_ string, known visitKey) bool { return known == target })
 }
 
 // visitOf finds the project with a path. The empty key is the project of the
@@ -178,15 +213,10 @@ func (c *connection) visitOf(ctx context.Context, path string) (visitKey, error)
 		}
 		return visitKey{}, err
 	}
-	found := visitKey{root: choices[0].Root}
-	for _, choice := range choices {
-		if choice.Root == root || own.ContextID != "" && choice.ContextID == own.ContextID {
-			found = visitKey{}
-			break
-		}
-		if own.Profile != "" && choice.Profile == own.Profile {
-			found.profile = own.Profile
-		}
+	chosen := bestChoice(choices, own)
+	found := visitKey{root: chosen.Root, profile: chosen.Profile}
+	if chosen.Root == root || own.ContextID != "" && chosen.ContextID == own.ContextID {
+		found = visitKey{}
 	}
 	c.mu.Lock()
 	if c.places == nil {
@@ -195,6 +225,22 @@ func (c *connection) visitOf(ctx context.Context, path string) (visitKey, error)
 	c.places[unit] = found
 	c.mu.Unlock()
 	return found, nil
+}
+
+// bestChoice returns the context of a path that is most like the connection's
+// own: that context itself, the one with the same profile, or the one that the
+// project uses by default. Profiles can put one module into different roots.
+func bestChoice(choices []Choice, own Selection) Choice {
+	for _, fits := range []func(Choice) bool{
+		func(choice Choice) bool { return own.ContextID != "" && choice.ContextID == own.ContextID },
+		func(choice Choice) bool { return own.Profile != "" && choice.Profile == own.Profile },
+		func(choice Choice) bool { return choice.Default },
+	} {
+		if i := slices.IndexFunc(choices, fits); i >= 0 {
+			return choices[i]
+		}
+	}
+	return choices[0]
 }
 
 // awaitTarget waits until the launcher has selected the project.
@@ -250,6 +296,7 @@ func (c *connection) enter(target visitKey) (*connection, func(), error) {
 	}
 	if v.idle != nil {
 		v.idle.Stop()
+		v.idle = nil // Its function can already wait for the lock.
 	}
 	v.calls++
 	return v.connection, func() { c.leave(target, v) }, nil
@@ -267,18 +314,23 @@ func (c *connection) leave(target visitKey, v *visit) {
 	failed, broken := v.condition()
 	if failed {
 		// The next call looks for the project again. It can have moved.
-		maps.DeleteFunc(c.places, func(_ string, known visitKey) bool { return known == target })
+		c.forgetLocked(target)
 	}
 	if broken {
 		wait = 0 // The next call starts again.
 	}
-	v.idle = time.AfterFunc(wait, func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if v.calls == 0 && c.visits[target] == v {
-			c.endLocked(target, v)
-		}
-	})
+	var idle *time.Timer
+	idle = time.AfterFunc(wait, func() { c.expire(target, v, &idle) })
+	v.idle = idle
+}
+
+// expire ends a visit unless a call has used it after the timer started.
+func (c *connection) expire(target visitKey, v *visit, idle **time.Timer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if v.idle == *idle && c.visits[target] == v {
+		c.endLocked(target, v)
+	}
 }
 
 // condition reports a failure, and whether a new load does not repair it.
@@ -317,7 +369,8 @@ func (c *connection) endLocked(target visitKey, v *visit) {
 	c.ending.Go(func() {
 		v.cancel()
 		if err := v.release(); err != nil {
-			c.leaseFailed(err)
+			// The other projects of the connection still work.
+			c.reportAtRelease(err)
 		}
 	})
 }
@@ -338,6 +391,13 @@ func (c *connection) releaseVisits() error {
 	}
 	c.ending.Wait()
 	return errors.Join(failures...)
+}
+
+// withPath returns the tools that can answer for a path.
+func withPath(tools []*mcp.Tool) []*mcp.Tool {
+	return slices.DeleteFunc(slices.Clone(tools), func(tool *mcp.Tool) bool {
+		return !slices.Contains(dirTools, tool.Name) && !slices.Contains(fileTools, tool.Name)
+	})
 }
 
 // withDir adds the argument dir to the tools that have no file. A client that

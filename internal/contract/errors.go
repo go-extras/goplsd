@@ -255,7 +255,7 @@ func NewNotListedError(identity Identity, cause error) *Error {
 // NewOutsideProjectError refuses a file outside the project of a tool call.
 func NewOutsideProjectError(identity Identity, cause error) *Error {
 	err := NewError(CodePermissionDenied, identity, cause)
-	err.failure.Message = "the file is outside this Go project. For a file of another registered project, pass its absolute path, or call goplsd_contexts with that path and pass the context ID to goplsd_dispatch. For a dependency, use go_package_api"
+	err.failure.Message = "the file is outside this Go project. For a file of another project, call goplsd_contexts with the path of the file and pass the context ID to goplsd_dispatch. For a dependency, use go_package_api"
 	return err
 }
 

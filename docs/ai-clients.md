@@ -451,12 +451,16 @@ that goplsd does not know, start a session there or run
 `goplsd project add --root DIRECTORY`. The first call loads the other checkout
 like the session's own, with a partial answer if that takes long. The files of
 one call must belong to one checkout. A relative path, and a call without a
-path, always mean the session's own project. `goplsd_contexts` lists the
-registered projects.
+path, always mean the session's own project. With `dir`, a relative path is
+relative to the root of the project that `dir` selects. `goplsd_contexts` lists
+the registered projects.
+
+If the other project has a build profile with the name of the session's profile,
+the answer uses it. Otherwise it uses the default profile of that project.
 
 This also works in a session that did not start in a Go project, for example in
 a directory with several repositories. Every call then needs an absolute path
-or `dir`.
+or `dir`, and only the tools that take one are listed.
 
 ## Arguments of the tools
 
