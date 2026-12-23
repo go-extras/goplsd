@@ -25,10 +25,13 @@ def timeline(case, *, native_increment=10, engine_increment=5):
         for offset, rows in ((0, controls), (20, additions)):
             delta = (native_increment if arm == mix.NATIVE else engine_increment) if offset else 0
             elapsed = dict(firstCorrectMs=50, attachment={"firstCorrectMs": 15})
-            rows.append(dict(arm=arm, mixCPUSeconds=cpu + delta,
+            # The whole mix varies by more than an admission adds. Only the window decides.
+            rows.append(dict(arm=arm, mixCPUSeconds=9 * cpu - 40 * bool(offset),
                              startedAt=f"2026-01-01T{start:02}:{second+offset:02}:00Z",
                              finishedAt=f"2026-01-01T{start:02}:{second+offset+9:02}:59Z",
-                             admissionWindow={"result": elapsed if offset else None},
+                             admissionWindow=dict(result=elapsed if offset else None, startedMs=300000,
+                                                  finishedMs=300100, cpuBeforeSeconds=7, cpuAfterSeconds=7 + cpu + delta,
+                                                  cpuSampledMs=360010),
                              admissionCase=case if offset else admission.CONTROL))
     return additions, controls
 
@@ -47,7 +50,7 @@ def add_probe(record, expected):
             topo.update(engine="embedded", sessions={"editors": n}, brokerSHA256=record["brokerSHA256"],
                         work=dict.fromkeys((*admission.COUNTERS, *admission.GAUGES), 20))
         record[key] = topo
-    record["admissionWindow"] = dict(startedMs=300000, finishedMs=300100, result=None)
+    record["admissionWindow"].update(result=None)
     if case == admission.CONTROL:
         return
     plan = steady_edits.recipe(expected["corpus"])
@@ -65,7 +68,7 @@ def add_probe(record, expected):
 class AdmissionTests(unittest.TestCase):
     def test_control_and_admission_use_the_same_interval(self):
         for active in (False, True):
-            now, called = [150], []
+            now, called, read = [150], [], []
 
             def advance(delta):
                 now[0] += delta
@@ -75,17 +78,54 @@ class AdmissionTests(unittest.TestCase):
                 advance(4)
                 return "work"
 
-            value = admission.during_mix(now[0], 10, action if active else None, clock=lambda: now[0], sleep=advance)
+            def cpu():
+                read.append(now[0])
+                return now[0] / 10
+
+            value = admission.during_mix(now[0], 10, action if active else None, cpu, clock=lambda: now[0], sleep=advance)
             self.assertEqual(now[0], 750)
             self.assertEqual(called, [450] if active else [])
+            self.assertEqual(read, [450, 510])
+            self.assertEqual(admission.cpu_seconds({"admissionWindow": value}), 6)
             self.assertEqual(value["result"], "work" if active else None)
             admission.check_window(value, 10, 600010)
-            for change in (dict(startedMs=299999), dict(startedMs=305001), dict(finishedMs=601000)):
+            for change in (dict(startedMs=299999), dict(startedMs=305001), dict(finishedMs=601000), dict(finishedMs=360001),
+                           dict(cpuAfterSeconds=44), dict(cpuBeforeSeconds=-1), dict(cpuSampledMs=359999),
+                           dict(cpuSampledMs=361001), dict(cpuSampledMs=None), dict(startedMs=301001)):
                 with self.assertRaises(ValueError):
                     admission.check_window(dict(value, **change), 10, 600010)
             for duration in (599999, 605001):
                 with self.assertRaises(ValueError):
                     admission.check_window(value, 10, duration)
+
+    def test_an_admission_longer_than_the_window_has_no_cpu_result(self):
+        now = [0]
+
+        def advance(delta):
+            now[0] += delta
+
+        value = admission.during_mix(0, 10, lambda: advance(61), lambda: now[0], clock=lambda: now[0], sleep=advance)
+        self.assertIsNone(value["cpuAfterSeconds"])
+        admission.check_window(value, 10, 600010)
+        self.assertIsNone(admission.cpu_seconds({"admissionWindow": value}))
+        # Neither does a run with a reading that took too long.
+        for slow, key in ((1, "cpuBeforeSeconds"), (2, "cpuAfterSeconds")):
+            now[0], reads = 0, []
+
+            def cpu():
+                reads.append(now[0])
+                advance(2 if len(reads) == slow else 0)
+                return now[0]
+
+            value = admission.during_mix(0, 10, None, cpu, clock=lambda: now[0], sleep=advance)
+            self.assertIsNone(value[key])
+            admission.check_window(value, 10, 600010)
+            self.assertIsNone(admission.cpu_seconds({"admissionWindow": value}))
+        # A one-minute trial has only half a minute after its midpoint.
+        now[0] = 0
+        value = admission.during_mix(0, 1, None, lambda: now[0], clock=lambda: now[0], sleep=advance)
+        self.assertEqual((value["cpuBeforeSeconds"], value["cpuAfterSeconds"]), (30, 60))
+        admission.check_window(value, 1, 60010)
 
     def test_the_foreground_runs_beside_the_clients_and_failures_join_them(self):
         ready, done, joined = threading.Event(), threading.Event(), threading.Event()
@@ -114,11 +154,12 @@ class AdmissionTests(unittest.TestCase):
             self.assertEqual("mcpFirstCorrectMs" in gates, not case.startswith("attached-"))
             cpu = gates["incrementalCPUSeconds"]
             self.assertEqual(cpu["maxRatio"], 1.0 if admission.phase(case) == "api" else .50)
-            self.assertEqual(cpu["status"], "PASS")
+            self.assertEqual((cpu["status"], cpu["scope"]), ("PASS", "minute from the admission"))
             self.assertEqual(cpu["pairs"], [dict(native=10, engine=5, ratio=.5)] * 5)
-            for i, delta in ((0, 0), (1, -1), (2, -1), (3, -1)):
+            for i, delta in ((0, 0), (1, -1), (2, -1), (3, -1), (0, None), (1, None)):
                 changed = copy.deepcopy(runs)
-                changed[i]["mixCPUSeconds"] = controls[i]["mixCPUSeconds"] + delta
+                changed[i]["admissionWindow"]["cpuAfterSeconds"] = None if delta is None else (
+                    controls[i]["admissionWindow"]["cpuAfterSeconds"] + delta)
                 value = report.incremental_gates(case, changed, controls)["incrementalCPUSeconds"]
                 self.assertEqual(value["status"], "BLOCKED")
                 self.assertIsNone(value["medianRatio"])

@@ -1541,7 +1541,8 @@ def run_arm(args, report):
                     report["setupSampledPeakMemoryBytes"], report["setupSampledResources"] = restart_sampling(tree, record=True)
                     started = time.monotonic_ns()
                     def during(origin):
-                        report["admissionWindow"] = steady_admission.during_mix(origin, frozen["minutes"], action)
+                        report["admissionWindow"] = steady_admission.during_mix(
+                            origin, frozen["minutes"], action, tree.cpu_seconds)
 
                     try:
                         report["mix"] = steady_mix.run(frozen, executors, ledger, during=during if boundary else None)

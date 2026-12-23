@@ -26,12 +26,13 @@ PEAK = {"pssBytes": "peakSampledPSSBytes", "physicalFootprintBytes": "peakSample
 
 
 def gate(pairs, limit, absolute=None):
-    """Preserve both operands. A missing denominator invalidates the whole ratio."""
-    rows = [{"native": native, "engine": engine, "ratio": engine / native if native else None}
+    """Preserve both operands. A missing value or denominator invalidates the whole ratio."""
+    rows = [{"native": native, "engine": engine, "ratio": engine / native if native and engine is not None else None}
             for native, engine in pairs]
     ratios = [row["ratio"] for row in rows]
     ratio = statistics.median(ratios) if len(rows) == PAIRS and None not in ratios else None
-    median = statistics.median(row["engine"] for row in rows) if len(rows) == PAIRS else None
+    engines = [row["engine"] for row in rows]
+    median = statistics.median(engines) if len(rows) == PAIRS and None not in engines else None
     status = "BLOCKED" if ratio is None else "PASS" if ratio <= limit else "FAIL"
     if absolute is not None and median is not None and median > absolute:
         status = "FAIL"
@@ -507,15 +508,17 @@ def incremental_gates(case, observations, controls):
                     "controls and admissions must run consecutively in paired rounds")
             previous = end
         native, engine = ((0, 1) if order[0] == mix.NATIVE else (1, 0))
-        cpu.append(tuple(observed[i]["mixCPUSeconds"] - control[i]["mixCPUSeconds"] for i in (native, engine)))
+        used = [[steady_admission.cpu_seconds(run[i]) for run in (observed, control)] for i in (native, engine)]
+        cpu.append(tuple(None if None in pair else pair[0] - pair[1] for pair in used))
         results = [observed[i]["admissionWindow"]["result"] for i in (native, engine)]
         wall.append(tuple(result["firstCorrectMs"] for result in results))
         mcp.append(tuple(result["attachment"]["firstCorrectMs"] for result in results))
     limit = 1.0 if steady_admission.phase(case) == "api" else .50
     # Retain bad differences in the evidence. Never take a median on a subset.
     incremental = gate(cpu, limit)
+    incremental["scope"] = "minute from the admission"
     for pair in incremental["pairs"]:
-        if pair["native"] <= 0 or pair["engine"] < 0:
+        if None in (pair["native"], pair["engine"]) or pair["native"] <= 0 or pair["engine"] < 0:
             pair["ratio"] = None
             incremental.update(status="BLOCKED", medianRatio=None)
     gates = {"incrementalCPUSeconds": incremental, "firstCorrectMs": gate(wall, 1.10)}
