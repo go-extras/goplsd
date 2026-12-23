@@ -69,12 +69,11 @@ func TestLinuxSubtreeWithSiblingLink(t *testing.T) {
 	unchanged, err := ScanReuse(t.Context(), options, initial)
 	c.Assert(err, qt.IsNil)
 	c.Assert(unchanged.reuseTree, qt.Equals, initial.reuseTree)
-	// A new excluded name rejects the subtree proof. The full walk must
-	// still apply the filter, leaving the published revision unchanged.
+	// A new excluded name changes neither the proof nor the revision.
 	hidden := filepath.Join(empty, "node_modules")
 	c.Assert(os.Mkdir(hidden, 0o700), qt.IsNil)
 	write(t, filepath.Join(hidden, "ignored.go"), "package hidden\n")
-	check(false)
+	check(true)
 	filtered, err := ScanReuse(t.Context(), options, initial)
 	c.Assert(err, qt.IsNil)
 	c.Assert(filtered.Revision, qt.Equals, initial.Revision)

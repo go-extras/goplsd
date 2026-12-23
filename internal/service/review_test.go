@@ -241,3 +241,19 @@ func TestCommittedMutationSurvivesDrainFailure(t *testing.T) {
 		})
 	}
 }
+
+// gopls needs a filter for each nested checkout. The inventory has them as
+// excluded roots, and a filter for one path would cost it the fast proofs.
+func TestContextSpecKeepsCheckoutFiltersOutOfTheInventory(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := t.TempDir()
+	filters := json.RawMessage(`["-**/node_modules","-generated","-.worktrees/feature"]`)
+	spec, err := contextSpec(workspace.Context{ID: "nested", Root: root,
+		ExcludedRoots: []string{filepath.Join(root, ".worktrees", "feature")},
+		Profile:       workspace.ResolvedProfile{Settings: map[string]json.RawMessage{"directoryFilters": filters}}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(spec.Filters, qt.DeepEquals, []string{"-**/node_modules", "-generated"})
+	c.Assert(spec.ExcludedRoots, qt.HasLen, 1)
+	c.Assert(spec.Configuration["directoryFilters"], qt.DeepEquals, []any{"-**/node_modules", "-generated", "-.worktrees/feature"})
+}

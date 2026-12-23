@@ -378,18 +378,24 @@ func validateOptions(o Options) error {
 	return nil
 }
 
+// excludedRoot runs for every path of a scan, and a repository can have dozens
+// of worktrees. Comparing cleaned names is much cheaper than Within.
 func excludedRoot(o Options, path string) bool {
-	for _, root := range o.ExcludedRoots {
-		if Within(root, path) {
-			return true
-		}
+	if len(o.ExcludedRoots)+len(o.excludedPhysical) == 0 {
+		return false
 	}
-	for _, root := range o.excludedPhysical {
-		if Within(root, path) {
-			return true
-		}
+	path = comparableDirectory(path)
+	below := func(root string) bool { return strings.HasPrefix(path, comparableDirectory(root)) }
+	return slices.ContainsFunc(o.ExcludedRoots, below) || slices.ContainsFunc(o.excludedPhysical, below)
+}
+
+// comparableDirectory ends with a separator, so that "a" is no prefix of "ab".
+func comparableDirectory(path string) string {
+	path = filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		path = strings.ToLower(path)
 	}
-	return false
+	return strings.TrimSuffix(path, string(filepath.Separator)) + string(filepath.Separator)
 }
 
 type directoryFilter struct {
@@ -482,9 +488,8 @@ func excludedName(filter string) (string, bool) {
 // unfilteredProofs reports whether a proof against an earlier inventory of
 // this scope may run as in an unfiltered scope. That holds when every filter
 // excludes a literal name at any depth. The earlier inventory then has no path
-// with such a name below the filter root. A proof that finds one in a listing
-// fails, and the ordinary walk applies the filters. Without such a directory,
-// as in most Go checkouts, the inventory equals the unfiltered one.
+// with such a name below the filter root, and a proof that finds one in a
+// listing skips it; see reuseManifest.skips.
 func (o Options) unfilteredProofs() bool {
 	return !slices.ContainsFunc(o.Filters, func(filter string) bool {
 		_, ok := excludedName(filter)
@@ -525,6 +530,18 @@ func filterByNames(filters []directoryFilter, relative string) (excluded, ok boo
 		}
 	}
 	return false, true
+}
+
+// selects applies the directory filters of a scope to one path.
+func (s directoryFilters) selects(options Options, logical string) (include, descend bool) {
+	if len(s.ordered) == 0 {
+		return true, true
+	}
+	roots := options.Roots
+	if options.FilterRoot != "" {
+		roots = []string{options.FilterRoot}
+	}
+	return filterPath(roots, s, logical)
 }
 
 // Exclusions prune subtrees unless a later inclusion may select a descendant.

@@ -3387,18 +3387,23 @@ file in the recent modification window takes the ordinary filtered traversal.
 Workspace resolution writes gopls's default `directoryFilters`,
 `-**/node_modules` (`workspace.DefaultDirectoryFilters`), when neither the
 registration nor the profile sets a list, and appends nested checkout
-exclusions after it. gopls and the inventory read the same list. Filters that
+exclusions after it. gopls reads the whole list. `contextSpec` keeps the nested
+checkouts out of the inventory's list, which has them as excluded roots. Filters
+that
 each exclude one literal name at any depth (`-**/name`) keep the proofs of an
 unfiltered scope: parallel reuse, APFS bulk subtree proofs and deferred
 subtrees, the equivalent-worktree seed, and indexed change hints. An earlier
-inventory never holds such a name below the filter root, so a proof that lists
-one fails and the ordinary walk applies the filter. A checkout without
-`node_modules` keeps its unfiltered behavior; one with it takes the ordinary
-walk when a proof meets it. Change hints drop events below an excluded name.
+inventory never holds such a name below the filter root. A proof that lists a
+name without an entry asks `reuseManifest.skips` whether the ordinary walk would
+pass over it, because of a name filter or an excluded root. An installed
+`node_modules` or a nested worktree therefore costs a proof nothing. The
+equivalent-worktree seed still requires a scope without excluded roots. Change
+hints drop events below an excluded name or root.
 The scanner matches these filters by path component instead of a regular
 expression. The saved-file index still selects packages as for any filter: it
 lists with `-e` and drops packages in unobserved directories, because `./...`
-matches Go packages below `node_modules`. `TestNameFiltersKeepUnchangedProofs` and
+matches Go packages below `node_modules`. `TestNameFiltersKeepUnchangedProofs`,
+`TestExcludedWorktreesKeepUnchangedProofs` and
 `TestNameFiltersSkipLinksBelowExcludedNames` cover the proofs and pnpm-style
 links; `TestEditorInventoryExcludesNodeModulesByDefault` covers the editor
 path, including the inventory refusal that answers `initialize`.

@@ -30,6 +30,7 @@ const (
 
 type reuseManifest struct {
 	scope        Options // Pin owns the maps and slices for this immutable observation.
+	filters      directoryFilters
 	subtrees     bool
 	headersReady bool // Every file digest covers exactly the bytes required by scope.
 	nodes        []reuseManifestNode
@@ -94,7 +95,11 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		len(paths) < minimumParallelReuseEntries || len(paths) > math.MaxInt32 {
 		return nil
 	}
-	manifest := &reuseManifest{scope: options, subtrees: !parallelReuseLayout(options, snapshot),
+	filters, err := parseFilters(options.Filters)
+	if err != nil {
+		return nil
+	}
+	manifest := &reuseManifest{scope: options, filters: filters, subtrees: !parallelReuseLayout(options, snapshot),
 		headersReady: true, nodes: make([]reuseManifestNode, len(paths))}
 	indexByPath := make(map[string]int, len(paths))
 	lastChild := make([]int32, len(paths))
@@ -206,8 +211,26 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 	return manifest
 }
 
+// skips reports whether the ordinary walk passes over a name in a listed
+// directory: an installed node_modules that a filter excludes, or an excluded
+// worktree. A proof asks this only about names without an entry, so a tree with
+// such directories is as cheap to prove as one without them.
+func (tree *reuseManifest) skips(directory int, name string) bool {
+	path := filepath.Join(tree.nodes[directory].path, name)
+	if excludedRoot(tree.scope, path) {
+		return true
+	}
+	include, descend := tree.filters.selects(tree.scope, path)
+	return !include && !descend
+}
+
+// skippable limits the names in one directory for which skips can hold.
+func (tree *reuseManifest) skippable() int {
+	return len(tree.filters.ordered) + len(tree.scope.ExcludedRoots) + len(tree.scope.excludedPhysical)
+}
+
 func parallelReuseLayout(options Options, snapshot Snapshot) bool {
-	return parallelReuseSupported() && !snapshot.HasAliases && len(options.ExcludedRoots) == 0 && options.unfilteredProofs()
+	return parallelReuseSupported() && !snapshot.HasAliases && options.unfilteredProofs()
 }
 
 // The scanner can prove unchanged subtrees alongside aliases in an unfiltered
@@ -216,13 +239,13 @@ func parallelReuseLayout(options Options, snapshot Snapshot) bool {
 // the included paths.
 func bulkSubtreeLayout(options Options, snapshot Snapshot) bool {
 	if runtime.GOOS == "linux" {
-		// A literal exclusion such as node_modules is safe here. If that
-		// name occurs, the listing differs and the ordinary walk applies
-		// the filter. Keep shallow scopes and complex filters out.
-		return snapshot.HasAliases && options.unfilteredProofs() && len(options.ExcludedRoots) == 0 &&
+		// A literal exclusion such as node_modules is safe here, because
+		// the proof skips that name. Keep shallow scopes and complex
+		// filters out.
+		return snapshot.HasAliases && options.unfilteredProofs() &&
 			len(options.ShallowRoots) == 0 && len(options.GoCandidates) == 0 && options.goHeaders == nil
 	}
-	if !supportsShallowBulk || len(options.ExcludedRoots) != 0 {
+	if !supportsShallowBulk {
 		return false
 	}
 	if options.unfilteredProofs() {
@@ -626,22 +649,23 @@ func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.F
 			return err
 		}
 		if name != ".git" {
-			if len(names) == int(node.childCount) {
+			if len(names) == int(node.childCount)+manifest.skippable() {
 				return fs.ErrInvalid
 			}
 			names = append(names, name)
 		}
 		return nil
-	}); err != nil || len(names) != int(node.childCount) || ctx.Err() != nil {
+	}); err != nil || len(names) < int(node.childCount) || ctx.Err() != nil {
 		return false
 	}
 	slices.Sort(names)
 	child := node.firstChild
 	for _, name := range names {
-		if child < 0 || filepath.Base(manifest.nodes[child].path) != name {
+		if child >= 0 && filepath.Base(manifest.nodes[child].path) == name {
+			child = manifest.nodes[child].nextSibling
+		} else if !manifest.skips(index, name) {
 			return false
 		}
-		child = manifest.nodes[child].nextSibling
 	}
 	return child < 0
 }

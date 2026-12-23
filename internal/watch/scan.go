@@ -780,14 +780,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 
 // selects applies the directory filters to a logical path.
 func (s *scanner) selects(logical string) (include, descend bool) {
-	if len(s.filters.ordered) == 0 {
-		return true, true
-	}
-	roots := s.options.Roots
-	if s.options.FilterRoot != "" {
-		roots = []string{s.options.FilterRoot}
-	}
-	return filterPath(roots, s.filters, logical)
+	return s.filters.selects(s.options, logical)
 }
 
 // walkFile records the regular file that the caller has just observed.

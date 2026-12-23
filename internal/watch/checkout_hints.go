@@ -31,11 +31,11 @@ func OpenCheckoutHints(ctx context.Context, root string, snapshot Snapshot, opti
 	// The index currently excludes configured filters. If the supported scope
 	// broadens, keep paths outside that scope out of the eager work budget.
 	// Names excluded at any depth below the root are dropped from events.
-	if !options.unfilteredProofs() || len(options.Filters) != 0 && filepath.Clean(options.FilterRoot) != filepath.Clean(root) ||
-		len(options.ExcludedRoots) != 0 {
+	if !options.unfilteredProofs() || len(options.Filters) != 0 && filepath.Clean(options.FilterRoot) != filepath.Clean(root) {
 		return nil, errors.New("filtered checkout observation is unavailable")
 	}
-	return openCheckoutHints(ctx, hintScope{root: root, excluded: options.excludedNames(), notListed: snapshot.notListed}, snapshot, options.MaxRegistrations)
+	return openCheckoutHints(ctx, hintScope{root: root, excluded: options.excludedNames(),
+		notListed: slices.Concat(snapshot.notListed, options.ExcludedRoots, options.excludedPhysical)}, snapshot, options.MaxRegistrations)
 }
 
 // hintScope selects the events below a checkout root that can change its
@@ -43,7 +43,7 @@ func OpenCheckoutHints(ctx context.Context, root string, snapshot Snapshot, opti
 type hintScope struct {
 	root     string
 	excluded []string // Names that the directory filters exclude.
-	// Directories that the inventory leaves out.
+	// Directories that the inventory leaves out, and excluded roots.
 	notListed []string
 }
 

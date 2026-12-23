@@ -674,7 +674,7 @@ func (proof *bulkDirectoryProof) readDeep(ctx context.Context, fd int, manifest 
 	}
 	node := manifest.nodes[index]
 	matched := 0
-	remainingRecords := int(node.childCount) + 1 // The deep scanner omits only .git.
+	remainingRecords := int(node.childCount) + 1 + manifest.skippable() // One more for .git.
 	for ctx.Err() == nil {
 		//nolint:staticcheck // Use the documented Darwin ABI without requiring cgo.
 		// #nosec G103 G115 -- The descriptor is open for this synchronous call, which retains no pointers.
@@ -706,6 +706,9 @@ func (proof *bulkDirectoryProof) readDeep(ctx context.Context, fd int, manifest 
 				continue
 			}
 			child, ok := deepChild(manifest, index, name)
+			if !ok && manifest.skips(index, string(name)) {
+				continue
+			}
 			if !ok || proof.deepSeen(child) {
 				return false
 			}

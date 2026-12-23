@@ -222,7 +222,7 @@ func (proof *bulkDirectoryProof) readEquivalent(ctx context.Context, stream *os.
 	attributes := unix.Attrlist{Bitmapcount: unix.ATTR_BIT_MAP_COUNT,
 		Commonattr: bulkFileAttributes | unix.ATTR_CMN_ERROR, Fileattr: unix.ATTR_FILE_DATALENGTH}
 	node := manifest.nodes[index]
-	matched, remainingRecords := 0, int(node.childCount)+1
+	matched, remainingRecords := 0, int(node.childCount)+1+manifest.skippable()
 	for ctx.Err() == nil {
 		//nolint:staticcheck // Use the documented Darwin ABI without requiring cgo.
 		// #nosec G103 -- The synchronous call retains neither request nor result pointers.
@@ -255,6 +255,9 @@ func (proof *bulkDirectoryProof) readEquivalent(ctx context.Context, stream *os.
 				continue
 			}
 			child, found := deepChild(manifest, index, name)
+			if !found && manifest.skips(index, string(name)) {
+				continue
+			}
 			if !found || proof.deepSeen(child) || !proof.captureEquivalentRecord(record, field, common, manifest, entries, child, cutoff) {
 				return false
 			}
