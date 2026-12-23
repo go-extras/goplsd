@@ -377,6 +377,19 @@ reaches a limit says that it is cut.
 
 `go_symbol_references` names the function or method around each reference.
 
+## Arguments of the tools
+
+A file argument can be an absolute path, a `file://` URI or a path relative to
+the root of the Go project. `go_package_api` needs import paths. In
+`go_symbol_references` and `go_rename_symbol`, write a method as `Type.Method`,
+and a symbol of another package as the given file does, such as `json.Decoder`.
+
+On a `--resilient` connection, an answer without a result gives the reason: the
+file does not exist or belongs to no package, the argument is a directory, or
+the package has a symbol with a similar name. That connection does not list
+`go_vulncheck`, because goplsd always refuses it. Run `govulncheck ./...` in a
+shell.
+
 ## Troubleshooting
 
 | Symptom | Check or action |

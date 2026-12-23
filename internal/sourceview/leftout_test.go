@@ -75,12 +75,14 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
 	c.Assert(err, qt.IsNil)
 	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+	refused := sourceview.Outcome{Failed: true}
+	nothing := sourceview.Outcome{Texts: []string{"No symbols found.\n"}}
 	for _, test := range []struct {
-		name          string
-		tool          string
-		arguments     map[string]any
-		empty, failed bool
-		want          string
+		name      string
+		tool      string
+		arguments map[string]any
+		outcome   sourceview.Outcome
+		want      string
 	}{{
 		name: "workspace", tool: "go_workspace",
 		want: "The project is loaded for linux/amd64. This build leaves out 7 Go files:\n" +
@@ -88,16 +90,17 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 			"\t1 selected with -tags=chosen,integration\n\t1 selected with GOOS=windows\n\t1 selected with GOOS=windows -tags=\n" +
 			"go_search also finds declarations in these files.\n",
 	}, {
-		name: "match", tool: "go_search", arguments: map[string]any{"query": "darwin"}, empty: true,
+		name: "match", tool: "go_search", arguments: map[string]any{"query": "darwin"}, outcome: nothing,
 		want: "Matches in files that the build for linux/amd64 leaves out, found by name only:\n" +
 			"\tdarwinSource (Struct in `" + in("watch/watch_darwin.go") + "`, selected with GOOS=darwin)\n",
 	}, {
-		name: "no match at all", tool: "go_search", arguments: map[string]any{"query": "absent"}, empty: true,
+		name: "no match at all", tool: "go_search", arguments: map[string]any{"query": "absent"}, outcome: nothing,
 		want: "The 7 Go files that the build for linux/amd64 leaves out have no match either.\n",
 	}, {
 		name: "no other match", tool: "go_search", arguments: map[string]any{"query": "absent"},
 	}, {
 		name: "package", tool: "go_package_api", arguments: map[string]any{"packagePaths": []string{"example.com/app/watch", "fmt"}},
+		outcome: sourceview.Outcome{Texts: []string{"\"example.com/app/watch\" (package watch)\n", "\"fmt\" (package fmt)\n"}},
 		want: "The build for linux/amd64 leaves out these files of the package:\n" +
 			"\t`" + in("watch/limit.go") + "`, selected with GOOS=windows -tags=\n\t`" + in("watch/tools.go") + "`, selected with -tags=chosen,ignore\n" +
 			"\t`" + in("watch/watch_darwin.go") + "`, selected with GOOS=darwin\n\t`" + in("watch/watch_windows.go") + "`, selected with GOOS=windows\n",
@@ -125,7 +128,7 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	}, {
 		name: "call path", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "open", "from": "watch.Open"},
 	}, {
-		name: "references of a left out symbol", tool: "go_symbol_references", failed: true,
+		name: "references of a left out symbol", tool: "go_symbol_references", outcome: refused,
 		arguments: map[string]any{"file": in("watch/watch_windows.go"), "symbol": "open"},
 		want: "The build for linux/amd64 leaves out `" + in("watch/watch_windows.go") + "`. It is selected with GOOS=windows.\n" +
 			"These files mention `open`, found by name only:\n\t`" + in("watch/watch.go") + "`, line 6\n" +
@@ -138,7 +141,7 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 			"\t`" + in("watch/watch_darwin.go") + "`, line 3, 5 (selected with GOOS=darwin)\n" +
 			"\t`" + in("watch/watch_windows.go") + "`, line 3 (selected with GOOS=windows)\n",
 	}, {
-		name: "diagnostics", tool: "go_diagnostics", failed: true, arguments: map[string]any{"files": []string{in("watch/watch.go"), in("cmd/main_test.go"), in("watch/watch_darwin.go")}},
+		name: "diagnostics", tool: "go_diagnostics", outcome: refused, arguments: map[string]any{"files": []string{in("watch/watch.go"), in("cmd/main_test.go"), in("watch/watch_darwin.go")}},
 		want: "The build for linux/amd64 leaves out `" + in("cmd/main_test.go") + "`. It is selected with -tags=chosen,integration.\n" +
 			"To check it, run `go vet -tags=chosen,integration .` in `" + in("cmd") + "`.\n" +
 			"The build for linux/amd64 leaves out `" + in("watch/watch_darwin.go") + "`. It is selected with GOOS=darwin.\n" +
@@ -147,13 +150,13 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	}, {
 		name: "diagnostics of the workspace", tool: "go_diagnostics",
 	}, {
-		name: "context of a file in the build", tool: "go_file_context", failed: true, arguments: map[string]any{"file": in("watch/watch.go")},
+		name: "context of a file in the build", tool: "go_file_context", outcome: refused, arguments: map[string]any{"file": in("watch/watch.go")},
 	}} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			arguments, err := json.Marshal(test.arguments)
 			c.Assert(err, qt.IsNil)
-			got, err := files.Supplement(t.Context(), tree.read, test.tool, arguments, test.empty, test.failed)
+			got, err := files.Supplement(t.Context(), tree.read, test.tool, arguments, test.outcome)
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.Text, qt.Equals, test.want)
 			c.Assert(got.Partial, qt.IsNil)
@@ -162,7 +165,7 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 
 	arguments, err := json.Marshal(map[string]any{"file": in("watch/watch_windows.go")})
 	c.Assert(err, qt.IsNil)
-	got, err := files.Supplement(t.Context(), tree.read, "go_file_context", arguments, false, true)
+	got, err := files.Supplement(t.Context(), tree.read, "go_file_context", arguments, sourceview.Outcome{Failed: true})
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Text, qt.Equals, "")
 	c.Assert(got.Partial.Text, qt.Contains, "It is selected with GOOS=windows.\nThe answer below is for that build.\n")
@@ -182,7 +185,7 @@ func TestLeftOutReadsOnlyChangedFiles(t *testing.T) {
 	files, err = view.LeftOut(t.Context(), tree.digests, tree.read, files)
 	c.Assert(err, qt.IsNil)
 	c.Assert(tree.reads, qt.DeepEquals, []string{changed})
-	got, err := files.Supplement(t.Context(), tree.read, "go_search", json.RawMessage(`{"query":"limit"}`), false, false)
+	got, err := files.Supplement(t.Context(), tree.read, "go_search", json.RawMessage(`{"query":"limit"}`), sourceview.Outcome{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Text, qt.Equals, "")
 }

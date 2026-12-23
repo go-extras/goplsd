@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -37,9 +36,10 @@ type SourceRouter interface {
 }
 
 // BuildBinding tells what an answer of the engine leaves out, because the
-// engine knows only one platform and one set of build tags.
+// engine knows only one platform and one set of build tags. It also explains
+// a call without an answer.
 type BuildBinding interface {
-	OtherBuilds(ctx context.Context, meta manager.Metadata, tool string, arguments json.RawMessage, empty, failed bool) (OtherBuilds, error)
+	OtherBuilds(ctx context.Context, meta manager.Metadata, tool string, arguments json.RawMessage, result *mcp.CallToolResult) (OtherBuilds, error)
 }
 
 // OtherBuilds is a text to append to an answer, or an answer from the source
@@ -53,9 +53,6 @@ type OtherBuilds struct {
 // a finished answer.
 const otherBuildsWait = 5 * time.Second
 
-// noSymbols begins the answer of go_search without a match.
-const noSymbols = "No symbols found"
-
 // addOtherBuilds completes an answer. A problem with these files never spoils
 // the answer itself.
 func addOtherBuilds(ctx context.Context, binding Binding, meta manager.Metadata, params *mcp.CallToolParamsRaw, result *mcp.CallToolResult) *mcp.CallToolResult {
@@ -63,13 +60,9 @@ func addOtherBuilds(ctx context.Context, binding Binding, meta manager.Metadata,
 	if !ok || result == nil {
 		return result
 	}
-	empty := slices.ContainsFunc(result.Content, func(content mcp.Content) bool {
-		text, ok := content.(*mcp.TextContent)
-		return ok && strings.HasPrefix(text.Text, noSymbols)
-	})
 	ctx, cancel := context.WithTimeout(ctx, min(otherBuildsWait, patience(ctx)))
 	defer cancel()
-	other, err := source.OtherBuilds(ctx, meta, params.Name, params.Arguments, empty, result.IsError)
+	other, err := source.OtherBuilds(ctx, meta, params.Name, params.Arguments, result)
 	if err != nil || other.Text == "" && other.Partial == nil {
 		return result
 	}

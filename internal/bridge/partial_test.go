@@ -165,22 +165,21 @@ func TestAnswerTellsAboutOtherBuilds(t *testing.T) {
 		return &mcp.CallToolResult{IsError: failed, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
 	}
 	for _, test := range []struct {
-		name          string
-		result        *mcp.CallToolResult
-		other         OtherBuilds
-		err           error
-		wait          bool
-		plain         bool
-		empty, failed bool
-		want          []string
-		wantFailed    bool
+		name       string
+		result     *mcp.CallToolResult
+		other      OtherBuilds
+		err        error
+		wait       bool
+		plain      bool
+		want       []string
+		wantFailed bool
 	}{
 		{name: "addition", result: native("one", false), other: OtherBuilds{Text: "two"}, want: []string{"one", "two"}},
-		{name: "nothing found", result: native("No symbols found.", false), other: OtherBuilds{Text: "two"}, empty: true, want: []string{"No symbols found.", "two"}},
+		{name: "nothing found", result: native("No symbols found.", false), other: OtherBuilds{Text: "two"}, want: []string{"No symbols found.", "two"}},
 		{name: "nothing to add", result: native("one", false), want: []string{"one"}},
-		{name: "explained refusal", result: native("no metadata", true), other: OtherBuilds{Text: "two"}, failed: true, want: []string{"no metadata", "two"}, wantFailed: true},
+		{name: "explained refusal", result: native("no metadata", true), other: OtherBuilds{Text: "two"}, want: []string{"no metadata", "two"}, wantFailed: true},
 		{name: "answer instead of a refusal", result: native("no metadata", true), other: OtherBuilds{Partial: &SourceAnswer{Text: "two", CanMiss: "types"}},
-			failed: true, want: []string{"PARTIAL ANSWER from the source files, without type information. It can miss types.", "two"}},
+			want: []string{"PARTIAL ANSWER from the source files, without type information. It can miss types.", "two"}},
 		{name: "problem", result: native("one", false), other: OtherBuilds{Text: "two"}, err: refusal(contract.CodeNotReady), want: []string{"one"}},
 		{name: "slow", result: native("one", false), wait: true, want: []string{"one"}},
 		{name: "native connection", result: native("one", false), other: OtherBuilds{Text: "two"}, plain: true, want: []string{"one"}},
@@ -192,10 +191,10 @@ func TestAnswerTellsAboutOtherBuilds(t *testing.T) {
 					onCall: func(context.Context, *testBinding, *mcp.CallToolParams) (*mcp.CallToolResult, error) {
 						return test.result, nil
 					},
-					otherBuilds: func(ctx context.Context, tool string, empty, failed bool) (OtherBuilds, error) {
+					otherBuilds: func(ctx context.Context, tool string, result *mcp.CallToolResult) (OtherBuilds, error) {
 						c.Check(tool, qt.Equals, "go_native")
-						c.Check(empty, qt.Equals, test.empty)
-						c.Check(failed, qt.Equals, test.failed)
+						c.Check(result.Content, qt.DeepEquals, test.result.Content)
+						c.Check(result.IsError, qt.Equals, test.result.IsError)
 						if test.wait {
 							<-ctx.Done()
 							return OtherBuilds{}, ctx.Err()

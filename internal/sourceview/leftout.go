@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 const (
@@ -120,34 +122,50 @@ func (l *LeftOut) selection(file string) string {
 	return "not selected by any known platform or tag"
 }
 
-// Supplement tells what an answer of the engine leaves out. The answer has no
-// matches if empty is set. The engine has refused the call if failed is set.
-func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, arguments json.RawMessage, empty, failed bool) (Supplement, error) {
-	paths := l.paths()
-	if len(paths) == 0 {
-		return Supplement{}, nil
-	}
-	var params struct {
-		Query        string   `json:"query"`
-		File         string   `json:"file"`
-		Files        []string `json:"files"`
-		Symbol       string   `json:"symbol"`
-		PackagePaths []string `json:"packagePaths"`
-		Direction    string   `json:"direction"`
-		From         string   `json:"from"`
-		IncludeTests bool     `json:"include_tests"`
-	}
+type callArguments struct {
+	Query        string   `json:"query"`
+	File         string   `json:"file"`
+	Files        []string `json:"files"`
+	Symbol       string   `json:"symbol"`
+	PackagePaths []string `json:"packagePaths"`
+	Direction    string   `json:"direction"`
+	From         string   `json:"from"`
+	IncludeTests bool     `json:"include_tests"`
+}
+
+// Supplement tells what an answer of the engine leaves out, or what is wrong
+// with a call that has no answer.
+func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, arguments json.RawMessage, outcome Outcome) (Supplement, error) {
+	var params callArguments
 	if len(arguments) != 0 && json.Unmarshal(arguments, &params) != nil {
 		return Supplement{}, nil
 	}
 	if params.File != "" {
-		params.File = filepath.Clean(params.File)
+		params.File = filepath.Clean(watch.ArgumentPath(l.view.Root, params.File))
 	}
+	for i, file := range params.Files {
+		params.Files[i] = filepath.Clean(watch.ArgumentPath(l.view.Root, file))
+	}
+	supplement, err := l.otherBuilds(ctx, read, tool, arguments, params, outcome)
+	if err != nil || supplement.Partial != nil {
+		return supplement, err
+	}
+	hint, err := l.hint(ctx, read, tool, params, outcome)
+	supplement.Text += hint
+	return supplement, err
+}
+
+func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, arguments json.RawMessage, params callArguments, outcome Outcome) (Supplement, error) {
+	paths := l.paths()
+	if len(paths) == 0 {
+		return Supplement{}, nil
+	}
+	failed := outcome.Failed
 	switch tool {
 	case "go_workspace":
 		return Supplement{Text: l.summary(paths)}, nil
 	case "go_search":
-		text, err := l.search(ctx, read, paths, params.Query, empty)
+		text, err := l.search(ctx, read, paths, params.Query, outcome.empty())
 		return Supplement{Text: text}, err
 	case "go_package_api":
 		return Supplement{Text: l.packages(paths, params.PackagePaths)}, nil
@@ -287,7 +305,6 @@ func (l *LeftOut) unknownFile(file string) string {
 func (l *LeftOut) diagnostics(files []string) string {
 	var text strings.Builder
 	for _, file := range files {
-		file = filepath.Clean(file)
 		out := l.files[file].out
 		if out == nil {
 			continue

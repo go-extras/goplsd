@@ -186,6 +186,27 @@ func NewNotListedError(identity Identity, cause error) *Error {
 	return err
 }
 
+// NewOutsideProjectError refuses a file outside the project of a tool call.
+func NewOutsideProjectError(identity Identity, cause error) *Error {
+	err := NewError(CodePermissionDenied, identity, cause)
+	err.failure.Message = "the file is outside this Go project. For a file of another project, call goplsd_dispatch with a context that goplsd_contexts lists, or start a session in that project. For a dependency, use go_package_api"
+	return err
+}
+
+// NewScanRefusedError refuses the vulnerability scan of the native tools.
+func NewScanRefusedError() *Error {
+	err := NewError(CodePermissionDenied, Identity{}, nil)
+	err.failure.Message = "goplsd does not scan for vulnerabilities, because the scan starts other programs and uses the network. Run `govulncheck ./...` in a shell instead"
+	return err
+}
+
+// NewUnknownContextError refuses a context ID that does not exist.
+func NewUnknownContextError(cause error) *Error {
+	err := NewError(CodeUnknownContext, Identity{}, cause)
+	err.failure.Message += ". goplsd_contexts lists the available ones"
+	return err
+}
+
 // NewIndexProfileError gives a specific refusal for a saved-file profile.
 // The caller supplies a fixed diagnostic that contains no profile input.
 func NewIndexProfileError(reason string) *Error {

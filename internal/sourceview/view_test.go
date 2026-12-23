@@ -159,7 +159,7 @@ func TestFileContextNamesUsedDeclarations(t *testing.T) {
 	c.Assert(text, qt.Not(qt.Contains), "StoreChosen")
 	c.Assert(text, qt.Not(qt.Contains), "func New")
 
-	text, err = ask(t, view, "go_file_context", map[string]any{"file": filepath.Join(root, "cmd", "main.go")})
+	text, err = ask(t, view, "go_file_context", map[string]any{"file": "cmd/main.go"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(text, qt.Contains, "(package \"example.com/app/store\")")
 	c.Assert(text, qt.Contains, "func New() *Store\n")
@@ -170,7 +170,7 @@ func TestFileContextNamesUsedDeclarations(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(text, qt.Contains, "func assist()\n")
 
-	for _, file := range []string{filepath.Join(root, "store", "store_windows.go"), filepath.Join(root, "missing.go"), filepath.Join(root, "go.mod"), "cmd/main.go"} {
+	for _, file := range []string{filepath.Join(root, "store", "store_windows.go"), filepath.Join(root, "missing.go"), filepath.Join(root, "go.mod"), "main.go"} {
 		_, err = ask(t, view, "go_file_context", map[string]any{"file": file})
 		c.Assert(err, qt.ErrorIs, sourceview.ErrNoAnswer, qt.Commentf("%s", file))
 	}

@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editguard"
 )
 
 const workspaceStatusToolName = "goplsd_workspace_status"
@@ -364,10 +366,14 @@ func (c *connection) catalogLocked() []*mcp.Tool {
 	if c.workspace.State == stateInactive {
 		return nil
 	}
-	if c.native != nil {
-		return c.native
+	tools := c.native
+	if tools == nil {
+		tools = nativeTools()
 	}
-	return nativeTools()
+	// An agent would only waste a call on a tool that is always refused.
+	return slices.DeleteFunc(slices.Clone(tools), func(tool *mcp.Tool) bool {
+		return editguard.NativeAudit()[tool.Name] == editguard.DeniedSubprocess
+	})
 }
 
 func (c *connection) resilientTools(ctx context.Context) []*mcp.Tool {

@@ -158,6 +158,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 // argument also refuses a path that the inventory leaves out: an answer about it
 // could be older than the file on disk.
 func (v *validator) argument(path string, edit bool) (string, error) {
+	path = watch.ArgumentPath(v.policy.Root, path)
 	resolved, err := v.target(path, edit)
 	if err != nil {
 		return "", err

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/sourceview"
@@ -59,7 +61,7 @@ func (c *leftOutCache) entry(contextID string) *leftOutEntry {
 }
 
 // OtherBuilds looks at the files that the build of this context leaves out.
-func (b *checkedBinding) OtherBuilds(ctx context.Context, meta manager.Metadata, tool string, arguments json.RawMessage, empty, failed bool) (bridge.OtherBuilds, error) {
+func (b *checkedBinding) OtherBuilds(ctx context.Context, meta manager.Metadata, tool string, arguments json.RawMessage, result *mcp.CallToolResult) (bridge.OtherBuilds, error) {
 	finish, err := b.service.admitOperation(ctx)
 	if err != nil {
 		return bridge.OtherBuilds{}, err
@@ -76,7 +78,13 @@ func (b *checkedBinding) OtherBuilds(ctx context.Context, meta manager.Metadata,
 	if err != nil {
 		return bridge.OtherBuilds{}, err
 	}
-	supplement, err := files.Supplement(ctx, read, tool, arguments, empty, failed)
+	outcome := sourceview.Outcome{Failed: result.IsError}
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok {
+			outcome.Texts = append(outcome.Texts, text.Text)
+		}
+	}
+	supplement, err := files.Supplement(ctx, read, tool, arguments, outcome)
 	other := bridge.OtherBuilds{Text: supplement.Text}
 	if supplement.Partial != nil {
 		other.Partial = &bridge.SourceAnswer{Text: supplement.Partial.Text, CanMiss: supplement.Partial.CanMiss}
@@ -111,9 +119,9 @@ func (b *checkedBinding) leftOutFiles(ctx context.Context, read sourceview.Read,
 
 // OtherBuilds uses the index only if there is one. An answer of the native
 // engine comes with a binding of its own.
-func (b *hybridBinding) OtherBuilds(ctx context.Context, meta manager.Metadata, tool string, arguments json.RawMessage, empty, failed bool) (bridge.OtherBuilds, error) {
+func (b *hybridBinding) OtherBuilds(ctx context.Context, meta manager.Metadata, tool string, arguments json.RawMessage, result *mcp.CallToolResult) (bridge.OtherBuilds, error) {
 	if b.index == nil {
 		return bridge.OtherBuilds{}, nil
 	}
-	return b.index.OtherBuilds(ctx, meta, tool, arguments, empty, failed)
+	return b.index.OtherBuilds(ctx, meta, tool, arguments, result)
 }

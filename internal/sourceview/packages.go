@@ -279,9 +279,10 @@ func (v *View) fileContext(ctx context.Context, arguments json.RawMessage) (Answ
 	var params struct {
 		File string `json:"file"`
 	}
-	if err := json.Unmarshal(arguments, &params); err != nil || !filepath.IsAbs(params.File) {
+	if err := json.Unmarshal(arguments, &params); err != nil || params.File == "" {
 		return Answer{}, ErrNoAnswer
 	}
+	params.File = watch.ArgumentPath(v.Root, params.File)
 	tree, err := v.files(ctx)
 	if err != nil {
 		return Answer{}, err

@@ -53,7 +53,7 @@ func Classify(name string) (Effect, error) {
 		return "", contract.NewError(contract.CodeUnsupportedBackend, contract.Identity{}, nil)
 	}
 	if effect == DeniedSubprocess {
-		return effect, contract.NewError(contract.CodePermissionDenied, contract.Identity{}, nil)
+		return effect, contract.NewScanRefusedError()
 	}
 	return effect, nil
 }
@@ -63,6 +63,7 @@ type Policy struct {
 	ProfileKey    string
 	OriginClient  string
 	DiskRevision  string
+	Root          string // Relative paths in arguments count from here.
 	ReadRoots     []string
 	EditRoots     []string
 	ExcludedRoots []string
@@ -189,7 +190,7 @@ func (v *validator) target(path string, edit bool) (string, error) {
 		resolved, allowed = link.path, true
 	}
 	if !allowed {
-		return "", v.failure(contract.CodePermissionDenied, nil)
+		return "", contract.NewOutsideProjectError(v.policy.Identity, nil)
 	}
 	for _, excluded := range v.policy.ExcludedRoots {
 		physical, err := canonical(excluded)

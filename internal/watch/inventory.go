@@ -328,6 +328,22 @@ func URIPath(value string) (string, error) {
 	return filepath.Clean(path), nil
 }
 
+// ArgumentPath returns the path that an argument of a tool names. An agent can
+// give a file URI, and a relative path counts from root. The result still needs
+// the checks of a path from outside.
+func ArgumentPath(root, value string) string {
+	if strings.HasPrefix(value, "file://") {
+		if path, err := URIPath(value); err == nil {
+			return path
+		}
+		return value
+	}
+	if value == "" || root == "" || filepath.IsAbs(value) {
+		return value
+	}
+	return filepath.Join(root, value)
+}
+
 // Within compares path components, never string prefixes. Inputs must already
 // be canonical when it is used for an access decision.
 func Within(root, path string) bool {

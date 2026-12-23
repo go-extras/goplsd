@@ -93,6 +93,7 @@ func TestResilientConnectionDoesNotWaitForTheProject(t *testing.T) {
 		c.Assert(time.Since(start), qt.Equals, time.Duration(0))
 		c.Assert(client.InitializeResult().Instructions, qt.Contains, "repeat the call")
 		c.Assert(names, qt.Contains, "go_search")
+		c.Assert(names, qt.Not(qt.Contains), "go_vulncheck")
 		c.Assert(names, qt.Contains, "goplsd_dispatch")
 		c.Assert(names, qt.Contains, workspaceStatusToolName)
 		c.Assert(status.State, qt.Equals, stateLoading)
