@@ -188,3 +188,68 @@ func TestOnlyHarmlessToolsHaveAPartialAnswer(t *testing.T) {
 		c.Assert(err, qt.ErrorIs, sourceview.ErrNoAnswer)
 	}
 }
+
+func TestAnswersFollowTheBuildAndTheImports(t *testing.T) {
+	c := qt.New(t)
+	view, root := newView(t, map[string]string{
+		"go.mod":          "module example.com/app\n",
+		"kit/native.go":   "package kit\n\n// #include <stdio.h>\nimport \"C\"\n\nfunc FromCgo() {}\n",
+		"kit/fast.go":     "//go:build amd64.v3\n\npackage kit\n\nfunc FromFast() {}\n",
+		"kit/kit.go":      "package kit\n\n// The text \"C\" is not an import.\nfunc Make() {}\n\nfunc hidden() {}\n",
+		"kit/states.go":   "package kit\n\nconst (\n\t_ = iota\n\tready\n\trunning\n)\n",
+		"kit/user.go":     "package kit\n\nvar state = running\n",
+		"cmd/main.go":     "package main\n\nimport . \"example.com/app/kit\"\n\nfunc main() { Make(); hidden() }\n\nfunc hidden() {}\n",
+		"other/go.mod":    "module example.com/other\n",
+		"other/other.go":  "package other\n",
+		"kit/skipped.txt": "",
+	})
+	exported := func() string {
+		t.Helper()
+		text, err := ask(t, view, "go_package_api", map[string]any{"packagePaths": []string{"example.com/app/kit"}})
+		c.Assert(err, qt.IsNil)
+		return text
+	}
+	view.Build.CgoEnabled, view.Build.ToolTags = false, []string{"amd64.v1"}
+	c.Assert(exported(), qt.Contains, "func Make()")
+	c.Assert(exported(), qt.Not(qt.Contains), "From")
+	view.Build.CgoEnabled, view.Build.ToolTags = true, []string{"amd64.v1", "amd64.v2", "amd64.v3"}
+	c.Assert(exported(), qt.Contains, "func FromCgo()")
+	c.Assert(exported(), qt.Contains, "func FromFast()")
+
+	text, err := ask(t, view, "go_file_context", map[string]any{"file": "cmd/main.go"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Contains, "func Make()\n")
+	c.Assert(text, qt.Not(qt.Contains), "func hidden()")
+	text, err = ask(t, view, "go_file_context", map[string]any{"file": "kit/user.go"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(text, qt.Contains, "const (\n\t_ = iota\n\tready\n\trunning\n)\n")
+
+	for _, dir := range []string{root, ".", "kit/.."} {
+		_, err = ask(t, view, "go_workspace", map[string]any{"dir": dir})
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", dir))
+	}
+	_, err = ask(t, view, "go_workspace", map[string]any{"dir": "other"})
+	c.Assert(err, qt.ErrorIs, sourceview.ErrNoAnswer)
+}
+
+func TestLongSourcesAreNotLeftOutSilently(t *testing.T) {
+	c := qt.New(t)
+	long := strings.Repeat("x", 1<<20)
+	view, _ := newView(t, map[string]string{
+		"go.mod":       "module example.com/app\n",
+		"big/a.go":     "package big\n\nfunc First() {}\n",
+		"big/b.go":     "package big\n\nconst Text = `" + long + "`\n",
+		"huge/huge.go": "package huge\n\nfunc Huge() {}\n\n//" + strings.Repeat(long, 16) + "\n",
+	})
+	answer, err := view.Call(t.Context(), "go_package_api", json.RawMessage(`{"packagePaths":["example.com/app/big"]}`))
+	c.Assert(err, qt.IsNil)
+	c.Assert(len(answer.Text) < 1<<20, qt.IsTrue)
+	c.Assert(answer.Text, qt.Contains, "func First()")
+	c.Assert(answer.Text, qt.Contains, "The rest is omitted")
+	c.Assert(answer.CanMiss, qt.Not(qt.Contains), "cannot read")
+
+	answer, err = view.Call(t.Context(), "go_search", json.RawMessage(`{"query":"Huge"}`))
+	c.Assert(err, qt.IsNil)
+	c.Assert(answer.Text, qt.Equals, "No symbols found.\n")
+	c.Assert(answer.CanMiss, qt.Contains, "everything in files that goplsd cannot read or that are larger than 16 MiB")
+}

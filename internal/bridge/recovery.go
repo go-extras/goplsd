@@ -386,7 +386,7 @@ func isStale(err error) bool {
 // reattach replaces a workspace that the service has retired, for example
 // after a change of the project's configuration. The Go tools only read, so
 // the caller can repeat its call once.
-func (c *connection) reattach(ctx context.Context, stale Binding, params *mcp.CallToolParamsRaw) (Binding, *mcp.CallToolResult, error) {
+func (c *connection) reattach(ctx context.Context, stale Binding, params *mcp.CallToolParamsRaw, minimum uint64) (Binding, *mcp.CallToolResult, error) {
 	c.mu.Lock()
 	owner := c.binding == stale && !c.changed
 	if owner {
@@ -397,7 +397,7 @@ func (c *connection) reattach(ctx context.Context, stale Binding, params *mcp.Ca
 	if owner {
 		c.releaseTemporary(stale)
 	}
-	return c.workspaceOrSource(ctx, params)
+	return c.workspaceOrSource(ctx, params, minimum)
 }
 
 // catalogLocked lists the Go tools without asking the engine. The catalog

@@ -49,7 +49,7 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	}
 	var mu sync.Mutex
 	var matches []match
-	err = each(ctx, tree.Files, func(file watch.GoFile, content []byte) {
+	err = tree.each(ctx, func(file watch.GoFile, content []byte) {
 		if found := v.matches(file.Path, content, words); len(found) != 0 && v.selected(file.Path, content) {
 			mu.Lock()
 			matches = append(matches, found...)
@@ -62,7 +62,7 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if err != nil {
 		return Answer{}, err
 	}
-	return Answer{Text: matchText(matches, params.Query), CanMiss: "declarations in dependencies and the standard library, and names that match the query only roughly"}, nil
+	return Answer{Text: matchText(matches, params.Query), CanMiss: tree.canMiss("declarations in dependencies and the standard library, and names that match the query only roughly")}, nil
 }
 
 func queryWords(query string) (words []string) {

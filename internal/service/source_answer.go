@@ -7,6 +7,7 @@ import (
 	"go/build"
 	"go/version"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -53,6 +54,9 @@ func (s *Service) SourceAnswer(ctx context.Context, selection bridge.Selection, 
 	if err != nil {
 		return bridge.SourceAnswer{}, err
 	}
+	if selection.ContextID != "" && (resolved.ID != selection.ContextID || resolved.ProjectRevision != target.contextRevision) {
+		return bridge.SourceAnswer{}, failure(contract.CodeStaleGeneration, nil)
+	}
 	view, err := sourceView(resolved, s.config.Limits.MaxFiles)
 	if err != nil {
 		return bridge.SourceAnswer{}, err
@@ -69,13 +73,12 @@ func sourceView(resolved workspace.Context, maxFiles int) (*sourceview.View, err
 	if err != nil {
 		return nil, err
 	}
-	var goflags string
+	environment := make(map[string]string)
 	for _, setting := range resolved.Profile.Environment {
-		if value, ok := strings.CutPrefix(setting, "GOFLAGS="); ok {
-			goflags = value
-		}
+		key, value, _ := strings.Cut(setting, "=")
+		environment[key] = value
 	}
-	tags, err := project.EffectiveBuildTags(resolved.Profile.BuildFlags, goflags)
+	tags, err := project.EffectiveBuildTags(resolved.Profile.BuildFlags, environment["GOFLAGS"])
 	if err != nil {
 		return nil, err
 	}
@@ -83,6 +86,9 @@ func sourceView(resolved workspace.Context, maxFiles int) (*sourceview.View, err
 	target.GOOS, target.GOARCH = resolved.Profile.GOOS, resolved.Profile.GOARCH
 	target.CgoEnabled, target.BuildTags = resolved.Profile.CGO == "1", tags
 	target.ReleaseTags = releaseTags(resolved.Profile.GoVersion)
+	// The other tool tags of the service describe its own processor.
+	target.ToolTags = slices.DeleteFunc(slices.Clone(target.ToolTags), func(tag string) bool { return !strings.HasPrefix(tag, "goexperiment.") })
+	target.ToolTags = append(target.ToolTags, project.ArchitectureTags(target.GOARCH, environment[project.ArchitectureFeatureKey(target.GOARCH)])...)
 	view := &sourceview.View{Root: resolved.Root, WorkspaceFile: resolved.WorkspaceFile, Build: target,
 		Filters: spec.Filters, ExcludedRoots: spec.ExcludedRoots, MaxFiles: maxFiles}
 	for _, module := range resolved.Modules {

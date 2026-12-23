@@ -104,9 +104,10 @@ func (c *connection) sourceTools() []string {
 
 // workspaceOrSource returns the loaded workspace. If that takes too long or
 // fails, it returns an answer from the source files instead, provided that the
-// tool has one. All other tools wait as before.
-func (c *connection) workspaceOrSource(ctx context.Context, params *mcp.CallToolParamsRaw) (Binding, *mcp.CallToolResult, error) {
-	if slices.Contains(c.sourceTools(), params.Name) {
+// tool has one. All other tools wait as before, and so does a call that needs
+// a minimum sequence: only a loaded project counts the changes that it has seen.
+func (c *connection) workspaceOrSource(ctx context.Context, params *mcp.CallToolParamsRaw, minimum uint64) (Binding, *mcp.CallToolResult, error) {
+	if minimum == 0 && slices.Contains(c.sourceTools(), params.Name) {
 		binding, err := c.workspaceBinding(ctx, true)
 		if err == nil || ctx.Err() != nil {
 			return binding, nil, err

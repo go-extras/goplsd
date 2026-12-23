@@ -193,6 +193,26 @@ func TestCallWaitsWithoutAPartialAnswer(t *testing.T) {
 	})
 }
 
+// The source files do not tell which changes a client has seen.
+func TestCallWithAMinimumSequenceWaits(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &sourceRouter{testRouter: &testRouter{onInitialize: func(context.Context) error {
+			time.Sleep(15 * time.Second)
+			return nil
+		}}}
+		client, closeClient := partialClient(t, router)
+		start := time.Now()
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native", Meta: mcp.Meta{MinimumSequenceKey: 1}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.Meta[PartialMetadataKey], qt.IsNil)
+		c.Assert(time.Since(start), qt.Equals, 15*time.Second)
+		c.Assert(router.asked.Load(), qt.Equals, int32(0))
+		closeClient()
+	})
+}
+
 // A project that cannot be loaded can still be read. The answer gives the
 // reason, so that the agent can repair it.
 func TestPartialAnswerOfABrokenProject(t *testing.T) {
