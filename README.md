@@ -37,6 +37,11 @@ measured it).
 with one command for many projects. The guide covers the current source
 build, workspace selection, recovery and rollback.
 
+**See it work:** [one minute and a half](https://github.com/go-extras/goplsd/releases/download/demo-2026-12-23/goplsd-demo.mp4) with
+sixteen agents in sixteen worktrees, one shared gopls on the left and goplsd on
+the right. [How it was measured](docs/demo.md), with all data and the values
+where goplsd is slower.
+
 ## Try it in two minutes
 
 This example uses the released v0.1.0 bundle and its private backend.
