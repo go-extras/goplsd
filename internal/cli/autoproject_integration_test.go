@@ -72,11 +72,13 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	broken := startAutomaticCLI(t, ctx, runtimeDir, sdk)
 	broker := broken.connect(t, ctx)
 	checkAutomaticStatus(t, ctx, broker, "degraded", "module_inputs_unavailable")
-	catalog, err := broker.ListTools(ctx, nil)
+	// The catalog stays complete, and the tool itself gives the reason.
+	refused, err := broker.CallTool(ctx, &mcp.CallToolParams{Name: "go_workspace", Arguments: map[string]any{}})
 	c.Assert(err, qt.IsNil)
-	for _, tool := range catalog.Tools {
-		c.Check(tool.Name, qt.Not(qt.Equals), "go_workspace")
-	}
+	c.Assert(refused.IsError, qt.IsTrue)
+	reason, err := json.Marshal(refused.Content)
+	c.Assert(err, qt.IsNil)
+	c.Check(string(reason), qt.Contains, "go.sum")
 	c.Assert(broker.Close(), qt.IsNil)
 	broken.wait(t)
 
@@ -101,11 +103,23 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 func checkAutomaticStatus(t *testing.T, ctx context.Context, client *mcp.ClientSession, expected ...string) {
 	t.Helper()
 	c := qt.New(t)
-	res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_workspace_status", Arguments: map[string]any{}})
-	c.Assert(err, qt.IsNil)
-	c.Assert(res.IsError, qt.IsFalse)
-	data, err := json.Marshal(res.Content)
-	c.Assert(err, qt.IsNil)
+	var data []byte
+	for {
+		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "goplsd_workspace_status", Arguments: map[string]any{}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(res.IsError, qt.IsFalse)
+		data, err = json.Marshal(res.Content)
+		c.Assert(err, qt.IsNil)
+		if !strings.Contains(string(data), "loading") {
+			break
+		}
+		// The launcher and the first load work in the background.
+		select {
+		case <-ctx.Done():
+			t.Fatalf("still loading: %s", data)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 	for _, want := range expected {
 		c.Check(string(data), qt.Contains, want)
 	}

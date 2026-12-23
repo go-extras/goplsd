@@ -164,8 +164,20 @@ func connectClientTestWithLimits(t *testing.T, router *testRouter, selection Sel
 	prepare func(*Transport), requestTimeout, initializationTimeout time.Duration,
 ) (*mcp.ClientSession, func()) {
 	t.Helper()
+	return connectClientTestWithLookup(t, router, selection, nil, client, prepare, requestTimeout, initializationTimeout)
+}
+
+func connectClientTestWithLookup(t *testing.T, router *testRouter, selection Selection, lookup <-chan Lookup, client *mcp.Client,
+	prepare func(*Transport), requestTimeout, initializationTimeout time.Duration,
+) (*mcp.ClientSession, func()) {
+	t.Helper()
 	c := qt.New(t)
+	// Resilient tests run on a fake clock, where minutes pass at once.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if selection.Resilient {
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), time.Hour)
+	}
 	left, right := net.Pipe()
 	serverTransport := NewTransport(left, nil)
 	if prepare != nil {
@@ -173,7 +185,7 @@ func connectClientTestWithLimits(t *testing.T, router *testRouter, selection Sel
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- RunWithLimits(ctx, serverTransport, router, selection, nil, requestTimeout, initializationTimeout)
+		done <- RunWithLookup(ctx, serverTransport, router, selection, lookup, nil, requestTimeout, initializationTimeout)
 	}()
 	var peer mcp.Transport = NewTransport(right, nil)
 	if selection.Resilient {

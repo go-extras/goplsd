@@ -4,6 +4,7 @@ package contract
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"time"
 )
@@ -97,6 +98,32 @@ func NewError(code Code, identity Identity, cause error) *Error {
 func NewInitializationTimeout(identity Identity, cause error) *Error {
 	err := NewError(CodeTimeout, identity, cause)
 	err.failure.Message = "initial indexing exceeded the initialization time limit; retry the initialize call to continue"
+	return err
+}
+
+// NewWorkspaceLoading tells an agent that the same call will work later. Stage
+// is one of the broker's fixed texts.
+func NewWorkspaceLoading(stage string, elapsed, retryAfter time.Duration) *Error {
+	err := NewError(CodeNotReady, Identity{}, nil)
+	err.failure.Message = fmt.Sprintf("The Go project is still loading (%s, %d seconds so far). This is temporary. Repeat the same call, it waits for the project.",
+		stage, int(elapsed.Seconds()))
+	err.failure.RetryAfterMillis = retryAfter.Milliseconds()
+	return err
+}
+
+// NewWorkspaceUnavailable adds the next step to the reason of a failed load.
+// Both are fixed texts of the broker.
+func NewWorkspaceUnavailable(reason Failure, nextStep string) *Error {
+	err := NewError(reason.Code, reason.Identity, nil)
+	err.failure.Message = fmt.Sprintf("The Go project could not be loaded: %s. %s After the repair, repeat the call.", reason.Message, nextStep)
+	return err
+}
+
+// NewWorkspaceInactive answers a Go tool call of a connection without a
+// default project.
+func NewWorkspaceInactive() *Error {
+	err := NewError(CodeUnavailableRoot, Identity{}, nil)
+	err.failure.Message = "This connection has no default Go project. Select one with goplsd_contexts and goplsd_dispatch, or start the client in a Go module."
 	return err
 }
 

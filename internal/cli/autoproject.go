@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,9 @@ import (
 // the selection before reading stdin. The daemon still sees a normal --root
 // attachment or a broker-only session, never an ambient permission to enroll
 // paths supplied in roots/list or tool arguments.
-func autoProject(ctx context.Context, opt options, selection *bridge.Selection, stderr io.Writer) error {
+//
+// found, if set, receives the root before its dependencies are prepared.
+func autoProject(ctx context.Context, opt options, selection *bridge.Selection, stderr io.Writer, found func(string) error) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -60,6 +63,11 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 			_, err := fmt.Fprintln(stderr, "goplsd: using the project offline; check discovery and prepare custom profiles separately")
 			return err
 		}
+		if found != nil {
+			if err := found(resolved.root); err != nil {
+				return err
+			}
+		}
 		prepare, cancel := context.WithTimeout(ctx, time.Minute)
 		err := preparePublic(prepare, resolved.root, opt.goPath)
 		cancel()
@@ -76,6 +84,43 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 		}
 	}
 	return nil
+}
+
+// attachAutoProject connects the client first and selects the project next.
+// Clients give a server 10 to 30 seconds to start. Git discovery, module
+// downloads and the first load of a large project can take longer.
+func attachAutoProject(ctx context.Context, opt options, request service.Request, stdin io.Reader, stdout, stderr io.Writer) error {
+	request.Lookup = rand.Text()
+	return attach(ctx, opt.runtimeDir, request, stdin, stdout, func(ctx context.Context) {
+		selection := request.Selection
+		answer := func(preparing, failed bool) error {
+			reply, err := control(ctx, opt.runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "mcp.select",
+				Lookup: request.Lookup, Selection: selection, Preparing: preparing, Failed: failed})
+			if err != nil {
+				return err
+			}
+			if reply.Error != nil {
+				return fmt.Errorf("select the project: %s: %s", reply.Error.Code, reply.Error.Message)
+			}
+			return nil
+		}
+		err := autoProject(ctx, opt, &selection, stderr, func(root string) error {
+			selection.Root = root
+			return answer(true, false)
+		})
+		if ctx.Err() != nil {
+			return // the client has left
+		}
+		if err != nil {
+			// The status tool points to this message.
+			err = errors.Join(err, answer(false, true))
+		} else {
+			err = answer(false, false)
+		}
+		if err != nil && ctx.Err() == nil {
+			fail(stderr, err, exitFailure)
+		}
+	})
 }
 
 // launchRoot never leaves the current checkout. Workspace files take
