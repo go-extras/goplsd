@@ -264,7 +264,12 @@ func (c *connection) leave(target visitKey, v *visit) {
 	}
 	v.last = time.Now()
 	wait := visitIdle
-	if v.broken() {
+	failed, broken := v.condition()
+	if failed {
+		// The next call looks for the project again. It can have moved.
+		maps.DeleteFunc(c.places, func(_ string, known visitKey) bool { return known == target })
+	}
+	if broken {
 		wait = 0 // The next call starts again.
 	}
 	v.idle = time.AfterFunc(wait, func() {
@@ -276,11 +281,11 @@ func (c *connection) leave(target visitKey, v *visit) {
 	})
 }
 
-// broken reports a failure that a new load does not repair.
-func (v *visit) broken() bool {
+// condition reports a failure, and whether a new load does not repair it.
+func (v *visit) condition() (failed, broken bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.err != nil
+	return v.err != nil || v.workspace.State == stateDegraded, v.err != nil
 }
 
 // makeRoomLocked ends the visit that has been idle for the longest time.
