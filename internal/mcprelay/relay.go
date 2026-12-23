@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -121,7 +122,9 @@ func Run(parent context.Context, in io.Reader, out io.Writer, open Open) error {
 	delay := firstDelay
 	for {
 		started := time.Now()
-		r.serve(ctx, next)
+		if err := r.serve(ctx, next); err != nil {
+			return err
+		}
 		if ended, err := r.finished(ctx); ended {
 			return err
 		}
@@ -153,20 +156,17 @@ func Run(parent context.Context, in io.Reader, out io.Writer, open Open) error {
 func (r *relay) finished(ctx context.Context) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ended {
-		return true, nil
-	}
-	if ctx.Err() == nil {
-		return false, nil
-	}
-	if err := context.Cause(ctx); !errors.Is(err, context.Canceled) {
+	// An answer that did not reach the client is an error even if the client
+	// has closed its side.
+	if err := context.Cause(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return true, err
 	}
-	return true, nil
+	return r.ended || ctx.Err() != nil, nil
 }
 
-// serve uses one connection until it ends.
-func (r *relay) serve(parent context.Context, opened Link) {
+// serve uses one connection until it ends. An error means that another
+// connection would not help.
+func (r *relay) serve(parent context.Context, opened Link) error {
 	ctx, cancel := context.WithCancel(parent)
 	current := &link{Link: opened, asked: make(map[string]int)}
 	var companions sync.WaitGroup
@@ -183,45 +183,52 @@ func (r *relay) serve(parent context.Context, opened Link) {
 	if opened.Companion != nil {
 		companions.Go(func() { opened.Companion(ctx) })
 	}
-	if !r.repeatInitialization(current) {
-		return
+	if ready, err := r.repeatInitialization(current); !ready {
+		return err
 	}
 	// Read while the waiting requests are written, so that neither side blocks.
 	companions.Go(func() { r.adopt(current) })
 	for {
 		line, err := readLine(current.Reader)
 		if err != nil {
-			return
+			return nil //nolint:nilerr // The next connection takes over.
 		}
 		r.fromService(current, line)
 	}
 }
 
 // repeatInitialization tells a new connection what the client said to the
-// first one. The client has the answer already.
-func (r *relay) repeatInitialization(current *link) bool {
+// first one. The client has the answer already. An error means that the service
+// refuses this client.
+func (r *relay) repeatInitialization(current *link) (ready bool, refused error) {
 	r.mu.Lock()
 	params := r.initialize
 	r.mu.Unlock()
 	if params == nil {
-		return true
+		return true, nil
 	}
-	if err := current.Conn.SetDeadline(time.Now().Add(openTime)); err != nil {
-		return false
+	if current.Conn.SetDeadline(time.Now().Add(openTime)) != nil {
+		return false, nil
 	}
 	if current.write(slices.Concat([]byte(`{"jsonrpc":"2.0","id":`+initializeKey+`,"method":"initialize","params":`), params, []byte("}\n"))) != nil {
-		return false
+		return false, nil
 	}
 	for {
 		line, err := readLine(current.Reader)
 		if err != nil {
-			return false
+			return false, nil //nolint:nilerr // The next connection tries again.
 		}
 		var m envelope
 		if json.Unmarshal(line, &m) != nil || string(m.ID) != initializeKey {
 			continue
 		}
-		return len(m.Error) == 0 && current.Conn.SetDeadline(time.Time{}) == nil
+		if len(m.Error) == 0 {
+			return current.Conn.SetDeadline(time.Time{}) == nil, nil
+		}
+		if failed := failureOf(m.Error); failed.Data.Retryable || failed.Data.Code == contract.CodeCancelled {
+			return false, nil
+		}
+		return false, fmt.Errorf("%w: initialize: %s", ErrPermanent, failureOf(m.Error).Message)
 	}
 }
 
@@ -419,7 +426,9 @@ func (r *relay) fromService(current *link, line []byte) {
 		r.mu.Lock()
 		if m.Method != "" {
 			current.asked[key]++
-		} else if c := r.calls[key]; c != nil && stopped(m.Error) {
+		} else if c := r.calls[key]; c != nil && failureOf(m.Error).Data.Code == contract.CodeCancelled {
+			// The client did not cancel the request, or the relay would not
+			// know it anymore. The service gives it up when it stops.
 			r.doubt(c, bytes.Clone(line))
 			r.mu.Unlock()
 			return
@@ -431,19 +440,15 @@ func (r *relay) fromService(current *link, line []byte) {
 	r.toClient(line)
 }
 
-// stopped recognizes the answer to a request that the service gave up. The
-// client did not cancel it, or the relay would not know the request anymore.
-func stopped(raw json.RawMessage) bool {
-	var failed struct {
-		Data struct {
-			Code contract.Code `json:"code"`
-		} `json:"data"`
+func failureOf(raw json.RawMessage) (failed wireError) {
+	if len(raw) == 0 || json.Unmarshal(raw, &failed) != nil {
+		return wireError{}
 	}
-	return len(raw) != 0 && json.Unmarshal(raw, &failed) == nil && failed.Data.Code == contract.CodeCancelled
+	return failed
 }
 
-// doubt holds such an answer back. If the connection ends, the next one gets
-// the request.
+// doubt holds the answer to a request that the service gave up. If the
+// connection ends, the next one gets the request.
 func (r *relay) doubt(c *call, line []byte) {
 	asked := c.link
 	c.expiry = time.AfterFunc(stopGrace, func() {

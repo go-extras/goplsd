@@ -700,7 +700,8 @@ call. If the service stops twice during the same call, the call returns a
 
 The first connection needs a running service. Without one, `goplsd mcp` ends
 with an error. It also ends if a new service does not support its launcher.
-Then reconnect in the client. Connections without `--resilient` end with the
+Then check that the client's configuration names the updated `goplsd` binary,
+and reconnect in the client. Connections without `--resilient` end with the
 service.
 
 ## Profiles and dependency scope

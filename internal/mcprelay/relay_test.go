@@ -364,6 +364,58 @@ func TestRelayEndsWhenANewServiceRefusesTheLauncher(t *testing.T) {
 	})
 }
 
+func TestRelayEndsWhenANewServiceRefusesTheInitialization(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		f := start(t)
+		c.Assert(f.connected().out.Close(), qt.IsNil)
+		refuse := func(failure string) {
+			service := <-f.services
+			<-service.lines
+			service.say(`{"jsonrpc":"2.0","id":"goplsd-relay-initialize","error":` + failure + `}`)
+		}
+		// A service that is not ready yet does not refuse the client.
+		refuse(`{"code":-32603,"message":"overloaded","data":{"code":"overloaded","retryable":true}}`)
+		refuse(`{"code":-32603,"message":"cancelled","data":{"code":"cancelled"}}`)
+		refuse(`{"code":-32602,"message":"unsupported protocol version"}`)
+		err := <-f.done
+		c.Assert(err, qt.ErrorIs, ErrPermanent)
+		c.Assert(err, qt.ErrorMatches, ".*: initialize: unsupported protocol version")
+	})
+}
+
+func TestRelayReportsAnAnswerThatDidNotReachTheClient(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		near, far := net.Pipe()
+		in, client := io.Pipe()
+		out, closed := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- Run(t.Context(), in, closed, func(context.Context) (Link, error) {
+				return Link{Conn: halfClosed{near}, Reader: bufio.NewReader(near)}, nil
+			})
+		}()
+		service := newPeer(t, far, far)
+		_, err := io.WriteString(client, initialize+"\n")
+		c.Assert(err, qt.IsNil)
+		service.hears(initialize)
+		c.Assert(client.Close(), qt.IsNil)
+		synctest.Wait()
+		c.Assert(out.Close(), qt.IsNil)
+		service.say(result(0))
+		c.Assert(<-done, qt.ErrorIs, io.ErrClosedPipe)
+		c.Assert(far.Close(), qt.IsNil)
+	})
+}
+
+// halfClosed keeps reading after the end of the requests, as a socket does.
+type halfClosed struct{ net.Conn }
+
+func (halfClosed) CloseWrite() error { return nil }
+
 func TestRelayEndsAtAnOversizedMessage(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

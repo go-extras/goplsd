@@ -313,8 +313,9 @@ and reinstall preserves the project registry and resets installer history.
 
 An MCP connection with `--resilient`
 [outlives the update](runtime.md#keep-the-connection-open-during-a-restart) and
-repeats its unanswered calls, which read saved files only. No other request is
-replayed. Editor clients must reconnect and reinitialize their own unsaved
+repeats its unanswered calls, which read saved files only. A connection that
+an older `goplsd mcp` started, from before this feature, ends with the update.
+Reconnect it once in the client. No other request is replayed. Editor clients must reconnect and reinitialize their own unsaved
 state; attached agent handles expire with the owning sessions. A mounted project that disappears becomes
 unavailable and must be revalidated before use. Suspend/resume and external disk
 changes use the same freshness/recovery contract as foreground mode.
