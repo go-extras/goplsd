@@ -350,10 +350,10 @@ func (r *Router) document(ctx context.Context, m message) error {
 	r.mu.Unlock()
 	for {
 		s, root, err := r.sessionFor(ctx, filepath.Dir(path))
-		if r.lookups.Err() != nil {
-			return nil
-		}
 		if err != nil {
+			if r.lookups.Err() != nil {
+				return nil // The client leaves, and that stopped the search.
+			}
 			return r.warn(root, path, err)
 		}
 		if s.add(e) || ctx.Err() != nil {
