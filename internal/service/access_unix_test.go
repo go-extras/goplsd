@@ -129,3 +129,28 @@ func TestAccessUsesTheProfileOfTheCheckout(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(writer.Close(), qt.IsNil)
 }
+
+// The first registry format does not tell where a link in a root leads.
+func TestAccessFindsAProjectBehindALink(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	root, link, blocked := filepath.Join(base, "real"), filepath.Join(base, "link"), filepath.Join(base, "own-cache")
+	c.Assert(os.Mkdir(root, 0o700), qt.IsNil)
+	c.Assert(os.Symlink(root, link), qt.IsNil)
+	c.Assert(unix.Mkfifo(blocked, 0o600), qt.IsNil)
+	s, _ := testServiceConfigured(t, base, func(*Config) {})
+	registry, err := json.Marshal(map[string]any{"version": 1, "projects": []any{map[string]any{
+		"id": "p-old", "root": link, "discovery": "none", "defaultProfile": "default",
+		"profiles": map[string]any{"default": map[string]any{"env": map[string]string{"GOMODCACHE": blocked}}},
+	}}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(base, "config", "registry.json"), registry, 0o600), qt.IsNil)
+	for _, selected := range []string{root, link} {
+		c.Check(s.Access(t.Context(), bridge.Selection{Root: selected}), qt.ErrorMatches, ".*own-cache.*", qt.Commentf("%s", selected))
+	}
+	writer, err := os.OpenFile(blocked, os.O_WRONLY, 0) // #nosec G304 -- The pipe is in this test's temporary directory.
+	c.Assert(err, qt.IsNil)
+	c.Assert(writer.Close(), qt.IsNil)
+}

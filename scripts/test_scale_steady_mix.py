@@ -262,17 +262,17 @@ class NormalizationTests(unittest.TestCase):
         self.assertNotEqual(answer(4, "The reference is in method (*T).M of package x\n"), oracle)
         self.assertNotEqual(answer(3, "Reference 2\n"), oracle)
 
-    def test_the_engine_arm_expects_its_own_tools_since_goplsd_24(self):
+    def test_the_engine_arm_expects_its_own_tools_since_goplsd_25(self):
         root = "github.com/go-extras/golang-tools"
         engine = set(mix.acceptance_guard.native_catalog(mix.acceptance_guard.ENGINE_CATALOG))
-        for revision, own in ((21, set()), (24, engine)):
+        for revision, own in ((21, set()), (25, engine)):
             fork = {root: f"v0.53.1-goplsd.{revision}", root + "/gopls": f"v0.25.0-goplsd.{revision}"}
             with self.subTest(revision=revision):
                 self.assertEqual(set(mix.hybrid_defaults(mix.ENGINE, fork)) - set(mix.default_catalog()), own)
                 self.assertEqual(set(mix.hybrid_defaults(mix.NATIVE, fork)), set(mix.default_catalog()))
                 changed = mix.hybrid_defaults(mix.ENGINE, fork)["go_search"]["schemaSHA256"] != mix.default_catalog()["go_search"]["schemaSHA256"]
-                self.assertEqual(changed, revision == 24)
-        fork = {root: "v0.53.1-goplsd.23", root + "/gopls": "v0.25.0-goplsd.23"}
+                self.assertEqual(changed, revision == 25)
+        fork = {root: "v0.53.1-goplsd.24", root + "/gopls": "v0.25.0-goplsd.24"}
         with self.assertRaisesRegex(mix.Blocked, "no captured engine catalog"):
             mix.hybrid_defaults(mix.ENGINE, fork)
 
@@ -369,13 +369,17 @@ class AgentTests(Fixture):
     def test_the_native_frontend_may_add_only_engine_tools_to_the_oracle(self):
         guard = mix.acceptance_guard
         oracle, engine = (list(guard.native_catalog(path).values()) for path in (guard.NATIVE_CATALOG, guard.ENGINE_CATALOG))
+        overrides = guard.native_catalog(guard.ENGINE_OVERRIDES)
+        embedded = [overrides.get(tool["name"], tool) for tool in oracle]
         verify = mix.acceptance_navigation.verify_mcp_catalog
-        for tools in (oracle, oracle + engine):
+        for tools in (oracle, embedded + engine):
             self.assertEqual(verify({"tools": tools}, {}, "native", oracle), tools)
-        for tools in (engine, oracle[1:] + engine, oracle + [{"name": "go_other"}], oracle + [dict(engine[0], inputSchema={})]):
+        for tools in (engine, embedded[1:] + engine, embedded, oracle + engine, oracle + [{"name": "go_other"}],
+                      embedded + [dict(engine[0], inputSchema={})]):
             with self.assertRaisesRegex(ValueError, "catalog"):
                 verify({"tools": tools}, {}, "native", oracle)
-        for enabled, right, wrong in ((True, oracle + engine, oracle), (False, oracle, oracle + engine)):
+        for enabled, right, wrong in ((True, embedded + engine, embedded), (False, oracle, oracle + engine),
+                                      (False, embedded, embedded + engine)):
             profile = {"mcpTools": {tool["name"]: enabled for tool in engine}}
             self.assertEqual(verify({"tools": right}, profile, "native", oracle), right)
             with self.assertRaisesRegex(ValueError, "catalog"):
@@ -530,6 +534,13 @@ class AgentTests(Fixture):
                     agent, _ = self.agent(arm, go_diagnostics={"content": [{"type": "text", "text": text}]})
                     self.assertEqual(agent(event)[0], "correct" if text == right else "incorrect")
         self.assertEqual(frozen["text"][key]["answer"], original)
+
+    def test_the_engine_shows_no_empty_fix_since_goplsd_25(self):
+        text = "File `a.go` has the following diagnostics:\n{}: [Error] could not import x\n{}{}: [Hint] y\nFix:\n--- a\n+++ b\n\n\n"
+        frozen = {"text": {"diagnostics:x": {"mode": "exact", "answer": text.format("2:7-2:9", "Fix:\n\n", "4:0-4:1")}}}
+        for revision, empty in ((24, "Fix:\n\n"), (25, "")):
+            derived = mix.diagnostic_expectations(frozen, mix.ENGINE, {"github.com/go-extras/golang-tools/gopls": f"v0.25.0-goplsd.{revision}"})
+            self.assertEqual(derived["text"]["diagnostics:x"]["answer"], text.format("3:8-3:10", empty, "5:1-5:2"))
 
     def test_search_keeps_the_ranking_except_for_equal_local_symbols(self):
         event = {"kind": "search", "query": 0}

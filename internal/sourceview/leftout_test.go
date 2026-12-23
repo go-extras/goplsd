@@ -77,6 +77,7 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	in := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 	paths := "Paths are relative to " + filepath.ToSlash(root) + "\n"
 	refused := sourceview.Outcome{Failed: true}
+	const noTests = "Of the files outside this build, _test.go files with matches are left out. Set include_tests to search them.\n"
 	nothing := sourceview.Outcome{Texts: []string{"No symbols found.\n"}}
 	for _, test := range []struct {
 		name      string
@@ -100,7 +101,13 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	}, {
 		name: "no other match", tool: "go_search", arguments: map[string]any{"query": "absent"},
 	}, {
-		name: "match in a test only", tool: "go_search", arguments: map[string]any{"query": "assist"},
+		name: "match in a test only", tool: "go_search", arguments: map[string]any{"query": "assist"}, want: noTests,
+	}, {
+		name: "match in a test and elsewhere", tool: "go_search", arguments: map[string]any{"query": "open"},
+		want: "Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
+			"\tOpen (function) cmd/other_darwin.go:4, selected with GOOS=darwin\n" +
+			"\topen (function) watch/watch_darwin.go:5, selected with GOOS=darwin\n" +
+			"\topen (function) watch/watch_windows.go:3, selected with GOOS=windows\n" + noTests,
 	}, {
 		name: "only match", tool: "go_search", arguments: map[string]any{"query": "assist"}, outcome: nothing,
 		want: "Matches in files that the build for linux/amd64 leaves out, found by name only. " + paths +
@@ -144,6 +151,12 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 		want: "The build for linux/amd64 leaves out `" + in("watch/limit.go") + "`. It is selected with GOOS=windows -tags=.\n" +
 			"These files mention `limit`, found by name only. " + paths +
 			"\twatch/limit.go: line 5 (selected with GOOS=windows -tags=)\n\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
+	}, {
+		name: "callees without tests", tool: "go_call_hierarchy", outcome: refused,
+		arguments: map[string]any{"file": in("cmd/other_darwin.go"), "symbol": "Open", "direction": "callees"},
+		want: "The build for linux/amd64 leaves out `" + in("cmd/other_darwin.go") + "`. It is selected with GOOS=darwin.\n" +
+			"These files mention `Open`, found by name only. " + paths +
+			"\tcmd/other_darwin.go: line 4 (selected with GOOS=darwin)\n\tcmd/user.go: line 5\n",
 	}, {
 		name: "call path from a left out file", tool: "go_call_hierarchy", outcome: refused,
 		arguments: map[string]any{"symbol": "watch.Open", "from": "TestOpen", "from_file": in("cmd/main_test.go")},

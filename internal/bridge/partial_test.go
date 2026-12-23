@@ -228,6 +228,7 @@ func TestAnswersForAgentsAreShort(t *testing.T) {
 		name  string
 		tool  string
 		plain bool
+		full  bool
 		texts []string
 		want  []string
 	}{
@@ -235,6 +236,7 @@ func TestAnswersForAgentsAreShort(t *testing.T) {
 		{name: "file", tool: "go_file_context", texts: []string{long}, want: []string{note, code("")}},
 		{name: "small", tool: "go_file_context", texts: []string{code(" It is small.")}, want: []string{code(" It is small.")}},
 		{name: "other tool", tool: "go_native", texts: []string{long}, want: []string{long}},
+		{name: "complete texts", tool: "go_package_api", full: true, texts: []string{long}, want: []string{long}},
 		{name: "native connection", tool: "go_package_api", plain: true, texts: []string{long}, want: []string{long}},
 	} {
 		for _, dispatched := range []bool{false, true} {
@@ -243,7 +245,7 @@ func TestAnswersForAgentsAreShort(t *testing.T) {
 					c := qt.New(t)
 					router := &testRouter{onCall: func(_ context.Context, _ *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
 						c.Check(params.Name, qt.Equals, test.tool)
-						c.Check(params.Meta[briefKey] == true, qt.Equals, !test.plain)
+						c.Check(params.Meta[briefKey] == true, qt.Equals, !test.plain && !test.full)
 						c.Check(params.Meta["other"], qt.Equals, "kept")
 						result := &mcp.CallToolResult{}
 						for _, text := range test.texts {
@@ -255,6 +257,9 @@ func TestAnswersForAgentsAreShort(t *testing.T) {
 						mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil), nil, 30*time.Second, 2*time.Minute)
 					defer closeClient()
 					call := &mcp.CallToolParams{Name: test.tool, Arguments: map[string]any{}, Meta: mcp.Meta{"other": "kept"}}
+					if test.full {
+						call.Meta[briefKey] = false
+					}
 					if dispatched {
 						call.Name, call.Arguments = "goplsd_dispatch", map[string]any{"contextId": "context-b", "tool": test.tool, "arguments": map[string]any{}}
 					}

@@ -4,12 +4,12 @@
       "idempotentHint": false,
       "readOnlyHint": true
     },
-    "description": "Follows calls between Go functions: callers, callees, or the path between two functions.\n\nTo find how one function reaches another, set \"from\": {\"symbol\": \"lib.Engine.Process\",\n\"from\": \"main.main\"} returns the most direct call path and up to two others in one request,\nwith the source line of each call and the conditions around it. For other paths, \"through\"\nand \"avoid\" list functions, types or packages that a path must or must not contain:\n\"through\": [\"lib.Queue.handle\"], \"avoid\": [\"replay\"].\n\nTo see who calls a function, pass {\"symbol\": \"lib.T.Method\"}. For the functions that\nit calls, add \"direction\": \"callees\". The answer is a tree with the position of each call.\n\nA symbol is qualified with its package name or import path. With \"file\" it can also be\na name that is visible in that file, such as \"Foo\" or \"T.Method\".\n\nFunctions that are passed as values, such as handlers, are followed to the place that calls\nthem, and a call of a function value lists the functions that the program passes for it.\nCalls through interfaces are followed and marked. Test files are left out unless\n\"include_tests\" is set.\nLarge answers are cut and say so.\n",
+    "description": "Follows calls between Go functions: callers, callees, or the path between two functions.\n\nTo find how one function reaches another, pass both: {\"symbol\": \"lib.Engine.Process\",\n\"from\": \"main.main\"} returns the most direct call path and up to two others in one request,\nwith the source line of each call and the conditions around it. For other paths, \"through\"\nand \"avoid\" list functions, types or packages that a path must or must not contain:\n\"through\": [\"lib.Queue.handle\"], \"avoid\": [\"replay\"]. The start of a path is always allowed.\n\nTo see who calls a function, pass {\"symbol\": \"lib.T.Method\"}. For the functions that\nit calls, add \"direction\": \"callees\". The answer is a tree with the position of each call.\n\nA symbol is qualified with its package name or import path. With \"file\" it can also be\na name that is visible in that file, such as \"Foo\" or \"T.Method\".\n\nFunctions that are passed as values, such as handlers, are followed to the place that calls\nthem, and a call of a function value lists the functions that the program passes for it.\nCalls through interfaces are followed and marked. Test files are left out unless\n\"include_tests\" is set.\nLarge answers are cut and say so.\n",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "avoid": {
-          "description": "with from: no paths through these functions, types or packages",
+          "description": "with from: no paths through these functions, types or packages. The function in from is always allowed",
           "items": {
             "type": "string"
           },

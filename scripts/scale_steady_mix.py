@@ -313,12 +313,17 @@ def rename_expectations(expected, arm, modules):
 
 
 def diagnostic_expectations(expected, arm, modules):
-    """Since goplsd.23 the engine counts diagnostics from one. Its answers must
-    then differ from those of the oracle in this way, and only in this way."""
+    """Since goplsd.23 the engine counts diagnostics from one, and since
+    goplsd.25 it shows no fix without an edit. Its answers must then differ from
+    those of the oracle in this way, and only in this way."""
     fork = re.fullmatch(r"v0\.25\.0-goplsd\.([0-9]+)", modules["github.com/go-extras/golang-tools/gopls"])
     if arm != ENGINE or not fork or int(fork[1]) < 23:
         return expected
-    return dict(expected, text={key: counted_from_one(entry) if key.startswith("diagnostics:") else entry
+
+    def derived(entry):
+        entry = counted_from_one(entry)
+        return dict(entry, answer=entry["answer"].replace("\nFix:\n\n", "\n")) if int(fork[1]) >= 25 else entry
+    return dict(expected, text={key: derived(entry) if key.startswith("diagnostics:") else entry
                                 for key, entry in expected["text"].items()})
 
 
@@ -917,7 +922,7 @@ def hybrid_defaults(arm, modules):
     """Match the seven oracle schemas and the exact annotations for this arm.
 
     Since goplsd.22 the embedded core also has tools of its own. The captured
-    schemas are those of goplsd.24, and no run used the two tags before it.
+    schemas are those of goplsd.25, and no run used the three tags before it.
     """
     root = "github.com/go-extras/golang-tools"
     if not isinstance(modules, dict) or not isinstance(modules.get(root + "/gopls"), str):
@@ -935,9 +940,9 @@ def hybrid_defaults(arm, modules):
         hints = steady_mix.digest({"idempotentHint": False, "readOnlyHint": True})
         for entry in defaults.values():
             entry.update(annotationsSHA256=hints, readOnlyHint=True)
-        if 22 <= int(core[2]) < 24:
+        if 22 <= int(core[2]) < 25:
             raise Blocked("no captured engine catalog for these fork tags")
-        if int(core[2]) >= 24:
+        if int(core[2]) >= 25:
             for path in (acceptance_guard.ENGINE_CATALOG, acceptance_guard.ENGINE_OVERRIDES):
                 defaults.update(catalog_signature(acceptance_guard.native_catalog(path).values()))
     return defaults

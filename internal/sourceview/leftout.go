@@ -196,6 +196,9 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 		}
 		return Supplement{Text: l.diagnostics(params.Files)}, nil
 	case "go_symbol_references", "go_rename_symbol":
+		if l.files[params.File].out != nil {
+			paths = slices.Sorted(maps.Keys(l.files))
+		}
 		text, err := l.mentions(ctx, read, paths, params.File, params.Symbol, tool == "go_rename_symbol")
 		return Supplement{Text: text}, err
 	case "go_call_hierarchy":
@@ -208,7 +211,11 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 		if !unknown && (failed || params.From != "" || params.Direction != "" && params.Direction != "callers") {
 			return Supplement{}, nil
 		}
-		if !params.IncludeTests {
+		if unknown {
+			paths = slices.Sorted(maps.Keys(l.files))
+		}
+		// Only other tests can use a function of a test file.
+		if !params.IncludeTests && !isTest(params.File) {
 			paths = slices.DeleteFunc(paths, isTest)
 		}
 		text, err := l.mentions(ctx, read, paths, params.File, params.Symbol, false)
@@ -264,8 +271,9 @@ func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params 
 	}); err != nil {
 		return "", err
 	}
-	if other := params.withoutTests(matches); len(other) != 0 || !empty {
-		matches = other
+	tests := ""
+	if other := params.withoutTests(matches); len(other) != len(matches) && (len(other) != 0 || !empty) {
+		matches, tests = other, "Of the files outside this build, _test.go files with matches are left out. Set include_tests to search them.\n"
 	}
 	// The name of a type also matches all its fields and methods.
 	if own := slices.DeleteFunc(slices.Clone(matches), func(entry match) bool { return !entry.matchesMember(words) }); len(own) != 0 {
@@ -273,7 +281,7 @@ func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params 
 	}
 	if len(matches) == 0 {
 		if !empty {
-			return "", nil
+			return tests, nil
 		}
 		return fmt.Sprintf("The %s that the build for %s leaves out have no match either.\n", countFiles(len(paths)), l.platform()), nil
 	}
@@ -286,7 +294,7 @@ func (l *LeftOut) search(ctx context.Context, read Read, paths []string, params 
 	if len(matches) > maxLeftOutMatches {
 		fmt.Fprintf(&text, "\t... and %d more\n", len(matches)-maxLeftOutMatches)
 	}
-	return text.String(), nil
+	return text.String() + tests, nil
 }
 
 func (l *LeftOut) packages(paths, importPaths []string) string {
@@ -355,14 +363,12 @@ func environmentPrefix(environment string) string {
 	return environment + " "
 }
 
-// mentions lists the left out files that contain the name of a symbol and can
-// mean it: they are in the same package or import it. If the build leaves out
-// the declaration itself, all files count.
+// mentions lists the candidates that contain the name of a symbol and can mean
+// it: they are in the same package or import it. If the build leaves out the
+// declaration itself, the candidates are files of the build as well.
 func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, file, name string, rename bool) (string, error) {
 	unknown := l.files[file].out != nil
-	if unknown {
-		candidates = slices.Sorted(maps.Keys(l.files))
-	} else if file == "" || strings.Contains(name, ".") {
+	if !unknown && (file == "" || strings.Contains(name, ".")) {
 		if len(candidates) == 0 {
 			return "", nil
 		}

@@ -4350,6 +4350,13 @@ has three. A failed or skipped prerequisite cannot turn the aggregate green.
 The private-service matrix is part of the required CI contract. OS service
 installation remains an M2 gate. Required branch checks are hosted repository settings;
 the workflow provides the stable check name `CI` for that configuration.
+
+GitHub cancels a job if no hosted machine takes it for about 15 minutes, which
+happens to the macOS jobs. [Another
+workflow](../.github/workflows/restart-unserved-jobs.yml) restarts such jobs of
+the newest run of a branch, up to ten attempts. It leaves a run with any other
+failure. This workflow runs from `master`, and its token can restart runs.
+
 See [hosted repository settings](repository-settings.md) for the merge policy,
 private reporting, and dependency-bot setup.
 
