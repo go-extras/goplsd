@@ -370,6 +370,11 @@ class AgentTests(Fixture):
         for tools in (engine, oracle[1:] + engine, oracle + [{"name": "go_other"}], oracle + [dict(engine[0], inputSchema={})]):
             with self.assertRaisesRegex(ValueError, "catalog"):
                 verify({"tools": tools}, {}, "native", oracle)
+        for enabled, right, wrong in ((True, oracle + engine, oracle), (False, oracle, oracle + engine)):
+            profile = {"mcpTools": {tool["name"]: enabled for tool in engine}}
+            self.assertEqual(verify({"tools": right}, profile, "native", oracle), right)
+            with self.assertRaisesRegex(ValueError, "catalog"):
+                verify({"tools": wrong}, profile, "native", oracle)
 
     def test_malformed_navigation_schema_yields_a_catalog_failure(self):
         for schema in (None, {}, {"properties": None}, {"properties": []}):

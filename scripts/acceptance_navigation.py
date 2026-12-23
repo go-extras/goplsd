@@ -286,8 +286,10 @@ def verify_mcp_catalog(catalog, profile, frontend, native_reference=None):
     if frontend == "native":
         reference = {tool["name"]: tool for tool in native_reference}
         # The oracle is a private backend, which does not have the engine tools.
+        # They are optional unless the profile turns them on or off.
         engine = acceptance_guard.native_catalog(acceptance_guard.ENGINE_CATALOG)
-        expected = set(reference) | (set(engine) & {tool.get("name") for tool in catalog["tools"]})
+        settings, observed = profile.get("mcpTools") or {}, {tool.get("name") for tool in catalog["tools"]}
+        expected = set(reference) | {name for name in engine if settings.get(name, name in observed)}
     else:
         reference = acceptance_guard.native_catalog()
     checked = acceptance_guard.check_catalog(catalog, frontend, reference,
