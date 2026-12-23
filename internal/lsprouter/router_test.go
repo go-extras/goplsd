@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -134,9 +135,14 @@ type fakeHost struct {
 	engines []*engine
 	opens   int
 	workers sync.WaitGroup
+
+	unavailable bool // Locate does not reach the service
 }
 
 func (h *fakeHost) Locate(_ context.Context, dir string) (string, error) {
+	if h.unavailable {
+		return "", ErrUnavailable
+	}
 	for _, root := range h.roots {
 		if watch.Within(root, dir) {
 			return root, nil
@@ -604,7 +610,72 @@ func TestUnusedProjectWaitsForTheNextEvent(t *testing.T) {
 		save(t, file, "two")
 		client.edit("didChange", file, "two")
 		c.Assert(h.opened(), qt.Equals, 2)
-		c.Assert(h.engine(1).documents(), qt.DeepEquals, []string{"Open 1 one", "Save 0", "Change 2 two", "Save 0"})
+		c.Assert(h.engine(1).documents(), qt.DeepEquals, []string{"Open 1 two", "Save 0", "Save 0"})
+		client.closed()
+	})
+}
+
+func TestRepeatedRequestNeedsTheSameText(t *testing.T) {
+	t.Parallel()
+	roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		h := &fakeHost{roots: roots}
+		client := start(t, h, roots[0])
+		names := []string{"same.go", "edited.go", "disk.go", "removed.go"}
+		for i, name := range names {
+			file := filepath.Join(roots[0], name)
+			save(t, file, "one")
+			client.edit("didOpen", file, "one")
+			client.request(i+2, "textDocument/hover", fmt.Sprintf(`{"textDocument":{"uri":%q}}`, watch.PathURI(file)))
+		}
+		synctest.Wait()
+		edited := filepath.Join(roots[0], "edited.go")
+		save(t, edited, "two")
+		client.edit("didChange", edited, "two")
+
+		h.down(roots[0], ErrUnavailable)
+		c.Assert(h.engine(0).conn.Close(), qt.IsNil)
+		synctest.Wait()
+		save(t, filepath.Join(roots[0], "disk.go"), "other")
+		c.Assert(os.Remove(filepath.Join(roots[0], "removed.go")), qt.IsNil)
+		h.down(roots[0], nil)
+		time.Sleep(retryDelay)
+		synctest.Wait()
+
+		e := h.engine(1)
+		documents := e.documents()
+		slices.Sort(documents)
+		c.Assert(documents, qt.DeepEquals, []string{"Open 1 one", "Open 1 other", "Open 1 two", "Save 0", "Save 0", "Save 0"})
+		c.Assert(e.asked(), qt.HasLen, 1)
+		e.write(message{ID: e.asked()[0], Result: json.RawMessage(`"text"`)})
+		c.Assert(client.answer(2), qt.Equals, `"text"`)
+		for i := range names[1:] {
+			c.Assert(client.answer(i+3), qt.Equals, "error: "+errChanged.Error())
+		}
+		client.closed()
+	})
+}
+
+// The search for the project of one file waits for the service. The client can
+// still cancel its other requests and leave.
+func TestLookupDoesNotHoldUpTheClient(t *testing.T) {
+	t.Parallel()
+	roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		h := &fakeHost{roots: roots, unavailable: true}
+		client := start(t, h, roots[0])
+		client.edit("didOpen", filepath.Join(roots[0], "a.go"), "one")
+		client.request(2, "workspace/symbol", `{"query":"x"}`)
+		c.Assert(client.answer(2), qt.Equals, "none")
+		client.notify("$/cancelRequest", `{"id":2}`)
+		c.Assert(client.answer(2), qt.Equals, "error: the client canceled the request")
+
+		client.request(3, "shutdown", "null")
+		c.Assert(client.answer(3), qt.Equals, "null")
+		c.Assert(client.answer(2), qt.Equals, "error: the client canceled the request")
+		c.Assert(client.diagnosed(), qt.HasLen, 0)
 		client.closed()
 	})
 }

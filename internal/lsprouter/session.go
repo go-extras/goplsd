@@ -247,7 +247,17 @@ func (s *session) forget() error {
 // resume opens the client's files in a new editor session. The service may
 // have stopped before it checked them.
 func (s *session) resume() error {
-	for _, d := range s.documents {
+	for path, d := range s.documents {
+		if d.follow {
+			text, state := d.disk(path)
+			switch state {
+			case diskGone:
+				delete(s.documents, path)
+				continue
+			case diskChanged:
+				d.text = text
+			}
+		}
 		d.version = 1
 		if err := s.open(d); err != nil {
 			return err
@@ -576,22 +586,13 @@ func (s *session) followDisk() error {
 		if !d.follow {
 			continue
 		}
-		info, err := os.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
+		text, state := d.disk(path)
+		if state == diskGone {
 			if err := s.closeDocument(path); err != nil {
 				return err
 			}
-			continue
 		}
-		if err != nil || info.Size() == d.size && info.ModTime().Equal(d.time) {
-			continue
-		}
-		text, info, err := readFile(path)
-		if err != nil {
-			continue
-		}
-		d.size, d.time = info.Size(), info.ModTime()
-		if text == d.text {
+		if state != diskChanged {
 			continue
 		}
 		if err := s.setText(path, "", text); err != nil {
@@ -602,6 +603,35 @@ func (s *session) followDisk() error {
 		}
 	}
 	return nil
+}
+
+type diskState int
+
+const (
+	diskSame diskState = iota
+	diskChanged
+	diskGone
+)
+
+// disk compares a saved file with the text that the engine has. It returns the
+// text of a changed file. A file that cannot be read counts as unchanged.
+func (d *document) disk(path string) (string, diskState) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", diskGone
+	}
+	if err != nil || info.Size() == d.size && info.ModTime().Equal(d.time) {
+		return "", diskSame
+	}
+	text, info, err := readFile(path)
+	if err != nil {
+		return "", diskSame
+	}
+	d.size, d.time = info.Size(), info.ModTime()
+	if text == d.text {
+		return "", diskSame
+	}
+	return text, diskChanged
 }
 
 func readFile(path string) (string, fs.FileInfo, error) {
@@ -617,7 +647,19 @@ func readFile(path string) (string, fs.FileInfo, error) {
 	return string(data), info, err
 }
 
+// ask sends a request, or sends it again to a new connection. The positions in
+// it belong to one text of the file, so a changed file ends the request.
 func (s *session) ask(c *call) error {
+	var text string
+	if d := s.documents[c.path]; d != nil {
+		text = d.text
+	}
+	if c.text == nil {
+		c.text = &text
+	}
+	if *c.text != text {
+		return s.router.finish(c, nil, &wireError{Code: codeContentModified, Message: errChanged.Error()})
+	}
 	s.nextID++
 	id := strconv.Itoa(s.nextID)
 	s.router.mu.Lock()
@@ -706,6 +748,8 @@ func (s *session) settle() error {
 	}
 	return nil
 }
+
+var errChanged = errors.New("the file changed while the goplsd service restarted, repeat the request")
 
 var errGivenUp = errors.New("the goplsd service gave up the request, repeat it")
 
