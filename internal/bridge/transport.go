@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -55,12 +56,13 @@ type callCohort struct {
 
 type delivery struct {
 	ctx     context.Context
-	release func()
+	release func(sent bool)
 	cancel  context.CancelFunc
 	once    sync.Once
+	sent    atomic.Bool // the peer got the result and not a later error
 }
 
-func (d *delivery) close() { d.once.Do(func() { d.cancel(); d.release() }) }
+func (d *delivery) close() { d.once.Do(func() { d.cancel(); d.release(d.sent.Load()) }) }
 
 // Transport enforces bounds before the SDK's asynchronous request queue. Each
 // instance belongs to one downstream connection; request IDs never cross it.
@@ -504,6 +506,7 @@ func (t *Transport) writeFrame(ctx context.Context, msg jsonrpc.Message, data []
 		if err != nil {
 			return err
 		}
+		pending.delivery = nil
 		ctx = context.WithoutCancel(ctx)
 	}
 	written := 0
@@ -562,6 +565,9 @@ func (t *Transport) writeFrame(ctx context.Context, msg jsonrpc.Message, data []
 		}
 		data = data[n:]
 	}
+	if pending.delivery != nil {
+		pending.delivery.sent.Store(true)
+	}
 	return nil
 }
 
@@ -598,7 +604,7 @@ func (t *Transport) Close() error {
 	return err
 }
 
-func (t *Transport) pin(request mcp.Request, ctx context.Context, release func()) error {
+func (t *Transport) pin(request mcp.Request, ctx context.Context, release func(sent bool)) error {
 	extra := request.GetExtra()
 	if extra == nil {
 		return contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil)

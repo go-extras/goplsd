@@ -245,6 +245,25 @@ def tool_answer(tool, text, pairs):
     return {"introduction": introduction, "edits": changes}
 
 
+def counted_from_one(expected):
+    """Derive the diagnostics of goplsd.23 from the answer of the private oracle.
+
+    The oracle counts lines and columns from zero and can repeat a diagnostic.
+    """
+    seen, lines = set(), []
+    for line in expected["answer"].splitlines(keepends=True):
+        position = re.match(r"([0-9]+):([0-9]+)-([0-9]+):([0-9]+)(?=: \[)", line)
+        if position:
+            line = "{}:{}-{}:{}".format(*(int(field) + 1 for field in position.groups())) + line[position.end():]
+            if line in seen:
+                continue
+            seen.add(line)
+        elif line.startswith("File `"):
+            seen.clear()
+        lines.append(line)
+    return dict(expected, answer="".join(lines))
+
+
 def corrected_rename_headers(diff):
     """Derive the v0.25 new-file coordinates from a pinned v0.24 proposal."""
     # golang/go#81453. The private oracle did not advance its output cursor
@@ -503,7 +522,10 @@ class Agent:
             return "cross-worktree", "the answer names another worktree", samples, None
         expected = self.expectations["text"][key]
         answer = tool_answer(tool, raw, self.pairs)
-        if answer is None or not matches(expected, answer):
+        agrees = answer is not None and matches(expected, answer)
+        if not agrees and answer is not None and self.arm == ENGINE and tool == TEXT_TOOLS["diagnostics"]:
+            agrees = matches(counted_from_one(expected), answer)
+        if not agrees:
             return "incorrect", f"{tool} differs from the oracle", samples, None
         return "correct", None, samples, None
 

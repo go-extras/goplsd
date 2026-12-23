@@ -199,6 +199,7 @@ type engineSession struct {
 	mu       sync.Mutex
 	identity contract.Identity
 	early    initialLoadChecker
+	gaps     *supervisor.Gaps // packages that did not load completely, or nil
 
 	closeOnce sync.Once
 	closed    chan struct{}
@@ -242,6 +243,9 @@ func (s *engineSession) Navigate(ctx context.Context, query keeper.Navigation) (
 // unchanged. A cgo session verifies its launchers, selected preamble headers,
 // named flag inputs, and effective pkg-config results.
 func (s *engineSession) SnapshotCurrent(ctx context.Context) (bool, error) {
+	if s.currentGaps().Repaired() {
+		return false, nil
+	}
 	return s.cgo.current(ctx)
 }
 
@@ -282,7 +286,8 @@ func (s *engineSession) initialize(ctx context.Context, sharedWatch bool, enviro
 			done <- supervisor.ProbeMainModule(probe, s.spec.GoExecutable, s.spec.Root, s.spec.Environment)
 			return
 		}
-		done <- s.diagnose(probe, s.identity) == nil
+		gaps, err := s.inspect(probe, s.identity)
+		done <- err == nil && gaps == nil
 	}()
 	id, err := s.keeper.InitializeInProcess(ctx)
 	if err != nil {
@@ -313,8 +318,19 @@ func canProbeMainModule(spec manager.Spec, env map[string]string) bool {
 	return false
 }
 
-func (s *engineSession) diagnose(ctx context.Context, identity contract.Identity) error {
-	return supervisor.DiagnoseWorkspace(ctx, s.runtimeDir, supervisor.SessionSpec{Identity: identity, Root: s.spec.Root,
+// Incomplete describes the packages that did not load completely.
+func (s *engineSession) Incomplete() *contract.Incomplete {
+	return s.currentGaps().Report()
+}
+
+func (s *engineSession) currentGaps() *supervisor.Gaps {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gaps
+}
+
+func (s *engineSession) inspect(ctx context.Context, identity contract.Identity) (*supervisor.Gaps, error) {
+	return supervisor.InspectWorkspace(ctx, s.runtimeDir, supervisor.SessionSpec{Identity: identity, Root: s.spec.Root,
 		Roots: []string{s.spec.Root}, ModuleRoots: s.spec.ModuleRoots, Environment: s.spec.Environment,
 		GoExecutable: s.spec.GoExecutable, Settings: s.spec.Configuration})
 }
@@ -335,7 +351,13 @@ func (s *engineSession) Barrier(ctx context.Context) error {
 	}
 	err := ctx.Err()
 	if err == nil && (early == nil || !early.CleanInitialLoad(s.sessionID, s.spec.Root)) {
-		err = s.diagnose(ctx, identity)
+		var gaps *supervisor.Gaps
+		gaps, err = s.inspect(ctx, identity)
+		if err == nil {
+			s.mu.Lock()
+			s.gaps = gaps
+			s.mu.Unlock()
+		}
 	}
 	if err != nil {
 		code := contract.CodeWorkspaceLoadFailed
@@ -381,6 +403,11 @@ func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64
 		// Generated cgo files in this session's build cache may be stale.
 		return manager.ErrReplaceSession
 	}
+	gaps := s.currentGaps()
+	if gaps.Repaired() {
+		// The engine keeps a failed import until a module file changes.
+		return manager.ErrReplaceSession
+	}
 	previous := s.Identity()
 	if inspect != nil || generation <= previous.Generation {
 		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
@@ -406,6 +433,13 @@ func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64
 			return manager.ErrReplaceSession
 		}
 	}
+	if gapsTouched(gaps, previousInputs, inputs) {
+		updated, err := s.inspect(ctx, previous)
+		if err != nil {
+			return manager.ErrReplaceSession
+		}
+		gaps = updated
+	}
 	select {
 	case <-s.Done():
 		return contract.NewError(contract.CodeBackendFailure, previous, s.Err())
@@ -416,8 +450,22 @@ func (s *engineSession) ReconcileSnapshot(ctx context.Context, generation uint64
 	if s.identity != previous {
 		return contract.NewError(contract.CodeStaleGeneration, previous, nil)
 	}
+	s.gaps = gaps
 	s.identity.Generation = generation
 	return nil
+}
+
+// gapsTouched reports whether a file that caused a gap was changed or removed.
+func gapsTouched(gaps *supervisor.Gaps, previous, current watch.Snapshot) bool {
+	if gaps == nil {
+		return false
+	}
+	for path, before := range previous.Entries {
+		if after, ok := current.Entries[path]; gaps.Mentions(path) && (!ok || after.Digest != before.Digest) {
+			return true
+		}
+	}
+	return false
 }
 
 // Close shuts the keeper down and waits for the engine to end the session.

@@ -99,9 +99,9 @@ are omitted from errors.
 | `ambiguous_context` | Selection does not identify one context | No |
 | `stale_generation` | Request/reply belongs to an obsolete incarnation | Yes |
 | `not_ready` | Required semantic evidence is missing | Yes |
-| `workspace_load_failed` | Initial workspace validation failed | No |
+| `workspace_load_failed` | The Go command cannot list the packages, or none of them loads completely | No |
 | `cache_unavailable` | Selected Go cache path is invalid or unavailable | No |
-| `module_inputs_unavailable` | Required inputs are absent from the selected offline module cache | No |
+| `module_inputs_unavailable` | Required inputs are absent from the selected offline module cache, and no package loads completely without them | No |
 | `workspace_checksum_missing` | `go.work.sum` lacks entries required by the selected workspace | No |
 | `toolchain_unavailable` | The selected Go SDK is older than the workspace or a dependency requires, and downloads are disabled | No |
 | `backend_failure` | Backend operation or connection failed | Yes |

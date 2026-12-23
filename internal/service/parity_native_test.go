@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -840,7 +841,11 @@ func TestDifferentialSharedEngineBaseline(t *testing.T) {
 		got := engine.entries[key]
 		c.Assert(got, qt.HasLen, len(want), qt.Commentf("%s", key))
 		for i := range want {
-			c.Check(normalizeBaselineResult(t, key, got[i]), qt.Equals, normalizeBaselineResult(t, key, want[i]), qt.Commentf("%s", key))
+			expected := want[i]
+			if strings.HasSuffix(key, "go_diagnostics") || strings.HasSuffix(key, "go_file_diagnostics") {
+				expected = countedFromOne(t, expected)
+			}
+			c.Check(normalizeBaselineResult(t, key, got[i]), qt.Equals, normalizeBaselineResult(t, key, expected), qt.Commentf("%s", key))
 		}
 	}
 	t.Logf("compared %d recorded results", len(native.entries))
@@ -850,6 +855,45 @@ func TestDifferentialSharedEngineBaseline(t *testing.T) {
 // gopls.views results and as the first argument of view commands such as
 // gopls.assembly.
 var baselineViewIDs = regexp.MustCompile(`("ID":|"arguments":\[)"[0-9]+"`)
+
+var diagnosticPosition = regexp.MustCompile(`^([0-9]+):([0-9]+)-([0-9]+):([0-9]+): \[`)
+
+// countedFromOne derives the diagnostics of the embedded core from those of
+// the private backend, which counts lines and columns from zero and can
+// repeat a diagnostic of one file.
+func countedFromOne(t *testing.T, result string) string {
+	t.Helper()
+	c := qt.New(t)
+	var lines []string
+	seen := make(map[string]bool)
+	for line := range strings.SplitSeq(result, "\n") {
+		if position := diagnosticPosition.FindStringSubmatch(line); position != nil {
+			var numbers [4]int
+			for i := range numbers {
+				number, err := strconv.Atoi(position[i+1])
+				c.Assert(err, qt.IsNil)
+				numbers[i] = number
+			}
+			line = fmt.Sprintf("%d:%d-%d:%d: [%s", numbers[0]+1, numbers[1]+1, numbers[2]+1, numbers[3]+1, line[len(position[0]):])
+			if seen[line] {
+				continue
+			}
+			seen[line] = true
+		} else if strings.HasPrefix(line, "File `") {
+			clear(seen)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestCountedFromOne(t *testing.T) {
+	c := qt.New(t)
+	const private = "File `/a.go` has the following diagnostics:\n6:12-6:36: [Error] x\n6:12-6:36: [Error] x\n\nFile `/b.go` has the following diagnostics:\n6:12-6:36: [Error] x\n"
+	const embedded = "File `/a.go` has the following diagnostics:\n7:13-7:37: [Error] x\n\nFile `/b.go` has the following diagnostics:\n7:13-7:37: [Error] x\n"
+	c.Assert(countedFromOne(t, private), qt.Equals, embedded)
+	c.Assert(countedFromOne(t, "No diagnostics"), qt.Equals, "No diagnostics")
+}
 
 // normalizeBaselineResult removes what may differ between two correct runs:
 // the order of elements that gopls returns in no defined order (inlay

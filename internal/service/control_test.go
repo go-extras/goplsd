@@ -140,7 +140,7 @@ func TestDoctorResolvesWithoutActivationOrCheckoutWrites(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(data), qt.Equals, string(module))
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
-	choices, err := s.Choices(t.Context())
+	choices, err := s.Choices(t.Context(), "")
 	c.Assert(err, qt.IsNil)
 	c.Assert(choices, qt.HasLen, 1)
 	_, err = s.resolve(t.Context(), bridge.Selection{Roots: []string{watch.PathURI(root), watch.PathURI(t.TempDir())}})

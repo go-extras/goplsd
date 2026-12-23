@@ -63,7 +63,9 @@ have. The contract marks it with the catalog `engine`, its schema is in
 `internal/service/engine_catalog.json`, and only the engine runs its case.
 The engine also names the enclosing declaration of each reference in
 `go_references` and `go_symbol_references`. The comparison of both backends
-ignores these lines.
+ignores these lines. In `go_diagnostics` the engine counts lines and columns
+from one and writes a repeated diagnostic once. The private backend counts from
+zero, so the comparison converts its positions first.
 
 Most shared entries belong to `goplsd-engine`, the gopls core embedded in
 goplsd and selected with `serve --engine`. `TestEngineSharedEngineBaseline`

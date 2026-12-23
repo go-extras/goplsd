@@ -32,6 +32,9 @@ type SearchContext struct {
 	Provenance   *SearchProvenance `json:"provenance,omitempty"`
 	NativeResult json.RawMessage   `json:"nativeResult,omitempty"`
 	Failure      *contract.Failure `json:"failure,omitempty"`
+	// Incomplete is set if some packages of the project did not load. The
+	// matches in them are missing from a completed result.
+	Incomplete *contract.Incomplete `json:"incomplete,omitempty"`
 }
 
 // SearchProvenance keeps full native identities in decimal strings so clients
@@ -78,7 +81,7 @@ func (p SearchParams) Validate() error {
 func searchTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:        SearchTool,
-		Description: "Find workspace symbols in explicitly selected saved-file contexts. Returns each branch's results and provenance separately, including partial failures. Supports workspace_symbols only.",
+		Description: "Find workspace symbols in explicitly selected saved-file contexts. Returns each branch's results and provenance separately, including partial failures. A result with incomplete set can miss matches, because some packages of that project did not load. Supports workspace_symbols only.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -110,14 +113,22 @@ func (c *connection) search(ctx context.Context, raw json.RawMessage, minimum ui
 	if err != nil {
 		return nil, err
 	}
-	completed := 0
+	completed, partial := 0, 0
 	for _, entry := range report.Contexts {
-		if entry.State == "completed" {
-			completed++
+		if entry.State != "completed" {
+			continue
+		}
+		completed++
+		if entry.Incomplete != nil {
+			partial++
 		}
 	}
+	text := fmt.Sprintf("Workspace symbol search completed in %d of %d selected contexts.", completed, len(report.Contexts))
+	if partial != 0 {
+		text += fmt.Sprintf(" Matches can be missing in %d of them, because some packages of the project did not load. The field incomplete gives the reasons.", partial)
+	}
 	return &mcp.CallToolResult{
-		Content:           []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Workspace symbol search completed in %d of %d selected contexts.", completed, len(report.Contexts))}},
+		Content:           []mcp.Content{&mcp.TextContent{Text: text}},
 		StructuredContent: report,
 	}, nil
 }

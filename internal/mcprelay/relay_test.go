@@ -300,24 +300,33 @@ func TestRelayRepeatsARequestThatTheServiceGaveUp(t *testing.T) {
 	})
 }
 
+// Two services count their requests from one. The client must not confuse them.
 func TestRelayDropsAnswersToAnEarlierService(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		f := start(t)
 		service := f.connected()
-		service.say(request(1, "roots/list"), request(2, "roots/list"))
-		f.client.hears(request(1, "roots/list"), request(2, "roots/list"))
-		f.client.say(result(1))
-		service.hears(result(1))
+		shown := func(n int) string {
+			return fmt.Sprintf(`{"jsonrpc":"2.0","id":"goplsd-relay-%d","method":"roots/list"}`, n)
+		}
+		answer := func(n int) string {
+			return fmt.Sprintf(`{"jsonrpc":"2.0","id":"goplsd-relay-%d","result":{"n":%d}}`, n, n)
+		}
+		service.say(`{"jsonrpc":"2.0","id":1,"method":"roots/list"}`, `{"jsonrpc":"2.0","id":2,"method":"roots/list"}`)
+		f.client.hears(shown(1), shown(2))
+		f.client.say(answer(1))
+		service.hears(`{"jsonrpc":"2.0","id":1,"result":{"n":1}}`)
 		c.Assert(service.out.Close(), qt.IsNil)
 		service = f.returned()
 		f.client.hears(listChanged)
-		service.say(request(1, "roots/list"), request(2, "roots/list"))
-		f.client.hears(request(1, "roots/list"), request(2, "roots/list"))
-		f.client.say(result(2)) // for the first service
-		f.client.say(result(1), result(2))
-		service.hears(result(1), result(2))
+		service.say(`{"jsonrpc":"2.0","id":1,"method":"roots/list"}`, `{"jsonrpc":"2.0","id":2,"method":"roots/list"}`)
+		f.client.hears(shown(3), shown(4))
+		f.client.say(answer(4), answer(2), answer(4))
+		service.hears(`{"jsonrpc":"2.0","id":2,"result":{"n":4}}`)
+		service.say(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+		f.client.hears(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"goplsd-relay-3"}}`)
+		f.client.say(answer(3))
 		service.hearsNothing()
 		f.ends()
 		c.Assert(<-f.done, qt.IsNil)
