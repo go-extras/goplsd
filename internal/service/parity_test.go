@@ -25,7 +25,14 @@ func TestSharedEngineContractMatchesTheMCPCatalog(t *testing.T) {
 		catalogNames = append(catalogNames, tool.Name)
 	}
 
-	var advertised, defaults, goplsd []string
+	var engineTools []*mcp.Tool
+	c.Assert(json.Unmarshal(engineCatalog, &engineTools), qt.IsNil)
+	engineNames := make([]string, 0, len(engineTools))
+	for _, tool := range engineTools {
+		engineNames = append(engineNames, tool.Name)
+	}
+
+	var advertised, defaults, engine, goplsd []string
 	for _, tool := range frozen.Tools {
 		switch tool.Catalog {
 		case "default":
@@ -33,6 +40,8 @@ func TestSharedEngineContractMatchesTheMCPCatalog(t *testing.T) {
 			advertised = append(advertised, tool.Name)
 		case "optional":
 			advertised = append(advertised, tool.Name)
+		case "engine":
+			engine = append(engine, tool.Name)
 		case "goplsd":
 			goplsd = append(goplsd, tool.Name)
 		case "denied", "control":
@@ -41,6 +50,7 @@ func TestSharedEngineContractMatchesTheMCPCatalog(t *testing.T) {
 		}
 	}
 	c.Assert(slices.Sorted(slices.Values(advertised)), qt.DeepEquals, slices.Sorted(slices.Values(catalogNames)))
+	c.Assert(slices.Sorted(slices.Values(engine)), qt.DeepEquals, slices.Sorted(slices.Values(engineNames)))
 	c.Assert(slices.Sorted(slices.Values(defaults)), qt.DeepEquals, slices.Sorted(slices.Values(defaultHybridNativeTools)))
 	c.Assert(slices.Sorted(slices.Values(goplsd)), qt.DeepEquals,
 		slices.Sorted(slices.Values([]string{indexDefinition, indexReferences, indexBatch, hybridDefinition, hybridReferences})))
@@ -85,5 +95,6 @@ func TestSharedEngineBaselineHarnessCoversTheContract(t *testing.T) {
 	for name, fix := range baselineFixes {
 		c.Assert(fix.at.rng(t), qt.IsNotNil, qt.Commentf("%s", name))
 	}
-	c.Assert(baselineHarnessCases(frozen), qt.Not(qt.HasLen), 0)
+	c.Assert(baselineHarnessCases(frozen, false), qt.Not(qt.HasLen), 0)
+	c.Assert(baselineHarnessCases(frozen, true), qt.Contains, "mcp/go_call_hierarchy")
 }

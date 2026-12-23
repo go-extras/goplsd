@@ -31,7 +31,8 @@ const (
 )
 
 // NativeAudit is the complete v0.24.0 semantic tool surface, including optional
-// tools. A new tool requires a new audit rather than inheriting permission.
+// tools, and the tools that only the embedded core has. A new tool requires a
+// new audit rather than inheriting permission.
 // The returned map is a copy so callers cannot change the policy.
 func NativeAudit() map[string]Effect {
 	return map[string]Effect{
@@ -41,6 +42,8 @@ func NativeAudit() map[string]Effect {
 		"go_file_metadata": ReadOnly, "go_references": ReadOnly,
 		"go_diagnostics": ProposalOnly, "go_file_diagnostics": ProposalOnly,
 		"go_rename_symbol": ProposalOnly, "go_vulncheck": DeniedSubprocess,
+		// Only in the embedded core.
+		"go_call_hierarchy": ReadOnly,
 	}
 }
 

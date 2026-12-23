@@ -199,6 +199,10 @@ def search_group(line):
 
 def tool_answer(tool, text, pairs):
     """Normalize paths without changing the source lines of a rename proposal."""
+    if tool == TEXT_TOOLS["symbol-references"]:
+        # Since goplsd.22 the embedded core also names the declaration around
+        # each reference. The private oracle does not.
+        text = re.sub(r"(?m)^(The reference is located on line .*\n)The reference is .*\n", r"\1", text)
     if tool == TEXT_TOOLS["file-context"]:
         # gopls ranges over a map keyed by file URI. Two calls can happen to
         # agree on the order even when the next call returns a permutation.
@@ -880,7 +884,10 @@ def default_catalog():
 
 
 def hybrid_defaults(arm, modules):
-    """Match the seven oracle schemas and the exact annotations for this arm."""
+    """Match the seven oracle schemas and the exact annotations for this arm.
+
+    Since goplsd.22 the embedded core also has tools of its own.
+    """
     root = "github.com/go-extras/golang-tools"
     if not isinstance(modules, dict) or not isinstance(modules.get(root + "/gopls"), str):
         raise Blocked("missing fork tags")
@@ -897,6 +904,8 @@ def hybrid_defaults(arm, modules):
         hints = steady_mix.digest({"idempotentHint": False, "readOnlyHint": True})
         for entry in defaults.values():
             entry.update(annotationsSHA256=hints, readOnlyHint=True)
+        if int(core[2]) >= 22:
+            defaults.update(catalog_signature(acceptance_guard.native_catalog(acceptance_guard.ENGINE_CATALOG).values()))
     return defaults
 
 
