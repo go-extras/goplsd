@@ -42,6 +42,7 @@ const (
 
 const resilientInstructions = "goplsd loads the Go project in the background, and the go_* tools wait for it. " +
 	"If a call answers that the project is still loading, repeat the call. " +
+	"An answer that begins with PARTIAL ANSWER comes from the source files only; repeat the call later if you need the complete one. " +
 	workspaceStatusToolName + " shows the progress and the reason of a failed load. " +
 	"Other registered projects are available through goplsd_contexts and goplsd_dispatch."
 
@@ -283,15 +284,20 @@ func patience(ctx context.Context) time.Duration {
 	return limit
 }
 
-// settle waits for the running load, if any.
-func (c *connection) settle(ctx context.Context) error {
+// settle waits for the running load, if any. With a partial answer at hand, it
+// waits only during the first part of the load.
+func (c *connection) settle(ctx context.Context, partial bool) error {
 	c.mu.Lock()
-	loading := c.loading
+	loading, started := c.loading, c.loadStarted
 	c.mu.Unlock()
 	if loading == nil {
 		return nil
 	}
-	timer := time.NewTimer(patience(ctx))
+	limit := patience(ctx)
+	if partial {
+		limit = min(limit, time.Until(started.Add(partialWait)))
+	}
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {
 	case <-loading:
@@ -305,13 +311,13 @@ func (c *connection) settle(ctx context.Context) error {
 // workspaceBinding returns the default workspace for a Go tool call. It waits
 // for a load, and repeats a failed one: the caller may have repaired the
 // project since then.
-func (c *connection) workspaceBinding(ctx context.Context) (Binding, error) {
+func (c *connection) workspaceBinding(ctx context.Context, partial bool) (Binding, error) {
 	c.mu.Lock()
 	if c.workspace.State == stateDegraded && time.Since(c.loadEnded) >= retryInterval && c.target.selected() {
 		c.beginLoadLocked()
 	}
 	c.mu.Unlock()
-	if err := c.settle(ctx); err != nil {
+	if err := c.settle(ctx, partial); err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
@@ -323,7 +329,7 @@ func (c *connection) workspaceBinding(ctx context.Context) (Binding, error) {
 	case stateAttached:
 		return c.binding, nil
 	case stateLoading:
-		return nil, contract.NewWorkspaceLoading(c.workspace.Stage, time.Since(c.loadStarted), retryAfter)
+		return nil, contract.NewWorkspaceLoading(c.workspace.Stage, time.Since(c.loadStarted), retryAfter, c.sourceTools())
 	case stateDegraded:
 		return nil, contract.NewWorkspaceUnavailable(*c.workspace.Failure, c.workspace.NextStep)
 	default:
@@ -339,7 +345,7 @@ func isStale(err error) bool {
 // reattach replaces a workspace that the service has retired, for example
 // after a change of the project's configuration. The Go tools only read, so
 // the caller can repeat its call once.
-func (c *connection) reattach(ctx context.Context, stale Binding) (Binding, error) {
+func (c *connection) reattach(ctx context.Context, stale Binding, params *mcp.CallToolParamsRaw) (Binding, *mcp.CallToolResult, error) {
 	c.mu.Lock()
 	owner := c.binding == stale && !c.changed
 	if owner {
@@ -350,7 +356,7 @@ func (c *connection) reattach(ctx context.Context, stale Binding) (Binding, erro
 	if owner {
 		c.releaseTemporary(stale)
 	}
-	return c.workspaceBinding(ctx)
+	return c.workspaceOrSource(ctx, params)
 }
 
 // catalogLocked lists the Go tools without asking the engine. The catalog
@@ -401,7 +407,7 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 			c.beginLoadLocked()
 		}
 		c.mu.Unlock()
-		if err := c.settle(ctx); err != nil {
+		if err := c.settle(ctx, false); err != nil {
 			return nil, err
 		}
 	}
@@ -417,7 +423,7 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 	case stateInactive:
 		status.NextStep = "No default workspace. Use goplsd_contexts and goplsd_dispatch or launch with --root."
 	default:
-		status.Incomplete = incomplete(binding)
+		status.Incomplete = Incomplete(binding)
 	}
 	data, err := json.Marshal(status)
 	if err != nil {

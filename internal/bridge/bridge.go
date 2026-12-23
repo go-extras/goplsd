@@ -465,12 +465,15 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 		}
 		broker := c.selection.Multi && slices.Contains([]string{SearchTool, "goplsd_contexts", "goplsd_dispatch", workspaceStatusToolName}, params.Name)
+		var answer *mcp.CallToolResult
 		if c.selection.Resilient && !broker {
-			if binding, err = c.workspaceBinding(ctx); err != nil {
+			if binding, answer, err = c.workspaceOrSource(ctx, params); err != nil {
 				return toolFailure(method, err)
 			}
 		}
 		switch {
+		case answer != nil:
+			result = answer
 		case c.selection.Resilient && params.Name == workspaceStatusToolName:
 			result, err = c.workspaceStatus(ctx, params.Arguments)
 		case c.selection.Multi && params.Name == SearchTool:
@@ -483,7 +486,11 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: params.Meta, InputResponses: params.InputResponses, RequestState: params.RequestState}
 			result, meta, temporary, err = callNative(ctx, binding, call, minimum)
 			if c.selection.Resilient && isStale(err) {
-				if binding, err = c.reattach(ctx, binding); err == nil {
+				binding, answer, err = c.reattach(ctx, binding, params)
+				switch {
+				case answer != nil:
+					result, meta = answer, manager.Metadata{}
+				case err == nil:
 					result, meta, temporary, err = callNative(ctx, binding, call, minimum)
 				}
 			}

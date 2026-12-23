@@ -1,0 +1,106 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"go/build"
+	"go/version"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/sourceview"
+	"github.com/go-extras/goplsd/internal/workspace"
+)
+
+// maxSourceAnswers bounds the work next to the load of a project. Another call
+// waits for its turn.
+const maxSourceAnswers = 2
+
+// SourceTools returns the Go tools that SourceAnswer can answer.
+func (*Service) SourceTools() []string { return sourceview.Tools() }
+
+// SourceAnswer answers a Go tool from the source files of a project that is
+// not loaded. It needs the registration and the build of the project, but no
+// inventory, index or engine, and it does not create a context.
+func (s *Service) SourceAnswer(ctx context.Context, selection bridge.Selection, tool string, arguments json.RawMessage) (bridge.SourceAnswer, error) {
+	finish, err := s.admitOperation(ctx)
+	if err != nil {
+		return bridge.SourceAnswer{}, err
+	}
+	defer finish()
+	if selection.EditorSession != "" {
+		return bridge.SourceAnswer{}, failure(contract.CodeInvalidConfiguration, nil)
+	}
+	select {
+	case s.sourceSlots <- struct{}{}:
+		defer func() { <-s.sourceSlots }()
+	case <-ctx.Done():
+		return bridge.SourceAnswer{}, ctx.Err()
+	}
+	target, err := s.selectResolution(ctx, selection)
+	if err != nil {
+		return bridge.SourceAnswer{}, err
+	}
+	if target == nil {
+		return bridge.SourceAnswer{}, failure(contract.CodeUnavailableRoot, nil)
+	}
+	resolved, err := s.resolver.ResolveSession(ctx, target.project, target.root, target.profile, s.identity())
+	if err != nil {
+		return bridge.SourceAnswer{}, err
+	}
+	view, err := sourceView(resolved, s.config.Limits.MaxFiles)
+	if err != nil {
+		return bridge.SourceAnswer{}, err
+	}
+	answer, err := view.Call(ctx, tool, arguments)
+	if errors.Is(err, sourceview.ErrNoAnswer) {
+		return bridge.SourceAnswer{}, failure(contract.CodeNotReady, err)
+	}
+	return bridge.SourceAnswer{Text: answer.Text, CanMiss: answer.CanMiss}, err
+}
+
+func sourceView(resolved workspace.Context, maxFiles int) (*sourceview.View, error) {
+	spec, err := contextSpec(resolved)
+	if err != nil {
+		return nil, err
+	}
+	var goflags string
+	for _, setting := range resolved.Profile.Environment {
+		if value, ok := strings.CutPrefix(setting, "GOFLAGS="); ok {
+			goflags = value
+		}
+	}
+	tags, err := project.EffectiveBuildTags(resolved.Profile.BuildFlags, goflags)
+	if err != nil {
+		return nil, err
+	}
+	target := build.Default
+	target.GOOS, target.GOARCH = resolved.Profile.GOOS, resolved.Profile.GOARCH
+	target.CgoEnabled, target.BuildTags = resolved.Profile.CGO == "1", tags
+	target.ReleaseTags = releaseTags(resolved.Profile.GoVersion)
+	view := &sourceview.View{Root: resolved.Root, WorkspaceFile: resolved.WorkspaceFile, Build: target,
+		Filters: spec.Filters, ExcludedRoots: spec.ExcludedRoots, MaxFiles: maxFiles}
+	for _, module := range resolved.Modules {
+		view.Modules = append(view.Modules, sourceview.Module{Path: module.Path, Directory: filepath.Clean(module.Directory), GoMod: module.GoMod})
+	}
+	return view, nil
+}
+
+// releaseTags lists go1.1 up to the language version of the Go command.
+func releaseTags(goVersion string) []string {
+	_, minor, ok := strings.Cut(version.Lang(goVersion), "go1.")
+	last, err := strconv.Atoi(minor)
+	if !ok || err != nil || last > 1000 {
+		return build.Default.ReleaseTags
+	}
+	tags := make([]string, 0, last)
+	for release := 1; release <= last; release++ {
+		tags = append(tags, "go1."+strconv.Itoa(release))
+	}
+	return tags
+}

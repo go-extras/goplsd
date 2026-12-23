@@ -120,6 +120,7 @@ type Service struct {
 	lookups       map[string]chan bridge.Lookup
 	workers       sync.WaitGroup
 	searchSlots   chan struct{}
+	sourceSlots   chan struct{}
 	backendStatus func() any
 	// backendUsage samples owned backend processes. The embedded engine has none.
 	backendUsage    func() ([]supervisor.BackendUsage, hostusage.Children, bool)
@@ -156,7 +157,7 @@ func New(config Config, factory manager.Factory) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{config: config, started: time.Now(), registry: registry, resolver: workspace.NewResolver(config.Go, config.Environment), manager: contexts, index: index, observer: observer, contexts: make(map[string]ContextRecord), connections: make(map[net.Conn]struct{}), searchSlots: make(chan struct{}, min(4, config.Limits.MaxConcurrent))}, nil
+	return &Service{config: config, started: time.Now(), registry: registry, resolver: workspace.NewResolver(config.Go, config.Environment), manager: contexts, index: index, observer: observer, contexts: make(map[string]ContextRecord), connections: make(map[net.Conn]struct{}), searchSlots: make(chan struct{}, min(4, config.Limits.MaxConcurrent)), sourceSlots: make(chan struct{}, maxSourceAnswers)}, nil
 }
 
 func (s *Service) identity() string {

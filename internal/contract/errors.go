@@ -103,11 +103,15 @@ func NewInitializationTimeout(identity Identity, cause error) *Error {
 }
 
 // NewWorkspaceLoading tells an agent that the same call will work later. Stage
-// is one of the broker's fixed texts.
-func NewWorkspaceLoading(stage string, elapsed, retryAfter time.Duration) *Error {
+// is one of the broker's fixed texts. Meanwhile names the tools that already
+// have a partial answer.
+func NewWorkspaceLoading(stage string, elapsed, retryAfter time.Duration, meanwhile []string) *Error {
 	err := NewError(CodeNotReady, Identity{}, nil)
 	err.failure.Message = fmt.Sprintf("The Go project is still loading (%s, %d seconds so far). This is temporary. Repeat the same call, it waits for the project.",
 		stage, int(elapsed.Seconds()))
+	if len(meanwhile) != 0 {
+		err.failure.Message += " Until then, these tools give a partial answer from the source files: " + strings.Join(meanwhile, ", ") + "."
+	}
 	err.failure.RetryAfterMillis = retryAfter.Milliseconds()
 	return err
 }

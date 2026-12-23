@@ -114,8 +114,10 @@ startup timeout is enough. The longer values help other modes.
 Check `claude mcp list` for scope conflicts. For a new [user-scoped entry](https://code.claude.com/docs/en/mcp),
 run this after removing the old entry. Keep the separator before the
 executable. Use `/mcp` in a fresh session to check it. The connection is ready
-at once. The first Go question in a large project can answer that the project
-is still loading, and the agent then repeats it.
+at once. While a large project loads for the first time, questions about names,
+packages and files get a partial answer from the source files. For other
+questions the answer can be that the project is still loading, and the agent
+then repeats the call.
 
 ```sh
 claude mcp add --transport stdio --scope user gopls -- /absolute/path/to/goplsd mcp --auto-project --multi --resilient
@@ -381,6 +383,7 @@ but it names the interface. An answer that reaches a limit says that it is cut.
 | Failed, zero tools, or `Transport closed` | Run `goplsd status --json` on the client host. Check the absolute binary path, matching versions and client stderr. If the service is installed but stopped, run `goplsd daemon start`. Check that the host supports local stdio and MCP `2025-11-25`. |
 | The first connection times out | Add `--multi --resilient`. The connection then starts before the project is loaded. Without `--resilient`, allow time for the load, and for up to a minute of public preparation, in the client's startup timeout. |
 | `loading`, or a `not_ready` error from a Go tool | The project is not ready yet. Repeat the call. `goplsd_workspace_status` shows the stage and the elapsed time. |
+| An answer begins with `PARTIAL ANSWER` | The project is not loaded, and the answer comes from its source files. The text says what can be missing. Repeat the call later for the complete answer, or repair the reason that the text gives. |
 | "The goplsd service is restarting or stopped" | The connection waits for the service. Repeat the call. If it lasts, run `goplsd status --json` and `goplsd daemon start`. You do not have to reconnect. |
 | Go works in a terminal but the login service stalls | Run `/absolute/path/to/go env GOCACHE GOMODCACHE`. Check that the service can read and write those directories. On macOS, access to a removable volume can require separate approval for `goplsd`. |
 | Connected to the wrong module | Stop using the selection for edits. Check for duplicate entries, a fixed `cwd`, a wrapper with `cd` or an explicit `--root`. Reconnect in the intended checkout and verify the root. |

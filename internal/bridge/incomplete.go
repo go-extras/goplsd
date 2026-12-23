@@ -16,7 +16,8 @@ var projectTools = []string{
 	"go_call_hierarchy", "go_rename_symbol", "go_diagnostics", "go_vulncheck", "goplsd_references",
 }
 
-func incomplete(binding Binding) *contract.Incomplete {
+// Incomplete describes the packages that did not load, or returns nil.
+func Incomplete(binding Binding) *contract.Incomplete {
 	if partial, ok := binding.(interface{ Incomplete() *contract.Incomplete }); ok {
 		return partial.Incomplete()
 	}
@@ -42,7 +43,7 @@ func (c *connection) noteIncomplete(result *mcp.CallToolResult, binding Binding,
 	if result == nil || result.IsError || contextID == "" {
 		return forget
 	}
-	gaps := incomplete(binding)
+	gaps := Incomplete(binding)
 	c.mu.Lock()
 	last := c.explained[contextID]
 	told := last == gaps

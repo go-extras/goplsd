@@ -170,7 +170,7 @@ func connectClientTestWithLimits(t *testing.T, router *testRouter, selection Sel
 	return connectClientTestWithLookup(t, router, selection, nil, client, prepare, requestTimeout, initializationTimeout)
 }
 
-func connectClientTestWithLookup(t *testing.T, router *testRouter, selection Selection, lookup <-chan Lookup, client *mcp.Client,
+func connectClientTestWithLookup(t *testing.T, router Router, selection Selection, lookup <-chan Lookup, client *mcp.Client,
 	prepare func(*Transport), requestTimeout, initializationTimeout time.Duration,
 ) (*mcp.ClientSession, func()) {
 	t.Helper()

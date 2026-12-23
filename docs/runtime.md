@@ -647,14 +647,38 @@ load takes longer, the call returns a `not_ready` error with `retryable` and
 agent to repeat the same call. `goplsd_dispatch` to another context does not
 wait.
 
+`go_workspace`, `go_search`, `go_package_api` and `go_file_context` do not wait
+that long. Five seconds after the start of the load they answer from the source
+files. Such an answer has two text parts. The first begins with
+`PARTIAL ANSWER` and says what can be missing, why the project is not loaded,
+and when to repeat the call. The second has the format of the complete answer.
+`_meta["go-extras.github.io/goplsd/partial"]` holds the same facts for a
+program: `basis`, `canMiss`, `state`, `stage`, `retryAfterMillis`, and `failure`
+if the project could not be loaded. There is no context metadata, because the
+answer does not belong to a loaded context.
+
+A partial answer covers the main modules of the workspace with the target and
+the build tags of the profile. It does not cover dependencies or the standard
+library. `go_search` finds names that contain the query, but not those that
+match only roughly. `go_file_context` shows package-level declarations, but not
+the methods and fields that the file uses. If the source files do not answer a
+question, for example one about a package of a dependency, the call waits for
+the project as before.
+
+References, diagnostics, vulnerabilities and renames never come from source
+files alone: an incomplete list would look like a complete one. Their
+`not_ready` error names the tools that already answer.
+
 The service gives one load attempt two minutes. After a timeout or an
 overload the connection starts the next attempt by itself, up to five in a
 row. Each one continues from the caches that the previous one filled. Other
 failures, such as a missing workspace checksum or an inventory limit, end the
 load. A missing dependency [ends it only](#work-with-a-project-that-has-missing-dependencies)
 if no package is complete. The Go tools then return the reason and the
-next step. After a repair, the next Go tool call repeats the load, at most
-once in 10 seconds. The client does not have to reconnect.
+next step. The four tools above still answer from the source files if goplsd
+can read the build configuration, and add the reason. After a repair, the next
+Go tool call repeats the load, at most once in 10 seconds. The client does not
+have to reconnect.
 
 If the service retires the workspace, for example after a change of its
 configuration, the connection loads it again and repeats the call. A client
@@ -679,11 +703,15 @@ clause. They limit the answers instead of the whole project:
   `go_symbol_references`, `go_rename_symbol` and `go_diagnostics`, start with
   one sentence. A missing package makes such a list shorter without any other
   sign.
-- `goplsd_workspace_status`, `goplsd doctor` and `goplsd status --json` have
-  the details in `incomplete`. A support bundle has only the two counts.
+- `goplsd_workspace_status`, `goplsd doctor`, `goplsd status --json` and the
+  entries of [`goplsd_search`](search.md) have the details in `incomplete`. A
+  support bundle has only the two counts, except with `--include-paths`.
 
 The next Go tool call notices a repair in the project files or a module that
-was added to the module cache, and says when all packages are loaded.
+was added to the module cache, and says when all packages are loaded. goplsd
+lists the packages when it loads the project and when a file with a known
+problem changes. A new import of a missing package does not start the note, but
+`go_diagnostics` reports it.
 
 goplsd still refuses a project in which every package has a problem, and one
 whose packages the Go command cannot list, for example because `go.mod` is
@@ -1108,7 +1136,8 @@ analysis. See [cgo compiler admission](cgo.md#compiler-admission) for the
 launcher lookup and remediation contract.
 
 `support --json` emits a local support bundle with project names and paths
-omitted by default; `--include-paths` explicitly includes them. Neither command
+omitted by default; `--include-paths` explicitly includes them, together with
+the packages and modules that did not load. Neither command
 uploads anything. Environment values, source text, credentials and arbitrary
 backend exception strings are excluded. Opaque IDs and fixed failure categories
 remain for correlation. Structured logs include generated request and client

@@ -132,7 +132,12 @@ See [LSP 3.17 error codes](https://microsoft.github.io/language-server-protocol/
 For an admitted MCP tool call, a broker execution failure uses a normal
 `result` containing text and `isError: true`. Optional metadata under
 `go-extras.github.io/goplsd/error` supplies the typed failure. It does not create
-a replacement native output schema. Malformed JSON, invalid requests, unknown
+a replacement native output schema. While a resilient connection has no loaded
+project, four Go tools can answer from the source files. Their result is not an
+error, begins with `PARTIAL ANSWER` and carries
+`go-extras.github.io/goplsd/partial` instead of context metadata. See
+[Keep the connection open during a load failure](runtime.md#keep-the-connection-open-during-a-load-failure).
+Malformed JSON, invalid requests, unknown
 methods, and unknown tool names use their separate JSON-RPC errors; unknown
 tools map to `-32602`. A frame that cannot be decoded gets a null-ID error,
 `-32700` for invalid JSON and `-32600` for any other undecodable message, and
