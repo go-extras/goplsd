@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -27,6 +28,12 @@ const (
 
 //go:embed hybrid_catalog.json
 var hybridCatalog []byte
+
+// engineCatalog has the tools that only the embedded core offers. All of them
+// are on by default.
+//
+//go:embed engine_catalog.json
+var engineCatalog []byte
 
 var defaultHybridNativeTools = []string{"go_diagnostics", "go_file_context", "go_package_api", "go_rename_symbol", "go_search", "go_symbol_references", "go_workspace"}
 
@@ -65,9 +72,16 @@ func (b *hybridBinding) prepareCatalog() error {
 			return failure(contract.CodeInvalidConfiguration, err)
 		}
 	}
-	var catalog []*mcp.Tool
+	var catalog, engineTools []*mcp.Tool
 	if err := json.Unmarshal(hybridCatalog, &catalog); err != nil {
 		return failure(contract.CodeUnsupportedBackend, err)
+	}
+	if b.service.embedded {
+		if err := json.Unmarshal(engineCatalog, &engineTools); err != nil {
+			return failure(contract.CodeUnsupportedBackend, err)
+		}
+		catalog = append(catalog, engineTools...)
+		slices.SortFunc(catalog, func(x, y *mcp.Tool) int { return strings.Compare(x.Name, y.Name) })
 	}
 	for _, tool := range catalog {
 		if _, err := editguard.Classify(tool.Name); err != nil {
@@ -75,7 +89,7 @@ func (b *hybridBinding) prepareCatalog() error {
 		}
 		enabled, explicit := settings[tool.Name]
 		if !explicit {
-			enabled = slices.Contains(defaultHybridNativeTools, tool.Name)
+			enabled = slices.Contains(defaultHybridNativeTools, tool.Name) || slices.Contains(engineTools, tool)
 		}
 		if enabled {
 			// The catalog is from the private v0.24 backend. The embedded

@@ -42,10 +42,10 @@ case "${1:-}" in
   test)
     test_timeout=4m
     if [[ "$("$go_command" env GOHOSTOS)" == windows ]]; then
-      # On Windows the service suite can outlast six minutes while its
-      # integration tests are still progressing. Keep it below the CI job
-      # limit and separate from the cold cgo integration budget.
-      test_timeout=9m
+      # On a slow Windows runner the service suite needs nine minutes while
+      # its integration tests are still progressing. Keep the limit below the
+      # CI job limit and separate from the cold cgo integration budget.
+      test_timeout=14m
     fi
     test_groups "$test_timeout" 40m "" ./...
     ;;

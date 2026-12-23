@@ -334,6 +334,44 @@ configuration during migration. To work with unsaved edits, follow the
 [editor integration guide](editors.md) for a separate `goplsd lsp` connection
 and an explicit `--editor-session` handle.
 
+## Follow a call chain
+
+`go_call_hierarchy` answers questions about callers, callees and the way from
+one function to another. It takes names, so the agent does not have to find a
+position or read the files between the two functions. This request asks how
+`main` reaches a method:
+
+```json
+{
+  "name": "go_call_hierarchy",
+  "arguments": {"from": "main.main", "symbol": "engine.Engine.Process"}
+}
+```
+
+```text
+main.main, declared at main.go:8
+  main.go:9 calls main.newCommand
+  main.go:17 passes main.run as a value
+  main.go:22 calls (*engine.Manager).Start
+  engine/engine.go:19 passes (*engine.Manager).handle as a value
+  engine/engine.go:24 calls (*engine.Engine).Process [in a goroutine]
+```
+
+The first path is the most direct one. Up to two more take other ways where
+they exist. Without `from` the tool prints a tree of callers. Add
+`"direction": "callees"` for the functions that a function calls, and `depth`
+for more levels.
+
+Two kinds of steps are less certain than a call, and the answer marks both. A
+function that is passed as a value runs when the receiver calls it. A call
+through an interface can run any implementation, and the answer lists the known
+ones. The tool leaves out test files unless `include_tests` is set, and files
+that the build configuration of the project excludes. It does not follow a
+method that only code of another module calls, such as `ServeHTTP` of a handler,
+but it names the interface. An answer that reaches a limit says that it is cut.
+
+`go_symbol_references` names the function or method around each reference.
+
 ## Troubleshooting
 
 | Symptom | Check or action |
