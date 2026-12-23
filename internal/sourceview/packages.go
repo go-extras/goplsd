@@ -74,6 +74,7 @@ func (v *View) directory(ctx context.Context, tree *sources, directory string, t
 		if source := v.parse(ctx, tree, file); source != nil {
 			parsed = append(parsed, source)
 			if size += len(source.content); size > maxPackageBytes {
+				tree.large[directory] = true
 				return nil
 			}
 		}
@@ -155,17 +156,25 @@ func (v *View) packageAPI(ctx context.Context, arguments json.RawMessage) (Answe
 		return Answer{}, err
 	}
 	var text strings.Builder
-	var missing []string
+	var missing, large []string
+	tooLarge := func(importPath string) bool {
+		directory, ok := v.packageDirectory(importPath)
+		return ok && tree.large[directory]
+	}
 packages:
 	for _, importPath := range params.PackagePaths {
 		files := v.imported(ctx, tree, importPath)
-		if len(files) == 0 {
+		if len(files) == 0 && !tooLarge(importPath) {
 			// An agent often knows only the directory.
 			if known, ok := v.importPath(v.argument(importPath)); ok {
-				if files = v.imported(ctx, tree, known); len(files) != 0 {
+				if files = v.imported(ctx, tree, known); len(files) != 0 || tooLarge(known) {
 					importPath = known
 				}
 			}
+		}
+		if tooLarge(importPath) {
+			large = append(large, importPath)
+			continue
 		}
 		if len(files) == 0 {
 			missing = append(missing, importPath)
@@ -189,6 +198,9 @@ packages:
 	}
 	if len(missing) != 0 {
 		fmt.Fprintf(&text, "Not found in the source files of the workspace: %s.\n", strings.Join(missing, ", "))
+	}
+	if len(large) != 0 {
+		fmt.Fprintf(&text, "Too large to show before the project is loaded: %s.\n", strings.Join(large, ", "))
 	}
 	return Answer{Text: text.String(), CanMiss: tree.canMiss("packages outside the workspace, such as dependencies and the standard library, and generated cgo files")}, nil
 }

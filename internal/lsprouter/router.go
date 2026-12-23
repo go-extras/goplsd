@@ -84,8 +84,8 @@ type call struct {
 	path    string // the file in the parameters, if they name one
 	session *session
 	sent    string // the request ID in the session, once it is sent
-	// text is what the engine had for the file when the call was sent first.
-	text *string
+	// revision is the text of the file that the positions belong to.
+	revision *revision
 	// givenUp is when the service canceled the request on its own, as it does
 	// when it stops.
 	givenUp time.Time

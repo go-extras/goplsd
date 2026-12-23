@@ -242,6 +242,9 @@ func (s *Service) owner(ctx context.Context, projects []project.Project, directo
 	tie := false
 	for _, i := range sharing {
 		registered, err := s.resolver.DiscoverContaining(ctx, projects[i], projects[i].ResolvedRoot)
+		if ctx.Err() != nil {
+			return nil, nil, "", interrupted(ctx.Err())
+		}
 		if err != nil {
 			if len(sharing) == 1 {
 				return nil, nil, "", err

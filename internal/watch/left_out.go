@@ -88,9 +88,9 @@ func hiddenDirectory(path string) bool {
 // A listed directory that becomes a checkout later stays listed until its list
 // of names changes, because the proofs of an unchanged tree skip ".git".
 func nestedCheckout(directory *os.Root) (bool, error) {
-	present, linked, err := gitMarker(directory)
-	if err != nil || linked || !present {
-		return linked, err
+	present, common, err := gitMarker(directory)
+	if err != nil || common != "" || !present {
+		return common != "", err
 	}
 	_, err = directory.Lstat("go.mod")
 	if errors.Is(err, os.ErrNotExist) {
@@ -99,26 +99,29 @@ func nestedCheckout(directory *os.Root) (bool, error) {
 	return err == nil, err
 }
 
-// gitMarker looks for Git metadata in a directory. It also reports whether the
-// metadata is that of a linked worktree.
-func gitMarker(directory *os.Root) (present, linked bool, _ error) {
+// gitMarker looks for Git metadata in a directory. For a linked worktree, it
+// also returns the metadata directory of the repository, with slashes. That
+// path can be relative to the worktree.
+func gitMarker(directory *os.Root) (present bool, common string, _ error) {
 	marker, err := directory.Lstat(".git")
 	if errors.Is(err, os.ErrNotExist) {
-		return false, false, nil
+		return false, "", nil
 	}
 	if err != nil {
-		return false, false, err
+		return false, "", err
 	}
 	if marker.Mode().IsRegular() && marker.Size() <= 4096 {
 		data, err := directory.ReadFile(".git")
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, false, err
+			return false, "", err
 		}
 		if target, ok := strings.CutPrefix(string(data), "gitdir:"); ok {
-			linked = slashpath.Base(slashpath.Dir(filepath.ToSlash(strings.TrimSpace(target)))) == "worktrees"
+			if registry := slashpath.Dir(filepath.ToSlash(strings.TrimSpace(target))); slashpath.Base(registry) == "worktrees" {
+				common = slashpath.Dir(registry)
+			}
 		}
 	}
-	return true, linked, nil
+	return true, common, nil
 }
 
 // LinkedWorktree reports whether path is the root directory of a linked
@@ -131,12 +134,41 @@ func LinkedWorktree(path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	directory, err := safefs.OpenRoot(path)
+	common, err := commonDirectory(path)
+	return common != "", err
+}
+
+func commonDirectory(worktree string) (string, error) {
+	directory, err := safefs.OpenRoot(worktree)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	_, linked, err := gitMarker(directory)
-	return linked, errors.Join(err, directory.Close())
+	_, common, err := gitMarker(directory)
+	return common, errors.Join(err, directory.Close())
+}
+
+// MainCheckoutPath returns the path in the main checkout that corresponds to a
+// directory in a linked worktree, and the root of that worktree. It reads only
+// the worktree, because the main checkout can be on another volume.
+func MainCheckoutPath(directory string) (path, worktree string, ok bool) {
+	for worktree = filepath.Clean(directory); ; worktree = filepath.Dir(worktree) {
+		if _, err := os.Lstat(filepath.Join(worktree, ".git")); err == nil {
+			break
+		}
+		if worktree == filepath.Dir(worktree) {
+			return "", "", false
+		}
+	}
+	common, err := commonDirectory(worktree)
+	relative, relativeErr := filepath.Rel(worktree, directory)
+	if err != nil || relativeErr != nil || slashpath.Base(common) != ".git" {
+		return "", "", false
+	}
+	common = filepath.FromSlash(common)
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(worktree, common)
+	}
+	return filepath.Join(filepath.Dir(common), relative), worktree, true
 }
 
 // stillNested checks the reason for leaving a directory out again. The parent
