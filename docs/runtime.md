@@ -903,6 +903,10 @@ paths. This makes aliases such as macOS `/var` and Windows short directory names
 select the same files as the keeper. Other arguments, native schemas and result
 content retain their native form.
 
+`go_call_hierarchy` follows calls between functions. It is part of the
+embedded engine, and the private backend does not have it. See
+[follow a call chain](ai-clients.md#follow-a-call-chain).
+
 Rename and diagnostics quick fixes return proposed edits. The broker never
 applies them and the keeper denies `workspace/applyEdit`. The whole proposal is
 validated against context edit roots, canonical paths, nested checkout exclusions

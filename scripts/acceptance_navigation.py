@@ -282,12 +282,20 @@ def product_session(args, profile, environment, root, trace):
 
 
 def verify_mcp_catalog(catalog, profile, frontend, native_reference=None):
-    reference = ({tool["name"]: tool for tool in native_reference} if frontend == "native"
-                 else acceptance_guard.native_catalog())
+    expected = None
+    if frontend == "native":
+        reference = {tool["name"]: tool for tool in native_reference}
+        # The oracle is a private backend, which does not have the engine tools.
+        # They are optional unless the profile turns them on or off.
+        engine = acceptance_guard.native_catalog(acceptance_guard.ENGINE_CATALOG)
+        settings, observed = profile.get("mcpTools") or {}, {tool.get("name") for tool in catalog["tools"]}
+        expected = set(reference) | {name for name in engine if settings.get(name, name in observed)}
+    else:
+        reference = acceptance_guard.native_catalog()
     checked = acceptance_guard.check_catalog(catalog, frontend, reference,
                                              settings=profile.get("mcpTools"),
                                              index_available=profile.get("hybridIndexAvailable", True),
-                                             expected_names=reference if frontend == "native" else None)
+                                             expected_names=expected)
     if catalog.get("nextCursor") or checked["status"] != "PASS":
         raise ValueError(f"MCP tool catalog differs from the admitted profile: {checked['problems']}")
     if frontend != "native":
