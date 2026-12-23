@@ -828,6 +828,9 @@ func (j *platformSnapshotJournal) verifyOpenedFile(ctx context.Context, proof sn
 
 func (j *platformSnapshotJournal) verifyFileContent(ctx context.Context, file *os.File, proof snapshotFileProof, before fs.FileInfo, allowIdentity bool) (bool, error) {
 	fingerprint := proof.fingerprint
+	if fingerprint.NotRead() {
+		return before.Size() == fingerprint.Size && before.ModTime().Equal(fingerprint.Modified), nil
+	}
 	identity, supported := contentReuseIdentity(proof.path, before)
 	supported = allowIdentity && supported && fingerprint.ReuseIdentity != ([reuseIdentitySize]byte{}) && contentReuseFilesystem(proof.path)
 	if !supported || fingerprint.ReuseIdentity == ([reuseIdentitySize]byte{}) || identity != fingerprint.ReuseIdentity {

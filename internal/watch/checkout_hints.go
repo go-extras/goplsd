@@ -35,7 +35,7 @@ func OpenCheckoutHints(ctx context.Context, root string, snapshot Snapshot, opti
 		len(options.ExcludedRoots) != 0 {
 		return nil, errors.New("filtered checkout observation is unavailable")
 	}
-	return openCheckoutHints(ctx, hintScope{root: root, excluded: options.excludedNames()}, snapshot, options.MaxRegistrations)
+	return openCheckoutHints(ctx, hintScope{root: root, excluded: options.excludedNames(), notListed: snapshot.notListed}, snapshot, options.MaxRegistrations)
 }
 
 // hintScope selects the events below a checkout root that can change its
@@ -43,17 +43,22 @@ func OpenCheckoutHints(ctx context.Context, root string, snapshot Snapshot, opti
 type hintScope struct {
 	root     string
 	excluded []string // Names that the directory filters exclude.
+	// Directories that the inventory leaves out.
+	notListed []string
 }
 
 func (h hintScope) includes(path string) bool {
 	rel, err := filepath.Rel(h.root, path)
-	if err != nil || !filepath.IsLocal(rel) {
+	if err != nil || !filepath.IsLocal(rel) ||
+		slices.ContainsFunc(h.notListed, func(directory string) bool { return Within(directory, path) }) {
 		return false
 	}
-	return !slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), h.ignores)
+	return rel == "." || !slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), h.ignores)
 }
 
-// ignores reports whether a path component leaves the inventory.
+// ignores reports whether a path component leaves the inventory. Every name
+// that begins with a dot does, so that a new hidden directory wakes no scan. An
+// embedded one is listed, and every request checks it.
 func (h hintScope) ignores(name string) bool {
-	return name == ".git" || slices.Contains(h.excluded, name)
+	return strings.HasPrefix(name, ".") || slices.Contains(h.excluded, name)
 }

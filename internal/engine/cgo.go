@@ -282,7 +282,8 @@ func cgoInputsChanged(previous, current watch.Snapshot, checkIncludes bool) bool
 			continue
 		}
 		after, ok := current.Entries[path]
-		if !ok || after.Digest != before.Digest || after.Mode != before.Mode {
+		if !ok || after.Digest != before.Digest || after.Mode != before.Mode ||
+			after.NotRead() && !after.Modified.Equal(before.Modified) {
 			return true
 		}
 	}

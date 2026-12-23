@@ -47,6 +47,7 @@ type reuseManifestNode struct {
 	path         string
 	base         string
 	alias        bool
+	notListed    bool
 	nameOffset   int32
 	directory    int32 // Dense directory index, or -1 for a regular file.
 	childStart   int32
@@ -81,6 +82,7 @@ func PrepareReuse(options Options, snapshot Snapshot) Snapshot {
 	}
 	paths := slices.Sorted(maps.Keys(snapshot.Entries))
 	snapshot.reuseTree = buildReuseManifest(options, snapshot, paths)
+	snapshot.notListed = directoriesNotListed(snapshot.Entries, paths)
 	return snapshot
 }
 
@@ -108,6 +110,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		name := filepath.Base(path)
 		_, linked := snapshot.goLinks[path]
 		manifest.nodes[index] = reuseManifestNode{path: path, base: base, directory: -1, alias: linked || snapshot.fileAliases.target(path) != "",
+			notListed:  entry.NotListed(),
 			nameOffset: int32(len(path) - len(name)), childStart: -1, firstChild: -1, nextSibling: -1} // #nosec G115 -- path length is bounded by the platform.
 		indexByPath[path] = index
 		if entry.Mode.IsDir() {
@@ -125,7 +128,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 				limit := options.compactGoHeaderLimit(path, snapshot.Entries)
 				manifest.headersReady = limit >= 0 && limit == entry.HeaderBytes
 			}
-			validated := entry.Size
+			validated := entry.chargedBytes()
 			if entry.HeaderBytes > 0 {
 				validated = int64(entry.HeaderBytes)
 			}
@@ -142,6 +145,11 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 			manifest.roots = append(manifest.roots, index)
 			continue
 		}
+		if manifest.nodes[parentIndex].notListed {
+			// A read root inside this directory is part of the snapshot, so
+			// the entry alone does not decide how to check what is below it.
+			return nil
+		}
 		if manifest.nodes[parentIndex].firstChild < 0 {
 			manifest.nodes[parentIndex].firstChild = int32(index) // #nosec G115 -- len(paths) was bounded by MaxInt32.
 		} else {
@@ -154,7 +162,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		size := int32(1)
 		var bytes int64
 		if entry := snapshot.Entries[manifest.nodes[index].path]; entry.Mode.IsRegular() {
-			bytes = entry.Size
+			bytes = entry.chargedBytes()
 			if bytes < 0 || bytes > options.MaxBytes {
 				return nil
 			}
@@ -379,6 +387,9 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, root
 	if !manifest.headersReady || !sameGoHeaders(options.goHeaders, manifest.scope.goHeaders) {
 		return Snapshot{}, false, nil
 	}
+	if !checkoutsStillNested(options, previous) {
+		return Snapshot{}, false, nil
+	}
 	procs := runtime.GOMAXPROCS(0)
 	frontier, prefixes := reuseFrontier(manifest, rootWorkers > 0, procs)
 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) {
@@ -433,7 +444,8 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, root
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
 	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) ||
-		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) {
+		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) ||
+		!checkoutsStillNested(options, previous) {
 		return Snapshot{}, false, nil
 	}
 	// Every fingerprint in the previous revision has just been matched against
@@ -480,6 +492,7 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, root
 		ReusedBytes: manifest.reusedBytes,
 		Roots:       roots,
 		reuseTree:   manifest,
+		notListed:   previous.notListed,
 	}, true, nil
 }
 
@@ -499,6 +512,9 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 	info, err := parent.Lstat(name)
 	if err != nil || info.Mode() != entry.Mode {
 		return false
+	}
+	if node.notListed {
+		return true
 	}
 	if entry.Mode.IsDir() {
 		directory, opened, err := safefs.OpenDirectory(parent, name)
@@ -536,7 +552,7 @@ func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, na
 	if info.Size() != entry.Size || !info.ModTime().Equal(entry.Modified) {
 		return false
 	}
-	if c.stableFile(info.ModTime()) {
+	if entry.NotRead() || c.stableFile(info.ModTime()) {
 		return true
 	}
 	var digest [sha256.Size]byte

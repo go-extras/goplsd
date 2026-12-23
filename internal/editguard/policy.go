@@ -202,6 +202,28 @@ func (v *validator) target(path string, edit bool) (string, error) {
 	return resolved, nil
 }
 
+// listed refuses a path in a directory that the inventory leaves out. The
+// inventory can still hold the path under another name, through a link.
+func (v *validator) listed(path, resolved string) error {
+	if entry, observed := v.observedFile(path, resolved); observed && !entry.NotListed() {
+		return nil
+	}
+	names := []string{filepath.Clean(path), resolved}
+	for _, root := range v.policy.ReadRoots {
+		physical, ok := v.capturedRoot(root)
+		if !ok || !watch.Within(physical, resolved) {
+			continue
+		}
+		if relative, err := filepath.Rel(physical, resolved); err == nil {
+			names = append(names, filepath.Join(root, relative))
+		}
+	}
+	if slices.ContainsFunc(names, v.policy.Snapshot.LeavesOut) {
+		return contract.NewNotListedError(v.policy.Identity, nil)
+	}
+	return nil
+}
+
 // linkedFile is an inventoried link whose target lies outside the read roots.
 type linkedFile struct {
 	path   string // Physical path of the link itself, below a read root.
@@ -402,11 +424,14 @@ func (v *validator) diskFile(ctx context.Context, path string, mayBeMissing, nam
 		}
 		return nil, v.failure(contract.CodeNotReady, err)
 	}
+	if err := v.listed(path, resolved); err != nil {
+		return nil, err
+	}
 	if !exists || expected.Mode.IsDir() {
 		return nil, v.failure(contract.CodeNotReady, nil)
 	}
 	digest := sha256.Sum256(content)
-	if digest != expected.Digest || after.Size() != expected.Size || !after.ModTime().Equal(expected.Modified) {
+	if !expected.MatchesContent(content) || after.Size() != expected.Size || !after.ModTime().Equal(expected.Modified) {
 		return nil, v.failure(contract.CodeNotReady, nil)
 	}
 	v.preconditions[uri] = Precondition{URI: uri, Exists: true, SHA256: hex.EncodeToString(digest[:])}

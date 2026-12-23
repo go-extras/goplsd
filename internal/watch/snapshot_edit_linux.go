@@ -4,6 +4,8 @@ package watch
 
 import (
 	"context"
+	"crypto/sha256"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -82,12 +84,12 @@ func (j *platformSnapshotJournal) refreshFile(ctx context.Context, edit *journal
 		return false
 	}
 	old, found := edit.before.Entries[proof.path]
-	if !found || old != proof.fingerprint || old.HeaderBytes != 0 || !old.Mode.IsRegular() {
+	if !found || old != proof.fingerprint || old.HeaderBytes != 0 || !old.Mode.IsRegular() || old.NotRead() {
 		return false
 	}
 	unchanged := edit.before.Bytes - old.Size
-	next, ok := j.readWriteProof(ctx, key, proof, edit.options.MaxBytes-unchanged)
-	if !ok {
+	next, data, ok := j.readWriteProof(ctx, key, proof, edit.options.MaxBytes-unchanged)
+	if !ok || edit.before.enclosesNotListed(proof.path) && edit.before.reachesNotListed(proof.path, data) {
 		return false
 	}
 	// Release the lease before copying and sorting the inventory. Both
@@ -112,10 +114,10 @@ func (j *platformSnapshotJournal) refreshFile(ctx context.Context, edit *journal
 	return true
 }
 
-func (j *platformSnapshotJournal) readWriteProof(ctx context.Context, key fanotifyFileKey, proof snapshotFileProof, budget int64) (result snapshotFileProof, ok bool) {
+func (j *platformSnapshotJournal) readWriteProof(ctx context.Context, key fanotifyFileKey, proof snapshotFileProof, budget int64) (result snapshotFileProof, data []byte, ok bool) {
 	file, err := openSnapshotFile(proof)
 	if err != nil {
-		return snapshotFileProof{}, false
+		return snapshotFileProof{}, nil, false
 	}
 	defer func() {
 		if file.Close() != nil {
@@ -124,25 +126,25 @@ func (j *platformSnapshotJournal) readWriteProof(ctx context.Context, key fanoti
 	}()
 	info, err := file.Stat()
 	if err != nil || !os.SameFile(proof.info, info) || !leaseSnapshotFile(file) {
-		return snapshotFileProof{}, false
+		return snapshotFileProof{}, nil, false
 	}
 	info, err = file.Stat()
 	if err != nil || !singleName(info) || info.Mode() != proof.fingerprint.Mode || info.Size() < 0 || info.Size() > maxCheckoutEditBytes ||
 		info.Size() > budget {
-		return snapshotFileProof{}, false
+		return snapshotFileProof{}, nil, false
 	}
 	if current, known := j.files.fileKey(file, info); !known || current != key {
-		return snapshotFileProof{}, false
+		return snapshotFileProof{}, nil, false
 	}
-	digest, err := j.hashFile(ctx, file, info.Size())
-	if err != nil {
-		return snapshotFileProof{}, false
+	data = make([]byte, info.Size())
+	if _, err := io.ReadFull(file, data); err != nil || ctx.Err() != nil {
+		return snapshotFileProof{}, nil, false
 	}
 	after, err := os.Lstat(proof.path)
 	if err != nil || !singleName(after) || !sameSnapshotFile(info, after) || !snapshotReadLeaseCurrent(file) {
-		return snapshotFileProof{}, false
+		return snapshotFileProof{}, nil, false
 	}
 	proof.info = info
-	proof.fingerprint = Fingerprint{Digest: digest, Size: info.Size(), Mode: info.Mode(), Modified: info.ModTime()}
-	return proof, true
+	proof.fingerprint = Fingerprint{Digest: sha256.Sum256(data), Size: info.Size(), Mode: info.Mode(), Modified: info.ModTime()}
+	return proof, data, true
 }

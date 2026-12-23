@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -134,11 +135,50 @@ func NewGoSDKError(identity Identity, cause error) *Error {
 	return err
 }
 
+const (
+	inventoryBudget       = "the checkout inventory exceeds the per-context file or byte limit"
+	inventoryBudgetAdvice = "; exclude directories with directoryFilters or raise goplsd serve --max-files or --max-inventory-bytes"
+	inventoryLargest      = ". The largest directories are "
+)
+
 // NewInventoryBudgetError reports a checkout inventory above the per-context
-// file or byte limit and names the settings that change the outcome.
-func NewInventoryBudgetError(identity Identity, cause error) *Error {
+// file or byte limit and names the settings that change the outcome. The caller
+// can describe the largest directories by their names below the project root.
+func NewInventoryBudgetError(identity Identity, largest []string, cause error) *Error {
 	err := NewError(CodeResourceExhausted, identity, cause)
-	err.failure.Message = "the checkout inventory exceeds the per-context file or byte limit; exclude directories with directoryFilters or raise goplsd serve --max-files or --max-inventory-bytes"
+	err.failure.Message = inventoryBudget
+	if len(largest) != 0 {
+		err.failure.Message += inventoryLargest + strings.Join(largest, ", ")
+	}
+	err.failure.Message += inventoryBudgetAdvice
+	return err
+}
+
+// LargestDirectories returns the part of a message from NewInventoryBudgetError
+// that describes directories, or nothing.
+func (f Failure) LargestDirectories() string {
+	directories, _ := strings.CutPrefix(f.Message, inventoryBudget+inventoryLargest)
+	directories, found := strings.CutSuffix(directories, inventoryBudgetAdvice)
+	if !found || directories == inventoryBudget {
+		return ""
+	}
+	return directories
+}
+
+// WithoutPaths returns the failure for a report that must not contain names
+// from the checkout.
+func (f Failure) WithoutPaths() Failure {
+	if f.LargestDirectories() != "" {
+		f.Message = inventoryBudget + inventoryBudgetAdvice
+	}
+	return f
+}
+
+// NewNotListedError refuses a file in a directory that the inventory leaves
+// out. goplsd would not notice when such a file changes.
+func NewNotListedError(identity Identity, cause error) *Error {
+	err := NewError(CodePermissionDenied, identity, cause)
+	err.failure.Message = "the file is in a directory that goplsd leaves out, because the directory's name begins with a dot or because it is another checkout. Work with another checkout from its own folder. To include a directory of this project, add an inclusion such as \"+.name\" to its directoryFilters"
 	return err
 }
 

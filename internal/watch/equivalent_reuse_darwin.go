@@ -40,7 +40,8 @@ func scanEquivalentNative(ctx context.Context, options Options, previous Snapsho
 		return Snapshot{}, false, nil
 	}
 	rebased, ok := rebaseEquivalentSnapshot(previous, fromRoot, toRoot)
-	if !ok {
+	if !ok || slices.ContainsFunc(previous.notListed, func(directory string) bool { return !hiddenDirectory(directory) }) {
+		// A checkout nested in one worktree says nothing about the other.
 		return Snapshot{}, false, nil
 	}
 	rebased = PrepareReuse(pinned, rebased)
@@ -89,7 +90,7 @@ func scanEquivalentNative(ctx context.Context, options Options, previous Snapsho
 		roots[path] = RootIdentity{Physical: expected.physical, Info: expected.info}
 	}
 	return Snapshot{Entries: rebased.Entries, Revision: reuseRevision(nil, manifest, rebased.Entries), Bytes: previous.Bytes,
-		HashedBytes: hashedBytes, ReusedBytes: reusedBytes, Roots: roots, reuseTree: manifest}, true, nil
+		HashedBytes: hashedBytes, ReusedBytes: reusedBytes, Roots: roots, reuseTree: manifest, notListed: rebased.notListed}, true, nil
 }
 
 // validateEquivalentContent prevents Git clean/smudge, EOL, encoding, or other
@@ -125,6 +126,9 @@ func validateEquivalentContent(ctx context.Context, root *os.Root, rootPath stri
 				before, err := root.Lstat(relative)
 				if err != nil || before.Mode() != entry.Mode || before.Size() != entry.Size || !before.ModTime().Equal(entry.Modified) {
 					valid.Store(false)
+					continue
+				}
+				if entry.NotRead() {
 					continue
 				}
 				digest, after, err := safefs.HashObservedFile(ctx, root, relative, before, entry.Size, buffer)
@@ -184,7 +188,7 @@ func (proof *bulkDirectoryProof) walkEquivalent(ctx context.Context, directory *
 	}
 	node := manifest.nodes[index]
 	for child := node.firstChild; child >= 0; child = manifest.nodes[child].nextSibling {
-		if manifest.nodes[child].directory < 0 {
+		if manifest.nodes[child].directory < 0 || manifest.nodes[child].notListed {
 			continue
 		}
 		childNode := manifest.nodes[child]
@@ -288,6 +292,9 @@ func (proof *bulkDirectoryProof) captureEquivalentRecord(record []byte, field in
 		if objectType != 2 {
 			return false
 		}
+		if manifest.nodes[child].notListed {
+			return true
+		}
 		directory := manifest.nodes[child].directory
 		proof.dirDev[directory], proof.dirIno[directory] = device, inode
 		entry.DirectoryIdentity = fmt.Sprintf("%x:%x:%d:%d", device, inode, bornSeconds, bornNanos)
@@ -315,6 +322,10 @@ func (proof *bulkDirectoryProof) captureEquivalentRecord(record []byte, field in
 		}
 	}
 	entry.Modified = modified
+	if entry.NotRead() {
+		entries[manifest.nodes[child].path] = entry
+		return true
+	}
 	entry.ReuseIdentity = darwinReuseKey(device, inode, bornSeconds, bornNanos, generation)
 	entries[manifest.nodes[child].path] = entry
 	return true

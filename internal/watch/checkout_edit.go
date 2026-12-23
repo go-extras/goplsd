@@ -55,6 +55,9 @@ func (e *checkoutEdit) verify(ctx context.Context, options Options, previous Sna
 	next.Entries = maps.Clone(previous.Entries)
 	next.Entries[e.path] = e.file
 	next.Bytes = previous.Bytes - old.Size + e.file.Size
+	if next.editReachesNotListed(ctx, options, e.path) {
+		return Snapshot{}, false, nil
+	}
 	// A new revision also commits to the original directory identities.
 	// Require them on both the bulk and scalar paths. Recheck every name,
 	// including the saved file, without accepting a second edit.

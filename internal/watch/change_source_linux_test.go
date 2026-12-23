@@ -163,3 +163,24 @@ func TestInotifyChangeSourceEndsAfterMissingRearmDirectory(t *testing.T) {
 	c.Check(source.consume(event[:]), qt.IsFalse)
 	c.Check(source.Drain().Reconcile, qt.IsTrue)
 }
+
+func TestInotifyChangeSourceSkipsLeftOutDirectories(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	directories := map[string]string{}
+	for _, name := range []string{".cache", ".tools/gen", ".tools/other", ".named", "other", "pkg"} {
+		directories[name] = filepath.Join(root, filepath.FromSlash(name))
+		c.Assert(os.MkdirAll(directories[name], 0o700), qt.IsNil)
+	}
+	write(t, filepath.Join(directories["other"], ".git"), worktreeMarker)
+	source, err := NewChangeSource(t.Context(), Options{Roots: []string{root, directories[".tools/gen"]}, FilterRoot: root,
+		Filters: []string{"+.named"}, MaxFiles: 50, MaxBytes: 1024, MaxRegistrations: 1})
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(source.Close(), qt.IsNil) })
+	linux, ok := source.(*inotifyChangeSource)
+	c.Assert(ok, qt.IsTrue)
+	for name, want := range map[string]bool{".cache": false, ".tools/gen": true, ".tools/other": false, ".named": true, "other": false, "pkg": true} {
+		_, found := linux.paths[directories[name]]
+		c.Check(found, qt.Equals, want, qt.Commentf("%s", name))
+	}
+}

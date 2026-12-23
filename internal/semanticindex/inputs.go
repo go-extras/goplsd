@@ -871,7 +871,7 @@ func (b *keyBuilder) verifyInput(path string, data []byte) error {
 		return nil
 	}
 	entry, ok := scope[path]
-	if !ok || !entry.Mode.IsRegular() || entry.HeaderBytes != 0 || sha256.Sum256(data) != entry.Digest {
+	if !ok || !entry.Mode.IsRegular() || entry.HeaderBytes != 0 || !entry.MatchesContent(data) {
 		return ErrInputsChanged
 	}
 	return nil

@@ -35,7 +35,7 @@ type linuxSubtree struct {
 func (proof *bulkDirectoryProof) openVerifiedDeepChild(ctx context.Context, parent *os.Root, name string, mode fs.FileMode,
 	tree *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
 ) (*os.File, fs.FileInfo) {
-	if tree == nil || !tree.subtrees || tree.nodes[index].alias || !mode.IsDir() || ctx.Err() != nil || proof.failed[index] {
+	if tree == nil || !tree.subtrees || tree.nodes[index].alias || tree.nodes[index].notListed || !mode.IsDir() || ctx.Err() != nil || proof.failed[index] {
 		return nil, nil
 	}
 	stream, err := parent.OpenFile(name, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
@@ -144,6 +144,10 @@ func (walk *linuxSubtree) child(ctx context.Context, parent, index int) bool {
 	name := node.path[node.nameOffset:]
 	if node.directory < 0 {
 		return walk.file(parent, name, walk.entries[node.path])
+	}
+	if node.notListed {
+		var stat unix.Statx_t
+		return readSubtreeStat(parent, name, &stat) && uint32(stat.Mode) == unix.S_IFDIR|bulkFileMode(walk.entries[node.path].Mode)
 	}
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {

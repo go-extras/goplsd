@@ -262,7 +262,7 @@ func (f Fingerprint) MatchesSavedRead(info fs.FileInfo, content []byte, now time
 		}
 		content = content[:f.HeaderBytes]
 	}
-	return sha256.Sum256(content) == f.Digest
+	return f.MatchesContent(content)
 }
 
 const reuseIdentitySize = sha256.Size / 2
@@ -283,6 +283,7 @@ type Snapshot struct {
 	goLinks     map[string]string // Loader link to its sibling directory, or an empty target when unproven.
 	fileAliases *observedFileAliases
 	reuseTree   *reuseManifest
+	notListed   []string // Sorted directories without a listing.
 }
 
 // RootIdentity is an in-memory observation used by proposal validation. It is
@@ -583,6 +584,14 @@ func filterPath(roots []string, set directoryFilters, path string) (include, des
 	return include, include
 }
 
+// names reports whether an inclusion selects a directory by its own path or
+// selects something below it. An inclusion of a parent does not count.
+func (s directoryFilters) names(relative string) bool {
+	return slices.ContainsFunc(s.ordered, func(filter directoryFilter) bool {
+		return filter.include && (filter.expression.MatchString(relative) || strings.HasPrefix(filter.pattern, relative+"/"))
+	})
+}
+
 func Diff(before, after Snapshot) []Event {
 	events := make([]Event, 0)
 	for path, now := range after.Entries {
@@ -616,9 +625,11 @@ func failure(code contract.Code, cause error) error {
 	return contract.NewError(code, contract.Identity{}, cause)
 }
 
+var errOverBudget = errors.New("the inventory exceeds its budget")
+
 // budgetFailure reports an inventory above MaxFiles or MaxBytes.
 func budgetFailure(cause error) error {
-	return contract.NewInventoryBudgetError(contract.Identity{}, cause)
+	return contract.NewInventoryBudgetError(contract.Identity{}, nil, errors.Join(errOverBudget, cause))
 }
 
 func contextCode(err error) contract.Code {

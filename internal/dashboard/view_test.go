@@ -207,3 +207,23 @@ func TestViewConnectsAgentsToEditorSessions(t *testing.T) {
 	c.Assert(contexts["Agent dddd"], qt.DeepEquals, []string{editorID})
 	c.Assert(contexts["VS Code"], qt.DeepEquals, []string{editorID})
 }
+
+func TestOversizedProjectWarningNamesTheLargestDirectories(t *testing.T) {
+	c := qt.New(t)
+	for _, test := range []struct {
+		largest []string
+		want    string
+	}{
+		{nil, ".*packages it depends on\\."},
+		{[]string{"web/assets (90000 files, 12 MiB)", "docs (8000 files, 1 MiB)"},
+			".*packages it depends on\\. The largest directories are web/assets \\(90000 files, 12 MiB\\), docs \\(8000 files, 1 MiB\\)\\."},
+	} {
+		v := &View{Projects: []Project{{ID: "p-large", Name: "large", State: stateFailed,
+			Failure: describeFailure(new(contract.NewInventoryBudgetError(contract.Identity{}, test.largest, nil).Data()))}}}
+		v.warnProjects(&status{})
+		large := warning(v, "failed-p-large")
+		c.Check(large.Title, qt.Equals, "large has too many files to analyze")
+		c.Check(large.Detail, qt.Matches, test.want)
+		c.Check(large.Action, qt.Contains, "directoryFilters")
+	}
+}

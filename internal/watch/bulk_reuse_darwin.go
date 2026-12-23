@@ -723,7 +723,7 @@ func (proof *bulkDirectoryProof) readDeep(ctx context.Context, fd int, manifest 
 				directory := node.directory
 				proof.dirDev[directory] = binary.NativeEndian.Uint32(record[field : field+4])
 				proof.dirIno[directory] = binary.NativeEndian.Uint64(record[field+layout.inode:])
-				proof.provedLeaf[directory] = layout.dir != 0 &&
+				proof.provedLeaf[directory] = node.notListed || layout.dir != 0 &&
 					binary.NativeEndian.Uint32(record[12:16]) == dirEntryCount && len(record) >= field+84 &&
 					proof.matchLeaf(ctx, fd, manifest, entries, child, record[field:], cutoff)
 			}
@@ -833,7 +833,7 @@ func (proof *bulkDirectoryProof) deepMark(index int) {
 
 func (*bulkDirectoryProof) canMatchDeep(manifest *reuseManifest, index int) bool {
 	node := manifest.nodes[index]
-	return node.childCount <= bulkMaxChildren && (node.childCount == 0 || node.childStart >= 0)
+	return !node.notListed && node.childCount <= bulkMaxChildren && (node.childCount == 0 || node.childStart >= 0)
 }
 
 func (proof *bulkDirectoryProof) sameDeepDirectory(index int32, info fs.FileInfo) bool {

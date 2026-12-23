@@ -2,7 +2,6 @@ package watch
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"io/fs"
 	"os"
@@ -74,8 +73,8 @@ func readLinkedSource(ctx context.Context, snapshot Snapshot, path string, maxBy
 }
 
 type selectedSourceReader struct {
-	scan    scanner
-	entries map[string]Fingerprint
+	scan     scanner
+	snapshot Snapshot
 }
 
 // openSelectedSources opens deep read roots only. Edit roots and explicit
@@ -85,7 +84,7 @@ func openSelectedSources(ctx context.Context, options Options, snapshot Snapshot
 	if err != nil {
 		return nil, err
 	}
-	reader := &selectedSourceReader{scan: scanner{ctx: ctx, options: options, filters: filters}, entries: snapshot.Entries}
+	reader := &selectedSourceReader{scan: scanner{ctx: ctx, options: options, filters: filters}, snapshot: snapshot}
 	defer func() {
 		if resultErr != nil {
 			resultErr = errors.Join(resultErr, reader.close())
@@ -145,7 +144,7 @@ func (r *selectedSourceReader) read(path string, maxBytes int64) (_ SavedSource,
 		return SavedSource{}, err
 	}
 	if resolved.missing {
-		if _, observed := r.entries[path]; observed {
+		if _, observed := r.snapshot.Entries[path]; observed {
 			return SavedSource{}, safefs.ErrChanged
 		}
 		return SavedSource{}, fs.ErrNotExist
@@ -181,7 +180,7 @@ func (r *selectedSourceReader) read(path string, maxBytes int64) (_ SavedSource,
 		return source, err
 	}
 	if info.Mode() != fingerprint.Mode || info.Size() != fingerprint.Size || !info.ModTime().Equal(fingerprint.Modified) ||
-		fingerprint.HeaderBytes != 0 || sha256.Sum256(data) != fingerprint.Digest {
+		fingerprint.HeaderBytes != 0 || !fingerprint.MatchesContent(data) {
 		return source, safefs.ErrChanged
 	}
 	source.Physical, source.Data = resolved.physical, data
@@ -191,6 +190,9 @@ func (r *selectedSourceReader) read(path string, maxBytes int64) (_ SavedSource,
 func (r *selectedSourceReader) selected(path string) bool {
 	options := r.scan.options
 	if excludedRoot(options, path) || containsGitDirectory(path) {
+		return false
+	}
+	if r.snapshot.LeavesOut(path) {
 		return false
 	}
 	lexical := slices.ContainsFunc(r.scan.scopes, func(scope scanScope) bool {
@@ -208,7 +210,7 @@ func (r *selectedSourceReader) selected(path string) bool {
 }
 
 func (r *selectedSourceReader) physicalFingerprint(path string) (Fingerprint, bool) {
-	if fingerprint, ok := r.entries[path]; ok {
+	if fingerprint, ok := r.snapshot.Entries[path]; ok {
 		return fingerprint, true
 	}
 	for _, scope := range r.scan.scopes {
@@ -217,7 +219,7 @@ func (r *selectedSourceReader) physicalFingerprint(path string) (Fingerprint, bo
 		}
 		relative, err := filepath.Rel(scope.physical, path)
 		if err == nil && filepath.IsLocal(relative) {
-			if fingerprint, ok := r.entries[filepath.Join(scope.logical, relative)]; ok {
+			if fingerprint, ok := r.snapshot.Entries[filepath.Join(scope.logical, relative)]; ok {
 				return fingerprint, true
 			}
 		}

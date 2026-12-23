@@ -222,7 +222,7 @@ the editor reject a stale change.
 | Editor initializes the wrong root | `doctor --root ... --json` and editor command | Select the physical registered checkout in both the command and editor project |
 | `unavailable_root` after wake/mount loss | `doctor`, then `project refresh --id ...` | Restore the volume and revalidate; keep the registry |
 | Missing dependency or incompatible toolchain | `doctor` selected Go/profile and errors | Install required dependencies/toolchain separately and reconnect |
-| `initialize` fails with `resource_exhausted` naming the inventory limit | `status --json` limits; the project's `directoryFilters` | Exclude large non-Go trees with `directoryFilters` (keep `-**/node_modules` in a custom list), or restart the service with higher `--max-files` or `--max-inventory-bytes` |
+| `initialize` fails with `resource_exhausted` naming the inventory limit | `status --json` limits; the project's `directoryFilters` | The message names the largest directories. Exclude those without Go code with `directoryFilters` (keep `-**/node_modules` in a custom list), or restart the service with higher `--max-files` or `--max-inventory-bytes` |
 | Session budget reached with pinned editors | `status --json` | Close idle clients; reconnect editors before an explicit backend restart |
 | Backend exits during editing | Editor disconnect and expired attachment handle | Let the editor reconnect and send initialize/open documents again |
 

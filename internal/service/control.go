@@ -237,8 +237,11 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 		Projects: []ProjectStatus{}, Removed: []RemovedContext{},
 		StartedAt: s.started, SampledAt: time.Now(), Processes: s.processStatus(), System: hostusage.Host(),
 	}
-	if redacted && result.Index.ArtifactStoreUnavailable != "" {
-		result.Index.ArtifactStoreUnavailable = "unavailable"
+	if redacted {
+		if result.Index.ArtifactStoreUnavailable != "" {
+			result.Index.ArtifactStoreUnavailable = "unavailable"
+		}
+		result.Manager = result.Manager.WithoutPaths()
 	}
 	if s.editors != nil && !redacted {
 		result.Editors = s.editors.List()

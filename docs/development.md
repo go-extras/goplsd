@@ -3403,6 +3403,27 @@ matches Go packages below `node_modules`. `TestNameFiltersKeepUnchangedProofs` a
 links; `TestEditorInventoryExcludesNodeModulesByDefault` covers the editor
 path, including the inventory refusal that answers `initialize`.
 
+The scan stops at directories that the Go command does not use
+(`internal/watch/left_out.go`): names that begin with a dot, and other
+checkouts. The snapshot keeps one entry for such a directory, with a fixed
+digest and no identity, and the list `notListed`. The proofs of an unchanged
+tree treat it as a leaf and check only that the name is still a directory.
+`checkoutsStillNested` also looks for the Git metadata of a nested checkout,
+because its removal changes the reason and not the parent. After the walk,
+`listEmbedded` reads the Go sources above these directories, except those that
+the previous snapshot has settled, and lists what a `//go:embed` pattern can
+select. The shortcuts for one saved file check the patterns of that file.
+A source that stops embedding a directory leaves it listed until the next
+ordinary scan. A directory with a listing that gets a `.git` entry stays listed
+until its names change.
+
+A file over 1 MiB with a name that `GoInputName` does not know is recorded with
+a digest of its size. `Fingerprint.MatchesContent` compares only the size of
+such an entry. `TestLeftOutDirectoriesInLaterScans` compares each way to take
+a snapshot with a new scan after a series of changes. When a scan exceeds its
+budget, `largestDirectories` counts the checkout again for up to two seconds to
+name the directories in the message.
+
 On macOS, a single unfiltered indexed checkout can repair its inventory
 after a save. On the first mismatch, one worker can hash a regular Go file
 of up to 1 MiB through its checked parent, within the remaining inventory
