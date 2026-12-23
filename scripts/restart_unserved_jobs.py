@@ -25,14 +25,25 @@ def unserved(jobs):
     return names
 
 
-def decide(run, newest, jobs):
-    """Return the jobs to restart and the reason for the decision."""
+def group(run):
+    """Return what tells the concurrency groups of the runs of one branch apart.
+
+    A pull request has a group of its own. All other events share the branch.
+    """
+    return run["event"] == "pull_request", run["head_repository"]["id"]
+
+
+def decide(run, runs, jobs):
+    """Return the jobs to restart and the reason for the decision.
+
+    The argument runs has the last runs of the same workflow and branch.
+    """
     if run["conclusion"] != "failure":
         return [], f"the run ended with {run['conclusion']}"
     if run["run_attempt"] >= MAX_ATTEMPTS:
         return [], f"this was attempt {run['run_attempt']}"
     # A restart takes the place of the newer run in its concurrency group.
-    if newest != run["id"]:
+    if any(other["id"] > run["id"] and group(other) == group(run) for other in runs):
         return [], "there is a newer run"
     names = unserved(jobs)
     return names, "no machine took these jobs" if names else "a job really failed"
@@ -52,11 +63,11 @@ def main():
     actions = f"repos/{options.repository}/actions"
     run = api(f"{actions}/runs/{options.run}")
     runs = api(f"{actions}/workflows/{run['workflow_id']}/runs", "--method", "GET", "--raw-field", f"branch={run['head_branch']}",
-               "--raw-field", f"event={run['event']}", "--raw-field", "per_page=1")["workflow_runs"]
+               "--raw-field", "per_page=100")["workflow_runs"]
     jobs = api(f"{actions}/runs/{options.run}/jobs?per_page=100")
     if jobs["total_count"] > len(jobs["jobs"]):
         raise SystemExit("the run has more than 100 jobs")
-    names, reason = decide(run, runs[0]["id"] if runs else None, jobs["jobs"])
+    names, reason = decide(run, runs, jobs["jobs"])
     print(f"{'Restart' if names else 'Leave'} run {options.run}: {reason}")
     for name in names:
         print(f"  {name}")

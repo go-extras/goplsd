@@ -13,8 +13,9 @@ PASSED = job("Test (ubuntu-24.04)", "success", "GitHub Actions 2", [{"name": "Ru
 
 
 class DecisionTests(unittest.TestCase):
-    def decide(self, *jobs, newest=7, **run):
-        return restart.decide({"id": 7, "conclusion": "failure", "run_attempt": 1, **run}, newest, jobs)
+    def decide(self, *jobs, others=(), **run):
+        run = {"id": 7, "event": "push", "head_repository": {"id": 1}, "conclusion": "failure", "run_attempt": 1, **run}
+        return restart.decide(run, [run, *others], jobs)
 
     def test_restarts_only_jobs_without_a_machine(self):
         self.assertEqual(self.decide(PASSED, LOST, job("Gates", "skipped"), AGGREGATE), (["Test (macos-15)"], "no machine took these jobs"))
@@ -34,10 +35,23 @@ class DecisionTests(unittest.TestCase):
     def test_leaves_other_runs(self):
         # A run that a newer commit canceled also has jobs without a machine.
         self.assertEqual(self.decide(LOST, conclusion="cancelled")[0], [])
-        self.assertEqual(self.decide(LOST, AGGREGATE, newest=8)[0], [])
-        self.assertEqual(self.decide(LOST, AGGREGATE, newest=None)[0], [])
         self.assertEqual(self.decide(LOST, AGGREGATE, run_attempt=restart.MAX_ATTEMPTS)[0], [])
         self.assertNotEqual(self.decide(LOST, AGGREGATE, run_attempt=restart.MAX_ATTEMPTS - 1)[0], [])
+
+    def test_leaves_a_run_with_a_newer_one_in_its_group(self):
+        def other(number, event, repository=1):
+            return {"id": number, "event": event, "head_repository": {"id": repository}}
+
+        for event, newer, restarted in (
+            ("push", other(8, "push"), False),
+            ("push", other(8, "workflow_dispatch"), False),
+            ("push", other(6, "push"), True),
+            ("push", other(8, "pull_request"), True),
+            ("pull_request", other(8, "pull_request"), False),
+            ("pull_request", other(8, "pull_request", repository=2), True),
+        ):
+            with self.subTest(event=event, newer=newer):
+                self.assertEqual(bool(self.decide(LOST, AGGREGATE, event=event, others=[newer])[0]), restarted)
 
 
 if __name__ == "__main__":
