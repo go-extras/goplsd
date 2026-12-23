@@ -52,16 +52,28 @@ func (s *Session) Barrier(ctx context.Context) error {
 	return nil
 }
 
-// DiagnoseWorkspace runs the same read-only package preflight used by a newly
+// DiagnoseWorkspace refuses a workspace with any package that does not load.
+func DiagnoseWorkspace(ctx context.Context, runtimeDir string, spec SessionSpec) error {
+	gaps, err := InspectWorkspace(ctx, runtimeDir, spec)
+	if err == nil && gaps != nil {
+		return failure(gocommandguard.PackageLoadCode(gaps.first), contract.Identity{}, gaps.first)
+	}
+	return err
+}
+
+// InspectWorkspace runs the same read-only package preflight used by a newly
 // initialized keeper. Doctor calls it without creating a backend session so an
 // offline cache or checksum failure has a stable, safe category before attach.
-func DiagnoseWorkspace(ctx context.Context, runtimeDir string, spec SessionSpec) (resultErr error) {
+// It returns the packages that do not load completely, and an error if the Go
+// command cannot list the packages or every package has a problem. In the last
+// case both results are set.
+func InspectWorkspace(ctx context.Context, runtimeDir string, spec SessionSpec) (_ *Gaps, resultErr error) {
 	if !filepath.IsAbs(spec.GoExecutable) {
-		return failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+		return nil, failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
 	overlay, cleanup, err := workspaceChecksumOverlay(ctx, runtimeDir, spec.Environment)
 	if err != nil {
-		return failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, err)
+		return nil, failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, err)
 	}
 	defer func() {
 		if cleanupErr := cleanup(); cleanupErr != nil {
@@ -92,34 +104,41 @@ func DiagnoseWorkspace(ctx context.Context, runtimeDir string, spec SessionSpec)
 			for _, flag := range value {
 				str, ok := flag.(string)
 				if !ok {
-					return failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+					return nil, failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 				}
 				flags = append(flags, str)
 			}
 		default:
-			return failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
+			return nil, failure(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 		}
 	}
-	packages, cgoRoot := 0, ""
+	cgoRoot := ""
+	collected := newGapCollector(modules, spec.Environment)
 	for _, root := range modules {
-		count, cgo, err := validatePackages(ctx, spec.GoExecutable, root, spec.Environment, flags, overlay)
+		cgo, err := listPackages(ctx, spec.GoExecutable, root, spec.Environment, flags, overlay, "./...", collected)
 		if err != nil {
-			return failure(gocommandguard.PackageLoadCode(err), contract.Identity{}, err)
+			return nil, failure(gocommandguard.PackageLoadCode(err), contract.Identity{}, err)
 		}
-		packages += count
 		if cgo && cgoRoot == "" {
 			cgoRoot = root
 		}
 	}
+	gaps := &collected.gaps
+	switch {
+	case gaps.report.Packages == 0:
+		return nil, failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, errors.New("workspace has no loaded packages"))
+	case gaps.report.Affected == gaps.report.Packages:
+		return gaps, failure(gocommandguard.PackageLoadCode(gaps.first), contract.Identity{}, gaps.first)
+	}
 	if cgoRoot != "" {
 		if err := checkCompiler(ctx, spec.GoExecutable, cgoRoot, spec.Environment); err != nil {
-			return failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, err)
+			return nil, failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, err)
 		}
 	}
-	if packages == 0 {
-		return failure(contract.CodeWorkspaceLoadFailed, contract.Identity{}, errors.New("workspace has no loaded packages"))
+	if gaps.report.Affected == 0 {
+		return nil, nil
 	}
-	return nil
+	return gaps, nil
 }
 
 // The compiler can be installed outside every watched directory. Keep the
@@ -189,20 +208,19 @@ func (b *boundedOutput) Write(data []byte) (int, error) {
 	return b.buffer.Write(data)
 }
 
-func validatePackages(parent context.Context, goExecutable, root string, environment, flags []string, overlay string) (int, bool, error) {
-	return validatePattern(parent, goExecutable, root, environment, flags, overlay, "./...")
-}
-
 // ProbeMainModule runs the speculative check for a single pure-Go module
 // with GOWORK=off. The work selector can omit malformed packages. Its result
 // is usable only with independent confirmation of the entire local pattern
 // by the engine on the same initial snapshot.
 func ProbeMainModule(ctx context.Context, goExecutable, root string, environment []string) bool {
-	count, cgo, err := validatePattern(ctx, goExecutable, root, environment, []string{"-mod=readonly"}, "", "work")
-	return err == nil && count > 0 && !cgo
+	collected := newGapCollector(nil, environment)
+	cgo, err := listPackages(ctx, goExecutable, root, environment, []string{"-mod=readonly"}, "", "work", collected)
+	return err == nil && collected.gaps.report.Packages > 0 && collected.gaps.report.Affected == 0 && !cgo
 }
 
-func validatePattern(parent context.Context, goExecutable, root string, environment, flags []string, overlay, pattern string) (int, bool, error) {
+// listPackages adds the packages of a pattern to collected and reports whether
+// one of them uses cgo.
+func listPackages(parent context.Context, goExecutable, root string, environment, flags []string, overlay, pattern string, collected *gapCollector) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	args := []string{"list", "-e", "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles"}
@@ -221,45 +239,33 @@ func validatePattern(parent context.Context, goExecutable, root string, environm
 	cmd.WaitDelay = time.Second
 	err := golaunch.Run(ctx, cmd)
 	if output.exceeded || diagnostics.exceeded {
-		return 0, false, errors.New("package loading output limit exceeded")
+		return false, errors.New("package loading output limit exceeded")
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, false, err
+		return false, err
 	}
 	if err != nil {
-		return 0, false, errors.Join(err, packageDiagnostic("package command failed", diagnostics.buffer.String()))
+		return false, errors.Join(err, packageDiagnostic("package command failed", diagnostics.buffer.String()))
 	}
 	decoder := json.NewDecoder(bytes.NewReader(output.buffer.Bytes()))
-	count, cgo := 0, false
+	cgo := false
 	for {
-		var pkg struct {
-			ImportPath string
-			Error      *struct{ Err string }
-			DepsErrors []struct{ Err string }
-			Incomplete bool
-			CgoFiles   []string
-		}
+		var pkg listedPackage
 		if err := decoder.Decode(&pkg); errors.Is(err, io.EOF) {
-			break
+			return cgo, nil
 		} else if err != nil {
-			return 0, false, err
+			return false, err
 		}
-		if pkg.Error != nil || len(pkg.DepsErrors) > 0 || pkg.Incomplete || pkg.ImportPath == "" {
-			detail := ""
-			if pkg.Error != nil {
-				detail = pkg.Error.Err
-			} else if len(pkg.DepsErrors) > 0 {
-				detail = pkg.DepsErrors[0].Err
-			}
-			return 0, false, packageDiagnostic("package metadata load failed", detail)
+		collected.gaps.report.Packages++
+		if collected.gaps.report.Packages > 100000 {
+			return false, errors.New("package loading count limit exceeded")
 		}
-		count++
+		if pkg.broken() {
+			collected.add(root, pkg)
+			continue
+		}
 		cgo = cgo || len(pkg.CgoFiles) > 0
-		if count > 100000 {
-			return 0, false, errors.New("package loading count limit exceeded")
-		}
 	}
-	return count, cgo, nil
 }
 
 // Diagnostics remain a private cause of the selected failure; public contract

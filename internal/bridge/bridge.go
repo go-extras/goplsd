@@ -124,6 +124,9 @@ type connection struct {
 
 	// Report the first temporary lease cleanup timeout on shutdown.
 	leaseTimeout error
+
+	// The gaps that this client was told about in full, by context.
+	explained map[string]*contract.Incomplete
 }
 
 // Run serves exactly one downstream MCP connection. The pinned backend exposes
@@ -485,6 +488,16 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		}
 		if err != nil {
 			return toolFailure(method, err)
+		}
+		if answer, ok := result.(*mcp.CallToolResult); ok {
+			from, tool := binding, params.Name
+			if temporary != nil {
+				from = temporary
+			}
+			if tool == "goplsd_dispatch" {
+				tool = dispatchedTool(params)
+			}
+			c.noteIncomplete(answer, from, tool, meta.Identity.ContextID)
 		}
 	}
 	if result != nil && meta.Identity.ContextID != "" {

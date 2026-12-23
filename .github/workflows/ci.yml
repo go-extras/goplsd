@@ -110,8 +110,9 @@ jobs:
     # Linux on the current SDK runs the Unix cgo suite both normally and under -race.
     # Windows runs the ordinary suite after tooling checks and cold module
     # builds; leave enough job time for its separate package deadline. The
-    # shared-engine suites put the two test groups past 27 minutes there.
-    timeout-minutes: ${{ matrix.os == 'windows-2025' && 45 || (matrix.os == 'ubuntu-24.04' && matrix.go == needs.policy.outputs.current) && 95 || 55 }}
+    # shared-engine suites put the two test groups past 27 minutes there, and
+    # a slow runner needs more than 45.
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 70 || (matrix.os == 'ubuntu-24.04' && matrix.go == needs.policy.outputs.current) && 95 || 55 }}
     defaults:
       run:
         shell: bash

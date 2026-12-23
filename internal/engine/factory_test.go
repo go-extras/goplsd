@@ -390,14 +390,18 @@ func TestSharedKeeperPreflight(t *testing.T) {
 				c.Assert(string(data), qt.Contains, "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles -mod=readonly work\n")
 			}
 			err = opened.Barrier(ctx)
+			partial, ok := opened.(manager.PartialSession)
+			c.Assert(ok, qt.IsTrue)
 			if test.malformed {
-				typed, ok := errors.AsType[*contract.Error](err)
-				c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
-				c.Assert(typed.Data().Code, qt.Equals, contract.CodeWorkspaceLoadFailed)
+				c.Assert(err, qt.IsNil)
+				c.Assert(partial.Incomplete(), qt.IsNotNil)
+				c.Assert(partial.Incomplete().AffectedPackages, qt.DeepEquals, []string{"example.com/shared/broken"})
 				c.Assert(checks(), qt.Equals, want+1)
 				return
 			}
+			c.Assert(partial.Incomplete(), qt.IsNil)
 			if test.broken {
+				// Every package of this module needs the missing one.
 				typed, ok := errors.AsType[*contract.Error](err)
 				c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
 				c.Check(typed.Data().Code, qt.Equals, contract.CodeModuleInputsUnavailable)
