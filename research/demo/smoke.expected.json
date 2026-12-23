@@ -1,0 +1,148 @@
+{
+ "answers": {
+  "api": {
+   "square": [
+    [
+     "area/area.go",
+     4,
+     5,
+     4,
+     11
+    ],
+    [
+     "area/area_test.go",
+     5,
+     4,
+     5,
+     10
+    ],
+    [
+     "area/area_test.go",
+     6,
+     10,
+     6,
+     16
+    ],
+    [
+     "cmd/shapes/main.go",
+     9,
+     18,
+     9,
+     24
+    ]
+   ]
+  },
+  "body": {
+   "square": [
+    [
+     "area/area.go",
+     4,
+     5,
+     4,
+     11
+    ],
+    [
+     "area/area_test.go",
+     5,
+     4,
+     5,
+     10
+    ],
+    [
+     "area/area_test.go",
+     6,
+     10,
+     6,
+     16
+    ],
+    [
+     "cmd/shapes/main.go",
+     9,
+     18,
+     9,
+     24
+    ]
+   ]
+  },
+  "caller": {
+   "square": [
+    [
+     "area/area.go",
+     3,
+     38,
+     3,
+     44
+    ],
+    [
+     "area/area.go",
+     6,
+     5,
+     6,
+     11
+    ],
+    [
+     "area/area_test.go",
+     5,
+     4,
+     5,
+     10
+    ],
+    [
+     "area/area_test.go",
+     6,
+     10,
+     6,
+     16
+    ],
+    [
+     "cmd/shapes/main.go",
+     9,
+     18,
+     9,
+     24
+    ]
+   ]
+  },
+  "identical": {
+   "square": [
+    [
+     "area/area.go",
+     4,
+     5,
+     4,
+     11
+    ],
+    [
+     "area/area_test.go",
+     5,
+     4,
+     5,
+     10
+    ],
+    [
+     "area/area_test.go",
+     6,
+     10,
+     6,
+     16
+    ],
+    [
+     "cmd/shapes/main.go",
+     9,
+     18,
+     9,
+     24
+    ]
+   ]
+  }
+ },
+ "format": 1,
+ "goVersion": "go1.27.5",
+ "gopls": {
+  "module": "golang.org/x/tools/gopls",
+  "sha256": "cd0f04ca98b92a251707f9ec889a4748988cfbf969df2597cae91aedfb0b4a8f",
+  "sum": "h1:BF5h3/yaq+++w+mMRlp1Iggdt7sgCRrCIXoWAcgises=",
+  "version": "v0.25.0"
+ },
+ "manifestSHA256": "58b48903f91d2767b7e7afb81e02c6f661ee30514e827a4b84738c5fd2aeb102"
+}

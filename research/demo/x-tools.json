@@ -1,0 +1,90 @@
+{
+  "format": 1,
+  "name": "x-tools-16",
+  "title": "Sixteen worktrees of golang/tools",
+  "repository": "https://github.com/golang/tools.git",
+  "revision": "1f9922d1dcc5836d5c5bcb552c8fed230f885372",
+  "license": "BSD-3-Clause",
+  "scope": {"cgo": "0", "gowork": "off", "tests": true, "includeDeclaration": true},
+  "gopls": {"module": "golang.org/x/tools/gopls", "version": "v0.25.0"},
+  "probes": [
+    {"id": "load", "file": "go/packages/packages.go", "symbol": "Load", "anchor": "func Load(cfg *Config, patterns ...string)", "token": "Load"},
+    {"id": "print-errors", "file": "go/packages/visit.go", "symbol": "PrintErrors", "anchor": "func PrintErrors(", "token": "PrintErrors"},
+    {"id": "visit", "file": "go/packages/visit.go", "symbol": "Visit", "anchor": "func Visit(", "token": "Visit"},
+    {"id": "analyzer", "file": "go/analysis/analysis.go", "symbol": "Analyzer", "anchor": "type Analyzer struct", "token": "Analyzer"},
+    {"id": "inspector-new", "file": "go/ast/inspector/inspector.go", "symbol": "New", "anchor": "func New(files []*ast.File)", "token": "New"},
+    {"id": "path-enclosing", "file": "go/ast/astutil/enclosing.go", "symbol": "PathEnclosingInterval", "anchor": "func PathEnclosingInterval(", "token": "PathEnclosingInterval"}
+  ],
+  "variants": {
+    "body": {
+      "label": "function body",
+      "edits": [{"file": "go/packages/visit.go", "old": "fmt.Fprintln(os.Stderr, err)\n\t\t\tn++", "new": "fmt.Fprintln(os.Stderr, err)\n\t\t\tn += 1 // worktree {tree}"}]
+    },
+    "caller": {
+      "label": "new caller of Load",
+      "base": "body",
+      "edits": [{"file": "go/packages/visit.go", "old": "func PrintErrors(pkgs []*Package) int {", "new": "func loadAgain(cfg *Config) ([]*Package, error) { return Load(cfg) }\n\nfunc PrintErrors(pkgs []*Package) int {"}]
+    },
+    "api": {
+      "label": "exported signature",
+      "edits": [
+        {"file": "go/packages/visit.go", "old": "func PrintErrors(pkgs []*Package) int {", "new": "func PrintErrors(pkgs []*Package) int64 {"},
+        {"file": "go/packages/visit.go", "old": "\treturn n\n}", "new": "\treturn int64(n)\n}"}
+      ]
+    }
+  },
+  "stages": [
+    {"id": "start", "title": "One worktree", "steps": [
+      {"kind": "start"},
+      {"kind": "attach", "trees": [1]},
+      {"kind": "queries", "trees": [1], "probes": "all", "repeat": 3}
+    ]},
+    {"id": "grow", "title": "Add worktrees", "steps": [
+      {"kind": "grow", "from": 2, "to": 10, "probes": "all", "round": 1, "milestones": [2, 4, 8, 10], "milestoneRounds": 4}
+    ]},
+    {"id": "eleventh", "title": "Ten busy, one joins", "steps": [
+      {"kind": "background", "trees": "active", "periodMs": 1000, "count": 20, "during": [
+        {"kind": "attach", "trees": [11], "delayMs": 4000},
+        {"kind": "queries", "trees": [11], "probes": "all", "repeat": 1}
+      ]}
+    ]},
+    {"id": "diverge", "title": "Edit one worktree", "steps": [
+      {"kind": "background", "trees": [1, 2, 4, 5, 6, 7, 8, 9, 10, 11], "periodMs": 1000, "count": 12, "during": [
+        {"kind": "edit", "tree": 3, "variant": "body", "delayMs": 2000},
+        {"kind": "queries", "trees": [3], "probes": ["load", "print-errors"], "repeat": 1},
+        {"kind": "edit", "tree": 3, "variant": "caller", "delayMs": 7000},
+        {"kind": "queries", "trees": [3], "probes": ["load"], "repeat": 1}
+      ]}
+    ]},
+    {"id": "api", "title": "Change an API", "steps": [
+      {"kind": "background", "trees": [1, 2, 3, 4, 6, 7, 8, 9, 10, 11], "periodMs": 1000, "count": 8, "during": [
+        {"kind": "edit", "tree": 5, "variant": "api", "delayMs": 2000},
+        {"kind": "queries", "trees": [5], "probes": ["print-errors", "load"], "repeat": 1}
+      ]}
+    ]},
+    {"id": "sixteen", "title": "Up to sixteen", "steps": [
+      {"kind": "grow", "from": 12, "to": 16, "variants": {"14": "body", "15": "body", "16": "body"}, "probes": "all", "round": 1, "milestones": [16], "milestoneRounds": 4}
+    ]},
+    {"id": "sustained", "title": "All at once", "steps": [
+      {"kind": "queries", "trees": "active", "probes": "all", "repeat": 10}
+    ]}
+  ],
+  "controls": {"repeats": 3, "joining": 11, "cases": {"none": null, "identical": "identical", "body": "body", "api": "api"}, "stages": [
+    {"id": "prepare", "title": "Ten warm worktrees", "steps": [
+      {"kind": "start"},
+      {"kind": "attach", "trees": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]},
+      {"kind": "queries", "trees": "active", "probes": "all", "repeat": 4}
+    ]},
+    {"id": "join", "title": "Ten busy, one joins", "steps": [
+      {"kind": "background", "trees": "active", "periodMs": 1000, "count": 20, "during": [
+        {"kind": "attach", "trees": [11], "delayMs": 4000},
+        {"kind": "queries", "trees": [11], "probes": "all", "repeat": 1}
+      ]}
+    ]}
+  ]},
+  "limits": {"startSeconds": 60, "attachSeconds": 180, "requestSeconds": 30, "runSeconds": 1800},
+  "telemetry": {"intervalMs": 250},
+  "preflight": {"waitSeconds": 14400, "windowSeconds": 60, "maximumForeignCores": 1.0, "maximumLoad1": 4.0, "minimumFreePercent": 30},
+  "contamination": {"maximumMeanForeignCores": 1.5},
+  "pairs": 5
+}
