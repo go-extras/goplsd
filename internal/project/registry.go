@@ -103,19 +103,30 @@ func (r *Registry) Add(ctx context.Context, config Config) (result Project, err 
 
 // List returns detached records; unavailable roots retain their registrations.
 func (r *Registry) List(ctx context.Context) ([]Project, error) {
-	result, err := r.Registrations(ctx)
+	result, err := r.records(ctx, true)
+	if err != nil {
+		return result, err
+	}
 	// A root on a volume that does not answer must not hold the lock.
 	for i := range result {
 		result[i].Available = available(result[i].ResolvedRoot)
 	}
-	return result, err
+	if err := ctx.Err(); err != nil {
+		return nil, registryContextError(err)
+	}
+	return result, nil
 }
 
 // Registrations returns the records without a look at their roots. It does not
-// tell which ones are available.
-func (r *Registry) Registrations(ctx context.Context) (result []Project, err error) {
-	result = []Project{}
-	err = r.transaction(ctx, func(state *diskState) (bool, error) {
+// tell which ones are available. An entry of the first registry format has the
+// path that the user wrote.
+func (r *Registry) Registrations(ctx context.Context) ([]Project, error) {
+	return r.records(ctx, false)
+}
+
+func (r *Registry) records(ctx context.Context, resolve bool) ([]Project, error) {
+	result := []Project{}
+	err := r.locked(ctx, resolve, func(state *diskState) (bool, error) {
 		for _, entry := range state.Projects {
 			result = append(result, record(entry))
 		}
@@ -200,7 +211,11 @@ func (r *Registry) Remove(ctx context.Context, id string, expectedRevision uint6
 	return result, err
 }
 
-func (r *Registry) transaction(parent context.Context, update func(*diskState) (bool, error)) (err error) {
+func (r *Registry) transaction(ctx context.Context, update func(*diskState) (bool, error)) error {
+	return r.locked(ctx, true, update)
+}
+
+func (r *Registry) locked(parent context.Context, resolve bool, update func(*diskState) (bool, error)) (err error) {
 	committed := false
 	// This outermost cleanup also classifies unlock/close failures that happen
 	// after successful publication. Callers must retire the committed leases.
@@ -253,7 +268,7 @@ func (r *Registry) transaction(parent context.Context, update func(*diskState) (
 		}
 	}
 	defer func() { err = errors.Join(err, filelock.Unlock(lock)) }()
-	state, migrated, err := readState(root)
+	state, migrated, err := readState(root, resolve)
 	if err != nil {
 		return err
 	}
@@ -288,7 +303,7 @@ func openRegistryLock(root *os.Root) (*os.File, error) {
 	return lock, err
 }
 
-func readState(root *os.Root) (state diskState, migrated bool, err error) {
+func readState(root *os.Root, resolve bool) (state diskState, migrated bool, err error) {
 	file, err := openPrivate(root, "registry.json", os.O_RDONLY)
 	if errors.Is(err, fs.ErrNotExist) {
 		return diskState{Version: SchemaVersion, Projects: []diskProject{}}, false, nil
@@ -321,7 +336,9 @@ func readState(root *os.Root) (state diskState, migrated bool, err error) {
 		}
 		entry.Config = config
 		if state.Version == 1 {
-			if entry.ResolvedRoot == "" {
+			if entry.ResolvedRoot == "" && !resolve {
+				entry.ResolvedRoot = filepath.Clean(entry.Root)
+			} else if entry.ResolvedRoot == "" {
 				entry.ResolvedRoot, err = CanonicalPath(entry.Root)
 				if err != nil {
 					return state, false, registryError(contract.CodeInvalidConfiguration, err)
@@ -336,7 +353,7 @@ func readState(root *os.Root) (state diskState, migrated bool, err error) {
 		}
 		seenIDs[entry.ID], seenRoots[pathKey(entry.ResolvedRoot)] = true, true
 	}
-	migrated = state.Version != SchemaVersion
+	migrated = resolve && state.Version != SchemaVersion
 	state.Version = SchemaVersion
 	return state, migrated, nil
 }
