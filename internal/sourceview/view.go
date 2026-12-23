@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/build"
 	"go/parser"
@@ -137,6 +138,28 @@ func (v *View) importPath(directory string) (string, bool) {
 		return "", false
 	}
 	return path.Join(module.Path, filepath.ToSlash(relative)), true
+}
+
+// argument returns the directory that an argument in place of an import path
+// names, such as "./store".
+func (v *View) argument(value string) string {
+	return filepath.Clean(watch.ArgumentPath(v.Root, filepath.FromSlash(value)))
+}
+
+// relativePaths explains the paths from short and position.
+func (v *View) relativePaths() string {
+	return "Paths are relative to " + filepath.ToSlash(v.Root)
+}
+
+func (v *View) short(file string) string {
+	if relative, err := filepath.Rel(v.Root, file); err == nil && filepath.IsLocal(relative) {
+		file = relative
+	}
+	return filepath.ToSlash(file)
+}
+
+func (v *View) position(file string, line int) string {
+	return fmt.Sprintf("%s:%d", v.short(file), line)
 }
 
 // module returns the innermost module of the workspace around a directory.

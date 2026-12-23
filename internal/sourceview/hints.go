@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // maxHints bounds the names that a hint lists.
@@ -97,16 +95,22 @@ func (l *LeftOut) isPackage(directory string) bool {
 // them out silently.
 func (l *LeftOut) packageHint(importPaths, answers []string) string {
 	var text strings.Builder
+	answered := func(importPath string) bool {
+		start := strconv.Quote(importPath) + " (package "
+		return slices.ContainsFunc(answers, func(answer string) bool { return strings.HasPrefix(answer, start) })
+	}
 	for _, importPath := range importPaths {
-		answered := strconv.Quote(importPath) + " (package "
-		if slices.ContainsFunc(answers, func(answer string) bool { return strings.HasPrefix(answer, answered) }) {
+		if answered(importPath) {
 			continue
 		}
 		if directory, ok := l.view.packageDirectory(importPath); ok && l.isPackage(directory) {
 			continue // The engine knows no file of it, so the build leaves out all of them.
 		}
-		directory := filepath.Clean(watch.ArgumentPath(l.view.Root, filepath.FromSlash(importPath)))
+		directory := l.view.argument(importPath)
 		if right, ok := l.view.importPath(directory); ok && l.isPackage(directory) {
+			if answered(right) {
+				continue
+			}
 			fmt.Fprintf(&text, "%q is not an import path. The package in this directory is %q.\n", importPath, right)
 			continue
 		}
@@ -139,7 +143,8 @@ func (l *LeftOut) symbolHint(ctx context.Context, read Read, file, name string) 
 	packages, imports := make(map[string]bool), make(map[string]bool)
 	declared := make(map[string]string)
 	if err := read(ctx, files, func(candidate string, content []byte) {
-		syntax := parseSyntax(token.NewFileSet(), candidate, content, 0)
+		set := token.NewFileSet()
+		syntax := parseSyntax(set, candidate, content, 0)
 		if syntax == nil {
 			return
 		}
@@ -156,7 +161,7 @@ func (l *LeftOut) symbolHint(ctx context.Context, read Read, file, name string) 
 			}
 		}
 		for _, symbol := range symbols(syntax) {
-			declared[symbol.name] = fmt.Sprintf("%s (%s in `%s`)", symbol.name, symbol.kind, candidate)
+			declared[symbol.name] = fmt.Sprintf("%s (%s) %s", symbol.name, symbol.kind, l.view.position(candidate, set.PositionFor(symbol.at, false).Line))
 		}
 	}); err != nil {
 		return "", err
@@ -187,7 +192,7 @@ func (l *LeftOut) symbolHint(ctx context.Context, read Read, file, name string) 
 		}
 	}
 	return fmt.Sprintf("The package %q declares no symbol %q.\n", importPath, own) +
-		cmp.Or(list("It declares these symbols with a similar name:", similar), "go_search finds the symbols of all packages.\n"), nil
+		cmp.Or(list("It declares these symbols with a similar name. "+l.view.relativePaths(), similar), "go_search finds the symbols of all packages.\n"), nil
 }
 
 func list(title string, entries []string) string {

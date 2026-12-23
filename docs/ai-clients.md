@@ -376,6 +376,29 @@ name. The tool does not follow a method that only code of another module calls,
 such as `ServeHTTP` of a handler, but it names the interface. An answer that
 reaches a limit says that it is cut.
 
+### Short answers
+
+An agent pays for every byte that it reads. A `--resilient` connection therefore
+gets shorter answers than other connections:
+
+- `go_search` has one line for each symbol, with a path relative to the project
+  and the line number. It shows up to 40 symbols whose names contain the query,
+  and rough matches only if there are no others. It searches `_test.go` files if
+  `include_tests` is set, if the query contains `test`, or if nothing else
+  matches.
+- `go_symbol_references` groups the references by file, with one source line for
+  each. If there are more than 100, some files have only line numbers.
+- `go_file_context` names what the file uses from the standard library, without
+  the declarations.
+- `go_package_api` and `go_file_context` shorten declarations if they exceed
+  16 KB together. They then have only the first sentence of each comment. If more
+  than 48 KB remain, they have one line for each declaration, up to 64 KB.
+
+The answer always says what it leaves out. Other connections get the texts of
+gopls. A client can ask for them on a `--resilient` connection with
+`"go-extras.github.io/gopls/brief": false` in `_meta`, except for the shorter
+declarations.
+
 `go_symbol_references` names the function or method around each reference.
 `go_diagnostics` counts lines and columns from one, as the Go command does. Only
 a separate gopls, `goplsd serve --backend`, still counts them from zero.
@@ -383,7 +406,8 @@ a separate gopls, `goplsd serve --backend`, still counts them from zero.
 ## Arguments of the tools
 
 A file argument can be an absolute path, a `file://` URI or a path relative to
-the root of the Go project. `go_package_api` needs import paths. In
+the root of the Go project. `go_package_api` needs import paths. On a
+`--resilient` connection it also accepts the directory of a package. In
 `go_symbol_references` and `go_rename_symbol`, write a method as `Type.Method`,
 and a symbol of another package as the given file does, such as `json.Decoder`.
 

@@ -348,10 +348,10 @@ func (c *connection) blockedAccess(ctx context.Context) error {
 	return err
 }
 
-// workspaceBinding returns the default workspace for a Go tool call. It waits
+// workspaceBinding returns the default workspace for a call of a Go tool. It waits
 // for a load, and repeats a failed one: the caller may have repaired the
 // project since then.
-func (c *connection) workspaceBinding(ctx context.Context, partial bool) (Binding, error) {
+func (c *connection) workspaceBinding(ctx context.Context, tool string, partial bool) (Binding, error) {
 	c.mu.Lock()
 	if c.workspace.State == stateDegraded && time.Since(c.loadEnded) >= retryInterval && c.target.selected() {
 		c.beginLoadLocked()
@@ -377,7 +377,9 @@ func (c *connection) workspaceBinding(ctx context.Context, partial bool) (Bindin
 	case stateAttached:
 		return c.binding, nil
 	case stateLoading:
-		return nil, contract.NewWorkspaceLoading(c.workspace.Stage, time.Since(c.loadStarted), retryAfter, c.sourceTools())
+		// This call has no partial answer, or it would not be here.
+		meanwhile := slices.DeleteFunc(slices.Clone(c.sourceTools()), func(name string) bool { return name == tool })
+		return nil, contract.NewWorkspaceLoading(c.workspace.Stage, time.Since(c.loadStarted), retryAfter, meanwhile)
 	case stateDegraded:
 		return nil, contract.NewWorkspaceUnavailable(*c.workspace.Failure, c.workspace.NextStep)
 	default:

@@ -21,10 +21,15 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
+	"github.com/go-extras/goplsd/internal/shortgo"
 )
 
 const MetadataKey = "go-extras.github.io/goplsd/context"
 const MinimumSequenceKey = "go-extras.github.io/goplsd/minSequence"
+
+// The engine gives short answers to a call with this key: relative paths, one
+// line for each result, and no declarations of the standard library.
+const briefKey = "go-extras.github.io/gopls/brief"
 
 // Selection is immutable launcher intent. Client roots are consulted only when
 // no explicit root/context was selected. CWD is captured by the launcher once.
@@ -483,7 +488,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		case binding == nil:
 			err = &jsonrpc.Error{Code: -32602, Message: "unknown tool in inactive workspace"}
 		default:
-			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: params.Meta, InputResponses: params.InputResponses, RequestState: params.RequestState}
+			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
 			result, meta, temporary, err = callNative(ctx, binding, call, minimum)
 			if c.selection.Resilient && isStale(err) {
 				binding, answer, err = c.reattach(ctx, binding, params, minimum)
@@ -512,6 +517,10 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			}
 			if tool == "goplsd_dispatch" {
 				tool = dispatchedTool(params)
+			}
+			if c.selection.Resilient {
+				answer = shortDeclarations(tool, answer)
+				result = answer
 			}
 			forget = c.noteIncomplete(answer, from, tool, meta.Identity.ContextID)
 		}
@@ -592,6 +601,55 @@ func (c *connection) pinResult(ctx context.Context, binding Binding, meta manage
 		stop()
 		<-slots
 	}, nil
+}
+
+// callMeta asks for short answers on a connection for an agent, which pays for
+// every byte. All others compare or parse the texts of gopls.
+func (c *connection) callMeta(meta mcp.Meta) mcp.Meta {
+	if !c.selection.Resilient {
+		return meta
+	}
+	meta = maps.Clone(meta)
+	if meta == nil {
+		meta = mcp.Meta{}
+	}
+	if _, chosen := meta[briefKey]; !chosen {
+		meta[briefKey] = true
+	}
+	return meta
+}
+
+// shortDeclarations shortens the answers that consist of declarations. A part
+// without code, such as a note of goplsd, stays as it is.
+func shortDeclarations(tool string, result *mcp.CallToolResult) *mcp.CallToolResult {
+	if result == nil || result.IsError || tool != "go_package_api" && tool != "go_file_context" {
+		return result
+	}
+	parts := make([]string, len(result.Content))
+	for i, content := range result.Content {
+		text, ok := content.(*mcp.TextContent)
+		if !ok {
+			return result
+		}
+		parts[i] = text.Text
+	}
+	short, note := shortgo.Texts(parts)
+	if note == "" {
+		return result
+	}
+	shortened := *result
+	shortened.Content = nil
+	for i, content := range result.Content {
+		if short[i] != parts[i] && note != "" {
+			// A partial answer still begins with its own explanation.
+			shortened.Content = append(shortened.Content, &mcp.TextContent{Text: note})
+			note = ""
+		}
+		text := *content.(*mcp.TextContent)
+		text.Text = short[i]
+		shortened.Content = append(shortened.Content, &text)
+	}
+	return &shortened
 }
 
 func requestMeta(request mcp.Request) mcp.Meta {
@@ -717,7 +775,7 @@ func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (
 	if err != nil {
 		return nil, manager.Metadata{}, binding, err
 	}
-	result, metadata, err := binding.CallTool(ctx, &mcp.CallToolParams{Name: arguments.Tool, Arguments: arguments.Arguments, Meta: params.Meta}, minimum)
+	result, metadata, err := binding.CallTool(ctx, &mcp.CallToolParams{Name: arguments.Tool, Arguments: arguments.Arguments, Meta: c.callMeta(params.Meta)}, minimum)
 	return result, metadata, binding, err
 }
 
