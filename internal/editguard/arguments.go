@@ -19,7 +19,7 @@ func ValidateArguments(policy Policy, name string, arguments any) error {
 }
 
 // PrepareArguments validates and canonicalizes only the pinned native tools'
-// file, files, dir and location.uri selectors. Other fields retain their raw
+// file, from_file, files, dir and location.uri selectors. Other fields retain their raw
 // JSON values, and malformed native schemas remain for the native tool to reject.
 func PrepareArguments(policy Policy, name string, arguments any) (json.RawMessage, error) {
 	return prepareArguments(policy, name, arguments, func(path string) string { return path })
@@ -50,15 +50,23 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 	if err := json.Unmarshal(data, &args); err != nil || args == nil {
 		return data, nil
 	}
-	fileTools := []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol"}
+	fileTools := []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol", "go_call_hierarchy"}
 	if slices.Contains(fileTools, name) {
-		var file *string
-		if raw, exists := args["file"]; exists && json.Unmarshal(raw, &file) == nil && file != nil {
+		selectors := []string{"file"}
+		if name == "go_call_hierarchy" {
+			selectors = append(selectors, "from_file")
+		}
+		for _, selector := range selectors {
+			var file *string
+			// The tool reads an empty path as an omitted one.
+			if raw, exists := args[selector]; !exists || json.Unmarshal(raw, &file) != nil || file == nil || *file == "" && name == "go_call_hierarchy" {
+				continue
+			}
 			resolved, err := v.argument(*file, name == "go_rename_symbol")
 			if err != nil {
 				return nil, err
 			}
-			args["file"], err = json.Marshal(route(resolved))
+			args[selector], err = json.Marshal(route(resolved))
 			if err != nil {
 				return nil, err
 			}
