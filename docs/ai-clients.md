@@ -454,6 +454,10 @@ one call must belong to one checkout. A relative path, and a call without a
 path, always mean the session's own project. `goplsd_contexts` lists the
 registered projects.
 
+This also works in a session that did not start in a Go project, for example in
+a directory with several repositories. Every call then needs an absolute path
+or `dir`.
+
 ## Arguments of the tools
 
 A file argument can be an absolute path, a `file://` URI or a path relative to
