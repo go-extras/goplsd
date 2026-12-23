@@ -22,6 +22,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/manager"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/service"
@@ -479,6 +480,11 @@ func noService(err error) error {
 func send(ctx context.Context, runtimeDir string, request service.Request) (connection net.Conn, buffer *bufio.Reader, reply response, resultErr error) {
 	conn, err := service.Dial(ctx, runtimeDir)
 	if err != nil {
+		// Waiting for the service does not repair the owner or the mode of its
+		// directory. The socket itself changes during a start.
+		if refused := localipc.Verify(filepath.Clean(runtimeDir)); refused != nil && !errors.Is(refused, os.ErrNotExist) {
+			return nil, nil, response{}, contract.NewUntrustedRuntimeDirectoryError(refused)
+		}
 		return nil, nil, response{}, noService(err)
 	}
 	return handshake(ctx, conn, request)

@@ -312,6 +312,16 @@ def rename_expectations(expected, arm, modules):
     return dict(expected, text=text)
 
 
+def diagnostic_expectations(expected, arm, modules):
+    """Since goplsd.23 the engine counts diagnostics from one. Its answers must
+    then differ from those of the oracle in this way, and only in this way."""
+    fork = re.fullmatch(r"v0\.25\.0-goplsd\.([0-9]+)", modules["github.com/go-extras/golang-tools/gopls"])
+    if arm != ENGINE or not fork or int(fork[1]) < 23:
+        return expected
+    return dict(expected, text={key: counted_from_one(entry) if key.startswith("diagnostics:") else entry
+                                for key, entry in expected["text"].items()})
+
+
 def compare_mode(first, second):
     """Choose how two oracle answers for the same state must be compared."""
     if first == second:
@@ -523,8 +533,6 @@ class Agent:
         expected = self.expectations["text"][key]
         answer = tool_answer(tool, raw, self.pairs)
         agrees = answer is not None and matches(expected, answer)
-        if not agrees and answer is not None and self.arm == ENGINE and tool == TEXT_TOOLS["diagnostics"]:
-            agrees = matches(counted_from_one(expected), answer)
         if not agrees:
             return "incorrect", f"{tool} differs from the oracle", samples, None
         return "correct", None, samples, None
@@ -1437,7 +1445,7 @@ def run_arm(args, report):
             raise Blocked("the starting caches differ from the frozen oracle inputs")
         report.update(run_identity(args, env))
         defaults = hybrid_defaults(args.arm, report["forkModules"])
-        expectations = steady_edits.for_arm(expectations, report)
+        expectations = diagnostic_expectations(steady_edits.for_arm(expectations, report), args.arm, report["forkModules"])
         if args.command == "run" or boundary:
             expectations = rename_expectations(expectations, args.arm, report["forkModules"])
         # Keep Git discovery identical in the control. Only the clients and

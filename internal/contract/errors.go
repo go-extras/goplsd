@@ -302,6 +302,15 @@ func NewRuntimeDirectoryError(identity Identity, limit int) *Error {
 	return err
 }
 
+// NewUntrustedRuntimeDirectoryError refuses a runtime directory that others can
+// reach. Waiting for the service does not repair it. The message never carries
+// the path.
+func NewUntrustedRuntimeDirectoryError(cause error) *Error {
+	err := NewError(CodePermissionDenied, Identity{}, cause)
+	err.failure.Message = "the runtime directory is not private. It must belong to you and have the mode 0700, and its path must not contain a symbolic link. Repair it, or select another one with --runtime-dir"
+	return err
+}
+
 func description(code Code) (string, bool) {
 	switch code {
 	case CodeInvalidConfiguration:

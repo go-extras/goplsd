@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -74,4 +76,70 @@ func TestChoicesOfAProjectInASubdirectory(t *testing.T) {
 		c.Assert(failureData(err).Code, qt.Equals, code, qt.Commentf("%s", path))
 	}
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
+}
+
+// Two projects can share a repository. A path belongs to the project around it.
+func TestChoicesOfProjectsInOneRepository(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	ctx := t.Context()
+	repository, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	linked := filepath.Join(filepath.Dir(repository), "linked")
+	for _, name := range []string{"a", "b", "c"} {
+		c.Assert(os.MkdirAll(filepath.Join(repository, name, "pkg"), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(repository, name, "go.mod"), []byte("module example.com/"+name+"\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(repository, name, "pkg", "a.go"), []byte("package pkg\n"), 0o600), qt.IsNil)
+	}
+	gitRun(t, ctx, repository, "init", "-q")
+	gitRun(t, ctx, repository, "add", ".")
+	gitRun(t, ctx, repository, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-qm", "initial")
+	gitRun(t, ctx, repository, "worktree", "add", "-q", "--detach", linked)
+	s, _ := testService(t)
+	for _, name := range []string{"a", "b"} {
+		added := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{
+			Root: filepath.Join(repository, name), Discovery: "git", DefaultProfile: "only-" + name,
+			// The Go program of the second profile does not exist.
+			Profiles: map[string]project.Profile{"only-" + name: {}, "broken": {Go: filepath.Join(repository, "missing", "go")}},
+		}})
+		c.Assert(added.Error, qt.IsNil)
+	}
+	for _, name := range []string{"a", "b"} {
+		for _, checkout := range []string{repository, linked} {
+			root := filepath.Join(checkout, name)
+			choices, err := s.Choices(ctx, filepath.Join(root, "pkg", "a.go"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(choices, qt.HasLen, 1)
+			c.Assert(choices[0].Root, qt.Equals, root)
+			c.Assert(choices[0].Profile, qt.Equals, "only-"+name)
+		}
+	}
+	_, err = s.Choices(ctx, filepath.Join(repository, "c", "pkg"))
+	c.Assert(failureData(err).Code, qt.Equals, contract.CodeAmbiguousContext)
+}
+
+func TestChoicesWithoutAUsableProfileGiveTheReason(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/app\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	s, _ := testService(t)
+	added := s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: &project.Config{
+		Root: root, Discovery: "none", DefaultProfile: "broken",
+		Profiles: map[string]project.Profile{"broken": {Go: filepath.Join(root, "missing", "go")}},
+	}})
+	c.Assert(added.Error, qt.IsNil)
+	_, err = s.Choices(t.Context(), root)
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(failureData(err).Code, qt.Not(qt.Equals), contract.CodeUnknownContext)
+	choices, err := s.Choices(t.Context(), "")
+	c.Assert(err, qt.IsNil)
+	c.Assert(choices, qt.HasLen, 0)
+}
+
+func TestInterruptedChoicesKeepTheCause(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(failureData(interrupted(fmt.Errorf("list: %w", context.DeadlineExceeded))).Code, qt.Equals, contract.CodeTimeout)
+	c.Assert(failureData(interrupted(context.Canceled)).Code, qt.Equals, contract.CodeCancelled)
 }
