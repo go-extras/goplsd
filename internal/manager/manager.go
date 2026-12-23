@@ -59,6 +59,7 @@ type entry struct {
 	active           int
 	leases           map[*Lease]struct{}
 	lastUsed         time.Time
+	observed         time.Time // last background observation
 	instance         uint64
 	recoveryAttempts int
 	created          time.Time
@@ -939,6 +940,10 @@ func (m *Manager) sweep() {
 				continue
 			}
 		}
+		if m.restingLocked(e) {
+			continue
+		}
+		e.observed = m.now()
 		entries = append(entries, e)
 	}
 	m.mu.Unlock()
@@ -999,6 +1004,17 @@ func (m *Manager) sweep() {
 		m.releaseLane(e)
 	}
 	m.drainIdleShards()
+}
+
+// restingLocked tells whether the next background observation of an entry can
+// wait because no request has used it for a while. It requires m.mu.
+func (m *Manager) restingLocked(e *entry) bool {
+	if e.active > 0 {
+		return false
+	}
+	now := m.now()
+	pause := watch.IdlePause(now.Sub(e.lastUsed), m.options.PollInterval)
+	return pause > m.options.PollInterval && now.Sub(e.observed) < pause
 }
 
 func (m *Manager) drainIdleShards() {
