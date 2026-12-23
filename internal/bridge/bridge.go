@@ -625,13 +625,14 @@ func shortDeclarations(tool string, result *mcp.CallToolResult) *mcp.CallToolRes
 	if result == nil || result.IsError || tool != "go_package_api" && tool != "go_file_context" {
 		return result
 	}
+	texts := make([]mcp.TextContent, len(result.Content))
 	parts := make([]string, len(result.Content))
 	for i, content := range result.Content {
 		text, ok := content.(*mcp.TextContent)
 		if !ok {
 			return result
 		}
-		parts[i] = text.Text
+		texts[i], parts[i] = *text, text.Text
 	}
 	short, note := shortgo.Texts(parts)
 	if note == "" {
@@ -639,15 +640,14 @@ func shortDeclarations(tool string, result *mcp.CallToolResult) *mcp.CallToolRes
 	}
 	shortened := *result
 	shortened.Content = nil
-	for i, content := range result.Content {
+	for i := range texts {
 		if short[i] != parts[i] && note != "" {
 			// A partial answer still begins with its own explanation.
 			shortened.Content = append(shortened.Content, &mcp.TextContent{Text: note})
 			note = ""
 		}
-		text := *content.(*mcp.TextContent)
-		text.Text = short[i]
-		shortened.Content = append(shortened.Content, &text)
+		texts[i].Text = short[i]
+		shortened.Content = append(shortened.Content, &texts[i])
 	}
 	return &shortened
 }

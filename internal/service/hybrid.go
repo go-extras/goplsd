@@ -35,6 +35,12 @@ var hybridCatalog []byte
 //go:embed engine_catalog.json
 var engineCatalog []byte
 
+// engineOverrides has the tools of hybridCatalog that the embedded core offers
+// with other arguments.
+//
+//go:embed engine_overrides.json
+var engineOverrides []byte
+
 var defaultHybridNativeTools = []string{"go_diagnostics", "go_file_context", "go_package_api", "go_rename_symbol", "go_search", "go_symbol_references", "go_workspace"}
 
 type hybridBinding struct {
@@ -72,7 +78,7 @@ func (b *hybridBinding) prepareCatalog() error {
 			return failure(contract.CodeInvalidConfiguration, err)
 		}
 	}
-	var catalog, engineTools []*mcp.Tool
+	var catalog, engineTools, overrides []*mcp.Tool
 	if err := json.Unmarshal(hybridCatalog, &catalog); err != nil {
 		return failure(contract.CodeUnsupportedBackend, err)
 	}
@@ -80,7 +86,13 @@ func (b *hybridBinding) prepareCatalog() error {
 		if err := json.Unmarshal(engineCatalog, &engineTools); err != nil {
 			return failure(contract.CodeUnsupportedBackend, err)
 		}
-		catalog = append(catalog, engineTools...)
+		if err := json.Unmarshal(engineOverrides, &overrides); err != nil {
+			return failure(contract.CodeUnsupportedBackend, err)
+		}
+		catalog = slices.DeleteFunc(catalog, func(old *mcp.Tool) bool {
+			return slices.ContainsFunc(overrides, func(tool *mcp.Tool) bool { return tool.Name == old.Name })
+		})
+		catalog = append(append(catalog, overrides...), engineTools...)
 		slices.SortFunc(catalog, func(x, y *mcp.Tool) int { return strings.Compare(x.Name, y.Name) })
 	}
 	for _, tool := range catalog {

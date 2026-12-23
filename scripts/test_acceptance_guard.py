@@ -171,6 +171,11 @@ class CatalogTests(unittest.TestCase):
         observed["tools"][-1]["inputSchema"] = {}
         self.assertEqual(guard.check_catalog(observed, "hybrid", self.catalog)["problems"],
                          [{"problem": "schema differs from the captured catalog", "tools": [observed["tools"][-1]["name"]]}])
+        overrides = guard.native_catalog(guard.ENGINE_OVERRIDES)
+        self.assertLessEqual(set(overrides), set(self.catalog))
+        observed = self.listed(*self.hybrid())
+        observed["tools"] = [overrides.get(tool["name"], tool) for tool in observed["tools"]]
+        self.assertEqual(guard.check_catalog(observed, "hybrid", self.catalog)["status"], "PASS")
         native = {"tools": [*self.catalog.values(), *engine.values()]}
         for expected in (None, set(self.catalog) | set(engine)):
             result = guard.check_catalog(native, "native", self.catalog, expected_names=expected)
