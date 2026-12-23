@@ -1,0 +1,263 @@
+package sourceview
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/token"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+// maxMatches is the limit of the complete search.
+const maxMatches = 100
+
+type symbol struct {
+	name string // As in "Type.Field", without the package.
+	kind string
+}
+
+type match struct {
+	symbol
+	pkg, importPath, file string
+	rank                  int
+}
+
+// search finds declarations whose names contain every word of the query. The
+// complete search also accepts names that contain the letters with gaps.
+func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, error) {
+	var params struct {
+		Query string `json:"query"`
+	}
+	if err := json.Unmarshal(arguments, &params); err != nil {
+		return Answer{}, ErrNoAnswer
+	}
+	var words []string
+	for word := range strings.FieldsSeq(strings.ToLower(params.Query)) {
+		// The complete search gives these characters a meaning.
+		if word = strings.TrimSuffix(strings.TrimLeft(word, "'^"), "$"); word != "" {
+			words = append(words, word)
+		}
+	}
+	if len(words) == 0 {
+		return Answer{}, ErrNoAnswer
+	}
+	tree, err := v.files(ctx)
+	if err != nil {
+		return Answer{}, err
+	}
+	var mu sync.Mutex
+	var matches []match
+	err = each(ctx, tree.Files, func(file watch.GoFile, content []byte) {
+		if found := v.matches(file.Path, content, words); len(found) != 0 {
+			mu.Lock()
+			matches = append(matches, found...)
+			mu.Unlock()
+		}
+	})
+	if closeErr := tree.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return Answer{}, err
+	}
+	return Answer{Text: matchText(matches, params.Query), CanMiss: "declarations in dependencies and the standard library, and names that match the query only roughly"}, nil
+}
+
+func (v *View) matches(file string, content []byte, words []string) []match {
+	importPath, ok := v.importPath(filepath.Dir(file))
+	if !ok {
+		return nil
+	}
+	// Most files do not contain the words at all and need no parser.
+	lowerPath, lower := strings.ToLower(importPath), bytes.ToLower(content)
+	for _, word := range words {
+		if !strings.Contains(lowerPath, word) && !bytes.Contains(lower, []byte(word[strings.LastIndexAny(word, "./")+1:])) {
+			return nil
+		}
+	}
+	if !v.selected(file, content) {
+		return nil
+	}
+	parsed := parseSyntax(token.NewFileSet(), file, content, 0)
+	if parsed == nil {
+		return nil
+	}
+	var found []match
+	for _, declared := range symbols(parsed) {
+		entry := match{symbol: declared, pkg: parsed.Name.Name, importPath: importPath, file: file}
+		if entry.rank, ok = entry.score(words); ok {
+			found = append(found, entry)
+		}
+	}
+	return found
+}
+
+// score is lower for a better match. All words have to match.
+func (m match) score(words []string) (int, bool) {
+	member := strings.ToLower(m.name[strings.LastIndexByte(m.name, '.')+1:])
+	name := strings.ToLower(m.name)
+	full := strings.ToLower(m.importPath + "." + m.name)
+	total := 0
+	for _, word := range words {
+		switch {
+		case word == member || word == name || strings.HasSuffix(full, "/"+word) || full == word:
+		case strings.HasPrefix(member, word) || strings.HasPrefix(name, word):
+			total++
+		case strings.Contains(member, word) || strings.Contains(name, word):
+			total += 2
+		case strings.Contains(full, word):
+			total += 3
+		default:
+			return 0, false
+		}
+	}
+	return total, true
+}
+
+func compareMatches(left, right match) int {
+	order := func(flag bool) int {
+		if flag {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(
+		cmp.Compare(left.rank, right.rank),
+		cmp.Compare(order(isTest(left.file)), order(isTest(right.file))),
+		cmp.Compare(strings.Count(left.name, "."), strings.Count(right.name, ".")),
+		cmp.Compare(len(left.name), len(right.name)),
+		cmp.Compare(left.name, right.name),
+		cmp.Compare(left.file, right.file),
+	)
+}
+
+func matchText(matches []match, query string) string {
+	if len(matches) == 0 {
+		return "No symbols found.\n"
+	}
+	slices.SortFunc(matches, compareMatches)
+	var text strings.Builder
+	text.WriteString("Top symbol matches:\n")
+	for _, entry := range matches[:min(len(matches), maxMatches)] {
+		name := entry.name
+		switch {
+		case strings.Contains(query, "/"):
+			name = entry.importPath + "." + name
+		case strings.Contains(query, "."):
+			name = entry.pkg + "." + name
+		}
+		fmt.Fprintf(&text, "\t%s (%s in `%s`)\n", name, entry.kind, entry.file)
+	}
+	if len(matches) > maxMatches {
+		fmt.Fprintf(&text, "\t... and %d more. Use a longer query to see them.\n", len(matches)-maxMatches)
+	}
+	return text.String()
+}
+
+// symbols lists the package-level declarations, methods and fields of a file.
+func symbols(file *ast.File) []symbol {
+	var all []symbol
+	add := func(name, kind string) {
+		if name != "_" {
+			all = append(all, symbol{name: name, kind: kind})
+		}
+	}
+	for _, decl := range file.Decls {
+		switch decl := decl.(type) {
+		case *ast.FuncDecl:
+			if receiver := receiverName(decl); receiver != "" {
+				add(receiver+"."+decl.Name.Name, "Method")
+			} else {
+				add(decl.Name.Name, "Function")
+			}
+		case *ast.GenDecl:
+			for _, spec := range decl.Specs {
+				switch spec := spec.(type) {
+				case *ast.TypeSpec:
+					add(spec.Name.Name, typeKind(spec.Type))
+					members(spec.Name.Name, spec.Type, add)
+				case *ast.ValueSpec:
+					kind := "Variable"
+					if decl.Tok == token.CONST {
+						kind = "Constant"
+					}
+					for _, name := range spec.Names {
+						add(name.Name, kind)
+					}
+				}
+			}
+		}
+	}
+	return all
+}
+
+func typeKind(expression ast.Expr) string {
+	switch expression.(type) {
+	case *ast.StructType:
+		return "Struct"
+	case *ast.InterfaceType:
+		return "Interface"
+	}
+	return "Type"
+}
+
+func members(owner string, expression ast.Expr, add func(name, kind string)) {
+	switch expression := expression.(type) {
+	case *ast.StructType:
+		for _, field := range expression.Fields.List {
+			for _, name := range field.Names {
+				add(owner+"."+name.Name, "Field")
+				members(owner+"."+name.Name, field.Type, add)
+			}
+			if len(field.Names) == 0 {
+				if name := baseName(field.Type); name != "" {
+					add(owner+"."+name, "Field")
+				}
+			}
+		}
+	case *ast.InterfaceType:
+		for _, method := range expression.Methods.List {
+			for _, name := range method.Names {
+				add(owner+"."+name.Name, "Method")
+			}
+		}
+	}
+}
+
+func receiverName(decl *ast.FuncDecl) string {
+	if decl.Recv == nil || len(decl.Recv.List) == 0 {
+		return ""
+	}
+	return baseName(decl.Recv.List[0].Type)
+}
+
+// baseName returns the name of a type without its package, pointer and type
+// arguments.
+func baseName(expression ast.Expr) string {
+	for {
+		switch typed := expression.(type) {
+		case *ast.StarExpr:
+			expression = typed.X
+		case *ast.ParenExpr:
+			expression = typed.X
+		case *ast.IndexExpr:
+			expression = typed.X
+		case *ast.IndexListExpr:
+			expression = typed.X
+		case *ast.SelectorExpr:
+			return typed.Sel.Name
+		case *ast.Ident:
+			return typed.Name
+		default:
+			return ""
+		}
+	}
+}

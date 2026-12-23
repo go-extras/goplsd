@@ -72,13 +72,18 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	broken := startAutomaticCLI(t, ctx, runtimeDir, sdk)
 	broker := broken.connect(t, ctx)
 	checkAutomaticStatus(t, ctx, broker, "degraded", "module_inputs_unavailable")
-	// The catalog stays complete, and the tool itself gives the reason.
-	refused, err := broker.CallTool(ctx, &mcp.CallToolParams{Name: "go_workspace", Arguments: map[string]any{}})
-	c.Assert(err, qt.IsNil)
-	c.Assert(refused.IsError, qt.IsTrue)
-	reason, err := json.Marshal(refused.Content)
-	c.Assert(err, qt.IsNil)
-	c.Check(string(reason), qt.Contains, "go.sum")
+	// The catalog stays complete, and the tool itself gives the reason. Some
+	// tools can answer from the source files in addition.
+	for tool, partial := range map[string]bool{"go_diagnostics": false, "go_workspace": true} {
+		answer, err := broker.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: map[string]any{}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(answer.IsError, qt.Equals, !partial)
+		text, err := json.Marshal(answer.Content)
+		c.Assert(err, qt.IsNil)
+		c.Check(string(text), qt.Contains, "go.sum")
+		c.Check(strings.Contains(string(text), "PARTIAL ANSWER"), qt.Equals, partial)
+		c.Check(strings.Contains(string(text), "example.test/incomplete"), qt.Equals, partial)
+	}
 	c.Assert(broker.Close(), qt.IsNil)
 	broken.wait(t)
 

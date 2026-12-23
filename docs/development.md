@@ -33,7 +33,11 @@ tool calls wait for the load for a bounded time. Explicit dispatch does not
 depend on it. Until the first load, the tool list comes from
 `internal/bridge/native_tools.json`. `TestNativeToolsMatchTheEngine` compares
 that file with the pinned engine and rewrites it with
-`GOPLSD_UPDATE_CATALOG=1`.
+`GOPLSD_UPDATE_CATALOG=1`. During the load, four tools have a
+[partial answer](runtime.md#keep-the-connection-open-during-a-load-failure)
+from `internal/sourceview`. It lists the Go files with `watch.ListGoFiles` and
+parses them without types. The service resolves the build configuration first,
+but it starts no engine and creates no context.
 The status tool and `doctor` share recovery advice keyed by public error code.
 `goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
 [serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
