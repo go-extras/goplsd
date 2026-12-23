@@ -75,7 +75,13 @@ func runErrorStatesAndFreshness(t *testing.T, setup editorFixtureSetup) {
 	c.Assert(text, qt.Contains, "DiskMarker")
 	c.Assert(partial.Revision, qt.Not(qt.Equals), first.Revision)
 	diagnostics, _ := call("go_diagnostics", map[string]any{"files": []string{broken}})
-	c.Assert(diagnostics, qt.Contains, "missingName")
+	position := "2:13-2:24"
+	if setup.embedded {
+		// The private backend counts from zero. The embedded core counts from
+		// one, as the other tools do.
+		position = "3:14-3:25"
+	}
+	c.Assert(diagnostics, qt.Contains, position+": [Error] undefined: missingName")
 
 	// After a save, results come from the new snapshot only.
 	writeEditorSource(t, f.root, "Save")

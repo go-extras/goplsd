@@ -372,6 +372,7 @@ method that only code of another module calls, such as `ServeHTTP` of a handler,
 but it names the interface. An answer that reaches a limit says that it is cut.
 
 `go_symbol_references` names the function or method around each reference.
+`go_diagnostics` counts lines and columns from one, as the Go command does.
 
 ## Troubleshooting
 
