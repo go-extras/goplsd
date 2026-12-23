@@ -31,6 +31,9 @@ const (
 // connection they take a dir. The engine does not know it.
 var dirTools = []string{"go_search", "go_package_api", "go_diagnostics", "go_call_hierarchy"}
 
+// fileTools answer only for a Go file.
+var fileTools = []string{"go_file_context", "go_symbol_references", "go_rename_symbol"}
+
 // visit is another registered project or Git worktree that a call of this
 // connection named by a path. It loads in the background, gives partial
 // answers and recovers like the project of the connection itself.
@@ -60,6 +63,12 @@ func placesOf(params *mcp.CallToolParamsRaw) ([]string, *mcp.CallToolParamsRaw, 
 	var named place
 	if json.Unmarshal(params.Arguments, &named) != nil {
 		return nil, params, nil // The engine explains wrong arguments.
+	}
+	if slices.Contains(fileTools, params.Name) {
+		// The project would load only to say the same.
+		if info, err := os.Stat(absolutePath(named.File)); err == nil && (info.IsDir() || filepath.Ext(named.File) != ".go") {
+			return nil, nil, contract.NewNotGoFileError(info.IsDir())
+		}
 	}
 	candidates := append(slices.Clone(named.Files), named.File, named.FromFile)
 	if slices.Contains(dirTools, params.Name) {

@@ -171,6 +171,23 @@ func TestDirSelectsAProject(t *testing.T) {
 	})
 }
 
+// Such a call must not load the project first.
+func TestFileThatIsNoGoFileIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	_, roots := checkouts(t, "main", "other")
+	router := newCheckoutRouter(roots...)
+	client, closeAll := resilientClientOf(t, router, Selection{})
+	defer closeAll()
+	for _, tool := range fileTools {
+		c.Assert(answer(t, client, tool, map[string]any{"file": filepath.Join(roots[1], "go.mod")}), qt.Contains, "is not one")
+		c.Assert(answer(t, client, tool, map[string]any{"file": roots[1]}), qt.Contains, "is a directory")
+	}
+	c.Assert(router.loads, qt.HasLen, 0)
+	c.Assert(router.lookups, qt.HasLen, 0)
+	c.Assert(answer(t, client, "go_search", map[string]any{"query": "x"}), qt.Contains, "set dir to a directory of a registered project")
+}
+
 func TestToolsTakeADir(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
