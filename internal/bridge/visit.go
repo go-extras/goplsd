@@ -213,7 +213,14 @@ func (c *connection) visitOf(ctx context.Context, path string) (visitKey, error)
 		}
 		return visitKey{}, err
 	}
-	chosen := bestChoice(choices, own)
+	chosen := bestChoice(choices, own.ContextID, c.ownProfile(ctx, own, choices))
+	if chosen.Failure != nil {
+		// Another profile would answer for the wrong build.
+		if inside {
+			return visitKey{}, nil
+		}
+		return visitKey{}, chosen.Failure
+	}
 	found := visitKey{root: chosen.Root, profile: chosen.Profile}
 	if chosen.Root == root || own.ContextID != "" && chosen.ContextID == own.ContextID {
 		found = visitKey{}
@@ -230,10 +237,10 @@ func (c *connection) visitOf(ctx context.Context, path string) (visitKey, error)
 // bestChoice returns the context of a path that is most like the connection's
 // own: that context itself, the one with the same profile, or the one that the
 // project uses by default. Profiles can put one module into different roots.
-func bestChoice(choices []Choice, own Selection) Choice {
+func bestChoice(choices []Choice, contextID, profile string) Choice {
 	for _, fits := range []func(Choice) bool{
-		func(choice Choice) bool { return own.ContextID != "" && choice.ContextID == own.ContextID },
-		func(choice Choice) bool { return own.Profile != "" && choice.Profile == own.Profile },
+		func(choice Choice) bool { return contextID != "" && choice.ContextID == contextID },
+		func(choice Choice) bool { return profile != "" && choice.Profile == profile },
 		func(choice Choice) bool { return choice.Default },
 	} {
 		if i := slices.IndexFunc(choices, fits); i >= 0 {
@@ -241,6 +248,39 @@ func bestChoice(choices []Choice, own Selection) Choice {
 		}
 	}
 	return choices[0]
+}
+
+// ownProfile returns the build profile of the session. Without a selected one,
+// it is the default of the session's project. The name does not matter if there
+// is only one choice.
+func (c *connection) ownProfile(ctx context.Context, own Selection, choices []Choice) string {
+	if own.Profile != "" || own.Root == "" || len(choices) < 2 {
+		return own.Profile
+	}
+	c.mu.Lock()
+	known := c.profile
+	c.mu.Unlock()
+	if known != "" {
+		return known
+	}
+	mine, err := c.router.Choices(ctx, own.Root)
+	if err != nil {
+		return "" // The session's own project does not work.
+	}
+	for _, choice := range mine {
+		if choice.Default {
+			known = choice.Profile
+		}
+	}
+	c.mu.Lock()
+	c.profile = known
+	c.mu.Unlock()
+	return known
+}
+
+// working leaves out the profiles that fail.
+func working(choices []Choice) []Choice {
+	return slices.DeleteFunc(choices, func(choice Choice) bool { return choice.Failure != nil })
 }
 
 // awaitTarget waits until the launcher has selected the project.
@@ -357,7 +397,8 @@ func (c *connection) makeRoomLocked() bool {
 }
 
 // endLocked releases a visit in the background. The connection's release
-// waits for that.
+// waits for that. The next visit looks for the project again, because its
+// registration can change in the meantime.
 func (c *connection) endLocked(target visitKey, v *visit) {
 	if c.changed {
 		return // release owns all visits now
@@ -366,6 +407,7 @@ func (c *connection) endLocked(target visitKey, v *visit) {
 		v.idle.Stop()
 	}
 	delete(c.visits, target)
+	c.forgetLocked(target)
 	c.ending.Go(func() {
 		v.cancel()
 		if err := v.release(); err != nil {

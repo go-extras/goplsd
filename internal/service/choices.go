@@ -31,7 +31,8 @@ type choiceTarget struct {
 }
 
 // Choices lists the contexts of all registered projects. With a path it lists
-// only the contexts of the project that contains it.
+// only those of the project that contains it, and also its profiles that fail,
+// so the caller does not take another build for the one that it wants.
 func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, error) {
 	projects, err := s.registry.List(ctx)
 	if err != nil {
@@ -75,12 +76,17 @@ func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, er
 	if len(choices) > maxChoices {
 		return nil, failure(contract.CodeResourceExhausted, nil)
 	}
-	if path != "" && len(choices) == 0 {
-		// There is no other answer, so the reason matters.
-		for _, err := range failed {
-			if err != nil {
-				return nil, err
+	if path != "" {
+		none := len(choices) == 0
+		for i, err := range failed {
+			if err == nil {
+				continue
 			}
+			if none {
+				return nil, err // There is no other answer, so the reason matters.
+			}
+			target := targets[i]
+			choices = append(choices, bridge.Choice{ProjectID: target.project.ID, Root: target.root, Profile: target.profile, Default: target.profile == target.project.DefaultProfile, Failure: err})
 		}
 	}
 	slices.SortFunc(choices, func(a, b bridge.Choice) int {

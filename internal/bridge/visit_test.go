@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -29,6 +30,7 @@ type checkoutRouter struct {
 	roots   []string // the registered projects, innermost first
 	shared  map[string]string
 	choices []Choice // of every project, if set
+	own     []Choice // of the first path that is a root, if set
 	lookups []string
 	loads   []string
 	load    func(ctx context.Context, name string) error
@@ -66,8 +68,11 @@ func (r *checkoutRouter) Choices(_ context.Context, path string) ([]Choice, erro
 				root = owner
 			}
 			name := filepath.Base(root)
+			if r.own != nil && path == root {
+				return slices.Clone(r.own), nil
+			}
 			if r.choices != nil {
-				return r.choices, nil
+				return slices.Clone(r.choices), nil
 			}
 			return []Choice{{ContextID: name, Root: root, Profile: "default", Default: true}, {ContextID: name + "-linux", Root: root, Profile: "linux"}}, nil
 		}
@@ -149,8 +154,9 @@ func TestFileSelectsItsProject(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Check(answer(t, client, test.tool, test.arguments), qt.Equals, test.context+" "+string(data))
 		}
-		// Each directory needs one lookup, and each project one load.
-		c.Assert(router.lookups, qt.HasLen, 4)
+		// Each directory and the session's profile need one lookup, and each
+		// project one load.
+		c.Assert(router.lookups, qt.HasLen, 5)
 		c.Assert(router.loads, qt.DeepEquals, []string{"main", "treedefault", "otherdefault", "nesteddefault"})
 
 		mixed := map[string]any{"files": []string{filepath.Join(tree, "a.go"), filepath.Join(mainRoot, "b.go")}}
@@ -196,24 +202,75 @@ func TestProfileSelectsTheRoot(t *testing.T) {
 		{"same profile", "off", otherSub, []Choice{{Root: other, Profile: "default", Default: true}, {Root: otherSub, Profile: "off"}}, "suboff"},
 		{"default profile", "", otherSub, []Choice{{Root: other, Profile: "a"}, {Root: otherSub, Profile: "b", Default: true}}, "subb"},
 		{"no such profile", "x", otherSub, []Choice{{Root: other, Profile: "a"}, {Root: otherSub, Profile: "b", Default: true}}, "subb"},
-		{"default does not work", "", otherSub, []Choice{{Root: otherSub, Profile: "a"}}, "suba"},
 		{"own root with another profile", "off", mainSub, []Choice{{Root: mainRoot, Profile: "default", Default: true}, {Root: mainSub, Profile: "off"}}, "suboff"},
+		{"default profile of the session", "session", otherSub, []Choice{{Root: other, Profile: "default", Default: true}, {Root: otherSub, Profile: "session"}}, "subsession"},
 		{"own root", "off", mainSub, []Choice{{Root: mainRoot, Profile: "off"}, {Root: mainSub, Profile: "default", Default: true}}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			router := newCheckoutRouter(mainSub, mainRoot, other)
 			router.choices = test.choices
-			client, closeClient := resilientClientOf(t, router, Selection{Root: mainRoot, Profile: test.profile})
+			selected := test.profile
+			if selected == "session" {
+				// The project of the session has this default.
+				router.own, selected = []Choice{{Root: mainRoot, Profile: "other"}, {Root: mainRoot, Profile: "session", Default: true}}, ""
+			}
+			client, closeClient := resilientClientOf(t, router, Selection{Root: mainRoot, Profile: selected})
 			defer closeClient()
 			answer(t, client, "go_search", map[string]any{"query": "x", "dir": test.dir})
-			want := []string{"main" + test.profile}
+			want := []string{"main" + selected}
 			if test.load != "" {
 				want = append(want, test.load)
 			}
 			c.Assert(router.loads, qt.DeepEquals, want)
 		})
 	}
+}
+
+// An answer for another build would be wrong without a sign of it.
+func TestFailingProfileIsNotReplaced(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	_, roots := checkouts(t, "main", "other")
+	router := newCheckoutRouter(roots...)
+	router.choices = []Choice{
+		{Root: roots[1], Profile: "default", Default: true},
+		{Root: roots[1], Profile: "linux", Failure: contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)},
+	}
+	client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0], Profile: "linux"})
+	defer closeClient()
+	result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_search", Arguments: map[string]any{"query": "x", "dir": roots[1]}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.IsError, qt.IsTrue)
+	data, err := json.Marshal(result.Meta[contract.ErrorMetadataKey])
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Contains, string(contract.CodeInvalidConfiguration))
+	c.Assert(router.loads, qt.DeepEquals, []string{"mainlinux"})
+	// The list shows only what works.
+	text := answer(t, client, "goplsd_contexts", map[string]any{"path": roots[1]})
+	c.Assert(text, qt.Not(qt.Contains), "linux")
+}
+
+func TestExpiredVisitSelectsTheProfileAgain(t *testing.T) {
+	t.Parallel()
+	_, roots := checkouts(t, "main", "other")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := newCheckoutRouter(roots...)
+		router.choices = []Choice{{Root: roots[1], Profile: "default", Default: true}}
+		client, closeClient := resilientClientOf(t, router, Selection{Root: roots[0], Profile: "linux"})
+		defer closeClient()
+		ask := map[string]any{"query": "x", "dir": roots[1]}
+		answer(t, client, "go_search", ask)
+		router.mu.Lock()
+		router.choices = append(router.choices, Choice{Root: roots[1], Profile: "linux"})
+		router.mu.Unlock()
+		answer(t, client, "go_search", ask)
+		time.Sleep(visitIdle)
+		synctest.Wait()
+		answer(t, client, "go_search", ask)
+		c.Assert(router.loads, qt.DeepEquals, []string{"mainlinux", "otherdefault", "otherlinux"})
+	})
 }
 
 // The service retires a context when its registration changes. The answer then

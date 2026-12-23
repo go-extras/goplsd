@@ -40,7 +40,7 @@ func (c *connection) projectList(ctx context.Context, path string) (*mcp.CallToo
 		if err != nil {
 			return nil, err
 		}
-		for _, choice := range choices {
+		for _, choice := range working(choices) {
 			if len(projects) == 0 || projects[len(projects)-1].Root != choice.Root {
 				projects = append(projects, Project{Root: choice.Root})
 			}

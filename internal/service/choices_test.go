@@ -109,9 +109,11 @@ func TestChoicesOfProjectsInOneRepository(t *testing.T) {
 			root := filepath.Join(checkout, name)
 			choices, err := s.Choices(ctx, filepath.Join(root, "pkg", "a.go"))
 			c.Assert(err, qt.IsNil)
-			c.Assert(choices, qt.HasLen, 1)
-			c.Assert(choices[0].Root, qt.Equals, root)
-			c.Assert(choices[0].Profile, qt.Equals, "only-"+name)
+			c.Assert(choices, qt.HasLen, 2)
+			c.Assert(choices[0].Profile, qt.Equals, "broken")
+			c.Assert(choices[0].Failure, qt.IsNotNil)
+			c.Assert(choices[1].Root, qt.Equals, root)
+			c.Assert(choices[1].Profile, qt.Equals, "only-"+name)
 		}
 	}
 	_, err = s.Choices(ctx, filepath.Join(repository, "c", "pkg"))
@@ -125,7 +127,7 @@ func TestChoicesOfProjectsInOneRepository(t *testing.T) {
 	for i, name := range []string{"a", "b"} {
 		choices, err := s.Choices(ctx, filepath.Join(repository, name))
 		c.Assert(err, qt.IsNil)
-		c.Assert(projects[i], qt.DeepEquals, bridge.Project{Root: filepath.Join(repository, name), Worktrees: 1, Contexts: choices})
+		c.Assert(projects[i], qt.DeepEquals, bridge.Project{Root: filepath.Join(repository, name), Worktrees: 1, Contexts: choices[1:]})
 	}
 	c.Assert(os.RemoveAll(filepath.Join(repository, "a")), qt.IsNil)
 	projects, err = s.Projects(ctx)
@@ -153,6 +155,32 @@ func TestChoicesWithoutAUsableProfileGiveTheReason(t *testing.T) {
 	choices, err := s.Choices(t.Context(), "")
 	c.Assert(err, qt.IsNil)
 	c.Assert(choices, qt.HasLen, 0)
+}
+
+func TestChoicesOfAPathNameFailingProfiles(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/app\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
+	s, _ := testService(t)
+	added := s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: &project.Config{
+		Root: root, Discovery: "none", DefaultProfile: "broken",
+		Profiles: map[string]project.Profile{"broken": {Go: filepath.Join(root, "missing", "go")}, "works": {}},
+	}})
+	c.Assert(added.Error, qt.IsNil)
+	choices, err := s.Choices(t.Context(), root)
+	c.Assert(err, qt.IsNil)
+	c.Assert(choices, qt.HasLen, 2)
+	c.Assert(choices[0].Profile, qt.Equals, "broken")
+	c.Assert(choices[0].Default, qt.IsTrue)
+	c.Assert(choices[0].Root, qt.Equals, root)
+	c.Assert(choices[0].Failure, qt.IsNotNil)
+	c.Assert(choices[1].Profile, qt.Equals, "works")
+	c.Assert(choices[1].Failure, qt.IsNil)
+	choices, err = s.Choices(t.Context(), "")
+	c.Assert(err, qt.IsNil)
+	c.Assert(choices, qt.HasLen, 1)
 }
 
 func TestInterruptedChoicesKeepTheCause(t *testing.T) {

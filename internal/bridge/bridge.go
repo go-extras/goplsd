@@ -78,6 +78,9 @@ type Choice struct {
 	Profile   string `json:"profile"`
 	// Default marks the profile that the project uses without a selection.
 	Default bool `json:"-"`
+	// Failure says why the profile does not work. Only a lookup of one path
+	// returns such choices, and they have no context.
+	Failure error `json:"-"`
 }
 
 // SelectionError includes explicit choices without choosing an arbitrary root.
@@ -93,6 +96,7 @@ type Router interface {
 	Attach(context.Context, Selection, string) (Binding, error)
 	AttachInitialization(context.Context, Selection, string) (Binding, error)
 	// Choices lists all contexts, or only those of the project with a path.
+	// If a profile of that project works, those that fail are in the list, too.
 	Choices(ctx context.Context, path string) ([]Choice, error)
 }
 
@@ -140,7 +144,10 @@ type connection struct {
 	// the project of a directory with a module or a checkout.
 	visits map[visitKey]*visit
 	places map[string]visitKey
-	ending sync.WaitGroup
+	// profile is the default profile of the connection's own project if the
+	// session did not select one. A lookup of another project sets it.
+	profile string
+	ending  sync.WaitGroup
 }
 
 // Run serves exactly one downstream MCP connection. The pinned backend exposes
@@ -788,7 +795,7 @@ func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (
 		if err != nil {
 			return nil, manager.Metadata{}, nil, err
 		}
-		data, err := json.Marshal(choices)
+		data, err := json.Marshal(working(choices))
 		if err != nil {
 			return nil, manager.Metadata{}, nil, err
 		}

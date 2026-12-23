@@ -109,6 +109,7 @@ func (c *connection) beginLoadLocked() {
 	}
 	done := make(chan struct{})
 	c.loading, c.loadStarted = done, time.Now()
+	c.profile = "" // The registration can have changed.
 	c.workspace = workspaceAttachment{State: stateLoading, Stage: stageAnalyzing, Attempt: 1}
 	if c.lookup != nil {
 		c.workspace.Stage = stageLocating

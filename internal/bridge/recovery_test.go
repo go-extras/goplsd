@@ -341,7 +341,7 @@ func TestResilientLauncherFindsNoProject(t *testing.T) {
 				c.Assert(names, qt.Contains, "goplsd_contexts")
 				synctest.Wait()
 				// A call can still name another project by a path.
-				names = append(names, toolNames(t, client)...)
+				names = toolNames(t, client)
 				c.Assert(names, qt.Contains, "go_search")
 				c.Assert(names, qt.Contains, "go_file_context")
 				c.Assert(slices.Contains(names, "go_workspace"), qt.Equals, row.state != stateInactive)
