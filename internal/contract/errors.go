@@ -281,7 +281,14 @@ func NewContextPathError(absolute bool) *Error {
 		return err
 	}
 	err := NewError(CodeUnknownContext, Identity{}, nil)
-	err.failure.Message = "no registered Go project contains this path. Start a session in that project, or register it with `goplsd project add --root DIRECTORY`"
+	err.failure.Message = "no registered Go project contains this path. Start a session in that project, or register it with `goplsd project add --root DIRECTORY`. For a dependency, use go_package_api"
+	return err
+}
+
+// NewSeveralProjectsError refuses a call with files of different projects.
+func NewSeveralProjectsError() *Error {
+	err := NewError(CodeInvalidConfiguration, Identity{}, nil)
+	err.failure.Message = "the paths in this call belong to different projects or Git worktrees. Make one call for each of them"
 	return err
 }
 

@@ -133,6 +133,12 @@ type connection struct {
 
 	// The gaps that this client was told about in full, by context.
 	explained map[string]*contract.Incomplete
+
+	// Other projects that a call named by a path, and what is known about
+	// the project of a directory with a module or a checkout.
+	visits map[visitKey]*visit
+	places map[string]visitKey
+	ending sync.WaitGroup
 }
 
 // Run serves exactly one downstream MCP connection. The pinned backend exposes
@@ -371,6 +377,7 @@ func (c *connection) release() error {
 	timeout := c.leaseTimeout
 	c.binding = nil
 	c.mu.Unlock()
+	timeout = errors.Join(timeout, c.releaseVisits())
 	if binding != nil {
 		return errors.Join(timeout, binding.Release())
 	}
@@ -382,10 +389,12 @@ func (c *connection) release() error {
 // already returned a timeout. That client is detached even on timeout,
 // and the next request gets a new lease. Keep other failures terminal.
 func (c *connection) releaseTemporary(b Binding) {
-	err := b.Release()
-	if err == nil {
-		return
+	if err := b.Release(); err != nil {
+		c.leaseFailed(err)
 	}
+}
+
+func (c *connection) leaseFailed(err error) {
 	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeTimeout {
 		c.mu.Lock()
 		if c.leaseTimeout == nil {
@@ -455,7 +464,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			return nil, rpcError(err)
 		}
 		if c.selection.Multi && listed.NextCursor == "" {
-			listed.Tools = append(listed.Tools, multiTools()...)
+			listed.Tools = append(listed.Tools, multiTools(c.selection.Resilient)...)
 			if _, ok := c.router.(SearchRouter); ok {
 				listed.Tools = append(listed.Tools, searchTool())
 			}
@@ -471,8 +480,14 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		}
 		broker := c.selection.Multi && slices.Contains([]string{SearchTool, "goplsd_contexts", "goplsd_dispatch", workspaceStatusToolName}, params.Name)
 		var answer *mcp.CallToolResult
+		serving := c
 		if c.selection.Resilient && !broker {
-			if binding, answer, err = c.workspaceOrSource(ctx, params, minimum); err != nil {
+			var done func()
+			if serving, params, done, err = c.projectOf(ctx, params); err != nil {
+				return toolFailure(method, err)
+			}
+			defer done()
+			if binding, answer, err = serving.workspaceOrSource(ctx, params, minimum); err != nil {
 				return toolFailure(method, err)
 			}
 		}
@@ -491,7 +506,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
 			result, meta, temporary, err = callNative(ctx, binding, call, minimum)
 			if c.selection.Resilient && isStale(err) {
-				binding, answer, err = c.reattach(ctx, binding, params, minimum)
+				binding, answer, err = serving.reattach(ctx, binding, params, minimum)
 				switch {
 				case answer != nil:
 					result, meta = answer, manager.Metadata{}
@@ -726,11 +741,16 @@ func opaqueID() string {
 	return hex.EncodeToString(data[:])
 }
 
-func multiTools() []*mcp.Tool {
-	return []*mcp.Tool{
+func multiTools(resilient bool) []*mcp.Tool {
+	tools := []*mcp.Tool{
 		{Name: "goplsd_contexts", Description: "List the registered Go projects and their worktrees with the context IDs for goplsd_dispatch, without starting backends. Set path to a file or directory to get only the project that contains it, which is faster.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string", "description": "absolute path of a file or directory in the project"}}, "additionalProperties": false}},
 		{Name: "goplsd_dispatch", Description: "Call a native gopls tool in an explicitly selected context.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"contextId": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}, "required": []string{"contextId", "tool"}, "additionalProperties": false}},
 	}
+	if resilient {
+		tools[0].Description = "List the registered Go projects. The go_* tools answer for all of them and for their Git worktrees: pass the absolute path of a file there, or set dir. Set path to get the context ID of one project or worktree."
+		tools[1].Description = "Call a go_* tool with a context ID from goplsd_contexts. Only a project with several build profiles needs this. For another project or Git worktree, pass its path to the tool itself."
+	}
+	return tools
 }
 
 func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (mcp.Result, manager.Metadata, Binding, error) {
@@ -742,6 +762,10 @@ func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (
 			if err := json.Unmarshal(params.Arguments, &arguments); err != nil {
 				return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
 			}
+		}
+		if c.selection.Resilient {
+			result, err := c.projectList(ctx, arguments.Path)
+			return result, manager.Metadata{}, nil, err
 		}
 		choices, err := c.router.Choices(ctx, arguments.Path)
 		if err != nil {
