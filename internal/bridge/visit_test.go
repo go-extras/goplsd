@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/watch"
 )
 
 // checkoutRouter knows the projects in some directories. The ID of a context
@@ -138,7 +139,7 @@ func TestFileSelectsItsProject(t *testing.T) {
 			{"go_file_context", file(tools), "main"},
 			{"go_file_context", file(tools, "pkg"), "main"},
 			{"go_file_context", file(nested, "pkg"), "nested"},
-			{"go_file_context", map[string]any{"file": "file://" + filepath.ToSlash(filepath.Join(other, "x.go"))}, "other"},
+			{"go_file_context", map[string]any{"file": watch.PathURI(filepath.Join(other, "x.go"))}, "other"},
 			{"go_diagnostics", map[string]any{"files": []string{filepath.Join(tree, "a.go"), filepath.Join(tree, "b.go")}}, "tree"},
 			{"go_call_hierarchy", map[string]any{"symbol": "F", "from_file": filepath.Join(other, "x.go")}, "other"},
 			{"go_workspace", map[string]any{"dir": other}, "other"},
@@ -474,7 +475,8 @@ func TestIdleProjectIsReleased(t *testing.T) {
 func TestProjectListIsShort(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
-	router := &listRouter{checkoutRouter: newCheckoutRouter("/main", "/other")}
+	other := filepath.Join(t.TempDir(), "other")
+	router := &listRouter{checkoutRouter: newCheckoutRouter("/main", other)}
 	client, closeClient := resilientClientOf(t, router, Selection{Root: "/main"})
 	defer closeClient()
 	text := answer(t, client, "goplsd_contexts", nil)
@@ -490,8 +492,8 @@ func TestProjectListIsShort(t *testing.T) {
 /main and 62 worktrees: c-1
 /other and 1 worktree: default c-2, linux c-3`)
 	c.Assert(router.lookups, qt.HasLen, 0)
-	text = answer(t, client, "goplsd_contexts", map[string]any{"path": "/other/x.go"})
-	c.Assert(text, qt.Matches, `(?s).*\n/other: default other, linux other-linux`)
+	text = answer(t, client, "goplsd_contexts", map[string]any{"path": filepath.Join(other, "x.go")})
+	c.Assert(text, qt.Contains, "\n"+other+": default other, linux other-linux")
 }
 
 type listRouter struct {
