@@ -155,7 +155,12 @@ func startAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk string
 
 func (a automaticLauncher) connect(t *testing.T, ctx context.Context) *mcp.ClientSession {
 	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "automatic-test", Version: "1"}, nil)
+	return a.connectWith(t, ctx, nil)
+}
+
+func (a automaticLauncher) connectWith(t *testing.T, ctx context.Context, options *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "automatic-test", Version: "1"}, options)
 	session, err := client.Connect(ctx, a.pipe, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 	if err != nil {
 		a.wait(t)

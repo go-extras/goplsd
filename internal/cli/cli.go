@@ -200,8 +200,8 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		return exitOK
 	}
 	if operation == "mcp" || operation == "lsp" {
-		if opt.autoProject && opt.resilient {
-			if err := attachAutoProject(ctx, opt, request, stdin, stdout, stderr); err != nil {
+		if opt.resilient {
+			if err := attachResilient(ctx, opt, request, stdin, stdout, stderr); err != nil {
 				return fail(stderr, err, exitFailure)
 			}
 			return exitOK
@@ -211,7 +211,7 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 				return fail(stderr, err, exitFailure)
 			}
 		}
-		if err := attach(ctx, opt.runtimeDir, request, stdin, stdout, nil); err != nil {
+		if err := attach(ctx, opt.runtimeDir, request, stdin, stdout); err != nil {
 			return fail(stderr, err, exitFailure)
 		}
 		return exitOK
@@ -465,6 +465,8 @@ type response struct {
 	Conflict *project.Conflict `json:"conflict,omitempty"`
 }
 
+var errUnsupportedResponse = errors.New("unsupported management response")
+
 func send(ctx context.Context, runtimeDir string, request service.Request) (connection net.Conn, buffer *bufio.Reader, reply response, resultErr error) {
 	conn, err := service.Dial(ctx, runtimeDir)
 	if err != nil {
@@ -519,7 +521,7 @@ func handshake(ctx context.Context, conn net.Conn, request service.Request) (con
 	}
 	var result response
 	if err := json.Unmarshal(line, &result); err != nil || result.Version != service.ProtocolVersion {
-		return nil, nil, response{}, errors.New("unsupported management response")
+		return nil, nil, response{}, errUnsupportedResponse
 	}
 	accepted = true
 	return conn, reader, result, nil
@@ -533,9 +535,8 @@ func control(ctx context.Context, runtimeDir string, request service.Request) (r
 	return result, conn.Close()
 }
 
-// attach forwards stdio to one service connection. connected, if set, runs
-// next to it and ends with it.
-func attach(parent context.Context, runtimeDir string, request service.Request, stdin io.Reader, stdout io.Writer, connected func(context.Context)) (resultErr error) {
+// attach forwards stdio to one service connection.
+func attach(parent context.Context, runtimeDir string, request service.Request, stdin io.Reader, stdout io.Writer) (resultErr error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	conn, reader, result, err := send(ctx, runtimeDir, request)
@@ -555,15 +556,6 @@ func attach(parent context.Context, runtimeDir string, request service.Request, 
 		}
 	})
 	defer stop()
-	if connected != nil {
-		companion, end := context.WithCancel(ctx)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			connected(companion)
-		}()
-		defer func() { end(); <-done }()
-	}
 	inputDone := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(conn, stdin)

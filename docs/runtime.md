@@ -675,14 +675,33 @@ answer.
 
 `{"retry":true}` starts a new attempt for a degraded workspace at once and
 waits for it like a Go tool call. It cannot change the path or profile, start
-a download or edit project files. If the service is unreachable or the
-selection itself is invalid, fix the connection or configuration and
-reconnect.
+a download or edit project files. If the selection itself is invalid, fix the
+configuration and reconnect.
 
 For `timeout`, check service load and [access to the Go caches](install.md#cache-access-at-login).
 For example, macOS can wait for a decision about a removable volume while
 the service already accepts control requests. A timeout alone cannot tell
 you which operation was slow.
+
+### Keep the connection open during a restart
+
+A resilient connection also stays open when the service stops, for example
+for `goplsd daemon update` or after a crash. The launcher waits for the
+service, connects again, repeats the initialization and selects the project
+again. Then it sends the calls that had no answer. This is safe because no MCP
+tool changes files, and the new service reads the saved files again. The
+client gets `notifications/tools/list_changed`, because the service can be
+another version.
+
+A call waits up to 20 seconds for the service. After that it returns a
+`not_ready` error with `retryable`, and the text asks the agent to repeat the
+call. If the service stops twice during the same call, the call returns a
+`backend_failure` error and is not sent again.
+
+The first connection needs a running service. Without one, `goplsd mcp` ends
+with an error. It also ends if a new service does not support its launcher.
+Then reconnect in the client. Connections without `--resilient` end with the
+service.
 
 ## Profiles and dependency scope
 

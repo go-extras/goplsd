@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,6 +55,10 @@ func TestEngineCLIStdio(t *testing.T) {
 		t.Setenv("PATH", os.Getenv("PATH"))
 		runCLIStdio(t, []string{"--engine", "--share-packages"})
 	})
+	t.Run("restart", func(t *testing.T) {
+		t.Setenv("PATH", os.Getenv("PATH"))
+		exerciseServiceRestart(t)
+	})
 }
 
 func runCLIStdio(t *testing.T, backendArgs []string) {
@@ -61,65 +66,12 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	runtimeParent, err := filepath.EvalSymlinks(os.TempDir())
-	c.Assert(err, qt.IsNil)
-	// Prepare creates the missing leaf with native owner-only permissions.
-	// Keep it short enough for macOS and Windows pathname socket limits.
-	runtimeDir := filepath.Join(runtimeParent, "gdc-"+rand.Text()[:12])
-	_, err = os.Lstat(runtimeDir)
-	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
-	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
-	t.Cleanup(func() { c.Check(testdir.Remove(runtimeDir), qt.IsNil) })
+	runtimeDir := cliRuntimeDir(t)
 	root := t.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(root, "api.go"), []byte("package fixture\nfunc CLISentinel() {}\n"), 0o600), qt.IsNil)
-	goPath := os.Getenv("GO")
-	if goPath == "" {
-		goPath, err = exec.LookPath("go")
-		c.Assert(err, qt.IsNil)
-	}
+	goPath := cliGo(t)
 	seedNativeCLIModuleCache(t, ctx, goPath, root)
-	// Cleanup stops the packaged daemon through the authenticated broker
-	// command. The test deadline must not kill that process before cleanup.
-	serveCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
-	var serveErrors strings.Builder
-	serveDone := make(chan struct{})
-	serveCode := 0
-	configDir := filepath.Join(t.TempDir(), "config")
-	go func() {
-		serveCode = runNativeCLI(serveCtx, append([]string{"serve", "--runtime-dir", runtimeDir, "--config-dir", configDir, "--go", goPath}, backendArgs...), strings.NewReader(""), io.Discard, &serveErrors, version.Info{})
-		close(serveDone)
-	}()
-	t.Cleanup(func() {
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer shutdownCancel()
-		var shutdownErrors strings.Builder
-		shutdownCode := runNativeCLI(shutdownCtx, []string{"shutdown", "--runtime-dir", runtimeDir}, strings.NewReader(""), io.Discard, &shutdownErrors, version.Info{})
-		c.Check(shutdownCode, qt.Equals, 0, qt.Commentf("shutdown: %s", shutdownErrors.String()))
-		select {
-		case <-serveDone:
-			c.Check(serveCode, qt.Equals, 0, qt.Commentf("service: %s", serveErrors.String()))
-		case <-time.After(25 * time.Second):
-			stop()
-			t.Error("native CLI service did not stop")
-		}
-		stop()
-	})
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		conn, err := service.Dial(ctx, runtimeDir)
-		if err == nil {
-			c.Assert(conn.Close(), qt.IsNil)
-			break
-		}
-		select {
-		case <-serveDone:
-			t.Fatalf("service failed: %s", serveErrors.String())
-		case <-ctx.Done():
-			t.Fatal("service startup expired")
-		case <-ticker.C:
-		}
-	}
+	serveCLI(t, ctx, runtimeDir, filepath.Join(t.TempDir(), "config"), goPath, backendArgs...)
 	invoke := func(args ...string) string {
 		t.Helper()
 		var stdout, stderr strings.Builder
@@ -217,6 +169,80 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 		t.Run("worktrees", func(t *testing.T) {
 			exerciseAutomaticLSP(t, ctx, runtimeDir)
 		})
+	}
+}
+
+func cliRuntimeDir(t *testing.T) string {
+	t.Helper()
+	c := qt.New(t)
+	runtimeParent, err := filepath.EvalSymlinks(os.TempDir())
+	c.Assert(err, qt.IsNil)
+	// Prepare creates the missing leaf with native owner-only permissions.
+	// Keep it short enough for macOS and Windows pathname socket limits.
+	runtimeDir := filepath.Join(runtimeParent, "gdc-"+rand.Text()[:12])
+	_, err = os.Lstat(runtimeDir)
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
+	t.Cleanup(func() { c.Check(testdir.Remove(runtimeDir), qt.IsNil) })
+	return runtimeDir
+}
+
+func cliGo(t *testing.T) string {
+	t.Helper()
+	if goPath := os.Getenv("GO"); goPath != "" {
+		return goPath
+	}
+	goPath, err := exec.LookPath("go")
+	qt.New(t).Assert(err, qt.IsNil)
+	return goPath
+}
+
+// serveCLI starts a service and returns a function that stops it. Cleanup stops
+// it as well.
+func serveCLI(t *testing.T, ctx context.Context, runtimeDir, configDir, goPath string, backendArgs ...string) func() {
+	t.Helper()
+	c := qt.New(t)
+	// Cleanup stops the packaged daemon through the authenticated broker
+	// command. The test deadline must not kill that process before cleanup.
+	serveCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	var serveErrors strings.Builder
+	serveDone := make(chan struct{})
+	serveCode := 0
+	go func() {
+		serveCode = runNativeCLI(serveCtx, append([]string{"serve", "--runtime-dir", runtimeDir, "--config-dir", configDir, "--go", goPath}, backendArgs...), strings.NewReader(""), io.Discard, &serveErrors, version.Info{})
+		close(serveDone)
+	}()
+	shutdown := sync.OnceFunc(func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer shutdownCancel()
+		var shutdownErrors strings.Builder
+		shutdownCode := runNativeCLI(shutdownCtx, []string{"shutdown", "--runtime-dir", runtimeDir}, strings.NewReader(""), io.Discard, &shutdownErrors, version.Info{})
+		c.Check(shutdownCode, qt.Equals, 0, qt.Commentf("shutdown: %s", shutdownErrors.String()))
+		select {
+		case <-serveDone:
+			c.Check(serveCode, qt.Equals, 0, qt.Commentf("service: %s", serveErrors.String()))
+		case <-time.After(25 * time.Second):
+			stop()
+			t.Error("native CLI service did not stop")
+		}
+		stop()
+	})
+	t.Cleanup(shutdown)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		conn, err := service.Dial(ctx, runtimeDir)
+		if err == nil {
+			c.Assert(conn.Close(), qt.IsNil)
+			return shutdown
+		}
+		select {
+		case <-serveDone:
+			t.Fatalf("service failed: %s", serveErrors.String())
+		case <-ctx.Done():
+			t.Fatal("service startup expired")
+		case <-ticker.C:
+		}
 	}
 }
 
