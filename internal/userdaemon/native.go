@@ -38,6 +38,31 @@ func domain(state installation) string {
 	}
 }
 
+// definitionRevision counts the changes to the service definition. A daemon
+// refuses to run under a definition that it would not write itself, so a
+// rollback has to restore the form that the older version knows. Each version
+// directory records its revision. Versions without a record know revision 1.
+//
+// Revision 2 asks launchd and Task Scheduler for the priority of an ordinary
+// program. Their defaults throttle a service, although an agent or an editor
+// waits for each answer.
+const (
+	definitionRevision     = 2
+	definitionRevisionName = "definition-revision"
+)
+
+func (m *Manager) definitionRevision(snapshot Snapshot) int {
+	data, err := readPrivate(filepath.Join(m.options.InstallDir, "versions", snapshot.ID, definitionRevisionName), 16)
+	if err != nil {
+		return 1
+	}
+	revision, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		return 1
+	}
+	return revision
+}
+
 func (m *Manager) render(state installation) []byte {
 	executable := m.binary(state.Active, "goplsd")
 	args := []string{executable, "daemon", "run", "--install-dir", m.options.InstallDir}
@@ -53,17 +78,25 @@ func (m *Manager) render(state installation) []byte {
 		for _, arg := range args {
 			arguments.WriteString("<string>" + xmlText(arg) + "</string>")
 		}
-		return []byte("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>" + xmlText(state.Label) + "</string>\n<key>ProgramArguments</key><array>" + arguments.String() + "</array>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n<key>ThrottleInterval</key><integer>10</integer>\n<key>ExitTimeOut</key><integer>50</integer>\n<key>Umask</key><integer>63</integer>\n<key>StandardOutPath</key><string>" + xmlText(filepath.Join(m.options.InstallDir, "service.stdout.log")) + "</string>\n<key>StandardErrorPath</key><string>" + xmlText(filepath.Join(m.options.InstallDir, "service.stderr.log")) + "</string>\n</dict></plist>\n")
+		priority := ""
+		if m.definitionRevision(state.Active) >= 2 {
+			priority = "<key>ProcessType</key><string>Interactive</string>\n"
+		}
+		return []byte("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>" + xmlText(state.Label) + "</string>\n<key>ProgramArguments</key><array>" + arguments.String() + "</array>\n" + priority + "<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n<key>ThrottleInterval</key><integer>10</integer>\n<key>ExitTimeOut</key><integer>50</integer>\n<key>Umask</key><integer>63</integer>\n<key>StandardOutPath</key><string>" + xmlText(filepath.Join(m.options.InstallDir, "service.stdout.log")) + "</string>\n<key>StandardErrorPath</key><string>" + xmlText(filepath.Join(m.options.InstallDir, "service.stderr.log")) + "</string>\n</dict></plist>\n")
 	default:
 		triggers := ""
 		if state.Login {
 			triggers = "<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>" + xmlText(state.Owner) + "</UserId></LogonTrigger></Triggers>"
 		}
+		priority := ""
+		if m.definitionRevision(state.Active) >= 2 {
+			priority = "<Priority>5</Priority>"
+		}
 		var arguments []string
 		for _, arg := range args[1:] {
 			arguments = append(arguments, windowsQuote(arg))
 		}
-		return encodeTaskDefinition("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>goplsd owned installation " + xmlText(m.label()) + "</Description></RegistrationInfo>" + triggers + "<Principals><Principal id=\"Owner\"><UserId>" + xmlText(state.Owner) + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>false</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><Enabled>true</Enabled><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings><Actions Context=\"Owner\"><Exec><Command>" + xmlText(executable) + "</Command><Arguments>" + xmlText(strings.Join(arguments, " ")) + "</Arguments></Exec></Actions></Task>\n")
+		return encodeTaskDefinition("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>goplsd owned installation " + xmlText(m.label()) + "</Description></RegistrationInfo>" + triggers + "<Principals><Principal id=\"Owner\"><UserId>" + xmlText(state.Owner) + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>false</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><Enabled>true</Enabled><ExecutionTimeLimit>PT0S</ExecutionTimeLimit>" + priority + "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings><Actions Context=\"Owner\"><Exec><Command>" + xmlText(executable) + "</Command><Arguments>" + xmlText(strings.Join(arguments, " ")) + "</Arguments></Exec></Actions></Task>\n")
 	}
 }
 

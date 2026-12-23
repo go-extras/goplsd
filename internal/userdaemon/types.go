@@ -125,6 +125,8 @@ type Manager struct {
 	shutdown func(context.Context, string) error
 	qualify  func(context.Context, Options) (Snapshot, error)
 	capture  func(context.Context, string, []string) ([]string, error)
+	// ownDigest identifies the running program among the versions to install.
+	ownDigest func(context.Context) (string, error)
 }
 
 func New(options Options) (*Manager, error) {
@@ -172,6 +174,13 @@ func New(options Options) (*Manager, error) {
 		}
 	}
 	m := &Manager{options: options, runner: runCommand, qualify: qualifySnapshot, capture: CaptureGoEnvironment}
+	m.ownDigest = func(ctx context.Context) (string, error) {
+		path, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		return digestFile(ctx, path)
+	}
 	m.probe = func(ctx context.Context, runtimeDir string) error { return probeBroker(ctx, runtimeDir, m.label()) }
 	m.shutdown = func(ctx context.Context, runtimeDir string) error { return shutdownBroker(ctx, runtimeDir, m.label()) }
 	return m, nil
