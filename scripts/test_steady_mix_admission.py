@@ -86,12 +86,12 @@ class AdmissionTests(unittest.TestCase):
             self.assertEqual(now[0], 750)
             self.assertEqual(called, [450] if active else [])
             self.assertEqual(read, [450, 510])
-            self.assertEqual(admission.cpu_seconds({"admissionWindow": value, "mixCPUSeconds": 99}), 6)
+            self.assertEqual(admission.cpu_seconds({"admissionWindow": value}), 6)
             self.assertEqual(value["result"], "work" if active else None)
             admission.check_window(value, 10, 600010)
             for change in (dict(startedMs=299999), dict(startedMs=305001), dict(finishedMs=601000), dict(finishedMs=360001),
                            dict(cpuAfterSeconds=44), dict(cpuBeforeSeconds=-1), dict(cpuSampledMs=359999),
-                           dict(cpuSampledMs=365001), dict(cpuSampledMs=None)):
+                           dict(cpuSampledMs=361001), dict(cpuSampledMs=None), dict(startedMs=301001)):
                 with self.assertRaises(ValueError):
                     admission.check_window(dict(value, **change), 10, 600010)
             for duration in (599999, 605001):
@@ -107,7 +107,20 @@ class AdmissionTests(unittest.TestCase):
         value = admission.during_mix(0, 10, lambda: advance(61), lambda: now[0], clock=lambda: now[0], sleep=advance)
         self.assertIsNone(value["cpuAfterSeconds"])
         admission.check_window(value, 10, 600010)
-        self.assertIsNone(admission.cpu_seconds({"admissionWindow": value, "mixCPUSeconds": 99}))
+        self.assertIsNone(admission.cpu_seconds({"admissionWindow": value}))
+        # Neither does a run with a reading that took too long.
+        for slow, key in ((1, "cpuBeforeSeconds"), (2, "cpuAfterSeconds")):
+            now[0], reads = 0, []
+
+            def cpu():
+                reads.append(now[0])
+                advance(2 if len(reads) == slow else 0)
+                return now[0]
+
+            value = admission.during_mix(0, 10, None, cpu, clock=lambda: now[0], sleep=advance)
+            self.assertIsNone(value[key])
+            admission.check_window(value, 10, 600010)
+            self.assertIsNone(admission.cpu_seconds({"admissionWindow": value}))
         # A one-minute trial has only half a minute after its midpoint.
         now[0] = 0
         value = admission.during_mix(0, 1, None, lambda: now[0], clock=lambda: now[0], sleep=advance)
@@ -141,7 +154,7 @@ class AdmissionTests(unittest.TestCase):
             self.assertEqual("mcpFirstCorrectMs" in gates, not case.startswith("attached-"))
             cpu = gates["incrementalCPUSeconds"]
             self.assertEqual(cpu["maxRatio"], 1.0 if admission.phase(case) == "api" else .50)
-            self.assertEqual(cpu["status"], "PASS")
+            self.assertEqual((cpu["status"], cpu["scope"]), ("PASS", "minute from the admission"))
             self.assertEqual(cpu["pairs"], [dict(native=10, engine=5, ratio=.5)] * 5)
             for i, delta in ((0, 0), (1, -1), (2, -1), (3, -1), (0, None), (1, None)):
                 changed = copy.deepcopy(runs)
@@ -154,23 +167,6 @@ class AdmissionTests(unittest.TestCase):
             for broken in (controls[:-2], controls[::-1], controls[2:] + controls[:2], runs):
                 with self.assertRaises(ValueError):
                     report.incremental_gates(case, runs, broken)
-
-    def test_reports_of_an_older_driver_use_the_whole_mix(self):
-        runs, controls = timeline("identical")
-        for rows, extra in ((runs, 1), (controls, 0)):
-            for row in rows:
-                row["mixCPUSeconds"] = 500 + extra * (40 if row["arm"] == mix.NATIVE else 10)
-        with self.assertRaisesRegex(ValueError, "different intervals"):
-            old = copy.deepcopy(controls)
-            del old[0]["admissionWindow"]["cpuSampledMs"]
-            report.incremental_gates("identical", runs, old)
-        self.assertEqual(report.incremental_gates("identical", runs, controls)["incrementalCPUSeconds"]["scope"],
-                         "minute from the admission")
-        for row in (*runs, *controls):
-            for key in ("cpuBeforeSeconds", "cpuAfterSeconds", "cpuSampledMs"):
-                del row["admissionWindow"][key]
-        cpu = report.incremental_gates("identical", runs, controls)["incrementalCPUSeconds"]
-        self.assertEqual((cpu["scope"], cpu["medianRatio"]), ("whole mix", .25))
 
     def test_classify_halving_and_parity_separately(self):
         for case in admission.CELLS:

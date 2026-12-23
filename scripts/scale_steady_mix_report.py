@@ -495,8 +495,6 @@ def incremental_gates(case, observations, controls):
     """Align the controls by round and arm before computing either CPU difference."""
     require(case in steady_admission.CELLS and len(observations) == len(controls) == 2 * PAIRS,
             "incomplete admission cells")
-    scopes = {"cpuSampledMs" in entry["admissionWindow"] for entry in (*observations, *controls)}
-    require(len(scopes) == 1, "runs measured the CPU over different intervals")
     cpu, wall, mcp = [], [], []
     previous = None
     for start in range(0, len(controls), 2):
@@ -518,7 +516,7 @@ def incremental_gates(case, observations, controls):
     limit = 1.0 if steady_admission.phase(case) == "api" else .50
     # Retain bad differences in the evidence. Never take a median on a subset.
     incremental = gate(cpu, limit)
-    incremental["scope"] = "minute from the admission" if scopes == {True} else "whole mix"
+    incremental["scope"] = "minute from the admission"
     for pair in incremental["pairs"]:
         if None in (pair["native"], pair["engine"]) or pair["native"] <= 0 or pair["engine"] < 0:
             pair["ratio"] = None

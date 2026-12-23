@@ -1027,11 +1027,12 @@ Subtract each arm's own control from its foreground run in the same
 round. The CPU of the whole ten minutes stays in the report, but it
 varies between runs by more than one worktree adds. Work of the eleventh
 worktree after this minute does not count. An action that takes longer
-than the minute, a nonpositive native difference or a negative engine
-difference blocks the CPU comparison. Keep all five pairs. The median
-of their ratios must be at most 50% for identical and body cases and
-100% for API cases, including patches saved after connection. Step 2
-retains its own steady memory and latency comparison.
+than the minute, a reading more than one second late, a nonpositive
+native difference or a negative engine difference blocks the CPU
+comparison. Keep all five pairs. The median of their ratios must be at
+most 50% for identical and body cases and 100% for API cases, including
+patches saved after connection. Step 2 retains its own steady memory and
+latency comparison.
 
 ### Comparing recovery
 
