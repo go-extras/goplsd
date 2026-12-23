@@ -367,10 +367,13 @@ for more levels.
 Two kinds of steps are less certain than a call, and the answer marks both. A
 function that is passed as a value runs when the receiver calls it. A call
 through an interface can run any implementation, and the answer lists the known
-ones. The tool leaves out test files unless `include_tests` is set, and files
-that the build configuration of the project excludes. It does not follow a
-method that only code of another module calls, such as `ServeHTTP` of a handler,
-but it names the interface. An answer that reaches a limit says that it is cut.
+ones. The tool leaves out test files unless `include_tests` is set. It does not
+follow calls in files that the build configuration excludes. For a question
+about callers, a `--resilient` connection
+[lists such files](runtime.md#files-that-the-build-leaves-out) that mention the
+name. The tool does not follow a method that only code of another module calls,
+such as `ServeHTTP` of a handler, but it names the interface. An answer that
+reaches a limit says that it is cut.
 
 `go_symbol_references` names the function or method around each reference.
 
