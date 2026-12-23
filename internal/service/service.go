@@ -266,7 +266,7 @@ func (s *Service) serveConnections(parent context.Context, listener net.Listener
 	s.workers.Go(func() { forgetPeriodically(ctx, forgetInterval, s.forgetRemovedRoots) })
 	if s.embedded {
 		s.workers.Go(func() {
-			reclaimIdleMemory(ctx, s.idleGeneration, func() {
+			reclaimIdleMemory(ctx, func() (idleGeneration, bool) { return s.idleGeneration(time.Now()) }, func() {
 				// Drop what removed worktrees held before the pages go back.
 				s.forgetRemovedRoots()
 				releaseIdleMemory()

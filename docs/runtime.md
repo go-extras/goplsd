@@ -1101,6 +1101,11 @@ can lag behind the disk by that time. An editor session on a separate gopls
 (`--backend`) is always polled at `--poll-interval`, because its requests do not
 check the files.
 
+After five minutes without any request, the shared engine drops results that it
+kept only for reuse, collects its garbage and returns free memory to the
+operating system. It does this once until the next request. Loaded projects stay
+loaded.
+
 Backend failure invalidates its epoch. Recovery is bounded and reconstructs
 from saved files and explicit profiles. Requests are not automatically replayed.
 Ordinary client disconnect releases its MCP transport, not another client's

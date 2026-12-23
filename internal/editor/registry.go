@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/manager"
@@ -170,6 +171,27 @@ func (r *Registry) IdleGeneration() (uint64, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.generation, !r.closed && len(r.sessions) == 0
+}
+
+// LastUse returns when an editor last sent a message or an agent last used its
+// session. It reports false while a request or a start runs, and without
+// editors.
+func (r *Registry) LastUse() (time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var last time.Time
+	for _, s := range r.sessions {
+		s.mu.Lock()
+		used, busy := s.used, s.info.State != "ready" || len(s.pending) != 0 || s.pendingCalls != 0
+		s.mu.Unlock()
+		if busy {
+			return time.Time{}, false
+		}
+		if used.After(last) {
+			last = used
+		}
+	}
+	return last, !r.closed && len(r.sessions) != 0
 }
 
 func (r *Registry) List() []Info {

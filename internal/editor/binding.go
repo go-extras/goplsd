@@ -6,6 +6,7 @@ import (
 	"errors"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -171,6 +172,7 @@ func (b *Binding) begin(parent context.Context, bytes int64, minSequence uint64)
 	release := func() {
 		s.mu.Lock()
 		s.pendingCalls--
+		s.used = time.Now()
 		s.callBytes -= bytes
 		s.mu.Unlock()
 		b.mu.Lock()

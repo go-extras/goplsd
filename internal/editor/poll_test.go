@@ -382,7 +382,7 @@ func TestEditorPollRestsWhileTheEditorIsSilent(t *testing.T) {
 	send(t, f.editor, map[string]any{"jsonrpc": "2.0", "method": "$/setTrace", "params": map[string]any{"value": "off"}})
 	c.Assert(receive(t, f.backend, f.backendReader).Method, qt.Equals, "$/setTrace")
 	s.mu.Lock()
-	heard := s.heard
+	heard := s.used
 	s.mu.Unlock()
 	c.Assert(time.Since(heard) < time.Minute, qt.IsTrue)
 
@@ -403,7 +403,7 @@ func TestEditorPollRestsWhileTheEditorIsSilent(t *testing.T) {
 	c.Assert(polls(300, 300), qt.Equals, 10)
 
 	s.mu.Lock()
-	s.heard = heard.Add(600 * time.Second)
+	s.used = heard.Add(600 * time.Second)
 	s.mu.Unlock()
 	c.Assert(polls(600, 10), qt.Equals, 10)
 }

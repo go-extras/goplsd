@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -264,6 +265,28 @@ func TestMutationRequestKindsAreRefusedBeforeNativeDispatch(t *testing.T) {
 	}
 	c.Assert(s.documents, qt.HasLen, 0)
 	c.Assert(s.info.DocumentSequence, qt.Equals, uint64(0))
+}
+
+func TestLastUseOfEditors(t *testing.T) {
+	c := qt.New(t)
+	early, late := time.Unix(100, 0), time.Unix(200, 0)
+	ready := func(used time.Time) *session { return &session{info: Info{State: "ready"}, used: used} }
+	busy := ready(early)
+	r := &Registry{sessions: map[string]*session{"a": ready(late), "b": busy}}
+	last, quiet := r.LastUse()
+	c.Assert(quiet, qt.IsTrue)
+	c.Assert(last, qt.Equals, late)
+	busy.pendingCalls = 1
+	_, quiet = r.LastUse()
+	c.Assert(quiet, qt.IsFalse)
+	busy.pendingCalls, busy.pending = 0, map[string]requestState{"1": {}}
+	_, quiet = r.LastUse()
+	c.Assert(quiet, qt.IsFalse)
+	busy.pending, busy.info.State = nil, "initializing"
+	_, quiet = r.LastUse()
+	c.Assert(quiet, qt.IsFalse)
+	_, quiet = (&Registry{}).LastUse()
+	c.Assert(quiet, qt.IsFalse)
 }
 
 func TestIdleGenerationWaitsForEditorCleanup(t *testing.T) {

@@ -1324,6 +1324,24 @@ func (m *Manager) IdleGeneration() (uint64, bool) {
 		m.pending == 0 && m.deliveries == 0 && len(m.draining) == 0 && len(m.shardUses) == 0
 }
 
+// LastUse returns when a request last used a context. It reports false while
+// a request, a load or a retirement runs, and without contexts.
+func (m *Manager) LastUse() (time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var last time.Time
+	for _, e := range m.entries {
+		if e.active > 0 || e.state == "creating" || e.state == "initializing" {
+			return time.Time{}, false
+		}
+		if e.lastUsed.After(last) {
+			last = e.lastUsed
+		}
+	}
+	quiet := !m.closed && len(m.retiring) == 0 && m.pending == 0 && m.deliveries == 0 && len(m.draining) == 0
+	return last, quiet && len(m.entries) != 0
+}
+
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()

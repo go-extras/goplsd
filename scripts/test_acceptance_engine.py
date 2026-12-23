@@ -616,7 +616,7 @@ class EngineSuiteTests(unittest.TestCase):
                        "--backend-manifest", str(root / "manifest"), "--output", str(root / "out.json")]
             with patch.object(acceptance_control, "run", finish), patch.object(tempfile, "tempdir", temporary), \
                     patch.object(acceptance_control.acceptance_runtime, "reference_start", return_value=[0, 0, 0]), \
-                    patch("os.rmdir", refuse):
+                    patch("os.getloadavg", return_value=(0, 0, 0), create=True), patch("os.rmdir", refuse):
                 self.assertEqual(acceptance_control.main(command), 0)
             self.assertTrue(removed)
             self.assertEqual(scale.read_manifest(root / "out.json")["status"], "PASS")

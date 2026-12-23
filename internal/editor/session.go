@@ -100,7 +100,7 @@ type session struct {
 	watchOptions   watch.Options
 	refreshInputs  *watch.Observation[watch.Snapshot]
 	changeSource   watch.ChangeSource
-	heard          time.Time         // last message of the editor, guarded by mu
+	used           time.Time         // last message of the editor or call of an agent, guarded by mu
 	observed       time.Time         // last periodic observation, used only by poll
 	clientURIs     map[string]string // Windows native URI to client spelling, guarded by mu
 	editorRoot     string            // validated original spelling used by this LSP client
@@ -113,7 +113,7 @@ type session struct {
 
 func newSession(r *Registry, spec manager.Spec, handle, name string, conn net.Conn, ctx context.Context, cancel context.CancelFunc) *session {
 	epoch, stop := context.WithCancel(ctx)
-	return &session{registry: r, spec: spec, info: Info{Handle: handle, ContextID: spec.ContextID, ProjectID: spec.ProjectID, ShardKey: spec.ShardKey, Root: spec.Root, Client: name, ProfileKey: spec.ProfileKey, State: "initializing"}, ctx: ctx, cancel: cancel, down: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader), done: make(chan struct{}), ready: make(chan struct{}), errors: make(chan error, 4), queueReady: make(chan struct{}, 1), queueSpace: make(chan struct{}, 1), op: make(chan struct{}, 1), upWrite: make(chan struct{}, 1), downWrite: make(chan struct{}, 1), pending: make(map[string]requestState), queuedIDs: make(map[string]bool), callbacks: make(map[string]callbackState), internal: make(map[string]chan envelope), documents: make(map[string]editguard.Document), bindings: make(map[*Binding]struct{}), heard: time.Now(), deliveryEpoch: epoch, deliveryCancel: stop}
+	return &session{registry: r, spec: spec, info: Info{Handle: handle, ContextID: spec.ContextID, ProjectID: spec.ProjectID, ShardKey: spec.ShardKey, Root: spec.Root, Client: name, ProfileKey: spec.ProfileKey, State: "initializing"}, ctx: ctx, cancel: cancel, down: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader), done: make(chan struct{}), ready: make(chan struct{}), errors: make(chan error, 4), queueReady: make(chan struct{}, 1), queueSpace: make(chan struct{}, 1), op: make(chan struct{}, 1), upWrite: make(chan struct{}, 1), downWrite: make(chan struct{}, 1), pending: make(map[string]requestState), queuedIDs: make(map[string]bool), callbacks: make(map[string]callbackState), internal: make(map[string]chan envelope), documents: make(map[string]editguard.Document), bindings: make(map[*Binding]struct{}), used: time.Now(), deliveryEpoch: epoch, deliveryCancel: stop}
 }
 func (s *session) identity() contract.Identity {
 	s.mu.Lock()
@@ -410,7 +410,7 @@ func (s *session) resting(now time.Time) bool {
 	}
 	interval := s.registry.limits.PollInterval
 	s.mu.Lock()
-	pause := watch.IdlePause(now.Sub(s.heard), interval)
+	pause := watch.IdlePause(now.Sub(s.used), interval)
 	s.mu.Unlock()
 	if pause > interval && now.Sub(s.observed) < pause {
 		return true
@@ -673,7 +673,7 @@ func (s *session) readDown() error {
 			return s.protocolFailure(errors.New("LSP request/notification kind does not match method"))
 		}
 		s.mu.Lock()
-		s.heard = time.Now()
+		s.used = time.Now()
 		s.mu.Unlock()
 		if message.Method == "" {
 			s.mu.Lock()
