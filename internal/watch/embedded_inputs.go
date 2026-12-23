@@ -63,7 +63,7 @@ func EmbeddedInputChanged(ctx context.Context, options Options, previous, curren
 		if ctx.Err() != nil {
 			return true
 		}
-		data, err := savedGoSource(ctx, options, current, reader, sourcePath)
+		data, err := savedGoSource(ctx, current, reader, sourcePath, options.MaxBytes)
 		if err != nil {
 			return true
 		}

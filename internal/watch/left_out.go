@@ -342,7 +342,7 @@ func (s *scanner) embeddedDirectories(directories []string, settled map[string]b
 				return nil, err
 			}
 		}
-		data, err := savedGoSource(s.ctx, s.options, s.result, reader, source)
+		data, err := savedGoSource(s.ctx, s.result, reader, source, s.options.MaxBytes)
 		if err != nil {
 			// The scan has just read this file, so it has changed since.
 			return nil, failure(contract.CodeNotReady, err)
@@ -399,12 +399,12 @@ func embedSource(path string, entry Fingerprint) bool {
 }
 
 // savedGoSource reads a source as the snapshot observed it.
-func savedGoSource(ctx context.Context, options Options, snapshot Snapshot, reader *selectedSourceReader, path string) ([]byte, error) {
+func savedGoSource(ctx context.Context, snapshot Snapshot, reader *selectedSourceReader, path string, maxBytes int64) ([]byte, error) {
 	if _, linked := snapshot.LinkedFile(path); linked {
-		source, err := readLinkedSource(ctx, snapshot, path, options.MaxBytes)
+		source, err := readLinkedSource(ctx, snapshot, path, maxBytes)
 		return source.Data, err
 	}
-	source, err := reader.read(path, options.MaxBytes)
+	source, err := reader.read(path, maxBytes)
 	return source.Data, err
 }
 
@@ -476,6 +476,6 @@ func (s Snapshot) editChangesListing(ctx context.Context, options Options, sourc
 		return true
 	}
 	defer func() { changes = reader.close() != nil || changes }()
-	data, err := savedGoSource(ctx, options, s, reader, source)
+	data, err := savedGoSource(ctx, s, reader, source, options.MaxBytes)
 	return err != nil || s.changesListing(options, source, data)
 }

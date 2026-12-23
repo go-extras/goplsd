@@ -9,8 +9,9 @@ import (
 
 // ReadSources reads saved files of an observed checkout as ReadSelectedSource
 // does, but opens the read roots only once for each worker. It calls visit from
-// several goroutines, and skips a file that cannot be read or that has changed
-// since the observation.
+// several goroutines, and skips a file that is larger than maxBytes, that cannot
+// be read or that has changed since the observation. After a cancellation it
+// starts no further reads.
 func ReadSources(ctx context.Context, options Options, snapshot Snapshot, paths []string, maxBytes int64, visit func(path string, data []byte)) error {
 	workers := min(max(1, runtime.GOMAXPROCS(0)/2), 8, 1+len(paths)/64)
 	next := make(chan string)
@@ -20,10 +21,10 @@ func ReadSources(ctx context.Context, options Options, snapshot Snapshot, paths 
 		group.Go(func() {
 			reader, err := openSelectedSources(ctx, options, snapshot)
 			for path := range next {
-				if err != nil {
+				if err != nil || ctx.Err() != nil {
 					continue
 				}
-				if data, readErr := savedGoSource(ctx, options, snapshot, reader, path); readErr == nil && int64(len(data)) <= maxBytes {
+				if data, readErr := savedGoSource(ctx, snapshot, reader, path, min(maxBytes, options.MaxBytes)); readErr == nil {
 					visit(path, data)
 				}
 			}
@@ -34,10 +35,13 @@ func ReadSources(ctx context.Context, options Options, snapshot Snapshot, paths 
 		})
 	}
 	for _, path := range paths {
+		select {
+		case next <- path:
+		case <-ctx.Done():
+		}
 		if ctx.Err() != nil {
 			break
 		}
-		next <- path
 	}
 	close(next)
 	group.Wait()
