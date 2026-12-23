@@ -118,8 +118,8 @@ func (r *Registry) List(ctx context.Context) ([]Project, error) {
 }
 
 // Registrations returns the records without a look at their roots. It does not
-// tell which ones are available. An entry of the first registry format has the
-// path that the user wrote.
+// tell which ones are available. An entry of the first registry format can have
+// no resolved root yet.
 func (r *Registry) Registrations(ctx context.Context) ([]Project, error) {
 	return r.records(ctx, false)
 }
@@ -336,9 +336,7 @@ func readState(root *os.Root, resolve bool) (state diskState, migrated bool, err
 		}
 		entry.Config = config
 		if state.Version == 1 {
-			if entry.ResolvedRoot == "" && !resolve {
-				entry.ResolvedRoot = filepath.Clean(entry.Root)
-			} else if entry.ResolvedRoot == "" {
+			if entry.ResolvedRoot == "" && resolve {
 				entry.ResolvedRoot, err = CanonicalPath(entry.Root)
 				if err != nil {
 					return state, false, registryError(contract.CodeInvalidConfiguration, err)
@@ -348,10 +346,14 @@ func readState(root *os.Root, resolve bool) (state diskState, migrated bool, err
 				entry.Revision = 1
 			}
 		}
-		if !filepath.IsAbs(entry.ResolvedRoot) || entry.Revision == 0 || seenRoots[pathKey(entry.ResolvedRoot)] {
+		root := entry.ResolvedRoot
+		if root == "" && state.Version == 1 {
+			root = filepath.Clean(entry.Root)
+		}
+		if !filepath.IsAbs(root) || entry.Revision == 0 || seenRoots[pathKey(root)] {
 			return state, false, registryError(contract.CodeInvalidConfiguration, nil)
 		}
-		seenIDs[entry.ID], seenRoots[pathKey(entry.ResolvedRoot)] = true, true
+		seenIDs[entry.ID], seenRoots[pathKey(root)] = true, true
 	}
 	migrated = resolve && state.Version != SchemaVersion
 	state.Version = SchemaVersion

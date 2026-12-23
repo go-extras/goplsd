@@ -86,12 +86,12 @@ func (s *Service) registeredProfile(ctx context.Context, root, name, projectID s
 			return projects[0].Profiles[name]
 		}
 	}
-	owner := innermost(projects, root)
+	owner := ownerOf(projects, root)
 	// A linked worktree belongs to the project of its repository, wherever it
 	// lies, unless it is a project of its own.
 	if original, worktree, ok := watch.MainCheckoutPath(root); ok && !workspace.Contains(worktree, owner.ResolvedRoot) {
 		projects = slices.DeleteFunc(projects, func(p project.Project) bool { return p.Discovery != "git" })
-		if p := innermost(projects, original); p.ID != "" {
+		if p := ownerOf(projects, original); p.ID != "" {
 			owner = p
 		}
 	}
@@ -99,6 +99,29 @@ func (s *Service) registeredProfile(ctx context.Context, root, name, projectID s
 		name = owner.DefaultProfile
 	}
 	return owner.Profiles[name]
+}
+
+// ownerOf returns the innermost project around a directory. An entry of the
+// first registry format does not tell where links in its root lead. It is only
+// resolved if no project matches by name.
+func ownerOf(projects []project.Project, directory string) project.Project {
+	projects = slices.Clone(projects)
+	links := false
+	for i := range projects {
+		if projects[i].ResolvedRoot == "" {
+			projects[i].ResolvedRoot, links = filepath.Clean(projects[i].Root), true
+		}
+	}
+	owner := innermost(projects, directory)
+	if owner.ID != "" || !links {
+		return owner
+	}
+	for i := range projects {
+		if resolved, err := project.CanonicalPath(projects[i].ResolvedRoot); err == nil {
+			projects[i].ResolvedRoot = resolved
+		}
+	}
+	return innermost(projects, directory)
 }
 
 func innermost(projects []project.Project, directory string) (owner project.Project) {

@@ -28,7 +28,7 @@ func TestCommentsBecomeSentences(t *testing.T) {
 	short, note := shortgo.Texts([]string{
 		"\"example.com/a\" (package a)\n" + fenced("a.go", "// Package a is first. It has more.\npackage a\n\nimport \"io\"\n\n"+
 			"// T holds\n// things. It has more.\n"+long+"type T struct {\n\t// Field has a comment.\n\tField string `json:\"field\"` // behind the code\n\n\t/* Other too. */\n\tOther io.Reader\n}\n\n"+
-			"const (\n\t// One is a unit. It has more.\n\tOne = 1\n\n\t// floating\n\n\tTwo = `\n// not a comment\n`\n)\n\n"+
+			"const (\n\t// One is a unit. It has more.\n\tOne = 1\n\n\t// floating\n\n\tTwo = `\n// not a comment\n\n\n\nlast\n`\n)\n\n"+
 			"// Do acts:\n//\n//\t```go\n//\tDo()\n//\t```\nfunc (t *T) Do(\n\tfirst int,\n) error\n"),
 		// A list of declarations has no package clause.
 		"Referenced declarations from b.go (package \"b\"):\n```go\n// F acts. It has more.\nfunc F()\n\nvar V int\n```\n\nNames used:\n\tfmt: Println\n",
@@ -38,7 +38,7 @@ func TestCommentsBecomeSentences(t *testing.T) {
 	c.Assert(short, qt.DeepEquals, []string{
 		"\"example.com/a\" (package a)\n" + fenced("a.go", "// Package a is first.\npackage a\n\nimport \"io\"\n\n"+
 			"// T holds things.\ntype T struct {\n\tField string `json:\"field\"` // behind the code\n\n\tOther io.Reader\n}\n\n"+
-			"const (\n\t// One is a unit.\n\tOne = 1\n\n\tTwo = `\n// not a comment\n`\n)\n\n"+
+			"const (\n\t// One is a unit.\n\tOne = 1\n\n\tTwo = `\n// not a comment\n\n\n\nlast\n`\n)\n\n"+
 			"// Do acts:\nfunc (t *T) Do(\n\tfirst int,\n) error\n"),
 		"Referenced declarations from b.go (package \"b\"):\n```go\n// F acts.\nfunc F()\n\nvar V int\n```\n\nNames used:\n\tfmt: Println\n",
 		"no code\n",
@@ -63,7 +63,8 @@ func TestLargePackagesBecomeAnOutline(t *testing.T) {
 		}
 		return fenced(strings.ToLower(prefix)+".go", code.String())
 	}
-	short, note := shortgo.Texts([]string{large("A", 500)})
+	short, note := shortgo.Texts([]string{fenced("v.go", "package a\n\nconst One = \"a  b\"\n\nvar Two = `first  line\nsecond`\n") + large("A", 500)})
+	c.Assert(short[0], qt.Contains, "v.go:\n```go\nconst One = \"a  b\"\nvar Two = `first  line ...\n```\n")
 	c.Assert(note, qt.Contains, "It has the first line of each declaration")
 	c.Assert(note, qt.Not(qt.Contains), "Left out")
 	c.Assert(short[0], qt.Contains, "a.go:\n```go\ntype A0 struct{ ... }\nfunc (A0) Do( count int, ) error\ntype A1 struct{ ... }\n")

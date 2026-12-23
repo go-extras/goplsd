@@ -190,8 +190,10 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
     Native tools must keep the captured names and schemas. goplsd tools are
     checked by name only; their schemas come from this repository. The tools
     of the embedded engine are optional, because the private backend does not
-    have them, unless settings turn them on. A tool that the engine offers with
-    other arguments may have either schema. expected_names is an exact list.
+    have them, unless settings turn them on. They also tell which of the two
+    answered: the engine offers some native tools with other arguments. If the
+    settings turn them all off, the schemas must still belong to one of the
+    two. expected_names is an exact list.
     """
     tools = observed.get("tools") if isinstance(observed, dict) else None
     if not isinstance(tools, list) or any(not isinstance(tool, dict) or not tool.get("name") for tool in tools):
@@ -199,6 +201,7 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
     names = [tool["name"] for tool in tools]
     if mode != "indexed":
         engine, settings = native_catalog(ENGINE_CATALOG), settings or {}
+        disabled = all(settings.get(name) is False for name in engine)
         offered = {name: tool for name, tool in engine.items() if name in names or settings.get(name)}
         settings = {name: value for name, value in settings.items() if name not in engine or name in offered}
         catalog = {**catalog, **offered}
@@ -222,11 +225,17 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
             problems.append({"problem": "goplsd tool in the native catalog", "tools": foreign})
         if unknown := sorted(present - set(catalog) - own):
             problems.append({"problem": "outside the captured catalog", "tools": unknown})
-    overrides = native_catalog(ENGINE_OVERRIDES)
-    drifted = sorted({tool["name"] for tool in tools
-                      if tool["name"] in catalog and tool["name"] not in own
-                      and canonical_schema(tool) not in {canonical_schema(known[tool["name"]])
-                                                         for known in (catalog, overrides) if tool["name"] in known}})
+    references = [catalog]
+    if mode != "indexed":
+        embedded = {**catalog, **native_catalog(ENGINE_OVERRIDES)}
+        if offered.keys() & present:
+            references = [embedded]
+        elif disabled:
+            references = [catalog, embedded]
+    drifted = min((sorted({tool["name"] for tool in tools
+                           if tool["name"] in known and tool["name"] not in own
+                           and canonical_schema(tool) != canonical_schema(known[tool["name"]])})
+                   for known in references), key=len)
     if drifted:
         problems.append({"problem": "schema differs from the captured catalog", "tools": drifted})
     if not tools:

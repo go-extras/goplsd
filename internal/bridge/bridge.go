@@ -518,7 +518,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			if tool == "goplsd_dispatch" {
 				tool = dispatchedTool(params)
 			}
-			if c.selection.Resilient {
+			if c.selection.Resilient && requestMeta(request)[briefKey] != false {
 				answer = shortDeclarations(tool, answer)
 				result = answer
 			}

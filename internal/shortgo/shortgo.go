@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/doc"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"slices"
 	"strings"
@@ -164,16 +165,46 @@ func firstSentence(text string) string {
 	return strings.ToValidUTF8(sentence[:maxSentence], "") + "..."
 }
 
+// withoutBlankRuns removes the empty lines that comments leave behind. Those in
+// a raw string belong to its value.
 func withoutBlankRuns(text string) string {
 	var lines []string
+	raw := rawStringLines(text)
+	number := 0
 	for line := range strings.Lines(text) {
-		blank := strings.TrimSpace(line) == ""
+		number++
+		blank := strings.TrimSpace(line) == "" && !raw[number]
 		if blank && len(lines) != 0 && (strings.TrimSpace(lines[len(lines)-1]) == "" || strings.HasSuffix(lines[len(lines)-1], "{\n")) {
 			continue
 		}
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "")
+}
+
+// rawStringLines returns the numbers of the lines that start in a raw string.
+func rawStringLines(text string) map[int]bool {
+	lines := make(map[int]bool)
+	if !strings.Contains(text, "`") {
+		return lines
+	}
+	set := token.NewFileSet()
+	file := set.AddFile("", -1, len(text))
+	var s scanner.Scanner
+	s.Init(file, []byte(text), nil, 0)
+	for {
+		pos, tok, literal := s.Scan()
+		if tok == token.EOF {
+			return lines
+		}
+		if tok != token.STRING {
+			continue
+		}
+		first := file.Line(pos)
+		for i := range strings.Count(literal, "\n") {
+			lines[first+i+1] = true
+		}
+	}
 }
 
 // outline keeps one line of each declaration.
@@ -196,6 +227,10 @@ func outline(set *token.FileSet, file *ast.File, source string) string {
 				continue
 			}
 			for _, spec := range decl.Specs {
+				if value, ok := spec.(*ast.ValueSpec); ok {
+					text.WriteString(decl.Tok.String() + " " + firstLine(source[base.Offset(value.Pos()):base.Offset(value.End())]) + "\n")
+					continue
+				}
 				end := spec.End()
 				kind := ""
 				if named, ok := spec.(*ast.TypeSpec); ok {
@@ -211,6 +246,18 @@ func outline(set *token.FileSet, file *ast.File, source string) string {
 		}
 	}
 	return text.String()
+}
+
+// firstLine keeps a value as it is written, as far as it goes.
+func firstLine(text string) string {
+	line, _, more := strings.Cut(text, "\n")
+	if len(line) > maxSentence {
+		line, more = strings.ToValidUTF8(line[:maxSentence], ""), true
+	}
+	if more {
+		line += " ..."
+	}
+	return line
 }
 
 // cut drops the code at the end if the answer is still too large, and returns
