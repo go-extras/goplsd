@@ -59,7 +59,7 @@ func TestEngineWorkloadsRunWithoutNativeBackend(t *testing.T) {
 	}
 
 	// Cross-project search over both contexts.
-	choices, err := f.s.Choices(ctx)
+	choices, err := f.s.Choices(ctx, "")
 	c.Assert(err, qt.IsNil)
 	var ids []string
 	for _, choice := range choices {

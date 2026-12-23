@@ -347,7 +347,7 @@ func (s *Service) selectResolution(ctx context.Context, selection bridge.Selecti
 			roots[canonical] = true
 		}
 		if len(roots) > 1 {
-			choices, err := s.Choices(ctx)
+			choices, err := s.Choices(ctx, "")
 			if err != nil {
 				return nil, err
 			}
@@ -566,40 +566,6 @@ func (s *Service) forgetRemovedRoots() {
 		s.mu.Unlock()
 	}
 	s.resolver.ForgetRemovedRoots()
-}
-
-func (s *Service) Choices(ctx context.Context) ([]bridge.Choice, error) {
-	projects, err := s.registry.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	choices := []bridge.Choice{}
-	for _, p := range projects {
-		checkouts, err := s.resolver.Discover(ctx, p)
-		if err != nil {
-			continue
-		}
-		for _, checkout := range checkouts {
-			if !checkout.Available || checkout.Bare {
-				continue
-			}
-			for name := range p.Profiles {
-				if len(choices) >= 1024 {
-					return nil, failure(contract.CodeResourceExhausted, nil)
-				}
-				resolved, err := s.resolver.Resolve(ctx, p, checkout.Root, name, s.identity())
-				if err != nil {
-					continue
-				}
-				if err := s.remember(resolved); err != nil {
-					return nil, err
-				}
-				choices = append(choices, bridge.Choice{ContextID: resolved.ID, ProjectID: p.ID, Root: resolved.Root, Profile: name})
-			}
-		}
-	}
-	sort.Slice(choices, func(i, j int) bool { return choices[i].ContextID < choices[j].ContextID })
-	return choices, nil
 }
 
 type checkedBinding struct {

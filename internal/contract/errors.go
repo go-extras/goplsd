@@ -182,6 +182,18 @@ func NewNotListedError(identity Identity, cause error) *Error {
 	return err
 }
 
+// NewContextPathError explains why a path has no context.
+func NewContextPathError(absolute bool) *Error {
+	if !absolute {
+		err := NewError(CodeInvalidConfiguration, Identity{}, nil)
+		err.failure.Message = "path must be an absolute path or a file URI"
+		return err
+	}
+	err := NewError(CodeUnknownContext, Identity{}, nil)
+	err.failure.Message = "no registered Go project contains this path. Start a session in that project, or register it with `goplsd project add --root DIRECTORY`"
+	return err
+}
+
 // NewIndexProfileError gives a specific refusal for a saved-file profile.
 // The caller supplies a fixed diagnostic that contains no profile input.
 func NewIndexProfileError(reason string) *Error {
