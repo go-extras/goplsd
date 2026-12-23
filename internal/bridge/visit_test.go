@@ -230,12 +230,18 @@ func TestOtherProjectLoadsInTheBackground(t *testing.T) {
 		c.Check(answer(t, client, "go_native", slow), qt.Contains, "PARTIAL ANSWER")
 		c.Check(time.Since(start), qt.Equals, partialWait)
 		c.Check(answer(t, client, "go_file_context", slow), qt.Contains, "still loading")
-		c.Check(answer(t, client, "go_file_context", map[string]any{"file": filepath.Join(roots[2], "x.go")}), qt.Contains, "could not be loaded")
+		wrong := map[string]any{"file": filepath.Join(roots[2], "x.go")}
+		c.Check(answer(t, client, "go_file_context", wrong), qt.Contains, "could not be loaded")
 		// The project of the session does not suffer.
 		c.Check(answer(t, client, "go_search", map[string]any{"query": "x"}), qt.Equals, `main {"query":"x"}`)
 		c.Check(attachmentStatus(t, client, false).Root, qt.Equals, roots[0])
 		time.Sleep(time.Minute)
 		c.Check(answer(t, client, "go_file_context", slow), qt.Contains, "slow {")
+		// After a failure, the directory can belong to another registration.
+		router.mu.Lock()
+		router.shared = map[string]string{roots[2]: roots[0]}
+		router.mu.Unlock()
+		c.Check(answer(t, client, "go_file_context", wrong), qt.Contains, "main {")
 	})
 }
 
