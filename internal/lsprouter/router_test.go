@@ -113,6 +113,19 @@ func (e *engine) documents() []string {
 	return list
 }
 
+// asked lists the IDs of the requests about code.
+func (e *engine) asked() []json.RawMessage {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var ids []json.RawMessage
+	for _, m := range e.got {
+		if len(m.ID) > 0 && m.Method != "initialize" {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
 type fakeHost struct {
 	mu      sync.Mutex
 	roots   []string
@@ -145,6 +158,13 @@ func (h *fakeHost) Open(_ context.Context, root string) (net.Conn, *bufio.Reader
 	refusal := h.refuse[root]
 	h.workers.Go(func() { e.serve(refusal) })
 	return ours, bufio.NewReader(ours), nil
+}
+
+// down makes the next attempts to open a session fail.
+func (h *fakeHost) down(root string, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.fail = map[string]error{root: err}
 }
 
 func (h *fakeHost) engine(i int) *engine {
@@ -485,17 +505,123 @@ func TestLostSessionIsReplaced(t *testing.T) {
 		c := qt.New(t)
 		h := &fakeHost{roots: roots}
 		client := start(t, h, roots[0])
+		file, other := filepath.Join(roots[0], "a.go"), filepath.Join(roots[0], "b.go")
+		save(t, file, "one")
+		client.edit("didOpen", file, "one")
+		client.edit("didChange", file, "two")
+		save(t, file, "two")
+		h.engine(0).publish(watch.PathURI(other), 1)
+		hover := fmt.Sprintf(`{"textDocument":{"uri":%q}}`, watch.PathURI(file))
+		client.request(2, "textDocument/hover", hover)
+		client.request(3, "textDocument/hover", hover)
+		client.request(4, "textDocument/hover", hover)
+		synctest.Wait()
+		// A service that stops cancels what is under way.
+		h.engine(0).write(message{ID: h.engine(0).asked()[1], Error: &wireError{Code: codeRequestCancelled, Message: "stopping"}})
+		client.notify("$/cancelRequest", `{"id":4}`)
+		synctest.Wait()
+
+		h.down(roots[0], ErrUnavailable)
+		c.Assert(h.engine(0).conn.Close(), qt.IsNil)
+		synctest.Wait()
+		client.edit("didOpen", other, "three")
+		time.Sleep(5 * time.Second)
+		c.Assert(client.diagnosed(), qt.DeepEquals, []string{"b.go: m1"})
+		h.down(roots[0], nil)
+		time.Sleep(retryDelay)
+		synctest.Wait()
+		// The error in b.go is taken back, the new session tells what is left.
+		c.Assert(client.diagnosed(), qt.DeepEquals, []string{"b.go: m1", "b.go: "})
+		e := h.engine(1)
+		c.Assert(e.documents(), qt.DeepEquals, []string{"Open 1 two", "Save 0", "Open 1 three", "Save 0"})
+		c.Assert(client.answer(2)+client.answer(3), qt.Equals, "nonenone")
+		c.Assert(e.asked(), qt.HasLen, 2)
+		for _, id := range e.asked() {
+			e.write(message{ID: id, Result: json.RawMessage(`"text"`)})
+		}
+		c.Assert(client.answer(2)+client.answer(3), qt.Equals, `"text""text"`)
+		c.Assert(client.answer(4), qt.Equals, "error: the client canceled the request")
+		client.closed()
+	})
+}
+
+func TestUnreachableServiceIsReported(t *testing.T) {
+	t.Parallel()
+	roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		h := &fakeHost{roots: roots}
+		h.down(roots[0], errors.Join(ErrUnavailable, errors.New("dial")))
+		client := start(t, h, roots[0])
+		file := filepath.Join(roots[0], "a.go")
+		save(t, file, "one")
+		client.edit("didOpen", file, "one")
+		time.Sleep(holdTime - time.Second)
+		c.Assert(client.diagnosed(), qt.HasLen, 0)
+		time.Sleep(2 * time.Second)
+		c.Assert(client.diagnosed(), qt.DeepEquals, []string{"a.go: goplsd does not check this project: " + ErrUnavailable.Error()})
+		client.closed()
+	})
+}
+
+// A project that ends the service must not do it forever.
+func TestRepeatedLossIsReported(t *testing.T) {
+	t.Parallel()
+	roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		h := &fakeHost{roots: roots}
+		client := start(t, h, roots[0])
 		file := filepath.Join(roots[0], "a.go")
 		save(t, file, "one")
 		client.edit("didOpen", file, "one")
 		client.request(2, "textDocument/hover", fmt.Sprintf(`{"textDocument":{"uri":%q}}`, watch.PathURI(file)))
-		c.Assert(client.answer(2), qt.Equals, "none")
+		for i := range maxLosses {
+			synctest.Wait()
+			c.Assert(h.engine(i).conn.Close(), qt.IsNil)
+		}
+		c.Assert(client.answer(2), qt.Equals, "error: "+errLost.Error())
+		c.Assert(client.diagnosed(), qt.DeepEquals, []string{"a.go: goplsd does not check this project: " + errLost.Error()})
+		c.Assert(h.opened(), qt.Equals, maxLosses)
+		client.closed()
+	})
+}
+
+func TestUnusedProjectWaitsForTheNextEvent(t *testing.T) {
+	t.Parallel()
+	roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		h := &fakeHost{roots: roots}
+		client := start(t, h, roots[0])
+		file := filepath.Join(roots[0], "a.go")
+		save(t, file, "one")
+		client.edit("didOpen", file, "one")
+		time.Sleep(lossTime)
 		c.Assert(h.engine(0).conn.Close(), qt.IsNil)
-		c.Assert(client.answer(2), qt.Equals, "error: the Go session ended, repeat the request")
+		time.Sleep(lossTime)
+		c.Assert(h.opened(), qt.Equals, 1)
 		save(t, file, "two")
 		client.edit("didChange", file, "two")
 		c.Assert(h.opened(), qt.Equals, 2)
-		c.Assert(h.engine(1).documents(), qt.DeepEquals, []string{"Open 1 two", "Save 0"})
+		c.Assert(h.engine(1).documents(), qt.DeepEquals, []string{"Open 1 one", "Save 0", "Change 2 two", "Save 0"})
+		client.closed()
+	})
+}
+
+func TestCanceledRequestOfARunningServiceIsAnswered(t *testing.T) {
+	t.Parallel()
+	roots := checkouts(t, "main")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		h := &fakeHost{roots: roots}
+		client := start(t, h, roots[0])
+		client.request(2, "workspace/symbol", `{"query":"x"}`)
+		synctest.Wait()
+		h.engine(0).write(message{ID: h.engine(0).asked()[0], Error: &wireError{Code: codeRequestCancelled, Message: "busy"}})
+		c.Assert(client.answer(2), qt.Equals, "none")
+		time.Sleep(stopGrace + 2*diskInterval)
+		c.Assert(client.answer(2), qt.Equals, "error: "+errGivenUp.Error())
 		client.closed()
 	})
 }

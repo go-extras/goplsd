@@ -42,6 +42,10 @@ const (
 	codeRequestCancelled = -32800
 )
 
+// ErrUnavailable marks an error of a host that could not reach the service. The
+// router tries again for a while, because a service that is updated comes back.
+var ErrUnavailable = errors.New("the goplsd service is restarting or stopped. If this lasts, run goplsd status --json or goplsd daemon start")
+
 // Host finds projects and connects to their editor sessions. Its errors are
 // shown to the client.
 type Host interface {
@@ -76,6 +80,9 @@ type call struct {
 	params  json.RawMessage
 	session *session
 	sent    string // the request ID in the session, once it is sent
+	// givenUp is when the service canceled the request on its own, as it does
+	// when it stops.
+	givenUp time.Time
 }
 
 type failure struct {
@@ -408,7 +415,7 @@ func (r *Router) sessionFor(ctx context.Context, dir string) (*session, string, 
 		locate, cancel := context.WithTimeout(ctx, locateTime)
 		defer cancel()
 		var err error
-		if root, err = r.host.Locate(locate, dir); err != nil {
+		if root, err = r.locate(locate, dir); err != nil {
 			return nil, "", err
 		}
 		r.mu.Lock()
@@ -431,6 +438,24 @@ func (r *Router) sessionFor(ctx context.Context, dir string) (*session, string, 
 	r.sessions[root], r.recent = s, s
 	r.workers.Go(s.run)
 	return s, root, nil
+}
+
+func (r *Router) locate(ctx context.Context, dir string) (string, error) {
+	for started := time.Now(); ; {
+		root, err := r.host.Locate(ctx, dir)
+		if !errors.Is(err, ErrUnavailable) || time.Since(started) >= holdTime || !pause(ctx, retryDelay) {
+			return root, err
+		}
+	}
+}
+
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }
 
 // markerDir is the nearest directory that can start another project. All
@@ -565,9 +590,8 @@ func (r *Router) cancel(ctx context.Context, raw json.RawMessage) error {
 	if c == nil {
 		return nil
 	}
-	if sent != "" && c.session.cancelRequest(ctx, sent) != nil {
-		// Its reader sees the broken connection too and ends the session.
-		c.session.cancel()
+	if sent != "" {
+		c.session.cancelRequest(ctx, sent)
 	}
 	return r.finish(c, nil, &wireError{Code: codeRequestCancelled, Message: "the client canceled the request"})
 }
@@ -633,6 +657,9 @@ func (r *Router) ready(root string) error {
 
 func explain(err error) string {
 	text := err.Error()
+	if errors.Is(err, ErrUnavailable) {
+		return ErrUnavailable.Error()
+	}
 	if known := failureOf(err); known.Code != "" {
 		text = known.Message + ". " + contract.Remediation(known.Code)
 	}
