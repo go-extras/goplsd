@@ -44,11 +44,6 @@ type Resolver struct {
 	profileEvidenceMisses atomic.Uint64
 }
 
-type gitEvidenceCacheEntry struct {
-	ready chan struct{}
-	proof *gitEvidence
-}
-
 type profileEvidenceCacheEntry struct {
 	ready  chan struct{}
 	result profileResolution

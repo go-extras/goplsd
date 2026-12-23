@@ -5,6 +5,7 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -25,9 +26,12 @@ import (
 const (
 	gitMetadataLimit = 64 << 10
 	gitConfigLimit   = 256 << 10
-	gitWorktreeLimit = 128
+	gitWorktreeLimit = 1024
 	gitEvidenceLimit = 128
 	gitModTimeCutoff = 2 * time.Second
+	// A layout without a proof is examined again after this time. Each
+	// examination starts Git, so it must not be part of every request.
+	gitRefusalPeriod = time.Minute
 )
 
 // gitEvidence is an immutable proof that the narrow in-process worktree reader
@@ -35,6 +39,7 @@ const (
 // attachment. Unsupported layouts and any changed proof use Git again.
 type gitEvidence struct {
 	projectID      string
+	registeredRoot string // In the primary checkout, often its root directory.
 	repositoryRoot string
 	common         string
 	config         []gitFileProof
@@ -44,6 +49,12 @@ type gitEvidence struct {
 	systemGit      os.FileInfo
 	mu             sync.RWMutex
 	bindings       map[string]*gitBindingProof
+}
+
+type gitEvidenceCacheEntry struct {
+	ready   chan struct{}
+	proof   *gitEvidence
+	refused time.Time // When a layout without a proof was last examined.
 }
 
 type gitBindingProof struct {
@@ -110,9 +121,9 @@ func (r *Resolver) cachedGitEvidence(ctx context.Context, key string, capture fu
 			r.gitEvidenceMu.Unlock()
 			proof := capture()
 			r.gitEvidenceMu.Lock()
-			entry.proof = proof
+			entry.proof, entry.refused = proof, time.Now()
 			close(entry.ready)
-			if proof == nil {
+			if proof == nil && ctx.Err() != nil {
 				delete(r.gitEvidence, key)
 			}
 			r.gitEvidenceMu.Unlock()
@@ -128,6 +139,9 @@ func (r *Resolver) cachedGitEvidence(ctx context.Context, key string, capture fu
 		if entry.proof != nil && entry.proof.configMatches(ctx) {
 			return entry.proof
 		}
+		if entry.proof == nil && time.Since(entry.refused) < gitRefusalPeriod {
+			return nil
+		}
 		r.gitEvidenceMu.Lock()
 		if r.gitEvidence[key] == entry {
 			delete(r.gitEvidence, key)
@@ -142,7 +156,7 @@ func (r *Resolver) cachedGitCheckouts(ctx context.Context, p project.Project, ta
 
 func (r *Resolver) cachedGitContaining(ctx context.Context, p project.Project, target string) ([]Checkout, bool) {
 	e := r.lookupGitEvidence(ctx, p)
-	if e == nil || p.ID != e.projectID || p.ResolvedRoot != e.repositoryRoot || !e.configMatches(ctx) {
+	if e == nil || p.ID != e.projectID || p.ResolvedRoot != e.registeredRoot || !e.configMatches(ctx) {
 		return nil, false
 	}
 	scope := checkoutScope{target: target}
@@ -176,9 +190,9 @@ func (r *Resolver) lookupGitEvidence(ctx context.Context, p project.Project) *gi
 }
 
 func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Project, target string, expected []Checkout, environment map[string]string, git string) *gitEvidence {
-	repositoryRoot := p.ResolvedRoot
-	common := filepath.Join(repositoryRoot, ".git")
-	if !ownedDirectory(repositoryRoot) || !ownedDirectory(common) {
+	common, ok := commonGitDirectory(expected, target)
+	repositoryRoot := filepath.Dir(common)
+	if !ok || !Contains(repositoryRoot, p.ResolvedRoot) || !ownedDirectory(repositoryRoot) || !ownedDirectory(common) {
 		return nil
 	}
 	var systemGit os.FileInfo
@@ -194,7 +208,7 @@ func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Pro
 	if err != nil {
 		return nil
 	}
-	origins, ok := gitConfigOrigins(repositoryRoot, before)
+	origins, ok := gitConfigOrigins(repositoryRoot, environment["HOME"], before)
 	if !ok {
 		return nil
 	}
@@ -211,11 +225,15 @@ func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Pro
 	if runtime.GOOS == "linux" && execPath != "/usr/lib/git-core" && execPath != "/usr/libexec/git-core" {
 		return nil
 	}
-	proof := &gitEvidence{gitPath: environment["PATH"], systemGit: systemGit, projectID: p.ID, repositoryRoot: repositoryRoot, common: common,
+	proof := &gitEvidence{gitPath: environment["PATH"], systemGit: systemGit, projectID: p.ID, registeredRoot: p.ResolvedRoot, repositoryRoot: repositoryRoot, common: common,
 		bindings: make(map[string]*gitBindingProof)}
 	proof.config, proof.absent, ok = captureGitConfigProofs(ctx, environment["HOME"], common, execPath, origins)
 	if !ok {
 		return nil
+	}
+	// Git looks for the repository from the registered directory upward.
+	for directory := p.ResolvedRoot; directory != repositoryRoot; directory = filepath.Dir(directory) {
+		proof.absent = append(proof.absent, filepath.Join(directory, ".git"))
 	}
 	if runtime.GOOS == "darwin" {
 		proof.xcodeSelection, ok = captureGitLink("/var/db/xcode_select_link")
@@ -244,8 +262,23 @@ func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Pro
 	return proof
 }
 
+// commonGitDirectory returns the Git directory that the selected checkout
+// shares with the primary one. It only knows the ordinary layout, in which the
+// primary checkout holds it as ".git".
+func commonGitDirectory(checkouts []Checkout, target string) (string, bool) {
+	selected := deepestCheckout(checkouts, target)
+	if selected == nil {
+		return "", false
+	}
+	common := selected.GitDirectory
+	if registry := filepath.Dir(common); filepath.Base(registry) == "worktrees" {
+		common = filepath.Dir(registry)
+	}
+	return common, filepath.IsAbs(common) && filepath.Base(common) == ".git"
+}
+
 func (e *gitEvidence) checkouts(ctx context.Context, p project.Project, target string) ([]Checkout, bool) {
-	if e == nil || p.ID != e.projectID || p.ResolvedRoot != e.repositoryRoot || !e.configMatches(ctx) {
+	if e == nil || p.ID != e.projectID || p.ResolvedRoot != e.registeredRoot || !e.configMatches(ctx) {
 		return nil, false
 	}
 	e.mu.RLock()
@@ -255,7 +288,13 @@ func (e *gitEvidence) checkouts(ctx context.Context, p project.Project, target s
 		if checkouts, ok := binding.matches(ctx, p, e.common); ok && e.configMatches(ctx) {
 			return checkouts, true
 		}
-		return nil, false
+		// A branch was switched, or an agent added or removed a worktree.
+		// Read the metadata again, as for a target without a binding.
+		e.mu.Lock()
+		if e.bindings[target] == binding {
+			delete(e.bindings, target)
+		}
+		e.mu.Unlock()
 	}
 	scope := checkoutScope{target: target, includeNested: true}
 	first, ok := e.project(ctx, p, scope)
@@ -321,7 +360,10 @@ func (e *gitEvidence) forgetRemovedBindings() {
 	}
 }
 
-func gitConfigOrigins(directory string, data []byte) ([]string, bool) {
+// gitConfigOrigins returns the files that a listing of the configuration comes
+// from. It adds the files that a user's or the system's configuration includes,
+// because Git also reads one of those that appears or changes later.
+func gitConfigOrigins(directory, home string, data []byte) ([]string, bool) {
 	fields := bytes.Split(data, []byte{0})
 	if len(fields) < 4 || len(fields[len(fields)-1]) != 0 || (len(fields)-1)%3 != 0 {
 		return nil, false
@@ -333,14 +375,6 @@ func gitConfigOrigins(directory string, data []byte) ([]string, bool) {
 		if !found || len(key) == 0 || scope == "command" || !strings.HasPrefix(origin, "file:") {
 			return nil, false
 		}
-		name := strings.ToLower(string(key))
-		switch {
-		case strings.HasPrefix(name, "include."), strings.HasPrefix(name, "includeif."),
-			name == "core.worktree", name == "extensions.worktreeconfig":
-			return nil, false
-		case name == "core.bare" && !strings.EqualFold(string(value), "false"):
-			return nil, false
-		}
 		path := strings.TrimPrefix(origin, "file:")
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(directory, path)
@@ -350,9 +384,40 @@ func gitConfigOrigins(directory string, data []byte) ([]string, bool) {
 			return nil, false
 		}
 		origins = append(origins, path)
+		name := strings.ToLower(string(key))
+		switch {
+		// Git takes the layout of a repository from its own file. An include
+		// in a user's or the system's file, for example one with another
+		// identity for some directories, cannot change it. With
+		// extensions.worktreeConfig a config.worktree file can, and its
+		// absence is part of the proof.
+		case strings.HasPrefix(name, "include.") || strings.HasPrefix(name, "includeif."):
+			included, ok := gitIncludePath(filepath.Dir(path), home, string(value))
+			if !ok || scope != "global" && scope != "system" {
+				return nil, false
+			}
+			origins = append(origins, included)
+		case name == "core.worktree",
+			name == "core.bare" && !strings.EqualFold(string(value), "false"):
+			return nil, false
+		}
 	}
 	slices.Sort(origins)
 	return slices.Compact(origins), true
+}
+
+// gitIncludePath resolves the path of an include as Git does. It does not know
+// the home directories of other users and the prefix of the Git installation.
+func gitIncludePath(directory, home, path string) (string, bool) {
+	switch relative, inHome := strings.CutPrefix(path, "~/"); {
+	case inHome && filepath.IsAbs(home):
+		path = filepath.Join(home, relative)
+	case path == "" || inHome || strings.HasPrefix(path, "~") || strings.HasPrefix(path, "%("):
+		return "", false
+	case !filepath.IsAbs(path):
+		path = filepath.Join(directory, path)
+	}
+	return filepath.Clean(path), true
 }
 
 func captureGitConfigProofs(ctx context.Context, home, common, execPath string, origins []string) ([]gitFileProof, []string, bool) {
@@ -442,6 +507,9 @@ func captureGitBindingProof(ctx context.Context, common, target string, checkout
 	}
 	proof.absent = append(proof.absent, filepath.Join(common, "config.worktree"), filepath.Join(common, "commondir"))
 	for _, checkout := range proof.checkouts {
+		if checkout.GitDirectory == "" {
+			continue // The topology proof covers the path of a boundary.
+		}
 		if checkout.GitDirectory == common {
 			if !addDirectory(filepath.Join(checkout.Root, ".git")) {
 				return nil, false
@@ -454,7 +522,7 @@ func captureGitBindingProof(ctx context.Context, common, target string, checkout
 			!addFile(filepath.Join(checkout.Root, ".git")) {
 			return nil, false
 		}
-		proof.absent = append(proof.absent, filepath.Join(admin, "locked"), filepath.Join(admin, "config.worktree"))
+		proof.absent = append(proof.absent, filepath.Join(admin, "config.worktree"))
 	}
 	topology, ok := captureGitTopology(ctx, common)
 	if !ok {
@@ -515,7 +583,7 @@ func (p gitBindingProof) matches(ctx context.Context, registration project.Proje
 	current := make([]Checkout, len(p.checkouts))
 	for i, checkout := range p.checkouts {
 		physical, err := physicalCheckout(registration.ID, checkout, common)
-		if err != nil || !physical.Available {
+		if err != nil || checkout.GitDirectory != "" && !physical.Available {
 			return nil, false
 		}
 		current[i] = physical
@@ -632,6 +700,19 @@ func readGitFile(ctx context.Context, path string, limit int64) ([]byte, bool) {
 	return data, errors.Join(err, directory.Close()) == nil
 }
 
+// validGitHead reports whether the content of a HEAD file names a branch or a
+// commit. Git rejects a repository with another content.
+func validGitHead(content string) bool {
+	content = strings.TrimSuffix(content, "\n")
+	if name, branch := strings.CutPrefix(content, "ref: refs/"); branch {
+		return name != "" && !strings.ContainsFunc(name, func(r rune) bool {
+			return r <= ' ' || r == 0x7f || strings.ContainsRune(`~^:?*[\`, r)
+		})
+	}
+	_, err := hex.DecodeString(content)
+	return err == nil && (len(content) == 40 || len(content) == 64)
+}
+
 func gitPathAbsent(path string) bool {
 	_, err := os.Lstat(path)
 	return errors.Is(err, os.ErrNotExist)
@@ -643,7 +724,7 @@ func (e *gitEvidence) project(ctx context.Context, p project.Project, scope chec
 	if err != nil || !primary.IsDir() || !ownedDirectory(root) || !ownedDirectory(common) || ctx.Err() != nil {
 		return nil, false
 	}
-	if _, ok := readGitMetadata(ctx, filepath.Join(common, "HEAD")); !ok ||
+	if head, ok := readGitMetadata(ctx, filepath.Join(common, "HEAD")); !ok || !validGitHead(head) ||
 		!ownedDirectory(filepath.Join(common, "objects")) || !ownedDirectory(filepath.Join(common, "refs")) ||
 		!gitPathAbsent(filepath.Join(common, "config.worktree")) || !gitPathAbsent(filepath.Join(common, "commondir")) {
 		return nil, false
@@ -673,11 +754,7 @@ func (e *gitEvidence) project(ctx context.Context, p project.Project, scope chec
 			return nil, false
 		}
 		admin := filepath.Join(registry, name.Name())
-		if !ownedDirectory(admin) || !gitPathAbsent(filepath.Join(admin, "locked")) ||
-			!gitPathAbsent(filepath.Join(admin, "config.worktree")) {
-			return nil, false
-		}
-		if _, ok := readGitMetadata(ctx, filepath.Join(admin, "HEAD")); !ok {
+		if !ownedDirectory(admin) {
 			return nil, false
 		}
 		commondir, ok := readGitMetadata(ctx, filepath.Join(admin, "commondir"))
@@ -692,18 +769,33 @@ func (e *gitEvidence) project(ctx context.Context, p project.Project, scope chec
 		if !filepath.IsAbs(marker) || filepath.Clean(marker) != marker || filepath.Base(marker) != ".git" {
 			return nil, false
 		}
-		link, ok := readGitMetadata(ctx, marker)
-		if !ok || link != "gitdir: "+admin+"\n" {
-			return nil, false
-		}
 		worktree := filepath.Dir(marker)
-		physical, err := filepath.EvalSymlinks(worktree)
-		if err != nil || physical != worktree || !ownedDirectory(worktree) {
+		// The scope compares paths. A record that reaches its worktree through
+		// a link would hide that a target is inside this worktree. A record of
+		// a deleted worktree contains no target.
+		if physical, err := filepath.EvalSymlinks(worktree); err == nil && physical != worktree || err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, false
 		}
 		all = append(all, Checkout{Root: worktree, OriginalRoot: worktree, GitDirectory: admin})
 	}
 	return e.finishProjection(ctx, p, scope, primary, opened, all)
+}
+
+// linkedCheckout reports whether a worktree and its record in the common
+// directory name each other. Other checkouts, such as one whose directory was
+// deleted without "git worktree prune", do not concern a scope that has them
+// only as boundaries or not at all.
+func linkedCheckout(ctx context.Context, checkout Checkout) bool {
+	worktree, admin := checkout.OriginalRoot, checkout.GitDirectory
+	if head, ok := readGitMetadata(ctx, filepath.Join(admin, "HEAD")); !ok || !validGitHead(head) || !gitPathAbsent(filepath.Join(admin, "config.worktree")) {
+		return false
+	}
+	link, ok := readGitMetadata(ctx, filepath.Join(worktree, ".git"))
+	if !ok || link != "gitdir: "+admin+"\n" {
+		return false
+	}
+	physical, err := filepath.EvalSymlinks(worktree)
+	return err == nil && physical == worktree && ownedDirectory(worktree)
 }
 
 func (e *gitEvidence) finishProjection(ctx context.Context, p project.Project, scope checkoutScope, primary, registry os.FileInfo, all []Checkout) ([]Checkout, bool) {
@@ -723,9 +815,21 @@ func (e *gitEvidence) finishProjection(ctx context.Context, p project.Project, s
 	if err != nil {
 		return nil, false
 	}
+	var selected *Checkout
+	if scope.includeNested {
+		if found := deepestCheckout(scoped, scope.target); found != nil {
+			selected = new(*found)
+		}
+	}
 	for i, checkout := range scoped {
+		boundary := scope.boundary(selected, checkout)
+		if boundary {
+			checkout.GitDirectory = ""
+		} else if checkout.GitDirectory != e.common && !linkedCheckout(ctx, checkout) {
+			return nil, false
+		}
 		physical, err := physicalCheckout(p.ID, checkout, e.common)
-		if err != nil || !physical.Available {
+		if err != nil || !boundary && !physical.Available {
 			return nil, false
 		}
 		scoped[i] = physical

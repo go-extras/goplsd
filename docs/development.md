@@ -3396,21 +3396,51 @@ file in the recent modification window takes the ordinary filtered traversal.
 Workspace resolution writes gopls's default `directoryFilters`,
 `-**/node_modules` (`workspace.DefaultDirectoryFilters`), when neither the
 registration nor the profile sets a list, and appends nested checkout
-exclusions after it. gopls and the inventory read the same list. Filters that
+exclusions after it. gopls reads the whole list. `contextSpec` keeps the nested
+checkouts out of the inventory's list, which has them as excluded roots. Filters
+that
 each exclude one literal name at any depth (`-**/name`) keep the proofs of an
 unfiltered scope: parallel reuse, APFS bulk subtree proofs and deferred
 subtrees, the equivalent-worktree seed, and indexed change hints. An earlier
-inventory never holds such a name below the filter root, so a proof that lists
-one fails and the ordinary walk applies the filter. A checkout without
-`node_modules` keeps its unfiltered behavior; one with it takes the ordinary
-walk when a proof meets it. Change hints drop events below an excluded name.
+inventory never holds such a name below the filter root. A proof that lists a
+name without an entry asks `reuseManifest.skips` whether the ordinary walk would
+pass over it, because of a name filter or an excluded root. An installed
+`node_modules` or a nested worktree therefore costs a proof nothing. The
+equivalent-worktree seed still requires a scope without excluded roots. Change
+hints drop events below an excluded name or root.
 The scanner matches these filters by path component instead of a regular
 expression. The saved-file index still selects packages as for any filter: it
 lists with `-e` and drops packages in unobserved directories, because `./...`
-matches Go packages below `node_modules`. `TestNameFiltersKeepUnchangedProofs` and
+matches Go packages below `node_modules`. `TestNameFiltersKeepUnchangedProofs`,
+`TestExcludedWorktreesKeepUnchangedProofs` and
 `TestNameFiltersSkipLinksBelowExcludedNames` cover the proofs and pnpm-style
 links; `TestEditorInventoryExcludesNodeModulesByDefault` covers the editor
 path, including the inventory refusal that answers `initialize`.
+
+The scan stops at directories that the Go command does not use
+(`internal/watch/left_out.go`): names that begin with a dot, and other
+checkouts. The snapshot keeps one entry for such a directory, with a fixed
+digest and no identity, and the list `notListed`. The proofs of an unchanged
+tree treat it as a leaf and check only that the name is still a directory.
+`checkoutsStillNested` also looks for the Git metadata of a nested checkout,
+because its removal changes the reason and not the parent. After the walk,
+`listEmbedded` reads the Go sources above these directories, except those that
+the previous snapshot has settled, and lists the hidden directories that a
+`//go:embed` pattern can select. A nested checkout stays out: the Go command
+does not embed files of another module, and a linked worktree holds another
+version of the same files. The list `hidden` has the hidden directories with a
+listing. An edit that can change either list takes no shortcut, and the
+directories above a listed hidden one are walked in every ordinary scan. A
+directory with a listing that gets a `.git` entry stays listed until its names
+change. The Linux event source of an editor session does not watch embedded
+hidden directories; a change there is found by the next poll or request.
+
+A file over 1 MiB with a name that `GoInputName` does not know is recorded with
+a digest of its size. `Fingerprint.MatchesContent` compares only the size of
+such an entry. `TestLeftOutDirectoriesInLaterScans` compares each way to take
+a snapshot with a new scan after a series of changes. When a scan exceeds its
+budget, `largestDirectories` counts the checkout again for up to two seconds to
+name the directories in the message.
 
 On macOS, a single unfiltered indexed checkout can repair its inventory
 after a save. On the first mismatch, one worker can hash a regular Go file

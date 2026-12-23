@@ -42,10 +42,7 @@ func EmbeddedInputChanged(ctx context.Context, options Options, previous, curren
 	}
 	var sources []string
 	for sourcePath, entry := range current.Entries {
-		name := filepath.Base(sourcePath)
-		// A header proof exists only for a file that does not import embed.
-		if entry.Mode.IsRegular() && entry.HeaderBytes == 0 && filepath.Ext(name) == ".go" && !hiddenGoName(name) &&
-			enclosing[filepath.Dir(sourcePath)] {
+		if embedSource(sourcePath, entry) && enclosing[filepath.Dir(sourcePath)] {
 			sources = append(sources, sourcePath)
 		}
 	}
@@ -66,19 +63,9 @@ func EmbeddedInputChanged(ctx context.Context, options Options, previous, curren
 		if ctx.Err() != nil {
 			return true
 		}
-		var data []byte
-		if _, linked := current.LinkedFile(sourcePath); linked {
-			source, err := readLinkedSource(ctx, current, sourcePath, options.MaxBytes)
-			if err != nil {
-				return true
-			}
-			data = source.Data
-		} else {
-			source, err := reader.read(sourcePath, options.MaxBytes)
-			if err != nil {
-				return true
-			}
-			data = source.Data
+		data, err := savedGoSource(ctx, options, current, reader, sourcePath)
+		if err != nil {
+			return true
 		}
 		patterns, ok := embedPatterns(data)
 		if ok && len(patterns) == 0 {

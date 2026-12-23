@@ -191,6 +191,9 @@ func (v *View) warnProjects(s *status) {
 			w.Title = p.Name + " has too many files to analyze"
 			w.Detail = fmt.Sprintf("The scan stopped after more than %s files or %s, which are the limits for one workspace. A saved-file index also counts the packages it depends on.",
 				number(uint64(max(limits.MaxFiles, 0))), mebibytes(uint64(max(limits.MaxInventoryBytes, 0))))
+			if largest := (contract.Failure{Message: p.Failure.Message}).LargestDirectories(); largest != "" {
+				w.Detail += " The largest directories are " + largest + "."
+			}
 			w.Action = filterAdvice + "goplsd serve --max-files or --max-inventory-bytes."
 		}
 		v.warn(w)

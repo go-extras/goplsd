@@ -62,7 +62,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 			if raw, exists := args[selector]; !exists || json.Unmarshal(raw, &file) != nil || file == nil || *file == "" && name == "go_call_hierarchy" {
 				continue
 			}
-			resolved, err := v.target(*file, name == "go_rename_symbol")
+			resolved, err := v.argument(*file, name == "go_rename_symbol")
 			if err != nil {
 				return nil, err
 			}
@@ -85,7 +85,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 			}
 			resolved := make([]string, len(files))
 			for index, file := range files {
-				resolved[index], err = v.target(*file, false)
+				resolved[index], err = v.argument(*file, false)
 				if err != nil {
 					return nil, err
 				}
@@ -107,7 +107,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 					return nil, err
 				}
 			}
-			directory, err = v.target(directory, false)
+			directory, err = v.argument(directory, false)
 			if err != nil {
 				return nil, err
 			}
@@ -130,7 +130,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 				if err != nil {
 					return nil, err
 				}
-				path, err = v.target(path, false)
+				path, err = v.argument(path, false)
 				if err != nil {
 					return nil, err
 				}
@@ -153,6 +153,16 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 		return nil, v.failure(contract.CodeResourceExhausted, nil)
 	}
 	return prepared, nil
+}
+
+// argument also refuses a path that the inventory leaves out: an answer about it
+// could be older than the file on disk.
+func (v *validator) argument(path string, edit bool) (string, error) {
+	resolved, err := v.target(path, edit)
+	if err != nil {
+		return "", err
+	}
+	return resolved, v.listed(path, resolved)
 }
 
 // This compatibility spelling is confined to selectors that pinned gopls

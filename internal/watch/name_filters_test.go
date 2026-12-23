@@ -106,7 +106,7 @@ func TestUnfilteredProofsAcceptOnlyNameExclusions(t *testing.T) {
 // an install into node_modules wakes no background scan.
 func TestHintScopeIgnoresExcludedNames(t *testing.T) {
 	root := filepath.Join(string(filepath.Separator), "checkout")
-	scope := hintScope{root: root, excluded: []string{"node_modules"}}
+	scope := hintScope{root: root, excluded: []string{"node_modules"}, notListed: []string{filepath.Join(root, "worktree")}}
 	for _, test := range []struct {
 		path string
 		want bool
@@ -117,14 +117,16 @@ func TestHintScopeIgnoresExcludedNames(t *testing.T) {
 		{filepath.Join(root, "node_modules"), false},
 		{filepath.Join(root, "web", "node_modules", "dep", "index.js"), false},
 		{filepath.Join(root, ".git", "index"), false},
+		{filepath.Join(root, "worktree", "main.go"), false},
+		{filepath.Join(root, "worktree-notes", "main.go"), true},
 		{filepath.Join(string(filepath.Separator), "other", "main.go"), false},
 	} {
 		qt.New(t).Check(scope.includes(test.path), qt.Equals, test.want, qt.Commentf("%s", test.path))
 	}
 }
 
-// Indexed contexts use change hints. A name filter keeps them; other filters
-// and excluded roots still make them unavailable.
+// Indexed contexts use change hints. Name filters and excluded roots keep them;
+// other filters still make them unavailable.
 func TestCheckoutHintsAcceptNameFilters(t *testing.T) {
 	c := qt.New(t)
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -133,6 +135,7 @@ func TestCheckoutHintsAcceptNameFilters(t *testing.T) {
 	options := testOptions(root)
 	options.FilterRoot = root
 	options.Filters = nodeModulesFilters
+	options.ExcludedRoots = []string{filepath.Join(root, "worktree")}
 	pinned, err := Pin(options)
 	c.Assert(err, qt.IsNil)
 	snapshot, err := Scan(t.Context(), pinned)

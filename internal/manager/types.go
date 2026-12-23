@@ -5,6 +5,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -291,4 +292,24 @@ type Status struct {
 	IndexedCohortWaits    uint64            `json:"indexedCohortWaits"`
 	IndexedCohortJoins    uint64            `json:"indexedCohortJoins"`
 	IndexedCohortTimeouts uint64            `json:"indexedCohortTimeouts"`
+}
+
+// WithoutPaths returns the status for a report that must not contain names
+// from a checkout.
+func (s Status) WithoutPaths() Status {
+	clean := func(failure *contract.Failure) *contract.Failure {
+		if failure == nil {
+			return nil
+		}
+		without := failure.WithoutPaths()
+		return &without
+	}
+	s.Contexts, s.Projects = slices.Clone(s.Contexts), slices.Clone(s.Projects)
+	for i := range s.Contexts {
+		s.Contexts[i].Failure, s.Contexts[i].LastFailure = clean(s.Contexts[i].Failure), clean(s.Contexts[i].LastFailure)
+	}
+	for i := range s.Projects {
+		s.Projects[i].LastFailure = clean(s.Projects[i].LastFailure)
+	}
+	return s
 }

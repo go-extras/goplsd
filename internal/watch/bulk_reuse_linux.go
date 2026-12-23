@@ -35,7 +35,7 @@ type linuxSubtree struct {
 func (proof *bulkDirectoryProof) openVerifiedDeepChild(ctx context.Context, parent *os.Root, name string, mode fs.FileMode,
 	tree *reuseManifest, entries map[string]Fingerprint, index int, cutoff time.Time,
 ) (*os.File, fs.FileInfo) {
-	if tree == nil || !tree.subtrees || tree.nodes[index].alias || !mode.IsDir() || ctx.Err() != nil || proof.failed[index] {
+	if tree == nil || !tree.subtrees || tree.nodes[index].alias || tree.nodes[index].notListed || !mode.IsDir() || ctx.Err() != nil || proof.failed[index] {
 		return nil, nil
 	}
 	stream, err := parent.OpenFile(name, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
@@ -82,7 +82,7 @@ func (walk *linuxSubtree) verifyDirectory(ctx context.Context, fd, index, parent
 	entry := walk.entries[node.path]
 	var opened unix.Statx_t
 	if ctx.Err() != nil || !readSubtreeStat(fd, "", &opened) || uint32(opened.Mode) != unix.S_IFDIR|bulkFileMode(entry.Mode) ||
-		linuxDirectoryIdentity(&opened) != entry.DirectoryIdentity || !walk.members(ctx, fd, node) {
+		linuxDirectoryIdentity(&opened) != entry.DirectoryIdentity || !walk.members(ctx, fd, index) {
 		return false
 	}
 	for child := node.firstChild; child >= 0; child = walk.manifest.nodes[child].nextSibling {
@@ -102,7 +102,8 @@ func sameSubtreeDirectory(a, b *unix.Statx_t) bool {
 // Compare every directory entry, including previously empty directories.
 // The manifest links siblings in lexical order. The scratch space can be
 // reused by a child as soon as its parent has compared all its names.
-func (walk *linuxSubtree) members(ctx context.Context, fd int, node reuseManifestNode) bool {
+func (walk *linuxSubtree) members(ctx context.Context, fd, index int) bool {
+	node := walk.manifest.nodes[index]
 	if walk.page == nil {
 		walk.page = make([]byte, 16<<10)
 	}
@@ -116,7 +117,7 @@ func (walk *linuxSubtree) members(ctx context.Context, fd int, node reuseManifes
 			break
 		}
 		used, _, names := unix.ParseDirent(walk.page[:n], -1, walk.names)
-		if used != n || len(names) > int(node.childCount)+1 {
+		if used != n || len(names) > int(node.childCount)+1+walk.manifest.skippable() {
 			return false
 		}
 		walk.names = names
@@ -127,14 +128,16 @@ func (walk *linuxSubtree) members(ctx context.Context, fd int, node reuseManifes
 		if name == ".git" {
 			continue
 		}
-		if child < 0 {
+		if child >= 0 {
+			expected := walk.manifest.nodes[child]
+			if name == expected.path[expected.nameOffset:] {
+				child = expected.nextSibling
+				continue
+			}
+		}
+		if !walk.manifest.skips(index, name) {
 			return false
 		}
-		expected := walk.manifest.nodes[child]
-		if name != expected.path[expected.nameOffset:] {
-			return false
-		}
-		child = expected.nextSibling
 	}
 	return child < 0
 }
@@ -144,6 +147,10 @@ func (walk *linuxSubtree) child(ctx context.Context, parent, index int) bool {
 	name := node.path[node.nameOffset:]
 	if node.directory < 0 {
 		return walk.file(parent, name, walk.entries[node.path])
+	}
+	if node.notListed {
+		var stat unix.Statx_t
+		return readSubtreeStat(parent, name, &stat) && uint32(stat.Mode) == unix.S_IFDIR|bulkFileMode(walk.entries[node.path].Mode)
 	}
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {

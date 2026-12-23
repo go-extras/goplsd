@@ -52,14 +52,15 @@ func (s *scanner) proveRestartShallowFile(parent *os.Root, name, logical, physic
 }
 
 func (s *scanner) addReusedFile(logical string, previous Fingerprint) error {
-	if previous.Size < 0 || previous.Size > s.options.MaxBytes-s.result.Bytes {
+	size := previous.chargedBytes()
+	if size < 0 || size > s.options.MaxBytes-s.result.Bytes {
 		return budgetFailure(nil)
 	}
 	if err := s.add(logical, previous); err != nil {
 		return err
 	}
-	s.result.Bytes += previous.Size
-	reused := previous.Size
+	s.result.Bytes += size
+	reused := size
 	if previous.HeaderBytes > 0 {
 		reused = int64(previous.HeaderBytes)
 	}

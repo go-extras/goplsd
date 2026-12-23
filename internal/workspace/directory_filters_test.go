@@ -54,10 +54,10 @@ func TestDirectoryFiltersDefaultSurvivesCheckoutBoundaries(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
 	root := repository(t)
-	child := filepath.Join(root, ".worktrees", "feature")
+	child := filepath.Join(root, "worktrees", "feature")
 	gitCommand(t, root, "worktree", "add", "--detach", child, "HEAD")
 	resolved, err := testResolver(t).Resolve(t.Context(), registration(t, root), root, "", "backend")
 	c.Assert(err, qt.IsNil)
 	c.Assert(resolved.ExcludedRoots, qt.DeepEquals, []string{child})
-	c.Assert(string(resolved.Profile.Settings["directoryFilters"]), qt.Equals, `["-**/node_modules","-.worktrees/feature"]`)
+	c.Assert(string(resolved.Profile.Settings["directoryFilters"]), qt.Equals, `["-**/node_modules","-worktrees/feature"]`)
 }

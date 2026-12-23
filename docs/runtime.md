@@ -733,6 +733,24 @@ keep that exclusion. An empty profile list, `"directoryFilters": []`, includes
 same list to the checkout inventory. An editor's own `directoryFilters` can
 narrow the backend's view, but cannot add an excluded directory back.
 
+Most projects need no list. The inventory also leaves out these directories,
+with any filters:
+
+- Directories whose names begin with a dot, such as `.claude` or `.cache`. The
+  Go command skips them in `./...` too.
+- Other checkouts below the selected one: linked Git worktrees, and clones or
+  submodules with their own `go.mod`.
+
+A hidden directory is still listed if a `//go:embed` pattern selects it, and
+both kinds are if a module of the workspace is inside. To list another one, add an
+inclusion that names it or something below it, for example
+`["-**/node_modules", "+.github"]`. An inclusion of its parent is not enough.
+A tool request for a file in a directory that is left out is refused with
+`permission_denied`, because goplsd would not notice when the file changes. Two
+cases are not detected: a package that is imported by a path with an element
+that begins with a dot, and other files of a package in such a directory that
+an editor has open.
+
 An explicit profile overrides captured service inputs. Its explicit target,
 workspace, build flags and analysis settings belong to the keeper. Verified Go
 executable identity and incompatible launcher/cache inputs belong to the process
@@ -767,8 +785,9 @@ uses the full module listing. Both queries keep the same read-only guard.
 The managed runtime uses `fileWatcher: off`; the broker owns watch registrations
 and disk observation. Explicitly enabling gopls's server-side watcher is rejected
 by the qualified policy. See the reproduced lifecycle findings in the patch
-ledger. Parent contexts exclude discovered nested checkouts before initialization;
-a child remains independently selectable despite the parent's filters.
+ledger. Parent contexts exclude discovered nested checkouts before initialization,
+except those in hidden directories, which gopls skips itself. A child remains
+independently selectable despite the parent's filters.
 
 ## Freshness and edit proposals
 
@@ -913,13 +932,17 @@ retired as after any other disconnect.
 
 Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
-Directories excluded by `directoryFilters` are not scanned and do not count.
+Directories excluded by `directoryFilters`, hidden directories and nested
+checkouts are not scanned and do not count. A file over 1 MiB that cannot
+decide what the Go command loads, such as a built program or a video, counts as
+a file but not as bytes. The broker observes it by size and modification time.
 Use `goplsd serve --max-files N` and `--max-inventory-bytes N` to raise the
 limits for a foreground service with larger inventory requirements.
 `goplsd status --json` reports the effective byte limit under
 `manager.limits.maxInventoryBytes`. A context above either limit is refused
-with `resource_exhausted`, and the message names these settings. An editor
-receives it as the error response to `initialize`.
+with `resource_exhausted`. The message names these settings and up to three
+directories that use the most of the limit. A support bundle omits those
+names, except with `--include-paths`. An editor receives it as the error response to `initialize`.
 The `runtime` object of `status --json` describes the broker process's own Go
 runtime: the goroutine count, completed collections, the heap that the last
 collection marked live (`heapLiveBytes`), and the `runtime/metrics` memory

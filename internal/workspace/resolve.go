@@ -56,8 +56,9 @@ func (r *Resolver) Resolve(ctx context.Context, p project.Project, root, profile
 	return r.resolve(ctx, p, root, profileName, backendIdentity, resolveFresh)
 }
 
-// ResolveSession can reuse verified Git and Go command inputs during admission.
-// Each check still resolves the module graph and reads the current declarations.
+// ResolveSession can reuse verified Git inputs, and Go command inputs for a
+// build without cgo and go.work, during admission and in later checks. Each
+// check still resolves the module graph and reads the current declarations.
 func (r *Resolver) ResolveSession(ctx context.Context, p project.Project, root, profileName, backendIdentity string) (Context, error) {
 	return r.resolve(ctx, p, root, profileName, backendIdentity, resolveSession)
 }
@@ -96,7 +97,8 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	retainEvidence := strategy == resolveIndexed
 	sessionInputs := strategy == resolveSession && configured.CGO == "0" && configured.GOWORK == "off"
 	var checkouts []Checkout
-	if (retainEvidence || sessionInputs) && p.Discovery == "git" {
+	reuseGit := strategy != resolveFresh && p.Discovery == "git"
+	if reuseGit {
 		checkouts, _ = r.cachedGitCheckouts(ctx, p, root)
 	}
 	discovered := checkouts == nil
@@ -110,6 +112,9 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	if selected == nil || !selected.Available {
 		return Context{}, failure(contract.CodeUnavailableRoot, nil)
 	}
+	if reuseGit && discovered && selected.GitDirectory != "" {
+		r.captureGitEvidence(ctx, p, root, checkouts)
+	}
 	if !ok {
 		return Context{}, failure(contract.CodeInvalidConfiguration, nil)
 	}
@@ -120,11 +125,8 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	profile, effective, sdk := build.profile, build.effective, build.sdk
 	resolved := Context{ProjectID: p.ID, ProjectRevision: p.Revision, Checkout: *selected, Root: root, Profile: profile,
 		EditRoots: []string{selected.Root}, registrationDigest: configDigest(p.Config), registrationRoot: p.ResolvedRoot}
+	resolved.session = strategy == resolveSession
 	if sessionInputs {
-		resolved.sessionInputs = true
-		if discovered && p.Discovery == "git" && selected.GitDirectory != "" {
-			r.captureGitEvidence(ctx, p, root, checkouts)
-		}
 		// Native sessions have no index manager to observe declarations.
 		// Never give them the indexed binding's revalidation shortcut.
 		sdk = nil
@@ -399,19 +401,17 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		filters = append(filters, DefaultDirectoryFilters()...)
 	}
 	for _, checkout := range checkouts {
-		if checkout.ID != selected.ID && Contains(selected.Root, checkout.Root) && checkout.Root != selected.Root {
-			for _, source := range resolved.SourceRoots {
-				if Contains(checkout.Root, source) {
-					return Context{}, failure(contract.CodeInvalidConfiguration, errors.New("workspace source conflicts with an excluded physical checkout"))
-				}
-			}
-			resolved.ExcludedRoots = append(resolved.ExcludedRoots, checkout.Root)
-			if Contains(root, checkout.Root) {
-				relative, err := filepath.Rel(root, checkout.Root)
-				if err == nil {
-					filters = append(filters, "-"+filepath.ToSlash(relative))
-				}
-			}
+		if resolved.encloses(checkout) && slices.ContainsFunc(resolved.SourceRoots, func(source string) bool { return Contains(checkout.Root, source) }) {
+			return Context{}, failure(contract.CodeInvalidConfiguration, errors.New("workspace source conflicts with an excluded physical checkout"))
+		}
+	}
+	resolved.ExcludedRoots = resolved.exclusions(checkouts, filters)
+	for _, excluded := range resolved.ExcludedRoots {
+		if !Contains(root, excluded) {
+			continue
+		}
+		if relative, err := filepath.Rel(root, excluded); err == nil {
+			filters = append(filters, "-"+filepath.ToSlash(relative))
 		}
 	}
 	if len(filters) > 0 {
@@ -422,7 +422,6 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 		resolved.Profile.Settings["directoryFilters"] = encoded
 	}
 	resolved.ConfigurationFiles = uniquePaths(resolved.ConfigurationFiles)
-	resolved.ExcludedRoots = uniquePaths(resolved.ExcludedRoots)
 	sort.Slice(resolved.Modules, func(i, j int) bool { return resolved.Modules[i].Directory < resolved.Modules[j].Directory })
 	var revisions []string
 	for _, path := range resolved.ConfigurationFiles {
@@ -477,13 +476,50 @@ func (r *Resolver) resolve(ctx context.Context, p project.Project, root, profile
 	// gopls asks the Go command, so they still need complete resolution.
 	settingsBound := len(configured.Settings) == 0 || (readOnlyModule || readOnlyWorkspace) && onlyDirectoryFilters(configured.Settings)
 	if sdk != nil && (readOnlyModule || vendoredWorkspace || readOnlyWorkspace) &&
-		len(resolved.ExcludedRoots) == 0 && len(config.PermittedEditRoots) == 0 && settingsBound {
+		len(config.PermittedEditRoots) == 0 && settingsBound {
 		resolved.evidence = &resolutionEvidence{owner: r, sdk: *sdk, backend: backendIdentity,
 			projectRoot: p.ResolvedRoot, config: configDigest(config)}
 		resolved.evidence.git = r.captureGitEvidence(ctx, p, root, checkouts)
 	}
 	resolved.ConfigurationFiles = uniquePaths(append(resolved.ConfigurationFiles, auxiliaryPaths...))
 	return resolved, nil
+}
+
+// encloses reports whether another checkout is below the selected one.
+func (c Context) encloses(checkout Checkout) bool {
+	return checkout.ID != c.Checkout.ID && checkout.Root != c.Checkout.Root && Contains(c.Checkout.Root, checkout.Root)
+}
+
+// exclusions returns the nested checkouts that need an exclusion in this
+// context, in a fixed order. Exclusions are part of the context's identity.
+//
+// A checkout needs none in a directory whose name begins with a dot, because
+// the Go command, gopls and the inventory skip such a directory unless an
+// inclusion filter names it. Without this rule, each worktree that a coding
+// agent adds or removes would load the project again.
+func (c Context) exclusions(checkouts []Checkout, filters []string) []string {
+	included := slices.ContainsFunc(filters, func(filter string) bool { return strings.HasPrefix(filter, "+") })
+	var roots []string
+	for _, checkout := range checkouts {
+		if c.encloses(checkout) && (included || !c.hides(checkout.Root)) {
+			roots = append(roots, checkout.Root)
+		}
+	}
+	return uniquePaths(roots)
+}
+
+// hides reports whether a nested path is in a hidden directory, seen from the
+// checkout and from every source root around the path.
+func (c Context) hides(nested string) bool {
+	hidden := func(root string) bool {
+		relative, err := filepath.Rel(root, nested)
+		return err == nil && slices.ContainsFunc(strings.Split(filepath.ToSlash(relative), "/"), func(name string) bool {
+			return strings.HasPrefix(name, ".")
+		})
+	}
+	return hidden(c.Checkout.Root) && !slices.ContainsFunc(c.SourceRoots, func(root string) bool {
+		return Contains(root, nested) && !hidden(root)
+	})
 }
 
 func compatibleGo(required, selected string) error {

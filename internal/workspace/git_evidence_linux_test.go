@@ -45,7 +45,8 @@ func TestGitEvidenceFollowsSystemGitSelectionAndWorktreeRegistry(t *testing.T) {
 	check(true)
 	linked := filepath.Join(canonical(t, t.TempDir()), "linked")
 	gitCommand(t, root, "worktree", "add", "--detach", linked, "HEAD")
-	check(false)
+	// The reader follows a change of the registry without Git.
+	check(true)
 }
 
 // A cgo navigation request revalidates the same linked checkout three times.
