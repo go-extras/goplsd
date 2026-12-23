@@ -169,6 +169,11 @@ class CatalogTests(unittest.TestCase):
         observed["tools"][-1]["inputSchema"] = {}
         self.assertEqual(guard.check_catalog(observed, "hybrid", self.catalog)["problems"],
                          [{"problem": "schema differs from the captured catalog", "tools": [observed["tools"][-1]["name"]]}])
+        native = {"tools": [*self.catalog.values(), *engine.values()]}
+        for expected in (None, set(self.catalog)):
+            result = guard.check_catalog(native, "native", self.catalog, expected_names=expected)
+            self.assertEqual(result["problems"], [])
+        self.assertEqual(guard.check_catalog(native, "indexed", self.catalog)["status"], "FAIL")
 
     def test_missing_unexpected_and_drifted_tools_fail(self):
         names = self.hybrid()

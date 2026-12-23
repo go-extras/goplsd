@@ -3278,10 +3278,10 @@ Hybrid mode lists `goplsd_definition`, `goplsd_references`, the index batch
 when the profile admits the index, and the native tools selected by the
 profile's `mcpTools` settings over the defaults in `internal/service/hybrid.go`.
 Native tools in every mode must keep the names and schemas captured in
-`internal/service/hybrid_catalog.json`. Hybrid mode also accepts the tools of the
+`internal/service/hybrid_catalog.json`. Both modes also accept the tools of the
 embedded engine with the schemas in `internal/service/engine_catalog.json`. In
-native mode the backend chooses the
-default set, so pass `--expect` for each tool when a fixture freezes it.
+native mode the backend chooses the default set, so pass `--expect` for each
+tool when a fixture freezes it.
 
 ```sh
 python3 scripts/acceptance_guard.py catalog-check "$tools_list" --mode hybrid \

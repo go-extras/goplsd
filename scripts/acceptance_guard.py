@@ -195,7 +195,8 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
     if not isinstance(tools, list) or any(not isinstance(tool, dict) or not tool.get("name") for tool in tools):
         raise EvidenceError("observed catalog needs a tools list with named tools")
     names = [tool["name"] for tool in tools]
-    if mode == "hybrid":
+    offered = {}
+    if mode != "indexed":
         engine = native_catalog(ENGINE_CATALOG)
         offered = {name: tool for name, tool in engine.items() if name in names}
         settings = {name: value for name, value in (settings or {}).items() if name not in engine or name in offered}
@@ -207,7 +208,7 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
         problems.append({"problem": "duplicate", "tools": duplicates})
     expected = expected_tools(mode, catalog, settings, index_available, defaults)
     if expected_names is not None:
-        expected = set(expected_names)
+        expected = set(expected_names) | (set(offered) if mode == "native" else set())
     present = set(names)
     if expected is not None:
         if missing := sorted(expected - present):
