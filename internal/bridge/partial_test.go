@@ -3,6 +3,8 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -191,6 +193,81 @@ func TestCallWaitsWithoutAPartialAnswer(t *testing.T) {
 		c.Assert(router.asked.Load(), qt.Equals, int32(1))
 		closeClient()
 	})
+}
+
+// A tool without a partial answer to this call does not promise one.
+func TestRefusalDoesNotNameItsOwnTool(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &sourceRouter{refuse: true, testRouter: &testRouter{onInitialize: func(ctx context.Context) error {
+			wait(ctx, time.Hour)
+			return ctx.Err()
+		}}}
+		client, closeClient := partialClient(t, router)
+		failure, text := callFailure(t, client, "go_native")
+		c.Assert(failure.Code, qt.Equals, contract.CodeNotReady)
+		c.Assert(text, qt.Contains, "still loading")
+		c.Assert(text, qt.Not(qt.Contains), "partial answer")
+		closeClient()
+	})
+}
+
+// Only connections for agents get short answers. Others compare the texts.
+func TestAnswersForAgentsAreShort(t *testing.T) {
+	t.Parallel()
+	code := func(comment string) string {
+		return "a.go:\n```go\npackage a\n\n// A is one." + comment + "\ntype A int\n```\n"
+	}
+	long := code(strings.Repeat(" It goes on.", 1500))
+	const note = "This is a short form, because the complete text has 17 KB. Of the comments, it has only first sentences. The source files have the rest.\n"
+	for _, test := range []struct {
+		name  string
+		tool  string
+		plain bool
+		texts []string
+		want  []string
+	}{
+		{name: "package", tool: "go_package_api", texts: []string{"PARTIAL ANSWER", long, "two"}, want: []string{"PARTIAL ANSWER", note, code(""), "two"}},
+		{name: "file", tool: "go_file_context", texts: []string{long}, want: []string{note, code("")}},
+		{name: "small", tool: "go_file_context", texts: []string{code(" It is small.")}, want: []string{code(" It is small.")}},
+		{name: "other tool", tool: "go_native", texts: []string{long}, want: []string{long}},
+		{name: "native connection", tool: "go_package_api", plain: true, texts: []string{long}, want: []string{long}},
+	} {
+		for _, dispatched := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%t", test.name, dispatched), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					c := qt.New(t)
+					router := &testRouter{onCall: func(_ context.Context, _ *testBinding, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+						c.Check(params.Name, qt.Equals, test.tool)
+						c.Check(params.Meta[briefKey] == true, qt.Equals, !test.plain)
+						c.Check(params.Meta["other"], qt.Equals, "kept")
+						result := &mcp.CallToolResult{}
+						for _, text := range test.texts {
+							result.Content = append(result.Content, &mcp.TextContent{Text: text})
+						}
+						return result, nil
+					}}
+					client, closeClient := connectClientTestWithLookup(t, router, Selection{Root: "/a", Multi: true, Resilient: !test.plain}, nil,
+						mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil), nil, 30*time.Second, 2*time.Minute)
+					defer closeClient()
+					call := &mcp.CallToolParams{Name: test.tool, Arguments: map[string]any{}, Meta: mcp.Meta{"other": "kept"}}
+					if dispatched {
+						call.Name, call.Arguments = "goplsd_dispatch", map[string]any{"contextId": "context-b", "tool": test.tool, "arguments": map[string]any{}}
+					}
+					result, err := client.CallTool(t.Context(), call)
+					c.Assert(err, qt.IsNil)
+					var texts []string
+					for _, content := range result.Content {
+						text, ok := content.(*mcp.TextContent)
+						c.Assert(ok, qt.IsTrue)
+						texts = append(texts, text.Text)
+					}
+					c.Assert(texts, qt.DeepEquals, test.want)
+				})
+			})
+		}
+	}
 }
 
 // The source files do not tell which changes a client has seen.

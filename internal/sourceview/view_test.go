@@ -99,28 +99,29 @@ func TestSearchOrdersDeclarations(t *testing.T) {
 		c.Assert(text, qt.Not(qt.Contains), unwanted)
 	}
 	lines := strings.Split(text, "\n")
-	c.Assert(lines[0], qt.Equals, "Top symbol matches:")
-	c.Assert(lines[1], qt.Equals, "\tStore (Struct in `"+filepath.Join(root, "store", "store.go")+"`)")
+	header := "Symbols that contain the query, the best first. Paths are relative to " + filepath.ToSlash(root)
+	c.Assert(lines[0], qt.Equals, header)
+	c.Assert(lines[1], qt.Matches, `\tStore \(struct\) store/store\.go:[0-9]+`)
 	// The file with this function does not parse completely.
-	c.Assert(lines[2], qt.Contains, "\tStoreBroken (Function in ")
-	for _, wanted := range []string{"\tStore.Add (Method", "\tBeforeStore (Function", "\tStoreChosen (Function", "\tStore.Items (Field", "\tStore.inner.Depth (Field", "\tTestStoreOutside (Function"} {
+	c.Assert(lines[2], qt.Contains, "\tStoreBroken (function) cmd/broken.go:5")
+	for _, wanted := range []string{"\tStore.Add (method)", "\tBeforeStore (function)", "\tStoreChosen (function)", "\tStore.Items (field)", "\tStore.inner.Depth (field)", "\tTestStoreOutside (function)"} {
 		c.Assert(text, qt.Contains, wanted)
 	}
 	// Tests come after other declarations of the same quality.
 	c.Assert(strings.Index(text, "StoreChosen") < strings.Index(text, "TestStore"), qt.IsTrue)
 
 	for query, wanted := range map[string]string{
-		"store.New":                 "\tstore.New (Function",
-		"Store.Add":                 "\tstore.Store.Add (Method",
-		"example.com/app/store.New": "\texample.com/app/store.New (Function",
-		"list push":                 "\tList.Push (Method",
-		"Generic Get":               "\tGeneric.Get (Method",
-		"'limit$":                   "\tLimit (Constant",
-		"main.main":                 "\tmain.main (Function",
+		"store.New":                 "\tstore.New (function)",
+		"Store.Add":                 "\tstore.Store.Add (method)",
+		"example.com/app/store.New": "\texample.com/app/store.New (function)",
+		"list push":                 "\tList.Push (method)",
+		"Generic Get":               "\tGeneric.Get (method)",
+		"'limit$":                   "\tLimit (constant)",
+		"main.main":                 "\tmain.main (function)",
 	} {
 		text, err := ask(t, view, "go_search", map[string]any{"query": query})
 		c.Assert(err, qt.IsNil)
-		c.Assert(strings.HasPrefix(text, "Top symbol matches:\n"+wanted), qt.IsTrue, qt.Commentf("%s: %s", query, text))
+		c.Assert(strings.HasPrefix(text, header+"\n"+wanted), qt.IsTrue, qt.Commentf("%s: %s", query, text))
 	}
 	text, err = ask(t, view, "go_search", map[string]any{"query": "nothing-like-this"})
 	c.Assert(err, qt.IsNil)
@@ -131,7 +132,7 @@ func TestSearchOrdersDeclarations(t *testing.T) {
 
 func TestPackageAPIShowsExportedDeclarations(t *testing.T) {
 	c := qt.New(t)
-	view, _ := project(t)
+	view, root := project(t)
 	text, err := ask(t, view, "go_package_api", map[string]any{"packagePaths": []string{"example.com/app/store", "example.com/other"}})
 	c.Assert(err, qt.IsNil)
 	for _, wanted := range []string{
@@ -143,6 +144,12 @@ func TestPackageAPIShowsExportedDeclarations(t *testing.T) {
 	}
 	for _, unwanted := range []string{"Copyright", "body of Add", "private", "Exposed", "helper creates", "StoreWindows", "TestStore", "StoreIgnored"} {
 		c.Assert(text, qt.Not(qt.Contains), unwanted)
+	}
+	// The directory of a package also names it.
+	for _, directory := range []string{"store", "./store/", filepath.Join(root, "store")} {
+		same, err := ask(t, view, "go_package_api", map[string]any{"packagePaths": []string{directory, "example.com/other"}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(same, qt.Equals, text, qt.Commentf("%s", directory))
 	}
 	_, err = ask(t, view, "go_package_api", map[string]any{"packagePaths": []string{"fmt"}})
 	c.Assert(err, qt.ErrorIs, sourceview.ErrNoAnswer)
@@ -161,10 +168,10 @@ func TestFileContextNamesUsedDeclarations(t *testing.T) {
 
 	text, err = ask(t, view, "go_file_context", map[string]any{"file": "cmd/main.go"})
 	c.Assert(err, qt.IsNil)
-	c.Assert(text, qt.Contains, "(package \"example.com/app/store\")")
+	c.Assert(text, qt.Contains, "Referenced declarations from store/store.go (package \"example.com/app/store\")")
 	c.Assert(text, qt.Contains, "func New() *Store\n")
 	c.Assert(text, qt.Contains, "const Limit")
-	c.Assert(text, qt.Contains, "Names used from packages outside the workspace:\n\t\"fmt\": Println\n")
+	c.Assert(text, qt.Contains, "Names used from packages outside the workspace:\n\tfmt: Println\n")
 
 	text, err = ask(t, view, "go_file_context", map[string]any{"file": filepath.Join(root, "store", "external_test.go")})
 	c.Assert(err, qt.IsNil)

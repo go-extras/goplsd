@@ -16,16 +16,18 @@ import (
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
-// maxMatches is the limit of the complete search.
-const maxMatches = 100
+// maxMatches is the limit of the complete search for an agent.
+const maxMatches = 40
 
 type symbol struct {
 	name string // As in "Type.Field", without the package.
 	kind string
+	at   token.Pos
 }
 
 type match struct {
 	symbol
+	line                  int
 	pkg, importPath, file string
 	rank                  int
 }
@@ -62,7 +64,7 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if err != nil {
 		return Answer{}, err
 	}
-	return Answer{Text: matchText(matches, params.Query), CanMiss: tree.canMiss("declarations in dependencies and the standard library, and names that match the query only roughly")}, nil
+	return Answer{Text: v.matchText(matches, params.Query), CanMiss: tree.canMiss("declarations in dependencies and the standard library, and names that match the query only roughly")}, nil
 }
 
 func queryWords(query string) (words []string) {
@@ -87,7 +89,8 @@ func (v *View) matches(file string, content []byte, words []string) []match {
 			return nil
 		}
 	}
-	parsed := parseSyntax(token.NewFileSet(), file, content, 0)
+	set := token.NewFileSet()
+	parsed := parseSyntax(set, file, content, 0)
 	if parsed == nil {
 		return nil
 	}
@@ -95,6 +98,7 @@ func (v *View) matches(file string, content []byte, words []string) []match {
 	for _, declared := range symbols(parsed) {
 		entry := match{symbol: declared, pkg: parsed.Name.Name, importPath: importPath, file: file}
 		if entry.rank, ok = entry.score(words); ok {
+			entry.line = set.PositionFor(declared.at, false).Line
 			found = append(found, entry)
 		}
 	}
@@ -151,13 +155,13 @@ func compareMatches(left, right match) int {
 	)
 }
 
-func matchText(matches []match, query string) string {
+func (v *View) matchText(matches []match, query string) string {
 	if len(matches) == 0 {
 		return "No symbols found.\n"
 	}
 	slices.SortFunc(matches, compareMatches)
 	var text strings.Builder
-	text.WriteString("Top symbol matches:\n")
+	fmt.Fprintf(&text, "Symbols that contain the query, the best first. %s\n", v.relativePaths())
 	for _, entry := range matches[:min(len(matches), maxMatches)] {
 		name := entry.name
 		switch {
@@ -166,10 +170,10 @@ func matchText(matches []match, query string) string {
 		case strings.Contains(query, "."):
 			name = entry.pkg + "." + name
 		}
-		fmt.Fprintf(&text, "\t%s (%s in `%s`)\n", name, entry.kind, entry.file)
+		fmt.Fprintf(&text, "\t%s (%s) %s\n", name, entry.kind, v.position(entry.file, entry.line))
 	}
 	if len(matches) > maxMatches {
-		fmt.Fprintf(&text, "\t... and %d more. Use a longer query to see them.\n", len(matches)-maxMatches)
+		fmt.Fprintf(&text, "Left out: %d more. A longer query or a package name, as in \"lib.Name\", finds them.\n", len(matches)-maxMatches)
 	}
 	return text.String()
 }
@@ -177,32 +181,32 @@ func matchText(matches []match, query string) string {
 // symbols lists the package-level declarations, methods and fields of a file.
 func symbols(file *ast.File) []symbol {
 	var all []symbol
-	add := func(name, kind string) {
+	add := func(name, kind string, at token.Pos) {
 		if name != "_" {
-			all = append(all, symbol{name: name, kind: kind})
+			all = append(all, symbol{name: name, kind: kind, at: at})
 		}
 	}
 	for _, decl := range file.Decls {
 		switch decl := decl.(type) {
 		case *ast.FuncDecl:
 			if receiver := receiverName(decl); receiver != "" {
-				add(receiver+"."+decl.Name.Name, "Method")
+				add(receiver+"."+decl.Name.Name, "method", decl.Name.Pos())
 			} else {
-				add(decl.Name.Name, "Function")
+				add(decl.Name.Name, "function", decl.Name.Pos())
 			}
 		case *ast.GenDecl:
 			for _, spec := range decl.Specs {
 				switch spec := spec.(type) {
 				case *ast.TypeSpec:
-					add(spec.Name.Name, typeKind(spec.Type))
+					add(spec.Name.Name, typeKind(spec.Type), spec.Name.Pos())
 					members(spec.Name.Name, spec.Type, add)
 				case *ast.ValueSpec:
-					kind := "Variable"
+					kind := "variable"
 					if decl.Tok == token.CONST {
-						kind = "Constant"
+						kind = "constant"
 					}
 					for _, name := range spec.Names {
-						add(name.Name, kind)
+						add(name.Name, kind, name.Pos())
 					}
 				}
 			}
@@ -214,31 +218,31 @@ func symbols(file *ast.File) []symbol {
 func typeKind(expression ast.Expr) string {
 	switch expression.(type) {
 	case *ast.StructType:
-		return "Struct"
+		return "struct"
 	case *ast.InterfaceType:
-		return "Interface"
+		return "interface"
 	}
-	return "Type"
+	return "type"
 }
 
-func members(owner string, expression ast.Expr, add func(name, kind string)) {
+func members(owner string, expression ast.Expr, add func(name, kind string, at token.Pos)) {
 	switch expression := expression.(type) {
 	case *ast.StructType:
 		for _, field := range expression.Fields.List {
 			for _, name := range field.Names {
-				add(owner+"."+name.Name, "Field")
+				add(owner+"."+name.Name, "field", name.Pos())
 				members(owner+"."+name.Name, field.Type, add)
 			}
 			if len(field.Names) == 0 {
 				if name := baseName(field.Type); name != "" {
-					add(owner+"."+name, "Field")
+					add(owner+"."+name, "field", field.Type.Pos())
 				}
 			}
 		}
 	case *ast.InterfaceType:
 		for _, method := range expression.Methods.List {
 			for _, name := range method.Names {
-				add(owner+"."+name.Name, "Method")
+				add(owner+"."+name.Name, "method", name.Pos())
 			}
 		}
 	}

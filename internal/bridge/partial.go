@@ -108,7 +108,7 @@ func (c *connection) sourceTools() []string {
 // a minimum sequence: only a loaded project counts the changes that it has seen.
 func (c *connection) workspaceOrSource(ctx context.Context, params *mcp.CallToolParamsRaw, minimum uint64) (Binding, *mcp.CallToolResult, error) {
 	if minimum == 0 && slices.Contains(c.sourceTools(), params.Name) {
-		binding, err := c.workspaceBinding(ctx, true)
+		binding, err := c.workspaceBinding(ctx, params.Name, true)
 		if err == nil || ctx.Err() != nil {
 			return binding, nil, err
 		}
@@ -116,7 +116,7 @@ func (c *connection) workspaceOrSource(ctx context.Context, params *mcp.CallTool
 			return nil, result, nil
 		}
 	}
-	binding, err := c.workspaceBinding(ctx, false)
+	binding, err := c.workspaceBinding(ctx, params.Name, false)
 	return binding, nil, err
 }
 

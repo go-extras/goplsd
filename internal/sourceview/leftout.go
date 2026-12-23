@@ -255,9 +255,9 @@ func (l *LeftOut) search(ctx context.Context, read Read, paths []string, query s
 	}
 	slices.SortFunc(matches, compareMatches)
 	var text strings.Builder
-	fmt.Fprintf(&text, "Matches in files that the build for %s leaves out, found by name only:\n", l.platform())
+	fmt.Fprintf(&text, "Matches in files that the build for %s leaves out, found by name only. %s\n", l.platform(), l.view.relativePaths())
 	for _, entry := range matches[:min(len(matches), maxLeftOutMatches)] {
-		fmt.Fprintf(&text, "\t%s (%s in `%s`, %s)\n", entry.name, entry.kind, entry.file, l.selection(entry.file))
+		fmt.Fprintf(&text, "\t%s (%s) %s, %s\n", entry.name, entry.kind, l.view.position(entry.file, entry.line), l.selection(entry.file))
 	}
 	if len(matches) > maxLeftOutMatches {
 		fmt.Fprintf(&text, "\t... and %d more\n", len(matches)-maxLeftOutMatches)
@@ -270,18 +270,18 @@ func (l *LeftOut) packages(paths, importPaths []string) string {
 	for _, importPath := range importPaths {
 		directory, ok := l.view.packageDirectory(importPath)
 		if !ok {
-			continue
+			directory = l.view.argument(importPath)
 		}
 		for _, file := range paths {
 			if filepath.Dir(file) == directory && !isTest(file) {
-				fmt.Fprintf(&text, "\t`%s`, %s\n", file, l.selection(file))
+				fmt.Fprintf(&text, "\t%s, %s\n", l.view.short(file), l.selection(file))
 			}
 		}
 	}
 	if text.Len() == 0 {
 		return ""
 	}
-	return fmt.Sprintf("The build for %s leaves out these files of the package:\n", l.platform()) + text.String()
+	return fmt.Sprintf("The build for %s leaves out these files of the package. %s\n", l.platform(), l.view.relativePaths()) + text.String()
 }
 
 func (l *LeftOut) fileContext(ctx context.Context, file string, arguments json.RawMessage) (Supplement, error) {
@@ -376,11 +376,11 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 	}
 	switch {
 	case unknown:
-		fmt.Fprintf(&text, "These files mention `%s`, found by name only:\n", name)
+		fmt.Fprintf(&text, "These files mention `%s`, found by name only. %s\n", name, l.view.relativePaths())
 	case rename:
-		fmt.Fprintf(&text, "INCOMPLETE: the build for %s leaves out these files, so the edits do not cover them. They mention `%s`, found by name only:\n", l.platform(), name)
+		fmt.Fprintf(&text, "INCOMPLETE: the build for %s leaves out these files, so the edits do not cover them. They mention `%s`, found by name only. %s\n", l.platform(), name, l.view.relativePaths())
 	default:
-		fmt.Fprintf(&text, "The build for %s also leaves out these files. They mention `%s`, found by name only:\n", l.platform(), name)
+		fmt.Fprintf(&text, "The build for %s also leaves out these files. They mention `%s`, found by name only. %s\n", l.platform(), name, l.view.relativePaths())
 	}
 	for i, candidate := range slices.Sorted(maps.Keys(lines)) {
 		if i == maxLeftOutMentions {
@@ -395,7 +395,11 @@ func (l *LeftOut) mentions(ctx context.Context, read Read, candidates []string, 
 			}
 			numbers = append(numbers, strconv.Itoa(line))
 		}
-		fmt.Fprintf(&text, "\t`%s`, line %s", candidate, strings.Join(numbers, ", "))
+		word := "line"
+		if len(numbers) > 1 {
+			word = "lines"
+		}
+		fmt.Fprintf(&text, "\t%s: %s %s", l.view.short(candidate), word, strings.Join(numbers, ", "))
 		if l.files[candidate].out != nil {
 			text.WriteString(" (" + l.selection(candidate) + ")")
 		}
