@@ -1,0 +1,207 @@
+package sourceview
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"go/token"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+// maxHints bounds the names that a hint lists.
+const maxHints = 10
+
+// Outcome is the answer of the engine to a call.
+type Outcome struct {
+	Failed bool
+	Texts  []string
+}
+
+// empty reports whether a search has found nothing.
+func (o Outcome) empty() bool {
+	return slices.ContainsFunc(o.Texts, func(text string) bool { return strings.HasPrefix(text, "No symbols found") })
+}
+
+// hint tells what is wrong with the arguments of a call that failed or found
+// nothing. The errors of the engine do not name the reason.
+func (l *LeftOut) hint(ctx context.Context, read Read, tool string, params callArguments, outcome Outcome) (string, error) {
+	switch tool {
+	case "go_package_api":
+		return l.packageHint(params.PackagePaths, outcome.Texts), nil
+	case "go_file_context", "go_diagnostics", "go_symbol_references", "go_rename_symbol":
+		if !outcome.Failed {
+			return "", nil
+		}
+		var text strings.Builder
+		for _, file := range append(slices.Clone(params.Files), params.File) {
+			text.WriteString(l.fileHint(file))
+		}
+		if text.Len() != 0 || params.Symbol == "" {
+			return text.String(), nil
+		}
+		return l.symbolHint(ctx, read, params.File, params.Symbol)
+	}
+	return "", nil
+}
+
+func (l *LeftOut) fileHint(file string) string {
+	if _, known := l.files[file]; known || file == "" {
+		return ""
+	}
+	info, err := os.Stat(file)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		text := fmt.Sprintf("`%s` does not exist.\n", file)
+		var same []string
+		for known := range l.files {
+			if filepath.Base(known) == filepath.Base(file) {
+				same = append(same, known)
+			}
+		}
+		return text + list("Files of the project with this name:", same)
+	case err != nil:
+		return ""
+	case info.IsDir():
+		text := fmt.Sprintf("`%s` is a directory, and this tool needs a Go file.\n", file)
+		if importPath, ok := l.view.importPath(file); ok && l.isPackage(file) {
+			text += fmt.Sprintf("go_package_api describes the package %q.\n", importPath)
+		}
+		return text
+	case filepath.Ext(file) != ".go":
+		return fmt.Sprintf("`%s` is not a Go file.\n", file)
+	}
+	return fmt.Sprintf("`%s` belongs to no package of this project. Go ignores directories named testdata and names that begin with a dot or an underscore, and a directory with a go.mod file is another module.\n", file)
+}
+
+func (l *LeftOut) isPackage(directory string) bool {
+	for file := range l.files {
+		if filepath.Dir(file) == directory {
+			return true
+		}
+	}
+	return false
+}
+
+// packageHint names the requested packages without an answer. The engine leaves
+// them out silently.
+func (l *LeftOut) packageHint(importPaths, answers []string) string {
+	var text strings.Builder
+	for _, importPath := range importPaths {
+		answered := strconv.Quote(importPath) + " (package "
+		if slices.ContainsFunc(answers, func(answer string) bool { return strings.HasPrefix(answer, answered) }) {
+			continue
+		}
+		if directory, ok := l.view.packageDirectory(importPath); ok && l.isPackage(directory) {
+			continue // The engine knows no file of it, so the build leaves out all of them.
+		}
+		directory := filepath.Clean(watch.ArgumentPath(l.view.Root, filepath.FromSlash(importPath)))
+		if right, ok := l.view.importPath(directory); ok && l.isPackage(directory) {
+			fmt.Fprintf(&text, "%q is not an import path. The package in this directory is %q.\n", importPath, right)
+			continue
+		}
+		fmt.Fprintf(&text, "Neither the project nor its dependencies have a package %q.\n", importPath)
+		similar := make(map[string]bool)
+		for file := range l.files {
+			if known, ok := l.view.importPath(filepath.Dir(file)); ok && path.Base(known) == path.Base(importPath) {
+				similar[strconv.Quote(known)] = true
+			}
+		}
+		text.WriteString(list("Packages of the project with a similar path:", slices.Collect(maps.Keys(similar))))
+	}
+	return text.String()
+}
+
+// symbolHint lists the symbols of a package that a wrong name can mean.
+func (l *LeftOut) symbolHint(ctx context.Context, read Read, file, name string) (string, error) {
+	directory := filepath.Dir(file)
+	importPath, ok := l.view.importPath(directory)
+	if !ok || l.files[file].out != nil {
+		return "", nil
+	}
+	var files []string
+	for candidate, found := range l.files {
+		if filepath.Dir(candidate) == directory && found.out == nil {
+			files = append(files, candidate)
+		}
+	}
+	var mu sync.Mutex
+	packages, imports := make(map[string]bool), make(map[string]bool)
+	declared := make(map[string]string)
+	if err := read(ctx, files, func(candidate string, content []byte) {
+		syntax := parseSyntax(token.NewFileSet(), candidate, content, 0)
+		if syntax == nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		packages[syntax.Name.Name] = true
+		if candidate == file {
+			for _, spec := range syntax.Imports {
+				imported := path.Base(strings.Trim(spec.Path.Value, "\"`"))
+				if spec.Name != nil {
+					imported = spec.Name.Name
+				}
+				imports[imported] = true
+			}
+		}
+		for _, symbol := range symbols(syntax) {
+			declared[symbol.name] = fmt.Sprintf("%s (%s in `%s`)", symbol.name, symbol.kind, candidate)
+		}
+	}); err != nil {
+		return "", err
+	}
+	if declared[name] != "" {
+		return "", nil // The name is right, so the call failed for another reason.
+	}
+	own, qualified := strings.CutPrefix(name, importPath+".")
+	if qualifier, member, found := strings.Cut(name, "."); !qualified && found && !strings.Contains(name, "/") {
+		if imports[qualifier] {
+			return "", nil
+		}
+		if packages[qualifier] {
+			own, qualified = member, true
+		}
+	}
+	switch {
+	case qualified && declared[own] != "":
+		return fmt.Sprintf("In its own package, the name of this symbol is %q.\n", own), nil
+	case !qualified && strings.Contains(name, "/"):
+		return "Name a symbol of another package as this file does, for example \"json.Decoder\", or give a file of the package that declares it.\n", nil
+	}
+	member := own[strings.LastIndexByte(own, '.')+1:]
+	var similar []string
+	for candidate, description := range declared {
+		if strings.EqualFold(candidate[strings.LastIndexByte(candidate, '.')+1:], member) {
+			similar = append(similar, description)
+		}
+	}
+	return fmt.Sprintf("The package %q declares no symbol %q.\n", importPath, own) +
+		cmp.Or(list("It declares these symbols with a similar name:", similar), "go_search finds the symbols of all packages.\n"), nil
+}
+
+func list(title string, entries []string) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	slices.Sort(entries)
+	var text strings.Builder
+	text.WriteString(title + "\n")
+	for _, entry := range entries[:min(len(entries), maxHints)] {
+		text.WriteString("\t" + entry + "\n")
+	}
+	if len(entries) > maxHints {
+		fmt.Fprintf(&text, "\t... and %d more\n", len(entries)-maxHints)
+	}
+	return text.String()
+}

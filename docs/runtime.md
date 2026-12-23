@@ -768,6 +768,32 @@ service. The [language server for several
 checkouts](editors.md#serve-several-checkouts-to-one-client) always waits for
 the service.
 
+## Files that the build leaves out
+
+A loaded project has one platform and one set of build tags. The engine knows
+nothing about a `_linux.go` file on a Mac or about a file behind
+`//go:build integration`. A resilient connection looks at these files itself
+and adds a text part to the answer. It names a setting that selects each file,
+such as `GOOS=linux` or `-tags=integration`.
+
+| Tool | Addition |
+| --- | --- |
+| `go_workspace` | The platform of the build, and the number of files that it leaves out, by setting. |
+| `go_search` | Declarations in these files. If the engine finds nothing either, the answer says that they were searched. |
+| `go_package_api` | The files of the package that are left out. |
+| `go_symbol_references` | Files that mention the name and are in the same package or import it. |
+| `go_call_hierarchy` | The same list for a question about callers. |
+| `go_rename_symbol` | The same list as for references, marked `INCOMPLETE`: the edits do not cover these files. |
+| `go_file_context` | For such a file, a `PARTIAL ANSWER` for the build that selects it, in place of an error. |
+| `go_diagnostics` | For such a file, the reason for the error and a `go vet` command that checks it. |
+
+All of this is found by name, without type information. A mention can be
+another symbol with the same name, and a call through an interface can be
+missing. For complete answers, add a profile with the other `goos` or build
+tags to the project. If the files cannot be read within five seconds, the
+answer comes without the addition. Connections without `--resilient` and
+`goplsd_dispatch` return the native answers unchanged.
+
 ## Profiles and dependency scope
 
 A project file can define several profiles:

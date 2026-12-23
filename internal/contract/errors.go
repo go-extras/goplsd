@@ -186,6 +186,27 @@ func NewNotListedError(identity Identity, cause error) *Error {
 	return err
 }
 
+// NewOutsideProjectError refuses a file outside the project of a tool call.
+func NewOutsideProjectError(identity Identity, cause error) *Error {
+	err := NewError(CodePermissionDenied, identity, cause)
+	err.failure.Message = "the file is outside this Go project. For a file of another project, call goplsd_contexts with the path of the file and pass the context ID to goplsd_dispatch. For a dependency, use go_package_api"
+	return err
+}
+
+// NewScanRefusedError refuses the vulnerability scan of the native tools.
+func NewScanRefusedError() *Error {
+	err := NewError(CodePermissionDenied, Identity{}, nil)
+	err.failure.Message = "goplsd does not scan for vulnerabilities, because the scan starts other programs and uses the network. Run `govulncheck ./...` in a shell instead"
+	return err
+}
+
+// NewUnknownContextError refuses a context ID that does not exist.
+func NewUnknownContextError(cause error) *Error {
+	err := NewError(CodeUnknownContext, Identity{}, cause)
+	err.failure.Message += ". goplsd_contexts lists the available ones"
+	return err
+}
+
 // NewContextPathError explains why a path has no context.
 func NewContextPathError(absolute bool) *Error {
 	if !absolute {

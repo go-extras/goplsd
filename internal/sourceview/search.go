@@ -39,13 +39,7 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	if err := json.Unmarshal(arguments, &params); err != nil {
 		return Answer{}, ErrNoAnswer
 	}
-	var words []string
-	for word := range strings.FieldsSeq(strings.ToLower(params.Query)) {
-		// The complete search gives these characters a meaning.
-		if word = strings.TrimSuffix(strings.TrimLeft(word, "'^"), "$"); word != "" {
-			words = append(words, word)
-		}
-	}
+	words := queryWords(params.Query)
 	if len(words) == 0 {
 		return Answer{}, ErrNoAnswer
 	}
@@ -56,7 +50,7 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	var mu sync.Mutex
 	var matches []match
 	err = each(ctx, tree.Files, func(file watch.GoFile, content []byte) {
-		if found := v.matches(file.Path, content, words); len(found) != 0 {
+		if found := v.matches(file.Path, content, words); len(found) != 0 && v.selected(file.Path, content) {
 			mu.Lock()
 			matches = append(matches, found...)
 			mu.Unlock()
@@ -71,6 +65,16 @@ func (v *View) search(ctx context.Context, arguments json.RawMessage) (Answer, e
 	return Answer{Text: matchText(matches, params.Query), CanMiss: "declarations in dependencies and the standard library, and names that match the query only roughly"}, nil
 }
 
+func queryWords(query string) (words []string) {
+	for word := range strings.FieldsSeq(strings.ToLower(query)) {
+		// The complete search gives these characters a meaning.
+		if word = strings.TrimSuffix(strings.TrimLeft(word, "'^"), "$"); word != "" {
+			words = append(words, word)
+		}
+	}
+	return words
+}
+
 func (v *View) matches(file string, content []byte, words []string) []match {
 	importPath, ok := v.importPath(filepath.Dir(file))
 	if !ok {
@@ -82,9 +86,6 @@ func (v *View) matches(file string, content []byte, words []string) []match {
 		if !strings.Contains(lowerPath, word) && !bytes.Contains(lower, []byte(word[strings.LastIndexAny(word, "./")+1:])) {
 			return nil
 		}
-	}
-	if !v.selected(file, content) {
-		return nil
 	}
 	parsed := parseSyntax(token.NewFileSet(), file, content, 0)
 	if parsed == nil {
@@ -105,11 +106,13 @@ func (m match) score(words []string) (int, bool) {
 	member := strings.ToLower(m.name[strings.LastIndexByte(m.name, '.')+1:])
 	name := strings.ToLower(m.name)
 	full := strings.ToLower(m.importPath + "." + m.name)
+	// The directory of a command is not named "main".
+	qualified := strings.ToLower(m.pkg + "." + m.name)
 	total := 0
 	for _, word := range words {
 		switch {
-		case word == member || word == name || strings.HasSuffix(full, "/"+word) || full == word:
-		case strings.HasPrefix(member, word) || strings.HasPrefix(name, word):
+		case word == member || word == name || word == qualified || strings.HasSuffix(full, "/"+word) || full == word:
+		case strings.HasPrefix(member, word) || strings.HasPrefix(name, word) || strings.Contains(word, ".") && strings.HasPrefix(qualified, word):
 			total++
 		case strings.Contains(member, word) || strings.Contains(name, word):
 			total += 2
@@ -120,6 +123,15 @@ func (m match) score(words []string) (int, bool) {
 		}
 	}
 	return total, true
+}
+
+// matchesMember reports whether a word is a part of the last name in
+// "Type.Field".
+func (m match) matchesMember(words []string) bool {
+	member := strings.ToLower(m.name[strings.LastIndexByte(m.name, '.')+1:])
+	return slices.ContainsFunc(words, func(word string) bool {
+		return strings.Contains(member, word[strings.LastIndexAny(word, "./")+1:])
+	})
 }
 
 func compareMatches(left, right match) int {

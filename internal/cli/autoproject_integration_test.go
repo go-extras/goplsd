@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,8 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c.Assert(os.MkdirAll(pkg, 0o700), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/second\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(pkg, "pkg.go"), []byte("package pkg\nfunc AutomaticMarker() {}\n"), 0o600), qt.IsNil)
+	tagged := filepath.Join(pkg, "tagged.go")
+	c.Assert(os.WriteFile(tagged, []byte("//go:build special\n\npackage pkg\n\nfunc TaggedMarker() { AutomaticMarker() }\n"), 0o600), qt.IsNil)
 	t.Chdir(pkg)
 	// Have two fresh launches compete to register the same physical module.
 	first := startAutomaticCLI(t, ctx, runtimeDir, sdk)
@@ -43,6 +46,9 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 		c.Assert(err, qt.IsNil)
 		c.Check(string(data), qt.Contains, "example.test/second")
 		c.Check(string(data), qt.Not(qt.Contains), "example.com/cli")
+		c.Check(string(data), qt.Contains, "This build leaves out 1 Go file:")
+		checkTaggedFile(t, ctx, client, tagged)
+		checkWrongCalls(t, ctx, client)
 		c.Assert(client.Close(), qt.IsNil)
 		launch.wait(t)
 	}
@@ -103,6 +109,63 @@ func exerciseAutomaticCLI(t *testing.T, ctx context.Context, runtimeDir, sdk str
 	c.Check(names, qt.Not(qt.Contains), "go_workspace")
 	c.Assert(client.Close(), qt.IsNil)
 	outside.wait(t)
+}
+
+// The engine does not know a file that the build leaves out. The answers still
+// lead to it.
+func checkTaggedFile(t *testing.T, ctx context.Context, client *mcp.ClientSession, tagged string) {
+	t.Helper()
+	c := qt.New(t)
+	for _, test := range []struct {
+		tool      string
+		arguments map[string]any
+		want      string
+	}{
+		{"go_search", map[string]any{"query": "TaggedMarker"}, "TaggedMarker (Function in"},
+		{"go_file_context", map[string]any{"file": tagged}, "PARTIAL ANSWER"},
+		{"go_symbol_references", map[string]any{"file": filepath.Join(filepath.Dir(tagged), "pkg.go"), "symbol": "AutomaticMarker"}, "line 5 (selected with -tags="},
+		{"go_call_hierarchy", map[string]any{"symbol": "pkg.AutomaticMarker"}, "line 5 (selected with -tags="},
+		{"go_package_api", map[string]any{"packagePaths": []string{"example.test/second/pkg"}}, "leaves out these files"},
+	} {
+		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: test.tool, Arguments: test.arguments})
+		c.Assert(err, qt.IsNil)
+		text, err := json.Marshal(answer.Content)
+		c.Assert(err, qt.IsNil)
+		c.Check(answer.IsError, qt.IsFalse, qt.Commentf("%s: %s", test.tool, text))
+		c.Check(string(text), qt.Contains, test.want)
+		c.Check(string(text), qt.Contains, "tagged.go")
+	}
+}
+
+// An agent has to learn from the answer how to correct a call.
+func checkWrongCalls(t *testing.T, ctx context.Context, client *mcp.ClientSession) {
+	t.Helper()
+	c := qt.New(t)
+	for _, test := range []struct {
+		tool      string
+		arguments map[string]any
+		failed    bool
+		want      string
+	}{
+		{"go_file_context", map[string]any{"file": "pkg/pkg.go"}, false, "example.test/second/pkg"},
+		{"go_file_context", map[string]any{"file": "pkg.go"}, true, "does not exist"},
+		{"go_diagnostics", map[string]any{"files": []string{"pkg"}}, true, "is a directory"},
+		{"go_file_context", map[string]any{"file": "../pkg.go"}, true, "outside this Go project"},
+		{"go_package_api", map[string]any{"packagePaths": []string{"./pkg"}}, false, "The package in this directory is"},
+		{"go_symbol_references", map[string]any{"file": "pkg/pkg.go", "symbol": "pkg.AutomaticMarker"}, true, "the name of this symbol is"},
+		{"go_vulncheck", map[string]any{}, true, "Run `govulncheck ./...` in a shell"},
+		{"goplsd_dispatch", map[string]any{"contextId": "none", "tool": "go_workspace"}, true, "goplsd_contexts lists the available ones"},
+	} {
+		answer, err := client.CallTool(ctx, &mcp.CallToolParams{Name: test.tool, Arguments: test.arguments})
+		c.Assert(err, qt.IsNil)
+		text, err := json.Marshal(answer.Content)
+		c.Assert(err, qt.IsNil)
+		c.Check(answer.IsError, qt.Equals, test.failed, qt.Commentf("%s: %s", test.tool, text))
+		c.Check(string(text), qt.Contains, test.want)
+	}
+	tools, err := client.ListTools(ctx, nil)
+	c.Assert(err, qt.IsNil)
+	c.Check(slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool { return tool.Name == "go_vulncheck" }), qt.IsFalse)
 }
 
 func checkAutomaticStatus(t *testing.T, ctx context.Context, client *mcp.ClientSession, expected ...string) {

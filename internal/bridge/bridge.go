@@ -494,6 +494,13 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 					result, meta, temporary, err = callNative(ctx, binding, call, minimum)
 				}
 			}
+			if native, ok := result.(*mcp.CallToolResult); ok && c.selection.Resilient && err == nil && answer == nil {
+				source := binding
+				if temporary != nil {
+					source = temporary
+				}
+				result = addOtherBuilds(ctx, source, meta, params, native)
+			}
 		}
 		if err != nil {
 			return toolFailure(method, err)
@@ -697,11 +704,14 @@ func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (
 		return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
 	}
 	binding, err := c.router.Attach(ctx, Selection{ContextID: arguments.ContextID}, c.clientID)
+	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeUnknownContext {
+		err = contract.NewUnknownContextError(err)
+	}
 	if err != nil {
 		return nil, manager.Metadata{}, nil, err
 	}
 	if binding == nil {
-		return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeUnknownContext, contract.Identity{}, nil)
+		return nil, manager.Metadata{}, nil, contract.NewUnknownContextError(nil)
 	}
 	minimum, err := minimumSequence(params.Meta)
 	if err != nil {

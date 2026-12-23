@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/manager"
 )
 
 // PartialMetadataKey marks an answer that does not come from the loaded
@@ -31,6 +33,55 @@ type SourceAnswer struct {
 type SourceRouter interface {
 	SourceTools() []string
 	SourceAnswer(ctx context.Context, selection Selection, tool string, arguments json.RawMessage) (SourceAnswer, error)
+}
+
+// BuildBinding tells what an answer of the engine leaves out, because the
+// engine knows only one platform and one set of build tags. It also explains
+// a call without an answer.
+type BuildBinding interface {
+	OtherBuilds(ctx context.Context, meta manager.Metadata, tool string, arguments json.RawMessage, result *mcp.CallToolResult) (OtherBuilds, error)
+}
+
+// OtherBuilds is a text to append to an answer, or an answer from the source
+// files in place of a refusal.
+type OtherBuilds struct {
+	Text    string
+	Partial *SourceAnswer
+}
+
+// otherBuildsWait bounds the time that the files outside the build can add to
+// a finished answer.
+const otherBuildsWait = 5 * time.Second
+
+// addOtherBuilds completes an answer. A problem with these files never spoils
+// the answer itself.
+func addOtherBuilds(ctx context.Context, binding Binding, meta manager.Metadata, params *mcp.CallToolParamsRaw, result *mcp.CallToolResult) *mcp.CallToolResult {
+	source, ok := binding.(BuildBinding)
+	if !ok || result == nil {
+		return result
+	}
+	ctx, cancel := context.WithTimeout(ctx, min(otherBuildsWait, patience(ctx)))
+	defer cancel()
+	other, err := source.OtherBuilds(ctx, meta, params.Name, params.Arguments, result)
+	if err != nil || other.Text == "" && other.Partial == nil {
+		return result
+	}
+	completed := *result
+	if other.Partial != nil {
+		completed.IsError = false
+		completed.Meta = maps.Clone(result.Meta)
+		if completed.Meta == nil {
+			completed.Meta = mcp.Meta{}
+		}
+		completed.Meta[PartialMetadataKey] = partial{Basis: "source files", CanMiss: other.Partial.CanMiss, State: stateAttached}
+		completed.Content = []mcp.Content{
+			&mcp.TextContent{Text: fmt.Sprintf("PARTIAL ANSWER from the source files, without type information. It can miss %s.", other.Partial.CanMiss)},
+			&mcp.TextContent{Text: other.Partial.Text},
+		}
+		return &completed
+	}
+	completed.Content = append(slices.Clone(result.Content), &mcp.TextContent{Text: other.Text})
+	return &completed
 }
 
 // partial tells a program what the first lines of the answer tell a reader.

@@ -368,13 +368,29 @@ for more levels.
 Two kinds of steps are less certain than a call, and the answer marks both. A
 function that is passed as a value runs when the receiver calls it. A call
 through an interface can run any implementation, and the answer lists the known
-ones. The tool leaves out test files unless `include_tests` is set, and files
-that the build configuration of the project excludes. It does not follow a
-method that only code of another module calls, such as `ServeHTTP` of a handler,
-but it names the interface. An answer that reaches a limit says that it is cut.
+ones. The tool leaves out test files unless `include_tests` is set. It does not
+follow calls in files that the build configuration excludes. For a question
+about callers, a `--resilient` connection
+[lists such files](runtime.md#files-that-the-build-leaves-out) that mention the
+name. The tool does not follow a method that only code of another module calls,
+such as `ServeHTTP` of a handler, but it names the interface. An answer that
+reaches a limit says that it is cut.
 
 `go_symbol_references` names the function or method around each reference.
 `go_diagnostics` counts lines and columns from one, as the Go command does.
+
+## Arguments of the tools
+
+A file argument can be an absolute path, a `file://` URI or a path relative to
+the root of the Go project. `go_package_api` needs import paths. In
+`go_symbol_references` and `go_rename_symbol`, write a method as `Type.Method`,
+and a symbol of another package as the given file does, such as `json.Decoder`.
+
+On a `--resilient` connection, an answer without a result gives the reason: the
+file does not exist or belongs to no package, the argument is a directory, or
+the package has a symbol with a similar name. That connection does not list
+`go_vulncheck`, because goplsd always refuses it. Run `govulncheck ./...` in a
+shell.
 
 ## Troubleshooting
 
@@ -384,6 +400,7 @@ but it names the interface. An answer that reaches a limit says that it is cut.
 | The first connection times out | Add `--multi --resilient`. The connection then starts before the project is loaded. Without `--resilient`, allow time for the load, and for up to a minute of public preparation, in the client's startup timeout. |
 | `loading`, or a `not_ready` error from a Go tool | The project is not ready yet. Repeat the call. `goplsd_workspace_status` shows the stage and the elapsed time. |
 | An answer begins with `PARTIAL ANSWER` | The project is not loaded, and the answer comes from its source files. The text says what can be missing. Repeat the call later for the complete answer, or repair the reason that the text gives. |
+| A symbol is only found in "files that the build … leaves out" | The file is for another platform or needs a build tag. The text gives the setting. Add a [profile](runtime.md#profiles-and-dependency-scope) with it for answers with type information. |
 | "The goplsd service is restarting or stopped" | The connection waits for the service. Repeat the call. If it lasts, run `goplsd status --json` and `goplsd daemon start`. You do not have to reconnect. |
 | Go works in a terminal but the login service stalls | Run `/absolute/path/to/go env GOCACHE GOMODCACHE`. Check that the service can read and write those directories. On macOS, access to a removable volume can require separate approval for `goplsd`. |
 | Connected to the wrong module | Stop using the selection for edits. Check for duplicate entries, a fixed `cwd`, a wrapper with `cd` or an explicit `--root`. Reconnect in the intended checkout and verify the root. |
