@@ -85,7 +85,8 @@ func (e *SelectionError) Unwrap() error { return e.Failure }
 type Router interface {
 	Attach(context.Context, Selection, string) (Binding, error)
 	AttachInitialization(context.Context, Selection, string) (Binding, error)
-	Choices(context.Context) ([]Choice, error)
+	// Choices lists all contexts, or only those of the project with a path.
+	Choices(ctx context.Context, path string) ([]Choice, error)
 }
 
 // Observer receives only generated IDs, fixed operation names and safe codes.
@@ -636,14 +637,22 @@ func opaqueID() string {
 
 func multiTools() []*mcp.Tool {
 	return []*mcp.Tool{
-		{Name: "goplsd_contexts", Description: "List registered contexts without starting backends.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}},
+		{Name: "goplsd_contexts", Description: "List the registered Go projects and their worktrees with the context IDs for goplsd_dispatch, without starting backends. Set path to a file or directory to get only the project that contains it, which is faster.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string", "description": "absolute path of a file or directory in the project"}}, "additionalProperties": false}},
 		{Name: "goplsd_dispatch", Description: "Call a native gopls tool in an explicitly selected context.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"contextId": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}, "required": []string{"contextId", "tool"}, "additionalProperties": false}},
 	}
 }
 
 func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (mcp.Result, manager.Metadata, Binding, error) {
 	if params.Name == "goplsd_contexts" {
-		choices, err := c.router.Choices(ctx)
+		var arguments struct {
+			Path string `json:"path"`
+		}
+		if len(params.Arguments) != 0 {
+			if err := json.Unmarshal(params.Arguments, &arguments); err != nil {
+				return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
+			}
+		}
+		choices, err := c.router.Choices(ctx, arguments.Path)
 		if err != nil {
 			return nil, manager.Metadata{}, nil, err
 		}

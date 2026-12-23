@@ -609,7 +609,9 @@ connection and advertises the broker tools. It works from an unregistered
 cwd and does not pick a default from client roots. With an explicit selection it
 also advertises that context's native tools.
 
-- `goplsd_contexts` lists registered context choices without activating them.
+- `goplsd_contexts` lists the registered projects and their worktrees without
+  activating them. With many worktrees the list is long. Set `path` to an
+  absolute file or directory to get only the project that contains it.
 - `goplsd_dispatch` takes `contextId`, a native `tool` name and its `arguments`.
 - [`goplsd_search`](search.md) searches saved-file workspace symbols in an explicit set of contexts and returns each context's outcome.
 

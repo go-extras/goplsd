@@ -77,7 +77,10 @@ func (r *testRouter) attach(selection Selection, clientID string) (Binding, erro
 	}
 	return &testBinding{router: r, id: clientID, contextID: contextID, done: make(chan struct{})}, nil
 }
-func (*testRouter) Choices(context.Context) ([]Choice, error) {
+func (*testRouter) Choices(_ context.Context, path string) ([]Choice, error) {
+	if path != "" {
+		return []Choice{{ContextID: "context-b", Root: path}}, nil
+	}
 	return []Choice{{ContextID: "context-a", Root: "/a"}, {ContextID: "context-b", Root: "/b"}}, nil
 }
 

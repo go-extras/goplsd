@@ -312,7 +312,8 @@ args = ["mcp", "--auto-project", "--multi", "--resilient"]
    can have the same module name.
 3. Start a second session in a different checkout. Its default must point
    at that checkout. To query it from the first session, call
-   `goplsd_contexts` with `{}` and pass the chosen ID to `goplsd_dispatch`.
+   `goplsd_contexts` with `{"path": "/absolute/path/to/checkout"}` and pass
+   the ID to `goplsd_dispatch`. With `{}` the tool lists all projects.
    Use the following tool arguments, replacing the ID with the live value.
 
 ```json
