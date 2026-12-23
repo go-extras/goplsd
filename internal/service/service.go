@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-extras/goplsd/internal/access"
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/editor"
@@ -122,6 +123,7 @@ type Service struct {
 	searchSlots   chan struct{}
 	sourceSlots   chan struct{}
 	leftOut       leftOutCache
+	access        access.Prober
 	backendStatus func() any
 	// backendUsage samples owned backend processes. The embedded engine has none.
 	backendUsage    func() ([]supervisor.BackendUsage, hostusage.Children, bool)

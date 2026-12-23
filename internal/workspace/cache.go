@@ -1,13 +1,44 @@
 package workspace
 
 import (
+	"cmp"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/project"
 )
+
+// CacheDirectories returns the module cache and the build cache of a profile.
+// It does not run Go, which can itself wait for access to one of them.
+func (r *Resolver) CacheDirectories(configured project.Profile) []string {
+	environment := r.baseEnvironment()
+	maps.Copy(environment, configured.Env)
+	modules, builds := environment["GOMODCACHE"], environment["GOCACHE"]
+	if modules == "" {
+		home := cmp.Or(environment["HOME"], environment["USERPROFILE"])
+		if first := filepath.SplitList(environment["GOPATH"]); len(first) != 0 && first[0] != "" {
+			modules = filepath.Join(first[0], "pkg", "mod")
+		} else if home != "" {
+			modules = filepath.Join(home, "go", "pkg", "mod")
+		}
+	}
+	if builds == "" {
+		if base, err := os.UserCacheDir(); err == nil {
+			builds = filepath.Join(base, "go-build")
+		}
+	}
+	var directories []string
+	for _, directory := range []string{modules, builds} {
+		if filepath.IsAbs(directory) {
+			directories = append(directories, directory)
+		}
+	}
+	return directories
+}
 
 func validateCacheEnvironment(environment map[string]string) error {
 	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {

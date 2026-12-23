@@ -262,8 +262,16 @@ Install with the intended Go SDK and run
 
 The login service can have different file access from your terminal. For
 example, a Go cache on a removable volume can trigger a separate macOS
-access prompt for `goplsd`. Check that the volume is mounted and that the
-service has access before retrying. You can also use local caches.
+access prompt for `goplsd`. macOS decides for each program, and an updated
+binary is a new program, so the prompt can come back after every update.
+
+`daemon install`, `start`, `update`, `status` and `doctor` ask the running
+service whether it can read its Go caches. If it cannot, they print the
+directory and what to do, and set `access` in the JSON output. Answer the
+macOS dialog, or allow the access in System Settings > Privacy & Security >
+Files and Folders. Until then no project can load. The Go tools, `goplsd
+doctor`, `goplsd status` and the dashboard give the same reason. You can also
+use local caches.
 
 Run `/absolute/path/to/go env GOCACHE GOMODCACHE` with the SDK used for
 installation. Compare the output with the `GOCACHE=` and `GOMODCACHE=`

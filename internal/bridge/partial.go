@@ -145,6 +145,10 @@ func (c *connection) sourceResult(ctx context.Context, params *mcp.CallToolParam
 		reason = fmt.Sprintf("The Go project is still loading (%s, %d seconds so far). Repeat the same call later for the complete answer.",
 			status.Stage, int(time.Since(started).Seconds()))
 	}
+	if err := c.blockedAccess(ctx); err != nil {
+		failure := safeFailure(err)
+		reason, details.Failure = failure.Message, &failure
+	}
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{
 			&mcp.TextContent{Text: fmt.Sprintf("PARTIAL ANSWER from the source files, without type information. It can miss %s. %s", answer.CanMiss, reason)},

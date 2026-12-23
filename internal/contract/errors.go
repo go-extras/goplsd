@@ -124,6 +124,69 @@ func NewWorkspaceUnavailable(reason Failure, nextStep string) *Error {
 	return err
 }
 
+// AccessProblem says why a directory cannot be read.
+type AccessProblem int
+
+const (
+	// AccessWaiting means that the operating system has not answered.
+	AccessWaiting AccessProblem = iota + 1
+	// AccessRefused means that a policy of the operating system forbids it.
+	AccessRefused
+	// AccessForbidden means that the mode of the directory forbids it.
+	AccessForbidden
+)
+
+const (
+	accessBlocked  = "goplsd cannot read "
+	accessAsk      = ". Ask the user to "
+	accessRepeat   = ". Then repeat the call."
+	accessPlace    = "a directory that it needs"
+	accessSettings = "System Settings > Privacy & Security > Files and Folders"
+)
+
+type accessText struct{ cause, action string }
+
+var (
+	accessWaiting   = accessText{" until the user allows it in macOS", "answer the macOS dialog about goplsd, or allow the access in " + accessSettings}
+	accessRefused   = accessText{", because macOS does not allow it", "allow it for goplsd in " + accessSettings + ", and restart goplsd with `goplsd daemon stop` and `goplsd daemon start`"}
+	accessForbidden = accessText{", because its permissions do not allow it", "change the permissions of the directory"}
+	accessSilent    = accessText{", because it does not answer", "check that the volume is connected and answers"}
+)
+
+// NewAccessError names a directory that goplsd needs and cannot read. An agent
+// cannot repair this, so the text says what the user has to do.
+func NewAccessError(problem AccessProblem, directory string, macOS bool) *Error {
+	code, text := CodeNotReady, accessSilent
+	switch {
+	case problem == AccessWaiting && macOS:
+		text = accessWaiting
+	case problem == AccessRefused && macOS:
+		code, text = CodePermissionDenied, accessRefused
+	case problem != AccessWaiting:
+		code, text = CodePermissionDenied, accessForbidden
+	}
+	err := NewError(code, Identity{}, nil)
+	err.failure.Message = accessBlocked + directory + text.cause + accessAsk + text.action + accessRepeat
+	return err
+}
+
+// BlockedAccess returns the two parts of a message from NewAccessError: which
+// directory is blocked and why, and what the user has to do.
+func (f Failure) BlockedAccess() (reason, action string, blocked bool) {
+	directory, text, ok := f.blockedDirectory()
+	return accessBlocked + directory + text.cause, text.action, ok
+}
+
+func (f Failure) blockedDirectory() (string, accessText, bool) {
+	rest, ok := strings.CutPrefix(f.Message, accessBlocked)
+	for _, text := range []accessText{accessWaiting, accessRefused, accessForbidden, accessSilent} {
+		if directory, found := strings.CutSuffix(rest, text.cause+accessAsk+text.action+accessRepeat); ok && found {
+			return directory, text, true
+		}
+	}
+	return "", accessText{}, false
+}
+
 // NewWorkspaceInactive answers a Go tool call of a connection without a
 // default project.
 func NewWorkspaceInactive() *Error {
@@ -174,6 +237,9 @@ func (f Failure) LargestDirectories() string {
 func (f Failure) WithoutPaths() Failure {
 	if f.LargestDirectories() != "" {
 		f.Message = inventoryBudget + inventoryBudgetAdvice
+	}
+	if directory, _, ok := f.blockedDirectory(); ok {
+		f.Message = strings.Replace(f.Message, directory, accessPlace, 1)
 	}
 	return f
 }

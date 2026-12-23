@@ -114,6 +114,8 @@ type Status struct {
 	Previous      string `json:"previous,omitempty"`
 	Recovery      string `json:"recovery,omitempty"`
 	ManagerError  string `json:"managerError,omitempty"`
+	// Access says which Go cache the running service cannot read.
+	Access string `json:"access,omitempty"`
 }
 
 // Manager is scoped to one installation. Operations serialize with a private
