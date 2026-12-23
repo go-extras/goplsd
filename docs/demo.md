@@ -6,7 +6,38 @@ sixteen worktrees of [golang/tools](https://github.com/golang/tools) and ask
 which code uses a symbol. No language model takes part, and no number in the
 video is typed by hand.
 
+![The replay at four times the speed](demo/replay.gif)
+
+- [The replay in real time](https://github.com/go-extras/goplsd/releases/download/demo-2026-12-23/goplsd-demo.mp4), 89 seconds
+- [The replay at four times the speed](https://github.com/go-extras/goplsd/releases/download/demo-2026-12-23/goplsd-demo-4x.mp4), 38 seconds
+- [All recorded data](https://github.com/go-extras/goplsd/releases/download/demo-2026-12-23/goplsd-demo-data.tar.gz) and [checksums](https://github.com/go-extras/goplsd/releases/download/demo-2026-12-23/SHA256SUMS)
+
 Issue [#281](https://github.com/go-extras/goplsd/issues/281) defines the goal.
+
+## Result
+
+Medians of five pairs on an Apple M5 Pro with 48 GiB and macOS 27.2.1, measured
+on 2026-12-23 with goplsd at commit `7c7f5341` and unmodified gopls v0.25.0:
+
+| | Shared gopls | goplsd | Ratio, with the range of the pairs |
+| --- | ---: | ---: | --- |
+| Whole scenario | 68.6 s | 63.1 s | 0.92 (0.91–0.92) |
+| Processor time | 250 s | 155 s | 0.62 (0.61–0.65) |
+| Peak memory | 3.90 GiB | 582 MiB | 0.15 (0.14–0.15) |
+| Median answer | 35.8 ms | 56.8 ms | 1.58 (1.57–1.63) |
+| 95% of the answers within | 94.6 ms | 75.4 ms | 0.80 (0.77–0.82) |
+| Answers per second when all sixteen ask | 282 | 232 | 0.82 (0.80–0.83) |
+| Most open files | 103 | 261 | 2.50 (2.12–2.95) |
+
+Both sides gave the correct answer to all 14,865 tasks. An eleventh worktree
+without a change, beside ten busy ones, added 5.7 s of processor time and
+76 MiB to the shared gopls, and 1.7 s and 24 MiB to goplsd. Its first answer
+came after 1.2 s from the shared gopls and after 0.5 s from goplsd. If the new
+worktree has a change of its own, the shared gopls is faster: 1.2 s against
+1.7 s. One pair and one control run were repeated, because other
+processes had used the Mac. Both first attempts are in the data.
+
+![Final screen](demo/summary.png)
 
 ## What is compared
 
@@ -149,7 +180,9 @@ halves have the same scale. The time to each answer has a logarithmic scale
 because a first answer takes much longer than a repeated one.
 
 `goplsd-demo.mp4` plays at the smallest whole speed that keeps the replay
-under 150 seconds. `goplsd-demo-full.mp4` is the same replay in real time.
+under 150 seconds. If that is not real time, `goplsd-demo-full.mp4` is the same
+replay in real time. The published replay is short enough for real time, and
+`goplsd-demo-4x.mp4` is an additional faster copy.
 
 ## Reproduce it
 
@@ -180,8 +213,12 @@ go run . --film /path/to/film.json --speed 4 --output /tmp/goplsd-demo.mp4
 ```
 
 A frame depends only on the data and its time. The program prints the SHA-256
-of all raw frames, and `videos.json` has the value of the published video. The
-MP4 file itself can differ between versions of ffmpeg.
+of all raw frames. Without `--output` it needs no ffmpeg and prints only that
+value. `videos.json` has the values of the published videos, one for arm64 and
+one for amd64: the two processors round differently, and a few color values of
+a frame differ by one. Two Macs with arm64 gave the same value, and the one for
+amd64 comes from Linux. The MP4 file itself can differ between versions of
+ffmpeg.
 
 The renderer uses the Go fonts, which come with `golang.org/x/image` under a
 BSD license. The sources of golang/tools have a BSD license too.
