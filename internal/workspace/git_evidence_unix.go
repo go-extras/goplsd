@@ -735,6 +735,12 @@ func (e *gitEvidence) project(ctx context.Context, p project.Project, scope chec
 			return nil, false
 		}
 		worktree := filepath.Dir(marker)
+		// The scope compares paths. A record that reaches its worktree through
+		// a link would hide that a target is inside this worktree. A record of
+		// a deleted worktree contains no target.
+		if physical, err := filepath.EvalSymlinks(worktree); err == nil && physical != worktree || err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, false
+		}
 		all = append(all, Checkout{Root: worktree, OriginalRoot: worktree, GitDirectory: admin})
 	}
 	return e.finishProjection(ctx, p, scope, primary, opened, all)

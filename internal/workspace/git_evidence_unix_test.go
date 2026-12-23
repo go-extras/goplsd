@@ -172,6 +172,35 @@ func TestGitEvidenceCoversRepositoriesOfCodingAgents(t *testing.T) {
 	}
 }
 
+// A record can reach its worktree through a symbolic link. The path in the
+// record then does not show that a target is inside this worktree, and the
+// target would be taken for a part of the checkout around it.
+func TestGitEvidenceRefusesARecordThroughALink(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := repository(t)
+	physical := filepath.Join(root, "physical", "agent")
+	gitCommand(t, root, "worktree", "add", "--detach", physical, "HEAD")
+	p := registration(t, root)
+	t.Setenv("PATH", "/usr/bin:/bin:"+os.Getenv("PATH"))
+	primeSystemGit(t)
+	r := testResolver(t)
+	if _, err := r.ResolveSession(t.Context(), p, root, "", "backend"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := r.cachedGitCheckouts(t.Context(), p, physical); !ok || got[0].Root != physical {
+		t.Fatalf("checkouts = %#v, %v; want %s", got, ok, physical)
+	}
+	if err := os.Symlink(filepath.Join(root, "physical"), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(root, ".git", "worktrees", "agent", "gitdir"), filepath.Join(root, "link", "agent", ".git")+"\n")
+	for _, target := range []string{physical, root} {
+		if got, ok := r.cachedGitCheckouts(t.Context(), p, target); ok {
+			t.Fatalf("%s: a record through a link was accepted: %#v", target, got)
+		}
+	}
+}
+
 // The Go module of a project can be a directory of a larger repository.
 func TestGitEvidenceCoversAModuleBelowTheRepositoryRoot(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
