@@ -21,7 +21,7 @@ class AIClientGuideTests(unittest.TestCase):
         cls.blocks = re.findall(r"^```(\w+)\n(.*?)^```$", guide, re.M | re.S)
         fixture = json.loads((DOCS / "examples/clients.json").read_text(encoding="utf-8"))
         cls.automatic = fixture["automatic"]
-        catalog = DOCS.parent / "internal/service/engine_catalog.json"
+        catalog = DOCS.parent / "internal/bridge/native_tools.json"
         cls.engine_tools = {tool["name"]: tool for tool in json.loads(catalog.read_text(encoding="utf-8"))}
 
     def check_relay(self, entry):
@@ -35,11 +35,6 @@ class AIClientGuideTests(unittest.TestCase):
                 continue
             with self.subTest(block=block):
                 config = json.loads(block)
-                if "contextId" in config:
-                    self.assertEqual(config["tool"], "go_workspace")
-                    self.assertEqual(config["arguments"], {})
-                    forms.add("dispatch")
-                    continue
                 if "arguments" in config:
                     schema = self.engine_tools[config["name"]]["inputSchema"]
                     self.assertLessEqual(set(schema.get("required", ())), set(config["arguments"]))
@@ -58,7 +53,7 @@ class AIClientGuideTests(unittest.TestCase):
                 else:
                     self.check_relay(entry["gopls"])
                 forms.add(key)
-        self.assertEqual(forms, {"tool", "mcpServers", "servers", "mcp", "mcp.servers", "context_servers", "dispatch"})
+        self.assertEqual(forms, {"tool", "mcpServers", "servers", "mcp", "mcp.servers", "context_servers"})
 
     def test_toml(self):
         examples = [body for lang, body in self.blocks if lang == "toml"]

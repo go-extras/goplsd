@@ -308,25 +308,21 @@ args = ["mcp", "--auto-project", "--multi", "--resilient"]
    `goplsd_workspace_status` distinguishes this configuration from stock
    `gopls mcp`, even when both entries are named `gopls`.
 2. In a tool inspector call `goplsd_workspace_status` with `{}`. When
-   `state` is `attached`, find the `contextId` from that response in
-   `goplsd_contexts` and verify the **root**. Then call `go_workspace`
-   with `{}` and check the module. Two worktrees on different branches
-   can have the same module name.
+   `state` is `attached`, verify the **root** in that response. Then call
+   `go_workspace` with `{}` and check the module. Two worktrees on different
+   branches can have the same module name.
 3. Start a second session in a different checkout. Its default must point
-   at that checkout. To query it from the first session, call
-   `goplsd_contexts` with `{"path": "/absolute/path/to/checkout"}` and pass
-   the ID to `goplsd_dispatch`. With `{}` the tool lists all projects.
-   Use the following tool arguments, replacing the ID with the live value.
+   at that checkout. To query it from the first session, call `go_workspace`
+   with the directory:
 
 ```json
 {
-  "contextId": "c-REPLACE_WITH_RETURNED_ID",
-  "tool": "go_workspace",
-  "arguments": {}
+  "name": "go_workspace",
+  "arguments": {"dir": "/absolute/path/to/checkout"}
 }
 ```
 
-Call `go_workspace` directly again. The first session's default should
+Call `go_workspace` with `{}` again. The first session's default should
 still be its own module. A client without a tool inspector can use the
 [CLI diagnostics](runtime.md#diagnostics-and-access-boundary) to check the
 service and project independently. No assistant is needed to configure,
@@ -437,6 +433,27 @@ declarations.
 `go_diagnostics` counts lines and columns from one, as the Go command does. Only
 a separate gopls, `goplsd serve --backend`, still counts them from zero.
 
+## Other projects and worktrees
+
+A session belongs to the checkout in which it started. Agents often work in a
+Git worktree that they created later, or look something up in another project.
+On a `--resilient` connection the Go tools take an absolute path for that:
+
+- `go_file_context`, `go_symbol_references`, `go_rename_symbol` and
+  `go_diagnostics` with `files` answer for the project and the worktree that
+  contain the file.
+- `go_search`, `go_package_api`, `go_diagnostics` and `go_call_hierarchy` have
+  no argument that always names a file. They take `dir`, for example
+  `{"query": "Handler", "dir": "/absolute/path/to/worktree"}`.
+
+A new worktree of a registered project needs no registration. For a project
+that goplsd does not know, start a session there or run
+`goplsd project add --root DIRECTORY`. The first call loads the other checkout
+like the session's own, with a partial answer if that takes long. The files of
+one call must belong to one checkout. A relative path, and a call without a
+path, always mean the session's own project. `goplsd_contexts` lists the
+registered projects.
+
 ## Arguments of the tools
 
 A file argument can be an absolute path, a `file://` URI or a path relative to
@@ -466,7 +483,8 @@ shell.
 | Go works in a terminal but the login service stalls | Run `/absolute/path/to/go env GOCACHE GOMODCACHE`. Check that the service can read and write those directories. On macOS, access to a removable volume can require separate approval for `goplsd`. |
 | Connected to the wrong module | Stop using the selection for edits. Check for duplicate entries, a fixed `cwd`, a wrapper with `cd` or an explicit `--root`. Reconnect in the intended checkout and verify the root. |
 | `inactive` | No default was selected. Start in the module, set an explicit root, or dispatch by context ID. |
-| `degraded` | Read `failure.code` and `nextStep`. Run `goplsd doctor --root /absolute/path/to/repo --json` with the same profile. Other projects remain available through explicit dispatch. |
+| "no registered Go project contains this path" | Start a session in that project once, or run `goplsd project add --root DIRECTORY`. For a dependency, use `go_package_api`. |
+| `degraded` | Read `failure.code` and `nextStep`. Run `goplsd doctor --root /absolute/path/to/repo --json` with the same profile. Other projects remain available by their paths. |
 | Missing inputs or `workspace_checksum_missing` | Check the selected Go SDK and cache, private module settings and the project's approved dependency setup. With `--prepare-public`, look in the client's server logs for the module and version the proxy could not supply. A retry stays offline. Reconnect for opt-in public preparation. Keep checksum verification enabled. |
 | Answers start with `Incomplete project` | Some packages have an unresolved import or a broken file. The rest works. The note names the import and a command that can repair it. Later answers say when all packages are loaded. |
 | A Go tool still reports the old problem after a repair | Repeat the call after 10 seconds, or call `goplsd_workspace_status` with `{"retry":true}`. |

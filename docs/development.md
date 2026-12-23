@@ -49,6 +49,11 @@ selects each other one. The service keeps this per context and reads only
 changed files again. The bridge adds the text after the native answer has been
 checked, and only for `--resilient`, so that comparisons with stock gopls see
 native answers.
+A call of such a session for a file of [another
+checkout](ai-clients.md#other-projects-and-worktrees) runs in a nested
+connection with its own load and lease (`internal/bridge/visit.go`). The path
+selects the checkout with the same lookup as `goplsd_contexts`, once for each
+module or checkout directory.
 The launcher of such a session runs `internal/mcprelay`. It
 [outlives the service](runtime.md#keep-the-connection-open-during-a-restart)
 and repeats unanswered requests on the next connection. A tool that changes

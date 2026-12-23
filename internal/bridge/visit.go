@@ -343,8 +343,8 @@ func withDir(tools []*mcp.Tool, root string) []*mcp.Tool {
 		if err != nil || json.Unmarshal(data, &schema) != nil {
 			continue
 		}
-		properties, _ := schema["properties"].(map[string]any)
-		if properties == nil {
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
 			properties = map[string]any{}
 		}
 		properties["dir"] = map[string]any{"type": "string", "description": description}
