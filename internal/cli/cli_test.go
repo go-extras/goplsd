@@ -113,8 +113,10 @@ func TestServeCapturesGoEnvironmentBeforeStarting(t *testing.T) {
 func TestUnavailableServiceJSON(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
 	var stdout, stderr strings.Builder
-	code := cli.Run([]string{"status", "--runtime-dir", filepath.Join(t.TempDir(), "not-running"), "--json"}, &stdout, &stderr, version.Info{})
+	code := cli.Run([]string{"status", "--runtime-dir", filepath.Join(base, "not-running"), "--json"}, &stdout, &stderr, version.Info{})
 	c.Assert(code, qt.Equals, 1)
 	c.Assert(json.Valid([]byte(stdout.String())), qt.IsTrue)
 	c.Assert(stdout.String(), qt.Contains, `"code":"backend_failure"`)

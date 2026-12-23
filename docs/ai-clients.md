@@ -377,7 +377,8 @@ such as `ServeHTTP` of a handler, but it names the interface. An answer that
 reaches a limit says that it is cut.
 
 `go_symbol_references` names the function or method around each reference.
-`go_diagnostics` counts lines and columns from one, as the Go command does.
+`go_diagnostics` counts lines and columns from one, as the Go command does. Only
+a separate gopls, `goplsd serve --backend`, still counts them from zero.
 
 ## Arguments of the tools
 

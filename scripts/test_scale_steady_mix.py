@@ -503,7 +503,7 @@ class AgentTests(Fixture):
         answer = mix.tool_answer("go_rename_symbol", diff, pairs)
         self.assertEqual(answer["edits"], {"<root>/a.go": hunk})
 
-    def test_only_the_engine_counts_diagnostics_from_one(self):
+    def test_the_engine_counts_diagnostics_from_one_since_goplsd_23(self):
         event = {"kind": "diagnostics", "files": [0, 2]}
         key, _, _ = mix.text_request(workload(), event, self.root)
 
@@ -511,18 +511,20 @@ class AgentTests(Fixture):
             text = "File `<root>/api/n0.go` has the following diagnostics:\n"
             return text + "".join(f"{position}: [Error] undefined: x\n" for position in positions) + "\n"
 
-        self.expectations["text"][key] = {"mode": "exact", "answer": answer("6:12-6:13", "6:12-6:13", "9:0-9:4")}
-        arm = mix.ENGINE
-        for text, outcome in ((answer("7:13-7:14", "10:1-10:5"), "correct"), (answer("6:12-6:13", "6:12-6:13", "9:0-9:4"), "correct"),
-                              (answer("7:13-7:14"), "incorrect"), (answer("7:12-7:13", "10:0-10:4"), "incorrect"),
-                              (answer("7:13-7:14", "7:13-7:14", "10:1-10:5"), "incorrect")):
-            with self.subTest(text=text):
-                agent, _ = self.agent(go_diagnostics={"content": [{"type": "text", "text": text}]})
-                agent.arm = arm
-                self.assertEqual(agent(event)[0], outcome)
-                if text != self.expectations["text"][key]["answer"]:
-                    agent.arm = mix.NATIVE
-                    self.assertEqual(agent(event)[0], "incorrect")
+        original, corrected = answer("6:12-6:13", "6:12-6:13", "9:0-9:4"), answer("7:13-7:14", "10:1-10:5")
+        self.expectations["text"][key] = {"mode": "exact", "answer": original}
+        frozen, module = self.expectations, "github.com/go-extras/golang-tools/gopls"
+        texts = (original, corrected, answer("7:13-7:14"), answer("7:12-7:13", "10:0-10:4"),
+                 answer("7:13-7:14", "7:13-7:14", "10:1-10:5"))
+        for arm, version, right in ((mix.ENGINE, "v0.25.0-goplsd.24", corrected), (mix.ENGINE, "v0.25.0-goplsd.23", corrected),
+                                    (mix.ENGINE, "v0.25.0-goplsd.22", original), (mix.ENGINE, "v0.24.0-goplsd.23", original),
+                                    (mix.NATIVE, "v0.25.0-goplsd.23", original)):
+            self.expectations = mix.diagnostic_expectations(frozen, arm, {module: version})
+            for text in texts:
+                with self.subTest(arm=arm, version=version, text=text):
+                    agent, _ = self.agent(arm, go_diagnostics={"content": [{"type": "text", "text": text}]})
+                    self.assertEqual(agent(event)[0], "correct" if text == right else "incorrect")
+        self.assertEqual(frozen["text"][key]["answer"], original)
 
     def test_search_keeps_the_ranking_except_for_equal_local_symbols(self):
         event = {"kind": "search", "query": 0}
