@@ -7,7 +7,9 @@ goplsd mcp --multi
 ```
 
 Call `goplsd_contexts` to obtain the current context IDs. Set its `path`
-argument to a file or directory to get only that project. Each choice identifies
+argument to a file or directory to get only that project. On a `--resilient`
+connection, a call without `path` lists only the contexts of the project
+directories, so set `path` for a worktree. Each choice identifies
 its project, checkout root, and build profile. Listing choices does not start
 backends. Call `goplsd_search` with an explicit list of IDs:
 

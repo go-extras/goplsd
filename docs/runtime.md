@@ -611,7 +611,9 @@ also advertises that context's native tools.
 
 - `goplsd_contexts` lists the registered projects and their worktrees without
   activating them. With many worktrees the list is long. Set `path` to an
-  absolute file or directory to get only the project that contains it.
+  absolute file or directory to get only the project that contains it. On a
+  resilient connection, the answer is a short text with the projects, their
+  own contexts and the number of worktrees.
 - `goplsd_dispatch` takes `contextId`, a native `tool` name and its `arguments`.
 - [`goplsd_search`](search.md) searches saved-file workspace symbols in an explicit set of contexts and returns each context's outcome.
 
@@ -646,6 +648,14 @@ load takes longer, the call returns a `not_ready` error with `retryable` and
 `retryAfterMillis`, the current stage and the elapsed time. The text asks the
 agent to repeat the same call. `goplsd_dispatch` to another context does not
 wait.
+
+A Go tool call can name another registered project or worktree by an absolute
+path, see [the client guide](ai-clients.md#other-projects-and-worktrees). The
+connection then attaches to that checkout as well, with the same background
+load, partial answers and recovery. If the other project has a profile with
+the name of the session's profile, the call uses it, and otherwise its default
+profile. Up to eight other checkouts stay attached at a time. One that has no
+call for five minutes is released.
 
 `go_workspace`, `go_search`, `go_package_api` and `go_file_context` do not wait
 that long. Five seconds after the start of the load they answer from the source

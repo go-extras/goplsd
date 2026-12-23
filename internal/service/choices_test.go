@@ -116,6 +116,23 @@ func TestChoicesOfProjectsInOneRepository(t *testing.T) {
 	}
 	_, err = s.Choices(ctx, filepath.Join(repository, "c", "pkg"))
 	c.Assert(failureData(err).Code, qt.Equals, contract.CodeAmbiguousContext)
+
+	// The short list names each project once. The contexts are those of its
+	// own directory, and a profile that does not work is left out.
+	projects, err := s.Projects(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Assert(projects, qt.HasLen, 2)
+	for i, name := range []string{"a", "b"} {
+		choices, err := s.Choices(ctx, filepath.Join(repository, name))
+		c.Assert(err, qt.IsNil)
+		c.Assert(projects[i], qt.DeepEquals, bridge.Project{Root: filepath.Join(repository, name), Worktrees: 1, Contexts: choices})
+	}
+	c.Assert(os.RemoveAll(filepath.Join(repository, "a")), qt.IsNil)
+	projects, err = s.Projects(ctx)
+	c.Assert(err, qt.IsNil)
+	c.Assert(projects, qt.HasLen, 2)
+	c.Assert(projects[0].Contexts, qt.HasLen, 0)
+	c.Assert(projects[1].Contexts, qt.HasLen, 1)
 }
 
 func TestChoicesWithoutAUsableProfileGiveTheReason(t *testing.T) {
