@@ -361,6 +361,16 @@ class AgentTests(Fixture):
                 mix.oracle_catalog(peer)
         self.assertEqual(peer.calls, [])
 
+    def test_the_native_frontend_may_add_only_engine_tools_to_the_oracle(self):
+        guard = mix.acceptance_guard
+        oracle, engine = (list(guard.native_catalog(path).values()) for path in (guard.NATIVE_CATALOG, guard.ENGINE_CATALOG))
+        verify = mix.acceptance_navigation.verify_mcp_catalog
+        for tools in (oracle, oracle + engine):
+            self.assertEqual(verify({"tools": tools}, {}, "native", oracle), tools)
+        for tools in (engine, oracle[1:] + engine, oracle + [{"name": "go_other"}], oracle + [dict(engine[0], inputSchema={})]):
+            with self.assertRaisesRegex(ValueError, "catalog"):
+                verify({"tools": tools}, {}, "native", oracle)
+
     def test_malformed_navigation_schema_yields_a_catalog_failure(self):
         for schema in (None, {}, {"properties": None}, {"properties": []}):
             listed = listed_tools()

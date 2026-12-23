@@ -189,17 +189,16 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
     Native tools must keep the captured names and schemas. goplsd tools are
     checked by name only; their schemas come from this repository. The tools
     of the embedded engine are optional, because the private backend does not
-    have them.
+    have them, unless settings turn them on. expected_names is an exact list.
     """
     tools = observed.get("tools") if isinstance(observed, dict) else None
     if not isinstance(tools, list) or any(not isinstance(tool, dict) or not tool.get("name") for tool in tools):
         raise EvidenceError("observed catalog needs a tools list with named tools")
     names = [tool["name"] for tool in tools]
-    offered = {}
     if mode != "indexed":
-        engine = native_catalog(ENGINE_CATALOG)
-        offered = {name: tool for name, tool in engine.items() if name in names}
-        settings = {name: value for name, value in (settings or {}).items() if name not in engine or name in offered}
+        engine, settings = native_catalog(ENGINE_CATALOG), settings or {}
+        offered = {name: tool for name, tool in engine.items() if name in names or settings.get(name)}
+        settings = {name: value for name, value in settings.items() if name not in engine or name in offered}
         catalog = {**catalog, **offered}
         defaults = [*(default_hybrid_tools() if defaults is None else defaults), *offered]
     problems = []
@@ -208,7 +207,7 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
         problems.append({"problem": "duplicate", "tools": duplicates})
     expected = expected_tools(mode, catalog, settings, index_available, defaults)
     if expected_names is not None:
-        expected = set(expected_names) | (set(offered) if mode == "native" else set())
+        expected = set(expected_names)
     present = set(names)
     if expected is not None:
         if missing := sorted(expected - present):
