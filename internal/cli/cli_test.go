@@ -52,7 +52,7 @@ func TestRun(t *testing.T) {
 		{name: "service accepts explicit inventory budget", args: []string{"serve", "--max-inventory-bytes", "805306368", "--engine=false"}, code: 2, err: "requires --backend"},
 		{name: "client cannot change inventory budget", args: []string{"status", "--max-inventory-bytes", "805306368"}, code: 2, err: "flag provided but not defined"},
 		{name: "MCP conflicting selection", args: []string{"mcp", "--root", "/tmp", "--context", "ctx"}, code: 2, err: "cannot be combined"},
-		{name: "LSP requires explicit selection", args: []string{"lsp"}, code: 2, err: "requires one explicit"},
+		{name: "LSP requires explicit selection", args: []string{"lsp"}, code: 2, err: "requires --auto-project or one explicit"},
 		{name: "MCP editor conflicts with root", args: []string{"mcp", "--editor-session", "session", "--root", "/tmp"}, code: 2, err: "cannot be combined"},
 		{name: "MCP editor conflicts with multi", args: []string{"mcp", "--editor-session", "session", "--multi"}, code: 2, err: "cannot be combined"},
 		{name: "hybrid conflicts with indexed", args: []string{"mcp", "--hybrid", "--indexed"}, code: 2, err: "cannot be combined"},

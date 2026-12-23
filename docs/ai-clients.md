@@ -124,6 +124,33 @@ claude mcp add --transport stdio --scope user gopls -- /absolute/path/to/goplsd 
 For an existing project-scoped `.mcp.json`, edit the JSON entry below
 instead. Keep personal absolute paths out of shared configuration.
 
+#### Go errors after each edit
+
+Claude Code can show an agent the compiler errors that its edits cause. It
+starts one language server per session and sends it every Go file that the
+agent edits, also in other worktrees. gopls checks only the checkout where
+the session started. `goplsd lsp --auto-project` checks each file in its own
+checkout.
+
+Install the plugin from this repository. It runs `goplsd` from `PATH`, so check
+`command -v goplsd` first. If the plugin `gopls-lsp` is enabled, disable it.
+Two servers for `.go` files would report every error twice.
+
+```sh
+claude plugin marketplace add go-extras/goplsd
+claude plugin install goplsd-lsp@goplsd
+claude plugin disable gopls-lsp@claude-plugins-official
+```
+
+Start a new session. The first edit opens the checkout, and its errors come
+after the project is loaded. Later errors come within a second or two and
+appear with the agent's next step. The agent also sees errors in files that
+it did not touch, for example in the callers of a changed function.
+
+If a project cannot be checked, the edited file shows one warning with the
+reason. A missing warning means that the project is checked. The plugin works
+next to the MCP server and does not replace it.
+
 ### Clients with mcpServers
 
 Merge the `gopls` entry into the existing `mcpServers` object. Choose the

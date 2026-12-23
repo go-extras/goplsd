@@ -35,6 +35,11 @@ depend on it. Until the first load, the tool list comes from
 that file with the pinned engine and rewrites it with
 `GOPLSD_UPDATE_CATALOG=1`.
 The status tool and `doctor` share recovery advice keyed by public error code.
+`goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
+[serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
+to one language client, with an ordinary editor connection for each.
+`integrations/claude-code/goplsd-lsp` is the Claude Code plugin for it, and
+`.claude-plugin/marketplace.json` offers it to `claude plugin install`.
 The local [automatic project launcher](runtime.md#automatic-project-selection)
 can register the checkout containing its startup directory. Its optional
 public module preparation runs in a temporary module before the project is

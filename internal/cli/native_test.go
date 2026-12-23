@@ -214,6 +214,9 @@ func runCLIStdio(t *testing.T, backendArgs []string) {
 		t.Run("automatic", func(t *testing.T) {
 			exerciseAutomaticCLI(t, ctx, runtimeDir, goPath)
 		})
+		t.Run("worktrees", func(t *testing.T) {
+			exerciseAutomaticLSP(t, ctx, runtimeDir)
+		})
 	}
 }
 
