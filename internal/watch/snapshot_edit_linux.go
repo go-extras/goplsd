@@ -89,7 +89,7 @@ func (j *platformSnapshotJournal) refreshFile(ctx context.Context, edit *journal
 	}
 	unchanged := edit.before.Bytes - old.Size
 	next, data, ok := j.readWriteProof(ctx, key, proof, edit.options.MaxBytes-unchanged)
-	if !ok || edit.before.enclosesNotListed(proof.path) && edit.before.reachesNotListed(proof.path, data) {
+	if !ok || edit.before.embedsBelow(proof.path) && edit.before.changesListing(edit.options, proof.path, data) {
 		return false
 	}
 	// Release the lease before copying and sorting the inventory. Both

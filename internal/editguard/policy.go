@@ -442,6 +442,9 @@ func (v *validator) diskFile(ctx context.Context, path string, mayBeMissing, nam
 			return nil, v.failure(contract.CodeResourceExhausted, nil)
 		}
 	}
+	if err := v.listed(path, resolved); err != nil {
+		return nil, err
+	}
 	expected, exists := v.observedFile(path, resolved)
 	root, name, err := v.openRoot(resolved)
 	if err != nil {
@@ -461,9 +464,6 @@ func (v *validator) diskFile(ctx context.Context, path string, mayBeMissing, nam
 			return nil, v.failure(contract.CodeResourceExhausted, err)
 		}
 		return nil, v.failure(contract.CodeNotReady, err)
-	}
-	if err := v.listed(path, resolved); err != nil {
-		return nil, err
 	}
 	if !exists || expected.Mode.IsDir() {
 		return nil, v.failure(contract.CodeNotReady, nil)

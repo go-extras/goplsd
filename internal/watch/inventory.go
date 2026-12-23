@@ -284,6 +284,7 @@ type Snapshot struct {
 	fileAliases *observedFileAliases
 	reuseTree   *reuseManifest
 	notListed   []string // Sorted directories without a listing.
+	hidden      []string // Sorted hidden directories with a listing.
 }
 
 // RootIdentity is an in-memory observation used by proposal validation. It is

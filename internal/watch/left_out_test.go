@@ -167,14 +167,16 @@ func TestEmbedPatternReachesDirectory(t *testing.T) {
 // larger tree is above the size at which the bulk proofs start.
 func TestLeftOutDirectoriesInLaterScans(t *testing.T) {
 	for _, packages := range []int{4, minimumParallelReuseEntries} {
-		t.Run(strconv.Itoa(packages), func(t *testing.T) { checkLaterScans(t, packages) })
+		t.Run(strconv.Itoa(packages), func(t *testing.T) { checkLaterScans(t, packages, false) })
+		t.Run(strconv.Itoa(packages)+" with a link", func(t *testing.T) { checkLaterScans(t, packages, true) })
 	}
 }
 
-func checkLaterScans(t *testing.T, packages int) {
+func checkLaterScans(t *testing.T, packages int, link bool) {
 	t.Helper()
 	const plain = "package pkg\n"
 	const embedding = "package pkg\n\nimport \"embed\"\n\n//go:embed .data\nvar data embed.FS\n"
+	const embeddingBelow = "package m\n\nimport \"embed\"\n\n//go:embed lib/.shared\nvar data embed.FS\n"
 	const embeddingAll = "package pkg\n\nimport \"embed\"\n\n//go:embed all:static\nvar data embed.FS\n"
 	c := qt.New(t)
 	options, err := Pin(func() Options {
@@ -187,6 +189,13 @@ func checkLaterScans(t *testing.T, packages int) {
 		put(t, root, "pkg/static/.well-known/two.txt", "2")
 		put(t, root, "worktree/.git", worktreeMarker)
 		put(t, root, "worktree/main.go", "package main\n")
+		put(t, root, "lib/.shared/four.txt", "4")
+		put(t, root, "top.go", "package m\n")
+		if link {
+			if err := os.Symlink("index.html", filepath.Join(root, "pkg", "static", "link.html")); err != nil {
+				t.Skip("symbolic links are not available")
+			}
+		}
 		for i := range packages {
 			put(t, root, fmt.Sprintf("lib/p%d/lib.go", i), "package lib\n")
 		}
@@ -230,6 +239,9 @@ func checkLaterScans(t *testing.T, packages int) {
 		{"new hidden directory", save("lib/.new/x.go", "package x\n"), []string{"lib/.new (not listed)"}, nil},
 		{"hidden directory is gone", remove("lib/.new"), nil, []string{"lib/.new (not listed)"}},
 		{"library", save("lib/p1/lib.go", "package lib // changed\n"), nil, nil},
+		{"embed from above", save("top.go", embeddingBelow), []string{"lib/.shared/four.txt"}, nil},
+		{"embed from above is gone", save("top.go", "package m // no data\n"), []string{"lib/.shared (not listed)"}, []string{"lib/.shared/four.txt"}},
+		{"embed is gone", save("pkg/a.go", plain), []string{"pkg/.data (not listed)"}, []string{"pkg/.data/three.txt"}},
 	} {
 		step.change()
 		want, err := Scan(t.Context(), options)
@@ -252,6 +264,7 @@ func checkLaterScans(t *testing.T, packages int) {
 			c.Assert(listed(options, got), qt.DeepEquals, names, qt.Commentf("%s: %s", step.name, name))
 			c.Assert(got.Revision, qt.Equals, want.Revision, qt.Commentf("%s: %s", step.name, name))
 			c.Assert(got.notListed, qt.DeepEquals, want.notListed, qt.Commentf("%s: %s", step.name, name))
+			c.Assert(got.hidden, qt.DeepEquals, want.hidden, qt.Commentf("%s: %s", step.name, name))
 			switch name {
 			case "reuse":
 				reused = got
@@ -326,24 +339,74 @@ func TestBudgetFailureNamesTheLargestDirectories(t *testing.T) {
 		put(t, root, "docs/f"+strings.Repeat("x", i), "document")
 	}
 	options.MaxFiles = 50
-	_, err := Scan(t.Context(), options)
-	assertCode(t, err, contract.CodeResourceExhausted)
-	failure, _ := errors.AsType[*contract.Error](err)
-	c.Assert(failure.Data().LargestDirectories(), qt.Equals, "web/assets (60 files, 0 MiB), docs (20 files, 0 MiB)")
-	c.Assert(failure.Data().Message, qt.Contains, "directoryFilters")
-	c.Assert(failure.Data().WithoutPaths().Message, qt.Not(qt.Contains), "web")
-	c.Assert(failure.Data().WithoutPaths().Message, qt.Contains, "directoryFilters")
+	refusal := func(options Options) contract.Failure {
+		_, err := Scan(t.Context(), options)
+		assertCode(t, err, contract.CodeResourceExhausted)
+		failure, _ := errors.AsType[*contract.Error](err)
+		return failure.Data()
+	}
+	failure := refusal(options)
+	c.Assert(failure.LargestDirectories(), qt.Equals, "web/assets (61 entries, 0 MiB), docs (21 entries, 0 MiB)")
+	c.Assert(failure.Message, qt.Contains, "directoryFilters")
+	c.Assert(failure.WithoutPaths().Message, qt.Not(qt.Contains), "web")
+	c.Assert(failure.WithoutPaths().Message, qt.Contains, "directoryFilters")
+
+	// A module inside the root is a root of its own. Its files count once.
+	nested := options
+	nested.Roots = []string{root, filepath.Join(root, "docs")}
+	c.Assert(refusal(nested).LargestDirectories(), qt.Equals, "web/assets (61 entries, 0 MiB), docs (20 entries, 0 MiB)")
+
+	// Files outside the selected directory are walked, but do not count.
+	filtered := options
+	filtered.Filters = []string{"-**/node_modules", "-docs", "-web", "+web/assets/keep"}
+	for i := range 60 {
+		put(t, root, "web/assets/keep/f"+strings.Repeat("x", i), "kept")
+		c.Assert(os.MkdirAll(filepath.Join(root, "empty", "d"+strings.Repeat("x", i)), 0o700), qt.IsNil)
+	}
+	c.Assert(refusal(filtered).LargestDirectories(), qt.Equals, "empty (61 entries, 0 MiB), web/assets (61 entries, 0 MiB)")
+
+	// An embedded directory uses the budget although its name is hidden.
+	embedded := leftOutOptions(t)
+	embedded.MaxFiles = 50
+	put(t, embedded.Roots[0], "a.go", "package a\n\nimport _ \"embed\"\n\n//go:embed .data/fx\nvar data string\n")
+	for i := range 60 {
+		put(t, embedded.Roots[0], ".data/f"+strings.Repeat("x", i), "data")
+	}
+	c.Assert(refusal(embedded).LargestDirectories(), qt.Equals, ".data (61 entries, 0 MiB)")
+}
+
+// The Go command does not embed files of another module, and a worktree below a
+// checkout is another version of the same files.
+func TestEmbedPatternDoesNotReachAnotherCheckout(t *testing.T) {
+	c := qt.New(t)
+	options := leftOutOptions(t)
+	root := options.Roots[0]
+	put(t, root, "a.go", "package a\n\nimport \"embed\"\n\n//go:embed all:data all:.agent\nvar data embed.FS\n")
+	put(t, root, "data/one.txt", "1")
+	put(t, root, "data/worktree/.git", worktreeMarker)
+	put(t, root, "data/worktree/main.go", "package main\n")
+	put(t, root, "data/clone/.git/HEAD", "ref: refs/heads/main\n")
+	put(t, root, "data/clone/go.mod", "module example.com/clone\n")
+	put(t, root, ".agent/two.txt", "2")
+	put(t, root, ".agent/.worktree/.git", "gitdir: worktrees/linked\n")
+	put(t, root, ".agent/.worktree/main.go", "package main\n")
+	snapshot, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	names := listed(options, snapshot)
+	for _, name := range []string{"data/one.txt", "data/worktree (not listed)", "data/clone (not listed)", ".agent/two.txt", ".agent/.worktree (not listed)"} {
+		c.Assert(names, qt.Contains, name)
+	}
 }
 
 func TestHintScopeIgnoresLeftOutDirectories(t *testing.T) {
 	c := qt.New(t)
 	root := filepath.Join(string(filepath.Separator), "checkout")
-	scope := hintScope{root: root, notListed: []string{filepath.Join(root, "worktree")}}
+	scope := hintScope{root: root, hidden: []string{".data", ".env"}, notListed: []string{filepath.Join(root, "worktree")}}
 	var got []string
-	for _, name := range []string{"main.go", ".claude/x", "pkg/.cache/x.go", "worktree/main.go", "worktrees/main.go"} {
+	for _, name := range []string{"main.go", ".claude/x", "pkg/.cache/x.go", "worktree/main.go", "worktrees/main.go", ".env", "pkg/.data/one.txt"} {
 		if scope.includes(filepath.Join(root, filepath.FromSlash(name))) {
 			got = append(got, name)
 		}
 	}
-	c.Assert(got, qt.DeepEquals, []string{"main.go", "worktrees/main.go"})
+	c.Assert(got, qt.DeepEquals, []string{"main.go", "worktrees/main.go", ".env", "pkg/.data/one.txt"})
 }

@@ -2,9 +2,9 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -16,25 +16,26 @@ import (
 // The count of an oversized checkout stops at either bound. A partial count
 // still finds the directories that matter.
 const (
-	largestDirectoriesTime  = 2 * time.Second
-	largestDirectoriesFiles = 500_000
-	largestDirectoriesNames = 3
+	largestDirectoriesTime    = 2 * time.Second
+	largestDirectoriesEntries = 500_000
+	largestDirectoriesNames   = 3
 )
 
 type directorySize struct {
-	name  string
-	files int
-	bytes int64
+	name    string
+	entries int // Files and directories.
+	bytes   int64
 }
 
 // share is the part of the exceeded limit that a directory uses.
 func (d directorySize) share(options Options) float64 {
-	return max(float64(d.files)/float64(options.MaxFiles), float64(d.bytes)/float64(options.MaxBytes))
+	return max(float64(d.entries)/float64(options.MaxFiles), float64(d.bytes)/float64(options.MaxBytes))
 }
 
 // largestDirectories describes the directories that fill the inventory, for the
 // message of a refused scan. It runs only after a refusal and reads no content.
-func largestDirectories(ctx context.Context, options Options) (described []string) {
+// The scan has listed the embedded directories although their names are hidden.
+func largestDirectories(ctx context.Context, options Options, embedded []string) (described []string) {
 	base := options.FilterRoot
 	if base == "" && len(options.Roots) == 1 {
 		base = options.Roots[0]
@@ -46,38 +47,54 @@ func largestDirectories(ctx context.Context, options Options) (described []strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, largestDirectoriesTime)
 	defer cancel()
-	s := &scanner{ctx: ctx, options: options, filters: filters}
+	s := &scanner{ctx: ctx, options: options, filters: filters, embedded: embedded}
 	// One level is too coarse for a checkout with all code in one directory.
 	sizes := make(map[string]*directorySize)
-	files := 0
+	entries := 0
 	for _, root := range options.Roots {
-		physical := options.bindings[filepath.Clean(root)].physical
+		root = filepath.Clean(root)
+		// A directory that has replaced the root is not the one that was refused.
+		opened, err := openScanRoot(root, options.bindings[root])
+		if err != nil {
+			return nil
+		}
 		// What cannot be read is not counted.
-		err := filepath.WalkDir(physical, func(file string, entry fs.DirEntry, err error) error {
-			if ctx.Err() != nil || files >= largestDirectoriesFiles {
-				return filepath.SkipAll
+		err = fs.WalkDir(opened.root.FS(), ".", func(file string, entry fs.DirEntry, err error) error {
+			if ctx.Err() != nil || entries >= largestDirectoriesEntries {
+				return fs.SkipAll
 			}
-			if err != nil {
+			if err != nil || file == "." {
 				return nil
 			}
-			logical := filepath.Join(root, strings.TrimPrefix(file, physical))
-			if entry.IsDir() {
-				if file != physical && s.skipped(logical, file) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			info, err := entry.Info()
+			logical := filepath.Join(root, filepath.FromSlash(file))
+			include, _ := s.selects(logical)
 			relative, relErr := filepath.Rel(base, logical)
-			if err != nil || relErr != nil || !entry.Type().IsRegular() || !printable(relative) {
+			if relErr != nil || !printable(relative) {
 				return nil
 			}
-			files++
-			size := info.Size()
-			if irrelevantContent(entry.Name(), size) {
-				size = 0
+			parent, size := relative, int64(0)
+			switch {
+			case entry.IsDir():
+				if s.skipped(opened, file, logical) {
+					return fs.SkipDir
+				}
+			case entry.Type().IsRegular():
+				info, err := entry.Info()
+				if err != nil {
+					return nil
+				}
+				if size = info.Size(); irrelevantContent(entry.Name(), size) {
+					size = 0
+				}
+				parent = filepath.Dir(relative)
+			default:
+				return nil
 			}
-			names := strings.Split(filepath.ToSlash(filepath.Dir(relative)), "/")
+			if !include {
+				return nil
+			}
+			entries++
+			names := strings.Split(filepath.ToSlash(parent), "/")
 			for depth := 1; depth <= min(2, len(names)); depth++ {
 				name := path.Join(names[:depth]...)
 				if name == "." || strings.HasSuffix(name, "..") {
@@ -86,12 +103,12 @@ func largestDirectories(ctx context.Context, options Options) (described []strin
 				if sizes[name] == nil {
 					sizes[name] = &directorySize{name: name}
 				}
-				sizes[name].files++
+				sizes[name].entries++
 				sizes[name].bytes += size
 			}
 			return nil
 		})
-		if err != nil {
+		if errors.Join(err, opened.root.Close()) != nil {
 			return nil
 		}
 	}
@@ -125,7 +142,7 @@ func describeLargest(options Options, sizes map[string]*directorySize) (describe
 		return strings.Compare(a.name, b.name)
 	})
 	for _, size := range largest[:min(largestDirectoriesNames, len(largest))] {
-		described = append(described, fmt.Sprintf("%s (%d files, %d MiB)", size.name, size.files, size.bytes>>20))
+		described = append(described, fmt.Sprintf("%s (%d entries, %d MiB)", size.name, size.entries, size.bytes>>20))
 	}
 	return described
 }
@@ -139,21 +156,23 @@ func subdirectories(sizes map[string]*directorySize, name string) (children []di
 	return children
 }
 
-// skipped reports whether a scan would not list a directory below a root.
-func (s *scanner) skipped(logical, physical string) bool {
-	if excludedRoot(s.options, logical) || excludedRoot(s.options, physical) || filepath.Base(logical) == ".git" {
+// skipped reports whether the count leaves out a directory below a root: a scan
+// would not list it, or it is a root that is counted on its own.
+func (s *scanner) skipped(root scanRoot, name, logical string) bool {
+	if excludedRoot(s.options, logical) || excludedRoot(s.options, filepath.Join(root.physical, filepath.FromSlash(name))) || filepath.Base(logical) == ".git" ||
+		slices.ContainsFunc(s.options.Roots, func(other string) bool { return filepath.Clean(other) == logical }) {
 		return true
 	}
 	if _, descend := s.selects(logical); !descend {
 		return true
 	}
-	if s.namedByFilter(logical) {
+	if s.namedByFilter(logical) || slices.Contains(s.embedded, logical) {
 		return false
 	}
 	if hiddenDirectory(logical) {
 		return true
 	}
-	opened, err := os.OpenRoot(physical)
+	opened, err := root.root.OpenRoot(name)
 	if err != nil {
 		return true
 	}

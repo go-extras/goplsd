@@ -109,7 +109,7 @@ func TestProjectActivityIsBoundedAndIgnoresCancellation(t *testing.T) {
 
 func TestStatusWithoutPathsOmitsDirectoryNames(t *testing.T) {
 	c := qt.New(t)
-	refused := contract.NewInventoryBudgetError(contract.Identity{}, []string{"private-name (90000 files, 1 MiB)"}, nil).Data()
+	refused := contract.NewInventoryBudgetError(contract.Identity{}, []string{"private-name (90000 entries, 1 MiB)"}, nil).Data()
 	status := Status{
 		Contexts: []ContextStatus{{ContextID: "a", Failure: &refused, LastFailure: &refused}, {ContextID: "b"}},
 		Projects: []ProjectActivity{{ProjectID: "p", LastFailure: &refused}},

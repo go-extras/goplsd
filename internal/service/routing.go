@@ -284,10 +284,10 @@ func contextSpec(resolved workspace.Context) (manager.Spec, error) {
 	}
 	// gopls needs a filter for each excluded checkout. The inventory leaves the
 	// excluded roots out itself, and it can prove that a tree is unchanged much
-	// faster without filters for single paths.
+	// faster without filters for single paths. A pattern can match more.
 	filters = slices.DeleteFunc(filters, func(filter string) bool {
 		path, exclusion := strings.CutPrefix(filter, "-")
-		return exclusion && slices.Contains(resolved.ExcludedRoots, filepath.Join(resolved.Root, filepath.FromSlash(path)))
+		return exclusion && !strings.Contains(path, "*") && slices.Contains(resolved.ExcludedRoots, filepath.Join(resolved.Root, filepath.FromSlash(path)))
 	})
 	return manager.Spec{Key: resolved.ID, ContextID: resolved.ID, ProjectID: resolved.ProjectID,
 		RepositoryID: resolved.Checkout.RepositoryID, GitDirectory: resolved.Checkout.GitDirectory,

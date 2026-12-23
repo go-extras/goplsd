@@ -5,6 +5,7 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -207,7 +208,7 @@ func (r *Resolver) captureGitEvidenceUncached(ctx context.Context, p project.Pro
 	if err != nil {
 		return nil
 	}
-	origins, ok := gitConfigOrigins(repositoryRoot, before)
+	origins, ok := gitConfigOrigins(repositoryRoot, environment["HOME"], before)
 	if !ok {
 		return nil
 	}
@@ -359,7 +360,10 @@ func (e *gitEvidence) forgetRemovedBindings() {
 	}
 }
 
-func gitConfigOrigins(directory string, data []byte) ([]string, bool) {
+// gitConfigOrigins returns the files that a listing of the configuration comes
+// from. It adds the files that a user's or the system's configuration includes,
+// because Git also reads one of those that appears or changes later.
+func gitConfigOrigins(directory, home string, data []byte) ([]string, bool) {
 	fields := bytes.Split(data, []byte{0})
 	if len(fields) < 4 || len(fields[len(fields)-1]) != 0 || (len(fields)-1)%3 != 0 {
 		return nil, false
@@ -371,19 +375,6 @@ func gitConfigOrigins(directory string, data []byte) ([]string, bool) {
 		if !found || len(key) == 0 || scope == "command" || !strings.HasPrefix(origin, "file:") {
 			return nil, false
 		}
-		name := strings.ToLower(string(key))
-		switch {
-		// Git takes the layout of a repository from its own file. An include
-		// in a user's or the system's file, for example one with another
-		// identity for some directories, cannot change it. With
-		// extensions.worktreeConfig a config.worktree file can, and its
-		// absence is part of the proof.
-		case (strings.HasPrefix(name, "include.") || strings.HasPrefix(name, "includeif.")) && scope != "global" && scope != "system",
-			name == "core.worktree":
-			return nil, false
-		case name == "core.bare" && !strings.EqualFold(string(value), "false"):
-			return nil, false
-		}
 		path := strings.TrimPrefix(origin, "file:")
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(directory, path)
@@ -393,9 +384,40 @@ func gitConfigOrigins(directory string, data []byte) ([]string, bool) {
 			return nil, false
 		}
 		origins = append(origins, path)
+		name := strings.ToLower(string(key))
+		switch {
+		// Git takes the layout of a repository from its own file. An include
+		// in a user's or the system's file, for example one with another
+		// identity for some directories, cannot change it. With
+		// extensions.worktreeConfig a config.worktree file can, and its
+		// absence is part of the proof.
+		case strings.HasPrefix(name, "include.") || strings.HasPrefix(name, "includeif."):
+			included, ok := gitIncludePath(filepath.Dir(path), home, string(value))
+			if !ok || scope != "global" && scope != "system" {
+				return nil, false
+			}
+			origins = append(origins, included)
+		case name == "core.worktree",
+			name == "core.bare" && !strings.EqualFold(string(value), "false"):
+			return nil, false
+		}
 	}
 	slices.Sort(origins)
 	return slices.Compact(origins), true
+}
+
+// gitIncludePath resolves the path of an include as Git does. It does not know
+// the home directories of other users and the prefix of the Git installation.
+func gitIncludePath(directory, home, path string) (string, bool) {
+	switch relative, inHome := strings.CutPrefix(path, "~/"); {
+	case inHome && filepath.IsAbs(home):
+		path = filepath.Join(home, relative)
+	case path == "" || inHome || strings.HasPrefix(path, "~") || strings.HasPrefix(path, "%("):
+		return "", false
+	case !filepath.IsAbs(path):
+		path = filepath.Join(directory, path)
+	}
+	return filepath.Clean(path), true
 }
 
 func captureGitConfigProofs(ctx context.Context, home, common, execPath string, origins []string) ([]gitFileProof, []string, bool) {
@@ -678,6 +700,19 @@ func readGitFile(ctx context.Context, path string, limit int64) ([]byte, bool) {
 	return data, errors.Join(err, directory.Close()) == nil
 }
 
+// validGitHead reports whether the content of a HEAD file names a branch or a
+// commit. Git rejects a repository with another content.
+func validGitHead(content string) bool {
+	content = strings.TrimSuffix(content, "\n")
+	if name, branch := strings.CutPrefix(content, "ref: refs/"); branch {
+		return name != "" && !strings.ContainsFunc(name, func(r rune) bool {
+			return r <= ' ' || r == 0x7f || strings.ContainsRune(`~^:?*[\`, r)
+		})
+	}
+	_, err := hex.DecodeString(content)
+	return err == nil && (len(content) == 40 || len(content) == 64)
+}
+
 func gitPathAbsent(path string) bool {
 	_, err := os.Lstat(path)
 	return errors.Is(err, os.ErrNotExist)
@@ -689,7 +724,7 @@ func (e *gitEvidence) project(ctx context.Context, p project.Project, scope chec
 	if err != nil || !primary.IsDir() || !ownedDirectory(root) || !ownedDirectory(common) || ctx.Err() != nil {
 		return nil, false
 	}
-	if _, ok := readGitMetadata(ctx, filepath.Join(common, "HEAD")); !ok ||
+	if head, ok := readGitMetadata(ctx, filepath.Join(common, "HEAD")); !ok || !validGitHead(head) ||
 		!ownedDirectory(filepath.Join(common, "objects")) || !ownedDirectory(filepath.Join(common, "refs")) ||
 		!gitPathAbsent(filepath.Join(common, "config.worktree")) || !gitPathAbsent(filepath.Join(common, "commondir")) {
 		return nil, false
@@ -752,7 +787,7 @@ func (e *gitEvidence) project(ctx context.Context, p project.Project, scope chec
 // only as boundaries or not at all.
 func linkedCheckout(ctx context.Context, checkout Checkout) bool {
 	worktree, admin := checkout.OriginalRoot, checkout.GitDirectory
-	if _, ok := readGitMetadata(ctx, filepath.Join(admin, "HEAD")); !ok || !gitPathAbsent(filepath.Join(admin, "config.worktree")) {
+	if head, ok := readGitMetadata(ctx, filepath.Join(admin, "HEAD")); !ok || !validGitHead(head) || !gitPathAbsent(filepath.Join(admin, "config.worktree")) {
 		return false
 	}
 	link, ok := readGitMetadata(ctx, filepath.Join(worktree, ".git"))

@@ -34,7 +34,7 @@ func OpenCheckoutHints(ctx context.Context, root string, snapshot Snapshot, opti
 	if !options.unfilteredProofs() || len(options.Filters) != 0 && filepath.Clean(options.FilterRoot) != filepath.Clean(root) {
 		return nil, errors.New("filtered checkout observation is unavailable")
 	}
-	return openCheckoutHints(ctx, hintScope{root: root, excluded: options.excludedNames(),
+	return openCheckoutHints(ctx, hintScope{root: root, excluded: options.excludedNames(), hidden: snapshot.hiddenNames(),
 		notListed: slices.Concat(snapshot.notListed, options.ExcludedRoots, options.excludedPhysical)}, snapshot, options.MaxRegistrations)
 }
 
@@ -43,6 +43,7 @@ func OpenCheckoutHints(ctx context.Context, root string, snapshot Snapshot, opti
 type hintScope struct {
 	root     string
 	excluded []string // Names that the directory filters exclude.
+	hidden   []string // Names of listed files and directories that begin with a dot.
 	// Directories that the inventory leaves out, and excluded roots.
 	notListed []string
 }
@@ -56,9 +57,21 @@ func (h hintScope) includes(path string) bool {
 	return rel == "." || !slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), h.ignores)
 }
 
-// ignores reports whether a path component leaves the inventory. Every name
-// that begins with a dot does, so that a new hidden directory wakes no scan. An
-// embedded one is listed, and every request checks it.
+// ignores reports whether a path component leaves the inventory. A name that
+// begins with a dot does unless the snapshot lists it, so that a new hidden
+// directory wakes no scan. Every request checks the inventory itself.
 func (h hintScope) ignores(name string) bool {
-	return strings.HasPrefix(name, ".") || slices.Contains(h.excluded, name)
+	return strings.HasPrefix(name, ".") && !slices.Contains(h.hidden, name) || slices.Contains(h.excluded, name)
+}
+
+// hiddenNames returns the names of the listed files and directories that begin
+// with a dot.
+func (s Snapshot) hiddenNames() (names []string) {
+	for path, entry := range s.Entries {
+		if name := filepath.Base(path); strings.HasPrefix(name, ".") && !entry.NotListed() {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }

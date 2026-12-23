@@ -721,8 +721,8 @@ with any filters:
 - Other checkouts below the selected one: linked Git worktrees, and clones or
   submodules with their own `go.mod`.
 
-A directory of this kind is still listed if a `//go:embed` pattern selects it,
-or if a module of the workspace is inside it. To list another one, add an
+A hidden directory is still listed if a `//go:embed` pattern selects it, and
+both kinds are if a module of the workspace is inside. To list another one, add an
 inclusion that names it or something below it, for example
 `["-**/node_modules", "+.github"]`. An inclusion of its parent is not enough.
 A tool request for a file in a directory that is left out is refused with

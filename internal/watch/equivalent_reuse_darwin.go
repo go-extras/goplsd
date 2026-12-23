@@ -90,7 +90,7 @@ func scanEquivalentNative(ctx context.Context, options Options, previous Snapsho
 		roots[path] = RootIdentity{Physical: expected.physical, Info: expected.info}
 	}
 	return Snapshot{Entries: rebased.Entries, Revision: reuseRevision(nil, manifest, rebased.Entries), Bytes: previous.Bytes,
-		HashedBytes: hashedBytes, ReusedBytes: reusedBytes, Roots: roots, reuseTree: manifest, notListed: rebased.notListed}, true, nil
+		HashedBytes: hashedBytes, ReusedBytes: reusedBytes, Roots: roots, reuseTree: manifest, notListed: rebased.notListed, hidden: rebased.hidden}, true, nil
 }
 
 // validateEquivalentContent prevents Git clean/smudge, EOL, encoding, or other

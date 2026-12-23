@@ -48,6 +48,19 @@ func TestToolArgumentInALeftOutDirectoryIsRefused(t *testing.T) {
 		_, err := PrepareArguments(policy(), "go_file_context", map[string]any{"file": file})
 		c.Assert(err, qt.IsNil)
 	}
+	// A proposal for a new file is no exception.
+	for _, test := range []struct {
+		name    string
+		allowed bool
+	}{{".cache/new.go", false}, {"new.go", true}} {
+		raw := `{"documentChanges":[{"kind":"create","uri":"` + watch.PathURI(filepath.Join(root, filepath.FromSlash(test.name))) + `"}]}`
+		_, err := ValidateWorkspaceEdit(t.Context(), policy(), json.RawMessage(raw), nil)
+		if test.allowed {
+			c.Assert(err, qt.IsNil)
+			continue
+		}
+		assertCode(t, err, contract.CodePermissionDenied)
+	}
 	_, err := PrepareArguments(policy("+.cache"), "go_file_context", map[string]any{"file": filepath.Join(hidden, "a.go")})
 	c.Assert(err, qt.IsNil)
 

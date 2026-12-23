@@ -186,3 +186,39 @@ func TestExcludedWorktreesKeepUnchangedProofs(t *testing.T) {
 		})
 	}
 }
+
+// The source that embeds a hidden directory can be outside the subtree that a
+// later scan would take over without a walk.
+func TestSubtreeWithAnEmbeddedDirectoryIsWalkedAgain(t *testing.T) {
+	c := qt.New(t)
+	root := parallelReuseTempDir(t)
+	old := time.Now().Add(-time.Hour)
+	names := []string{"lib/.shared/data.txt", "lib/.shared/more.txt"}
+	for i := range minimumParallelReuseEntries {
+		names = append(names, fmt.Sprintf("lib/file-%03d.go", i))
+	}
+	writeTree(t, root, names...)
+	source := filepath.Join(root, "top.go")
+	write(t, source, "package m\n\nimport \"embed\"\n\n//go:embed lib/.shared\nvar data embed.FS\n")
+	for _, name := range append(names, "top.go") {
+		c.Assert(os.Chtimes(filepath.Join(root, filepath.FromSlash(name)), old, old), qt.IsNil)
+	}
+	c.Assert(os.Symlink("lib/file-000.go", filepath.Join(root, "alias.go")), qt.IsNil)
+	options, err := Pin(Options{Roots: []string{root}, FilterRoot: root, LinkRoot: root,
+		MaxFiles: minimumParallelReuseEntries + 16, MaxBytes: 1 << 20, MaxRegistrations: 1})
+	c.Assert(err, qt.IsNil)
+	before, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	data := filepath.Join(root, "lib", ".shared", "data.txt")
+	_, listed := before.Entries[data]
+	c.Assert(listed, qt.IsTrue)
+
+	write(t, source, "package m\n")
+	want, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	got, err := ScanReuse(t.Context(), options, before)
+	c.Assert(err, qt.IsNil)
+	_, listed = got.Entries[data]
+	c.Assert(listed, qt.IsFalse)
+	c.Assert(got.Revision, qt.Equals, want.Revision)
+}

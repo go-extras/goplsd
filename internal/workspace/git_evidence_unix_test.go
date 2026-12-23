@@ -161,6 +161,17 @@ func TestGitEvidenceCoversRepositoriesOfCodingAgents(t *testing.T) {
 	gitCommand(t, root, "checkout", "-q", "-b", "other")
 	check("a branch was switched")
 
+	// Git rejects a repository with a damaged HEAD.
+	head := filepath.Join(root, ".git", "HEAD")
+	writeFixture(t, head, "not a head\n")
+	if got, ok := r.cachedGitCheckouts(t.Context(), p, root); ok {
+		t.Fatalf("a repository with a damaged HEAD kept its proof: %#v", got)
+	}
+	writeFixture(t, head, "ref: refs/heads/other\n")
+	if _, ok := r.cachedGitCheckouts(t.Context(), p, root); !ok {
+		t.Fatal("a repaired repository was not verified in process")
+	}
+
 	// The selected checkout itself is still verified.
 	added := filepath.Join(worktrees, "added")
 	if _, ok := r.cachedGitCheckouts(t.Context(), p, added); !ok {
@@ -169,6 +180,24 @@ func TestGitEvidenceCoversRepositoriesOfCodingAgents(t *testing.T) {
 	writeFixture(t, filepath.Join(root, ".git", "worktrees", "added", "config.worktree"), "[core]\n\tworktree = /elsewhere\n")
 	if got, ok := r.cachedGitCheckouts(t.Context(), p, added); ok {
 		t.Fatalf("a worktree with its own layout kept its proof: %#v", got)
+	}
+
+	// Git reads an included file as soon as it exists.
+	writeFixture(t, filepath.Join(home, "work", ".gitconfig"), "[user]\n")
+	if got, ok := r.cachedGitCheckouts(t.Context(), p, root); ok {
+		t.Fatalf("a new configuration file kept the proof: %#v", got)
+	}
+}
+
+func TestValidGitHead(t *testing.T) {
+	for content, want := range map[string]bool{
+		"ref: refs/heads/main\n": true, "ref: refs/heads/feat/a-b.c": true, strings.Repeat("0a", 20) + "\n": true, strings.Repeat("0a", 32): true,
+		"": false, "main\n": false, "ref: refs/": false, "ref: heads/main\n": false, "ref: refs/heads/a b\n": false,
+		"ref: refs/heads/a\nref: refs/heads/b\n": false, strings.Repeat("0a", 19) + "\n": false, strings.Repeat("0g", 20): false,
+	} {
+		if got := validGitHead(content); got != want {
+			t.Errorf("validGitHead(%q) = %v; want %v", content, got, want)
+		}
 	}
 }
 
@@ -321,7 +350,7 @@ func TestGitEvidenceDetectsConfigurationAndTopologyChanges(t *testing.T) {
 
 func TestGitConfigOriginsRejectsRoutingOverrides(t *testing.T) {
 	base := "local\x00file:/repo/.git/config\x00core.bare\nfalse\x00"
-	origins, ok := gitConfigOrigins("/repo", []byte(base))
+	origins, ok := gitConfigOrigins("/repo", "/home", []byte(base))
 	if !ok || !slices.Equal(origins, []string{"/repo/.git/config"}) {
 		t.Fatalf("ordinary config = %q, %v", origins, ok)
 	}
@@ -332,14 +361,23 @@ func TestGitConfigOriginsRejectsRoutingOverrides(t *testing.T) {
 		"system\x00file:/etc/gitconfig\x00include.path\n/etc/more\x00",
 		"local\x00file:/repo/.git/config\x00extensions.worktreeconfig\ntrue\x00",
 	} {
-		if _, ok := gitConfigOrigins("/repo", []byte(base+entry)); !ok {
+		if _, ok := gitConfigOrigins("/repo", "/home", []byte(base+entry)); !ok {
 			t.Fatalf("rejected %q", entry)
+		}
+	}
+	// The proof covers each included file, also one that does not exist yet.
+	for value, want := range map[string]string{"/etc/more": "/etc/more", "~/work": "/home/work", "work": "/home/user/work",
+		"~other/work": "", "%(prefix)/etc/more": "", "": ""} {
+		entry := "global\x00file:/home/user/.gitconfig\x00include.path\n" + value + "\x00"
+		origins, ok := gitConfigOrigins("/repo", "/home", []byte(entry))
+		if ok != (want != "") || ok && !slices.Contains(origins, want) {
+			t.Errorf("include of %q = %q, %v", value, origins, ok)
 		}
 	}
 	for _, key := range []string{"include.path", "includeIf.gitdir:/repo.path", "core.worktree"} {
 		entry := "local\x00file:/repo/.git/config\x00" + key + "\nvalue\x00"
 		t.Run(strings.ReplaceAll(key, "/", "_"), func(t *testing.T) {
-			if _, ok := gitConfigOrigins("/repo", []byte(entry)); ok {
+			if _, ok := gitConfigOrigins("/repo", "/home", []byte(entry)); ok {
 				t.Fatalf("accepted routing override %q", key)
 			}
 		})

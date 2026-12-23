@@ -83,7 +83,7 @@ func PrepareReuse(options Options, snapshot Snapshot) Snapshot {
 	}
 	paths := slices.Sorted(maps.Keys(snapshot.Entries))
 	snapshot.reuseTree = buildReuseManifest(options, snapshot, paths)
-	snapshot.notListed = directoriesNotListed(snapshot.Entries, paths)
+	snapshot.notListed, snapshot.hidden = hiddenAndNotListed(snapshot.Entries, paths)
 	return snapshot
 }
 
@@ -516,6 +516,7 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, root
 		Roots:       roots,
 		reuseTree:   manifest,
 		notListed:   previous.notListed,
+		hidden:      previous.hidden,
 	}, true, nil
 }
 

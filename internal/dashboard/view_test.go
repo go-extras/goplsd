@@ -215,8 +215,8 @@ func TestOversizedProjectWarningNamesTheLargestDirectories(t *testing.T) {
 		want    string
 	}{
 		{nil, ".*packages it depends on\\."},
-		{[]string{"web/assets (90000 files, 12 MiB)", "docs (8000 files, 1 MiB)"},
-			".*packages it depends on\\. The largest directories are web/assets \\(90000 files, 12 MiB\\), docs \\(8000 files, 1 MiB\\)\\."},
+		{[]string{"web/assets (90000 entries, 12 MiB)", "docs (8000 entries, 1 MiB)"},
+			".*packages it depends on\\. The largest directories are web/assets \\(90000 entries, 12 MiB\\), docs \\(8000 entries, 1 MiB\\)\\."},
 	} {
 		v := &View{Projects: []Project{{ID: "p-large", Name: "large", State: stateFailed,
 			Failure: describeFailure(new(contract.NewInventoryBudgetError(contract.Identity{}, test.largest, nil).Data()))}}}

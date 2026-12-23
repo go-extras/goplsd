@@ -21,8 +21,9 @@ import (
 // A scan lists what the Go command can use. It leaves out directories whose
 // names begin with a dot, which "./..." ignores, and other checkouts below a
 // root, such as the worktrees of coding agents. They often hold many times more
-// files than the checkout itself. A root inside such a directory, a //go:embed
-// target and a directory that an inclusion filter names are listed.
+// files than the checkout itself. A root inside such a directory, a hidden
+// directory that a //go:embed pattern selects and a directory that an inclusion
+// filter names are listed. The Go command does not embed files of another module.
 //
 // The snapshot keeps an entry for such a directory, but none for its content.
 // The entry has a fixed digest, so a check of an unchanged tree only has to
@@ -114,7 +115,7 @@ func gitMarker(directory *os.Root) (present, linked bool, _ error) {
 			return false, false, err
 		}
 		if target, ok := strings.CutPrefix(string(data), "gitdir:"); ok {
-			linked = strings.HasSuffix(slashpath.Dir(filepath.ToSlash(strings.TrimSpace(target))), "/worktrees")
+			linked = slashpath.Base(slashpath.Dir(filepath.ToSlash(strings.TrimSpace(target)))) == "worktrees"
 		}
 	}
 	return true, linked, nil
@@ -248,16 +249,22 @@ func (s *scanner) addNotRead(parent *os.Root, name, logical, physical string, in
 	return nil
 }
 
-func directoriesNotListed(entries map[string]Fingerprint, paths []string) (directories []string) {
+// hiddenAndNotListed returns the directories without a listing, and the hidden
+// ones that have a listing.
+func hiddenAndNotListed(entries map[string]Fingerprint, paths []string) (notListed, hidden []string) {
 	for _, path := range paths {
-		if entries[path].NotListed() {
-			directories = append(directories, path)
+		switch entry := entries[path]; {
+		case !entry.Mode.IsDir():
+		case entry.NotListed():
+			notListed = append(notListed, path)
+		case hiddenDirectory(path):
+			hidden = append(hidden, path)
 		}
 	}
-	return directories
+	return notListed, hidden
 }
 
-// listEmbedded walks the directories without a listing that a //go:embed
+// listEmbedded walks the hidden directories without a listing that a //go:embed
 // pattern selects. The walk can meet further ones below them.
 func (s *scanner) listEmbedded(previous Snapshot) error {
 	// The previous scan has answered this for the files and directories that
@@ -266,15 +273,16 @@ func (s *scanner) listEmbedded(previous Snapshot) error {
 	for _, directory := range previous.notListed {
 		settled[directory] = true
 	}
+	checkouts := make(map[string]bool)
 	for {
 		var directories []string
 		for path, entry := range s.result.Entries {
-			if entry.NotListed() {
+			if entry.NotListed() && hiddenDirectory(path) && !checkouts[path] {
 				directories = append(directories, path)
 			}
 		}
 		for _, path := range previous.notListed {
-			if s.inDeferredSubtree(path) {
+			if s.inDeferredSubtree(path) && hiddenDirectory(path) && !checkouts[path] {
 				directories = append(directories, path)
 			}
 		}
@@ -290,9 +298,11 @@ func (s *scanner) listEmbedded(previous Snapshot) error {
 		// before the walk can replace it.
 		s.materializeSubtrees()
 		for _, directory := range selected {
-			if err := s.listDirectory(directory); err != nil {
+			listed, err := s.listDirectory(directory)
+			if err != nil {
 				return err
 			}
+			checkouts[directory] = !listed
 		}
 	}
 }
@@ -350,7 +360,8 @@ func (s *scanner) embeddedDirectories(directories []string, settled map[string]b
 	return selected, nil
 }
 
-func (s *scanner) listDirectory(directory string) error {
+// listDirectory walks a directory without a listing, unless it is a checkout.
+func (s *scanner) listDirectory(directory string) (listed bool, resultErr error) {
 	var base *scanScope
 	for i := range s.options.Roots {
 		scope := &s.scopes[i]
@@ -359,14 +370,26 @@ func (s *scanner) listDirectory(directory string) error {
 		}
 	}
 	if base == nil {
-		return failure(contract.CodeUnavailableRoot, nil)
+		return false, failure(contract.CodeUnavailableRoot, nil)
 	}
 	name, err := filepath.Rel(base.logical, directory)
 	if err != nil {
-		return failure(contract.CodeUnavailableRoot, err)
+		return false, failure(contract.CodeUnavailableRoot, err)
 	}
+	opened, err := base.base.root.OpenRoot(name)
+	if err != nil {
+		return false, failure(contract.CodeNotReady, err)
+	}
+	nested, err := nestedCheckout(opened)
+	if err := errors.Join(err, opened.Close()); err != nil {
+		return false, failure(contract.CodeNotReady, err)
+	}
+	if nested {
+		return false, nil
+	}
+	s.embedded = append(s.embedded, directory)
 	// Without ancestors, the walk treats the directory like a scope root.
-	return s.walk(base.base.root, name, directory, filepath.Join(base.physical, name), nil, false, 0)
+	return true, s.walk(base.base.root, name, directory, filepath.Join(base.physical, name), nil, false, 0)
 }
 
 // embedSource reports whether an inventoried file can have an embed directive.
@@ -407,34 +430,52 @@ func embedReaches(pattern, directory string) bool {
 	return all || !slices.ContainsFunc(names[shared:], hiddenGoName)
 }
 
-// enclosesNotListed reports whether an embed pattern of a source could select
-// a directory that the snapshot does not list.
-func (s Snapshot) enclosesNotListed(source string) bool {
-	return embedSource(source, s.Entries[source]) && slices.ContainsFunc(s.notListed, func(directory string) bool {
-		return Within(filepath.Dir(source), directory)
-	})
+// hiddenBelow returns the hidden directories below the directory of a source.
+func hiddenBelow(directories []string, source string) (below []string) {
+	for _, directory := range directories {
+		if hiddenDirectory(directory) && directory != filepath.Dir(source) && Within(filepath.Dir(source), directory) {
+			below = append(below, directory)
+		}
+	}
+	return below
 }
 
-// reachesNotListed reports whether data, the new content of a source, selects
-// a directory that the snapshot does not list. Only the ordinary walk can
-// list it, so an edit like that cannot take a shortcut.
-func (s Snapshot) reachesNotListed(source string, data []byte) bool {
+// embedsBelow reports whether an embed pattern of a source could select a hidden
+// directory.
+func (s Snapshot) embedsBelow(source string) bool {
+	return filepath.Ext(source) == ".go" && !hiddenGoName(filepath.Base(source)) &&
+		len(hiddenBelow(s.notListed, source))+len(hiddenBelow(s.hidden, source)) != 0
+}
+
+// changesListing reports whether data, the new content of a source, can select
+// other directories than its old content. Only the ordinary walk can list one or
+// leave it out, so an edit like that cannot take a shortcut.
+func (s Snapshot) changesListing(options Options, source string, data []byte) bool {
 	patterns, _ := embedPatterns(data)
-	return len(patterns) != 0 && slices.ContainsFunc(s.notListed, func(directory string) bool {
-		return Within(filepath.Dir(source), directory) && embedsReach(patterns, source, directory)
+	selects := func(directory string) bool { return embedsReach(patterns, source, directory) }
+	if slices.ContainsFunc(hiddenBelow(s.notListed, source), selects) {
+		return true
+	}
+	// Another source can still select a listed directory, but that is rare.
+	return slices.ContainsFunc(hiddenBelow(s.hidden, source), func(directory string) bool {
+		if selects(directory) {
+			return false
+		}
+		filters, err := parseFilters(options.Filters)
+		return err != nil || !filters.nameDirectory(options, directory)
 	})
 }
 
-// editReachesNotListed reads a source that the snapshot has just observed.
-func (s Snapshot) editReachesNotListed(ctx context.Context, options Options, source string) (reaches bool) {
-	if !s.enclosesNotListed(source) {
+// editChangesListing reads a source that the snapshot has just observed.
+func (s Snapshot) editChangesListing(ctx context.Context, options Options, source string) (changes bool) {
+	if !s.embedsBelow(source) {
 		return false
 	}
 	reader, err := openSelectedSources(ctx, options, s)
 	if err != nil {
 		return true
 	}
-	defer func() { reaches = reader.close() != nil || reaches }()
+	defer func() { changes = reader.close() != nil || changes }()
 	data, err := savedGoSource(ctx, options, s, reader, source)
-	return err != nil || s.reachesNotListed(source, data)
+	return err != nil || s.changesListing(options, source, data)
 }

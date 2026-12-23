@@ -3416,11 +3416,15 @@ tree treat it as a leaf and check only that the name is still a directory.
 `checkoutsStillNested` also looks for the Git metadata of a nested checkout,
 because its removal changes the reason and not the parent. After the walk,
 `listEmbedded` reads the Go sources above these directories, except those that
-the previous snapshot has settled, and lists what a `//go:embed` pattern can
-select. The shortcuts for one saved file check the patterns of that file.
-A source that stops embedding a directory leaves it listed until the next
-ordinary scan. A directory with a listing that gets a `.git` entry stays listed
-until its names change.
+the previous snapshot has settled, and lists the hidden directories that a
+`//go:embed` pattern can select. A nested checkout stays out: the Go command
+does not embed files of another module, and a linked worktree holds another
+version of the same files. The list `hidden` has the hidden directories with a
+listing. An edit that can change either list takes no shortcut, and the
+directories above a listed hidden one are walked in every ordinary scan. A
+directory with a listing that gets a `.git` entry stays listed until its names
+change. The Linux event source of an editor session does not watch embedded
+hidden directories; a change there is found by the next poll or request.
 
 A file over 1 MiB with a name that `GoInputName` does not know is recorded with
 a digest of its size. `Fingerprint.MatchesContent` compares only the size of

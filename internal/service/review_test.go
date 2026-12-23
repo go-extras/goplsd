@@ -248,12 +248,12 @@ func TestContextSpecKeepsCheckoutFiltersOutOfTheInventory(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
 	root := t.TempDir()
-	filters := json.RawMessage(`["-**/node_modules","-generated","-.worktrees/feature"]`)
+	filters := json.RawMessage(`["-**/node_modules","-generated","-.worktrees/feature","-work*"]`)
 	spec, err := contextSpec(workspace.Context{ID: "nested", Root: root,
-		ExcludedRoots: []string{filepath.Join(root, ".worktrees", "feature")},
+		ExcludedRoots: []string{filepath.Join(root, ".worktrees", "feature"), filepath.Join(root, "work*")},
 		Profile:       workspace.ResolvedProfile{Settings: map[string]json.RawMessage{"directoryFilters": filters}}})
 	c.Assert(err, qt.IsNil)
-	c.Assert(spec.Filters, qt.DeepEquals, []string{"-**/node_modules", "-generated"})
-	c.Assert(spec.ExcludedRoots, qt.HasLen, 1)
-	c.Assert(spec.Configuration["directoryFilters"], qt.DeepEquals, []any{"-**/node_modules", "-generated", "-.worktrees/feature"})
+	c.Assert(spec.Filters, qt.DeepEquals, []string{"-**/node_modules", "-generated", "-work*"})
+	c.Assert(spec.ExcludedRoots, qt.HasLen, 2)
+	c.Assert(spec.Configuration["directoryFilters"], qt.DeepEquals, []any{"-**/node_modules", "-generated", "-.worktrees/feature", "-work*"})
 }
