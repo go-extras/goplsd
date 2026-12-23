@@ -420,7 +420,7 @@ def main():
     args.layout = "plain"
     tools = oracle.validate_tools(args, exact=not args.smoke)
     oracle.verify_prepared(args.prepared, "small")
-    with tempfile.TemporaryDirectory(prefix="si-control-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="si-control-", ignore_cleanup_errors=True) as scratch:
         results, lifecycle, bindings = verify_controls(args, args.prepared, Path(scratch).resolve())
     scale.dump(args.output, {"smoke": args.smoke, "tools": tools, "controls": results, "lifecycle": lifecycle,
                              "scopedBindings": bindings,

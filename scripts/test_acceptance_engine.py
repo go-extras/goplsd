@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
+import errno
 import io
 from pathlib import Path
 import subprocess
@@ -599,6 +600,26 @@ class EngineSuiteTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
             acceptance_control.main([*args, "--calibrate"])
         self.assertEqual(stopped.exception.code, 2)
+
+    def test_a_finished_control_survives_a_failed_cleanup(self):
+        with tempfile.TemporaryDirectory(prefix="acceptance-control-cleanup-") as temporary:
+            root, removed = Path(temporary), []
+
+            def finish(args, directory, result):
+                result.update(status="PASS", stage="complete")
+
+            def refuse(path, **_):
+                removed.append(path)
+                raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
+
+            command = ["--control", "x-tools-analysis-type-error", "--calibrate", "--backend", sys.executable,
+                       "--backend-manifest", str(root / "manifest"), "--output", str(root / "out.json")]
+            with patch.object(acceptance_control, "run", finish), patch.object(tempfile, "tempdir", temporary), \
+                    patch.object(acceptance_control.acceptance_runtime, "reference_start", return_value=[0, 0, 0]), \
+                    patch("os.rmdir", refuse):
+                self.assertEqual(acceptance_control.main(command), 0)
+            self.assertTrue(removed)
+            self.assertEqual(scale.read_manifest(root / "out.json")["status"], "PASS")
 
     def test_engine_options_are_checked_before_any_work(self):
         with tempfile.TemporaryDirectory(prefix="acceptance-engine-cli-") as temporary:
