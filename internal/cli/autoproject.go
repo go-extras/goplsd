@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/go-extras/goplsd/internal/bridge"
+	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/mcprelay"
 	"github.com/go-extras/goplsd/internal/project"
 	"github.com/go-extras/goplsd/internal/service"
 	"github.com/go-extras/goplsd/internal/workspace"
@@ -86,41 +88,72 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 	return nil
 }
 
-// attachAutoProject connects the client first and selects the project next.
-// Clients give a server 10 to 30 seconds to start. Git discovery, module
-// downloads and the first load of a large project can take longer.
-func attachAutoProject(ctx context.Context, opt options, request service.Request, stdin io.Reader, stdout, stderr io.Writer) error {
-	request.Lookup = rand.Text()
-	return attach(ctx, opt.runtimeDir, request, stdin, stdout, func(ctx context.Context) {
-		selection := request.Selection
-		answer := func(preparing, failed bool) error {
-			reply, err := control(ctx, opt.runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "mcp.select",
-				Lookup: request.Lookup, Selection: selection, Preparing: preparing, Failed: failed})
-			if err != nil {
-				return err
-			}
-			if reply.Error != nil {
-				return fmt.Errorf("select the project: %s: %s", reply.Error.Code, reply.Error.Message)
-			}
-			return nil
+// attachResilient keeps the client connected across restarts of the service.
+// With an automatic project it connects the client first and selects the
+// project next. Clients give a server 10 to 30 seconds to start. Git discovery,
+// module downloads and the first load of a large project can take longer.
+func attachResilient(ctx context.Context, opt options, request service.Request, stdin io.Reader, stdout, stderr io.Writer) error {
+	return mcprelay.Run(ctx, stdin, stdout, func(ctx context.Context) (mcprelay.Link, error) {
+		request := request
+		if opt.autoProject {
+			request.Lookup = rand.Text()
 		}
-		err := autoProject(ctx, opt, &selection, stderr, func(root string) error {
-			selection.Root = root
-			return answer(true, false)
-		})
-		if ctx.Err() != nil {
-			return // the client has left
+		conn, reader, reply, err := send(ctx, opt.runtimeDir, request)
+		if errors.Is(err, errUnsupportedResponse) {
+			err = errors.Join(mcprelay.ErrPermanent, err)
 		}
 		if err != nil {
-			// The status tool points to this message.
-			err = errors.Join(err, answer(false, true))
+			return mcprelay.Link{}, err
+		}
+		if reply.Error != nil {
+			err = fmt.Errorf("%s: %s", reply.Error.Code, reply.Error.Message)
+			if reply.Error.Code == contract.CodeInvalidConfiguration {
+				err = errors.Join(mcprelay.ErrPermanent, err)
+			}
 		} else {
-			err = answer(false, false)
+			err = conn.SetDeadline(time.Time{})
 		}
-		if err != nil && ctx.Err() == nil {
-			fail(stderr, err, exitFailure)
+		if err != nil {
+			return mcprelay.Link{}, errors.Join(err, closeSocket(conn))
 		}
+		link := mcprelay.Link{Conn: conn, Reader: reader}
+		if opt.autoProject {
+			link.Companion = func(ctx context.Context) { selectProject(ctx, opt, request, stderr) }
+		}
+		return link, nil
 	})
+}
+
+// selectProject finds the project of a connection that waits for it.
+func selectProject(ctx context.Context, opt options, request service.Request, stderr io.Writer) {
+	selection := request.Selection
+	answer := func(preparing, failed bool) error {
+		reply, err := control(ctx, opt.runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "mcp.select",
+			Lookup: request.Lookup, Selection: selection, Preparing: preparing, Failed: failed})
+		if err != nil {
+			return err
+		}
+		if reply.Error != nil {
+			return fmt.Errorf("select the project: %s: %s", reply.Error.Code, reply.Error.Message)
+		}
+		return nil
+	}
+	err := autoProject(ctx, opt, &selection, stderr, func(root string) error {
+		selection.Root = root
+		return answer(true, false)
+	})
+	if ctx.Err() != nil {
+		return // the connection has ended
+	}
+	if err != nil {
+		// The status tool points to this message.
+		err = errors.Join(err, answer(false, true))
+	} else {
+		err = answer(false, false)
+	}
+	if err != nil && ctx.Err() == nil {
+		fail(stderr, err, exitFailure)
+	}
 }
 
 // launchRoot never leaves the current checkout. Workspace files take

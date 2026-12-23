@@ -34,6 +34,10 @@ depend on it. Until the first load, the tool list comes from
 `internal/bridge/native_tools.json`. `TestNativeToolsMatchTheEngine` compares
 that file with the pinned engine and rewrites it with
 `GOPLSD_UPDATE_CATALOG=1`.
+The launcher of such a session runs `internal/mcprelay`. It
+[outlives the service](runtime.md#keep-the-connection-open-during-a-restart)
+and repeats unanswered requests on the next connection. A tool that changes
+files must not be added to MCP without an exception there.
 The status tool and `doctor` share recovery advice keyed by public error code.
 `goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
 [serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
