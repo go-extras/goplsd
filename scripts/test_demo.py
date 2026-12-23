@@ -37,6 +37,18 @@ def manifest(name="smoke"):
     return json.loads((DEMO / f"{name}.json").read_text())
 
 
+def git_environment(home):
+    return {"PATH": os.environ["PATH"], "HOME": home, "GIT_CONFIG_GLOBAL": os.devnull, "LC_ALL": "C"}
+
+
+def checkout(work, env):
+    """Create the repository of a work directory with one empty commit."""
+    repository = work / "repository"
+    demo_run.output("git", "init", "-q", repository, env=env)
+    demo_run.git(repository, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x", env=env)
+    return repository
+
+
 def fixture(root, files):
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -357,10 +369,9 @@ class RunTest(unittest.TestCase):
 
     def test_the_remains_of_a_killed_run_are_removed(self):
         with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as home:
-            work, env = Path(temporary).resolve(), {"PATH": os.environ["PATH"], "HOME": home, "GIT_CONFIG_GLOBAL": os.devnull, "LC_ALL": "C"}
-            repository, base, other = work / "repository", work / "gd-1", work / "kept"
-            demo_run.output("git", "init", "-q", repository, env=env)
-            demo_run.git(repository, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x", env=env)
+            # The name of the work directory begins like that of a run.
+            work, env = Path(temporary).resolve() / "gd-work", git_environment(home)
+            repository, base, other = checkout(work, env), Path(temporary).resolve() / "gd-1", work / "kept"
             for root in (base / "w01", base / "w02", other):
                 demo_run.git(repository, "worktree", "add", "-q", "--detach", root, "HEAD", env=env)
             shutil.rmtree(base / "w02")
@@ -381,6 +392,33 @@ class RunTest(unittest.TestCase):
             self.assertFalse(base.exists())
             listed = demo_run.git(repository, "worktree", "list", "--porcelain", env=env)
             self.assertEqual([line for line in listed.splitlines() if line.startswith("worktree ")], [f"worktree {repository}", f"worktree {other}"])
+
+    def test_a_run_that_cannot_begin_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as home:
+            top, env = Path(temporary).resolve(), git_environment(home)
+            repository, base = checkout(top / "work", env), top / "gd-1"
+            base.mkdir()
+            path = top / "manifest.json"
+            path.write_text(json.dumps(manifest()))
+            (top / "expected.json").write_text(json.dumps({"manifestSHA256": demo_run.digest(path)}))
+            args = SimpleNamespace(work=top / "work", go="echo", manifest=path, expected=top / "expected.json", plan=workload.Plan(manifest()))
+            with mock.patch.multiple(demo_run, environment=lambda *_: env), \
+                    mock.patch.object(demo_run.tempfile, "mkdtemp", return_value=str(base)), \
+                    mock.patch.object(workload, "apply", side_effect=ValueError("no such line")) as applied, \
+                    self.assertRaisesRegex(ValueError, "no such line"):
+                demo_run.Run(args, report.GOPLSD, top / "output")
+            applied.assert_called_once()
+            self.assertEqual(demo_run.linked(args, env), [])
+            self.assertEqual(sorted(item.name for item in top.iterdir()), ["expected.json", "manifest.json", "work"])
+            self.assertTrue((repository / ".git").exists())
+
+    def test_queued_requests_end_with_the_stop_signal(self):
+        run, action = mock.Mock(stopped=None, trace=mock.Mock(origin=0), limits={"runSeconds": 1e12}), mock.Mock()
+        with mock.patch.object(demo_run, "STOP", demo_run.Stop()) as stop:
+            stop.asked = signal.SIGTERM
+            self.assertFalse(demo_run.Run.guarded(run, {"id": 1}, action))
+        action.assert_not_called()
+        run.finish.assert_called_once_with({"id": 1}, "skipped", detail="the driver received a stop signal")
 
     def test_recorded_text_has_no_path_of_the_host(self):
         run = SimpleNamespace(runtime=Path("/tmp/gd-1"), args=SimpleNamespace(work=Path.home() / "work", go=Path("/sdk/go/bin/go")))
@@ -530,6 +568,15 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(result["controls"]["added"][report.GOPLSD], {})
         self.assertIn("body", result["controls"]["added"][report.SHARED])
         self.assertEqual(film["summary"]["controlFailures"], {report.SHARED: 0, report.GOPLSD: 1})
+
+    def test_a_worktree_that_did_not_join_has_no_level(self):
+        def refused(task, row, _):
+            if task["kind"] == "attach" and task["tree"] == 2:
+                row["outcome"] = "refused"
+        reduced = report.Reduced(self.write(1, report.GOPLSD, .1, change=refused), self.manifest_path, self.expected_path)
+        levels = {row["worktrees"]: row["footprintBytes"] for row in reduced.growth()}
+        self.assertIsNone(levels.pop(2))
+        self.assertTrue(levels and all(levels.values()))
 
     def test_an_unknown_descriptor_count_is_not_zero(self):
         directory = self.write(1, report.GOPLSD, .1)

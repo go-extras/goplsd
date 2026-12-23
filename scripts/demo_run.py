@@ -174,17 +174,26 @@ def stop_remembered(base, env):
                 time.sleep(.05)
 
 
+def linked(args, env):
+    """List the worktrees without the main checkout, which Git names first."""
+    listed = git(args.work / "repository", "worktree", "list", "--porcelain", env=env).splitlines()
+    return [Path(line.removeprefix("worktree ")) for line in listed if line.startswith("worktree ")][1:]
+
+
+def discard(args, base, env):
+    """Remove the runtime directory of a run with its checkouts."""
+    for root in linked(args, env):
+        if root.parent == base:
+            git(args.work / "repository", "worktree", "remove", "--force", "--force", root, env=env)
+    shutil.rmtree(base, ignore_errors=True)
+
+
 def reclaim(args, env):
     """Remove the services and the checkouts of an interrupted run. The lock says that its driver is gone."""
-    repository = args.work / "repository"
-    listed = [Path(line.removeprefix("worktree ")) for line in git(repository, "worktree", "list", "--porcelain", env=env).splitlines()
-              if line.startswith("worktree ")]
-    for base in sorted({root.parent for root in listed if root.parent.name.startswith("gd-")}):
+    work = args.work.resolve()  # Its name can begin like that of a runtime directory.
+    for base in sorted({root.parent for root in linked(args, env) if root.parent.name.startswith("gd-") and root.parent != work}):
         stop_remembered(base, env)
-        for root in listed:
-            if root.parent == base:
-                git(repository, "worktree", "remove", "--force", "--force", root, env=env)
-        shutil.rmtree(base, ignore_errors=True)
+        discard(args, base, env)
         print(f"removed the remains of an interrupted run: {base.name}", flush=True)
 
 
@@ -211,7 +220,6 @@ def expected_answers(args):
     manifest = args.plan.manifest
     base = Path(tempfile.mkdtemp(prefix="gd-", dir=os.path.realpath("/tmp")))
     env, answers = environment(args, base / "home"), {}
-    roots = {}
     try:
         names = [workload.IDENTICAL, *manifest["variants"]]
         roots = worktrees(args, base, env, dict(enumerate(names, 1)))
@@ -242,8 +250,7 @@ def expected_answers(args):
                 finally:
                     process.terminate()
     finally:
-        remove_worktrees(args, roots, env)
-        shutil.rmtree(base)
+        discard(args, base, env)
     workload.compare_scope(manifest, answers)
     return answers
 
@@ -373,10 +380,14 @@ class Run:
         self.output = output_dir
         self.output.mkdir(parents=True)
         self.runtime = Path(tempfile.mkdtemp(prefix="gd-", dir=os.path.realpath("/tmp")))
-        self.env = environment(args, self.runtime / "home")
-        target = output(args.go, "env", "GOOS", "GOARCH", env=self.env).split()
-        self.target = tuple(target)
-        self.roots = worktrees(args, self.runtime, self.env, self.plan.attached)
+        try:
+            self.env = environment(args, self.runtime / "home")
+            self.target = tuple(output(args.go, "env", "GOOS", "GOARCH", env=self.env).split())
+            self.roots = worktrees(args, self.runtime, self.env, self.plan.attached)
+        except BaseException:  # There is nothing to record yet. It is raised again.
+            discard(args, self.runtime, getattr(self, "env", None))
+            shutil.rmtree(self.output)
+            raise
         self.log = (self.output / "service.log").open("wb")
         self.trace = Trace(self.output / "trace.jsonl")
         self.collector = telemetry.Collector(self.trace, self.plan.manifest["telemetry"]["intervalMs"] / 1000)
@@ -391,6 +402,7 @@ class Run:
     def launch(self, command, role):
         process = subprocess.Popen(command, env=self.env, cwd=self.runtime, stdin=subprocess.DEVNULL, stdout=self.log,
                                    stderr=self.log, start_new_session=True)
+        remember(self.runtime, process, self.env)
         self.collector.add(process.pid, role)
         return process
 
@@ -413,6 +425,8 @@ class Run:
     def guarded(self, task, action, **fields):
         """Run an action that returns an outcome and the details for the trace."""
         begun = time.monotonic()
+        if STOP.asked and not self.stopped:
+            self.stopped = "the driver received a stop signal"  # Only the main thread gets the exception.
         if self.stopped or begun - self.trace.origin > self.limits["runSeconds"]:
             self.stopped = self.stopped or "the run reached its time limit"
             self.finish(task, "skipped", detail=self.stopped)
@@ -521,7 +535,6 @@ class Run:
                 self.trace.write("begin", at=begun, id=step["task"]["id"])
                 self.arm.start(self.limits["startSeconds"])
                 self.finish(step["task"], "ok", ms=round((time.monotonic() - begun) * 1000, 3))
-                remember(self.runtime, self.arm.process, self.env)
             else:
                 self.step(step)
         failed = sum(count for name, count in self.outcomes.items() if name != "ok")

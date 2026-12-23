@@ -123,7 +123,8 @@ class Reduced:
             else:
                 later = [row["t"] for row in self.events if row["type"] == "stage" and row["t"] > self.begins[task["id"]]]
                 limit = min(later, default=self.end["t"])
-            level = self.at(limit) if limit is not None else None
+            joined = self.results.get(task["id"], {}).get("outcome") == "ok"
+            level = self.at(limit) if limit is not None and joined else None
             out.append({"worktrees": tree, "variant": task["variant"], "firstAnswerMs": ready.get(tree),
                         "footprintBytes": level and level["footprintBytes"], "descriptors": level and level["descriptors"],
                         "processes": level and level["processes"], "cpuSeconds": level and level["cpuSeconds"]})
