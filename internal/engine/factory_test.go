@@ -190,7 +190,7 @@ func main() {
 	}
 	_, _ = f.WriteString(strings.Join(os.Args[1:], " ") + "\n")
 	_ = f.Close()
-	if path := os.Getenv("GOPLSD_TEST_FIRST_PREFLIGHT"); path != "" && len(os.Args) > 3 && os.Args[3] == "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles" {
+	if path := os.Getenv("GOPLSD_TEST_FIRST_PREFLIGHT"); path != "" && len(os.Args) > 3 && os.Args[3] == "-json=ImportPath,Dir,Error,DepsErrors,Incomplete,CgoFiles" {
 		if reply, err := os.ReadFile(path); err == nil && os.Remove(path) == nil {
 			_, _ = os.Stdout.Write(reply)
 			return
@@ -377,7 +377,7 @@ func TestSharedKeeperPreflight(t *testing.T) {
 			checks := func() int {
 				data, err := os.ReadFile(log) // #nosec G304 -- the wrapper log belongs to this test.
 				c.Assert(err, qt.IsNil)
-				return strings.Count(string(data), "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles")
+				return strings.Count(string(data), "-json=ImportPath,Dir,Error,DepsErrors,Incomplete,CgoFiles")
 			}
 			want := 0
 			if supported {
@@ -387,7 +387,7 @@ func TestSharedKeeperPreflight(t *testing.T) {
 			if test.readonly && supported {
 				data, err := os.ReadFile(log) // #nosec G304 -- this test owns the wrapper log.
 				c.Assert(err, qt.IsNil)
-				c.Assert(string(data), qt.Contains, "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles -mod=readonly work\n")
+				c.Assert(string(data), qt.Contains, "-json=ImportPath,Dir,Error,DepsErrors,Incomplete,CgoFiles -mod=readonly work\n")
 			}
 			err = opened.Barrier(ctx)
 			partial, ok := opened.(manager.PartialSession)

@@ -13,7 +13,7 @@ import (
 // load makes such an answer shorter without any other sign of it.
 var projectTools = []string{
 	"go_workspace", "go_search", "go_symbol_references", "go_references", "go_implementation",
-	"go_call_hierarchy", "go_rename_symbol", "go_diagnostics", "go_vulncheck",
+	"go_call_hierarchy", "go_rename_symbol", "go_diagnostics", "go_vulncheck", "goplsd_references",
 }
 
 func incomplete(binding Binding) *contract.Incomplete {
@@ -35,10 +35,12 @@ func dispatchedTool(params *mcp.CallToolParamsRaw) string {
 
 // noteIncomplete puts a note before an answer from an incomplete project. The
 // first answer explains the reasons. Later the note is one sentence, and only
-// where the answer depends on all packages.
-func (c *connection) noteIncomplete(result *mcp.CallToolResult, binding Binding, tool, contextID string) {
+// where the answer depends on all packages. Call forget if the client does not
+// get the answer.
+func (c *connection) noteIncomplete(result *mcp.CallToolResult, binding Binding, tool, contextID string) (forget func()) {
+	forget = func() {}
 	if result == nil || result.IsError || contextID == "" {
-		return
+		return forget
 	}
 	gaps := incomplete(binding)
 	c.mu.Lock()
@@ -49,12 +51,19 @@ func (c *connection) noteIncomplete(result *mcp.CallToolResult, binding Binding,
 			c.explained = make(map[string]*contract.Incomplete)
 		}
 		c.explained[contextID] = gaps
+		forget = func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if c.explained[contextID] == gaps {
+				c.explained[contextID] = last
+			}
+		}
 	}
 	c.mu.Unlock()
 	var text string
 	switch {
 	case gaps == nil && last == nil, told && !slices.Contains(projectTools, tool):
-		return
+		return forget
 	case gaps == nil:
 		text = "All packages of the project are loaded now."
 	case told:
@@ -63,4 +72,5 @@ func (c *connection) noteIncomplete(result *mcp.CallToolResult, binding Binding,
 		text = gaps.Explain()
 	}
 	result.Content = slices.Insert(result.Content, 0, mcp.Content(&mcp.TextContent{Text: text}))
+	return forget
 }

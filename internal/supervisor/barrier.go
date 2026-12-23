@@ -223,7 +223,7 @@ func ProbeMainModule(ctx context.Context, goExecutable, root string, environment
 func listPackages(parent context.Context, goExecutable, root string, environment, flags []string, overlay, pattern string, collected *gapCollector) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	args := []string{"list", "-e", "-json=ImportPath,Error,DepsErrors,Incomplete,CgoFiles"}
+	args := []string{"list", "-e", "-json=ImportPath,Dir,Error,DepsErrors,Incomplete,CgoFiles"}
 	args = append(args, flags...)
 	if overlay != "" {
 		args = append(args, "-overlay="+overlay)

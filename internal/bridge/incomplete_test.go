@@ -54,6 +54,37 @@ func TestNoteIncompleteExplainsOnce(t *testing.T) {
 	c.Check(ask("go_search", "three", false), qt.Equals, "")
 }
 
+func TestLostExplanationIsRepeated(t *testing.T) {
+	c := qt.New(t)
+	client := &connection{}
+	gaps := &contract.Incomplete{Packages: 2, Affected: 1, AffectedPackages: []string{"m/a"}, Problems: []contract.PackageProblem{{Package: "m/a", Reason: "broken"}}}
+	binding := &partialBinding{gaps: gaps}
+	ask := func() (string, func()) {
+		result := &mcp.CallToolResult{}
+		forget := client.noteIncomplete(result, binding, "go_file_context", "one")
+		if len(result.Content) == 0 {
+			return "", forget
+		}
+		note, ok := result.Content[0].(*mcp.TextContent)
+		c.Assert(ok, qt.IsTrue)
+		return note.Text, forget
+	}
+	for range 2 {
+		note, forget := ask()
+		c.Check(note, qt.Equals, gaps.Explain())
+		forget()
+	}
+	_, _ = ask()
+	binding.gaps = nil
+	_, forget := ask()
+	// A later answer has told more than the lost one.
+	binding.gaps = &contract.Incomplete{Packages: 3, Affected: 1}
+	_, _ = ask()
+	forget()
+	note, _ := ask()
+	c.Check(note, qt.Equals, "")
+}
+
 func TestDispatchedTool(t *testing.T) {
 	c := qt.New(t)
 	c.Check(dispatchedTool(&mcp.CallToolParamsRaw{Arguments: json.RawMessage(`{"contextId":"c","tool":"go_search","arguments":{}}`)}), qt.Equals, "go_search")

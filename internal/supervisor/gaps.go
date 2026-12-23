@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/gocommandguard"
@@ -71,6 +72,7 @@ type listedError struct {
 
 type listedPackage struct {
 	ImportPath string
+	Dir        string
 	Error      *listedError
 	DepsErrors []listedError
 	Incomplete bool
@@ -90,16 +92,52 @@ func (p listedPackage) problems() []listedError {
 
 type gapCollector struct {
 	gaps     Gaps
-	requires map[string]module.Version // the source of each required module path
+	modules  []string
+	requires map[string]requirements // by module root
 	seen     map[string]bool
 }
 
 func newGapCollector(modules, environment []string) *gapCollector {
-	c := &gapCollector{requires: make(map[string]module.Version), seen: make(map[string]bool)}
+	c := &gapCollector{modules: modules, requires: make(map[string]requirements), seen: make(map[string]bool)}
 	c.gaps.files = make(map[string]bool)
+	var work string
 	for _, entry := range environment {
 		if value, ok := strings.CutPrefix(entry, "GOMODCACHE="); ok {
 			c.gaps.cache = value
+		}
+		if value, ok := strings.CutPrefix(entry, "GOWORK="); ok {
+			work = value
+		}
+	}
+	if work != "" && work != "off" {
+		// The modules of a workspace share one build list.
+		shared := requirementsOf(modules, work)
+		for _, root := range modules {
+			c.requires[root] = shared
+		}
+		return c
+	}
+	for _, root := range modules {
+		c.requires[root] = requirementsOf([]string{root}, "")
+	}
+	return c
+}
+
+// requirements has the source of each required module path. A replacement by a
+// directory has no version.
+type requirements map[string]module.Version
+
+// requirementsOf selects the highest required version, as the Go command does.
+// The go.mod file of a module lists its indirect requirements too.
+func requirementsOf(modules []string, work string) requirements {
+	selected := make(requirements)
+	var replaces []*modfile.Replace
+	if work != "" {
+		// #nosec G304 -- Workspace resolution selected this file.
+		if data, err := os.ReadFile(work); err == nil {
+			if file, err := modfile.ParseWork(work, data, nil); err == nil {
+				replaces = file.Replace // they take precedence
+			}
 		}
 	}
 	for _, root := range modules {
@@ -108,20 +146,26 @@ func newGapCollector(modules, environment []string) *gapCollector {
 		if err != nil {
 			continue
 		}
-		file, err := modfile.ParseLax("go.mod", data, nil)
+		file, err := modfile.Parse("go.mod", data, nil)
 		if err != nil {
 			continue
 		}
 		for _, require := range file.Require {
-			c.requires[require.Mod.Path] = require.Mod
+			if known, ok := selected[require.Mod.Path]; !ok || semver.Compare(known.Version, require.Mod.Version) < 0 {
+				selected[require.Mod.Path] = require.Mod
+			}
 		}
-		for _, replace := range file.Replace {
-			if required, ok := c.requires[replace.Old.Path]; ok && (replace.Old.Version == "" || replace.Old.Version == required.Version) {
-				c.requires[replace.Old.Path] = replace.New
+		replaces = append(replaces, file.Replace...)
+	}
+	for path, version := range selected {
+		for _, replace := range replaces {
+			if replace.Old == version || replace.Old == (module.Version{Path: path}) {
+				selected[path] = replace.New
+				break
 			}
 		}
 	}
-	return c
+	return selected
 }
 
 func (c *gapCollector) add(root string, pkg listedPackage) {
@@ -137,13 +181,19 @@ func (c *gapCollector) add(root string, pkg listedPackage) {
 		c.gaps.first = packageDiagnostic("package metadata load failed", detail)
 	}
 	for _, problem := range pkg.problems() {
+		path, line := c.locate(root, problem.Pos)
+		if c.moduleOf(path) == "" {
+			// The problem is in another module or has no position. Any change
+			// in a dependent package can be the repair.
+			c.watch(pkg.Dir)
+		}
 		// Every dependent package repeats the errors of its dependencies.
-		key := problem.Pos + "\x00" + problem.Err
+		key := path + ":" + strconv.Itoa(line) + "\x00" + problem.Err
 		if c.seen[key] {
 			continue
 		}
 		c.seen[key] = true
-		described := c.describe(root, pkg, problem)
+		described := c.describe(root, path, line, pkg, problem)
 		if len(c.gaps.report.Problems) == maxGapProblems {
 			c.gaps.report.OmittedProblems++
 			continue
@@ -152,23 +202,62 @@ func (c *gapCollector) add(root string, pkg listedPackage) {
 	}
 }
 
-func (c *gapCollector) describe(root string, pkg listedPackage, listed listedError) contract.PackageProblem {
+// locate returns the absolute file and the line of a problem.
+func (c *gapCollector) locate(root, position string) (string, int) {
+	name, line, ok := splitPosition(position)
+	if !ok {
+		return "", 0
+	}
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(root, name)
+	}
+	return name, line
+}
+
+// moduleOf is the root of the nearest module of the project with this file.
+func (c *gapCollector) moduleOf(path string) string {
+	var nearest string
+	for _, root := range c.modules {
+		if relative, err := filepath.Rel(root, path); path != "" && err == nil && filepath.IsLocal(relative) && len(root) > len(nearest) {
+			nearest = root
+		}
+	}
+	return nearest
+}
+
+func (c *gapCollector) watch(dir string) {
+	if dir == "" || c.seen[dir] {
+		return
+	}
+	c.seen[dir] = true
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".go") {
+			c.gaps.files[filepath.Join(dir, entry.Name())] = true
+		}
+	}
+}
+
+func (c *gapCollector) describe(root, path string, line int, pkg listedPackage, listed listedError) contract.PackageProblem {
 	problem := contract.PackageProblem{Package: pkg.ImportPath}
 	if n := len(listed.ImportStack); n > 0 {
 		problem.Package = listed.ImportStack[n-1]
 	}
-	if name, line, ok := splitPosition(listed.Pos); ok {
-		path := name
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(root, path)
-		}
+	if path != "" {
 		c.gaps.files[path] = true
-		if relative, err := filepath.Rel(root, path); err == nil && filepath.IsLocal(relative) {
-			problem.Position = filepath.ToSlash(relative) + ":" + strconv.Itoa(line)
+		if owner := c.moduleOf(path); owner != "" {
+			relative, err := filepath.Rel(owner, path)
+			if err == nil {
+				problem.Position = filepath.ToSlash(relative) + ":" + strconv.Itoa(line)
+			}
 		}
 		problem.Import = importAt(path, line)
 	}
-	required, known := c.required(problem.Import)
+	required, declared := c.requires[root].find(problem.Import)
+	known := required.Version != ""
 	if known {
 		problem.Module = required.String()
 	}
@@ -176,20 +265,23 @@ func (c *gapCollector) describe(root string, pkg listedPackage, listed listedErr
 	case code != contract.CodeModuleInputsUnavailable || problem.Import == "":
 		problem.Reason = c.reason(root, listed.Err)
 	case strings.Contains(listed.Err, "missing go.sum entry"):
-		problem.Reason, problem.Repair = "go.sum has no entry for its module", "go mod tidy"
+		problem.Reason, problem.Repair = strings.TrimSpace("go.sum has no entry for its module "+problem.Module), "go mod tidy"
 	case strings.Contains(listed.Err, "module lookup disabled") && known:
 		problem.Reason = "its module " + problem.Module + " is not in the module cache"
 		problem.Repair = "go mod download " + problem.Module
 		c.gaps.absent = append(c.gaps.absent, required)
+	case declared:
+		problem.Reason = c.reason(root, listed.Err)
 	default:
 		problem.Reason, problem.Repair = "no module in go.mod provides it", "go mod tidy"
 	}
 	return problem
 }
 
-func (c *gapCollector) required(path string) (module.Version, bool) {
+// find returns the module that provides an import path.
+func (r requirements) find(path string) (module.Version, bool) {
 	for prefix := path; prefix != "" && prefix != "."; {
-		if version, ok := c.requires[prefix]; ok && version.Version != "" {
+		if version, ok := r[prefix]; ok {
 			return version, true
 		}
 		index := strings.LastIndexByte(prefix, '/')
@@ -205,6 +297,9 @@ func (c *gapCollector) required(path string) (module.Version, bool) {
 func (c *gapCollector) reason(root, text string) string {
 	text, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
 	text = strings.ReplaceAll(text, root+string(filepath.Separator), "")
+	for _, other := range c.modules {
+		text = strings.ReplaceAll(text, other+string(filepath.Separator), "")
+	}
 	if c.gaps.cache != "" {
 		text = strings.ReplaceAll(text, c.gaps.cache+string(filepath.Separator), "")
 	}

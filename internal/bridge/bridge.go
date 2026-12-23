@@ -415,6 +415,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 	var result mcp.Result
 	var err error
 	var temporary Binding
+	forget := func() {}
 	defer func() {
 		if temporary != nil {
 			c.releaseTemporary(temporary)
@@ -497,7 +498,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			if tool == "goplsd_dispatch" {
 				tool = dispatchedTool(params)
 			}
-			c.noteIncomplete(answer, from, tool, meta.Identity.ContextID)
+			forget = c.noteIncomplete(answer, from, tool, meta.Identity.ContextID)
 		}
 	}
 	if result != nil && meta.Identity.ContextID != "" {
@@ -513,17 +514,22 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		}
 		deliveryCtx, release, pinErr := c.pinResult(ctx, selected, meta)
 		if pinErr != nil {
+			forget()
 			err = pinErr
 			return toolFailure(method, err)
 		}
 		leased := temporary
-		finish := func() {
+		finish := func(sent bool) {
+			if !sent {
+				forget()
+			}
 			release()
 			if leased != nil {
 				c.releaseTemporary(leased)
 			}
 		}
 		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
+			forget()
 			release()
 			return toolFailure(method, err)
 		}
