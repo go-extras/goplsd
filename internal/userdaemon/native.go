@@ -46,9 +46,13 @@ func domain(state installation) string {
 // Revision 2 asks launchd and Task Scheduler for the priority of an ordinary
 // program. Their defaults throttle a service, although an agent or an editor
 // waits for each answer.
+//
+// Revision 3 changes only macOS. launchd starts the launcher there, and that
+// starts the active version.
 const (
-	definitionRevision     = 2
+	definitionRevision     = 3
 	definitionRevisionName = "definition-revision"
+	launcherRevision       = 3
 )
 
 func (m *Manager) definitionRevision(snapshot Snapshot) int {
@@ -63,9 +67,44 @@ func (m *Manager) definitionRevision(snapshot Snapshot) int {
 	return revision
 }
 
+// launched reports whether a launcher starts the active version.
+func (m *Manager) launched(state installation) bool {
+	return runtime.GOOS == "darwin" && m.definitionRevision(state.Active) >= launcherRevision
+}
+
+// launcher returns the version that the service manager starts. macOS asks the
+// user whether a program may read files on another volume, and it remembers the
+// answer for the exact file. It attributes the reads of a child process to the
+// program that launchd started. So the oldest version that can launch another
+// one stays the launcher, and an update does not bring the question back.
+func (m *Manager) launcher(state installation) Snapshot {
+	if m.launched(state) {
+		for _, snapshot := range state.Versions {
+			if m.definitionRevision(snapshot) >= launcherRevision {
+				return snapshot
+			}
+		}
+	}
+	return state.Active
+}
+
+// verifyInstalled checks all programs that a start of the service needs.
+func (m *Manager) verifyInstalled(ctx context.Context, state installation) error {
+	if err := m.verifySnapshot(ctx, state.Active); err != nil {
+		return err
+	}
+	if launcher := m.launcher(state); launcher != state.Active {
+		return m.verifySnapshot(ctx, launcher)
+	}
+	return nil
+}
+
 func (m *Manager) render(state installation) []byte {
 	executable := m.binary(state.Active, "goplsd")
 	args := []string{executable, "daemon", "run", "--install-dir", m.options.InstallDir}
+	if m.launched(state) {
+		args = append([]string{m.binary(m.launcher(state), "goplsd"), "daemon", launchOperation}, args...)
+	}
 	switch runtime.GOOS {
 	case "linux":
 		quoted := make([]string, len(args))
@@ -201,7 +240,7 @@ func (m *Manager) loaded(ctx context.Context, state installation) (bool, error) 
 			_, domainErr := m.runner(ctx, "launchctl", "print", domain(state))
 			return false, domainErr
 		}
-		if !strings.Contains(string(data), m.binary(state.Active, "goplsd")) {
+		if !m.startsActive(string(data), state) {
 			return false, errors.New("launchd label belongs to another executable")
 		}
 		return true, nil
@@ -215,6 +254,24 @@ func (m *Manager) loaded(ctx context.Context, state installation) (bool, error) 
 		}
 		return true, nil
 	}
+}
+
+// startsActive finds the active version in the output of launchctl print. The
+// launcher is one of the versions, too, so its path alone says nothing.
+func (m *Manager) startsActive(job string, state installation) bool {
+	executable := m.binary(state.Active, "goplsd")
+	if !m.launched(state) {
+		return strings.Contains(job, executable)
+	}
+	previous := ""
+	for line := range strings.Lines(job) {
+		line = strings.TrimSpace(line)
+		if previous == launchOperation && line == executable {
+			return true
+		}
+		previous = line
+	}
+	return false
 }
 
 // systemd may report the link created by "systemctl link" as FragmentPath.
@@ -294,7 +351,7 @@ func (m *Manager) checkTask(data []byte, state installation) error {
 }
 
 func (m *Manager) start(ctx context.Context, state installation) error {
-	if err := m.verifySnapshot(ctx, state.Active); err != nil {
+	if err := m.verifyInstalled(ctx, state); err != nil {
 		return err
 	}
 	if err := m.checkDefinition(state); err != nil {
