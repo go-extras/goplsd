@@ -1084,7 +1084,7 @@ func runBaselineMCP(t *testing.T, ctx context.Context, f *editorFixture, recordi
 		if err == nil {
 			// The bridge reports the refusal as a tool error.
 			c.Assert(result.IsError, qt.IsTrue)
-			c.Assert(toolText(result), qt.Matches, `(?si).*(denied|permission).*`)
+			c.Assert(toolText(result), qt.Contains, "goplsd does not scan for vulnerabilities")
 			return
 		}
 		c.Assert(err, qt.ErrorMatches, `(?si).*(denied|permission).*`)
