@@ -416,22 +416,25 @@ An agent pays for every byte that it reads. A `--resilient` connection therefore
 gets shorter answers than other connections:
 
 - `go_search` has one line for each symbol, with a path relative to the project
-  and the line number. It shows up to 40 symbols whose names contain the query,
-  and rough matches only if there are no others. It searches `_test.go` files if
-  `include_tests` is set, if the query contains `test`, or if nothing else
-  matches.
+  and the line number. It shows up to 40 symbols whose names contain the query.
+  If there are none, it shows up to ten rough matches, and those in dependencies
+  only if the project has no match. It searches `_test.go` files if
+  `include_tests` is set, if the query contains `test`, or if no other name
+  contains the query.
 - `go_symbol_references` groups the references by file, with one source line for
   each. If there are more than 100, some files have only line numbers.
 - `go_file_context` names what the file uses from the standard library, without
   the declarations.
+- `go_package_api` shows only what other packages can use. It leaves out imports
+  that the declarations do not need, unexported fields of structs, and files
+  that export nothing and have no package comment.
 - `go_package_api` and `go_file_context` shorten declarations if they exceed
   16 KB together. They then have only the first sentence of each comment. If more
   than 48 KB remain, they have one line for each declaration, up to 64 KB.
 
-The answer always says what it leaves out. Other connections get the texts of
-gopls. A client can ask for them on a `--resilient` connection with
-`"go-extras.github.io/gopls/brief": false` in `_meta`, except for the shorter
-declarations.
+The answer says what it leaves out, except for those imports and files. Other
+connections get the texts of gopls. A client can ask for them on a `--resilient`
+connection with `"go-extras.github.io/gopls/brief": false` in `_meta`.
 
 `go_symbol_references` names the function or method around each reference.
 `go_diagnostics` counts lines and columns from one, as the Go command does. Only

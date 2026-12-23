@@ -635,7 +635,7 @@ func shortDeclarations(tool string, result *mcp.CallToolResult) *mcp.CallToolRes
 		texts[i], parts[i] = *text, text.Text
 	}
 	short, note := shortgo.Texts(parts)
-	if note == "" {
+	if slices.Equal(short, parts) {
 		return result
 	}
 	shortened := *result

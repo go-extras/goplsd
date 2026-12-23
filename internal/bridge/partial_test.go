@@ -235,6 +235,7 @@ func TestAnswersForAgentsAreShort(t *testing.T) {
 		{name: "package", tool: "go_package_api", texts: []string{"PARTIAL ANSWER", long, "two"}, want: []string{"PARTIAL ANSWER", note, code(""), "two"}},
 		{name: "file", tool: "go_file_context", texts: []string{long}, want: []string{note, code("")}},
 		{name: "small", tool: "go_file_context", texts: []string{code(" It is small.")}, want: []string{code(" It is small.")}},
+		{name: "unused import", tool: "go_package_api", texts: []string{"a.go:\n```go\npackage a\n\nimport \"os\"\n\nvar A int\n```\n"}, want: []string{"a.go:\n```go\npackage a\n\nvar A int\n```\n"}},
 		{name: "other tool", tool: "go_native", texts: []string{long}, want: []string{long}},
 		{name: "complete texts", tool: "go_package_api", full: true, texts: []string{long}, want: []string{long}},
 		{name: "native connection", tool: "go_package_api", plain: true, texts: []string{long}, want: []string{long}},

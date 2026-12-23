@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	// complete is the size of texts that stay as they are.
-	complete = 16 << 10
+	// small is the size of texts that stay as they are.
+	small = 16 << 10
 	// outlined is the size of texts with shorter comments that keep the
 	// fields of their types.
 	outlined = 48 << 10
@@ -30,12 +30,20 @@ const (
 	fenceEnd   = "```\n"
 )
 
-// Texts shortens the Go code blocks in the parts of an answer if they are large
-// together. A returned note says what is missing. Blocks that do not parse stay
-// as they are, unless the answer exceeds its limit.
+// Texts shortens the Go code blocks in the parts of an answer. Files of a
+// package always lose what no other package can use. If the parts are still
+// large together, a returned note says what else is missing. Blocks that do not
+// parse stay as they are, unless the answer exceeds its limit.
 func Texts(parts []string) (short []string, note string) {
 	size := total(parts)
-	if size <= complete {
+	complete := parts
+	parts = each(parts, api)
+	for i, part := range parts {
+		if strings.Contains(complete[i], fenceStart) && !strings.Contains(part, fenceStart) {
+			parts[i] += "It exports no names.\n"
+		}
+	}
+	if total(parts) <= small {
 		return parts, ""
 	}
 	short = each(parts, shorterComments)
@@ -62,21 +70,26 @@ func total(parts []string) (size int) {
 	return size
 }
 
-// each applies a function to every code block.
-func each(parts []string, shorten func(*token.FileSet, *ast.File, string) string) []string {
+// each applies a function to every code block. If nothing remains of the block,
+// the line that introduces it disappears, too.
+func each(parts []string, shorten func(code) string) []string {
 	result := make([]string, len(parts))
 	for i, part := range parts {
 		var text strings.Builder
 		for {
 			before, rest, ok := strings.Cut(part, fenceStart)
-			text.WriteString(before)
 			if !ok {
+				text.WriteString(before)
 				break
 			}
 			block, after := cutBlock(rest)
-			text.WriteString(fenceStart)
-			text.WriteString(parsed(block, shorten))
-			text.WriteString(fenceEnd)
+			short := parsed(block, shorten)
+			if short == "" && block != "" {
+				text.WriteString(before[:strings.LastIndexByte(strings.TrimSuffix(before, "\n"), '\n')+1])
+				part = strings.TrimPrefix(after, "\n")
+				continue
+			}
+			text.WriteString(before + fenceStart + short + fenceEnd)
 			part = after
 		}
 		result[i] = text.String()
@@ -96,7 +109,14 @@ func cutBlock(text string) (block, after string) {
 
 const clause = "package p\n"
 
-func parsed(block string, shorten func(*token.FileSet, *ast.File, string) string) string {
+type code struct {
+	set    *token.FileSet
+	file   *ast.File
+	source string
+	list   bool // The declarations have no package clause of their own.
+}
+
+func parsed(block string, shorten func(code) string) string {
 	set := token.NewFileSet()
 	// A list of declarations has no package clause.
 	source, added := block, false
@@ -107,7 +127,7 @@ func parsed(block string, shorten func(*token.FileSet, *ast.File, string) string
 			return block
 		}
 	}
-	short := shorten(set, file, source)
+	short := shorten(code{set, file, source, added})
 	if added {
 		short = strings.TrimPrefix(short, clause)
 	}
@@ -116,7 +136,8 @@ func parsed(block string, shorten func(*token.FileSet, *ast.File, string) string
 
 // shorterComments keeps the first sentence of the comments that document
 // declarations, and all comments behind code. Others disappear.
-func shorterComments(set *token.FileSet, file *ast.File, source string) string {
+func shorterComments(c code) string {
+	file, source := c.file, c.source
 	documents := map[*ast.CommentGroup]bool{file.Doc: true}
 	for _, decl := range file.Decls {
 		switch decl := decl.(type) {
@@ -134,7 +155,7 @@ func shorterComments(set *token.FileSet, file *ast.File, source string) string {
 			}
 		}
 	}
-	base := set.File(file.FileStart)
+	base := c.set.File(file.FileStart)
 	var text strings.Builder
 	last := 0
 	for _, group := range file.Comments {
@@ -208,8 +229,9 @@ func rawStringLines(text string) map[int]bool {
 }
 
 // outline keeps one line of each declaration.
-func outline(set *token.FileSet, file *ast.File, source string) string {
-	base := set.File(file.FileStart)
+func outline(c code) string {
+	file, source := c.file, c.source
+	base := c.set.File(file.FileStart)
 	line := func(from, to token.Pos) string {
 		text := strings.Join(strings.Fields(source[base.Offset(from):base.Offset(to)]), " ")
 		if len(text) > maxSentence {
