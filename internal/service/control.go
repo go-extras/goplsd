@@ -54,7 +54,10 @@ type Doctor struct {
 	Context       *workspace.Context `json:"context,omitempty"`
 	Error         *contract.Failure  `json:"error,omitempty"`
 	Remediation   string             `json:"remediation,omitempty"`
-	Policy        string             `json:"policy"`
+	// Incomplete lists the packages that do not load. A project is healthy
+	// while others do.
+	Incomplete *contract.Incomplete `json:"incomplete,omitempty"`
+	Policy     string               `json:"policy"`
 }
 type Detachment struct {
 	Project        *project.Project  `json:"project,omitempty"`
@@ -122,6 +125,8 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 			return nil, err
 		}
 		return map[string]string{"action": "drained"}, nil
+	case "mcp.select":
+		return map[string]string{"action": "selected"}, s.answerLookup(request)
 	case "project.add":
 		if request.Config == nil {
 			return nil, failure(contract.CodeInvalidConfiguration, nil)
@@ -164,7 +169,7 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 		_, err = s.detach(ctx, p.ID, "discovery_refreshed")
 		return checkouts, err
 	case "context.list":
-		return s.Choices(ctx)
+		return s.Choices(ctx, "")
 	case "context.close":
 		return map[string]string{"action": "drained"}, s.closeContext(ctx, request.ID)
 	case "context.refresh":
@@ -235,8 +240,19 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 		Projects: []ProjectStatus{}, Removed: []RemovedContext{},
 		StartedAt: s.started, SampledAt: time.Now(), Processes: s.processStatus(), System: hostusage.Host(),
 	}
-	if redacted && result.Index.ArtifactStoreUnavailable != "" {
-		result.Index.ArtifactStoreUnavailable = "unavailable"
+	if redacted {
+		if result.Index.ArtifactStoreUnavailable != "" {
+			result.Index.ArtifactStoreUnavailable = "unavailable"
+		}
+		result.Manager = result.Manager.WithoutPaths()
+	}
+	if redacted {
+		for i, item := range result.Manager.Contexts {
+			if item.Incomplete != nil {
+				// The names of packages, files and modules are private.
+				result.Manager.Contexts[i].Incomplete = &contract.Incomplete{Packages: item.Incomplete.Packages, Affected: item.Incomplete.Affected}
+			}
+		}
 	}
 	if s.editors != nil && !redacted {
 		result.Editors = s.editors.List()
@@ -309,9 +325,11 @@ func (s *Service) doctor(ctx context.Context, selection bridge.Selection) Doctor
 			Root: spec.Root, ModuleRoots: spec.ModuleRoots, Environment: spec.Environment,
 			GoExecutable: spec.GoExecutable, Settings: spec.Configuration,
 		}
-		if diagnoseErr := supervisor.DiagnoseWorkspace(ctx, s.config.RuntimeDir, diagnosis); diagnoseErr != nil {
-			result.Error = failureData(diagnoseErr)
-			result.Remediation = remediation(diagnoseErr)
+		gaps, inspectErr := supervisor.InspectWorkspace(ctx, s.config.RuntimeDir, diagnosis)
+		result.Incomplete = gaps.Report()
+		if inspectErr != nil {
+			result.Error = failureData(inspectErr)
+			result.Remediation = remediation(inspectErr)
 			return result
 		}
 	}

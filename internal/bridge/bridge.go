@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,7 +85,8 @@ func (e *SelectionError) Unwrap() error { return e.Failure }
 type Router interface {
 	Attach(context.Context, Selection, string) (Binding, error)
 	AttachInitialization(context.Context, Selection, string) (Binding, error)
-	Choices(context.Context) ([]Choice, error)
+	// Choices lists all contexts, or only those of the project with a path.
+	Choices(ctx context.Context, path string) ([]Choice, error)
 }
 
 // Observer receives only generated IDs, fixed operation names and safe codes.
@@ -100,7 +102,6 @@ type connection struct {
 	lifetime  context.Context
 	mu        sync.Mutex
 	binding   Binding
-	workspace workspaceAttachment
 	err       error
 	ready     chan struct{}
 	readyOnce sync.Once
@@ -108,11 +109,25 @@ type connection struct {
 	changed   bool
 	wire      *Transport
 
-	// A resilient handshake can answer before the SDK has finished stopping.
-	initialDone <-chan struct{}
+	initializationTimeout time.Duration
+
+	// A resilient connection answers first and loads its project in the
+	// background. All of this except the channels is guarded by mu.
+	workspace   workspaceAttachment
+	target      Selection     // selection plus the launcher's answer
+	lookup      <-chan Lookup // nil once the launcher has answered
+	located     chan struct{} // closed when target is known
+	loading     chan struct{} // closed when the running load ends
+	loadStarted time.Time
+	loadEnded   time.Time
+	native      []*mcp.Tool // tools of the attached project
+	listed      bool        // the client has a catalog
 
 	// Report the first temporary lease cleanup timeout on shutdown.
 	leaseTimeout error
+
+	// The gaps that this client was told about in full, by context.
+	explained map[string]*contract.Incomplete
 }
 
 // Run serves exactly one downstream MCP connection. The pinned backend exposes
@@ -124,7 +139,14 @@ func Run(ctx context.Context, wire *Transport, router Router, selection Selectio
 
 // RunWithLimits applies the same absolute deadline to queued routing, loading,
 // reconciliation and native execution. The arrival stamp is transport-owned.
-func RunWithLimits(ctx context.Context, wire *Transport, router Router, selection Selection, observer Observer, requestTimeout, initializationTimeout time.Duration) (runErr error) {
+func RunWithLimits(ctx context.Context, wire *Transport, router Router, selection Selection, observer Observer, requestTimeout, initializationTimeout time.Duration) error {
+	return RunWithLookup(ctx, wire, router, selection, nil, observer, requestTimeout, initializationTimeout)
+}
+
+// RunWithLookup serves a resilient connection whose launcher is still looking
+// for the project. The answers arrive on lookup. A nil channel means that the
+// selection is final.
+func RunWithLookup(ctx context.Context, wire *Transport, router Router, selection Selection, lookup <-chan Lookup, observer Observer, requestTimeout, initializationTimeout time.Duration) (runErr error) {
 	if requestTimeout <= 0 || initializationTimeout <= 0 {
 		return contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
@@ -135,7 +157,8 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 	} else if selection.Hybrid {
 		wire.enableCallCohorts(hybridCallCohortWindow)
 	}
-	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire}
+	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire,
+		initializationTimeout: initializationTimeout, lookup: lookup, located: make(chan struct{})}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
 	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m2"}, &mcp.ServerOptions{
 		SupportedProtocolVersions: []string{"2025-11-25"},
@@ -196,7 +219,7 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 }
 
 func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, request mcp.Request) (mcp.Result, error) {
-	if c.selection.Resilient && (!c.selection.Multi || c.selection.EditorSession != "") {
+	if c.selection.Resilient && (!c.selection.Multi || c.selection.EditorSession != "") || c.lookup != nil && (!c.selection.Resilient || c.selection.selected()) {
 		return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 	}
 	if (c.selection.Indexed || c.selection.Hybrid) && (c.selection.Multi || c.selection.EditorSession != "") || c.selection.Indexed && c.selection.Hybrid {
@@ -214,16 +237,13 @@ func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, req
 	if !ok {
 		return nil, rpcError(contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil))
 	}
-	if c.selection.Multi && c.selection.Root == "" && c.selection.ContextID == "" && c.selection.EditorSession == "" {
+	if c.selection.Resilient {
+		c.startResilient()
+		initialized.Instructions = resilientInstructions
 		c.readyOnce.Do(func() { close(c.ready) })
 		return initialized, nil
 	}
-	if c.selection.Resilient {
-		instructions, _, err := c.startWorkspace(ctx, true)
-		if err != nil {
-			return nil, rpcError(err)
-		}
-		initialized.Instructions = instructions
+	if c.selection.Multi && c.selection.Root == "" && c.selection.ContextID == "" && c.selection.EditorSession == "" {
 		c.readyOnce.Do(func() { close(c.ready) })
 		return initialized, nil
 	}
@@ -335,10 +355,11 @@ func (c *connection) rootsChanged(_ context.Context, _ *mcp.RootsListChangedRequ
 func (c *connection) release() error {
 	c.mu.Lock()
 	c.changed = true
-	if done := c.initialDone; done != nil {
+	if loading := c.loading; loading != nil {
 		c.mu.Unlock()
-		// The initial worker may need mu to record a late lease error.
-		<-done
+		// The load needs mu to end. A process that it started can take
+		// longer to exit than the cancellation.
+		<-loading
 		c.mu.Lock()
 	}
 	binding := c.binding
@@ -395,6 +416,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 	var result mcp.Result
 	var err error
 	var temporary Binding
+	forget := func() {}
 	defer func() {
 		if temporary != nil {
 			c.releaseTemporary(temporary)
@@ -419,7 +441,9 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 		}
 		listed := &mcp.ListToolsResult{Tools: []*mcp.Tool{}}
-		if binding != nil {
+		if c.selection.Resilient {
+			listed.Tools = append(listed.Tools, c.resilientTools(ctx)...)
+		} else if binding != nil {
 			listed, meta, err = binding.ListTools(ctx, params, minimum)
 		}
 		if err != nil {
@@ -440,7 +464,16 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		if !ok || params == nil {
 			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 		}
+		broker := c.selection.Multi && slices.Contains([]string{SearchTool, "goplsd_contexts", "goplsd_dispatch", workspaceStatusToolName}, params.Name)
+		var answer *mcp.CallToolResult
+		if c.selection.Resilient && !broker {
+			if binding, answer, err = c.workspaceOrSource(ctx, params); err != nil {
+				return toolFailure(method, err)
+			}
+		}
 		switch {
+		case answer != nil:
+			result = answer
 		case c.selection.Resilient && params.Name == workspaceStatusToolName:
 			result, err = c.workspaceStatus(ctx, params.Arguments)
 		case c.selection.Multi && params.Name == SearchTool:
@@ -451,14 +484,36 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			err = &jsonrpc.Error{Code: -32602, Message: "unknown tool in inactive workspace"}
 		default:
 			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: params.Meta, InputResponses: params.InputResponses, RequestState: params.RequestState}
-			if scoped, ok := binding.(scopedToolBinding); ok {
-				result, meta, temporary, err = scoped.CallScopedTool(ctx, call, minimum)
-			} else {
-				result, meta, err = binding.CallTool(ctx, call, minimum)
+			result, meta, temporary, err = callNative(ctx, binding, call, minimum)
+			if c.selection.Resilient && isStale(err) {
+				binding, answer, err = c.reattach(ctx, binding, params)
+				switch {
+				case answer != nil:
+					result, meta = answer, manager.Metadata{}
+				case err == nil:
+					result, meta, temporary, err = callNative(ctx, binding, call, minimum)
+				}
+			}
+			if native, ok := result.(*mcp.CallToolResult); ok && c.selection.Resilient && err == nil && answer == nil {
+				source := binding
+				if temporary != nil {
+					source = temporary
+				}
+				result = addOtherBuilds(ctx, source, meta, params, native)
 			}
 		}
 		if err != nil {
 			return toolFailure(method, err)
+		}
+		if answer, ok := result.(*mcp.CallToolResult); ok {
+			from, tool := binding, params.Name
+			if temporary != nil {
+				from = temporary
+			}
+			if tool == "goplsd_dispatch" {
+				tool = dispatchedTool(params)
+			}
+			forget = c.noteIncomplete(answer, from, tool, meta.Identity.ContextID)
 		}
 	}
 	if result != nil && meta.Identity.ContextID != "" {
@@ -474,23 +529,36 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		}
 		deliveryCtx, release, pinErr := c.pinResult(ctx, selected, meta)
 		if pinErr != nil {
+			forget()
 			err = pinErr
 			return toolFailure(method, err)
 		}
 		leased := temporary
-		finish := func() {
+		finish := func(sent bool) {
+			if !sent {
+				forget()
+			}
 			release()
 			if leased != nil {
 				c.releaseTemporary(leased)
 			}
 		}
 		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
+			forget()
 			release()
 			return toolFailure(method, err)
 		}
 		temporary = nil
 	}
 	return result, nil
+}
+
+func callNative(ctx context.Context, binding Binding, call *mcp.CallToolParams, minimum uint64) (*mcp.CallToolResult, manager.Metadata, Binding, error) {
+	if scoped, ok := binding.(scopedToolBinding); ok {
+		return scoped.CallScopedTool(ctx, call, minimum)
+	}
+	result, meta, err := binding.CallTool(ctx, call, minimum)
+	return result, meta, nil, err
 }
 
 // The transport frees an ID before writing, so a client can refill its
@@ -602,14 +670,22 @@ func opaqueID() string {
 
 func multiTools() []*mcp.Tool {
 	return []*mcp.Tool{
-		{Name: "goplsd_contexts", Description: "List registered contexts without starting backends.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}},
+		{Name: "goplsd_contexts", Description: "List the registered Go projects and their worktrees with the context IDs for goplsd_dispatch, without starting backends. Set path to a file or directory to get only the project that contains it, which is faster.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string", "description": "absolute path of a file or directory in the project"}}, "additionalProperties": false}},
 		{Name: "goplsd_dispatch", Description: "Call a native gopls tool in an explicitly selected context.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"contextId": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}, "required": []string{"contextId", "tool"}, "additionalProperties": false}},
 	}
 }
 
 func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (mcp.Result, manager.Metadata, Binding, error) {
 	if params.Name == "goplsd_contexts" {
-		choices, err := c.router.Choices(ctx)
+		var arguments struct {
+			Path string `json:"path"`
+		}
+		if len(params.Arguments) != 0 {
+			if err := json.Unmarshal(params.Arguments, &arguments); err != nil {
+				return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
+			}
+		}
+		choices, err := c.router.Choices(ctx, arguments.Path)
 		if err != nil {
 			return nil, manager.Metadata{}, nil, err
 		}
@@ -628,11 +704,14 @@ func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (
 		return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
 	}
 	binding, err := c.router.Attach(ctx, Selection{ContextID: arguments.ContextID}, c.clientID)
+	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeUnknownContext {
+		err = contract.NewUnknownContextError(err)
+	}
 	if err != nil {
 		return nil, manager.Metadata{}, nil, err
 	}
 	if binding == nil {
-		return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeUnknownContext, contract.Identity{}, nil)
+		return nil, manager.Metadata{}, nil, contract.NewUnknownContextError(nil)
 	}
 	minimum, err := minimumSequence(params.Meta)
 	if err != nil {

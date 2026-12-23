@@ -4,174 +4,396 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/go-extras/goplsd/internal/contract"
+	"github.com/go-extras/goplsd/internal/editguard"
 )
 
 const workspaceStatusToolName = "goplsd_workspace_status"
 
+const (
+	stateInactive = "inactive"
+	stateLoading  = "loading"
+	stateAttached = "attached"
+	stateDegraded = "degraded"
+
+	stageLocating  = "finding the project"
+	stagePreparing = "preparing dependencies"
+	stageAnalyzing = "analyzing the project"
+)
+
+const (
+	// A Go tool call waits this long for the first load. Common clients give
+	// a call 60 seconds or more, and the service itself 30.
+	loadWait = 20 * time.Second
+	// tools/list waits this long to learn whether there is a project at all.
+	// Claude Code gives the request 5 seconds.
+	locateWait = 2 * time.Second
+	// A load that ran out of time continues from what it has cached.
+	maxLoadAttempts = 5
+	// A call repeats a failed load, but not more often than this.
+	retryInterval = 10 * time.Second
+	retryAfter    = 5 * time.Second
+)
+
+const resilientInstructions = "goplsd loads the Go project in the background, and the go_* tools wait for it. " +
+	"If a call answers that the project is still loading, repeat the call. " +
+	"An answer that begins with PARTIAL ANSWER comes from the source files only; repeat the call later if you need the complete one. " +
+	workspaceStatusToolName + " shows the progress and the reason of a failed load. " +
+	"Other registered projects are available through goplsd_contexts and goplsd_dispatch."
+
+// Lookup is the launcher's answer to a connection that started before its
+// project was known. Only the local launcher resolves and registers projects.
+// The connection treats the root like an explicit one.
+type Lookup struct {
+	Root    string
+	Profile string
+	// Preparing announces a root whose dependencies are not ready yet.
+	// Another answer follows.
+	Preparing bool
+	// Failed says that the launcher could not select a project.
+	Failed bool
+}
+
 // workspaceAttachment is protected by connection.mu. This is the outcome of
 // the last attachment, not a claim that the current generation is fresh.
 type workspaceAttachment struct {
-	State     string            `json:"state"`
-	ContextID string            `json:"contextId,omitempty"`
-	Failure   *contract.Failure `json:"failure,omitempty"`
-	NextStep  string            `json:"nextStep,omitempty"`
+	State         string            `json:"state"`
+	Stage         string            `json:"stage,omitempty"`
+	ContextID     string            `json:"contextId,omitempty"`
+	Attempt       int               `json:"attempt,omitempty"`
+	ElapsedMillis int64             `json:"elapsedMillis,omitempty"`
+	Failure       *contract.Failure `json:"failure,omitempty"`
+	NextStep      string            `json:"nextStep,omitempty"`
+	// Incomplete is set if some packages of an attached project did not load.
+	Incomplete *contract.Incomplete `json:"incomplete,omitempty"`
 }
 
 func workspaceStatusTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:        workspaceStatusToolName,
-		Description: "Inspect the selected Go workspace attachment. After correcting the reported problem, set retry to true to retry the same selection offline. Other projects remain available through goplsd_dispatch.",
+		Description: "Show whether the selected Go workspace is loading, attached or failed, and why. After correcting the reported problem, set retry to true to load the same selection again. Other projects remain available through goplsd_dispatch.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"retry": map[string]any{"type": "boolean"}}, "additionalProperties": false},
 	}
 }
 
-// Leave the outer initialize request alive to deliver the broker catalog and
-// recovery instructions even when the SDK uses the whole attachment budget.
-func initialAttachment(ctx context.Context) (context.Context, context.CancelFunc) {
-	budget := 30 * time.Second
-	if end, ok := ctx.Deadline(); ok {
-		budget = min(budget, time.Until(end)/2)
+// startResilient runs after the client has its answer to initialize. No later
+// step of the selection or the load can fail the connection.
+func (c *connection) startResilient() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.target = c.selection
+	if c.lookup == nil {
+		close(c.located)
+		if !c.selection.selected() {
+			c.workspace = workspaceAttachment{State: stateInactive}
+			return
+		}
 	}
-	return context.WithTimeout(ctx, budget)
+	c.beginLoadLocked()
 }
 
-type workspaceLoad struct {
-	binding      Binding
-	contextID    string
-	instructions string
-	err          error
+func (s Selection) selected() bool { return s.Root != "" || s.ContextID != "" }
+
+func (c *connection) beginLoadLocked() {
+	if c.changed || c.loading != nil {
+		return
+	}
+	done := make(chan struct{})
+	c.loading, c.loadStarted = done, time.Now()
+	c.workspace = workspaceAttachment{State: stateLoading, Stage: stageAnalyzing, Attempt: 1}
+	if c.lookup != nil {
+		c.workspace.Stage = stageLocating
+	}
+	go c.load(done)
 }
 
-func (c *connection) loadWorkspace(ctx context.Context, initial bool) workspaceLoad {
-	attach := c.router.Attach
-	if initial {
-		attach = c.router.AttachInitialization
+// load owns one background attachment until it succeeds or gives up. The
+// connection's release cancels and joins it.
+func (c *connection) load(done chan struct{}) {
+	next, binding, catalog := c.locateAndAttach()
+	c.mu.Lock()
+	keep := !c.changed && c.lifetime.Err() == nil
+	changed := false
+	if keep {
+		before := c.catalogLocked()
+		c.workspace, c.binding = next, binding
+		c.loadEnded = time.Now()
+		if catalog != nil {
+			c.native = catalog
+		}
+		changed = c.listed && !reflect.DeepEqual(before, c.catalogLocked())
 	}
-	b, err := attach(ctx, c.selection, c.clientID)
+	c.loading = nil
+	c.mu.Unlock()
+	if !keep && binding != nil {
+		c.releaseTemporary(binding)
+	}
+	// Waiting calls continue now. The notification uses the serialized writer
+	// with its five-second frame deadline.
+	if changed {
+		if err := c.wire.Write(c.lifetime, &jsonrpc.Request{Method: "notifications/tools/list_changed"}); err != nil && c.lifetime.Err() == nil {
+			c.setFailure(err)
+		}
+	}
+	close(done)
+}
+
+func (c *connection) locateAndAttach() (workspaceAttachment, Binding, []*mcp.Tool) {
+	if c.lookup != nil {
+		found, err := c.locate()
+		if err != nil {
+			failure := contract.NewError(contract.CodeUnavailableRoot, contract.Identity{}, err).Data()
+			return workspaceAttachment{State: stateDegraded, Failure: &failure,
+				NextStep: "The launcher could not select a Go project. Its message is in the client's log of this server. Reconnect after the repair, or select a project with goplsd_contexts."}, nil, nil
+		}
+		if !found {
+			return workspaceAttachment{State: stateInactive}, nil, nil
+		}
+	}
+	c.mu.Lock()
+	target := c.target
+	c.mu.Unlock()
+	for attempt := 1; ; attempt++ {
+		binding, contextID, catalog, err := c.loadWorkspace(target)
+		if err == nil {
+			return workspaceAttachment{State: stateAttached, ContextID: contextID}, binding, catalog
+		}
+		failure := safeFailure(err)
+		if attempt == maxLoadAttempts || !passing(failure.Code) || c.lifetime.Err() != nil {
+			return workspaceAttachment{State: stateDegraded, Failure: &failure, NextStep: contract.Remediation(failure.Code)}, nil, nil
+		}
+		c.mu.Lock()
+		c.workspace.Attempt, c.workspace.Failure = attempt+1, &failure
+		c.mu.Unlock()
+		if !wait(c.lifetime, time.Duration(attempt)*time.Second) {
+			return workspaceAttachment{State: stateDegraded, Failure: &failure}, nil, nil
+		}
+	}
+}
+
+// locate waits for the launcher. A root that still needs its dependencies is
+// published at once, because it already tells which tools to list.
+func (c *connection) locate() (bool, error) {
+	for {
+		var answer Lookup
+		select {
+		case answer = <-c.lookup:
+		case <-c.lifetime.Done():
+			return false, c.lifetime.Err()
+		}
+		c.mu.Lock()
+		c.target.Root, c.target.Profile = answer.Root, answer.Profile
+		c.workspace.Stage = stageAnalyzing
+		if answer.Preparing {
+			c.workspace.Stage = stagePreparing
+		}
+		if !answer.Preparing {
+			c.lookup = nil
+		}
+		select {
+		case <-c.located:
+		default:
+			if answer.Root != "" || !answer.Preparing {
+				close(c.located)
+			}
+		}
+		c.mu.Unlock()
+		if answer.Preparing {
+			continue
+		}
+		if answer.Failed {
+			return false, errors.New("project selection failed")
+		}
+		return answer.Root != "", nil
+	}
+}
+
+func (c *connection) loadWorkspace(target Selection) (b Binding, contextID string, catalog []*mcp.Tool, err error) {
+	ctx, cancel := context.WithTimeout(c.lifetime, c.initializationTimeout)
+	defer cancel()
+	b, err = c.router.AttachInitialization(ctx, target, c.clientID)
 	if err == nil && b == nil {
 		err = contract.NewError(contract.CodeNotReady, contract.Identity{}, nil)
 	}
-	if err != nil {
-		return workspaceLoad{binding: b, err: err}
-	}
-	if err := ctx.Err(); err != nil {
-		return workspaceLoad{binding: b, err: err}
-	}
-	result, meta, err := b.InitializeResult(ctx)
-	if err != nil {
-		return workspaceLoad{binding: b, err: err}
-	}
-	return workspaceLoad{binding: b, contextID: meta.Identity.ContextID, instructions: result.Instructions}
-}
-
-// A canceled SDK process may still be waiting for the OS. Only the first
-// attachment can outlive its request. The unbuffered handoff gives exactly
-// one side ownership of the binding, even if the deadline races a reply.
-func (c *connection) firstWorkspace(ctx context.Context) workspaceLoad {
-	attempt, cancel := initialAttachment(ctx)
-	defer cancel()
-	done := make(chan struct{})
-	c.mu.Lock()
-	if c.initialDone != nil || c.changed {
-		c.mu.Unlock()
-		return workspaceLoad{err: contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)}
-	}
-	c.initialDone = done
-	c.mu.Unlock()
-	reply := make(chan workspaceLoad)
-	go func() {
-		defer close(done)
-		load := c.loadWorkspace(attempt, true)
-		if attempt.Err() == nil {
-			select {
-			case reply <- load:
-				return
-			case <-attempt.Done():
-			}
-		}
-		if load.binding != nil {
-			c.releaseTemporary(load.binding)
-		}
-	}()
-	select {
-	case load := <-reply:
-		<-done
-		if attempt.Err() != nil && load.err == nil {
-			load.err = contract.NewError(contract.CodeTimeout, contract.Identity{}, attempt.Err())
-		}
-		return load
-	case <-attempt.Done():
-		if err := ctx.Err(); err != nil {
-			return workspaceLoad{err: err}
-		}
-		return workspaceLoad{err: contract.NewError(contract.CodeTimeout, contract.Identity{}, attempt.Err())}
-	}
-}
-
-// startWorkspace publishes a lease only after both attachment and native
-// initialization succeed. Callers own the sole attempt (initial handshake or
-// the degraded -> retrying transition). Broker requests never wait under mu.
-func (c *connection) startWorkspace(ctx context.Context, initial bool) (string, workspaceAttachment, error) {
-	var load workspaceLoad
-	if initial {
-		load = c.firstWorkspace(ctx)
-	} else {
-		load = c.loadWorkspace(ctx, false)
-	}
-	b, err := load.binding, load.err
-	instructions := load.instructions
-	next := workspaceAttachment{State: "attached", ContextID: load.contextID}
-	if err != nil {
-		if b != nil {
-			if releaseErr := b.Release(); releaseErr != nil {
-				return "", workspaceAttachment{}, errors.Join(err, releaseErr)
-			}
-			b = nil
-		}
-		failure, ok := errors.AsType[*contract.Error](err)
-		if !ok || !recoverable(failure.Data().Code) {
-			return "", workspaceAttachment{}, err
-		}
-		data := failure.Data()
-		next = workspaceAttachment{State: "degraded", Failure: &data, NextStep: contract.Remediation(data.Code)}
-		instructions = "The selected Go workspace is unavailable. Call goplsd_workspace_status for the reason and recovery steps. Use goplsd_dispatch only with an explicit context."
-	}
-	c.mu.Lock()
-	switch {
-	case c.changed:
-		err = contract.NewError(contract.CodeStaleGeneration, contract.Identity{}, nil)
-	case c.err != nil:
-		err = c.err
-	case ctx.Err() != nil:
+	if err == nil {
 		err = ctx.Err()
-	case c.binding != nil:
-		err = contract.NewError(contract.CodeNotReady, contract.Identity{}, nil)
-	default:
-		c.binding, c.workspace = b, next
-		c.mu.Unlock()
-		return instructions, next, nil
 	}
-	c.mu.Unlock()
-	if b != nil {
-		err = errors.Join(err, b.Release())
+	if err == nil {
+		// Asking once keeps tools/list independent of the load of the host.
+		// A profile can change the set of tools, but not during a lease.
+		var listed *mcp.ListToolsResult
+		if listed, _, err = b.ListTools(ctx, &mcp.ListToolsParams{}, 0); err == nil {
+			catalog = listed.Tools
+		}
 	}
-	return "", workspaceAttachment{}, err
+	if err == nil {
+		result, meta, initErr := b.InitializeResult(ctx)
+		if err = initErr; err == nil && result != nil {
+			contextID = meta.Identity.ContextID
+		}
+	}
+	if err != nil && b != nil {
+		c.releaseTemporary(b)
+		b = nil
+	}
+	return b, contextID, catalog, err
 }
 
-func recoverable(code contract.Code) bool {
+func safeFailure(err error) contract.Failure {
+	if failure, ok := errors.AsType[*contract.Error](err); ok {
+		return failure.Data()
+	}
+	code := contract.CodeBackendFailure
+	if errors.Is(err, context.DeadlineExceeded) {
+		code = contract.CodeTimeout
+	}
+	return contract.NewError(code, contract.Identity{}, err).Data()
+}
+
+// passing reports whether the same load can succeed without a repair.
+func passing(code contract.Code) bool {
 	switch code {
-	case contract.CodeWorkspaceLoadFailed, contract.CodeCacheUnavailable, contract.CodeModuleInputsUnavailable,
-		contract.CodeWorkspaceChecksumMissing, contract.CodeToolchainUnavailable, contract.CodeResourceExhausted, contract.CodeUnavailableRoot,
-		contract.CodeNotReady, contract.CodeOverloaded, contract.CodeBackendFailure, contract.CodeTimeout:
+	case contract.CodeTimeout, contract.CodeNotReady, contract.CodeOverloaded, contract.CodeStaleGeneration:
 		return true
 	}
 	return false
+}
+
+func wait(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// patience leaves a third of the request for the answer itself.
+func patience(ctx context.Context) time.Duration {
+	limit := loadWait
+	if end, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(end)*2/3)
+	}
+	return limit
+}
+
+// settle waits for the running load, if any. With a partial answer at hand, it
+// waits only during the first part of the load.
+func (c *connection) settle(ctx context.Context, partial bool) error {
+	c.mu.Lock()
+	loading, started := c.loading, c.loadStarted
+	c.mu.Unlock()
+	if loading == nil {
+		return nil
+	}
+	limit := patience(ctx)
+	if partial {
+		limit = min(limit, time.Until(started.Add(partialWait)))
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-loading:
+	case <-timer.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+// workspaceBinding returns the default workspace for a Go tool call. It waits
+// for a load, and repeats a failed one: the caller may have repaired the
+// project since then.
+func (c *connection) workspaceBinding(ctx context.Context, partial bool) (Binding, error) {
+	c.mu.Lock()
+	if c.workspace.State == stateDegraded && time.Since(c.loadEnded) >= retryInterval && c.target.selected() {
+		c.beginLoadLocked()
+	}
+	c.mu.Unlock()
+	if err := c.settle(ctx, partial); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return nil, c.err
+	}
+	switch c.workspace.State {
+	case stateAttached:
+		return c.binding, nil
+	case stateLoading:
+		return nil, contract.NewWorkspaceLoading(c.workspace.Stage, time.Since(c.loadStarted), retryAfter, c.sourceTools())
+	case stateDegraded:
+		return nil, contract.NewWorkspaceUnavailable(*c.workspace.Failure, c.workspace.NextStep)
+	default:
+		return nil, contract.NewWorkspaceInactive()
+	}
+}
+
+func isStale(err error) bool {
+	failure, ok := errors.AsType[*contract.Error](err)
+	return ok && failure.Data().Code == contract.CodeStaleGeneration
+}
+
+// reattach replaces a workspace that the service has retired, for example
+// after a change of the project's configuration. The Go tools only read, so
+// the caller can repeat its call once.
+func (c *connection) reattach(ctx context.Context, stale Binding, params *mcp.CallToolParamsRaw) (Binding, *mcp.CallToolResult, error) {
+	c.mu.Lock()
+	owner := c.binding == stale && !c.changed
+	if owner {
+		c.binding = nil
+		c.beginLoadLocked()
+	}
+	c.mu.Unlock()
+	if owner {
+		c.releaseTemporary(stale)
+	}
+	return c.workspaceOrSource(ctx, params)
+}
+
+// catalogLocked lists the Go tools without asking the engine. The catalog
+// stays complete while the project loads and after a failure, so a client that
+// reads it once can use the tools later.
+func (c *connection) catalogLocked() []*mcp.Tool {
+	if c.workspace.State == stateInactive {
+		return nil
+	}
+	tools := c.native
+	if tools == nil {
+		tools = nativeTools()
+	}
+	// An agent would only waste a call on a tool that is always refused.
+	return slices.DeleteFunc(slices.Clone(tools), func(tool *mcp.Tool) bool {
+		return editguard.NativeAudit()[tool.Name] == editguard.DeniedSubprocess
+	})
+}
+
+func (c *connection) resilientTools(ctx context.Context) []*mcp.Tool {
+	timer := time.NewTimer(min(locateWait, patience(ctx)))
+	defer timer.Stop()
+	select {
+	case <-c.located:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.listed = true
+	if c.workspace.State == stateLoading && c.lookup == nil && !c.target.selected() {
+		// The launcher found no project, and the load is about to say so.
+		return nil
+	}
+	return c.catalogLocked()
 }
 
 func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (*mcp.CallToolResult, error) {
@@ -185,42 +407,29 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 	if len(args) != 0 && (len(args) != 1 || !valid) {
 		return nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
-	c.mu.Lock()
-	status := c.workspace
-	if status.State == "degraded" && c.initialDone != nil {
-		select {
-		case <-c.initialDone:
-		default:
-			// Don't overlap a retry with a late first attachment.
-			status.NextStep = "The initial load is still stopping. Retry after it stops. " + status.NextStep
-			retry = false
+	if retry {
+		c.mu.Lock()
+		if c.workspace.State == stateDegraded && c.target.selected() {
+			c.beginLoadLocked()
 		}
-	}
-	if retry && status.State == "degraded" {
-		c.workspace.State = "retrying"
 		c.mu.Unlock()
-		_, outcome, err := c.startWorkspace(ctx, false)
-		if err != nil {
-			c.mu.Lock()
-			c.workspace = status
-			c.mu.Unlock()
+		if err := c.settle(ctx, false); err != nil {
 			return nil, err
 		}
-		status = outcome
-		if status.State == "attached" {
-			// The binding now belongs to the connection, even if the caller
-			// cancels this request. The 2025-11-25 notification uses the
-			// serialized writer with its five-second frame deadline.
-			if err := c.wire.Write(c.lifetime, &jsonrpc.Request{Method: "notifications/tools/list_changed"}); err != nil {
-				return nil, err
-			}
-		}
-	} else {
-		c.mu.Unlock()
 	}
-	if status.State == "" {
-		status.State = "inactive"
+	c.mu.Lock()
+	status := c.workspace
+	started := c.loadStarted
+	binding := c.binding
+	c.mu.Unlock()
+	switch status.State {
+	case stateLoading:
+		status.ElapsedMillis = time.Since(started).Milliseconds()
+		status.NextStep = "Call the Go tool that you need. It waits for the project."
+	case stateInactive:
 		status.NextStep = "No default workspace. Use goplsd_contexts and goplsd_dispatch or launch with --root."
+	default:
+		status.Incomplete = Incomplete(binding)
 	}
 	data, err := json.Marshal(status)
 	if err != nil {

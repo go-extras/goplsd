@@ -29,8 +29,9 @@ one workspace folder is refused. The refusal is the error response to
 `initialize`, with the typed failure in its `data`, and the connection then
 closes. A checkout whose inventory exceeds the service's file or byte limit is
 refused the same way.
-Use a separate LSP connection for each checkout. There is no per-project port
-file. Add `--runtime-dir` to each command when the service uses a custom runtime
+Use a separate LSP connection for each checkout, or
+[one connection for all of them](#serve-several-checkouts-to-one-client). There
+is no per-project port file. Add `--runtime-dir` to each command when the service uses a custom runtime
 directory. On Windows, use the absolute `goplsd.exe` path and native paths in
 the argument list; the LSP connection itself uses file URIs.
 
@@ -61,6 +62,46 @@ editor sessions even if they visit the same URI. Eglot's own reuse of one
 connection within one project remains client policy. The required native gate
 executes the same shipped LSP command/protocol with scripted clients; this does
 not claim UI automation of every Eglot/Emacs release.
+
+## Serve several checkouts to one client
+
+An agent keeps one language server for its session and edits files in several
+worktrees. For such a client use
+
+```sh
+goplsd lsp --auto-project
+```
+
+The launcher answers the client itself. It finds the project of each file and
+opens an editor session for it when its first file arrives. The options
+`--root`, `--context` and `--profile` do not apply. A registered project uses
+its default profile. A missing project is registered only if it belongs to the
+Git repository, or is the module, in which the client was started. Other
+projects have to be [registered](runtime.md#build-and-run) first,
+because an agent can be talked into editing a file anywhere.
+
+- Diagnostics of files that the client has opened are passed on unchanged.
+  Other files show errors only.
+- An open file hides its text on disk. Once the client has saved a file, the
+  launcher compares it with the disk every second, so changes by a shell
+  command or another agent are seen.
+- The launcher offers hover, definition, type definition, implementation,
+  references, highlights, document and workspace symbols and the call
+  hierarchy. It offers no edits. Use an MCP tool or a connection with `--root`
+  for them.
+- `workspace/symbol` names no file. It searches the project that was used last.
+- A session closes after 15 minutes without use, when its checkout is removed,
+  or when a ninth project needs room. The next edit opens it again.
+- The client stays connected when the service restarts. The launcher waits for
+  the service up to 20 seconds, opens the files again and repeats the requests
+  that had no answer. Edits made in the meantime are checked afterward. A
+  project that was not used for a minute waits for its next edit.
+- A project that cannot be checked shows a warning on the edited file, and a new
+  edit tries it again after 10 seconds. The same happens if the service does not
+  come back, or if the connection ends three times within a minute.
+
+For a real editor with unsaved buffers, completion and edits, use one
+connection with `--root` per checkout.
 
 ## Choose the unsaved state an agent may observe
 
@@ -185,7 +226,7 @@ the editor reject a stale change.
 | Editor initializes the wrong root | `doctor --root ... --json` and editor command | Select the physical registered checkout in both the command and editor project |
 | `unavailable_root` after wake/mount loss | `doctor`, then `project refresh --id ...` | Restore the volume and revalidate; keep the registry |
 | Missing dependency or incompatible toolchain | `doctor` selected Go/profile and errors | Install required dependencies/toolchain separately and reconnect |
-| `initialize` fails with `resource_exhausted` naming the inventory limit | `status --json` limits; the project's `directoryFilters` | Exclude large non-Go trees with `directoryFilters` (keep `-**/node_modules` in a custom list), or restart the service with higher `--max-files` or `--max-inventory-bytes` |
+| `initialize` fails with `resource_exhausted` naming the inventory limit | `status --json` limits; the project's `directoryFilters` | The message names the largest directories. Exclude those without Go code with `directoryFilters` (keep `-**/node_modules` in a custom list), or restart the service with higher `--max-files` or `--max-inventory-bytes` |
 | Session budget reached with pinned editors | `status --json` | Close idle clients; reconnect editors before an explicit backend restart |
 | Backend exits during editing | Editor disconnect and expired attachment handle | Let the editor reconnect and send initialize/open documents again |
 

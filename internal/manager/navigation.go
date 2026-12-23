@@ -116,6 +116,18 @@ func (l *Lease) navigationPolicy(ctx context.Context, meta Metadata) (editguard.
 		ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}, session, nil
 }
 
+// Inventory returns the files that the result with this metadata was checked
+// against. It fails if the context has moved on since.
+func (l *Lease) Inventory(ctx context.Context, meta Metadata) (watch.Options, watch.Snapshot, error) {
+	m, e := l.manager, l.entry
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := l.checkObservationLocked(ctx, e.session, meta, nil); err != nil {
+		return watch.Options{}, watch.Snapshot{}, err
+	}
+	return e.watchOptions, e.inventory, nil
+}
+
 func readNavigationPosition(ctx context.Context, policy editguard.Policy, query SavedNavigation) (string, keeper.Position, error) {
 	path, source, err := editguard.ReadSavedURI(ctx, policy, query.URI)
 	if err != nil {

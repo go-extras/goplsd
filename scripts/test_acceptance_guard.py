@@ -156,6 +156,29 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaises(guard.EvidenceError):
             guard.expected_tools("hybrid", self.catalog, {"go_unaudited": True})
 
+    def test_tools_of_the_embedded_engine_are_optional(self):
+        engine = guard.native_catalog(guard.ENGINE_CATALOG)
+        self.assertFalse(set(engine) & set(self.catalog))
+        observed = self.listed(*self.hybrid())
+        observed["tools"] += [dict(tool) for tool in engine.values()]
+        self.assertEqual(guard.check_catalog(observed, "hybrid", self.catalog)["status"], "PASS")
+        off = dict.fromkeys(engine, False)
+        self.assertEqual(guard.check_catalog(observed, "hybrid", self.catalog, off)["problems"],
+                         [{"problem": "unexpected", "tools": sorted(engine)}])
+        self.assertEqual(guard.check_catalog(self.listed(*self.hybrid()), "hybrid", self.catalog, off)["status"], "PASS")
+        self.assertEqual(guard.check_catalog(self.listed(*self.hybrid()), "hybrid", self.catalog, dict.fromkeys(engine, True))["problems"],
+                         [{"problem": "missing", "tools": sorted(engine)}])
+        observed["tools"][-1]["inputSchema"] = {}
+        self.assertEqual(guard.check_catalog(observed, "hybrid", self.catalog)["problems"],
+                         [{"problem": "schema differs from the captured catalog", "tools": [observed["tools"][-1]["name"]]}])
+        native = {"tools": [*self.catalog.values(), *engine.values()]}
+        for expected in (None, set(self.catalog) | set(engine)):
+            result = guard.check_catalog(native, "native", self.catalog, expected_names=expected)
+            self.assertEqual(result["problems"], [])
+        self.assertEqual(guard.check_catalog(native, "native", self.catalog, expected_names=set(self.catalog))["problems"],
+                         [{"problem": "unexpected", "tools": sorted(engine)}])
+        self.assertEqual(guard.check_catalog(native, "indexed", self.catalog)["status"], "FAIL")
+
     def test_missing_unexpected_and_drifted_tools_fail(self):
         names = self.hybrid()
         cases = {

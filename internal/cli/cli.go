@@ -56,9 +56,9 @@ Commands:
 
 Common flags: --runtime-dir PATH --json
 MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi | --indexed | --hybrid
-Use mcp --multi --resilient to diagnose and retry a failed workspace attachment.
+Use mcp --multi --resilient to connect before the project is loaded and to retry a failed load.
 Automatic MCP: mcp --auto-project [--multi] [--prepare-public --go PATH]
-LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
+LSP flags: --auto-project | --root PATH | --context ID; --profile NAME; --client-name NAME
 serve uses the embedded gopls core and shares package analysis by default.
 --share-packages=false isolates analysis. --backend PATH --backend-manifest PATH
 selects the private backend explicitly. --go PATH and --config-dir PATH select
@@ -193,9 +193,21 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		request.Config = &config
 	}
+	if operation == "lsp" && opt.autoProject {
+		if err := runAutoLSP(ctx, opt, request, stdin, stdout); err != nil {
+			return fail(stderr, err, exitFailure)
+		}
+		return exitOK
+	}
 	if operation == "mcp" || operation == "lsp" {
+		if opt.resilient {
+			if err := attachResilient(ctx, opt, request, stdin, stdout, stderr); err != nil {
+				return fail(stderr, err, exitFailure)
+			}
+			return exitOK
+		}
 		if opt.autoProject {
-			if err := autoProject(ctx, opt, &request.Selection, stderr); err != nil {
+			if err := autoProject(ctx, opt, &request.Selection, stderr, nil); err != nil {
 				return fail(stderr, err, exitFailure)
 			}
 		}
@@ -307,9 +319,12 @@ func parse(operation string, args []string) (options, error) {
 	fs.BoolVar(&opt.json, "json", false, "versioned JSON output")
 	fs.BoolVar(&opt.multi, "multi", false, "enable explicit multi-context broker tools")
 	if operation == "mcp" {
-		fs.BoolVar(&opt.resilient, "resilient", false, "retain broker tools if the selected workspace cannot load")
+		fs.BoolVar(&opt.resilient, "resilient", false, "connect at once, load the project in the background and retry a failed load")
 		fs.BoolVar(&opt.autoProject, "auto-project", false, "select and register the launch directory's Go project")
 		fs.BoolVar(&opt.preparePublic, "prepare-public", false, "cache missing checksum-pinned public modules before automatic selection")
+	}
+	if operation == "lsp" {
+		fs.BoolVar(&opt.autoProject, "auto-project", false, "select the project of each file and serve several checkouts")
 	}
 	fs.BoolVar(&opt.indexed, "indexed", false, "select saved-file semantic index tools")
 	fs.BoolVar(&opt.hybrid, "hybrid", false, "select saved-file index and native navigation tools")
@@ -383,8 +398,8 @@ func parse(operation string, args []string) (options, error) {
 	if opt.indexed && (operation != "mcp" || opt.multi) {
 		return opt, errors.New("--indexed requires single-context MCP")
 	}
-	if operation == "lsp" && (opt.multi || (opt.root == "" && opt.contextID == "")) {
-		return opt, errors.New("lsp requires one explicit --root or --context")
+	if operation == "lsp" && (opt.multi || (opt.root == "" && opt.contextID == "" && !opt.autoProject)) {
+		return opt, errors.New("lsp requires --auto-project or one explicit --root or --context")
 	}
 	if opt.clientName != "" && (operation != "lsp" || len(opt.clientName) > 128 || strings.ContainsAny(opt.clientName, "\r\n\x00")) {
 		return opt, errors.New("--client-name requires lsp and a single-line name of at most 128 bytes")
@@ -450,10 +465,21 @@ type response struct {
 	Conflict *project.Conflict `json:"conflict,omitempty"`
 }
 
+var (
+	errUnsupportedResponse = errors.New("unsupported management response")
+	// errNoService marks a failed connection to the service. It may be
+	// starting again.
+	errNoService = errors.New("the service cannot be reached")
+)
+
+func noService(err error) error {
+	return contract.NewError(contract.CodeBackendFailure, contract.Identity{}, errors.Join(errNoService, err))
+}
+
 func send(ctx context.Context, runtimeDir string, request service.Request) (connection net.Conn, buffer *bufio.Reader, reply response, resultErr error) {
 	conn, err := service.Dial(ctx, runtimeDir)
 	if err != nil {
-		return nil, nil, response{}, contract.NewError(contract.CodeBackendFailure, contract.Identity{}, err)
+		return nil, nil, response{}, noService(err)
 	}
 	return handshake(ctx, conn, request)
 }
@@ -495,16 +521,19 @@ func handshake(ctx context.Context, conn net.Conn, request service.Request) (con
 		return nil, nil, response{}, errors.New("management request exceeds size limit")
 	}
 	if _, err := conn.Write(append(data, '\n')); err != nil {
-		return nil, nil, response{}, err
+		return nil, nil, response{}, noService(err)
 	}
 	reader := bufio.NewReaderSize(conn, (4<<20)+1)
 	line, err := reader.ReadSlice('\n')
+	if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+		return nil, nil, response{}, noService(err)
+	}
 	if err != nil || len(line) > 4<<20 {
 		return nil, nil, response{}, errors.New("invalid management response")
 	}
 	var result response
 	if err := json.Unmarshal(line, &result); err != nil || result.Version != service.ProtocolVersion {
-		return nil, nil, response{}, errors.New("unsupported management response")
+		return nil, nil, response{}, errUnsupportedResponse
 	}
 	accepted = true
 	return conn, reader, result, nil
@@ -518,6 +547,7 @@ func control(ctx context.Context, runtimeDir string, request service.Request) (r
 	return result, conn.Close()
 }
 
+// attach forwards stdio to one service connection.
 func attach(parent context.Context, runtimeDir string, request service.Request, stdin io.Reader, stdout io.Writer) (resultErr error) {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)

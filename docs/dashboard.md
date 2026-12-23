@@ -96,7 +96,7 @@ and a red line marks a restart of the service, when its counters begin at zero.
 
 | Warning | What to do |
 | --- | --- |
-| A checkout is close to its inventory limit, or has too many files | Exclude large directories without Go code with `directoryFilters`, or raise `goplsd serve --max-files` or `--max-inventory-bytes`. |
+| A checkout is close to its inventory limit, or has too many files | The text names the largest directories if the limit was exceeded. Exclude large directories without Go code with `directoryFilters`, or raise `goplsd serve --max-files` or `--max-inventory-bytes`. |
 | The computer is running out of open files | The text separates goplsd from other programs. If most files are not goplsd's, look for their owner with `lsof` first. |
 | Linux allows no more file watches | Raise `fs.inotify.max_user_watches` and `fs.fanotify.max_user_marks`, or close other programs of the user that watch many files. |
 | The service is close to its own file limit | Close idle clients, or start the service with a higher `ulimit -n`. |

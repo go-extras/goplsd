@@ -674,7 +674,7 @@ func (proof *bulkDirectoryProof) readDeep(ctx context.Context, fd int, manifest 
 	}
 	node := manifest.nodes[index]
 	matched := 0
-	remainingRecords := int(node.childCount) + 1 // The deep scanner omits only .git.
+	remainingRecords := int(node.childCount) + 1 + manifest.skippable() // One more for .git.
 	for ctx.Err() == nil {
 		//nolint:staticcheck // Use the documented Darwin ABI without requiring cgo.
 		// #nosec G103 G115 -- The descriptor is open for this synchronous call, which retains no pointers.
@@ -706,6 +706,9 @@ func (proof *bulkDirectoryProof) readDeep(ctx context.Context, fd int, manifest 
 				continue
 			}
 			child, ok := deepChild(manifest, index, name)
+			if !ok && manifest.skips(index, string(name)) {
+				continue
+			}
 			if !ok || proof.deepSeen(child) {
 				return false
 			}
@@ -723,7 +726,7 @@ func (proof *bulkDirectoryProof) readDeep(ctx context.Context, fd int, manifest 
 				directory := node.directory
 				proof.dirDev[directory] = binary.NativeEndian.Uint32(record[field : field+4])
 				proof.dirIno[directory] = binary.NativeEndian.Uint64(record[field+layout.inode:])
-				proof.provedLeaf[directory] = layout.dir != 0 &&
+				proof.provedLeaf[directory] = node.notListed || layout.dir != 0 &&
 					binary.NativeEndian.Uint32(record[12:16]) == dirEntryCount && len(record) >= field+84 &&
 					proof.matchLeaf(ctx, fd, manifest, entries, child, record[field:], cutoff)
 			}
@@ -833,7 +836,7 @@ func (proof *bulkDirectoryProof) deepMark(index int) {
 
 func (*bulkDirectoryProof) canMatchDeep(manifest *reuseManifest, index int) bool {
 	node := manifest.nodes[index]
-	return node.childCount <= bulkMaxChildren && (node.childCount == 0 || node.childStart >= 0)
+	return !node.notListed && node.childCount <= bulkMaxChildren && (node.childCount == 0 || node.childStart >= 0)
 }
 
 func (proof *bulkDirectoryProof) sameDeepDirectory(index int32, info fs.FileInfo) bool {

@@ -2,7 +2,6 @@ package watch
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"maps"
 	"os"
@@ -146,7 +145,7 @@ func (s Snapshot) ReadAliasedFile(ctx context.Context, path string, limit int64)
 	if err != nil {
 		return nil, true, err
 	}
-	if info.Mode() != entry.Mode || info.Size() != entry.Size || !info.ModTime().Equal(entry.Modified) || sha256.Sum256(data) != entry.Digest {
+	if info.Mode() != entry.Mode || info.Size() != entry.Size || !info.ModTime().Equal(entry.Modified) || !entry.MatchesContent(data) {
 		return nil, true, safefs.ErrChanged
 	}
 	return data, true, nil

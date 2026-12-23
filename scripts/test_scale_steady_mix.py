@@ -250,6 +250,27 @@ class NormalizationTests(unittest.TestCase):
                 self.assertNotEqual(answer(a, ("Server.ID", "Field", b[2]), other), expected)
                 self.assertNotEqual(answer(a, ("Server.Name", "Method", b[2]), other), expected)
 
+    def test_references_ignore_only_the_enclosing_declaration(self):
+        def answer(line, *context):
+            text = ("The object has 1 references. Their locations are listed below\nReference 1\n"
+                    "Located in the file: /w/a.go\nThe reference is located on line %d, which has content `The reference is x`\n" % line)
+            return mix.tool_answer("go_symbol_references", text + "".join(context) + "\n", [("/w", "<root>")])
+
+        oracle = answer(3)
+        self.assertIn("<root>/a.go", oracle)
+        self.assertEqual(answer(3, "The reference is in method (*T).M of package x\n"), oracle)
+        self.assertNotEqual(answer(4, "The reference is in method (*T).M of package x\n"), oracle)
+        self.assertNotEqual(answer(3, "Reference 2\n"), oracle)
+
+    def test_the_engine_arm_expects_its_own_tools_since_goplsd_22(self):
+        root = "github.com/go-extras/golang-tools"
+        engine = set(mix.acceptance_guard.native_catalog(mix.acceptance_guard.ENGINE_CATALOG))
+        for revision, own in ((21, set()), (22, engine)):
+            fork = {root: f"v0.53.1-goplsd.{revision}", root + "/gopls": f"v0.25.0-goplsd.{revision}"}
+            with self.subTest(revision=revision):
+                self.assertEqual(set(mix.hybrid_defaults(mix.ENGINE, fork)) - set(mix.default_catalog()), own)
+                self.assertEqual(set(mix.hybrid_defaults(mix.NATIVE, fork)), set(mix.default_catalog()))
+
     def test_every_spelling_of_a_root_is_replaced(self):
         root = FAKE_ROOT / "work" / "w03"
         pairs = mix.spellings({"<root>": root})
@@ -339,6 +360,21 @@ class AgentTests(Fixture):
             with self.assertRaisesRegex(mix.Blocked, "oracle catalog"):
                 mix.oracle_catalog(peer)
         self.assertEqual(peer.calls, [])
+
+    def test_the_native_frontend_may_add_only_engine_tools_to_the_oracle(self):
+        guard = mix.acceptance_guard
+        oracle, engine = (list(guard.native_catalog(path).values()) for path in (guard.NATIVE_CATALOG, guard.ENGINE_CATALOG))
+        verify = mix.acceptance_navigation.verify_mcp_catalog
+        for tools in (oracle, oracle + engine):
+            self.assertEqual(verify({"tools": tools}, {}, "native", oracle), tools)
+        for tools in (engine, oracle[1:] + engine, oracle + [{"name": "go_other"}], oracle + [dict(engine[0], inputSchema={})]):
+            with self.assertRaisesRegex(ValueError, "catalog"):
+                verify({"tools": tools}, {}, "native", oracle)
+        for enabled, right, wrong in ((True, oracle + engine, oracle), (False, oracle, oracle + engine)):
+            profile = {"mcpTools": {tool["name"]: enabled for tool in engine}}
+            self.assertEqual(verify({"tools": right}, profile, "native", oracle), right)
+            with self.assertRaisesRegex(ValueError, "catalog"):
+                verify({"tools": wrong}, profile, "native", oracle)
 
     def test_malformed_navigation_schema_yields_a_catalog_failure(self):
         for schema in (None, {}, {"properties": None}, {"properties": []}):
@@ -466,6 +502,27 @@ class AgentTests(Fixture):
         diff = f"Rename:\n--- {path}/a.go\n+++ {path}/a.go\n{hunk}\n\n\n"
         answer = mix.tool_answer("go_rename_symbol", diff, pairs)
         self.assertEqual(answer["edits"], {"<root>/a.go": hunk})
+
+    def test_only_the_engine_counts_diagnostics_from_one(self):
+        event = {"kind": "diagnostics", "files": [0, 2]}
+        key, _, _ = mix.text_request(workload(), event, self.root)
+
+        def answer(*positions):
+            text = "File `<root>/api/n0.go` has the following diagnostics:\n"
+            return text + "".join(f"{position}: [Error] undefined: x\n" for position in positions) + "\n"
+
+        self.expectations["text"][key] = {"mode": "exact", "answer": answer("6:12-6:13", "6:12-6:13", "9:0-9:4")}
+        arm = mix.ENGINE
+        for text, outcome in ((answer("7:13-7:14", "10:1-10:5"), "correct"), (answer("6:12-6:13", "6:12-6:13", "9:0-9:4"), "correct"),
+                              (answer("7:13-7:14"), "incorrect"), (answer("7:12-7:13", "10:0-10:4"), "incorrect"),
+                              (answer("7:13-7:14", "7:13-7:14", "10:1-10:5"), "incorrect")):
+            with self.subTest(text=text):
+                agent, _ = self.agent(go_diagnostics={"content": [{"type": "text", "text": text}]})
+                agent.arm = arm
+                self.assertEqual(agent(event)[0], outcome)
+                if text != self.expectations["text"][key]["answer"]:
+                    agent.arm = mix.NATIVE
+                    self.assertEqual(agent(event)[0], "incorrect")
 
     def test_search_keeps_the_ranking_except_for_equal_local_symbols(self):
         event = {"kind": "search", "query": 0}

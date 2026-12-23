@@ -1,0 +1,17 @@
+{
+  "name": "goplsd",
+  "owner": {
+    "name": "go-extras",
+    "url": "https://github.com/go-extras"
+  },
+  "metadata": {
+    "description": "Claude Code plugins for goplsd"
+  },
+  "plugins": [
+    {
+      "name": "goplsd-lsp",
+      "source": "./integrations/claude-code/goplsd-lsp",
+      "description": "Go errors after each edit, in every worktree of the repository"
+    }
+  ]
+}

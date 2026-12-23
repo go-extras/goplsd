@@ -19,7 +19,7 @@ func ValidateArguments(policy Policy, name string, arguments any) error {
 }
 
 // PrepareArguments validates and canonicalizes only the pinned native tools'
-// file, files, dir and location.uri selectors. Other fields retain their raw
+// file, from_file, files, dir and location.uri selectors. Other fields retain their raw
 // JSON values, and malformed native schemas remain for the native tool to reject.
 func PrepareArguments(policy Policy, name string, arguments any) (json.RawMessage, error) {
 	return prepareArguments(policy, name, arguments, func(path string) string { return path })
@@ -50,15 +50,23 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 	if err := json.Unmarshal(data, &args); err != nil || args == nil {
 		return data, nil
 	}
-	fileTools := []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol"}
+	fileTools := []string{"go_context", "go_file_context", "go_file_metadata", "go_file_diagnostics", "go_symbol_references", "go_rename_symbol", "go_call_hierarchy"}
 	if slices.Contains(fileTools, name) {
-		var file *string
-		if raw, exists := args["file"]; exists && json.Unmarshal(raw, &file) == nil && file != nil {
-			resolved, err := v.target(*file, name == "go_rename_symbol")
+		selectors := []string{"file"}
+		if name == "go_call_hierarchy" {
+			selectors = append(selectors, "from_file")
+		}
+		for _, selector := range selectors {
+			var file *string
+			// The tool reads an empty path as an omitted one.
+			if raw, exists := args[selector]; !exists || json.Unmarshal(raw, &file) != nil || file == nil || *file == "" && name == "go_call_hierarchy" {
+				continue
+			}
+			resolved, err := v.argument(*file, name == "go_rename_symbol")
 			if err != nil {
 				return nil, err
 			}
-			args["file"], err = json.Marshal(route(resolved))
+			args[selector], err = json.Marshal(route(resolved))
 			if err != nil {
 				return nil, err
 			}
@@ -77,7 +85,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 			}
 			resolved := make([]string, len(files))
 			for index, file := range files {
-				resolved[index], err = v.target(*file, false)
+				resolved[index], err = v.argument(*file, false)
 				if err != nil {
 					return nil, err
 				}
@@ -99,7 +107,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 					return nil, err
 				}
 			}
-			directory, err = v.target(directory, false)
+			directory, err = v.argument(directory, false)
 			if err != nil {
 				return nil, err
 			}
@@ -122,7 +130,7 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 				if err != nil {
 					return nil, err
 				}
-				path, err = v.target(path, false)
+				path, err = v.argument(path, false)
 				if err != nil {
 					return nil, err
 				}
@@ -145,6 +153,17 @@ func prepareArguments(policy Policy, name string, arguments any, route func(stri
 		return nil, v.failure(contract.CodeResourceExhausted, nil)
 	}
 	return prepared, nil
+}
+
+// argument also refuses a path that the inventory leaves out: an answer about it
+// could be older than the file on disk.
+func (v *validator) argument(path string, edit bool) (string, error) {
+	path = watch.ArgumentPath(v.policy.Root, path)
+	resolved, err := v.target(path, edit)
+	if err != nil {
+		return "", err
+	}
+	return resolved, v.listed(path, resolved)
 }
 
 // This compatibility spelling is confined to selectors that pinned gopls

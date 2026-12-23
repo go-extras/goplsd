@@ -30,338 +30,377 @@ func attachmentStatus(t *testing.T, client *mcp.ClientSession, retry bool) works
 	return status
 }
 
-func TestResilientWorkspaceRecovery(t *testing.T) {
-	t.Parallel()
+// callFailure returns the error that a tool result carries, and its text.
+func callFailure(t *testing.T, client *mcp.ClientSession, tool string) (contract.Failure, string) {
+	t.Helper()
 	c := qt.New(t)
-	refused := func(code contract.Code) error {
-		return contract.NewError(code, contract.Identity{}, errors.New("secret backend diagnostic"))
-	}
-	var attempts atomic.Int32
-	r := &testRouter{
-		onInitialize: func(context.Context) error { return refused(contract.CodeWorkspaceChecksumMissing) },
-		onAttach: func(_ context.Context, s Selection) error {
-			if s.ContextID == "context-b" {
-				return nil
-			}
-			if s.Root != "/a" || s.Profile != "profile-a" {
-				return refused(contract.CodeInvalidConfiguration)
-			}
-			if attempts.Add(1) == 1 {
-				return refused(contract.CodeModuleInputsUnavailable)
-			}
-			return nil
-		},
-	}
-	changed := make(chan struct{}, 2)
-	session, closeSession := connectTest(t, r, Selection{Multi: true, Resilient: true, Root: "/a", Profile: "profile-a"}, &mcp.ClientOptions{
-		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) { changed <- struct{}{} },
-	})
-	c.Assert(session.InitializeResult().Instructions, qt.Contains, workspaceStatusToolName)
-	c.Assert(session.InitializeResult().Capabilities.Tools.ListChanged, qt.IsTrue)
-	listed, err := session.ListTools(t.Context(), nil)
+	resp, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool})
 	c.Assert(err, qt.IsNil)
-	c.Assert(listed.Tools, qt.HasLen, 3)
-	c.Assert(listed.Tools[2].Name, qt.Equals, workspaceStatusToolName)
-	first := attachmentStatus(t, session, false)
-	c.Assert(first.State, qt.Equals, "degraded")
-	c.Assert(first.Failure.Code, qt.Equals, contract.CodeWorkspaceChecksumMissing)
-	c.Assert(first.NextStep, qt.Contains, "go.work.sum")
-	for _, params := range []*mcp.CallToolParams{
-		{Name: "goplsd_contexts", Arguments: map[string]any{}},
-		{Name: "goplsd_dispatch", Arguments: map[string]any{"contextId": "context-b", "tool": "go_native", "arguments": map[string]any{}}},
-	} {
-		response, err := session.CallTool(t.Context(), params)
-		c.Assert(err, qt.IsNil)
-		c.Assert(response.IsError, qt.IsFalse)
+	text, ok := resp.Content[0].(*mcp.TextContent)
+	c.Assert(ok, qt.IsTrue)
+	if !resp.IsError {
+		return contract.Failure{}, text.Text
 	}
-	_, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native"})
-	c.Assert(err, qt.IsNotNil)
-	c.Assert(r.calls.Load(), qt.Equals, int32(1))
-	for _, args := range []map[string]any{{"retry": "true"}, {"root": "/b", "retry": true}, {"contextId": "context-b"}} {
-		invalid, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: workspaceStatusToolName, Arguments: args})
-		c.Assert(err, qt.IsNil)
-		c.Assert(invalid.IsError, qt.IsTrue)
-	}
-	c.Assert(attempts.Load(), qt.Equals, int32(0))
-	failed := attachmentStatus(t, session, true)
-	c.Assert(failed.Failure.Code, qt.Equals, contract.CodeModuleInputsUnavailable)
-	c.Assert(failed.NextStep, qt.Contains, "GOMODCACHE")
-	recovered := attachmentStatus(t, session, true)
-	c.Assert(recovered.State, qt.Equals, "attached")
-	c.Assert(recovered.ContextID, qt.Equals, "context-a")
-	c.Assert(recovered.Failure, qt.IsNil)
-	select {
-	case <-changed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("no tools/list_changed notification")
-	}
-	listed, err = session.ListTools(t.Context(), nil)
+	data, err := json.Marshal(resp.Meta[contract.ErrorMetadataKey])
 	c.Assert(err, qt.IsNil)
-	c.Assert(listed.Tools, qt.HasLen, 4)
-	c.Assert(listed.Tools[0].Name, qt.Equals, "go_native")
-	c.Assert(attachmentStatus(t, session, true), qt.DeepEquals, recovered)
-	c.Assert(attempts.Load(), qt.Equals, int32(2))
-	c.Assert(r.initializing.Load(), qt.Equals, int32(1))
-	closeSession()
-	c.Assert(r.released.Load(), qt.Equals, int32(2))
+	var failure contract.Failure
+	c.Assert(json.Unmarshal(data, &failure), qt.IsNil)
+	c.Assert(text.Text, qt.Not(qt.Contains), "secret")
+	return failure, text.Text
 }
 
-func TestResilientWorkspaceStartupDeadline(t *testing.T) {
+func toolNames(t *testing.T, client *mcp.ClientSession) []string {
+	t.Helper()
+	c := qt.New(t)
+	listed, err := client.ListTools(t.Context(), nil)
+	c.Assert(err, qt.IsNil)
+	var names []string
+	for _, tool := range listed.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+func resilientClient(t *testing.T, router *testRouter, lookup <-chan Lookup, selection Selection, changed chan<- struct{}) (*mcp.ClientSession, func()) {
+	t.Helper()
+	selection.Multi, selection.Resilient = true, true
+	options := &mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}}
+	if changed != nil {
+		options.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { changed <- struct{}{} }
+	}
+	return connectClientTestWithLookup(t, router, selection, lookup, mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, options), nil, 30*time.Second, 2*time.Minute)
+}
+
+func refusal(code contract.Code) error {
+	return contract.NewError(code, contract.Identity{}, errors.New("secret backend diagnostic"))
+}
+
+// The client gets its answer and the complete catalog while nothing is
+// loaded, and one call covers a load of ordinary length.
+func TestResilientConnectionDoesNotWaitForTheProject(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &testRouter{onInitialize: func(context.Context) error {
+			time.Sleep(15 * time.Second)
+			return nil
+		}}
+		changed := make(chan struct{}, 2)
+		start := time.Now()
+		client, closeClient := resilientClient(t, router, nil, Selection{Root: "/a"}, changed)
+		names := toolNames(t, client)
+		status := attachmentStatus(t, client, false)
+		c.Assert(time.Since(start), qt.Equals, time.Duration(0))
+		c.Assert(client.InitializeResult().Instructions, qt.Contains, "repeat the call")
+		c.Assert(names, qt.Contains, "go_search")
+		c.Assert(names, qt.Not(qt.Contains), "go_vulncheck")
+		c.Assert(names, qt.Contains, "goplsd_dispatch")
+		c.Assert(names, qt.Contains, workspaceStatusToolName)
+		c.Assert(status.State, qt.Equals, stateLoading)
+		c.Assert(status.Stage, qt.Equals, stageAnalyzing)
+
+		_, text := callFailure(t, client, "go_native")
+		c.Assert(time.Since(start), qt.Equals, 15*time.Second)
+		c.Assert(text, qt.Not(qt.Equals), "")
+		status = attachmentStatus(t, client, false)
+		c.Assert(status.State, qt.Equals, stateAttached)
+		c.Assert(status.ContextID, qt.Equals, "context-a")
+		// The test engine offers other tools than the pinned one.
+		<-changed
+		c.Assert(toolNames(t, client), qt.Contains, "go_native")
+		c.Assert(toolNames(t, client), qt.Not(qt.Contains), "go_search")
+		closeClient()
+		c.Assert(router.released.Load(), qt.Equals, int32(1))
+	})
+}
+
+func TestResilientCallExplainsALongLoad(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &testRouter{onInitialize: func(context.Context) error {
+			time.Sleep(70 * time.Second)
+			return nil
+		}}
+		client, closeClient := resilientClient(t, router, nil, Selection{Root: "/a"}, nil)
+		start := time.Now()
+		for i := range 3 {
+			failure, text := callFailure(t, client, "go_native")
+			c.Assert(time.Since(start), qt.Equals, time.Duration(i+1)*loadWait)
+			c.Assert(failure.Code, qt.Equals, contract.CodeNotReady)
+			c.Assert(failure.Retryable, qt.IsTrue)
+			c.Assert(failure.RetryAfterMillis, qt.Equals, retryAfter.Milliseconds())
+			c.Assert(text, qt.Contains, "still loading")
+			c.Assert(text, qt.Contains, "Repeat the same call")
+		}
+		// Other projects do not wait for this one.
+		before := time.Now()
+		resp, err := client.CallTool(t.Context(), &mcp.CallToolParams{
+			Name: "goplsd_dispatch", Arguments: map[string]any{"contextId": "context-b", "tool": "go_native", "arguments": map[string]any{}},
+		})
+		c.Assert(err, qt.IsNil)
+		c.Assert(resp.IsError, qt.IsFalse)
+		c.Assert(time.Since(before), qt.Equals, time.Duration(0))
+		failure, _ := callFailure(t, client, "go_native")
+		c.Assert(failure.Code, qt.Equals, contract.Code(""))
+		c.Assert(time.Since(start), qt.Equals, 70*time.Second)
+		closeClient()
+	})
+}
+
+// The service gives a load two minutes. The next attempt continues from its
+// caches, so running out of time is not the end.
+func TestResilientLoadContinuesAfterATimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		var attempts atomic.Int32
+		router := &testRouter{onInitialize: func(ctx context.Context) error {
+			if attempts.Add(1) < 3 {
+				<-ctx.Done()
+				return refusal(contract.CodeTimeout)
+			}
+			return nil
+		}}
+		client, closeClient := resilientClient(t, router, nil, Selection{Root: "/a"}, nil)
+		time.Sleep(125 * time.Second)
+		status := attachmentStatus(t, client, false)
+		c.Assert(status.State, qt.Equals, stateLoading)
+		c.Assert(status.Attempt, qt.Equals, 2)
+		c.Assert(status.Failure.Code, qt.Equals, contract.CodeTimeout)
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		c.Assert(attachmentStatus(t, client, false).State, qt.Equals, stateAttached)
+		closeClient()
+	})
+}
+
+func TestResilientLoadGivesUpEventually(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		var attempts atomic.Int32
+		router := &testRouter{onInitialize: func(context.Context) error {
+			attempts.Add(1)
+			return refusal(contract.CodeOverloaded)
+		}}
+		client, closeClient := resilientClient(t, router, nil, Selection{Root: "/a"}, nil)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		status := attachmentStatus(t, client, false)
+		c.Assert(status.State, qt.Equals, stateDegraded)
+		c.Assert(status.Failure.Code, qt.Equals, contract.CodeOverloaded)
+		c.Assert(attempts.Load(), qt.Equals, int32(maxLoadAttempts))
+		closeClient()
+	})
+}
+
+// A repaired project works with the next call. The client keeps the same
+// connection and the same catalog.
+func TestResilientCallRepeatsAFailedLoad(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		var attempts atomic.Int32
+		var repaired atomic.Bool
+		router := &testRouter{onInitialize: func(context.Context) error {
+			attempts.Add(1)
+			if !repaired.Load() {
+				return refusal(contract.CodeWorkspaceChecksumMissing)
+			}
+			return nil
+		}}
+		client, closeClient := resilientClient(t, router, nil, Selection{Root: "/a", Profile: "profile-a"}, nil)
+		failure, text := callFailure(t, client, "go_native")
+		c.Assert(failure.Code, qt.Equals, contract.CodeWorkspaceChecksumMissing)
+		c.Assert(text, qt.Contains, "go.work.sum")
+		c.Assert(toolNames(t, client), qt.Contains, "go_search")
+		status := attachmentStatus(t, client, false)
+		c.Assert(status.State, qt.Equals, stateDegraded)
+		c.Assert(status.NextStep, qt.Contains, "go.work.sum")
+		// A second call right away gets the same answer without a new load.
+		_, again := callFailure(t, client, "go_native")
+		c.Assert(again, qt.Equals, text)
+		c.Assert(attempts.Load(), qt.Equals, int32(1))
+
+		repaired.Store(true)
+		time.Sleep(retryInterval)
+		failure, _ = callFailure(t, client, "go_native")
+		c.Assert(failure.Code, qt.Equals, contract.Code(""))
+		c.Assert(attempts.Load(), qt.Equals, int32(2))
+		router.mu.Lock()
+		for _, selection := range router.selections {
+			c.Check(selection.Root, qt.Equals, "/a")
+			c.Check(selection.Profile, qt.Equals, "profile-a")
+		}
+		router.mu.Unlock()
+		closeClient()
+		c.Assert(router.released.Load(), qt.Equals, int32(1))
+	})
+}
+
+func TestResilientExplicitRetry(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		var attempts atomic.Int32
+		router := &testRouter{onInitialize: func(context.Context) error {
+			if attempts.Add(1) == 1 {
+				return refusal(contract.CodeModuleInputsUnavailable)
+			}
+			time.Sleep(time.Second)
+			return nil
+		}}
+		client, closeClient := resilientClient(t, router, nil, Selection{Root: "/a"}, nil)
+		synctest.Wait()
+		for _, args := range []map[string]any{{"retry": "true"}, {"root": "/b", "retry": true}, {"contextId": "context-b"}} {
+			invalid, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: workspaceStatusToolName, Arguments: args})
+			c.Assert(err, qt.IsNil)
+			c.Assert(invalid.IsError, qt.IsTrue)
+		}
+		c.Assert(attempts.Load(), qt.Equals, int32(1))
+		recovered := attachmentStatus(t, client, true)
+		c.Assert(recovered.State, qt.Equals, stateAttached)
+		c.Assert(recovered.Failure, qt.IsNil)
+		c.Assert(attachmentStatus(t, client, true), qt.DeepEquals, recovered)
+		c.Assert(attempts.Load(), qt.Equals, int32(2))
+		closeClient()
+	})
+}
+
+// The service retires a workspace when its configuration changes. Asking the
+// user to reconnect for that would lose the session's tools.
+func TestResilientCallFollowsARetiredWorkspace(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		var calls atomic.Int32
+		router := &testRouter{}
+		router.onCall = func(_ context.Context, b *testBinding, _ *mcp.CallToolParams) (*mcp.CallToolResult, error) {
+			if calls.Add(1) == 1 {
+				return nil, contract.NewError(contract.CodeStaleGeneration, b.metadata().Identity, nil)
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "answer"}}}, nil
+		}
+		client, closeClient := resilientClient(t, router, nil, Selection{Root: "/a"}, nil)
+		failure, text := callFailure(t, client, "go_native")
+		c.Assert(failure.Code, qt.Equals, contract.Code(""))
+		c.Assert(text, qt.Equals, "answer")
+		c.Assert(router.initializing.Load(), qt.Equals, int32(2))
+		c.Assert(router.released.Load(), qt.Equals, int32(1))
+		closeClient()
+		c.Assert(router.released.Load(), qt.Equals, int32(2))
+	})
+}
+
+func TestResilientLauncherAnswersLater(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &testRouter{}
+		lookup := make(chan Lookup, 2)
+		client, closeClient := resilientClient(t, router, lookup, Selection{CWD: "/a"}, nil)
+		c.Assert(attachmentStatus(t, client, false).Stage, qt.Equals, stageLocating)
+		start := time.Now()
+		c.Assert(toolNames(t, client), qt.Contains, "go_search")
+		c.Assert(time.Since(start), qt.Equals, locateWait)
+
+		lookup <- Lookup{Root: "/a", Preparing: true}
+		synctest.Wait()
+		c.Assert(attachmentStatus(t, client, false).Stage, qt.Equals, stagePreparing)
+		c.Assert(router.initializing.Load(), qt.Equals, int32(0))
+		_, text := callFailure(t, client, "go_native")
+		c.Assert(text, qt.Contains, stagePreparing)
+
+		lookup <- Lookup{Root: "/a"}
+		synctest.Wait()
+		c.Assert(attachmentStatus(t, client, false).State, qt.Equals, stateAttached)
+		closeClient()
+	})
+}
+
+func TestResilientLauncherFindsNoProject(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
-		name        string
-		lateBinding bool
-		released    int32
+		name, state, message string
+		answer               Lookup
+		goTools              bool
 	}{
-		{name: "canceled load"},
-		{name: "late binding", lateBinding: true, released: 1},
+		{name: "none", state: stateInactive, message: "goplsd_contexts"},
+		{name: "failed", state: stateDegraded, message: "client's log", answer: Lookup{Failed: true}, goTools: true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				c := qt.New(t)
-				router := &testRouter{onInitialize: func(ctx context.Context) error {
-					<-ctx.Done()
-					if row.lateBinding {
-						return nil
-					}
-					return ctx.Err()
-				}}
-				client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-				start := time.Now()
-				session, closeSession := connectClientTestWithLimits(t, router,
-					Selection{Root: "/a", Multi: true, Resilient: true}, client, nil, time.Second, time.Second)
-				c.Assert(time.Since(start), qt.Equals, time.Second/2)
+				router := &testRouter{}
+				lookup := make(chan Lookup, 2)
+				lookup <- row.answer
+				client, closeClient := resilientClient(t, router, lookup, Selection{CWD: "/a"}, nil)
+				names := toolNames(t, client)
+				c.Assert(names, qt.Contains, "goplsd_contexts")
+				if !row.goTools {
+					c.Assert(names, qt.Not(qt.Contains), "go_search")
+				}
 				synctest.Wait()
-				c.Assert(router.released.Load(), qt.Equals, row.released)
-				tools, err := session.ListTools(t.Context(), nil)
-				c.Assert(err, qt.IsNil)
-				c.Assert(tools.Tools, qt.HasLen, 3)
-				status := attachmentStatus(t, session, false)
-				c.Assert(status.State, qt.Equals, "degraded")
-				c.Assert(status.Failure.Code, qt.Equals, contract.CodeTimeout)
-				c.Assert(status.NextStep, qt.Contains, "GOMODCACHE")
-				res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-					Name: "goplsd_dispatch", Arguments: map[string]any{"contextId": "context-b", "tool": "go_native", "arguments": map[string]any{}},
-				})
-				c.Assert(err, qt.IsNil)
-				c.Assert(res.IsError, qt.IsFalse)
-				recovered := attachmentStatus(t, session, true)
-				c.Assert(recovered.State, qt.Equals, "attached")
-				c.Assert(recovered.ContextID, qt.Equals, "context-a")
-				closeSession()
-				c.Assert(router.released.Load(), qt.Equals, row.released+2)
+				c.Assert(attachmentStatus(t, client, true).State, qt.Equals, row.state)
+				failure, text := callFailure(t, client, "go_search")
+				c.Assert(failure.Code, qt.Equals, contract.CodeUnavailableRoot)
+				c.Assert(text, qt.Contains, row.message)
+				c.Assert(router.initializing.Load(), qt.Equals, int32(0))
+				closeClient()
 			})
 		})
 	}
 }
 
-func TestResilientStartupDoesNotWaitForCleanup(t *testing.T) {
+// A client that leaves cancels the load. A result that arrives too late is
+// released.
+func TestResilientCloseJoinsTheLoad(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		c := qt.New(t)
 		router := &testRouter{onInitialize: func(ctx context.Context) error {
 			<-ctx.Done()
-			// A process can take longer to exit than the handshake allows.
-			time.Sleep(750 * time.Millisecond)
+			time.Sleep(500 * time.Millisecond) // a process that exits slowly
 			return nil
 		}}
-		client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-		start := time.Now()
-		session, closeSession := connectClientTestWithLimits(t, router,
-			Selection{Root: "/a", Multi: true, Resilient: true}, client, nil, time.Second, time.Second)
-		c.Assert(time.Since(start), qt.Equals, time.Second/2)
-		status := attachmentStatus(t, session, true)
-		c.Assert(status.State, qt.Equals, "degraded")
-		c.Assert(status.Failure.Code, qt.Equals, contract.CodeTimeout)
-		c.Assert(status.NextStep, qt.Contains, "stopping")
-		c.Assert(router.released.Load(), qt.Equals, int32(0))
-		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-			Name: "goplsd_dispatch", Arguments: map[string]any{"contextId": "context-b", "tool": "go_native", "arguments": map[string]any{}},
-		})
-		c.Assert(err, qt.IsNil)
-		c.Assert(res.IsError, qt.IsFalse)
+		_, closeClient := resilientClient(t, router, nil, Selection{Root: "/a"}, nil)
 		synctest.Wait()
+		closeClient()
 		c.Assert(router.released.Load(), qt.Equals, int32(1))
-		time.Sleep(750 * time.Millisecond)
-		synctest.Wait()
-		c.Assert(router.released.Load(), qt.Equals, int32(2))
-		c.Assert(attachmentStatus(t, session, true).ContextID, qt.Equals, "context-a")
-		closeSession()
-		c.Assert(router.released.Load(), qt.Equals, int32(3))
 	})
 }
 
-func TestResilientCloseJoinsLateStartup(t *testing.T) {
+func TestResilientSelectionIsChecked(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		c := qt.New(t)
-		router := &testRouter{onInitialize: func(ctx context.Context) error {
-			<-ctx.Done()
-			time.Sleep(time.Second)
-			return nil
-		}}
-		conn := &connection{router: router, selection: Selection{Root: "/a", Multi: true, Resilient: true}}
-		start := time.Now()
-		_, status, err := conn.startWorkspace(t.Context(), true)
-		c.Assert(err, qt.IsNil)
-		c.Assert(status.Failure.Code, qt.Equals, contract.CodeTimeout)
-		c.Assert(time.Since(start), qt.Equals, 30*time.Second)
-		c.Assert(conn.release(), qt.IsNil)
-		c.Assert(time.Since(start), qt.Equals, 31*time.Second)
-		c.Assert(router.released.Load(), qt.Equals, int32(1))
-		c.Assert(conn.binding, qt.IsNil)
-	})
-}
-
-func TestResilientStartupRetainsRefusal(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		c := qt.New(t)
-		refusal := contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
-		router := &testRouter{onInitialize: func(context.Context) error {
-			time.Sleep(29 * time.Second)
-			return refusal
-		}}
-		conn := &connection{router: router, selection: Selection{Root: "/a", Multi: true, Resilient: true}}
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-		defer cancel()
-		start := time.Now()
-		_, _, err := conn.startWorkspace(ctx, true)
-		c.Assert(err, qt.ErrorIs, refusal)
-		c.Assert(time.Since(start), qt.Equals, 29*time.Second)
-		c.Assert(ctx.Err(), qt.IsNil)
-		c.Assert(conn.workspace.State, qt.Equals, "")
-	})
-}
-
-func TestResilientStartupHonorsCancellation(t *testing.T) {
-	t.Parallel()
-	c := qt.New(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	router := &testRouter{onInitialize: func(context.Context) error {
-		cancel()
-		return nil
-	}}
-	conn := &connection{router: router, selection: Selection{Root: "/a", Multi: true, Resilient: true}}
-	_, _, err := conn.startWorkspace(ctx, true)
-	c.Assert(err, qt.ErrorIs, context.Canceled)
-	c.Assert(conn.release(), qt.IsNil)
-	c.Assert(conn.binding, qt.IsNil)
-	c.Assert(conn.workspace.State, qt.Equals, "")
-	c.Assert(router.released.Load(), qt.Equals, int32(1))
-}
-
-func TestResilientWorkspaceCancellation(t *testing.T) {
-	t.Parallel()
-	c := qt.New(t)
-	entered := make(chan struct{})
-	cancelled := make(chan struct{})
-	var attempts atomic.Int32
-	r := &testRouter{
-		onInitialize: func(context.Context) error {
-			return contract.NewInventoryBudgetError(contract.Identity{}, errors.New("secret inventory path"))
-		},
-		onAttach: func(ctx context.Context, _ Selection) error {
-			if attempts.Add(1) != 1 {
-				return nil
+	for _, row := range []struct {
+		name      string
+		selection Selection
+		lookup    bool
+	}{
+		{name: "single", selection: Selection{Root: "/a", Resilient: true}},
+		{name: "editor", selection: Selection{EditorSession: "e", Multi: true, Resilient: true}},
+		{name: "lookup of a strict connection", selection: Selection{Multi: true}, lookup: true},
+		{name: "lookup and a root", selection: Selection{Root: "/a", Multi: true, Resilient: true}, lookup: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			left, right := net.Pipe()
+			t.Cleanup(func() { c.Check(right.Close(), qt.IsNil) })
+			var lookup chan Lookup
+			if row.lookup {
+				lookup = make(chan Lookup)
 			}
-			close(entered)
-			<-ctx.Done()
-			close(cancelled)
-			return ctx.Err()
-		},
+			done := make(chan error, 1)
+			go func() {
+				done <- RunWithLookup(t.Context(), NewTransport(left, nil), &testRouter{}, row.selection, lookup, nil, time.Second, time.Second)
+			}()
+			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+			_, err := client.Connect(t.Context(), &mcp.IOTransport{Reader: right, Writer: right, MaxLineLength: MaxFrame}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+			c.Assert(err, qt.ErrorMatches, ".*configuration is invalid.*")
+			c.Assert(<-done, qt.IsNil)
+		})
 	}
-	client, closeClient := connectTest(t, r, Selection{Root: "/a", Multi: true, Resilient: true}, nil)
-	first := attachmentStatus(t, client, false)
-	c.Assert(first.Failure.Code, qt.Equals, contract.CodeResourceExhausted)
-	c.Assert(first.Failure.Message, qt.Contains, "--max-inventory-bytes")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	result := make(chan error, 1)
-	go func() {
-		_, err := client.CallTool(ctx, &mcp.CallToolParams{Name: workspaceStatusToolName, Arguments: map[string]bool{"retry": true}})
-		result <- err
-	}()
-	select {
-	case <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("no retry")
-	}
-	c.Assert(attachmentStatus(t, client, true).State, qt.Equals, "retrying")
-	c.Assert(attempts.Load(), qt.Equals, int32(1))
-	cancel()
-	c.Assert(<-result, qt.IsNotNil)
-	select {
-	case <-cancelled:
-	case <-time.After(2 * time.Second):
-		t.Fatal("retry not cancelled")
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for attachmentStatus(t, client, false).State == "retrying" {
-		if time.Now().After(deadline) {
-			t.Fatal("canceled retry retained the attachment slot")
-		}
-	}
-	c.Assert(attachmentStatus(t, client, false), qt.DeepEquals, first)
-	c.Assert(attachmentStatus(t, client, true).State, qt.Equals, "attached")
-	closeClient()
-	c.Assert(r.released.Load(), qt.Equals, int32(1))
-}
-
-func TestResilientNotificationOutlivesRetry(t *testing.T) {
-	t.Parallel()
-	c := qt.New(t)
-	server, peer := net.Pipe()
-	t.Cleanup(func() { c.Check(peer.Close(), qt.IsNil) })
-	t.Cleanup(func() { c.Check(server.Close(), qt.IsNil) })
-	wire := NewTransport(server, nil)
-	r := &testRouter{}
-	conn := &connection{router: r, lifetime: t.Context(), wire: wire, selection: Selection{Root: "/a", Multi: true, Resilient: true},
-		workspace: workspaceAttachment{State: "degraded"}}
-	t.Cleanup(func() { c.Check(conn.release(), qt.IsNil) })
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan error, 1)
-	// Hold the writer until the binding is published. The request can be
-	// canceled now, but the client still needs the new catalog.
-	wire.writeMu.Lock()
-	go func() {
-		_, err := conn.workspaceStatus(ctx, json.RawMessage(`{"retry":true}`))
-		done <- err
-	}()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		conn.mu.Lock()
-		published := conn.binding != nil
-		conn.mu.Unlock()
-		if published {
-			break
-		}
-		if time.Now().After(deadline) {
-			wire.writeMu.Unlock()
-			t.Fatal("retry never published the binding")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	cancel()
-	wire.writeMu.Unlock()
-	c.Assert(peer.SetReadDeadline(time.Now().Add(3*time.Second)), qt.IsNil)
-	var message struct{ Method string }
-	c.Assert(json.NewDecoder(peer).Decode(&message), qt.IsNil)
-	c.Assert(message.Method, qt.Equals, "notifications/tools/list_changed")
-	c.Assert(<-done, qt.IsNil)
-}
-
-func TestResilientInactiveHasNoImplicitRetryTarget(t *testing.T) {
-	t.Parallel()
-	c := qt.New(t)
-	r := &testRouter{}
-	client, _ := connectTest(t, r, Selection{CWD: "/a", Multi: true, Resilient: true}, nil)
-	c.Assert(attachmentStatus(t, client, true).State, qt.Equals, "inactive")
-	c.Assert(r.initializing.Load(), qt.Equals, int32(0))
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	c.Assert(r.selections, qt.HasLen, 0)
 }

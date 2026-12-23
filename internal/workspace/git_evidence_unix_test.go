@@ -109,6 +109,151 @@ func TestGitEvidenceReusesRepositoryProofAcrossWorktrees(t *testing.T) {
 	}
 }
 
+// This is the repository of a developer whose coding agents work in worktrees
+// below the main checkout: a conditional include for a second identity, the
+// worktreeConfig extension, a locked worktree, and one whose directory was
+// deleted without "git worktree prune".
+func TestGitEvidenceCoversRepositoriesOfCodingAgents(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writeFixture(t, filepath.Join(home, ".gitconfig"), "[includeIf \"gitdir:~/work/\"]\n\tpath = ~/work/.gitconfig\n")
+	root := repository(t)
+	gitCommand(t, root, "config", "extensions.worktreeConfig", "true")
+	worktrees := filepath.Join(root, ".claude", "worktrees")
+	for _, name := range []string{"locked", "deleted", "plain"} {
+		gitCommand(t, root, "worktree", "add", "--detach", filepath.Join(worktrees, name), "HEAD")
+	}
+	gitCommand(t, root, "worktree", "lock", "--reason", "agent", filepath.Join(worktrees, "locked"))
+	if err := os.RemoveAll(filepath.Join(worktrees, "deleted")); err != nil {
+		t.Fatal(err)
+	}
+	p := registration(t, root)
+	t.Setenv("PATH", "/usr/bin:/bin:"+os.Getenv("PATH"))
+	primeSystemGit(t)
+	r := testResolver(t)
+	resolved, err := r.ResolveSession(t.Context(), p, root, "", "backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var gitCalls int
+	run := r.Run
+	r.Run = func(ctx context.Context, executable, directory string, environment, arguments []string) ([]byte, error) {
+		if executable == "/usr/bin/git" {
+			gitCalls++
+		}
+		return run(ctx, executable, directory, environment, arguments)
+	}
+	check := func(step string) {
+		t.Helper()
+		if err := r.Revalidate(t.Context(), p, resolved, "backend"); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if gitCalls != 0 {
+			t.Fatalf("%s: the check started Git %d times", step, gitCalls)
+		}
+	}
+	check("unchanged")
+	gitCommand(t, root, "worktree", "add", "--detach", filepath.Join(worktrees, "added"), "HEAD")
+	check("a worktree was added")
+	gitCommand(t, root, "worktree", "remove", "--force", filepath.Join(worktrees, "plain"))
+	check("a worktree was removed")
+	gitCommand(t, root, "checkout", "-q", "-b", "other")
+	check("a branch was switched")
+
+	// Git rejects a repository with a damaged HEAD.
+	head := filepath.Join(root, ".git", "HEAD")
+	writeFixture(t, head, "not a head\n")
+	if got, ok := r.cachedGitCheckouts(t.Context(), p, root); ok {
+		t.Fatalf("a repository with a damaged HEAD kept its proof: %#v", got)
+	}
+	writeFixture(t, head, "ref: refs/heads/other\n")
+	if _, ok := r.cachedGitCheckouts(t.Context(), p, root); !ok {
+		t.Fatal("a repaired repository was not verified in process")
+	}
+
+	// The selected checkout itself is still verified.
+	added := filepath.Join(worktrees, "added")
+	if _, ok := r.cachedGitCheckouts(t.Context(), p, added); !ok {
+		t.Fatal("a linked worktree was not verified in process")
+	}
+	writeFixture(t, filepath.Join(root, ".git", "worktrees", "added", "config.worktree"), "[core]\n\tworktree = /elsewhere\n")
+	if got, ok := r.cachedGitCheckouts(t.Context(), p, added); ok {
+		t.Fatalf("a worktree with its own layout kept its proof: %#v", got)
+	}
+
+	// Git reads an included file as soon as it exists.
+	writeFixture(t, filepath.Join(home, "work", ".gitconfig"), "[user]\n")
+	if got, ok := r.cachedGitCheckouts(t.Context(), p, root); ok {
+		t.Fatalf("a new configuration file kept the proof: %#v", got)
+	}
+}
+
+func TestValidGitHead(t *testing.T) {
+	for content, want := range map[string]bool{
+		"ref: refs/heads/main\n": true, "ref: refs/heads/feat/a-b.c": true, strings.Repeat("0a", 20) + "\n": true, strings.Repeat("0a", 32): true,
+		"": false, "main\n": false, "ref: refs/": false, "ref: heads/main\n": false, "ref: refs/heads/a b\n": false,
+		"ref: refs/heads/a\nref: refs/heads/b\n": false, strings.Repeat("0a", 19) + "\n": false, strings.Repeat("0g", 20): false,
+	} {
+		if got := validGitHead(content); got != want {
+			t.Errorf("validGitHead(%q) = %v; want %v", content, got, want)
+		}
+	}
+}
+
+// A record can reach its worktree through a symbolic link. The path in the
+// record then does not show that a target is inside this worktree, and the
+// target would be taken for a part of the checkout around it.
+func TestGitEvidenceRefusesARecordThroughALink(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := repository(t)
+	physical := filepath.Join(root, "physical", "agent")
+	gitCommand(t, root, "worktree", "add", "--detach", physical, "HEAD")
+	p := registration(t, root)
+	t.Setenv("PATH", "/usr/bin:/bin:"+os.Getenv("PATH"))
+	primeSystemGit(t)
+	r := testResolver(t)
+	if _, err := r.ResolveSession(t.Context(), p, root, "", "backend"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := r.cachedGitCheckouts(t.Context(), p, physical); !ok || got[0].Root != physical {
+		t.Fatalf("checkouts = %#v, %v; want %s", got, ok, physical)
+	}
+	if err := os.Symlink(filepath.Join(root, "physical"), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(root, ".git", "worktrees", "agent", "gitdir"), filepath.Join(root, "link", "agent", ".git")+"\n")
+	for _, target := range []string{physical, root} {
+		if got, ok := r.cachedGitCheckouts(t.Context(), p, target); ok {
+			t.Fatalf("%s: a record through a link was accepted: %#v", target, got)
+		}
+	}
+}
+
+// The Go module of a project can be a directory of a larger repository.
+func TestGitEvidenceCoversAModuleBelowTheRepositoryRoot(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := repository(t)
+	module := filepath.Join(root, "services", "api")
+	singleModule(t, module, "example.com/api")
+	p := registration(t, module)
+	t.Setenv("PATH", "/usr/bin:/bin:"+os.Getenv("PATH"))
+	primeSystemGit(t)
+	r := testResolver(t)
+	resolved, err := r.ResolveSession(t.Context(), p, module, "", "backend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := r.cachedGitCheckouts(t.Context(), p, module); !ok || got[0].Root != root || resolved.Checkout.Root != root {
+		t.Fatalf("checkouts = %#v, %v; want only %s", got, ok, root)
+	}
+	// Git finds a repository between the module and the root first.
+	gitCommand(t, filepath.Join(root, "services"), "init", "-q")
+	if got, ok := r.cachedGitCheckouts(t.Context(), p, module); ok {
+		t.Fatalf("a nearer repository was ignored: %#v", got)
+	}
+}
+
 func TestGitEvidenceForgetsRemovedWorktrees(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root := repository(t)
@@ -205,14 +350,34 @@ func TestGitEvidenceDetectsConfigurationAndTopologyChanges(t *testing.T) {
 
 func TestGitConfigOriginsRejectsRoutingOverrides(t *testing.T) {
 	base := "local\x00file:/repo/.git/config\x00core.bare\nfalse\x00"
-	origins, ok := gitConfigOrigins("/repo", []byte(base))
+	origins, ok := gitConfigOrigins("/repo", "/home", []byte(base))
 	if !ok || !slices.Equal(origins, []string{"/repo/.git/config"}) {
 		t.Fatalf("ordinary config = %q, %v", origins, ok)
 	}
-	for _, key := range []string{"include.path", "includeIf.gitdir:/repo.path", "core.worktree", "extensions.worktreeConfig"} {
+	// Git ignores the layout settings of a user's file and its includes. The
+	// proof covers the files that extensions.worktreeConfig makes Git read.
+	for _, entry := range []string{
+		"global\x00file:/home/.gitconfig\x00includeif.gitdir:/work/**.path\n/home/work\x00",
+		"system\x00file:/etc/gitconfig\x00include.path\n/etc/more\x00",
+		"local\x00file:/repo/.git/config\x00extensions.worktreeconfig\ntrue\x00",
+	} {
+		if _, ok := gitConfigOrigins("/repo", "/home", []byte(base+entry)); !ok {
+			t.Fatalf("rejected %q", entry)
+		}
+	}
+	// The proof covers each included file, also one that does not exist yet.
+	for value, want := range map[string]string{"/etc/more": "/etc/more", "~/work": "/home/work", "work": "/home/user/work",
+		"~other/work": "", "%(prefix)/etc/more": "", "": ""} {
+		entry := "global\x00file:/home/user/.gitconfig\x00include.path\n" + value + "\x00"
+		origins, ok := gitConfigOrigins("/repo", "/home", []byte(entry))
+		if ok != (want != "") || ok && !slices.Contains(origins, want) {
+			t.Errorf("include of %q = %q, %v", value, origins, ok)
+		}
+	}
+	for _, key := range []string{"include.path", "includeIf.gitdir:/repo.path", "core.worktree"} {
 		entry := "local\x00file:/repo/.git/config\x00" + key + "\nvalue\x00"
 		t.Run(strings.ReplaceAll(key, "/", "_"), func(t *testing.T) {
-			if _, ok := gitConfigOrigins("/repo", []byte(entry)); ok {
+			if _, ok := gitConfigOrigins("/repo", "/home", []byte(entry)); ok {
 				t.Fatalf("accepted routing override %q", key)
 			}
 		})

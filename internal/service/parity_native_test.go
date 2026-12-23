@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -724,12 +725,16 @@ var baselineFixes = map[string]struct {
 
 // The harness cases cover every entry whose conformance names this test,
 // and nothing else. TestSharedEngineBaselineHarnessCoversTheContract checks
-// that without a backend.
-func baselineHarnessCases(frozen *parity.Contract) []string {
+// that without a backend. The embedded engine also has cases of its own.
+func baselineHarnessCases(frozen *parity.Contract, embedded bool) []string {
 	var cases []string
 	frozen.Each(func(_, _ string, r parity.Requirement) {
 		for _, test := range r.Conformance {
-			if name, ok := strings.CutPrefix(test, "TestNativeSharedEngineBaseline/"); ok && !slices.Contains(cases, name) {
+			name, ok := strings.CutPrefix(test, "TestNativeSharedEngineBaseline/")
+			if !ok && embedded {
+				name, ok = strings.CutPrefix(test, "TestEngineSharedEngineBaseline/")
+			}
+			if ok && !slices.Contains(cases, name) {
 				cases = append(cases, name)
 			}
 		}
@@ -792,6 +797,9 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 	}
 
 	runBaselineMCP(t, ctx, f, setup.recording, run)
+	if setup.embedded {
+		run("mcp/go_call_hierarchy", func(t *testing.T) { checkCallHierarchy(t, ctx, f) })
+	}
 	options, ok := initialize["initializationOptions"].(map[string]any)
 	c.Assert(ok, qt.IsTrue)
 	e := openBaselineEditor(t, ctx, f, initialize, options)
@@ -808,7 +816,7 @@ func runSharedEngineBaseline(t *testing.T, setup editorFixtureSetup) {
 	})
 	runBaselineShutdown(t, ctx, f, e, initialize, run)
 
-	c.Assert(slices.Sorted(maps.Keys(seen)), qt.DeepEquals, baselineHarnessCases(frozen))
+	c.Assert(slices.Sorted(maps.Keys(seen)), qt.DeepEquals, baselineHarnessCases(frozen, setup.embedded))
 }
 
 // The engine answers every case of the contract harness as the private
@@ -833,7 +841,11 @@ func TestDifferentialSharedEngineBaseline(t *testing.T) {
 		got := engine.entries[key]
 		c.Assert(got, qt.HasLen, len(want), qt.Commentf("%s", key))
 		for i := range want {
-			c.Check(normalizeBaselineResult(t, key, got[i]), qt.Equals, normalizeBaselineResult(t, key, want[i]), qt.Commentf("%s", key))
+			expected := want[i]
+			if strings.HasSuffix(key, "go_diagnostics") || strings.HasSuffix(key, "go_file_diagnostics") {
+				expected = countedFromOne(t, expected)
+			}
+			c.Check(normalizeBaselineResult(t, key, got[i]), qt.Equals, normalizeBaselineResult(t, key, expected), qt.Commentf("%s", key))
 		}
 	}
 	t.Logf("compared %d recorded results", len(native.entries))
@@ -843,6 +855,45 @@ func TestDifferentialSharedEngineBaseline(t *testing.T) {
 // gopls.views results and as the first argument of view commands such as
 // gopls.assembly.
 var baselineViewIDs = regexp.MustCompile(`("ID":|"arguments":\[)"[0-9]+"`)
+
+var diagnosticPosition = regexp.MustCompile(`^([0-9]+):([0-9]+)-([0-9]+):([0-9]+): \[`)
+
+// countedFromOne derives the diagnostics of the embedded core from those of
+// the private backend, which counts lines and columns from zero and can
+// repeat a diagnostic of one file.
+func countedFromOne(t *testing.T, result string) string {
+	t.Helper()
+	c := qt.New(t)
+	var lines []string
+	seen := make(map[string]bool)
+	for line := range strings.SplitSeq(result, "\n") {
+		if position := diagnosticPosition.FindStringSubmatch(line); position != nil {
+			var numbers [4]int
+			for i := range numbers {
+				number, err := strconv.Atoi(position[i+1])
+				c.Assert(err, qt.IsNil)
+				numbers[i] = number
+			}
+			line = fmt.Sprintf("%d:%d-%d:%d: [%s", numbers[0]+1, numbers[1]+1, numbers[2]+1, numbers[3]+1, line[len(position[0]):])
+			if seen[line] {
+				continue
+			}
+			seen[line] = true
+		} else if strings.HasPrefix(line, "File `") {
+			clear(seen)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestCountedFromOne(t *testing.T) {
+	c := qt.New(t)
+	const private = "File `/a.go` has the following diagnostics:\n6:12-6:36: [Error] x\n6:12-6:36: [Error] x\n\nFile `/b.go` has the following diagnostics:\n6:12-6:36: [Error] x\n"
+	const embedded = "File `/a.go` has the following diagnostics:\n7:13-7:37: [Error] x\n\nFile `/b.go` has the following diagnostics:\n7:13-7:37: [Error] x\n"
+	c.Assert(countedFromOne(t, private), qt.Equals, embedded)
+	c.Assert(countedFromOne(t, "No diagnostics"), qt.Equals, "No diagnostics")
+}
 
 // normalizeBaselineResult removes what may differ between two correct runs:
 // the order of elements that gopls returns in no defined order (inlay
@@ -892,6 +943,12 @@ func normalizeBaselineResult(t *testing.T, key, result string) string {
 		return result
 	}
 	lines := strings.Split(result, "\n")
+	if strings.HasSuffix(key, "go_references") || strings.HasSuffix(key, "go_symbol_references") {
+		// The embedded core also names the declaration around a reference.
+		lines = slices.DeleteFunc(lines, func(line string) bool {
+			return strings.HasPrefix(line, "The reference is ") && !strings.HasPrefix(line, "The reference is located on line ")
+		})
+	}
 	slices.Sort(lines)
 	return strings.Join(lines, "\n")
 }
@@ -954,6 +1011,37 @@ func runBaselineInitialize(t *testing.T, frozen *parity.Contract, initialize map
 	c.Assert(slices.Sorted(maps.Keys(got.Capabilities)), qt.DeepEquals, slices.Sorted(maps.Keys(want.Capabilities)))
 }
 
+// checkCallHierarchy covers the tool that only the embedded core has. The
+// baseline comparison has nothing to compare it with, so it is not recorded.
+func checkCallHierarchy(t *testing.T, ctx context.Context, f *editorFixture) {
+	t.Helper()
+	c := qt.New(t)
+	session, closeSession := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root})
+	defer closeSession()
+	call := func(arguments map[string]any) (*mcp.CallToolResult, error) {
+		return session.CallTool(ctx, &mcp.CallToolParams{Name: "go_call_hierarchy", Arguments: arguments})
+	}
+	shapes := filepath.Join(f.root, "shapes.go")
+	for _, test := range []struct {
+		arguments map[string]any
+		contains  string
+	}{
+		{map[string]any{"file": shapes, "symbol": "Measure"}, "- fixture.Describe shapes.go:"},
+		{map[string]any{"symbol": "fixture.Describe", "direction": "callees"}, "- fixture.Measure shapes.go:"},
+		{map[string]any{"from": "fixture.Describe", "symbol": "fixture.Square.Area", "file": shapes, "from_file": shapes}, "through interface fixture.Shape.Area"},
+	} {
+		result, err := call(test.arguments)
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.IsError, qt.IsFalse, qt.Commentf("%s", toolText(result)))
+		c.Assert(toolText(result), qt.Contains, test.contains)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.go")
+	for _, selector := range []string{"file", "from_file"} {
+		result, err := call(map[string]any{"from": "fixture.Describe", "symbol": "fixture.Measure", selector: outside})
+		c.Assert(err != nil || result.IsError, qt.IsTrue, qt.Commentf("%s", selector))
+	}
+}
+
 func runBaselineMCP(t *testing.T, ctx context.Context, f *editorFixture, recording *baselineRecording, run func(string, func(*testing.T))) {
 	t.Helper()
 	session, closeSession := selectedNativeClient(t, ctx, f.runtimeDir, bridge.Selection{Root: f.root, Profile: "all"})
@@ -996,7 +1084,7 @@ func runBaselineMCP(t *testing.T, ctx context.Context, f *editorFixture, recordi
 		if err == nil {
 			// The bridge reports the refusal as a tool error.
 			c.Assert(result.IsError, qt.IsTrue)
-			c.Assert(toolText(result), qt.Matches, `(?si).*(denied|permission).*`)
+			c.Assert(toolText(result), qt.Contains, "goplsd does not scan for vulnerabilities")
 			return
 		}
 		c.Assert(err, qt.ErrorMatches, `(?si).*(denied|permission).*`)

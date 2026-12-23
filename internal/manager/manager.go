@@ -1340,6 +1340,7 @@ func (m *Manager) Status() Status {
 			data := failure.Data()
 			s.Failure = &data
 		}
+		s.Incomplete = e.incompleteLocked()
 		status.Contexts = append(status.Contexts, s)
 	}
 	slices.SortFunc(status.Contexts, func(a, b ContextStatus) int {

@@ -217,12 +217,57 @@ func (s *inotifyChangeSource) interested(path string, directory bool) bool {
 			}
 		}
 	}
+	if s.leavesOut(path, directory) {
+		return false
+	}
 	roots := s.options.Roots
 	if s.options.FilterRoot != "" {
 		roots = []string{s.options.FilterRoot}
 	}
 	include, descend := filterPath(roots, s.filters, path)
 	return include || directory && descend
+}
+
+// leavesOut reports a path in a hidden directory, or a directory that is
+// another checkout. The inventory lists such a directory only for a root inside
+// it, an inclusion filter or an embed pattern. Events for an embedded one are
+// not reported. Each request compares its files.
+func (s *inotifyChangeSource) leavesOut(path string, directory bool) bool {
+	roots := slices.Concat(s.options.Roots, s.options.IdentityRoots)
+	if directory && slices.ContainsFunc(roots, func(root string) bool { return Within(path, root) }) {
+		return false
+	}
+	base := ""
+	for _, root := range roots {
+		if root = filepath.Clean(root); len(root) > len(base) && Within(root, path) {
+			base = root
+		}
+	}
+	if base == "" {
+		return false
+	}
+	parent := path
+	if !directory {
+		parent = filepath.Dir(path)
+	}
+	for ; parent != base && Within(base, parent); parent = filepath.Dir(parent) {
+		if hiddenDirectory(parent) && !s.filters.nameDirectory(s.options, parent) {
+			return true
+		}
+	}
+	return directory && s.nestedCheckout(path)
+}
+
+func (s *inotifyChangeSource) nestedCheckout(path string) bool {
+	if _, err := os.Lstat(filepath.Join(path, ".git")); err != nil || s.filters.nameDirectory(s.options, path) {
+		return false
+	}
+	directory, err := os.OpenRoot(path)
+	if err != nil {
+		return false
+	}
+	nested, err := nestedCheckout(directory)
+	return directory.Close() == nil && err == nil && nested
 }
 
 func (s *inotifyChangeSource) add(path string) error {

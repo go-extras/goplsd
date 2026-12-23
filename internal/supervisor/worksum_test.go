@@ -88,7 +88,9 @@ func TestWorkspaceChecksumGuard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		count, _, loadErr := validatePackages(ctx, goExecutable, module, environment, nil, overlay)
+		collected := newGapCollector([]string{module}, environment)
+		_, loadErr := listPackages(ctx, goExecutable, module, environment, nil, overlay, "./...", collected)
+		count := collected.gaps.report.Packages
 		if err := cleanup(); err != nil {
 			t.Fatal(err)
 		}

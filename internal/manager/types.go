@@ -5,6 +5,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -96,6 +97,13 @@ type Session interface {
 // For indexed sessions, verification can overlap reads, publication, or close.
 type SnapshotFreshness interface {
 	SnapshotCurrent(context.Context) (bool, error)
+}
+
+// PartialSession is a session of a project in which some packages cannot be
+// loaded completely. The result is nil for a complete project and must not be
+// changed.
+type PartialSession interface {
+	Incomplete() *contract.Incomplete
 }
 
 // SnapshotObserver may return a reconciler bound to the completed observation.
@@ -244,6 +252,8 @@ type ContextStatus struct {
 	InventoryBytes   int64             `json:"inventoryBytes"`
 	RecoveryAttempts int               `json:"recoveryAttempts"`
 	Failure          *contract.Failure `json:"failure,omitempty"`
+	// Incomplete is set if some packages of the project did not load.
+	Incomplete *contract.Incomplete `json:"incomplete,omitempty"`
 	// Requests counts calls admitted to this context since CreatedAt.
 	Requests uint64 `json:"requests"`
 	// ClientIDs lists the generated ID of each attached client, once per
@@ -291,4 +301,24 @@ type Status struct {
 	IndexedCohortWaits    uint64            `json:"indexedCohortWaits"`
 	IndexedCohortJoins    uint64            `json:"indexedCohortJoins"`
 	IndexedCohortTimeouts uint64            `json:"indexedCohortTimeouts"`
+}
+
+// WithoutPaths returns the status for a report that must not contain names
+// from a checkout.
+func (s Status) WithoutPaths() Status {
+	clean := func(failure *contract.Failure) *contract.Failure {
+		if failure == nil {
+			return nil
+		}
+		without := failure.WithoutPaths()
+		return &without
+	}
+	s.Contexts, s.Projects = slices.Clone(s.Contexts), slices.Clone(s.Projects)
+	for i := range s.Contexts {
+		s.Contexts[i].Failure, s.Contexts[i].LastFailure = clean(s.Contexts[i].Failure), clean(s.Contexts[i].LastFailure)
+	}
+	for i := range s.Projects {
+		s.Projects[i].LastFailure = clean(s.Projects[i].LastFailure)
+	}
+	return s
 }

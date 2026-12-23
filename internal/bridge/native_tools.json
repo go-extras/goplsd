@@ -1,0 +1,278 @@
+[
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Follows calls between Go functions: callers, callees, or the path between two functions.\n\nTo find how one function reaches another, set \"from\": {\"symbol\": \"lib.Engine.Process\",\n\"from\": \"main.main\"} returns the most direct call path and up to two others in one request.\n\nTo see who calls a function, pass {\"symbol\": \"lib.T.Method\"}. For the functions that\nit calls, add \"direction\": \"callees\". The answer is a tree with the position of each call.\n\nA symbol is qualified with its package name or import path. With \"file\" it can also be\na name that is visible in that file, such as \"Foo\" or \"T.Method\".\n\nFunctions that are passed as values, such as handlers, are followed and marked, and so\nare calls through interfaces. Test files are left out unless \"include_tests\" is set.\nLarge answers are cut and say so.\n",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "depth": {
+          "description": "the number of levels, 1 to 8 (default 2)",
+          "type": "integer"
+        },
+        "direction": {
+          "description": "callers (default) or callees",
+          "type": "string"
+        },
+        "file": {
+          "description": "the absolute path to a file that declares or uses the symbol. Omit it for a package-qualified symbol",
+          "type": "string"
+        },
+        "from": {
+          "description": "find call paths from this function to symbol, for example main.main. Direction and depth do not apply",
+          "type": "string"
+        },
+        "from_file": {
+          "description": "the absolute path to a file that declares or uses from",
+          "type": "string"
+        },
+        "include_tests": {
+          "description": "also follow calls in _test.go files",
+          "type": "boolean"
+        },
+        "symbol": {
+          "description": "the function or method, such as Foo, T.Method or lib.T.Method. Without file, qualify it with its package name or path, such as main.main or example.com/lib.T.Method, unless the name is unique",
+          "type": "string"
+        }
+      },
+      "required": [
+        "symbol"
+      ],
+      "type": "object"
+    },
+    "name": "go_call_hierarchy"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Provides Go workspace diagnostics.\n\nChecks for parse and build errors across the entire Go workspace. If provided,\n\"files\" holds absolute paths for active files, on which additional linting is\nperformed.\n",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "description": "absolute paths to active files, if any",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "go_diagnostics"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Summarizes a file's cross-file dependencies",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "the absolute path to the file",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "type": "object"
+    },
+    "name": "go_file_context"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Provides a summary of a Go package API",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "packagePaths": {
+          "description": "the go package paths to describe",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "packagePaths"
+      ],
+      "type": "object"
+    },
+    "name": "go_package_api"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Renames a symbol in the Go workspace\n\nFor example, given arguments {\"file\": \"/path/to/foo.go\", \"symbol\": \"Foo\", \"new_name\": \"Bar\"},\ngo_rename_symbol returns the edits necessary to rename the symbol \"Foo\" (located in the file foo.go) to\n\"Bar\" across the Go workspace.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "the absolute path to the file containing the symbol",
+          "type": "string"
+        },
+        "new_name": {
+          "description": "the new name for the symbol",
+          "type": "string"
+        },
+        "symbol": {
+          "description": "the symbol or qualified symbol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "symbol",
+        "new_name"
+      ],
+      "type": "object"
+    },
+    "name": "go_rename_symbol"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Search for symbols in the Go workspace.\n\nSearch for symbols using case-insensitive fuzzy search, which may match all or\npart of the fully qualified symbol name. For example, the query 'foo' matches\nGo symbols 'Foo', 'fooBar', 'futils.Oboe', 'github.com/foo/bar.Baz'.\n\nResults are limited to 100 symbols.\n",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "description": "the fuzzy search query to use for matching symbols",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "go_search"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Provides the locations of references to a (possibly qualified)\npackage-level Go symbol referenced from the current file.\n\nFor example, given arguments {\"file\": \"/path/to/foo.go\", \"name\": \"Foo\"},\ngo_symbol_references returns references to the symbol \"Foo\" declared\nin the current package.\n\nSimilarly, given arguments {\"file\": \"/path/to/foo.go\", \"name\": \"lib.Bar\"},\ngo_symbol_references returns references to the symbol \"Bar\" in the imported lib\npackage.\n\nFinally, symbol references supporting querying fields and methods: symbol\n\"T.M\" selects the \"M\" field or method of the \"T\" type (or value), and \"lib.T.M\"\ndoes the same for a symbol in the imported package \"lib\".\n",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "the absolute path to the file containing the symbol",
+          "type": "string"
+        },
+        "symbol": {
+          "description": "the symbol or qualified symbol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "symbol"
+      ],
+      "type": "object"
+    },
+    "name": "go_symbol_references"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Runs a vulnerability check on the Go workspace.\n\n\tThe check is performed on a given package pattern within a specified directory.\n\tIf no directory is provided, it defaults to the workspace root.\n\tIf no pattern is provided, it defaults to \"./...\".",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "description": "directory to run the vulnerability check within",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "package pattern to check",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "go_vulncheck",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "findings": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "affectedPackages": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "details": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "details",
+              "affectedPackages"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "logs": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Summarize the Go programming language workspace",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "description": "the optional workspace directory path or file URI to inspect",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "go_workspace"
+  }
+]

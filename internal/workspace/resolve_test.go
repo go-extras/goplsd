@@ -266,7 +266,7 @@ func TestNestedWorktreeFiltersRemainRelativeAndIndependent(t *testing.T) {
 	c.Assert(code(t, err), qt.Equals, contract.CodeUnavailableRoot)
 }
 
-func TestResolveChecksOnlySelectedAndNestedGitMemberships(t *testing.T) {
+func TestResolveChecksOnlySelectedGitMembership(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
 	root := repository(t)
@@ -297,24 +297,60 @@ func TestResolveChecksOnlySelectedAndNestedGitMemberships(t *testing.T) {
 	for _, target := range []struct {
 		root     string
 		excluded []string
-		members  int
 	}{
-		{root: root, excluded: []string{child}, members: 2},
-		{root: child, excluded: []string{}, members: 1},
-		{root: filepath.Join(siblings, "0"), excluded: []string{}, members: 1},
+		{root: root, excluded: []string{child}},
+		{root: child, excluded: []string{}},
+		{root: filepath.Join(siblings, "0"), excluded: []string{}},
 	} {
 		gitCalls = 0
 		resolved, err := r.Resolve(t.Context(), p, target.root, "", "backend")
 		c.Assert(err, qt.IsNil)
 		c.Check(resolved.Checkout, qt.DeepEquals, checkoutAt(t, listed, target.root))
 		c.Check(resolved.ExcludedRoots, qt.ContentEquals, target.excluded)
-		c.Check(gitCalls, qt.Equals, 2+target.members)
+		c.Check(gitCalls, qt.Equals, 3)
 	}
 	// An unavailable record still bounds the parent while Git lists it.
 	c.Assert(os.Rename(child, filepath.Join(t.TempDir(), "moved")), qt.IsNil)
 	outer, err := r.Resolve(t.Context(), p, root, "", "backend")
 	c.Assert(err, qt.IsNil)
 	c.Assert(outer.ExcludedRoots, qt.DeepEquals, []string{child})
+}
+
+// Coding agents keep their worktrees in directories such as .claude/worktrees.
+// Adding or removing one must not replace the context of the main checkout.
+func TestWorktreesInHiddenDirectoriesKeepTheContext(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	root := repository(t)
+	p, r := registration(t, root), testResolver(t)
+	resolve := func(p project.Project) *Context {
+		t.Helper()
+		resolved, err := r.Resolve(t.Context(), p, root, "", "backend")
+		c.Assert(err, qt.IsNil)
+		return &resolved
+	}
+	before := resolve(p)
+	hidden := filepath.Join(root, ".claude", "worktrees", "agent")
+	gitCommand(t, root, "worktree", "add", "--detach", hidden, "HEAD")
+	after := resolve(p)
+	c.Assert(after.ID, qt.Equals, before.ID)
+	c.Assert(after.ExcludedRoots, qt.HasLen, 0)
+	c.Assert(string(after.Profile.Settings["directoryFilters"]), qt.Equals, `["-**/node_modules"]`)
+	c.Assert(r.Revalidate(t.Context(), p, *before, "backend"), qt.IsNil)
+
+	// An inclusion filter can bring the hidden directory back.
+	including := p
+	including.DirectoryFilters = []string{"+.claude"}
+	c.Assert(resolve(including).ExcludedRoots, qt.DeepEquals, []string{hidden})
+
+	visible := []string{filepath.Join(root, "two"), filepath.Join(root, "one")}
+	for _, path := range visible {
+		gitCommand(t, root, "worktree", "add", "--detach", path, "HEAD")
+	}
+	excluding := resolve(p)
+	c.Assert(excluding.ID, qt.Not(qt.Equals), before.ID)
+	c.Assert(excluding.ExcludedRoots, qt.DeepEquals, []string{visible[1], visible[0]})
+	c.Assert(string(excluding.Profile.Settings["directoryFilters"]), qt.Equals, `["-**/node_modules","-one","-two"]`)
 }
 
 func TestPkgConfigEnvironmentSeparatesProfiles(t *testing.T) {

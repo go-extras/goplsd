@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	qt "github.com/frankban/quicktest"
+
 	"github.com/go-extras/goplsd/internal/gitindex"
 )
 
@@ -183,4 +185,45 @@ func TestSnapshotMatchesIndexRejectsYoungSource(t *testing.T) {
 	if snapshotMatchesIndex(snapshot, root, index) {
 		t.Fatal("young source fingerprint was accepted")
 	}
+}
+
+// The main checkout often has an untracked .claude or .idea directory that a
+// new worktree lacks. The worktree can still take over its content.
+func TestEquivalentCheckoutMayLackAHiddenDirectory(t *testing.T) {
+	c := qt.New(t)
+	from, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	to, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	old := time.Now().Add(-time.Hour)
+	for _, root := range []string{from, to} {
+		for index := range minimumParallelReuseEntries {
+			path := filepath.Join(root, "pkg", fmt.Sprintf("file-%03d.go", index))
+			writeTree(t, root, fmt.Sprintf("pkg/file-%03d.go", index))
+			c.Assert(os.Chtimes(path, old, old), qt.IsNil)
+		}
+	}
+	writeTree(t, from, ".claude/worktrees/agent/main.go")
+	options := func(root string) Options {
+		return Options{Roots: []string{root}, FilterRoot: root, Filters: nodeModulesFilters, MaxFiles: 4096, MaxBytes: 16 << 20, MaxRegistrations: 1}
+	}
+	baseline, err := Scan(t.Context(), options(from))
+	c.Assert(err, qt.IsNil)
+	check := func() {
+		t.Helper()
+		seeded, err := scanEquivalentCheckout(t.Context(), options(to), baseline, from, to)
+		c.Assert(err, qt.IsNil)
+		c.Assert(seeded.HashedBytes, qt.Equals, int64(0))
+		complete, err := Scan(t.Context(), options(to))
+		c.Assert(err, qt.IsNil)
+		c.Assert(seeded.Revision, qt.Equals, complete.Revision)
+		if equivalentNativeSupported() {
+			_, supported, err := scanEquivalentNative(t.Context(), options(to), baseline, from, to, nil)
+			c.Assert(err, qt.IsNil)
+			c.Assert(supported, qt.IsTrue)
+		}
+	}
+	check()
+	writeTree(t, to, ".claude/settings.json")
+	check()
 }

@@ -4,7 +4,9 @@ package contract
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -100,6 +102,36 @@ func NewInitializationTimeout(identity Identity, cause error) *Error {
 	return err
 }
 
+// NewWorkspaceLoading tells an agent that the same call will work later. Stage
+// is one of the broker's fixed texts. Meanwhile names the tools that already
+// have a partial answer.
+func NewWorkspaceLoading(stage string, elapsed, retryAfter time.Duration, meanwhile []string) *Error {
+	err := NewError(CodeNotReady, Identity{}, nil)
+	err.failure.Message = fmt.Sprintf("The Go project is still loading (%s, %d seconds so far). This is temporary. Repeat the same call, it waits for the project.",
+		stage, int(elapsed.Seconds()))
+	if len(meanwhile) != 0 {
+		err.failure.Message += " Until then, these tools give a partial answer from the source files: " + strings.Join(meanwhile, ", ") + "."
+	}
+	err.failure.RetryAfterMillis = retryAfter.Milliseconds()
+	return err
+}
+
+// NewWorkspaceUnavailable adds the next step to the reason of a failed load.
+// Both are fixed texts of the broker.
+func NewWorkspaceUnavailable(reason Failure, nextStep string) *Error {
+	err := NewError(reason.Code, reason.Identity, nil)
+	err.failure.Message = fmt.Sprintf("The Go project could not be loaded: %s. %s After the repair, repeat the call.", reason.Message, nextStep)
+	return err
+}
+
+// NewWorkspaceInactive answers a Go tool call of a connection without a
+// default project.
+func NewWorkspaceInactive() *Error {
+	err := NewError(CodeUnavailableRoot, Identity{}, nil)
+	err.failure.Message = "This connection has no default Go project. Select one with goplsd_contexts and goplsd_dispatch, or start the client in a Go module."
+	return err
+}
+
 // NewGoSDKError reports an unavailable SDK without exposing launcher paths.
 func NewGoSDKError(identity Identity, cause error) *Error {
 	err := NewError(CodeInvalidConfiguration, identity, cause)
@@ -107,11 +139,83 @@ func NewGoSDKError(identity Identity, cause error) *Error {
 	return err
 }
 
+const (
+	inventoryBudget       = "the checkout inventory exceeds the per-context file or byte limit"
+	inventoryBudgetAdvice = "; exclude directories with directoryFilters or raise goplsd serve --max-files or --max-inventory-bytes"
+	inventoryLargest      = ". The largest directories are "
+)
+
 // NewInventoryBudgetError reports a checkout inventory above the per-context
-// file or byte limit and names the settings that change the outcome.
-func NewInventoryBudgetError(identity Identity, cause error) *Error {
+// file or byte limit and names the settings that change the outcome. The caller
+// can describe the largest directories by their names below the project root.
+func NewInventoryBudgetError(identity Identity, largest []string, cause error) *Error {
 	err := NewError(CodeResourceExhausted, identity, cause)
-	err.failure.Message = "the checkout inventory exceeds the per-context file or byte limit; exclude directories with directoryFilters or raise goplsd serve --max-files or --max-inventory-bytes"
+	err.failure.Message = inventoryBudget
+	if len(largest) != 0 {
+		err.failure.Message += inventoryLargest + strings.Join(largest, ", ")
+	}
+	err.failure.Message += inventoryBudgetAdvice
+	return err
+}
+
+// LargestDirectories returns the part of a message from NewInventoryBudgetError
+// that describes directories, or nothing.
+func (f Failure) LargestDirectories() string {
+	directories, _ := strings.CutPrefix(f.Message, inventoryBudget+inventoryLargest)
+	directories, found := strings.CutSuffix(directories, inventoryBudgetAdvice)
+	if !found || directories == inventoryBudget {
+		return ""
+	}
+	return directories
+}
+
+// WithoutPaths returns the failure for a report that must not contain names
+// from the checkout.
+func (f Failure) WithoutPaths() Failure {
+	if f.LargestDirectories() != "" {
+		f.Message = inventoryBudget + inventoryBudgetAdvice
+	}
+	return f
+}
+
+// NewNotListedError refuses a file in a directory that the inventory leaves
+// out. goplsd would not notice when such a file changes.
+func NewNotListedError(identity Identity, cause error) *Error {
+	err := NewError(CodePermissionDenied, identity, cause)
+	err.failure.Message = "the file is in a directory that goplsd leaves out, because the directory's name begins with a dot or because it is another checkout. Work with another checkout from its own folder. To include a directory of this project, add an inclusion such as \"+.name\" to its directoryFilters"
+	return err
+}
+
+// NewOutsideProjectError refuses a file outside the project of a tool call.
+func NewOutsideProjectError(identity Identity, cause error) *Error {
+	err := NewError(CodePermissionDenied, identity, cause)
+	err.failure.Message = "the file is outside this Go project. For a file of another project, call goplsd_contexts with the path of the file and pass the context ID to goplsd_dispatch. For a dependency, use go_package_api"
+	return err
+}
+
+// NewScanRefusedError refuses the vulnerability scan of the native tools.
+func NewScanRefusedError() *Error {
+	err := NewError(CodePermissionDenied, Identity{}, nil)
+	err.failure.Message = "goplsd does not scan for vulnerabilities, because the scan starts other programs and uses the network. Run `govulncheck ./...` in a shell instead"
+	return err
+}
+
+// NewUnknownContextError refuses a context ID that does not exist.
+func NewUnknownContextError(cause error) *Error {
+	err := NewError(CodeUnknownContext, Identity{}, cause)
+	err.failure.Message += ". goplsd_contexts lists the available ones"
+	return err
+}
+
+// NewContextPathError explains why a path has no context.
+func NewContextPathError(absolute bool) *Error {
+	if !absolute {
+		err := NewError(CodeInvalidConfiguration, Identity{}, nil)
+		err.failure.Message = "path must be an absolute path or a file URI"
+		return err
+	}
+	err := NewError(CodeUnknownContext, Identity{}, nil)
+	err.failure.Message = "no registered Go project contains this path. Start a session in that project, or register it with `goplsd project add --root DIRECTORY`"
 	return err
 }
 

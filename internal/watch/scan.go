@@ -38,6 +38,8 @@ type scanner struct {
 	options         Options
 	previous        map[string]Fingerprint
 	previousAliases *observedFileAliases
+	previousHidden  []string // Hidden directories that the previous scan listed.
+	embedded        []string // Hidden directories listed for a //go:embed pattern.
 	// equivalent permits digest reuse from a separately attested checkout.
 	// The caller must prove that every selected regular file has the same
 	// content as previous. The scan still enumerates the complete target tree,
@@ -128,6 +130,14 @@ func snapshotMatchesIndex(snapshot Snapshot, root string, index gitindex.Index) 
 	files := 0
 	cutoff := time.Now().Add(-sourceModTimeCutoff)
 	for path, fingerprint := range snapshot.Entries {
+		if fingerprint.NotListed() {
+			tracked, ok := trackedBelow(index, root, path)
+			if !ok {
+				return false
+			}
+			files += tracked
+			continue
+		}
 		if !fingerprint.Mode.IsRegular() {
 			continue
 		}
@@ -144,6 +154,25 @@ func snapshotMatchesIndex(snapshot Snapshot, root string, index gitindex.Index) 
 	return files == len(index.Entries)
 }
 
+// trackedBelow counts the tracked files in a directory without a listing. Two
+// checkouts with the same index leave out the same hidden directories, but a
+// nested checkout exists in only one of them.
+func trackedBelow(index gitindex.Index, root, directory string) (int, bool) {
+	relative, err := filepath.Rel(root, directory)
+	if err != nil || !filepath.IsLocal(relative) || !hiddenDirectory(directory) {
+		return 0, false
+	}
+	prefix := filepath.ToSlash(relative) + "/"
+	first, _ := slices.BinarySearchFunc(index.Entries, prefix, func(entry gitindex.Entry, path string) int {
+		return strings.Compare(entry.Path, path)
+	})
+	count := 0
+	for first+count < len(index.Entries) && strings.HasPrefix(index.Entries[first+count].Path, prefix) {
+		count++
+	}
+	return count, true
+}
+
 type snapshotReuse func(context.Context, Options, Snapshot) (Snapshot, bool, error)
 
 func scan(ctx context.Context, options Options, previous Snapshot, journal *platformSnapshotJournal, reuse snapshotReuse) (_ Snapshot, resultErr error) {
@@ -155,6 +184,12 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	if err != nil {
 		return Snapshot{}, err
 	}
+	var embedded []string // Hidden directories that the scan has listed.
+	defer func() {
+		if errors.Is(resultErr, errOverBudget) {
+			resultErr = contract.NewInventoryBudgetError(contract.Identity{}, largestDirectories(ctx, options, embedded), resultErr)
+		}
+	}()
 	// A retained plan only enumerates the inputs of its original scope. A
 	// changed plan may also require full content where the old one used a header.
 	if previous.reuseTree != nil && !options.SamePinnedScope(previous.reuseTree.scope) {
@@ -171,11 +206,11 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 	if err != nil {
 		return Snapshot{}, err
 	}
-	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, previousAliases: previous.fileAliases,
+	s := &scanner{ctx: ctx, options: options, previous: previous.Entries, previousAliases: previous.fileAliases, previousHidden: previous.hidden,
 		equivalent: equivalent, reusePath: newContentReuseDomains(), reuseFS: make(map[uint64]bool), filters: filters, journal: journal,
 		cutoff: time.Now().Add(-sourceModTimeCutoff),
 		result: Snapshot{Entries: make(map[string]Fingerprint), Roots: make(map[string]RootIdentity)}, traversed: make(map[string]bool)}
-	if !equivalent && journal == nil && bulkSubtreeLayout(options, previous) {
+	if !equivalent && journal == nil && bulkSubtreeLayout(options, previous) && checkoutsStillNested(options, previous) {
 		s.subtrees = previous.reuseTree
 		// The first unfiltered deep traversal proves disjoint subtrees.
 		// Later scopes can refer to an already proven entry. A proven
@@ -275,6 +310,11 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 			return Snapshot{}, err
 		}
 	}
+	err = s.listEmbedded(previous)
+	embedded = s.embedded
+	if err != nil {
+		return Snapshot{}, err
+	}
 	for _, path := range options.ShallowRoots {
 		path = filepath.Clean(path)
 		if err := s.scanShallowRoot(path, roots[path]); err != nil {
@@ -319,6 +359,7 @@ func scanConfigured(ctx context.Context, options Options, previous Snapshot, jou
 		maps.Equal(s.result.goLinks, previous.goLinks) && s.result.SameFileLinks(previous) &&
 		s.sameObservedEntries(previous.Entries) {
 		s.result.Entries, s.result.Revision, s.result.reuseTree = previous.Entries, previous.Revision, s.subtrees
+		s.result.notListed, s.result.hidden = previous.notListed, previous.hidden
 		return s.result, nil
 	}
 	s.materializeSubtrees()
@@ -361,6 +402,7 @@ func (s *scanner) finishInventory(providers []string) (Snapshot, error) {
 		}
 	}
 	s.result.Revision = hex.EncodeToString(hash.Sum(nil))
+	s.result.notListed, s.result.hidden = hiddenAndNotListed(s.result.Entries, paths)
 	s.options.restartShallowSeed = nil
 	s.result.reuseTree = buildReuseManifest(s.options, s.result, paths)
 	return s.result, nil
@@ -484,7 +526,10 @@ func (s *scanner) bulkSubtreeIndex(logical string) (int, bool) {
 	index, found := slices.BinarySearchFunc(s.subtrees.nodes, logical, func(node reuseManifestNode, path string) int {
 		return strings.Compare(node.path, path)
 	})
-	return index, found && !s.subtrees.nodes[index].alias && s.previous[logical].Mode.IsDir()
+	// The walk has to decide again whether it lists a hidden directory, because
+	// the source that embeds it can be outside the subtree.
+	return index, found && !s.subtrees.nodes[index].alias && s.previous[logical].Mode.IsDir() &&
+		!slices.ContainsFunc(s.previousHidden, func(directory string) bool { return Within(logical, directory) })
 }
 
 func (s *scanner) verifyBulkSubtree(parent *os.Root, name string, info fs.FileInfo, index int, worker *bulkDirectoryProof) bool {
@@ -519,18 +564,21 @@ func (s *scanner) retainVerifiedSubtree(index int) error {
 		return err
 	}
 	if entry.Mode.IsDir() {
-		s.traversed[node.path] = false
+		if !entry.NotListed() {
+			s.traversed[node.path] = false
+		}
 		for child := node.firstChild; child >= 0; child = s.subtrees.nodes[child].nextSibling {
 			if err := s.retainVerifiedSubtree(int(child)); err != nil {
 				return err
 			}
 		}
 	} else if !seen {
-		if entry.Size > s.options.MaxBytes-s.result.Bytes {
+		size := entry.chargedBytes()
+		if size > s.options.MaxBytes-s.result.Bytes {
 			return budgetFailure(nil)
 		}
-		s.result.Bytes += entry.Size
-		s.result.ReusedBytes += entry.Size
+		s.result.Bytes += size
+		s.result.ReusedBytes += size
 	}
 	return nil
 }
@@ -599,7 +647,7 @@ func (s *scanner) copyDeferredSubtree(index int) {
 	node := s.subtrees.nodes[index]
 	entry := s.previous[node.path]
 	s.result.Entries[node.path] = entry
-	if entry.Mode.IsDir() {
+	if entry.Mode.IsDir() && !entry.NotListed() {
 		s.traversed[node.path] = false
 	}
 	for child := node.firstChild; child >= 0; child = s.subtrees.nodes[child].nextSibling {
@@ -660,6 +708,11 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		if shallow {
 			return nil
 		}
+		// A scope root has no ancestors. It is always listed.
+		mayLeaveOut := include && !forced && len(ancestors) != 0
+		if mayLeaveOut && hiddenDirectory(logical) && !s.namedByFilter(logical) {
+			return s.addNotListed(logical, info)
+		}
 		if s.subtrees != nil && include && !forced && links == 0 && logical == physical {
 			reused, err := s.reuseBulkSubtree(parent, name, logical, info, ancestors)
 			if reused || err != nil {
@@ -676,6 +729,12 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 		defer func() { resultErr = errors.Join(resultErr, directory.Close()) }()
 		if !os.SameFile(info, opened) {
 			return failure(contract.CodeNotReady, nil)
+		}
+		if mayLeaveOut {
+			nested, err := s.leaveCheckoutOut(directory, info, logical, physical)
+			if nested || err != nil {
+				return err
+			}
 		}
 		if s.journal != nil {
 			s.journal.watchDirectory(physical)
@@ -729,14 +788,7 @@ func (s *scanner) walkPath(parent *os.Root, name, logical, physical string, ance
 
 // selects applies the directory filters to a logical path.
 func (s *scanner) selects(logical string) (include, descend bool) {
-	if len(s.filters.ordered) == 0 {
-		return true, true
-	}
-	roots := s.options.Roots
-	if s.options.FilterRoot != "" {
-		roots = []string{s.options.FilterRoot}
-	}
-	return filterPath(roots, s.filters, logical)
+	return s.filters.selects(s.options, logical)
 }
 
 // walkFile records the regular file that the caller has just observed.
@@ -772,6 +824,9 @@ func (s *scanner) walkFile(parent *os.Root, name, logical, physical string, info
 			}
 			return s.addReusedFile(logical, previous)
 		}
+	}
+	if !shallow && irrelevantContent(filepath.Base(logical), info.Size()) {
+		return s.addNotRead(parent, name, logical, physical, info)
 	}
 	budget := s.options.MaxBytes - s.result.Bytes
 	if s.initial != nil {
@@ -894,6 +949,14 @@ func rebaseEquivalentSnapshot(previous Snapshot, fromRoot, toRoot string) (Snaps
 			return Snapshot{}, false
 		}
 		target := filepath.Join(toRoot, relative)
+		if fingerprint.NotListed() {
+			// Untracked directories such as .claude or .idea are often in
+			// only one of the checkouts. The scan of the target finds a
+			// directory that this check misses.
+			if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+		}
 		if _, exists := entries[target]; exists {
 			return Snapshot{}, false
 		}

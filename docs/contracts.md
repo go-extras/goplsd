@@ -99,9 +99,9 @@ are omitted from errors.
 | `ambiguous_context` | Selection does not identify one context | No |
 | `stale_generation` | Request/reply belongs to an obsolete incarnation | Yes |
 | `not_ready` | Required semantic evidence is missing | Yes |
-| `workspace_load_failed` | Initial workspace validation failed | No |
+| `workspace_load_failed` | The Go command cannot list the packages, or none of them loads completely | No |
 | `cache_unavailable` | Selected Go cache path is invalid or unavailable | No |
-| `module_inputs_unavailable` | Required inputs are absent from the selected offline module cache | No |
+| `module_inputs_unavailable` | Required inputs are absent from the selected offline module cache, and no package loads completely without them | No |
 | `workspace_checksum_missing` | `go.work.sum` lacks entries required by the selected workspace | No |
 | `toolchain_unavailable` | The selected Go SDK is older than the workspace or a dependency requires, and downloads are disabled | No |
 | `backend_failure` | Backend operation or connection failed | Yes |
@@ -132,7 +132,16 @@ See [LSP 3.17 error codes](https://microsoft.github.io/language-server-protocol/
 For an admitted MCP tool call, a broker execution failure uses a normal
 `result` containing text and `isError: true`. Optional metadata under
 `go-extras.github.io/goplsd/error` supplies the typed failure. It does not create
-a replacement native output schema. Malformed JSON, invalid requests, unknown
+a replacement native output schema. While a resilient connection has no loaded
+project, four Go tools can answer from the source files. Their result is not an
+error, begins with `PARTIAL ANSWER` and carries
+`go-extras.github.io/goplsd/partial` instead of context metadata. See
+[Keep the connection open during a load failure](runtime.md#keep-the-connection-open-during-a-load-failure).
+A resilient connection also answers for files that the build of a loaded
+project leaves out. It appends a text part to the native content, and only
+`go_file_context` for such a file replaces a native error with a partial answer.
+See [Files that the build leaves out](runtime.md#files-that-the-build-leaves-out).
+Malformed JSON, invalid requests, unknown
 methods, and unknown tool names use their separate JSON-RPC errors; unknown
 tools map to `-32602`. A frame that cannot be decoded gets a null-ID error,
 `-32700` for invalid JSON and `-32600` for any other undecodable message, and

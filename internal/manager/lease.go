@@ -70,6 +70,21 @@ func (l *Lease) Metadata() Metadata {
 		Fresh: e.fresh, Snapshot: e.snapshotToken, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID}
 }
 
+// Incomplete describes the packages of the project that did not load
+// completely. It is nil for a complete project.
+func (l *Lease) Incomplete() *contract.Incomplete {
+	l.manager.mu.Lock()
+	defer l.manager.mu.Unlock()
+	return l.entry.incompleteLocked()
+}
+
+func (e *entry) incompleteLocked() *contract.Incomplete {
+	if partial, ok := e.session.(PartialSession); ok {
+		return partial.Incomplete()
+	}
+	return nil
+}
+
 func (l *Lease) native(ctx context.Context) (Client, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -762,7 +777,7 @@ func (l *Lease) callNative(parent context.Context, params *mcp.CallToolParams, m
 		return nil, metadata, nil, requestError(ctx, metadata.Identity, contract.CodeInvalidConfiguration, nil)
 	}
 	m.mu.Lock()
-	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
+	policy := editguard.Policy{Identity: metadata.Identity, ProfileKey: e.spec.ProfileKey, OriginClient: l.clientID, DiskRevision: metadata.Revision, Root: e.spec.Root, ReadRoots: e.spec.ReadRoots, EditRoots: e.spec.EditRoots, ExcludedRoots: e.spec.ExcludedRoots, Snapshot: e.inventory, MaxBytes: m.options.MaxResultBytes, MaxFiles: m.options.MaxFiles}
 	m.mu.Unlock()
 	arguments, err := editguard.PrepareArguments(policy, params.Name, params.Arguments)
 	if err != nil {

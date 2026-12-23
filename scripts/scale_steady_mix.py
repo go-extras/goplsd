@@ -199,6 +199,10 @@ def search_group(line):
 
 def tool_answer(tool, text, pairs):
     """Normalize paths without changing the source lines of a rename proposal."""
+    if tool == TEXT_TOOLS["symbol-references"]:
+        # Since goplsd.22 the embedded core also names the declaration around
+        # each reference. The private oracle does not.
+        text = re.sub(r"(?m)^(The reference is located on line .*\n)The reference is .*\n", r"\1", text)
     if tool == TEXT_TOOLS["file-context"]:
         # gopls ranges over a map keyed by file URI. Two calls can happen to
         # agree on the order even when the next call returns a permutation.
@@ -239,6 +243,25 @@ def tool_answer(tool, text, pairs):
             return None
         changes[path] = hunks
     return {"introduction": introduction, "edits": changes}
+
+
+def counted_from_one(expected):
+    """Derive the diagnostics of goplsd.23 from the answer of the private oracle.
+
+    The oracle counts lines and columns from zero and can repeat a diagnostic.
+    """
+    seen, lines = set(), []
+    for line in expected["answer"].splitlines(keepends=True):
+        position = re.match(r"([0-9]+):([0-9]+)-([0-9]+):([0-9]+)(?=: \[)", line)
+        if position:
+            line = "{}:{}-{}:{}".format(*(int(field) + 1 for field in position.groups())) + line[position.end():]
+            if line in seen:
+                continue
+            seen.add(line)
+        elif line.startswith("File `"):
+            seen.clear()
+        lines.append(line)
+    return dict(expected, answer="".join(lines))
 
 
 def corrected_rename_headers(diff):
@@ -499,7 +522,10 @@ class Agent:
             return "cross-worktree", "the answer names another worktree", samples, None
         expected = self.expectations["text"][key]
         answer = tool_answer(tool, raw, self.pairs)
-        if answer is None or not matches(expected, answer):
+        agrees = answer is not None and matches(expected, answer)
+        if not agrees and answer is not None and self.arm == ENGINE and tool == TEXT_TOOLS["diagnostics"]:
+            agrees = matches(counted_from_one(expected), answer)
+        if not agrees:
             return "incorrect", f"{tool} differs from the oracle", samples, None
         return "correct", None, samples, None
 
@@ -880,7 +906,10 @@ def default_catalog():
 
 
 def hybrid_defaults(arm, modules):
-    """Match the seven oracle schemas and the exact annotations for this arm."""
+    """Match the seven oracle schemas and the exact annotations for this arm.
+
+    Since goplsd.22 the embedded core also has tools of its own.
+    """
     root = "github.com/go-extras/golang-tools"
     if not isinstance(modules, dict) or not isinstance(modules.get(root + "/gopls"), str):
         raise Blocked("missing fork tags")
@@ -897,6 +926,8 @@ def hybrid_defaults(arm, modules):
         hints = steady_mix.digest({"idempotentHint": False, "readOnlyHint": True})
         for entry in defaults.values():
             entry.update(annotationsSHA256=hints, readOnlyHint=True)
+        if int(core[2]) >= 22:
+            defaults.update(catalog_signature(acceptance_guard.native_catalog(acceptance_guard.ENGINE_CATALOG).values()))
     return defaults
 
 

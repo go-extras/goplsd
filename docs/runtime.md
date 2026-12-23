@@ -119,8 +119,10 @@ missing project on its first use.
 goplsd mcp --auto-project --multi --resilient
 ```
 
-The launcher resolves its own startup directory before reading any MCP
-messages. It selects a containing `go.work` or the nearest `go.mod`, stopping
+With `--resilient` the launcher connects first and looks for the project while
+the client already has its tool list. Without it, the launcher selects the
+project before it reads any MCP messages. In both cases it uses its own startup
+directory. It selects a containing `go.work` or the nearest `go.mod`, stopping
 at a Git checkout boundary, the home directory or the filesystem root.
 If the active profile sets `gowork` to `off`, automatic mode selects the
 nearest module. Otherwise, when a workspace leaves out the launch module,
@@ -169,7 +171,9 @@ The launcher considers requirements with both archive and `go.mod` hashes
 in `go.sum` or `go.work.sum`. It downloads at most 128 missing modules in
 a private temporary module, verifies both checksums, and allows one minute.
 There is no direct VCS fallback. The launcher never runs a download in your
-checkout. Remote requests cannot trigger another preparation.
+checkout. Remote requests cannot trigger another preparation. With
+`--resilient` the client is connected during the preparation, and the Go tools
+report the stage `preparing dependencies`.
 
 Preparation skips workspace members, replacements, vendored projects,
 unrecognized hosts and profiles with custom cache or privacy settings.
@@ -605,7 +609,9 @@ connection and advertises the broker tools. It works from an unregistered
 cwd and does not pick a default from client roots. With an explicit selection it
 also advertises that context's native tools.
 
-- `goplsd_contexts` lists registered context choices without activating them.
+- `goplsd_contexts` lists the registered projects and their worktrees without
+  activating them. With many worktrees the list is long. Set `path` to an
+  absolute file or directory to get only the project that contains it.
 - `goplsd_dispatch` takes `contextId`, a native `tool` name and its `arguments`.
 - [`goplsd_search`](search.md) searches saved-file workspace symbols in an explicit set of contexts and returns each context's outcome.
 
@@ -628,50 +634,165 @@ and a changed checkout/configuration incarnation is `stale_generation`.
 
 ### Keep the connection open during a load failure
 
-For a registered project, enable recovery with
+For a registered project, connect with
 `goplsd mcp --multi --resilient --root /absolute/path/to/repo`. Install the
 same version of the service and launcher. An ordinary `--multi --root`
-connection still fails initialization if its primary project cannot load.
+connection waits for the project and fails if it cannot load.
 
-The first resilient attachment, including the native initialization reply,
-gets up to 30 seconds or half the remaining MCP initialization time, whichever
-is shorter. This leaves time to return the broker tools if the workspace
-times out. The host still needs to allow time for startup. Disconnecting or
-canceling initialization cancels the attempt. A late attachment is released.
-If the operating system takes time to stop a canceled operation, the status
-tool reports that the first load is still stopping. Explicit dispatch stays
-available. Retry the original workspace once that message clears.
+A resilient connection answers `initialize` at once and loads the project in
+the background. The client gets the full tool list, with the Go tools, before
+the load ends. A Go tool call waits up to 20 seconds for the project. If the
+load takes longer, the call returns a `not_ready` error with `retryable` and
+`retryAfterMillis`, the current stage and the elapsed time. The text asks the
+agent to repeat the same call. `goplsd_dispatch` to another context does not
+wait.
 
-With recovery enabled, missing module inputs, missing workspace checksums,
-inventory limits and other recoverable load errors leave the broker available.
-The session advertises `goplsd_workspace_status`, `goplsd_contexts`,
-`goplsd_dispatch` and `goplsd_search`. It withholds the default workspace's
-Go tools until that workspace attaches. Explicit calls to a healthy context
-do not change the default.
+`go_workspace`, `go_search`, `go_package_api` and `go_file_context` do not wait
+that long. Five seconds after the start of the load they answer from the source
+files. Such an answer has two text parts. The first begins with
+`PARTIAL ANSWER` and says what can be missing, why the project is not loaded,
+and when to repeat the call. The second has the format of the complete answer.
+`_meta["go-extras.github.io/goplsd/partial"]` holds the same facts for a
+program: `basis`, `canMiss`, `state`, `stage`, `retryAfterMillis`, and `failure`
+if the project could not be loaded. There is no context metadata, because the
+answer does not belong to a loaded context.
+
+A partial answer covers the main modules of the workspace with the target and
+the build tags of the profile. It does not cover dependencies or the standard
+library. `go_search` finds names that contain the query, but not those that
+match only roughly. `go_file_context` shows package-level declarations, but not
+the methods and fields that the file uses. If the source files do not answer a
+question, for example one about a package of a dependency, the call waits for
+the project as before.
+
+References, diagnostics, vulnerabilities and renames never come from source
+files alone: an incomplete list would look like a complete one. Their
+`not_ready` error names the tools that already answer.
+
+The service gives one load attempt two minutes. After a timeout or an
+overload the connection starts the next attempt by itself, up to five in a
+row. Each one continues from the caches that the previous one filled. Other
+failures, such as a missing workspace checksum or an inventory limit, end the
+load. A missing dependency [ends it only](#work-with-a-project-that-has-missing-dependencies)
+if no package is complete. The Go tools then return the reason and the
+next step. The four tools above still answer from the source files if goplsd
+can read the build configuration, and add the reason. After a repair, the next
+Go tool call repeats the load, at most once in 10 seconds. The client does not
+have to reconnect.
+
+If the service retires the workspace, for example after a change of its
+configuration, the connection loads it again and repeats the call. A client
+that disconnects cancels the load.
+
+The tool list before the first load is the default list of the pinned
+engine. If the project turns out to offer other tools, for example because
+its profile sets `mcpTools`, the connection sends
+`notifications/tools/list_changed`.
+
+### Work with a project that has missing dependencies
+
+A project loads if the Go command can list its packages and at least one of
+them is complete. Other packages can have an import without a module, a module
+that is not in the cache or in `go.sum`, or a file with a broken package
+clause. They limit the answers instead of the whole project:
+
+- The first answer to a client starts with a note. It gives the number of
+  packages with a problem in themselves or in a dependency, the file and line
+  of each unresolved import, the module, and a command that can repair it.
+- Later answers that depend on all packages, such as `go_search`,
+  `go_symbol_references`, `go_rename_symbol` and `go_diagnostics`, start with
+  one sentence. A missing package makes such a list shorter without any other
+  sign.
+- `goplsd_workspace_status`, `goplsd doctor`, `goplsd status --json` and the
+  entries of [`goplsd_search`](search.md) have the details in `incomplete`. A
+  support bundle has only the two counts, except with `--include-paths`.
+
+The next Go tool call notices a repair in the project files or a module that
+was added to the module cache, and says when all packages are loaded. goplsd
+lists the packages when it loads the project and when a file with a known
+problem changes. A new import of a missing package does not start the note, but
+`go_diagnostics` reports it.
+
+goplsd still refuses a project in which every package has a problem, and one
+whose packages the Go command cannot list, for example because `go.mod` is
+invalid or `go.work.sum` lacks an entry. In the first case `goplsd doctor`
+lists the problems too. The saved-file index and the separate gopls backend
+need every package. An `--indexed` connection, a `--hybrid` one that can use
+the index, and that backend refuse a project with any gap.
+
+### Read the state of the selected project
 
 Use the MCP client's tool inspector to call `goplsd_workspace_status` with
-`{}`. The response reports the last attachment outcome. It does not check
-the freshness of an individual answer.
+`{}`. It answers at once. It does not check the freshness of an individual
+answer.
 
 | State | What to do |
 | --- | --- |
 | `inactive` | No default was selected. Use an explicit context ID. |
+| `loading` | Wait, or repeat the call. `stage`, `elapsedMillis` and `attempt` show the progress. |
 | `degraded` | Read `failure.code`, `failure.message` and `nextStep`. Check the same profile with `goplsd doctor --root /absolute/path/to/repo --json`. |
-| `retrying` | Another call is checking this workspace. Other contexts are still available. |
 | `attached` | The default workspace has a live attachment. Use the Go tools or dispatch to the returned `contextId`. |
 
-After correcting the problem, call the tool again with `{"retry":true}`.
-That retries the original selection once, within the service's ordinary
-request timeout. It cannot change the path or profile, start a download or
-edit project files. A successful retry sends `notifications/tools/list_changed`.
-Clients that cache the original catalog can still use `goplsd_dispatch`.
-If the service is unreachable or the selection itself is invalid, fix the
-connection or configuration and reconnect.
+`{"retry":true}` starts a new attempt for a degraded workspace at once and
+waits for it like a Go tool call. It cannot change the path or profile, start
+a download or edit project files. If the selection itself is invalid, fix the
+configuration and reconnect.
 
 For `timeout`, check service load and [access to the Go caches](install.md#cache-access-at-login).
 For example, macOS can wait for a decision about a removable volume while
 the service already accepts control requests. A timeout alone cannot tell
 you which operation was slow.
+
+### Keep the connection open during a restart
+
+A resilient connection also stays open when the service stops, for example
+for `goplsd daemon update` or after a crash. The launcher waits for the
+service, connects again, repeats the initialization and selects the project
+again. Then it sends the calls that had no answer. This is safe because no MCP
+tool changes files, and the new service reads the saved files again. The
+client gets `notifications/tools/list_changed`, because the service can be
+another version.
+
+A call waits up to 20 seconds for the service. After that it returns a
+`not_ready` error with `retryable`, and the text asks the agent to repeat the
+call. If eight calls wait already, the next one gets this error at once. If the
+service stops twice during the same call, the call returns a `backend_failure`
+error and is not sent again. Without a service, the launcher answers a `ping`
+itself.
+
+The first connection needs a running service. Without one, `goplsd mcp` ends
+with an error. It also ends if a new service does not support its launcher.
+Then check that the client's configuration names the updated `goplsd` binary,
+and reconnect in the client. Connections without `--resilient` end with the
+service. The [language server for several
+checkouts](editors.md#serve-several-checkouts-to-one-client) always waits for
+the service.
+
+## Files that the build leaves out
+
+A loaded project has one platform and one set of build tags. The engine knows
+nothing about a `_linux.go` file on a Mac or about a file behind
+`//go:build integration`. A resilient connection looks at these files itself
+and adds a text part to the answer. It names a setting that selects each file,
+such as `GOOS=linux` or `-tags=integration`.
+
+| Tool | Addition |
+| --- | --- |
+| `go_workspace` | The platform of the build, and the number of files that it leaves out, by setting. |
+| `go_search` | Declarations in these files. If the engine finds nothing either, the answer says that they were searched. |
+| `go_package_api` | The files of the package that are left out. |
+| `go_symbol_references` | Files that mention the name and are in the same package or import it. |
+| `go_call_hierarchy` | The same list for a question about callers. |
+| `go_rename_symbol` | The same list as for references, marked `INCOMPLETE`: the edits do not cover these files. |
+| `go_file_context` | For such a file, a `PARTIAL ANSWER` for the build that selects it, in place of an error. |
+| `go_diagnostics` | For such a file, the reason for the error and a `go vet` command that checks it. |
+
+All of this is found by name, without type information. A mention can be
+another symbol with the same name, and a call through an interface can be
+missing. For complete answers, add a profile with the other `goos` or build
+tags to the project. If the files cannot be read within five seconds, the
+answer comes without the addition. Connections without `--resilient` and
+`goplsd_dispatch` return the native answers unchanged.
 
 ## Profiles and dependency scope
 
@@ -701,6 +822,24 @@ keep that exclusion. An empty profile list, `"directoryFilters": []`, includes
 `node_modules`. The broker passes the effective list to gopls and applies the
 same list to the checkout inventory. An editor's own `directoryFilters` can
 narrow the backend's view, but cannot add an excluded directory back.
+
+Most projects need no list. The inventory also leaves out these directories,
+with any filters:
+
+- Directories whose names begin with a dot, such as `.claude` or `.cache`. The
+  Go command skips them in `./...` too.
+- Other checkouts below the selected one: linked Git worktrees, and clones or
+  submodules with their own `go.mod`.
+
+A hidden directory is still listed if a `//go:embed` pattern selects it, and
+both kinds are if a module of the workspace is inside. To list another one, add an
+inclusion that names it or something below it, for example
+`["-**/node_modules", "+.github"]`. An inclusion of its parent is not enough.
+A tool request for a file in a directory that is left out is refused with
+`permission_denied`, because goplsd would not notice when the file changes. Two
+cases are not detected: a package that is imported by a path with an element
+that begins with a dot, and other files of a package in such a directory that
+an editor has open.
 
 An explicit profile overrides captured service inputs. Its explicit target,
 workspace, build flags and analysis settings belong to the keeper. Verified Go
@@ -736,8 +875,9 @@ uses the full module listing. Both queries keep the same read-only guard.
 The managed runtime uses `fileWatcher: off`; the broker owns watch registrations
 and disk observation. Explicitly enabling gopls's server-side watcher is rejected
 by the qualified policy. See the reproduced lifecycle findings in the patch
-ledger. Parent contexts exclude discovered nested checkouts before initialization;
-a child remains independently selectable despite the parent's filters.
+ledger. Parent contexts exclude discovered nested checkouts before initialization,
+except those in hidden directories, which gopls skips itself. A child remains
+independently selectable despite the parent's filters.
 
 ## Freshness and edit proposals
 
@@ -823,6 +963,10 @@ paths. This makes aliases such as macOS `/var` and Windows short directory names
 select the same files as the keeper. Other arguments, native schemas and result
 content retain their native form.
 
+`go_call_hierarchy` follows calls between functions. It is part of the
+embedded engine, and the private backend does not have it. See
+[follow a call chain](ai-clients.md#follow-a-call-chain).
+
 Rename and diagnostics quick fixes return proposed edits. The broker never
 applies them and the keeper denies `workspace/applyEdit`. The whole proposal is
 validated against context edit roots, canonical paths, nested checkout exclusions
@@ -878,13 +1022,17 @@ retired as after any other disconnect.
 
 Inventory defaults are 100,000 files and 512 MiB of
 scanned data per context; the broker stores fingerprints, not all file contents.
-Directories excluded by `directoryFilters` are not scanned and do not count.
+Directories excluded by `directoryFilters`, hidden directories and nested
+checkouts are not scanned and do not count. A file over 1 MiB that cannot
+decide what the Go command loads, such as a built program or a video, counts as
+a file but not as bytes. The broker observes it by size and modification time.
 Use `goplsd serve --max-files N` and `--max-inventory-bytes N` to raise the
 limits for a foreground service with larger inventory requirements.
 `goplsd status --json` reports the effective byte limit under
 `manager.limits.maxInventoryBytes`. A context above either limit is refused
-with `resource_exhausted`, and the message names these settings. An editor
-receives it as the error response to `initialize`.
+with `resource_exhausted`. The message names these settings and up to three
+directories that use the most of the limit. A support bundle omits those
+names, except with `--include-paths`. An editor receives it as the error response to `initialize`.
 The `runtime` object of `status --json` describes the broker process's own Go
 runtime: the goroutine count, completed collections, the heap that the last
 collection marked live (`heapLiveBytes`), and the `runtime/metrics` memory
@@ -1003,7 +1151,9 @@ preflight used after keeper initialization, without starting a backend. It
 distinguishes an invalid SDK, an unavailable cache path, inputs absent from the
 selected offline module cache, a missing workspace checksum, and other package
 load failures. Each category has a fixed remediation; native stderr, source
-text, cache values and credentials stay private. The preflight lists packages
+text, cache values and credentials stay private. For a project that works with
+[missing dependencies](#work-with-a-project-that-has-missing-dependencies) it
+is healthy and lists them in `incomplete`. The preflight lists packages
 without compiling them, so it never runs cgo. When a selected package has cgo
 files, it also looks up the C compiler that `go env CC` names, using the
 profile's `PATH`, and reports a missing one as a package load failure
@@ -1012,7 +1162,8 @@ analysis. See [cgo compiler admission](cgo.md#compiler-admission) for the
 launcher lookup and remediation contract.
 
 `support --json` emits a local support bundle with project names and paths
-omitted by default; `--include-paths` explicitly includes them. Neither command
+omitted by default; `--include-paths` explicitly includes them, together with
+the packages and modules that did not load. Neither command
 uploads anything. Environment values, source text, credentials and arbitrary
 backend exception strings are excluded. Opaque IDs and fixed failure categories
 remain for correlation. Structured logs include generated request and client

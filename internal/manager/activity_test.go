@@ -2,10 +2,12 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,4 +105,19 @@ func TestProjectActivityIsBoundedAndIgnoresCancellation(t *testing.T) {
 	c.Assert(projects[0].ProjectID, qt.Equals, "project-0002")
 	c.Assert(canceled.lastFailure, qt.IsNil)
 	c.Assert(late.lastFailure.Code, qt.Equals, contract.CodeTimeout)
+}
+
+func TestStatusWithoutPathsOmitsDirectoryNames(t *testing.T) {
+	c := qt.New(t)
+	refused := contract.NewInventoryBudgetError(contract.Identity{}, []string{"private-name (90000 entries, 1 MiB)"}, nil).Data()
+	status := Status{
+		Contexts: []ContextStatus{{ContextID: "a", Failure: &refused, LastFailure: &refused}, {ContextID: "b"}},
+		Projects: []ProjectActivity{{ProjectID: "p", LastFailure: &refused}},
+	}
+	without, err := json.Marshal(status.WithoutPaths())
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(without), qt.Not(qt.Contains), "private-name")
+	c.Assert(strings.Count(string(without), "directoryFilters"), qt.Equals, 3)
+	// The status itself keeps them.
+	c.Assert(status.Contexts[0].Failure.Message, qt.Contains, "private-name")
 }

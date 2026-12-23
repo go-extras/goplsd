@@ -164,6 +164,7 @@ repository is already registered, apply the file with
 | `goplsd mcp --hybrid` | Agents that need indexed navigation and native tools over one saved-file connection | The shared index and a gopls session acquired on demand for the selected checkout and profile |
 | `goplsd mcp --multi` | One agent that works across several projects | Explicit context selection and [cross-project search](docs/search.md) |
 | `goplsd lsp` | Editors | A backend process; each editor keeps its own session and unsaved buffers |
+| `goplsd lsp --auto-project` | Agents that edit in several worktrees, for example [Claude Code](docs/ai-clients.md#go-errors-after-each-edit) | The same, with one connection to the sessions of all checkouts |
 | `goplsd daemon` | Running all of this as a login service | macOS LaunchAgent, Linux systemd user unit, Windows scheduled task |
 
 An agent sees saved files unless it explicitly attaches to one editor session

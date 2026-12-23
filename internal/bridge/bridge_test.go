@@ -41,6 +41,7 @@ type testRouter struct {
 	pinError     error
 	inactive     bool
 	attachError  error
+	otherBuilds  func(ctx context.Context, tool string, result *mcp.CallToolResult) (OtherBuilds, error)
 }
 
 func (r *testRouter) Attach(ctx context.Context, selection Selection, clientID string) (Binding, error) {
@@ -77,7 +78,10 @@ func (r *testRouter) attach(selection Selection, clientID string) (Binding, erro
 	}
 	return &testBinding{router: r, id: clientID, contextID: contextID, done: make(chan struct{})}, nil
 }
-func (*testRouter) Choices(context.Context) ([]Choice, error) {
+func (*testRouter) Choices(_ context.Context, path string) ([]Choice, error) {
+	if path != "" {
+		return []Choice{{ContextID: "context-b", Root: path}}, nil
+	}
 	return []Choice{{ContextID: "context-a", Root: "/a"}, {ContextID: "context-b", Root: "/b"}}, nil
 }
 
@@ -87,6 +91,13 @@ type testBinding struct {
 	contextID string
 	done      chan struct{}
 	closed    atomic.Bool
+}
+
+func (b *testBinding) OtherBuilds(ctx context.Context, _ manager.Metadata, tool string, _ json.RawMessage, result *mcp.CallToolResult) (OtherBuilds, error) {
+	if b.router.otherBuilds == nil {
+		return OtherBuilds{}, nil
+	}
+	return b.router.otherBuilds(ctx, tool, result)
 }
 
 func (b *testBinding) PinDelivery(ctx context.Context, _ manager.Metadata) (context.Context, func(), error) {
@@ -164,8 +175,20 @@ func connectClientTestWithLimits(t *testing.T, router *testRouter, selection Sel
 	prepare func(*Transport), requestTimeout, initializationTimeout time.Duration,
 ) (*mcp.ClientSession, func()) {
 	t.Helper()
+	return connectClientTestWithLookup(t, router, selection, nil, client, prepare, requestTimeout, initializationTimeout)
+}
+
+func connectClientTestWithLookup(t *testing.T, router Router, selection Selection, lookup <-chan Lookup, client *mcp.Client,
+	prepare func(*Transport), requestTimeout, initializationTimeout time.Duration,
+) (*mcp.ClientSession, func()) {
+	t.Helper()
 	c := qt.New(t)
+	// Resilient tests run on a fake clock, where minutes pass at once.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if selection.Resilient {
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), time.Hour)
+	}
 	left, right := net.Pipe()
 	serverTransport := NewTransport(left, nil)
 	if prepare != nil {
@@ -173,7 +196,7 @@ func connectClientTestWithLimits(t *testing.T, router *testRouter, selection Sel
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- RunWithLimits(ctx, serverTransport, router, selection, nil, requestTimeout, initializationTimeout)
+		done <- RunWithLookup(ctx, serverTransport, router, selection, lookup, nil, requestTimeout, initializationTimeout)
 	}()
 	var peer mcp.Transport = NewTransport(right, nil)
 	if selection.Resilient {
@@ -727,7 +750,8 @@ func TestTransportDeliveryPin(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var releases atomic.Int32
-			c.Assert(wire.pin(request, ctx, func() { releases.Add(1) }), qt.IsNil)
+			var delivered atomic.Bool
+			c.Assert(wire.pin(request, ctx, func(sent bool) { releases.Add(1); delivered.Store(sent) }), qt.IsNil)
 			written := make(chan error, 1)
 			go func() {
 				written <- wire.Write(t.Context(), &jsonrpc.Response{ID: incoming.ID, Result: json.RawMessage(`{"tools":[]}`)})
@@ -754,6 +778,7 @@ func TestTransportDeliveryPin(t *testing.T) {
 				c.Assert(<-written, qt.IsNil)
 			}
 			c.Assert(releases.Load(), qt.Equals, int32(1))
+			c.Assert(delivered.Load(), qt.Equals, !test.cancel)
 			c.Assert(wire.Close(), qt.IsNil)
 			c.Assert(releases.Load(), qt.Equals, int32(1))
 		})

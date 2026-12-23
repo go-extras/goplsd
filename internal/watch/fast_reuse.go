@@ -30,6 +30,7 @@ const (
 
 type reuseManifest struct {
 	scope        Options // Pin owns the maps and slices for this immutable observation.
+	filters      directoryFilters
 	subtrees     bool
 	headersReady bool // Every file digest covers exactly the bytes required by scope.
 	nodes        []reuseManifestNode
@@ -47,6 +48,7 @@ type reuseManifestNode struct {
 	path         string
 	base         string
 	alias        bool
+	notListed    bool
 	nameOffset   int32
 	directory    int32 // Dense directory index, or -1 for a regular file.
 	childStart   int32
@@ -81,6 +83,7 @@ func PrepareReuse(options Options, snapshot Snapshot) Snapshot {
 	}
 	paths := slices.Sorted(maps.Keys(snapshot.Entries))
 	snapshot.reuseTree = buildReuseManifest(options, snapshot, paths)
+	snapshot.notListed, snapshot.hidden = hiddenAndNotListed(snapshot.Entries, paths)
 	return snapshot
 }
 
@@ -92,7 +95,11 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		len(paths) < minimumParallelReuseEntries || len(paths) > math.MaxInt32 {
 		return nil
 	}
-	manifest := &reuseManifest{scope: options, subtrees: !parallelReuseLayout(options, snapshot),
+	filters, err := parseFilters(options.Filters)
+	if err != nil {
+		return nil
+	}
+	manifest := &reuseManifest{scope: options, filters: filters, subtrees: !parallelReuseLayout(options, snapshot),
 		headersReady: true, nodes: make([]reuseManifestNode, len(paths))}
 	indexByPath := make(map[string]int, len(paths))
 	lastChild := make([]int32, len(paths))
@@ -108,6 +115,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		name := filepath.Base(path)
 		_, linked := snapshot.goLinks[path]
 		manifest.nodes[index] = reuseManifestNode{path: path, base: base, directory: -1, alias: linked || snapshot.fileAliases.target(path) != "",
+			notListed:  entry.NotListed(),
 			nameOffset: int32(len(path) - len(name)), childStart: -1, firstChild: -1, nextSibling: -1} // #nosec G115 -- path length is bounded by the platform.
 		indexByPath[path] = index
 		if entry.Mode.IsDir() {
@@ -125,7 +133,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 				limit := options.compactGoHeaderLimit(path, snapshot.Entries)
 				manifest.headersReady = limit >= 0 && limit == entry.HeaderBytes
 			}
-			validated := entry.Size
+			validated := entry.chargedBytes()
 			if entry.HeaderBytes > 0 {
 				validated = int64(entry.HeaderBytes)
 			}
@@ -142,6 +150,11 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 			manifest.roots = append(manifest.roots, index)
 			continue
 		}
+		if manifest.nodes[parentIndex].notListed {
+			// A read root inside this directory is part of the snapshot, so
+			// the entry alone does not decide how to check what is below it.
+			return nil
+		}
 		if manifest.nodes[parentIndex].firstChild < 0 {
 			manifest.nodes[parentIndex].firstChild = int32(index) // #nosec G115 -- len(paths) was bounded by MaxInt32.
 		} else {
@@ -154,7 +167,7 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 		size := int32(1)
 		var bytes int64
 		if entry := snapshot.Entries[manifest.nodes[index].path]; entry.Mode.IsRegular() {
-			bytes = entry.Size
+			bytes = entry.chargedBytes()
 			if bytes < 0 || bytes > options.MaxBytes {
 				return nil
 			}
@@ -198,8 +211,26 @@ func buildReuseManifest(options Options, snapshot Snapshot, paths []string) *reu
 	return manifest
 }
 
+// skips reports whether the ordinary walk passes over a name in a listed
+// directory: an installed node_modules that a filter excludes, or an excluded
+// worktree. A proof asks this only about names without an entry, so a tree with
+// such directories is as cheap to prove as one without them.
+func (tree *reuseManifest) skips(directory int, name string) bool {
+	path := filepath.Join(tree.nodes[directory].path, name)
+	if excludedRoot(tree.scope, path) {
+		return true
+	}
+	include, descend := tree.filters.selects(tree.scope, path)
+	return !include && !descend
+}
+
+// skippable limits the names in one directory for which skips can hold.
+func (tree *reuseManifest) skippable() int {
+	return len(tree.filters.ordered) + len(tree.scope.ExcludedRoots) + len(tree.scope.excludedPhysical)
+}
+
 func parallelReuseLayout(options Options, snapshot Snapshot) bool {
-	return parallelReuseSupported() && !snapshot.HasAliases && len(options.ExcludedRoots) == 0 && options.unfilteredProofs()
+	return parallelReuseSupported() && !snapshot.HasAliases && options.unfilteredProofs()
 }
 
 // The scanner can prove unchanged subtrees alongside aliases in an unfiltered
@@ -208,13 +239,13 @@ func parallelReuseLayout(options Options, snapshot Snapshot) bool {
 // the included paths.
 func bulkSubtreeLayout(options Options, snapshot Snapshot) bool {
 	if runtime.GOOS == "linux" {
-		// A literal exclusion such as node_modules is safe here. If that
-		// name occurs, the listing differs and the ordinary walk applies
-		// the filter. Keep shallow scopes and complex filters out.
-		return snapshot.HasAliases && options.unfilteredProofs() && len(options.ExcludedRoots) == 0 &&
+		// A literal exclusion such as node_modules is safe here, because
+		// the proof skips that name. Keep shallow scopes and complex
+		// filters out.
+		return snapshot.HasAliases && options.unfilteredProofs() &&
 			len(options.ShallowRoots) == 0 && len(options.GoCandidates) == 0 && options.goHeaders == nil
 	}
-	if !supportsShallowBulk || len(options.ExcludedRoots) != 0 {
+	if !supportsShallowBulk {
 		return false
 	}
 	if options.unfilteredProofs() {
@@ -379,6 +410,9 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, root
 	if !manifest.headersReady || !sameGoHeaders(options.goHeaders, manifest.scope.goHeaders) {
 		return Snapshot{}, false, nil
 	}
+	if !checkoutsStillNested(options, previous) {
+		return Snapshot{}, false, nil
+	}
 	procs := runtime.GOMAXPROCS(0)
 	frontier, prefixes := reuseFrontier(manifest, rootWorkers > 0, procs)
 	if !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) {
@@ -433,7 +467,8 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, root
 		return Snapshot{}, false, failure(contextCode(err), err)
 	}
 	if changed.Load() || !validateReusePrefixes(ctx, options, manifest, previous.Entries, prefixes) ||
-		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) {
+		!shallow.validate(ctx, options) || !validateReuseExplicit(ctx, options, previous.Entries) ||
+		!checkoutsStillNested(options, previous) {
 		return Snapshot{}, false, nil
 	}
 	// Every fingerprint in the previous revision has just been matched against
@@ -480,6 +515,8 @@ func reuseSnapshot(ctx context.Context, options Options, previous Snapshot, root
 		ReusedBytes: manifest.reusedBytes,
 		Roots:       roots,
 		reuseTree:   manifest,
+		notListed:   previous.notListed,
+		hidden:      previous.hidden,
 	}, true, nil
 }
 
@@ -499,6 +536,9 @@ func (c *reuseParentCache) validateNode(ctx context.Context, parent *os.Root, en
 	info, err := parent.Lstat(name)
 	if err != nil || info.Mode() != entry.Mode {
 		return false
+	}
+	if node.notListed {
+		return true
 	}
 	if entry.Mode.IsDir() {
 		directory, opened, err := safefs.OpenDirectory(parent, name)
@@ -536,7 +576,7 @@ func (c *reuseParentCache) validateFile(ctx context.Context, parent *os.Root, na
 	if info.Size() != entry.Size || !info.ModTime().Equal(entry.Modified) {
 		return false
 	}
-	if c.stableFile(info.ModTime()) {
+	if entry.NotRead() || c.stableFile(info.ModTime()) {
 		return true
 	}
 	var digest [sha256.Size]byte
@@ -610,22 +650,23 @@ func validateReuseDirectory(ctx context.Context, directory *os.Root, opened fs.F
 			return err
 		}
 		if name != ".git" {
-			if len(names) == int(node.childCount) {
+			if len(names) == int(node.childCount)+manifest.skippable() {
 				return fs.ErrInvalid
 			}
 			names = append(names, name)
 		}
 		return nil
-	}); err != nil || len(names) != int(node.childCount) || ctx.Err() != nil {
+	}); err != nil || len(names) < int(node.childCount) || ctx.Err() != nil {
 		return false
 	}
 	slices.Sort(names)
 	child := node.firstChild
 	for _, name := range names {
-		if child < 0 || filepath.Base(manifest.nodes[child].path) != name {
+		if child >= 0 && filepath.Base(manifest.nodes[child].path) == name {
+			child = manifest.nodes[child].nextSibling
+		} else if !manifest.skips(index, name) {
 			return false
 		}
-		child = manifest.nodes[child].nextSibling
 	}
 	return child < 0
 }

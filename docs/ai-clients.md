@@ -105,14 +105,19 @@ startup_timeout_sec = 120
 tool_timeout_sec = 120
 ```
 
-Check `codex mcp list` and open `/mcp` in a new CLI session. The timeouts
-give cold starts more room. They cannot repair a missing dependency.
+Check `codex mcp list` and open `/mcp` in a new CLI session. With
+`--resilient` the connection does not wait for the project, so the default
+startup timeout is enough. The longer values help other modes.
 
 ### Claude Code
 
 Check `claude mcp list` for scope conflicts. For a new [user-scoped entry](https://code.claude.com/docs/en/mcp),
 run this after removing the old entry. Keep the separator before the
-executable. Use `/mcp` in a fresh session to check it.
+executable. Use `/mcp` in a fresh session to check it. The connection is ready
+at once. While a large project loads for the first time, questions about names,
+packages and files get a partial answer from the source files. For other
+questions the answer can be that the project is still loading, and the agent
+then repeats the call.
 
 ```sh
 claude mcp add --transport stdio --scope user gopls -- /absolute/path/to/goplsd mcp --auto-project --multi --resilient
@@ -120,6 +125,33 @@ claude mcp add --transport stdio --scope user gopls -- /absolute/path/to/goplsd 
 
 For an existing project-scoped `.mcp.json`, edit the JSON entry below
 instead. Keep personal absolute paths out of shared configuration.
+
+#### Go errors after each edit
+
+Claude Code can show an agent the compiler errors that its edits cause. It
+starts one language server per session and sends it every Go file that the
+agent edits, also in other worktrees. gopls checks only the checkout where
+the session started. `goplsd lsp --auto-project` checks each file in its own
+checkout.
+
+Install the plugin from this repository. It runs `goplsd` from `PATH`, so check
+`command -v goplsd` first. If the plugin `gopls-lsp` is enabled, disable it.
+Two servers for `.go` files would report every error twice.
+
+```sh
+claude plugin marketplace add go-extras/goplsd
+claude plugin install goplsd-lsp@goplsd
+claude plugin disable gopls-lsp@claude-plugins-official
+```
+
+Start a new session. The first edit opens the checkout, and its errors come
+after the project is loaded. Later errors come within a second or two and
+appear with the agent's next step. The agent also sees errors in files that
+it did not touch, for example in the callers of a changed function.
+
+If a project cannot be checked, the edited file shows one warning with the
+reason. A missing warning means that the project is checked. The plugin works
+next to the MCP server and does not replace it.
 
 ### Clients with mcpServers
 
@@ -282,7 +314,8 @@ args = ["mcp", "--auto-project", "--multi", "--resilient"]
    can have the same module name.
 3. Start a second session in a different checkout. Its default must point
    at that checkout. To query it from the first session, call
-   `goplsd_contexts` with `{}` and pass the chosen ID to `goplsd_dispatch`.
+   `goplsd_contexts` with `{"path": "/absolute/path/to/checkout"}` and pass
+   the ID to `goplsd_dispatch`. With `{}` the tool lists all projects.
    Use the following tool arguments, replacing the ID with the live value.
 
 ```json
@@ -304,18 +337,78 @@ configuration during migration. To work with unsaved edits, follow the
 [editor integration guide](editors.md) for a separate `goplsd lsp` connection
 and an explicit `--editor-session` handle.
 
+## Follow a call chain
+
+`go_call_hierarchy` answers questions about callers, callees and the way from
+one function to another. It takes names, so the agent does not have to find a
+position or read the files between the two functions. This request asks how
+`main` reaches a method:
+
+```json
+{
+  "name": "go_call_hierarchy",
+  "arguments": {"from": "main.main", "symbol": "engine.Engine.Process"}
+}
+```
+
+```text
+main.main, declared at main.go:8
+  main.go:9 calls main.newCommand
+  main.go:17 passes main.run as a value
+  main.go:22 calls (*engine.Manager).Start
+  engine/engine.go:19 passes (*engine.Manager).handle as a value
+  engine/engine.go:24 calls (*engine.Engine).Process [in a goroutine]
+```
+
+The first path is the most direct one. Up to two more take other ways where
+they exist. Without `from` the tool prints a tree of callers. Add
+`"direction": "callees"` for the functions that a function calls, and `depth`
+for more levels.
+
+Two kinds of steps are less certain than a call, and the answer marks both. A
+function that is passed as a value runs when the receiver calls it. A call
+through an interface can run any implementation, and the answer lists the known
+ones. The tool leaves out test files unless `include_tests` is set. It does not
+follow calls in files that the build configuration excludes. For a question
+about callers, a `--resilient` connection
+[lists such files](runtime.md#files-that-the-build-leaves-out) that mention the
+name. The tool does not follow a method that only code of another module calls,
+such as `ServeHTTP` of a handler, but it names the interface. An answer that
+reaches a limit says that it is cut.
+
+`go_symbol_references` names the function or method around each reference.
+`go_diagnostics` counts lines and columns from one, as the Go command does.
+
+## Arguments of the tools
+
+A file argument can be an absolute path, a `file://` URI or a path relative to
+the root of the Go project. `go_package_api` needs import paths. In
+`go_symbol_references` and `go_rename_symbol`, write a method as `Type.Method`,
+and a symbol of another package as the given file does, such as `json.Decoder`.
+
+On a `--resilient` connection, an answer without a result gives the reason: the
+file does not exist or belongs to no package, the argument is a directory, or
+the package has a symbol with a similar name. That connection does not list
+`go_vulncheck`, because goplsd always refuses it. Run `govulncheck ./...` in a
+shell.
+
 ## Troubleshooting
 
 | Symptom | Check or action |
 | --- | --- |
 | Failed, zero tools, or `Transport closed` | Run `goplsd status --json` on the client host. Check the absolute binary path, matching versions and client stderr. If the service is installed but stopped, run `goplsd daemon start`. Check that the host supports local stdio and MCP `2025-11-25`. |
-| The first connection times out | Try the offline arguments first. Public preparation can take a minute before the MCP handshake begins. Allow time for both phases in the client's startup timeout. |
+| The first connection times out | Add `--multi --resilient`. The connection then starts before the project is loaded. Without `--resilient`, allow time for the load, and for up to a minute of public preparation, in the client's startup timeout. |
+| `loading`, or a `not_ready` error from a Go tool | The project is not ready yet. Repeat the call. `goplsd_workspace_status` shows the stage and the elapsed time. |
+| An answer begins with `PARTIAL ANSWER` | The project is not loaded, and the answer comes from its source files. The text says what can be missing. Repeat the call later for the complete answer, or repair the reason that the text gives. |
+| A symbol is only found in "files that the build … leaves out" | The file is for another platform or needs a build tag. The text gives the setting. Add a [profile](runtime.md#profiles-and-dependency-scope) with it for answers with type information. |
+| "The goplsd service is restarting or stopped" | The connection waits for the service. Repeat the call. If it lasts, run `goplsd status --json` and `goplsd daemon start`. You do not have to reconnect. |
 | Go works in a terminal but the login service stalls | Run `/absolute/path/to/go env GOCACHE GOMODCACHE`. Check that the service can read and write those directories. On macOS, access to a removable volume can require separate approval for `goplsd`. |
 | Connected to the wrong module | Stop using the selection for edits. Check for duplicate entries, a fixed `cwd`, a wrapper with `cd` or an explicit `--root`. Reconnect in the intended checkout and verify the root. |
 | `inactive` | No default was selected. Start in the module, set an explicit root, or dispatch by context ID. |
 | `degraded` | Read `failure.code` and `nextStep`. Run `goplsd doctor --root /absolute/path/to/repo --json` with the same profile. Other projects remain available through explicit dispatch. |
 | Missing inputs or `workspace_checksum_missing` | Check the selected Go SDK and cache, private module settings and the project's approved dependency setup. With `--prepare-public`, look in the client's server logs for the module and version the proxy could not supply. A retry stays offline. Reconnect for opt-in public preparation. Keep checksum verification enabled. |
-| Only broker tools after repair | Call `goplsd_workspace_status` with `{"retry":true}`. If the state is `attached` and the client cached its tool list, refresh it or use `goplsd_dispatch`. |
+| Answers start with `Incomplete project` | Some packages have an unresolved import or a broken file. The rest works. The note names the import and a command that can repair it. Later answers say when all packages are loaded. |
+| A Go tool still reports the old problem after a repair | Repeat the call after 10 seconds, or call `goplsd_workspace_status` with `{"retry":true}`. |
 | Only index tools | Check for `--indexed`. Use the command in this guide for the ordinary Go tool set. |
 
 For a support report, run `goplsd support --json` and review it locally

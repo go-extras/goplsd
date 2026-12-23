@@ -262,7 +262,7 @@ func (f Fingerprint) MatchesSavedRead(info fs.FileInfo, content []byte, now time
 		}
 		content = content[:f.HeaderBytes]
 	}
-	return sha256.Sum256(content) == f.Digest
+	return f.MatchesContent(content)
 }
 
 const reuseIdentitySize = sha256.Size / 2
@@ -283,6 +283,8 @@ type Snapshot struct {
 	goLinks     map[string]string // Loader link to its sibling directory, or an empty target when unproven.
 	fileAliases *observedFileAliases
 	reuseTree   *reuseManifest
+	notListed   []string // Sorted directories without a listing.
+	hidden      []string // Sorted hidden directories with a listing.
 }
 
 // RootIdentity is an in-memory observation used by proposal validation. It is
@@ -324,6 +326,22 @@ func URIPath(value string) (string, error) {
 		return "", failure(contract.CodeInvalidConfiguration, nil)
 	}
 	return filepath.Clean(path), nil
+}
+
+// ArgumentPath returns the path that an argument of a tool names. An agent can
+// give a file URI, and a relative path counts from root. The result still needs
+// the checks of a path from outside.
+func ArgumentPath(root, value string) string {
+	if strings.HasPrefix(value, "file://") {
+		if path, err := URIPath(value); err == nil {
+			return path
+		}
+		return value
+	}
+	if value == "" || root == "" || filepath.IsAbs(value) {
+		return value
+	}
+	return filepath.Join(root, value)
 }
 
 // Within compares path components, never string prefixes. Inputs must already
@@ -377,18 +395,24 @@ func validateOptions(o Options) error {
 	return nil
 }
 
+// excludedRoot runs for every path of a scan, and a repository can have dozens
+// of worktrees. Comparing cleaned names is much cheaper than Within.
 func excludedRoot(o Options, path string) bool {
-	for _, root := range o.ExcludedRoots {
-		if Within(root, path) {
-			return true
-		}
+	if len(o.ExcludedRoots)+len(o.excludedPhysical) == 0 {
+		return false
 	}
-	for _, root := range o.excludedPhysical {
-		if Within(root, path) {
-			return true
-		}
+	path = comparableDirectory(path)
+	below := func(root string) bool { return strings.HasPrefix(path, comparableDirectory(root)) }
+	return slices.ContainsFunc(o.ExcludedRoots, below) || slices.ContainsFunc(o.excludedPhysical, below)
+}
+
+// comparableDirectory ends with a separator, so that "a" is no prefix of "ab".
+func comparableDirectory(path string) string {
+	path = filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		path = strings.ToLower(path)
 	}
-	return false
+	return strings.TrimSuffix(path, string(filepath.Separator)) + string(filepath.Separator)
 }
 
 type directoryFilter struct {
@@ -481,9 +505,8 @@ func excludedName(filter string) (string, bool) {
 // unfilteredProofs reports whether a proof against an earlier inventory of
 // this scope may run as in an unfiltered scope. That holds when every filter
 // excludes a literal name at any depth. The earlier inventory then has no path
-// with such a name below the filter root. A proof that finds one in a listing
-// fails, and the ordinary walk applies the filters. Without such a directory,
-// as in most Go checkouts, the inventory equals the unfiltered one.
+// with such a name below the filter root, and a proof that finds one in a
+// listing skips it; see reuseManifest.skips.
 func (o Options) unfilteredProofs() bool {
 	return !slices.ContainsFunc(o.Filters, func(filter string) bool {
 		_, ok := excludedName(filter)
@@ -524,6 +547,18 @@ func filterByNames(filters []directoryFilter, relative string) (excluded, ok boo
 		}
 	}
 	return false, true
+}
+
+// selects applies the directory filters of a scope to one path.
+func (s directoryFilters) selects(options Options, logical string) (include, descend bool) {
+	if len(s.ordered) == 0 {
+		return true, true
+	}
+	roots := options.Roots
+	if options.FilterRoot != "" {
+		roots = []string{options.FilterRoot}
+	}
+	return filterPath(roots, s, logical)
 }
 
 // Exclusions prune subtrees unless a later inclusion may select a descendant.
@@ -583,6 +618,14 @@ func filterPath(roots []string, set directoryFilters, path string) (include, des
 	return include, include
 }
 
+// names reports whether an inclusion selects a directory by its own path or
+// selects something below it. An inclusion of a parent does not count.
+func (s directoryFilters) names(relative string) bool {
+	return slices.ContainsFunc(s.ordered, func(filter directoryFilter) bool {
+		return filter.include && (filter.expression.MatchString(relative) || strings.HasPrefix(filter.pattern, relative+"/"))
+	})
+}
+
 func Diff(before, after Snapshot) []Event {
 	events := make([]Event, 0)
 	for path, now := range after.Entries {
@@ -616,9 +659,11 @@ func failure(code contract.Code, cause error) error {
 	return contract.NewError(code, contract.Identity{}, cause)
 }
 
+var errOverBudget = errors.New("the inventory exceeds its budget")
+
 // budgetFailure reports an inventory above MaxFiles or MaxBytes.
 func budgetFailure(cause error) error {
-	return contract.NewInventoryBudgetError(contract.Identity{}, cause)
+	return contract.NewInventoryBudgetError(contract.Identity{}, nil, errors.Join(errOverBudget, cause))
 }
 
 func contextCode(err error) contract.Code {

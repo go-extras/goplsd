@@ -31,7 +31,8 @@ const (
 )
 
 // NativeAudit is the complete v0.24.0 semantic tool surface, including optional
-// tools. A new tool requires a new audit rather than inheriting permission.
+// tools, and the tools that only the embedded core has. A new tool requires a
+// new audit rather than inheriting permission.
 // The returned map is a copy so callers cannot change the policy.
 func NativeAudit() map[string]Effect {
 	return map[string]Effect{
@@ -41,6 +42,8 @@ func NativeAudit() map[string]Effect {
 		"go_file_metadata": ReadOnly, "go_references": ReadOnly,
 		"go_diagnostics": ProposalOnly, "go_file_diagnostics": ProposalOnly,
 		"go_rename_symbol": ProposalOnly, "go_vulncheck": DeniedSubprocess,
+		// Only in the embedded core.
+		"go_call_hierarchy": ReadOnly,
 	}
 }
 
@@ -50,7 +53,7 @@ func Classify(name string) (Effect, error) {
 		return "", contract.NewError(contract.CodeUnsupportedBackend, contract.Identity{}, nil)
 	}
 	if effect == DeniedSubprocess {
-		return effect, contract.NewError(contract.CodePermissionDenied, contract.Identity{}, nil)
+		return effect, contract.NewScanRefusedError()
 	}
 	return effect, nil
 }
@@ -60,6 +63,7 @@ type Policy struct {
 	ProfileKey    string
 	OriginClient  string
 	DiskRevision  string
+	Root          string // Relative paths in arguments count from here.
 	ReadRoots     []string
 	EditRoots     []string
 	ExcludedRoots []string
@@ -186,7 +190,7 @@ func (v *validator) target(path string, edit bool) (string, error) {
 		resolved, allowed = link.path, true
 	}
 	if !allowed {
-		return "", v.failure(contract.CodePermissionDenied, nil)
+		return "", contract.NewOutsideProjectError(v.policy.Identity, nil)
 	}
 	for _, excluded := range v.policy.ExcludedRoots {
 		physical, err := canonical(excluded)
@@ -196,10 +200,70 @@ func (v *validator) target(path string, edit bool) (string, error) {
 		// Check the original ancestry too: an excluded checkout can contain a
 		// symlink back into the selected root, including through an outer alias.
 		if watch.Within(excluded, path) || withinPhysical(physical, path) || withinPhysical(physical, resolved) {
-			return "", v.failure(contract.CodePermissionDenied, nil)
+			return "", contract.NewNotListedError(v.policy.Identity, nil)
 		}
 	}
+	if err := v.sameCheckout(path, resolved, roots); err != nil {
+		return "", err
+	}
 	return resolved, nil
+}
+
+// sameCheckout refuses a path in a linked worktree below the checkout. Coding
+// agents add and remove such worktrees all the time. Those in a hidden
+// directory are not among the excluded roots, so that they do not replace the
+// context of the checkout around them.
+func (v *validator) sameCheckout(path, resolved string, roots []string) error {
+	if entry, observed := v.observedFile(path, resolved); observed && !entry.NotListed() {
+		return nil
+	}
+	var stops []os.FileInfo
+	for _, root := range roots {
+		info, err := os.Stat(root)
+		if err != nil {
+			return v.failure(contract.CodeUnavailableRoot, err)
+		}
+		stops = append(stops, info)
+	}
+	// The original ancestry counts too, as for an excluded root.
+	for _, start := range slices.Compact([]string{resolved, filepath.Clean(path)}) {
+		for directory := start; ; directory = filepath.Dir(directory) {
+			if info, err := os.Stat(directory); err == nil && slices.ContainsFunc(stops, func(stop os.FileInfo) bool { return os.SameFile(stop, info) }) ||
+				filepath.Dir(directory) == directory {
+				break
+			}
+			linked, err := watch.LinkedWorktree(directory)
+			if err != nil {
+				return v.failure(contract.CodePermissionDenied, err)
+			}
+			if linked {
+				return contract.NewNotListedError(v.policy.Identity, nil)
+			}
+		}
+	}
+	return nil
+}
+
+// listed refuses a path in a directory that the inventory leaves out. The
+// inventory can still hold the path under another name, through a link.
+func (v *validator) listed(path, resolved string) error {
+	if entry, observed := v.observedFile(path, resolved); observed && !entry.NotListed() {
+		return nil
+	}
+	names := []string{filepath.Clean(path), resolved}
+	for _, root := range v.policy.ReadRoots {
+		physical, ok := v.capturedRoot(root)
+		if !ok || !watch.Within(physical, resolved) {
+			continue
+		}
+		if relative, err := filepath.Rel(physical, resolved); err == nil {
+			names = append(names, filepath.Join(root, relative))
+		}
+	}
+	if slices.ContainsFunc(names, v.policy.Snapshot.LeavesOut) {
+		return contract.NewNotListedError(v.policy.Identity, nil)
+	}
+	return nil
 }
 
 // linkedFile is an inventoried link whose target lies outside the read roots.
@@ -382,6 +446,9 @@ func (v *validator) diskFile(ctx context.Context, path string, mayBeMissing, nam
 			return nil, v.failure(contract.CodeResourceExhausted, nil)
 		}
 	}
+	if err := v.listed(path, resolved); err != nil {
+		return nil, err
+	}
 	expected, exists := v.observedFile(path, resolved)
 	root, name, err := v.openRoot(resolved)
 	if err != nil {
@@ -406,7 +473,7 @@ func (v *validator) diskFile(ctx context.Context, path string, mayBeMissing, nam
 		return nil, v.failure(contract.CodeNotReady, nil)
 	}
 	digest := sha256.Sum256(content)
-	if digest != expected.Digest || after.Size() != expected.Size || !after.ModTime().Equal(expected.Modified) {
+	if !expected.MatchesContent(content) || after.Size() != expected.Size || !after.ModTime().Equal(expected.Modified) {
 		return nil, v.failure(contract.CodeNotReady, nil)
 	}
 	v.preconditions[uri] = Precondition{URI: uri, Exists: true, SHA256: hex.EncodeToString(digest[:])}

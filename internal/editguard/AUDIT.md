@@ -10,9 +10,15 @@ tool in `internal/mcp/mcp.go:addToolByName`; unknown tools fail closed.
 | Workspace, package API, search, references, file/context/metadata queries | Read | Corresponding `internal/mcp` handlers inspect snapshots and package metadata. |
 | `go_rename_symbol` | Validate proposal | `rename_symbol.go` calls `golang.Rename`, then `writeUnifiedDiff`. It returns text and does not apply the changes. |
 | `go_diagnostics`, `go_file_diagnostics` | Validate proposal | `file_diagnostics.go:summarizeDiagnostics` embeds quick-fix unified diffs. It requests `CodeAction` but never runs a returned command. |
-| `go_vulncheck` | Explicit denial, catalog entry retained | `internal/vulncheck/scan/command.go:RunGovulncheck` executes a child gopls with package/directory selectors and unbounded upstream log/result buffers. A bounded, independently authorized subprocess capability is outside this implementation. |
+| `go_vulncheck` | Explicit denial. The native catalog keeps the entry, and a `--resilient` connection leaves it out | `internal/vulncheck/scan/command.go:RunGovulncheck` executes a child gopls with package/directory selectors and unbounded upstream log/result buffers. A bounded, independently authorized subprocess capability is outside this implementation. |
 | LSP `workspace/applyEdit` | Denied by keeper | Native sessions have no write capability. |
 | LSP `workspace/executeCommand` | Not exposed to native MCP clients | No audited native handler forwards an arbitrary execute command. |
+
+The embedded core adds `go_call_hierarchy`. It is classified as Read:
+`internal/mcp/call_hierarchy.go` in the fork runs reference, implementation and
+symbol queries on one snapshot and returns text. It starts no process and
+proposes no edit. Its `file` and `from_file` arguments pass the same scope check
+as the other file selectors.
 
 Unified diff text remains byte-for-byte native text. Validation covers all file
 headers, including create/delete/rename pairs; paths inside hunks are ordinary

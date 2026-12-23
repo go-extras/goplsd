@@ -8,6 +8,7 @@ import (
 	"go/version"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -182,7 +183,7 @@ func (r *Resolver) Revalidate(ctx context.Context, p project.Project, previous C
 	resolve := r.Resolve
 	if previous.indexedWorkspace {
 		resolve = r.ResolveIndexed
-	} else if previous.sessionInputs {
+	} else if previous.session {
 		resolve = r.ResolveSession
 	}
 	resolved, err := resolve(ctx, p, previous.Root, previous.Profile.Name, backend)
@@ -217,10 +218,11 @@ func (e *resolutionEvidence) matches(ctx context.Context, p project.Project, pre
 	if selected == nil || !selected.Available || selected.ID != previous.Checkout.ID || selected.Generation != previous.Checkout.Generation {
 		return false
 	}
-	for _, checkout := range checkouts {
-		if checkout.ID != selected.ID && checkout.Root != selected.Root && Contains(selected.Root, checkout.Root) {
+	var filters []string
+	if raw := previous.Profile.Settings["directoryFilters"]; raw != nil {
+		if err := json.Unmarshal(raw, &filters); err != nil {
 			return false
 		}
 	}
-	return ctx.Err() == nil
+	return slices.Equal(previous.exclusions(checkouts, filters), previous.ExcludedRoots) && ctx.Err() == nil
 }

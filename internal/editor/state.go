@@ -611,7 +611,7 @@ func (s *session) editorPath(path string) string {
 }
 
 func (s *session) policy(snapshot watch.Snapshot, client string) editguard.Policy {
-	return editguard.Policy{Identity: s.identity(), ProfileKey: s.spec.ProfileKey, OriginClient: client, DiskRevision: snapshot.Revision, ReadRoots: s.spec.ReadRoots, EditRoots: s.spec.EditRoots, ExcludedRoots: s.spec.ExcludedRoots, Snapshot: snapshot, MaxBytes: s.registry.limits.MaxResultBytes, MaxFiles: s.registry.limits.MaxFiles}
+	return editguard.Policy{Identity: s.identity(), ProfileKey: s.spec.ProfileKey, OriginClient: client, DiskRevision: snapshot.Revision, Root: s.spec.Root, ReadRoots: s.spec.ReadRoots, EditRoots: s.spec.EditRoots, ExcludedRoots: s.spec.ExcludedRoots, Snapshot: snapshot, MaxBytes: s.registry.limits.MaxResultBytes, MaxFiles: s.registry.limits.MaxFiles}
 }
 func (s *session) validateApply(raw json.RawMessage) error {
 	var params struct {

@@ -1,0 +1,158 @@
+// Package sourceview answers a few questions about a Go workspace from the
+// text of its source files. It has no type information, so its answers are
+// always partial. goplsd uses them until a project is loaded.
+package sourceview
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"go/build"
+	"io"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/go-extras/goplsd/internal/watch"
+)
+
+// ErrNoAnswer reports a question that needs the loaded project, for example
+// one about a package that is not in the workspace.
+var ErrNoAnswer = errors.New("the source files do not answer this question")
+
+// Module is a main module of the workspace.
+type Module struct {
+	Path      string
+	Directory string
+	GoMod     string
+}
+
+// View selects the source of one build.
+type View struct {
+	Root          string
+	WorkspaceFile string // The go.work file, if any.
+	Modules       []Module
+	Build         build.Context // Only the target, tags and releases are used.
+	Filters       []string
+	ExcludedRoots []string
+	MaxFiles      int
+}
+
+// Answer is a partial answer. CanMiss names what the complete answer can
+// contain in addition. It is a fixed text without any content of the project.
+type Answer struct {
+	Text    string
+	CanMiss string
+}
+
+type question func(*View, context.Context, json.RawMessage) (Answer, error)
+
+var questions = map[string]question{
+	"go_workspace":    (*View).workspace,
+	"go_search":       (*View).search,
+	"go_package_api":  (*View).packageAPI,
+	"go_file_context": (*View).fileContext,
+}
+
+// Tools returns the names of the Go tools with a useful partial answer. A list
+// of references or diagnostics that can be incomplete would mislead its
+// reader, and an edit must never depend on one.
+func Tools() []string {
+	names := make([]string, 0, len(questions))
+	for name := range questions {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Call answers one tool call.
+func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage) (Answer, error) {
+	ask := questions[tool]
+	if ask == nil {
+		return Answer{}, ErrNoAnswer
+	}
+	if len(arguments) == 0 {
+		arguments = json.RawMessage("{}")
+	}
+	return ask(v, ctx, arguments)
+}
+
+func (v *View) files(ctx context.Context) (*watch.GoTree, error) {
+	options := watch.Options{FilterRoot: v.Root, Filters: v.Filters, ExcludedRoots: v.ExcludedRoots, MaxFiles: v.MaxFiles}
+	for _, module := range v.Modules {
+		options.Roots = append(options.Roots, module.Directory)
+	}
+	return watch.ListGoFiles(ctx, options)
+}
+
+// importPath returns the path of the package in a directory of the workspace.
+func (v *View) importPath(directory string) (string, bool) {
+	module, ok := v.module(directory)
+	if !ok {
+		return "", false
+	}
+	relative, err := filepath.Rel(module.Directory, directory)
+	if err != nil {
+		return "", false
+	}
+	return path.Join(module.Path, filepath.ToSlash(relative)), true
+}
+
+// module returns the innermost module of the workspace around a directory.
+func (v *View) module(directory string) (Module, bool) {
+	best := -1
+	for i, module := range v.Modules {
+		if watch.Within(module.Directory, directory) && (best < 0 || len(module.Directory) > len(v.Modules[best].Directory)) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return Module{}, false
+	}
+	return v.Modules[best], true
+}
+
+// selected reports whether the build constraints of a file select it, by name
+// and by content.
+func (v *View) selected(file string, content []byte) bool {
+	target := v.Build
+	target.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(content)), nil }
+	match, err := target.MatchFile(filepath.Dir(file), filepath.Base(file))
+	return err == nil && match
+}
+
+// each reads files in parallel. A file that disappears or changes during the
+// read is skipped: the reader asked for the current state, not for a snapshot.
+func each(ctx context.Context, files []watch.GoFile, visit func(watch.GoFile, []byte)) error {
+	// The project is loading at the same time and needs the other half.
+	workers := min(max(1, runtime.GOMAXPROCS(0)/2), 8)
+	next := make(chan watch.GoFile)
+	var group sync.WaitGroup
+	for range workers {
+		group.Go(func() {
+			for file := range next {
+				if content, err := file.Read(ctx); err == nil {
+					visit(file, content)
+				}
+			}
+		})
+	}
+	for _, file := range files {
+		select {
+		case next <- file:
+			continue
+		case <-ctx.Done():
+		}
+		break
+	}
+	close(next)
+	group.Wait()
+	return ctx.Err()
+}
+
+func isTest(file string) bool { return strings.HasSuffix(file, "_test.go") }

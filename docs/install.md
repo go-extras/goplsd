@@ -183,6 +183,16 @@ a LaunchAgent into `~/Library/LaunchAgents`; non-login definitions live in the
 private installation directory. A GUI launchd domain must exist to start a
 LaunchAgent. No root LaunchDaemon is installed.
 
+The service runs with the priority of an ordinary program, because an agent
+or an editor waits for its answers. On macOS the definition sets
+`ProcessType` to `Interactive`. The launchd default throttles CPU and disk
+access, and a first load can take minutes on a busy machine. On Windows the
+task has priority 5 instead of the default 7, which is below normal.
+An installation from an older version gets this with the next `daemon update`.
+Run the update with the new program itself. An older program that installs it
+through `--executable` keeps the old definition, and a later update to the same
+files does not change it.
+
 Linux requires an available systemd user manager for `daemon` start/stop. A
 desktop logout may stop that manager; SSH and lingering behavior follow the
 host's existing configuration. macOS LaunchAgents are scoped to GUI login. A
@@ -301,9 +311,12 @@ changes are retained and reported. An unknown future journal/installation schema
 is not rewritten. At most 32 immutable versions are retained; a clean uninstall
 and reinstall preserves the project registry and resets installer history.
 
-No semantic request is replayed automatically through an update. Editor clients
-must reconnect and reinitialize their own unsaved state; attached agent handles
-expire with the owning sessions. A mounted project that disappears becomes
+An MCP connection with `--resilient`
+[outlives the update](runtime.md#keep-the-connection-open-during-a-restart) and
+repeats its unanswered calls, which read saved files only. A connection that
+an older `goplsd mcp` started, from before this feature, ends with the update.
+Reconnect it once in the client. No other request is replayed. Editor clients must reconnect and reinitialize their own unsaved
+state; attached agent handles expire with the owning sessions. A mounted project that disappears becomes
 unavailable and must be revalidated before use. Suspend/resume and external disk
 changes use the same freshness/recovery contract as foreground mode.
 

@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # The native catalog captured from the pinned backend, and the Go source that
 # names the tools a hybrid profile admits by default.
 NATIVE_CATALOG = ROOT / "internal/service/hybrid_catalog.json"
+# The tools that only the embedded engine has. All of them are on by default.
+ENGINE_CATALOG = ROOT / "internal/service/engine_catalog.json"
 HYBRID_SOURCE = ROOT / "internal/service/hybrid.go"
 INDEXED_TOOLS = ("goplsd_index_definition", "goplsd_index_references", "goplsd_index_batch")
 HYBRID_TOOLS = ("goplsd_definition", "goplsd_references")
@@ -185,12 +187,20 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
     """Compare a tools/list result with the admitted catalog.
 
     Native tools must keep the captured names and schemas. goplsd tools are
-    checked by name only; their schemas come from this repository.
+    checked by name only; their schemas come from this repository. The tools
+    of the embedded engine are optional, because the private backend does not
+    have them, unless settings turn them on. expected_names is an exact list.
     """
     tools = observed.get("tools") if isinstance(observed, dict) else None
     if not isinstance(tools, list) or any(not isinstance(tool, dict) or not tool.get("name") for tool in tools):
         raise EvidenceError("observed catalog needs a tools list with named tools")
     names = [tool["name"] for tool in tools]
+    if mode != "indexed":
+        engine, settings = native_catalog(ENGINE_CATALOG), settings or {}
+        offered = {name: tool for name, tool in engine.items() if name in names or settings.get(name)}
+        settings = {name: value for name, value in settings.items() if name not in engine or name in offered}
+        catalog = {**catalog, **offered}
+        defaults = [*(default_hybrid_tools() if defaults is None else defaults), *offered]
     problems = []
     duplicates = sorted({name for name in names if names.count(name) > 1})
     if duplicates:

@@ -82,7 +82,8 @@ type Tool struct {
 	// Catalog is "default" or "optional" for native tools that Hybrid
 	// advertises by default or after an mcpTools opt-in, "denied" for
 	// native tools that the effect policy refuses, and "goplsd" for tools
-	// that goplsd itself defines. "control" marks a broker control
+	// that goplsd itself defines. "engine" marks a default tool of the
+	// embedded core that the baseline backend does not have. "control" marks a broker control
 	// operation that uses semantic analysis.
 	Catalog string `json:"catalog"`
 	// Effect is the editguard classification of a native tool.

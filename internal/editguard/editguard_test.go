@@ -47,7 +47,8 @@ func TestNativeAuditCoversPinnedDefaultAndOptionalTools(t *testing.T) {
 	c := qt.New(t)
 	// Source: gopls/v0.24.0 internal/mcp/mcp.go addToolByName. Optional
 	// entries remain audited even when a profile disables them in the catalog.
-	want := []string{"go_context", "go_diagnostics", "go_file_context", "go_file_diagnostics", "go_file_metadata", "go_package_api", "go_references", "go_rename_symbol", "go_search", "go_symbol_references", "go_vulncheck", "go_workspace"}
+	// go_call_hierarchy is only in the embedded core.
+	want := []string{"go_call_hierarchy", "go_context", "go_diagnostics", "go_file_context", "go_file_diagnostics", "go_file_metadata", "go_package_api", "go_references", "go_rename_symbol", "go_search", "go_symbol_references", "go_vulncheck", "go_workspace"}
 	var got []string
 	for name := range NativeAudit() {
 		got = append(got, name)
@@ -201,6 +202,40 @@ func TestSymlinksURITraversalAliasesAndMalformedEditsFailClosed(t *testing.T) {
 		c.Assert(proposal, qt.IsNil)
 	}
 	assertCode(t, ValidateArguments(policy, "go_vulncheck", map[string]any{}), contract.CodePermissionDenied)
+}
+
+// Agents give relative paths and file URIs too. They stay within the project
+// like any other path.
+func TestArgumentsAcceptRelativePathsAndFileURIs(t *testing.T) {
+	c := qt.New(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.Mkdir(filepath.Join(root, "pkg dir"), 0o700), qt.IsNil)
+	path := filepath.Join(root, "pkg dir", "a.go")
+	write(t, path, "package before\n")
+	policy := policyFor(t, root)
+	policy.Root = root
+	for _, name := range []string{path, "pkg dir/a.go", "./pkg dir/../pkg dir/a.go", watch.PathURI(path)} {
+		for tool, arguments := range map[string]map[string]any{
+			"go_file_context":  {"file": name},
+			"go_rename_symbol": {"file": name, "symbol": "X", "new_name": "Y"},
+			"go_diagnostics":   {"files": []string{name}},
+		} {
+			prepared, err := PrepareArguments(policy, tool, arguments)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s %s", tool, name))
+			var got struct {
+				File  string
+				Files []string
+			}
+			c.Assert(json.Unmarshal(prepared, &got), qt.IsNil)
+			c.Assert(append(got.Files, got.File)[0], qt.Equals, path)
+		}
+	}
+	for _, name := range []string{"../a.go", filepath.Join(filepath.Dir(root), "a.go"), watch.PathURI(filepath.Dir(root)) + "/a.go"} {
+		err := ValidateArguments(policy, "go_file_context", map[string]any{"file": name})
+		assertCode(t, err, contract.CodePermissionDenied)
+		c.Assert(err, qt.ErrorMatches, ".*the file is outside this Go project.*", qt.Commentf("%s", name))
+	}
 }
 
 func requireSymlink(t *testing.T, target, link string) {

@@ -26,18 +26,45 @@ process. The page is plain JavaScript without a build step. Its tests in
 Foreground start and daemon install/update query the selected Go SDK once for
 the documented cache paths, then freeze the safe allowlist for offline runtime
 use. `doctor` runs the same read-only package preflight used by keeper readiness.
+The preflight collects packages with load errors (`internal/supervisor/gaps.go`).
+An engine session accepts them and the bridge [notes them in
+answers](runtime.md#work-with-a-project-that-has-missing-dependencies). The
+process backend and the semantic index still refuse such a project.
 An opt-in [resilient multi-context MCP session](runtime.md#keep-the-connection-open-during-a-load-failure)
-can report a failed primary attachment and retry the original selection.
-The first attempt runs under a shorter deadline inside initialization so a
-slow SDK probe can leave the broker available. Retries use the tool deadline.
-The connection owns one initial worker and joins it at shutdown. A retry
-cannot overlap the cleanup of a timed-out load.
-The bridge publishes the binding after initialization, serializes attempts
-per connection and keeps explicit dispatch independent of the primary.
+answers `initialize` before its project is loaded. The connection owns one
+load at a time, publishes the binding after it and joins it at shutdown. Go
+tool calls wait for the load for a bounded time. Explicit dispatch does not
+depend on it. Until the first load, the tool list comes from
+`internal/bridge/native_tools.json`. `TestNativeToolsMatchTheEngine` compares
+that file with the pinned engine and rewrites it with
+`GOPLSD_UPDATE_CATALOG=1`. During the load, four tools have a
+[partial answer](runtime.md#keep-the-connection-open-during-a-load-failure)
+from `internal/sourceview`. It lists the Go files with `watch.ListGoFiles` and
+parses them without types. The service resolves the build configuration first,
+but it starts no engine and creates no context.
+The same package looks at the files that the build of a loaded context
+[leaves out](runtime.md#files-that-the-build-leaves-out). `View.LeftOut`
+classifies the Go files of the checked inventory and finds a setting that
+selects each other one. The service keeps this per context and reads only
+changed files again. The bridge adds the text after the native answer has been
+checked, and only for `--resilient`, so that comparisons with stock gopls see
+native answers.
+The launcher of such a session runs `internal/mcprelay`. It
+[outlives the service](runtime.md#keep-the-connection-open-during-a-restart)
+and repeats unanswered requests on the next connection. A tool that changes
+files must not be added to MCP without an exception there.
 The status tool and `doctor` share recovery advice keyed by public error code.
+`goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
+[serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
+to one language client, with an ordinary editor connection for each. It connects
+again after a restart too and may send a request twice, so it must not route
+requests that change files.
+`integrations/claude-code/goplsd-lsp` is the Claude Code plugin for it, and
+`.claude-plugin/marketplace.json` offers it to `claude plugin install`.
 The local [automatic project launcher](runtime.md#automatic-project-selection)
 can register the checkout containing its startup directory. Its optional
-public module preparation runs before IPC attachment in a temporary module.
+public module preparation runs in a temporary module before the project is
+loaded.
 The broker, `doctor` and MCP tool calls retain the offline policy.
 The shared engine keeps Go's garbage collection target on Linux and macOS.
 This leaves room for syntax trees and type information while worktrees
@@ -490,7 +517,10 @@ The catalog test also checks the embedded schemas against the pinned backend.
 When intentionally updating the backend, run
 `GOPLSD_PRINT_HYBRID_CATALOG=1 go test -v ./internal/service -run '^TestNativeHybridCatalogMatchesBackend$'`
 with the qualified backend selected and review the emitted descriptors against
-the tool audit.
+the tool audit. `internal/service/engine_catalog.json` has the tools that only
+the embedded engine offers. After a fork update that changes them, run
+`TestEngineHybridCatalogMatchesBackend` with the same variable and copy the
+descriptors of these tools.
 
 `mcp --indexed` selects single and batched saved-file definitions and references
 for the scoped profiles described in the
@@ -3275,8 +3305,10 @@ Hybrid mode lists `goplsd_definition`, `goplsd_references`, the index batch
 when the profile admits the index, and the native tools selected by the
 profile's `mcpTools` settings over the defaults in `internal/service/hybrid.go`.
 Native tools in every mode must keep the names and schemas captured in
-`internal/service/hybrid_catalog.json`. In native mode the backend chooses the
-default set, so pass `--expect` for each tool when a fixture freezes it.
+`internal/service/hybrid_catalog.json`. Both modes also accept the tools of the
+embedded engine with the schemas in `internal/service/engine_catalog.json`. In
+native mode the backend chooses the default set, so pass `--expect` for each
+tool when a fixture freezes it.
 
 ```sh
 python3 scripts/acceptance_guard.py catalog-check "$tools_list" --mode hybrid \
@@ -3381,21 +3413,51 @@ file in the recent modification window takes the ordinary filtered traversal.
 Workspace resolution writes gopls's default `directoryFilters`,
 `-**/node_modules` (`workspace.DefaultDirectoryFilters`), when neither the
 registration nor the profile sets a list, and appends nested checkout
-exclusions after it. gopls and the inventory read the same list. Filters that
+exclusions after it. gopls reads the whole list. `contextSpec` keeps the nested
+checkouts out of the inventory's list, which has them as excluded roots. Filters
+that
 each exclude one literal name at any depth (`-**/name`) keep the proofs of an
 unfiltered scope: parallel reuse, APFS bulk subtree proofs and deferred
 subtrees, the equivalent-worktree seed, and indexed change hints. An earlier
-inventory never holds such a name below the filter root, so a proof that lists
-one fails and the ordinary walk applies the filter. A checkout without
-`node_modules` keeps its unfiltered behavior; one with it takes the ordinary
-walk when a proof meets it. Change hints drop events below an excluded name.
+inventory never holds such a name below the filter root. A proof that lists a
+name without an entry asks `reuseManifest.skips` whether the ordinary walk would
+pass over it, because of a name filter or an excluded root. An installed
+`node_modules` or a nested worktree therefore costs a proof nothing. The
+equivalent-worktree seed still requires a scope without excluded roots. Change
+hints drop events below an excluded name or root.
 The scanner matches these filters by path component instead of a regular
 expression. The saved-file index still selects packages as for any filter: it
 lists with `-e` and drops packages in unobserved directories, because `./...`
-matches Go packages below `node_modules`. `TestNameFiltersKeepUnchangedProofs` and
+matches Go packages below `node_modules`. `TestNameFiltersKeepUnchangedProofs`,
+`TestExcludedWorktreesKeepUnchangedProofs` and
 `TestNameFiltersSkipLinksBelowExcludedNames` cover the proofs and pnpm-style
 links; `TestEditorInventoryExcludesNodeModulesByDefault` covers the editor
 path, including the inventory refusal that answers `initialize`.
+
+The scan stops at directories that the Go command does not use
+(`internal/watch/left_out.go`): names that begin with a dot, and other
+checkouts. The snapshot keeps one entry for such a directory, with a fixed
+digest and no identity, and the list `notListed`. The proofs of an unchanged
+tree treat it as a leaf and check only that the name is still a directory.
+`checkoutsStillNested` also looks for the Git metadata of a nested checkout,
+because its removal changes the reason and not the parent. After the walk,
+`listEmbedded` reads the Go sources above these directories, except those that
+the previous snapshot has settled, and lists the hidden directories that a
+`//go:embed` pattern can select. A nested checkout stays out: the Go command
+does not embed files of another module, and a linked worktree holds another
+version of the same files. The list `hidden` has the hidden directories with a
+listing. An edit that can change either list takes no shortcut, and the
+directories above a listed hidden one are walked in every ordinary scan. A
+directory with a listing that gets a `.git` entry stays listed until its names
+change. The Linux event source of an editor session does not watch embedded
+hidden directories; a change there is found by the next poll or request.
+
+A file over 1 MiB with a name that `GoInputName` does not know is recorded with
+a digest of its size. `Fingerprint.MatchesContent` compares only the size of
+such an entry. `TestLeftOutDirectoriesInLaterScans` compares each way to take
+a snapshot with a new scan after a series of changes. When a scan exceeds its
+budget, `largestDirectories` counts the checkout again for up to two seconds to
+name the directories in the message.
 
 On macOS, a single unfiltered indexed checkout can repair its inventory
 after a save. On the first mismatch, one worker can hash a regular Go file
@@ -4278,6 +4340,13 @@ has three. A failed or skipped prerequisite cannot turn the aggregate green.
 The private-service matrix is part of the required CI contract. OS service
 installation remains an M2 gate. Required branch checks are hosted repository settings;
 the workflow provides the stable check name `CI` for that configuration.
+
+GitHub cancels a job if no hosted machine takes it for about 15 minutes, which
+happens to the macOS jobs. [Another
+workflow](../.github/workflows/restart-unserved-jobs.yml) restarts such jobs of
+the newest run of a branch, up to ten attempts. It leaves a run with any other
+failure. This workflow runs from `master`, and its token can restart runs.
+
 See [hosted repository settings](repository-settings.md) for the merge policy,
 private reporting, and dependency-bot setup.
 

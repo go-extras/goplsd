@@ -125,6 +125,14 @@ type checkoutScope struct {
 	warmBinding   bool // Only retained bindings can use the combined Git setup and roster probe.
 }
 
+// boundary reports whether a checkout is in the list only because it limits
+// the selected one. Resolution uses nothing but the path of a boundary, so its
+// Git membership is not checked. Coding agents keep dozens of worktrees below
+// one checkout, and a Git process for each of them would take a second.
+func (s checkoutScope) boundary(selected *Checkout, checkout Checkout) bool {
+	return s.includeNested && selected != nil && checkout.Root != selected.Root
+}
+
 func (r *Resolver) discover(ctx context.Context, p project.Project, scope checkoutScope) ([]Checkout, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -250,11 +258,17 @@ func (r *Resolver) checkoutsFromRoster(ctx context.Context, p project.Project, s
 			return nil, err
 		}
 	}
+	var selected *Checkout
+	if scope.includeNested {
+		if found := deepestCheckout(checkouts, scope.target); found != nil {
+			selected = new(*found)
+		}
+	}
 	for i := range checkouts {
 		entry := &checkouts[i]
 		observed := *entry
 		observed.Root = entry.OriginalRoot
-		if !entry.Bare {
+		if !entry.Bare && !scope.boundary(selected, *entry) {
 			gitDirectory, err := r.checkoutMembership(ctx, git, observed.Root, commonPath, gitEnv)
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return nil, failure(contract.CodeBackendFailure, err)
