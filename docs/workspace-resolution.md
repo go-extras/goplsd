@@ -46,9 +46,22 @@ remove or check out anything.
 
 On supported macOS and Linux layouts, the resolver captures a bounded proof of the Git
 configuration, common directory, worktree registry, and selected binding during
-attach. Warm routing re-reads those files through the built-in Go reader and
-starts no system Git subprocess while the proof matches. A changed proof or an
-unfamiliar layout returns to ordinary Git discovery instead of guessing.
+attach. Later checks re-read those files through the built-in Go reader and
+start no system Git subprocess while the proof matches. This holds for every
+profile. If a worktree was added or removed, or a branch was switched, the
+reader reads the metadata again. A changed configuration or an unfamiliar
+layout returns to ordinary Git discovery instead of guessing; such a layout is
+examined again after a minute.
+
+An include in the user's or the system's Git configuration, for example an
+`includeIf` with another identity, does not prevent the proof, because Git takes
+the layout of a repository only from the repository's own files. An include
+there does prevent it. With `extensions.worktreeConfig`, the proof requires that
+neither the primary nor the selected checkout has a `config.worktree` file.
+
+Resolution checks the Git membership of the selected checkout. Of a nested
+checkout it uses only the path, so locked worktrees and records of deleted ones
+need no further check.
 
 An editor or native MCP client with explicit `gowork: "off"` and `cgo: "0"`
 can use these checks during attachment. Routing still considers all containing
@@ -181,7 +194,13 @@ mandatory exclusion appended after it cannot replace it in gopls. A list set by
 either, including an empty profile list, replaces the default. The inventory
 leaves out hidden directories and nested checkouts with any list; see
 [Profiles and dependency scope](runtime.md#profiles-and-dependency-scope). A parent receives
-mandatory exclusions for discovered nested checkouts. An explicitly attached child receives its own relative filters and
+mandatory exclusions for discovered nested checkouts. They are part of the
+identity of its context, so the parent loads again when such a checkout is added
+or removed. A checkout in a hidden directory, such as `.claude/worktrees/task`,
+needs no exclusion and does not change the parent. Go, gopls and the inventory
+skip that directory, and requests or edits for a file in a linked worktree are
+refused. If an inclusion filter is set, all nested checkouts are excluded. An
+explicitly attached child receives its own relative filters and
 keeper; the parent's path does not become the child's filter prefix. Empty-prefix
 filters such as `"-"` followed by `"+src"` are supported.
 

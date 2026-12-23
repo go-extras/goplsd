@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/go-extras/goplsd/internal/contract"
 	"github.com/go-extras/goplsd/internal/safefs"
@@ -86,28 +87,55 @@ func hiddenDirectory(path string) bool {
 // A listed directory that becomes a checkout later stays listed until its list
 // of names changes, because the proofs of an unchanged tree skip ".git".
 func nestedCheckout(directory *os.Root) (bool, error) {
-	marker, err := directory.Lstat(".git")
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if marker.Mode().IsRegular() && marker.Size() <= 4096 {
-		data, err := directory.ReadFile(".git")
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
-		}
-		if target, ok := strings.CutPrefix(string(data), "gitdir:"); ok &&
-			strings.HasSuffix(slashpath.Dir(filepath.ToSlash(strings.TrimSpace(target))), "/worktrees") {
-			return true, nil
-		}
+	present, linked, err := gitMarker(directory)
+	if err != nil || linked || !present {
+		return linked, err
 	}
 	_, err = directory.Lstat("go.mod")
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// gitMarker looks for Git metadata in a directory. It also reports whether the
+// metadata is that of a linked worktree.
+func gitMarker(directory *os.Root) (present, linked bool, _ error) {
+	marker, err := directory.Lstat(".git")
+	if errors.Is(err, os.ErrNotExist) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if marker.Mode().IsRegular() && marker.Size() <= 4096 {
+		data, err := directory.ReadFile(".git")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, false, err
+		}
+		if target, ok := strings.CutPrefix(string(data), "gitdir:"); ok {
+			linked = strings.HasSuffix(slashpath.Dir(filepath.ToSlash(strings.TrimSpace(target))), "/worktrees")
+		}
+	}
+	return true, linked, nil
+}
+
+// LinkedWorktree reports whether path is the root directory of a linked
+// worktree. A path that is missing or is not a directory is not one.
+func LinkedWorktree(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || err == nil && !info.IsDir() {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	directory, err := safefs.OpenRoot(path)
+	if err != nil {
+		return false, err
+	}
+	_, linked, err := gitMarker(directory)
+	return linked, errors.Join(err, directory.Close())
 }
 
 // stillNested checks the reason for leaving a directory out again. The parent

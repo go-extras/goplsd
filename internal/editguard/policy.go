@@ -196,10 +196,48 @@ func (v *validator) target(path string, edit bool) (string, error) {
 		// Check the original ancestry too: an excluded checkout can contain a
 		// symlink back into the selected root, including through an outer alias.
 		if watch.Within(excluded, path) || withinPhysical(physical, path) || withinPhysical(physical, resolved) {
-			return "", v.failure(contract.CodePermissionDenied, nil)
+			return "", contract.NewNotListedError(v.policy.Identity, nil)
 		}
 	}
+	if err := v.sameCheckout(path, resolved, roots); err != nil {
+		return "", err
+	}
 	return resolved, nil
+}
+
+// sameCheckout refuses a path in a linked worktree below the checkout. Coding
+// agents add and remove such worktrees all the time. Those in a hidden
+// directory are not among the excluded roots, so that they do not replace the
+// context of the checkout around them.
+func (v *validator) sameCheckout(path, resolved string, roots []string) error {
+	if entry, observed := v.observedFile(path, resolved); observed && !entry.NotListed() {
+		return nil
+	}
+	var stops []os.FileInfo
+	for _, root := range roots {
+		info, err := os.Stat(root)
+		if err != nil {
+			return v.failure(contract.CodeUnavailableRoot, err)
+		}
+		stops = append(stops, info)
+	}
+	// The original ancestry counts too, as for an excluded root.
+	for _, start := range slices.Compact([]string{resolved, filepath.Clean(path)}) {
+		for directory := start; ; directory = filepath.Dir(directory) {
+			if info, err := os.Stat(directory); err == nil && slices.ContainsFunc(stops, func(stop os.FileInfo) bool { return os.SameFile(stop, info) }) ||
+				filepath.Dir(directory) == directory {
+				break
+			}
+			linked, err := watch.LinkedWorktree(directory)
+			if err != nil {
+				return v.failure(contract.CodePermissionDenied, err)
+			}
+			if linked {
+				return contract.NewNotListedError(v.policy.Identity, nil)
+			}
+		}
+	}
+	return nil
 }
 
 // listed refuses a path in a directory that the inventory leaves out. The

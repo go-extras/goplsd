@@ -765,8 +765,9 @@ uses the full module listing. Both queries keep the same read-only guard.
 The managed runtime uses `fileWatcher: off`; the broker owns watch registrations
 and disk observation. Explicitly enabling gopls's server-side watcher is rejected
 by the qualified policy. See the reproduced lifecycle findings in the patch
-ledger. Parent contexts exclude discovered nested checkouts before initialization;
-a child remains independently selectable despite the parent's filters.
+ledger. Parent contexts exclude discovered nested checkouts before initialization,
+except those in hidden directories, which gopls skips itself. A child remains
+independently selectable despite the parent's filters.
 
 ## Freshness and edit proposals
 

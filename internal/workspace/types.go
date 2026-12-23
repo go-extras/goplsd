@@ -98,7 +98,7 @@ type Context struct {
 	registrationDigest   string
 	registrationRoot     string
 	indexedWorkspace     bool
-	sessionInputs        bool
+	session              bool // Resolved by ResolveSession.
 	workspaceUsesSibling bool
 }
 

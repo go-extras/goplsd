@@ -941,6 +941,14 @@ func rebaseEquivalentSnapshot(previous Snapshot, fromRoot, toRoot string) (Snaps
 			return Snapshot{}, false
 		}
 		target := filepath.Join(toRoot, relative)
+		if fingerprint.NotListed() {
+			// Untracked directories such as .claude or .idea are often in
+			// only one of the checkouts. The scan of the target finds a
+			// directory that this check misses.
+			if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+		}
 		if _, exists := entries[target]; exists {
 			return Snapshot{}, false
 		}

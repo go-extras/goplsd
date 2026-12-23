@@ -4152,6 +4152,8 @@ The [additional native routing patch](../research/goplsd-patches/darwin-libgit2-
 | Direct extension true, later included false | disagreed | disagreed | fallback |
 | Extension explicitly disabled | match | match | fallback |
 
+The built-in reader that ordinary packages use now accepts the direct extension when no `config.worktree` file exists for the primary or the selected checkout. It keeps the content of the common config in its proof and still declines an include in that file.
+
 A match means the projected roots, administration directories, availability, IDs and generations agree in that fixture. Fallback means the native path declined the observation. Configuration files from the developer's account were excluded. The comparison covers the configurations shown above.
 
 | Metric on the ordinary five-worktree layout | Previous native candidate | Guarded native candidate | Median paired change | Pairs lower |

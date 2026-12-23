@@ -1,6 +1,7 @@
 package editguard
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,4 +54,38 @@ func TestToolArgumentInALeftOutDirectoryIsRefused(t *testing.T) {
 	// An editor shows its own copy of the document.
 	_, err = ResolveReadURI(policy(), watch.PathURI(filepath.Join(hidden, "a.go")))
 	c.Assert(err, qt.IsNil)
+}
+
+// Worktrees in hidden directories are not among the excluded roots, and the
+// edit roots can reach further than the inventory. Another checkout stays out
+// of reach in both cases, for an open document as well.
+func TestLinkedWorktreeInAHiddenDirectoryIsRefused(t *testing.T) {
+	c := qt.New(t)
+	root := reviewRoot(t)
+	module := filepath.Join(root, "module")
+	worktree := filepath.Join(root, ".claude", "worktrees", "agent")
+	c.Assert(os.MkdirAll(filepath.Join(worktree, "pkg"), 0o700), qt.IsNil)
+	c.Assert(os.Mkdir(module, 0o700), qt.IsNil)
+	write(t, filepath.Join(worktree, ".git"), "gitdir: /repository/.git/worktrees/agent\n")
+	for _, file := range []string{filepath.Join(worktree, "pkg", "a.go"), filepath.Join(module, "main.go"), filepath.Join(root, "main.go")} {
+		write(t, file, "package before\n")
+	}
+	for _, readRoot := range []string{root, module} {
+		snapshot, err := watch.Scan(t.Context(), watch.Options{Roots: []string{readRoot}, IdentityRoots: []string{root},
+			MaxFiles: 1000, MaxBytes: 1 << 20, MaxRegistrations: 8})
+		c.Assert(err, qt.IsNil)
+		policy := Policy{Identity: contract.Identity{ContextID: "context", BackendEpoch: 1, Generation: 2}, ProfileKey: "profile",
+			OriginClient: "client", DiskRevision: snapshot.Revision, ReadRoots: []string{readRoot}, EditRoots: []string{root},
+			Snapshot: snapshot, MaxBytes: 1 << 20, MaxFiles: 1000}
+		for _, name := range []string{"a.go", "new.go", filepath.Join("new", "new.go")} {
+			file := filepath.Join(worktree, "pkg", name)
+			_, err := ResolveReadURI(policy, watch.PathURI(file))
+			assertCode(t, err, contract.CodePermissionDenied)
+			raw := `{"documentChanges":[{"kind":"create","uri":"` + watch.PathURI(file) + `"}]}`
+			_, err = ValidateWorkspaceEdit(t.Context(), policy, json.RawMessage(raw), nil)
+			assertCode(t, err, contract.CodePermissionDenied)
+		}
+		_, err = ResolveReadURI(policy, watch.PathURI(filepath.Join(module, "new.go")))
+		c.Assert(err, qt.IsNil)
+	}
 }
