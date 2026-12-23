@@ -116,6 +116,7 @@ func TestAccessUsesTheProfileOfTheCheckout(t *testing.T) {
 	// A worktree with a registration of its own has its own profile.
 	add(filepath.Join(outside, "go"), project.Profile{})
 	c.Assert(s.Access(t.Context(), bridge.Selection{Root: filepath.Join(outside, "go")}), qt.IsNil)
+	c.Assert(s.Access(t.Context(), bridge.Selection{ContextID: resolved.ID}), qt.ErrorMatches, ".*own-cache.*")
 
 	// A check that was cut short does not say that everything is readable.
 	ctx, cancel := context.WithCancel(t.Context())
