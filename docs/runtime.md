@@ -119,8 +119,10 @@ missing project on its first use.
 goplsd mcp --auto-project --multi --resilient
 ```
 
-The launcher resolves its own startup directory before reading any MCP
-messages. It selects a containing `go.work` or the nearest `go.mod`, stopping
+With `--resilient` the launcher connects first and looks for the project while
+the client already has its tool list. Without it, the launcher selects the
+project before it reads any MCP messages. In both cases it uses its own startup
+directory. It selects a containing `go.work` or the nearest `go.mod`, stopping
 at a Git checkout boundary, the home directory or the filesystem root.
 If the active profile sets `gowork` to `off`, automatic mode selects the
 nearest module. Otherwise, when a workspace leaves out the launch module,
@@ -169,7 +171,9 @@ The launcher considers requirements with both archive and `go.mod` hashes
 in `go.sum` or `go.work.sum`. It downloads at most 128 missing modules in
 a private temporary module, verifies both checksums, and allows one minute.
 There is no direct VCS fallback. The launcher never runs a download in your
-checkout. Remote requests cannot trigger another preparation.
+checkout. Remote requests cannot trigger another preparation. With
+`--resilient` the client is connected during the preparation, and the Go tools
+report the stage `preparing dependencies`.
 
 Preparation skips workspace members, replacements, vendored projects,
 unrecognized hosts and profiles with custom cache or privacy settings.
@@ -628,45 +632,52 @@ and a changed checkout/configuration incarnation is `stale_generation`.
 
 ### Keep the connection open during a load failure
 
-For a registered project, enable recovery with
+For a registered project, connect with
 `goplsd mcp --multi --resilient --root /absolute/path/to/repo`. Install the
 same version of the service and launcher. An ordinary `--multi --root`
-connection still fails initialization if its primary project cannot load.
+connection waits for the project and fails if it cannot load.
 
-The first resilient attachment, including the native initialization reply,
-gets up to 30 seconds or half the remaining MCP initialization time, whichever
-is shorter. This leaves time to return the broker tools if the workspace
-times out. The host still needs to allow time for startup. Disconnecting or
-canceling initialization cancels the attempt. A late attachment is released.
-If the operating system takes time to stop a canceled operation, the status
-tool reports that the first load is still stopping. Explicit dispatch stays
-available. Retry the original workspace once that message clears.
+A resilient connection answers `initialize` at once and loads the project in
+the background. The client gets the full tool list, with the Go tools, before
+the load ends. A Go tool call waits up to 20 seconds for the project. If the
+load takes longer, the call returns a `not_ready` error with `retryable` and
+`retryAfterMillis`, the current stage and the elapsed time. The text asks the
+agent to repeat the same call. `goplsd_dispatch` to another context does not
+wait.
 
-With recovery enabled, missing module inputs, missing workspace checksums,
-inventory limits and other recoverable load errors leave the broker available.
-The session advertises `goplsd_workspace_status`, `goplsd_contexts`,
-`goplsd_dispatch` and `goplsd_search`. It withholds the default workspace's
-Go tools until that workspace attaches. Explicit calls to a healthy context
-do not change the default.
+The service gives one load attempt two minutes. After a timeout or an
+overload the connection starts the next attempt by itself, up to five in a
+row. Each one continues from the caches that the previous one filled. Other
+failures, such as missing module inputs, a missing workspace checksum or an
+inventory limit, end the load. The Go tools then return the reason and the
+next step. After a repair, the next Go tool call repeats the load, at most
+once in 10 seconds. The client does not have to reconnect.
+
+If the service retires the workspace, for example after a change of its
+configuration, the connection loads it again and repeats the call. A client
+that disconnects cancels the load.
+
+The tool list before the first load is the default list of the pinned
+engine. If the project turns out to offer other tools, for example because
+its profile sets `mcpTools`, the connection sends
+`notifications/tools/list_changed`.
 
 Use the MCP client's tool inspector to call `goplsd_workspace_status` with
-`{}`. The response reports the last attachment outcome. It does not check
-the freshness of an individual answer.
+`{}`. It answers at once. It does not check the freshness of an individual
+answer.
 
 | State | What to do |
 | --- | --- |
 | `inactive` | No default was selected. Use an explicit context ID. |
+| `loading` | Wait, or repeat the call. `stage`, `elapsedMillis` and `attempt` show the progress. |
 | `degraded` | Read `failure.code`, `failure.message` and `nextStep`. Check the same profile with `goplsd doctor --root /absolute/path/to/repo --json`. |
-| `retrying` | Another call is checking this workspace. Other contexts are still available. |
 | `attached` | The default workspace has a live attachment. Use the Go tools or dispatch to the returned `contextId`. |
 
-After correcting the problem, call the tool again with `{"retry":true}`.
-That retries the original selection once, within the service's ordinary
-request timeout. It cannot change the path or profile, start a download or
-edit project files. A successful retry sends `notifications/tools/list_changed`.
-Clients that cache the original catalog can still use `goplsd_dispatch`.
-If the service is unreachable or the selection itself is invalid, fix the
-connection or configuration and reconnect.
+`{"retry":true}` starts a new attempt for a degraded workspace at once and
+waits for it like a Go tool call. It cannot change the path or profile, start
+a download or edit project files. If the service is unreachable or the
+selection itself is invalid, fix the connection or configuration and
+reconnect.
 
 For `timeout`, check service load and [access to the Go caches](install.md#cache-access-at-login).
 For example, macOS can wait for a decision about a removable volume while

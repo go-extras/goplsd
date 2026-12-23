@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,7 +101,6 @@ type connection struct {
 	lifetime  context.Context
 	mu        sync.Mutex
 	binding   Binding
-	workspace workspaceAttachment
 	err       error
 	ready     chan struct{}
 	readyOnce sync.Once
@@ -108,8 +108,19 @@ type connection struct {
 	changed   bool
 	wire      *Transport
 
-	// A resilient handshake can answer before the SDK has finished stopping.
-	initialDone <-chan struct{}
+	initializationTimeout time.Duration
+
+	// A resilient connection answers first and loads its project in the
+	// background. All of this except the channels is guarded by mu.
+	workspace   workspaceAttachment
+	target      Selection     // selection plus the launcher's answer
+	lookup      <-chan Lookup // nil once the launcher has answered
+	located     chan struct{} // closed when target is known
+	loading     chan struct{} // closed when the running load ends
+	loadStarted time.Time
+	loadEnded   time.Time
+	native      []*mcp.Tool // tools of the attached project
+	listed      bool        // the client has a catalog
 
 	// Report the first temporary lease cleanup timeout on shutdown.
 	leaseTimeout error
@@ -124,7 +135,14 @@ func Run(ctx context.Context, wire *Transport, router Router, selection Selectio
 
 // RunWithLimits applies the same absolute deadline to queued routing, loading,
 // reconciliation and native execution. The arrival stamp is transport-owned.
-func RunWithLimits(ctx context.Context, wire *Transport, router Router, selection Selection, observer Observer, requestTimeout, initializationTimeout time.Duration) (runErr error) {
+func RunWithLimits(ctx context.Context, wire *Transport, router Router, selection Selection, observer Observer, requestTimeout, initializationTimeout time.Duration) error {
+	return RunWithLookup(ctx, wire, router, selection, nil, observer, requestTimeout, initializationTimeout)
+}
+
+// RunWithLookup serves a resilient connection whose launcher is still looking
+// for the project. The answers arrive on lookup. A nil channel means that the
+// selection is final.
+func RunWithLookup(ctx context.Context, wire *Transport, router Router, selection Selection, lookup <-chan Lookup, observer Observer, requestTimeout, initializationTimeout time.Duration) (runErr error) {
 	if requestTimeout <= 0 || initializationTimeout <= 0 {
 		return contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil)
 	}
@@ -135,7 +153,8 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 	} else if selection.Hybrid {
 		wire.enableCallCohorts(hybridCallCohortWindow)
 	}
-	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire}
+	c := &connection{router: router, selection: selection, clientID: opaqueID(), observer: observer, lifetime: lifetime, ready: make(chan struct{}), wire: wire,
+		initializationTimeout: initializationTimeout, lookup: lookup, located: make(chan struct{})}
 	defer func() { runErr = errors.Join(runErr, c.release()) }()
 	server := mcp.NewServer(&mcp.Implementation{Name: "goplsd", Version: "m2"}, &mcp.ServerOptions{
 		SupportedProtocolVersions: []string{"2025-11-25"},
@@ -196,7 +215,7 @@ func RunWithLimits(ctx context.Context, wire *Transport, router Router, selectio
 }
 
 func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, request mcp.Request) (mcp.Result, error) {
-	if c.selection.Resilient && (!c.selection.Multi || c.selection.EditorSession != "") {
+	if c.selection.Resilient && (!c.selection.Multi || c.selection.EditorSession != "") || c.lookup != nil && (!c.selection.Resilient || c.selection.selected()) {
 		return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 	}
 	if (c.selection.Indexed || c.selection.Hybrid) && (c.selection.Multi || c.selection.EditorSession != "") || c.selection.Indexed && c.selection.Hybrid {
@@ -214,16 +233,13 @@ func (c *connection) initialize(ctx context.Context, next mcp.MethodHandler, req
 	if !ok {
 		return nil, rpcError(contract.NewError(contract.CodeBackendFailure, contract.Identity{}, nil))
 	}
-	if c.selection.Multi && c.selection.Root == "" && c.selection.ContextID == "" && c.selection.EditorSession == "" {
+	if c.selection.Resilient {
+		c.startResilient()
+		initialized.Instructions = resilientInstructions
 		c.readyOnce.Do(func() { close(c.ready) })
 		return initialized, nil
 	}
-	if c.selection.Resilient {
-		instructions, _, err := c.startWorkspace(ctx, true)
-		if err != nil {
-			return nil, rpcError(err)
-		}
-		initialized.Instructions = instructions
+	if c.selection.Multi && c.selection.Root == "" && c.selection.ContextID == "" && c.selection.EditorSession == "" {
 		c.readyOnce.Do(func() { close(c.ready) })
 		return initialized, nil
 	}
@@ -335,10 +351,11 @@ func (c *connection) rootsChanged(_ context.Context, _ *mcp.RootsListChangedRequ
 func (c *connection) release() error {
 	c.mu.Lock()
 	c.changed = true
-	if done := c.initialDone; done != nil {
+	if loading := c.loading; loading != nil {
 		c.mu.Unlock()
-		// The initial worker may need mu to record a late lease error.
-		<-done
+		// The load needs mu to end. A process that it started can take
+		// longer to exit than the cancellation.
+		<-loading
 		c.mu.Lock()
 	}
 	binding := c.binding
@@ -419,7 +436,9 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 		}
 		listed := &mcp.ListToolsResult{Tools: []*mcp.Tool{}}
-		if binding != nil {
+		if c.selection.Resilient {
+			listed.Tools = append(listed.Tools, c.resilientTools(ctx)...)
+		} else if binding != nil {
 			listed, meta, err = binding.ListTools(ctx, params, minimum)
 		}
 		if err != nil {
@@ -440,6 +459,12 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		if !ok || params == nil {
 			return nil, rpcError(contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, nil))
 		}
+		broker := c.selection.Multi && slices.Contains([]string{SearchTool, "goplsd_contexts", "goplsd_dispatch", workspaceStatusToolName}, params.Name)
+		if c.selection.Resilient && !broker {
+			if binding, err = c.workspaceBinding(ctx); err != nil {
+				return toolFailure(method, err)
+			}
+		}
 		switch {
 		case c.selection.Resilient && params.Name == workspaceStatusToolName:
 			result, err = c.workspaceStatus(ctx, params.Arguments)
@@ -451,10 +476,11 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			err = &jsonrpc.Error{Code: -32602, Message: "unknown tool in inactive workspace"}
 		default:
 			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: params.Meta, InputResponses: params.InputResponses, RequestState: params.RequestState}
-			if scoped, ok := binding.(scopedToolBinding); ok {
-				result, meta, temporary, err = scoped.CallScopedTool(ctx, call, minimum)
-			} else {
-				result, meta, err = binding.CallTool(ctx, call, minimum)
+			result, meta, temporary, err = callNative(ctx, binding, call, minimum)
+			if c.selection.Resilient && isStale(err) {
+				if binding, err = c.reattach(ctx, binding); err == nil {
+					result, meta, temporary, err = callNative(ctx, binding, call, minimum)
+				}
 			}
 		}
 		if err != nil {
@@ -491,6 +517,14 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		temporary = nil
 	}
 	return result, nil
+}
+
+func callNative(ctx context.Context, binding Binding, call *mcp.CallToolParams, minimum uint64) (*mcp.CallToolResult, manager.Metadata, Binding, error) {
+	if scoped, ok := binding.(scopedToolBinding); ok {
+		return scoped.CallScopedTool(ctx, call, minimum)
+	}
+	result, meta, err := binding.CallTool(ctx, call, minimum)
+	return result, meta, nil, err
 }
 
 // The transport frees an ID before writing, so a client can refill its
