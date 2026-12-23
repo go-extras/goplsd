@@ -157,10 +157,22 @@ func (v *View) packageAPI(ctx context.Context, arguments json.RawMessage) (Answe
 	}
 	var text strings.Builder
 	var missing, large []string
+	tooLarge := func(importPath string) bool {
+		directory, ok := v.packageDirectory(importPath)
+		return ok && tree.large[directory]
+	}
 packages:
 	for _, importPath := range params.PackagePaths {
 		files := v.imported(ctx, tree, importPath)
-		if directory, ok := v.packageDirectory(importPath); ok && tree.large[directory] {
+		if len(files) == 0 && !tooLarge(importPath) {
+			// An agent often knows only the directory.
+			if known, ok := v.importPath(v.argument(importPath)); ok {
+				if files = v.imported(ctx, tree, known); len(files) != 0 || tooLarge(known) {
+					importPath = known
+				}
+			}
+		}
+		if tooLarge(importPath) {
 			large = append(large, importPath)
 			continue
 		}
@@ -354,12 +366,12 @@ func (v *View) fileText(ctx context.Context, tree *sources, name string) string 
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "File `%s` is in package %q.\n", name, importPath)
-	text.WriteString("Below is a summary of the APIs it uses from other files.\nTo read the full API of any package, use go_package_api.\n")
+	fmt.Fprintf(&text, "It uses these declarations from other files. %s\n", v.relativePaths())
 	used, qualified := references(file.syntax)
 	// The file can belong to an external test package of the same directory.
 	for _, other := range v.directory(ctx, tree, directory, isTest(file.path)) {
 		if other.path != file.path && other.syntax.Name.Name == file.syntax.Name.Name &&
-			!add(&text, other.referenced(importPath, func(name string) bool { return used[name] }, true)) {
+			!add(&text, other.referenced(v, importPath, func(name string) bool { return used[name] }, true)) {
 			return text.String()
 		}
 	}
@@ -380,12 +392,12 @@ func (v *View) fileText(ctx context.Context, tree *sources, name string) string 
 			wanted = func(name string) bool { return used[name] && ast.IsExported(name) }
 		}
 		for _, other := range files {
-			if !add(&text, other.referenced(imported, wanted, false)) {
+			if !add(&text, other.referenced(v, imported, wanted, false)) {
 				return text.String()
 			}
 		}
 		if len(files) == 0 && len(names) != 0 {
-			outside = append(outside, fmt.Sprintf("\t%q: %s\n", imported, strings.Join(sortedNames(names), ", ")))
+			outside = append(outside, fmt.Sprintf("\t%s: %s\n", imported, strings.Join(sortedNames(names), ", ")))
 		}
 	}
 	if len(outside) != 0 {
@@ -396,12 +408,12 @@ func (v *View) fileText(ctx context.Context, tree *sources, name string) string 
 
 // referenced prints the wanted declarations under the name of the file. Like
 // the complete answer, it has whole groups only from the package of the reader.
-func (f *sourceFile) referenced(importPath string, wanted func(string) bool, whole bool) string {
+func (f *sourceFile) referenced(v *View, importPath string, wanted func(string) bool, whole bool) string {
 	declared := f.declarations(wanted, whole)
 	if declared == "" {
 		return ""
 	}
-	return fmt.Sprintf("Referenced declarations from %s (package %q):\n```go\n%s```\n\n", f.path, importPath, declared)
+	return fmt.Sprintf("Referenced declarations from %s (package %q):\n```go\n%s```\n\n", v.short(f.path), importPath, declared)
 }
 
 // references collects the plain names in a file and the names behind each

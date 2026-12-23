@@ -737,6 +737,30 @@ func TestLookupDoesNotHoldUpTheClient(t *testing.T) {
 	})
 }
 
+// The end of a lookup must not take a change away from a project that is open.
+func TestShutdownKeepsQueuedChanges(t *testing.T) {
+	t.Parallel()
+	roots := checkouts(t, "main", "other")
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		h := &fakeHost{roots: roots}
+		client := start(t, h, roots[0])
+		file := filepath.Join(roots[0], "a.go")
+		save(t, file, "one")
+		client.edit("didOpen", file, "one")
+		h.unavailable = true
+		client.edit("didOpen", filepath.Join(roots[1], "b.go"), "one")
+		save(t, file, "two")
+		client.edit("didChange", file, "two")
+		client.request(2, "textDocument/hover", fmt.Sprintf(`{"textDocument":{"uri":%q}}`, watch.PathURI(file)))
+		client.request(3, "shutdown", "null")
+		c.Assert(client.answer(3), qt.Equals, "null")
+		c.Assert(h.engine(0).documents(), qt.DeepEquals, []string{"Open 1 one", "Save 0", "Change 2 two", "Save 0"})
+		c.Assert(h.engine(0).asked(), qt.HasLen, 1)
+		client.closed()
+	})
+}
+
 func TestCanceledRequestOfARunningServiceIsAnswered(t *testing.T) {
 	t.Parallel()
 	roots := checkouts(t, "main")

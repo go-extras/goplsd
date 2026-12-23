@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NATIVE_CATALOG = ROOT / "internal/service/hybrid_catalog.json"
 # The tools that only the embedded engine has. All of them are on by default.
 ENGINE_CATALOG = ROOT / "internal/service/engine_catalog.json"
+ENGINE_OVERRIDES = ROOT / "internal/service/engine_overrides.json"
 HYBRID_SOURCE = ROOT / "internal/service/hybrid.go"
 INDEXED_TOOLS = ("goplsd_index_definition", "goplsd_index_references", "goplsd_index_batch")
 HYBRID_TOOLS = ("goplsd_definition", "goplsd_references")
@@ -189,7 +190,10 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
     Native tools must keep the captured names and schemas. goplsd tools are
     checked by name only; their schemas come from this repository. The tools
     of the embedded engine are optional, because the private backend does not
-    have them, unless settings turn them on. expected_names is an exact list.
+    have them, unless settings turn them on. They also tell which of the two
+    answered: the engine offers some native tools with other arguments. If the
+    settings turn them all off, the schemas must still belong to one of the
+    two. expected_names is an exact list.
     """
     tools = observed.get("tools") if isinstance(observed, dict) else None
     if not isinstance(tools, list) or any(not isinstance(tool, dict) or not tool.get("name") for tool in tools):
@@ -197,6 +201,7 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
     names = [tool["name"] for tool in tools]
     if mode != "indexed":
         engine, settings = native_catalog(ENGINE_CATALOG), settings or {}
+        disabled = all(settings.get(name) is False for name in engine)
         offered = {name: tool for name, tool in engine.items() if name in names or settings.get(name)}
         settings = {name: value for name, value in settings.items() if name not in engine or name in offered}
         catalog = {**catalog, **offered}
@@ -220,9 +225,17 @@ def check_catalog(observed, mode, catalog, settings=None, index_available=False,
             problems.append({"problem": "goplsd tool in the native catalog", "tools": foreign})
         if unknown := sorted(present - set(catalog) - own):
             problems.append({"problem": "outside the captured catalog", "tools": unknown})
-    drifted = sorted({tool["name"] for tool in tools
-                      if tool["name"] in catalog and tool["name"] not in own
-                      and canonical_schema(tool) != canonical_schema(catalog[tool["name"]])})
+    references = [catalog]
+    if mode != "indexed":
+        embedded = {**catalog, **native_catalog(ENGINE_OVERRIDES)}
+        if offered.keys() & present:
+            references = [embedded]
+        elif disabled:
+            references = [catalog, embedded]
+    drifted = min((sorted({tool["name"] for tool in tools
+                           if tool["name"] in known and tool["name"] not in own
+                           and canonical_schema(tool) != canonical_schema(known[tool["name"]])})
+                   for known in references), key=len)
     if drifted:
         problems.append({"problem": "schema differs from the captured catalog", "tools": drifted})
     if not tools:

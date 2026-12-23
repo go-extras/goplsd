@@ -121,7 +121,7 @@ func checkTaggedFile(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		arguments map[string]any
 		want      string
 	}{
-		{"go_search", map[string]any{"query": "TaggedMarker"}, "TaggedMarker (Function in"},
+		{"go_search", map[string]any{"query": "TaggedMarker"}, "TaggedMarker (function) pkg/tagged.go:5"},
 		{"go_file_context", map[string]any{"file": tagged}, "PARTIAL ANSWER"},
 		{"go_symbol_references", map[string]any{"file": filepath.Join(filepath.Dir(tagged), "pkg.go"), "symbol": "AutomaticMarker"}, "line 5 (selected with -tags="},
 		{"go_call_hierarchy", map[string]any{"symbol": "pkg.AutomaticMarker"}, "line 5 (selected with -tags="},
@@ -151,7 +151,7 @@ func checkWrongCalls(t *testing.T, ctx context.Context, client *mcp.ClientSessio
 		{"go_file_context", map[string]any{"file": "pkg.go"}, true, "does not exist"},
 		{"go_diagnostics", map[string]any{"files": []string{"pkg"}}, true, "is a directory"},
 		{"go_file_context", map[string]any{"file": "../pkg.go"}, true, "outside this Go project"},
-		{"go_package_api", map[string]any{"packagePaths": []string{"./pkg"}}, false, "The package in this directory is"},
+		{"go_package_api", map[string]any{"packagePaths": []string{"./pkg"}}, false, "func AutomaticMarker()"},
 		{"go_symbol_references", map[string]any{"file": "pkg/pkg.go", "symbol": "pkg.AutomaticMarker"}, true, "the name of this symbol is"},
 		{"go_vulncheck", map[string]any{}, true, "Run `govulncheck ./...` in a shell"},
 		{"goplsd_dispatch", map[string]any{"contextId": "none", "tool": "go_workspace"}, true, "goplsd_contexts lists the available ones"},

@@ -354,27 +354,84 @@ position or read the files between the two functions. This request asks how
 ```text
 main.main, declared at main.go:8
   main.go:9 calls main.newCommand
-  main.go:17 passes main.run as a value
+      cmd := newCommand()
+  main.go:17 passes main.run to the field cli.Command.RunE
+      return &cli.Command{RunE: run}
+      cli/cli.go:7 (*cli.Command).Execute calls it
   main.go:22 calls (*engine.Manager).Start
-  engine/engine.go:19 passes (*engine.Manager).handle as a value
+      return m.Start()
+  engine/engine.go:19 passes (*engine.Manager).handle to engine.Processor.Start
+      return m.processor.Start(m.handle)
+      engine/engine.go:32 (*engine.queue).Start calls it
   engine/engine.go:24 calls (*engine.Engine).Process [in a goroutine]
+      m.engine.Process(packet)
 ```
 
 The first path is the most direct one. Up to two more take other ways where
-they exist. Without `from` the tool prints a tree of callers. Add
-`"direction": "callees"` for the functions that a function calls, and `depth`
-for more levels.
+they exist. Below a call are its source line and the conditions around it. `if`
+has the conditions of the enclosing statements, and `not if` has those that end
+the function before the call. Checks of an error are left out.
 
-Two kinds of steps are less certain than a call, and the answer marks both. A
-function that is passed as a value runs when the receiver calls it. A call
-through an interface can run any implementation, and the answer lists the known
-ones. The tool leaves out test files unless `include_tests` is set. It does not
+To choose the way, add `through` or `avoid`. Both are lists of functions, types
+or packages. A path must contain all of the first and none of the second:
+
+```json
+{
+  "name": "go_call_hierarchy",
+  "arguments": {
+    "from": "main.main",
+    "symbol": "engine.Engine.Process",
+    "through": ["engine.Manager"],
+    "avoid": ["main.replay"]
+  }
+}
+```
+
+Without `from` the tool prints a tree of callers. Add `"direction": "callees"`
+for the functions that a function calls, and `depth` for more levels.
+
+Two kinds of steps are less certain than a call, and the answer marks both:
+
+- A function that is passed as a value runs when the receiver calls it. The
+  answer follows arguments, struct fields, variables and function literals to
+  that call, up to the end of the workspace. In a tree of callees, a call of a
+  function value has the functions that the program passes for it.
+- A call through an interface can run any implementation, and the answer lists
+  the known ones. A path through a method of another implementation, such as
+  `V4.Rewrite` on the way to `V6.Apply`, is usually impossible. It comes last
+  and has a note.
+
+The tool leaves out test files unless `include_tests` is set. It does not
 follow calls in files that the build configuration excludes. For a question
-about callers, a `--resilient` connection
-[lists such files](runtime.md#files-that-the-build-leaves-out) that mention the
+about callers or about such a file, a `--resilient` connection
+[lists the files](runtime.md#files-that-the-build-leaves-out) that mention the
 name. The tool does not follow a method that only code of another module calls,
 such as `ServeHTTP` of a handler, but it names the interface. An answer that
-reaches a limit says that it is cut.
+reaches a limit says that it is cut. In a large project that was just loaded,
+the search can run out of time. A repeated call gets farther.
+
+### Short answers
+
+An agent pays for every byte that it reads. A `--resilient` connection therefore
+gets shorter answers than other connections:
+
+- `go_search` has one line for each symbol, with a path relative to the project
+  and the line number. It shows up to 40 symbols whose names contain the query,
+  and rough matches only if there are no others. It searches `_test.go` files if
+  `include_tests` is set, if the query contains `test`, or if nothing else
+  matches.
+- `go_symbol_references` groups the references by file, with one source line for
+  each. If there are more than 100, some files have only line numbers.
+- `go_file_context` names what the file uses from the standard library, without
+  the declarations.
+- `go_package_api` and `go_file_context` shorten declarations if they exceed
+  16 KB together. They then have only the first sentence of each comment. If more
+  than 48 KB remain, they have one line for each declaration, up to 64 KB.
+
+The answer always says what it leaves out. Other connections get the texts of
+gopls. A client can ask for them on a `--resilient` connection with
+`"go-extras.github.io/gopls/brief": false` in `_meta`, except for the shorter
+declarations.
 
 `go_symbol_references` names the function or method around each reference.
 `go_diagnostics` counts lines and columns from one, as the Go command does. Only
@@ -383,7 +440,8 @@ a separate gopls, `goplsd serve --backend`, still counts them from zero.
 ## Arguments of the tools
 
 A file argument can be an absolute path, a `file://` URI or a path relative to
-the root of the Go project. `go_package_api` needs import paths. In
+the root of the Go project. `go_package_api` needs import paths. On a
+`--resilient` connection it also accepts the directory of a package. In
 `go_symbol_references` and `go_rename_symbol`, write a method as `Type.Method`,
 and a symbol of another package as the given file does, such as `json.Decoder`.
 
@@ -401,7 +459,8 @@ shell.
 | The first connection times out | Add `--multi --resilient`. The connection then starts before the project is loaded. Without `--resilient`, allow time for the load, and for up to a minute of public preparation, in the client's startup timeout. |
 | `loading`, or a `not_ready` error from a Go tool | The project is not ready yet. Repeat the call. `goplsd_workspace_status` shows the stage and the elapsed time. |
 | "goplsd cannot read" a directory "until the user allows it in macOS" | Answer the macOS dialog about `goplsd`, or allow the access in System Settings > Privacy & Security > Files and Folders. It can come back [after an update](install.md#cache-access-at-login). |
-| An answer begins with `PARTIAL ANSWER` | The project is not loaded, and the answer comes from its source files. The text says what can be missing. Repeat the call later for the complete answer, or repair the reason that the text gives. |
+| "The call took too long and was stopped" | The call reached the limit of 30 seconds. Repeat it: goplsd keeps what it has loaded, so the next call is usually faster. If it does not help, ask about one package or one file. |
+| An answer begins with `PARTIAL ANSWER` | The project is not loaded, and the answer comes from its source files. The text says what can be missing. Repeat the call later for the complete answer, or repair the reason that the text gives. If the text says that the build leaves out the file, a repeated call gives the same answer: see the next row. |
 | A symbol is only found in "files that the build … leaves out" | The file is for another platform or needs a build tag. The text gives the setting. Add a [profile](runtime.md#profiles-and-dependency-scope) with it for answers with type information. |
 | "The goplsd service is restarting or stopped" | The connection waits for the service. Repeat the call. If it lasts, run `goplsd status --json` and `goplsd daemon start`. You do not have to reconnect. |
 | Go works in a terminal but the login service stalls | Run `/absolute/path/to/go env GOCACHE GOMODCACHE`. Check that the service can read and write those directories. On macOS, access to a removable volume can require separate approval for `goplsd`. |

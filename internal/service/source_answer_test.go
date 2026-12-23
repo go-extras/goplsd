@@ -33,7 +33,7 @@ func TestSourceAnswerLoadsNothing(t *testing.T) {
 	c.Assert(added.Error, qt.IsNil)
 	answer, err := s.SourceAnswer(t.Context(), bridge.Selection{Root: root}, "go_search", arguments)
 	c.Assert(err, qt.IsNil)
-	c.Assert(answer.Text, qt.Equals, "Top symbol matches:\n\tfromTags (Function in `"+filepath.Join(root, "tagged.go")+"`)\n")
+	c.Assert(answer.Text, qt.Equals, "Symbols that contain the query, the best first. Paths are relative to "+filepath.ToSlash(root)+"\n\tfromTags (function) tagged.go:5\n")
 	c.Assert(answer.CanMiss, qt.Not(qt.Equals), "")
 	answer, err = s.SourceAnswer(t.Context(), bridge.Selection{Root: root, Profile: "plain"}, "go_search", arguments)
 	c.Assert(err, qt.IsNil)

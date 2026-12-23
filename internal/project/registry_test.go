@@ -222,6 +222,13 @@ func TestRegistryMigrationAndCorruptionPreserveAcceptedBytes(t *testing.T) {
 		_, err = r.Remove(t.Context(), "missing", 1)
 		c.Assert(failureCode(t, err), qt.Equals, contract.CodeUnknownContext)
 		c.Assert(readFile(t, path), qt.DeepEquals, data)
+		// Neither does a read that must not look at the root.
+		registered, err := r.Registrations(t.Context())
+		c.Assert(err, qt.IsNil)
+		c.Assert(registered, qt.HasLen, 1)
+		c.Assert(registered[0].Root, qt.Equals, root)
+		c.Assert(registered[0].ResolvedRoot, qt.Equals, "")
+		c.Assert(readFile(t, path), qt.DeepEquals, data)
 		projects, err := r.List(t.Context())
 		c.Assert(err, qt.IsNil)
 		c.Assert(projects, qt.HasLen, 1)

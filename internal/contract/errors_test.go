@@ -71,6 +71,19 @@ func TestBrokerFailuresHaveTransportSpecificEnvelopes(t *testing.T) {
 	}
 }
 
+func TestExpiredToolCallSaysWhatToDo(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	expired := contract.NewError(contract.CodeTimeout, identity(1), nil)
+	result := expired.MCPToolError()
+	c.Assert(result.Content[0].Text, qt.Contains, "Repeat it")
+	c.Assert(result.Meta[contract.ErrorMetadataKey], qt.Equals, expired.Data())
+	c.Assert(expired.Data().Message, qt.Equals, "end-to-end request deadline expired")
+	// A more exact message stays.
+	starting := contract.NewInitializationTimeout(identity(1), nil)
+	c.Assert(starting.MCPToolError().Content[0].Text, qt.Equals, starting.Data().Message)
+}
+
 func TestProtocolErrorsAreNotToolResults(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
