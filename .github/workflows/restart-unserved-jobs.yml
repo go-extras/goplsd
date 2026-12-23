@@ -1,0 +1,30 @@
+name: Restart jobs without a machine
+
+# GitHub cancels a job that no hosted runner takes in time. This workflow runs
+# from the default branch and never checks out the code of a pull request.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  restart:
+    name: Restart jobs without a machine
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restart the jobs if nothing really failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/restart_unserved_jobs.py "$GITHUB_REPOSITORY" "$RUN"
