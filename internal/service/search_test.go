@@ -50,7 +50,7 @@ func TestSearchReportsSkippedAndPendingContexts(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/searchbudget\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
 	added := s.Control(t.Context(), Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: root, Discovery: "none"}})
 	c.Assert(added.Error, qt.IsNil)
-	choices, err := s.Choices(t.Context())
+	choices, err := s.Choices(t.Context(), "")
 	c.Assert(err, qt.IsNil)
 	c.Assert(choices, qt.HasLen, 1)
 	params := bridge.SearchParams{Operation: bridge.SearchOperation, ContextIDs: []string{choices[0].ContextID}, Query: "Marker"}
@@ -142,7 +142,7 @@ func TestSearchPublishesPartialReportDuringSlowBindingCleanup(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(projectRoot, "go.mod"), []byte("module example.com/search\n\ngo 1.26.11\n"), 0o600), qt.IsNil)
 	added := s.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: projectRoot, Discovery: "none"}})
 	c.Assert(added.Error, qt.IsNil)
-	choices, err := s.Choices(ctx)
+	choices, err := s.Choices(ctx, "")
 	c.Assert(err, qt.IsNil)
 	c.Assert(choices, qt.HasLen, 1)
 
@@ -216,7 +216,7 @@ func runCrossProjectSearch(t *testing.T, setup editorFixtureSetup) {
 	for i, root := range roots {
 		c.Assert(os.WriteFile(filepath.Join(root, "search.go"), []byte("package fixture\n"+sources[i]+"\n"), 0o600), qt.IsNil)
 	}
-	choices, err := f.s.Choices(ctx)
+	choices, err := f.s.Choices(ctx, "")
 	c.Assert(err, qt.IsNil)
 	c.Assert(choices, qt.HasLen, len(roots))
 	ids := make([]string, len(roots))

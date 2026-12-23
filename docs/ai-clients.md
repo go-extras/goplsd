@@ -314,7 +314,8 @@ args = ["mcp", "--auto-project", "--multi", "--resilient"]
    can have the same module name.
 3. Start a second session in a different checkout. Its default must point
    at that checkout. To query it from the first session, call
-   `goplsd_contexts` with `{}` and pass the chosen ID to `goplsd_dispatch`.
+   `goplsd_contexts` with `{"path": "/absolute/path/to/checkout"}` and pass
+   the ID to `goplsd_dispatch`. With `{}` the tool lists all projects.
    Use the following tool arguments, replacing the ID with the live value.
 
 ```json
@@ -373,6 +374,7 @@ method that only code of another module calls, such as `ServeHTTP` of a handler,
 but it names the interface. An answer that reaches a limit says that it is cut.
 
 `go_symbol_references` names the function or method around each reference.
+`go_diagnostics` counts lines and columns from one, as the Go command does.
 
 ## Troubleshooting
 

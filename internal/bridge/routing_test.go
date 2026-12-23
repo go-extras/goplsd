@@ -190,6 +190,33 @@ func TestBridgeImplicitRootsChangeRetiresActiveAndRejectsLaterCalls(t *testing.T
 	c.Assert(router.released.Load(), qt.Equals, int32(1))
 }
 
+func TestContextsByPath(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	session, closeClient := connectClientTest(t, &testRouter{}, Selection{Root: "/a", Multi: true}, mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil))
+	defer closeClient()
+	for _, test := range []struct {
+		arguments map[string]any
+		want      []string
+	}{
+		{nil, []string{"/a", "/b"}},
+		{map[string]any{"path": "/b/file.go"}, []string{"/b/file.go"}},
+	} {
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "goplsd_contexts", Arguments: test.arguments})
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.IsError, qt.IsFalse)
+		text, ok := result.Content[0].(*mcp.TextContent)
+		c.Assert(ok, qt.IsTrue)
+		var choices []Choice
+		c.Assert(json.Unmarshal([]byte(text.Text), &choices), qt.IsNil)
+		roots := make([]string, len(choices))
+		for i, choice := range choices {
+			roots[i] = choice.Root
+		}
+		c.Assert(roots, qt.DeepEquals, test.want)
+	}
+}
+
 func TestBridgeConcurrentMultiContextDispatchKeepsCapturedIdentities(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)

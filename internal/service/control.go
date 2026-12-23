@@ -169,7 +169,7 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 		_, err = s.detach(ctx, p.ID, "discovery_refreshed")
 		return checkouts, err
 	case "context.list":
-		return s.Choices(ctx)
+		return s.Choices(ctx, "")
 	case "context.close":
 		return map[string]string{"action": "drained"}, s.closeContext(ctx, request.ID)
 	case "context.refresh":

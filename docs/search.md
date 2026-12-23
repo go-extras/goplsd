@@ -6,7 +6,8 @@ Start a normal [MCP connection](runtime.md) with the additional `--multi` flag:
 goplsd mcp --multi
 ```
 
-Call `goplsd_contexts` to obtain the current context IDs. Each choice identifies
+Call `goplsd_contexts` to obtain the current context IDs. Set its `path`
+argument to a file or directory to get only that project. Each choice identifies
 its project, checkout root, and build profile. Listing choices does not start
 backends. Call `goplsd_search` with an explicit list of IDs:
 
