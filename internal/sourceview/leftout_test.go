@@ -129,6 +129,17 @@ func TestSupplementForFilesOutsideTheBuild(t *testing.T) {
 	}, {
 		name: "call path", tool: "go_call_hierarchy", arguments: map[string]any{"symbol": "open", "from": "watch.Open"},
 	}, {
+		name: "callees in a left out file", tool: "go_call_hierarchy", outcome: refused,
+		arguments: map[string]any{"file": in("watch/limit.go"), "symbol": "limit", "direction": "callees"},
+		want: "The build for linux/amd64 leaves out `" + in("watch/limit.go") + "`. It is selected with GOOS=windows -tags=.\n" +
+			"These files mention `limit`, found by name only. " + paths +
+			"\twatch/limit.go: line 5 (selected with GOOS=windows -tags=)\n\twatch/watch_windows.go: line 3 (selected with GOOS=windows)\n",
+	}, {
+		name: "call path from a left out file", tool: "go_call_hierarchy", outcome: refused,
+		arguments: map[string]any{"symbol": "watch.Open", "from": "TestOpen", "from_file": in("cmd/main_test.go")},
+		want: "The build for linux/amd64 leaves out `" + in("cmd/main_test.go") + "`. It is selected with -tags=chosen,integration.\n" +
+			"These files mention `TestOpen`, found by name only. " + paths + "\tcmd/main_test.go: line 7 (selected with -tags=chosen,integration)\n",
+	}, {
 		name: "references of a left out symbol", tool: "go_symbol_references", outcome: refused,
 		arguments: map[string]any{"file": in("watch/watch_windows.go"), "symbol": "open"},
 		want: "The build for linux/amd64 leaves out `" + in("watch/watch_windows.go") + "`. It is selected with GOOS=windows.\n" +

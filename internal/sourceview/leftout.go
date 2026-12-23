@@ -130,6 +130,7 @@ type callArguments struct {
 	PackagePaths []string `json:"packagePaths"`
 	Direction    string   `json:"direction"`
 	From         string   `json:"from"`
+	FromFile     string   `json:"from_file"`
 	IncludeTests bool     `json:"include_tests"`
 }
 
@@ -140,8 +141,10 @@ func (l *LeftOut) Supplement(ctx context.Context, read Read, tool string, argume
 	if len(arguments) != 0 && json.Unmarshal(arguments, &params) != nil {
 		return Supplement{}, nil
 	}
-	if params.File != "" {
-		params.File = filepath.Clean(watch.ArgumentPath(l.view.Root, params.File))
+	for _, file := range []*string{&params.File, &params.FromFile} {
+		if *file != "" {
+			*file = filepath.Clean(watch.ArgumentPath(l.view.Root, *file))
+		}
 	}
 	for i, file := range params.Files {
 		params.Files[i] = filepath.Clean(watch.ArgumentPath(l.view.Root, file))
@@ -183,8 +186,13 @@ func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, argum
 		text, err := l.mentions(ctx, read, paths, params.File, params.Symbol, tool == "go_rename_symbol")
 		return Supplement{Text: text}, err
 	case "go_call_hierarchy":
-		// Only a list of callers looks complete without these files.
-		if failed || params.From != "" || params.Direction != "" && params.Direction != "callers" {
+		if l.files[params.File].out == nil && l.files[params.FromFile].out != nil {
+			params.File, params.Symbol = params.FromFile, params.From
+		}
+		// Only a list of callers looks complete without these files. The
+		// engine has no answer at all about one of them.
+		unknown := l.files[params.File].out != nil
+		if !unknown && (failed || params.From != "" || params.Direction != "" && params.Direction != "callers") {
 			return Supplement{}, nil
 		}
 		if !params.IncludeTests {
