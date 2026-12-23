@@ -21,7 +21,7 @@ const (
 )
 
 // leftOutCache remembers which files the build of a context leaves out. After
-// a change, only the changed files are read again.
+// a change, only the changed files are read again, and those without an answer.
 type leftOutCache struct {
 	mu      sync.Mutex
 	entries map[string]*leftOutEntry
@@ -29,7 +29,7 @@ type leftOutCache struct {
 }
 
 type leftOutEntry struct {
-	mu       sync.Mutex
+	turn     chan struct{} // Has room for the call that uses the fields below.
 	used     uint64
 	revision string
 	files    *sourceview.LeftOut
@@ -53,7 +53,7 @@ func (c *leftOutCache) entry(contextID string) *leftOutEntry {
 			}
 			delete(c.entries, oldest)
 		}
-		entry = &leftOutEntry{}
+		entry = &leftOutEntry{turn: make(chan struct{}, 1)}
 		c.entries[contextID] = entry
 	}
 	entry.used = c.clock
@@ -94,8 +94,12 @@ func (b *checkedBinding) OtherBuilds(ctx context.Context, meta manager.Metadata,
 
 func (b *checkedBinding) leftOutFiles(ctx context.Context, read sourceview.Read, snapshot watch.Snapshot) (*sourceview.LeftOut, error) {
 	entry := b.service.leftOut.entry(b.resolved.ID)
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
+	select {
+	case entry.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-entry.turn }()
 	if entry.files != nil && entry.revision == snapshot.Revision {
 		return entry.files, nil
 	}
@@ -110,11 +114,12 @@ func (b *checkedBinding) leftOutFiles(ctx context.Context, read sourceview.Read,
 		}
 	}
 	files, err := view.LeftOut(ctx, saved, read, entry.files)
-	if err != nil {
-		return nil, err
+	// The next call continues where this one stopped.
+	entry.revision, entry.files = "", files
+	if files.Complete() {
+		entry.revision = snapshot.Revision
 	}
-	entry.revision, entry.files = snapshot.Revision, files
-	return files, nil
+	return files, err
 }
 
 // OtherBuilds uses the index only if there is one. An answer of the native

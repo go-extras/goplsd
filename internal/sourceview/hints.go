@@ -114,6 +114,9 @@ func (l *LeftOut) packageHint(importPaths, answers []string) string {
 			fmt.Fprintf(&text, "%q is not an import path. The package in this directory is %q.\n", importPath, right)
 			continue
 		}
+		if !l.complete {
+			continue
+		}
 		fmt.Fprintf(&text, "Neither the project nor its dependencies have a package %q.\n", importPath)
 		similar := make(map[string]bool)
 		for file := range l.files {
@@ -134,14 +137,20 @@ func (l *LeftOut) symbolHint(ctx context.Context, read Read, file, name string) 
 		return "", nil
 	}
 	var files []string
+	build := ""
 	for candidate, found := range l.files {
-		if filepath.Dir(candidate) == directory && found.out == nil {
+		switch {
+		case filepath.Dir(candidate) != directory:
+		case found.out == nil:
 			files = append(files, candidate)
+		default:
+			build = "In the build for " + l.platform() + ", "
 		}
 	}
 	var mu sync.Mutex
 	packages, imports := make(map[string]bool), make(map[string]bool)
 	declared := make(map[string]string)
+	parsed := 0
 	if err := read(ctx, files, func(candidate string, content []byte) {
 		set := token.NewFileSet()
 		syntax := parseSyntax(set, candidate, content, 0)
@@ -150,6 +159,7 @@ func (l *LeftOut) symbolHint(ctx context.Context, read Read, file, name string) 
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		parsed++
 		packages[syntax.Name.Name] = true
 		if candidate == file {
 			for _, spec := range syntax.Imports {
@@ -191,7 +201,14 @@ func (l *LeftOut) symbolHint(ctx context.Context, read Read, file, name string) 
 			similar = append(similar, description)
 		}
 	}
-	return fmt.Sprintf("The package %q declares no symbol %q.\n", importPath, own) +
+	if !l.complete || parsed != len(files) {
+		return "", nil // A file without an answer can declare it.
+	}
+	subject := "The package"
+	if build != "" {
+		subject = build + "the package"
+	}
+	return fmt.Sprintf("%s %q declares no symbol %q.\n", subject, importPath, own) +
 		cmp.Or(list("It declares these symbols with a similar name. "+l.view.relativePaths(), similar), "go_search finds the symbols of all packages.\n"), nil
 }
 

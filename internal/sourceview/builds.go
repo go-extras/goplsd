@@ -1,7 +1,9 @@
 package sourceview
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"go/build"
 	"go/build/constraint"
 	"math/bits"
@@ -32,49 +34,73 @@ type variant struct {
 }
 
 // explain finds a build that selects a file which the view leaves out. The
-// result has an empty setting if none is known.
-func (v *View) explain(file string, content []byte) *variant {
-	selects := func(target build.Context) bool { return (&View{Build: target}).selected(file, content) }
-	try := func(system, architecture string, cgo bool, tags []string) (*variant, bool) {
+// result has an empty setting if none is known. An error means that the time
+// was not enough for all combinations.
+func (v *View) explain(ctx context.Context, file string, content []byte) (*variant, error) {
+	expression := buildConstraint(content)
+	systems, architectures := otherPlatforms(file, content, expression)
+	tags := tagVariants(v.Build.BuildTags, mentionedTags(expression))
+	cgo := []bool{v.Build.CgoEnabled, !v.Build.CgoEnabled}
+	// The first combinations differ least from the view.
+	for _, group := range []struct {
+		tags                   [][]string
+		cgo                    []bool
+		systems, architectures []string
+	}{
+		{tags: tags},
+		{cgo: cgo},
+		{tags: tags, architectures: architectures},
+		{tags: tags, cgo: cgo, systems: systems},
+		{tags: tags, cgo: cgo, systems: systems, architectures: architectures},
+	} {
+		if len(group.cgo) == 0 {
+			group.cgo = cgo[:1]
+		}
+		if len(group.tags) == 0 {
+			group.tags = [][]string{v.Build.BuildTags}
+		}
+		if len(group.systems) == 0 {
+			group.systems = []string{v.Build.GOOS}
+		}
+		if len(group.architectures) == 0 {
+			group.architectures = []string{v.Build.GOARCH}
+		}
 		target := v.Build
-		target.GOOS, target.GOARCH, target.CgoEnabled, target.BuildTags = system, architecture, cgo, tags
-		if !selects(target) {
-			return nil, false
-		}
-		return &variant{build: target, setting: v.setting(target)}, true
-	}
-	system, architecture, cgo, tags := v.Build.GOOS, v.Build.GOARCH, v.Build.CgoEnabled, v.Build.BuildTags
-	varied := tagVariants(tags, mentionedTags(content))
-	for _, tags := range varied {
-		if found, ok := try(system, architecture, cgo, tags); ok {
-			return found
-		}
-	}
-	if found, ok := try(system, architecture, !cgo, tags); ok {
-		return found
-	}
-	for _, other := range knownArchitectures {
-		if found, ok := try(system, other, cgo, tags); ok {
-			return found
-		}
-	}
-	for _, tags := range varied {
-		for _, cgo := range []bool{cgo, !cgo} {
-			for _, other := range knownSystems {
-				if found, ok := try(other, architecture, cgo, tags); ok {
-					return found
+		for _, target.BuildTags = range group.tags {
+			for _, target.CgoEnabled = range group.cgo {
+				for _, target.GOOS = range group.systems {
+					for _, target.GOARCH = range group.architectures {
+						if err := ctx.Err(); err != nil {
+							return nil, err
+						}
+						if (&View{Build: target}).selected(file, content) {
+							return &variant{build: target, setting: v.setting(target)}, nil
+						}
+					}
 				}
 			}
 		}
 	}
-	for _, otherSystem := range knownSystems {
-		for _, other := range knownArchitectures {
-			if found, ok := try(otherSystem, other, cgo, tags); ok {
-				return found
-			}
+	return &variant{}, nil
+}
+
+// otherPlatforms returns the systems and architectures to try. If neither the
+// constraint nor the name of a file has one, no other one selects it.
+func otherPlatforms(file string, content []byte, expression constraint.Expr) (systems, architectures []string) {
+	if expression == nil && bytes.Contains(content, []byte("+build")) {
+		return knownSystems, knownArchitectures
+	}
+	mentioned := strings.FieldsFunc(strings.TrimSuffix(filepath.Base(file), ".go"), func(r rune) bool { return r == '_' })
+	mentioned = append(mentioned, constraintTags(expression, nil)...)
+	for _, tag := range mentioned {
+		if tag == "unix" || slices.Contains(knownSystems, tag) {
+			systems = knownSystems
+		}
+		if slices.Contains(knownArchitectures, tag) {
+			architectures = knownArchitectures
 		}
 	}
-	return &variant{}
+	return systems, architectures
 }
 
 func (v *View) setting(target build.Context) string {
@@ -98,8 +124,8 @@ func (v *View) setting(target build.Context) string {
 	return strings.Join(settings, " ")
 }
 
-// mentionedTags returns the tags of a build constraint that a user can set.
-func mentionedTags(content []byte) (tags []string) {
+// buildConstraint returns the //go:build expression of a file, if it has one.
+func buildConstraint(content []byte) constraint.Expr {
 	for line := range strings.Lines(string(content)) {
 		line = strings.TrimSpace(line)
 		if constraint.IsGoBuild(line) {
@@ -107,32 +133,36 @@ func mentionedTags(content []byte) (tags []string) {
 			if err != nil {
 				return nil
 			}
-			tags = collectTags(expression, nil)
-			break
+			return expression
 		}
 		if line != "" && !strings.HasPrefix(line, "//") && !strings.HasPrefix(line, "/*") && !strings.HasPrefix(line, "*") {
 			break
 		}
 	}
+	return nil
+}
+
+// mentionedTags returns the tags of a build constraint that a user can set.
+func mentionedTags(expression constraint.Expr) []string {
+	tags := slices.DeleteFunc(constraintTags(expression, nil), func(tag string) bool {
+		return slices.Contains(knownSystems, tag) || slices.Contains(knownArchitectures, tag) || strings.HasPrefix(tag, "go1") ||
+			slices.Contains([]string{"unix", "cgo", "gc", "gccgo", "hurd", "zos", "nacl"}, tag)
+	})
 	slices.Sort(tags)
 	tags = slices.Compact(tags)
 	return tags[:min(len(tags), maxVariedTags)]
 }
 
-func collectTags(expression constraint.Expr, tags []string) []string {
+func constraintTags(expression constraint.Expr, tags []string) []string {
 	switch expression := expression.(type) {
 	case *constraint.AndExpr:
-		return collectTags(expression.Y, collectTags(expression.X, tags))
+		return constraintTags(expression.Y, constraintTags(expression.X, tags))
 	case *constraint.OrExpr:
-		return collectTags(expression.Y, collectTags(expression.X, tags))
+		return constraintTags(expression.Y, constraintTags(expression.X, tags))
 	case *constraint.NotExpr:
-		return collectTags(expression.X, tags)
+		return constraintTags(expression.X, tags)
 	case *constraint.TagExpr:
-		tag := expression.Tag
-		if !slices.Contains(knownSystems, tag) && !slices.Contains(knownArchitectures, tag) && !strings.HasPrefix(tag, "go1") &&
-			!slices.Contains([]string{"unix", "cgo", "gc", "gccgo", "hurd", "zos", "nacl"}, tag) {
-			return append(tags, tag)
-		}
+		return append(tags, expression.Tag)
 	}
 	return tags
 }

@@ -1,11 +1,14 @@
 package watch
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -38,4 +41,34 @@ func TestReadSourcesSkipsChangedFiles(t *testing.T) {
 	slices.Sort(got)
 	want := slices.Sorted(slices.Values(paths[2:]))
 	c.Assert(got, qt.DeepEquals, want)
+
+	// The names from f100 on are longer than the limit.
+	got = nil
+	err = ReadSources(t.Context(), options, snapshot, paths, int64(len("package p // 99\n")), func(path string, _ []byte) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, path)
+	})
+	c.Assert(err, qt.IsNil)
+	slices.Sort(got)
+	c.Assert(got, qt.DeepEquals, slices.Sorted(slices.Values(paths[2:100])))
+}
+
+func TestReadSourcesStopsWithTheCall(t *testing.T) {
+	c := qt.New(t)
+	options := leftOutOptions(t)
+	var paths []string
+	for i := range 200 {
+		paths = append(paths, put(t, options.Roots[0], "p/f"+strconv.Itoa(i)+".go", "package p\n"))
+	}
+	snapshot, err := Scan(t.Context(), options)
+	c.Assert(err, qt.IsNil)
+	ctx, cancel := context.WithCancel(t.Context())
+	var visits atomic.Int64
+	err = ReadSources(ctx, options, snapshot, paths, 1<<20, func(string, []byte) {
+		visits.Add(1)
+		cancel()
+	})
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(visits.Load() <= int64(runtime.GOMAXPROCS(0)), qt.IsTrue)
 }

@@ -39,6 +39,8 @@ type Read func(ctx context.Context, paths []string, visit func(path string, cont
 type LeftOut struct {
 	view  *View
 	files map[string]classified
+	// complete is false if some files could not be read or classified.
+	complete bool
 }
 
 type classified struct {
@@ -53,8 +55,13 @@ type Supplement struct {
 	Partial *Answer
 }
 
+// Complete reports whether all files are classified. An incomplete result is a
+// good start for the next one.
+func (l *LeftOut) Complete() bool { return l.complete }
+
 // LeftOut classifies the Go files of a workspace. It reads only the files that
-// previous, an earlier result for the same view, does not know.
+// previous, an earlier result for the same view, does not know. If the context
+// ends first, the result has the files that are classified by then.
 func (v *View) LeftOut(ctx context.Context, saved Digests, read Read, previous *LeftOut) (*LeftOut, error) {
 	result := &LeftOut{view: v, files: make(map[string]classified)}
 	nested := make(map[string]bool)
@@ -77,15 +84,21 @@ func (v *View) LeftOut(ctx context.Context, saved Digests, read Read, previous *
 	}
 	slices.Sort(unknown)
 	var mu sync.Mutex
+	classifiedNow := 0
 	err := read(ctx, unknown, func(file string, content []byte) {
 		found := classified{digest: saved[file]}
 		if !v.selected(file, content) {
-			found.out = v.explain(file, content)
+			var err error
+			if found.out, err = v.explain(ctx, file, content); err != nil {
+				return
+			}
 		}
 		mu.Lock()
 		result.files[file] = found
+		classifiedNow++
 		mu.Unlock()
 	})
+	result.complete = err == nil && classifiedNow == len(unknown)
 	return result, err
 }
 
@@ -319,9 +332,9 @@ func (l *LeftOut) diagnostics(files []string) string {
 		}
 		text.WriteString(l.unknownFile(file))
 		if setting := out.setting; setting != "" {
-			environment, tags, _ := strings.Cut(setting, "-tags=")
-			if tags != "" {
-				tags = "-tags=" + tags + " "
+			environment, tags, tagged := strings.Cut(setting, "-tags=")
+			if tagged {
+				tags = "-tags=" + tags + " " // Without tags, it overrides those of GOFLAGS.
 			}
 			fmt.Fprintf(&text, "To check it, run `%sgo vet %s.` in `%s`.\n", environmentPrefix(environment), tags, filepath.Dir(file))
 		}

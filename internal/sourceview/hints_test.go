@@ -73,10 +73,10 @@ func TestSupplementExplainsAWrongCall(t *testing.T) {
 			"Neither the project nor its dependencies have a package \"example.com/none\".\n",
 	}, {
 		name: "method without its type", tool: "go_symbol_references", arguments: symbol("encode"), outcome: refused,
-		want: "The package \"example.com/app/store\" declares no symbol \"encode\".\nIt declares these symbols with a similar name. Paths are relative to " + filepath.ToSlash(root) + "\n\tSet.Encode (method) store/store.go:11\n",
+		want: "In the build for linux/amd64, the package \"example.com/app/store\" declares no symbol \"encode\".\nIt declares these symbols with a similar name. Paths are relative to " + filepath.ToSlash(root) + "\n\tSet.Encode (method) store/store.go:11\n",
 	}, {
 		name: "unknown symbol", tool: "go_rename_symbol", arguments: symbol("Close"), outcome: refused,
-		want: "The package \"example.com/app/store\" declares no symbol \"Close\".\ngo_search finds the symbols of all packages.\n",
+		want: "In the build for linux/amd64, the package \"example.com/app/store\" declares no symbol \"Close\".\ngo_search finds the symbols of all packages.\n",
 	}, {
 		name: "own package name", tool: "go_symbol_references", arguments: symbol("store.Open"), outcome: refused,
 		want: "In its own package, the name of this symbol is \"Open\".\n",
