@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -83,6 +84,45 @@ func TestLostExplanationIsRepeated(t *testing.T) {
 	forget()
 	note, _ := ask()
 	c.Check(note, qt.Equals, "")
+}
+
+type searchRouter struct {
+	*testRouter
+	entries []SearchContext
+}
+
+func (r *searchRouter) Search(context.Context, SearchParams, string) (SearchReport, error) {
+	return SearchReport{Operation: SearchOperation, Contexts: r.entries}, nil
+}
+
+// A model may read only the text, so the text names a result with a gap too.
+func TestSearchTellsAboutIncompleteProjects(t *testing.T) {
+	gaps := &contract.Incomplete{Packages: 9, Affected: 2}
+	for _, test := range []struct {
+		name    string
+		entries []SearchContext
+		want    string
+	}{
+		{"complete", []SearchContext{{State: "completed"}, {State: "failed"}}, "Workspace symbol search completed in 1 of 2 selected contexts."},
+		{
+			"incomplete", []SearchContext{{State: "completed", Incomplete: gaps}, {State: "completed"}},
+			"Workspace symbol search completed in 2 of 2 selected contexts. Matches can be missing in 1 of them, because some packages of the project did not load. The field incomplete gives the reasons.",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			client := &connection{router: &searchRouter{testRouter: &testRouter{}, entries: test.entries}}
+			result, err := client.search(t.Context(), json.RawMessage(`{"operation":"workspace_symbols","contextIds":["a","b"],"query":"X"}`), 0)
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Content, qt.HasLen, 1)
+			text, ok := result.Content[0].(*mcp.TextContent)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(text.Text, qt.Equals, test.want)
+			report, ok := result.StructuredContent.(SearchReport)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(report.Contexts, qt.DeepEquals, test.entries)
+		})
+	}
 }
 
 func TestDispatchedTool(t *testing.T) {

@@ -703,11 +703,15 @@ clause. They limit the answers instead of the whole project:
   `go_symbol_references`, `go_rename_symbol` and `go_diagnostics`, start with
   one sentence. A missing package makes such a list shorter without any other
   sign.
-- `goplsd_workspace_status`, `goplsd doctor` and `goplsd status --json` have
-  the details in `incomplete`. A support bundle has only the two counts.
+- `goplsd_workspace_status`, `goplsd doctor`, `goplsd status --json` and the
+  entries of [`goplsd_search`](search.md) have the details in `incomplete`. A
+  support bundle has only the two counts, except with `--include-paths`.
 
 The next Go tool call notices a repair in the project files or a module that
-was added to the module cache, and says when all packages are loaded.
+was added to the module cache, and says when all packages are loaded. goplsd
+lists the packages when it loads the project and when a file with a known
+problem changes. A new import of a missing package does not start the note, but
+`go_diagnostics` reports it.
 
 goplsd still refuses a project in which every package has a problem, and one
 whose packages the Go command cannot list, for example because `go.mod` is
@@ -1132,7 +1136,8 @@ analysis. See [cgo compiler admission](cgo.md#compiler-admission) for the
 launcher lookup and remediation contract.
 
 `support --json` emits a local support bundle with project names and paths
-omitted by default; `--include-paths` explicitly includes them. Neither command
+omitted by default; `--include-paths` explicitly includes them, together with
+the packages and modules that did not load. Neither command
 uploads anything. Environment values, source text, credentials and arbitrary
 backend exception strings are excluded. Opaque IDs and fixed failure categories
 remain for correlation. Structured logs include generated request and client

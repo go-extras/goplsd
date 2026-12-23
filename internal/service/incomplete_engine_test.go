@@ -76,6 +76,11 @@ func TestEngineServesAProjectWithAnUnresolvedImport(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(status.Manager.Contexts[0].Incomplete, qt.DeepEquals, &contract.Incomplete{Packages: affected.Packages, Affected: affected.Affected})
 
+	report, err := f.s.Search(ctx, bridge.SearchParams{Operation: bridge.SearchOperation, Query: "UnaffectedName", ContextIDs: []string{status.Manager.Contexts[0].ContextID}}, "search")
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Complete, qt.IsTrue)
+	c.Assert(report.Contexts[0].Incomplete, qt.DeepEquals, affected)
+
 	write("package remote\n\n// UnaffectedName is found anyway.\nfunc UnaffectedName() {}\n")
 	repaired := search()
 	c.Assert(repaired, qt.HasLen, 2)

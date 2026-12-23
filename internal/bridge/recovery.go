@@ -423,7 +423,7 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 	case stateInactive:
 		status.NextStep = "No default workspace. Use goplsd_contexts and goplsd_dispatch or launch with --root."
 	default:
-		status.Incomplete = incomplete(binding)
+		status.Incomplete = Incomplete(binding)
 	}
 	data, err := json.Marshal(status)
 	if err != nil {

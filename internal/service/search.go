@@ -161,6 +161,7 @@ func runNativeSearch(ctx context.Context, binding bridge.Binding, arguments map[
 			Sequence:     strconv.FormatUint(metadata.Sequence, 10),
 			Revision:     metadata.Revision,
 		}
+		entry.Incomplete = bridge.Incomplete(binding)
 		entry.State = "completed"
 	}
 }
