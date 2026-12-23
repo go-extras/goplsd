@@ -653,9 +653,10 @@ files. Such an answer has two text parts. The first begins with
 `PARTIAL ANSWER` and says what can be missing, why the project is not loaded,
 and when to repeat the call. The second has the format of the complete answer.
 `_meta["go-extras.github.io/goplsd/partial"]` holds the same facts for a
-program: `basis`, `canMiss`, `state`, `stage`, `retryAfterMillis`, and `failure`
-if the project could not be loaded. There is no context metadata, because the
-answer does not belong to a loaded context.
+program: `basis`, `canMiss` and `state`, then `stage` and `retryAfterMillis`
+during a load, or `failure` if the project could not be loaded. There is no
+context metadata, because the answer does not belong to a loaded context. A call
+with `minSequence` always waits for the loaded project.
 
 A partial answer covers the main modules of the workspace with the target and
 the build tags of the profile. It does not cover dependencies or the standard
@@ -664,6 +665,11 @@ match only roughly. `go_file_context` shows package-level declarations, but not
 the methods and fields that the file uses. If the source files do not answer a
 question, for example one about a package of a dependency, the call waits for
 the project as before.
+
+If the service cannot read the project or a Go cache, for example because macOS
+[waits for the user](install.md#cache-access-at-login), the load cannot end. The
+tools then name the directory and what the user has to do, after 5 seconds
+instead of 20. After the repair, the same connection loads the project.
 
 References, diagnostics, vulnerabilities and renames never come from source
 files alone: an incomplete list would look like a complete one. Their

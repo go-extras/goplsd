@@ -24,8 +24,8 @@ import (
 // rejects symlinks, junctions, remote UNC paths and untrusted existing leaves.
 func Prepare(directory string) error { return walk(directory, true) }
 
-// verify is Prepare for a directory that must exist already.
-func verify(directory string) error { return walk(directory, false) }
+// Verify is Prepare for a directory that must exist already.
+func Verify(directory string) error { return walk(directory, false) }
 
 func walk(directory string, create bool) error {
 	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory || strings.HasPrefix(directory, `\\`) {

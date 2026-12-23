@@ -46,6 +46,8 @@ type Status struct {
 	// Worktrees names the checkouts of the listed contexts and editors. A
 	// support bundle omits them.
 	Worktrees []WorktreeStatus `json:"worktrees,omitempty"`
+	// Access names a Go cache that the service cannot read.
+	Access *contract.Failure `json:"access,omitempty"`
 }
 type Doctor struct {
 	SchemaVersion int                `json:"schemaVersion"`
@@ -201,6 +203,8 @@ func (s *Service) control(ctx context.Context, request Request) (any, error) {
 		return s.status(ctx, request, !request.IncludePaths)
 	case "doctor":
 		return s.doctor(ctx, request.Selection), nil
+	case "access":
+		return nil, s.Access(ctx, request.Selection)
 	default:
 		return nil, failure(contract.CodeInvalidConfiguration, nil)
 	}
@@ -245,6 +249,16 @@ func (s *Service) status(ctx context.Context, request Request, redacted bool) (S
 			result.Index.ArtifactStoreUnavailable = "unavailable"
 		}
 		result.Manager = result.Manager.WithoutPaths()
+	}
+	if err := s.Access(ctx, bridge.Selection{}); err != nil {
+		if ctx.Err() != nil {
+			return Status{}, err
+		}
+		result.Access = failureData(err)
+		if redacted {
+			without := result.Access.WithoutPaths()
+			result.Access = &without
+		}
 	}
 	if redacted {
 		for i, item := range result.Manager.Contexts {
@@ -304,6 +318,11 @@ func (s *Service) doctor(ctx context.Context, selection bridge.Selection) Doctor
 	if !pathRequested(selection) {
 		result.Error = failureData(failure(contract.CodeInvalidConfiguration, nil))
 		result.Remediation = "Select --root or --context to inspect a workspace."
+		return result
+	}
+	// Without the access, each step below waits until the request ends.
+	if err := s.Access(ctx, selection); err != nil {
+		result.Error = failureData(err)
 		return result
 	}
 	resolved, err := s.resolve(ctx, selection)

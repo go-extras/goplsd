@@ -3,6 +3,7 @@ package lsprouter
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -247,7 +248,20 @@ func (s *session) forget() error {
 // resume opens the client's files in a new editor session. The service may
 // have stopped before it checked them.
 func (s *session) resume() error {
-	for _, d := range s.documents {
+	for path, d := range s.documents {
+		if d.follow {
+			text, state := d.disk(path)
+			if state != diskSame {
+				s.bind(path, d.text)
+			}
+			switch state {
+			case diskGone:
+				delete(s.documents, path)
+				continue
+			case diskChanged:
+				d.text = text
+			}
+		}
 		d.version = 1
 		if err := s.open(d); err != nil {
 			return err
@@ -259,6 +273,22 @@ func (s *session) resume() error {
 		}
 	}
 	return nil
+}
+
+// bind ties the queued requests about a file to the text that the client had
+// when it sent them. The next event for the file brings another text.
+func (s *session) bind(path, text string) {
+	known := revisionOf(text)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.queue {
+		switch {
+		case e.call == nil && e.path == path:
+			return
+		case e.call != nil && e.call.path == path && e.call.revision == nil:
+			e.call.revision = &known
+		}
+	}
 }
 
 // askAgain queues the requests that the lost connection did not answer. They
@@ -576,22 +606,13 @@ func (s *session) followDisk() error {
 		if !d.follow {
 			continue
 		}
-		info, err := os.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
+		text, state := d.disk(path)
+		if state == diskGone {
 			if err := s.closeDocument(path); err != nil {
 				return err
 			}
-			continue
 		}
-		if err != nil || info.Size() == d.size && info.ModTime().Equal(d.time) {
-			continue
-		}
-		text, info, err := readFile(path)
-		if err != nil {
-			continue
-		}
-		d.size, d.time = info.Size(), info.ModTime()
-		if text == d.text {
+		if state != diskChanged {
 			continue
 		}
 		if err := s.setText(path, "", text); err != nil {
@@ -602,6 +623,35 @@ func (s *session) followDisk() error {
 		}
 	}
 	return nil
+}
+
+type diskState int
+
+const (
+	diskSame diskState = iota
+	diskChanged
+	diskGone
+)
+
+// disk compares a saved file with the text that the engine has. It returns the
+// text of a changed file. A file that cannot be read counts as unchanged.
+func (d *document) disk(path string) (string, diskState) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", diskGone
+	}
+	if err != nil || info.Size() == d.size && info.ModTime().Equal(d.time) {
+		return "", diskSame
+	}
+	text, info, err := readFile(path)
+	if err != nil {
+		return "", diskSame
+	}
+	d.size, d.time = info.Size(), info.ModTime()
+	if text == d.text {
+		return "", diskSame
+	}
+	return text, diskChanged
 }
 
 func readFile(path string) (string, fs.FileInfo, error) {
@@ -617,7 +667,42 @@ func readFile(path string) (string, fs.FileInfo, error) {
 	return string(data), info, err
 }
 
+// A revision identifies one text of a file. A request can wait for long, so it
+// must not keep the text itself.
+type revision struct {
+	exists bool
+	digest [sha256.Size]byte
+}
+
+func revisionOf(text string) revision {
+	return revision{exists: true, digest: sha256.Sum256([]byte(text))}
+}
+
+// revision returns what the engine has for a file: the text of the open
+// document, or the file on disk.
+func (s *session) revision(path string) revision {
+	if d := s.documents[path]; d != nil {
+		return revisionOf(d.text)
+	}
+	text, _, err := readFile(path)
+	if err != nil {
+		return revision{}
+	}
+	return revisionOf(text)
+}
+
+// ask sends a request, or sends it again to a new connection. The positions in
+// it belong to one text of the file, so a changed file ends the request.
 func (s *session) ask(c *call) error {
+	if c.path != "" {
+		now := s.revision(c.path)
+		if c.revision == nil {
+			c.revision = &now
+		}
+		if *c.revision != now {
+			return s.router.finish(c, nil, &wireError{Code: codeContentModified, Message: errChanged.Error()})
+		}
+	}
 	s.nextID++
 	id := strconv.Itoa(s.nextID)
 	s.router.mu.Lock()
@@ -706,6 +791,8 @@ func (s *session) settle() error {
 	}
 	return nil
 }
+
+var errChanged = errors.New("the file changed while the goplsd service restarted, repeat the request")
 
 var errGivenUp = errors.New("the goplsd service gave up the request, repeat it")
 

@@ -40,6 +40,7 @@ const (
 	codeInternal         = -32603
 	codeNotInitialized   = -32002
 	codeRequestCancelled = -32800
+	codeContentModified  = -32801
 )
 
 // ErrUnavailable marks an error of a host that could not reach the service. The
@@ -62,6 +63,8 @@ type message struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *wireError      `json:"error,omitempty"`
+
+	number uint64 // of a request of the client, see Router.queued
 }
 
 type wireError struct {
@@ -78,8 +81,11 @@ type call struct {
 	id      json.RawMessage
 	method  string
 	params  json.RawMessage
+	path    string // the file in the parameters, if they name one
 	session *session
 	sent    string // the request ID in the session, once it is sent
+	// revision is the text of the file that the positions belong to.
+	revision *revision
 	// givenUp is when the service canceled the request on its own, as it does
 	// when it stops.
 	givenUp time.Time
@@ -108,15 +114,22 @@ type Router struct {
 	warned   map[string][]string // files that show why a project is not checked
 	opened   map[string]string   // path of each file that the client opened, and its URI there
 	calls    map[string]*call
+	queued   map[string]uint64 // number of each request that is not in calls yet, by its ID
 	roots    map[string]string // project root by the nearest directory with a marker
 	problem  error             // the first connection that did not close cleanly
+
+	// lookups ends when the client leaves. The search for a project can wait
+	// for the service and would hold up the end.
+	lookups context.Context
+	leave   context.CancelFunc
 }
 
 // New returns a router for a client that was started in cwd.
 func New(host Host, cwd string) *Router {
 	return &Router{
 		host: host, cwd: cwd, sessions: make(map[string]*session), failures: make(map[string]failure),
-		warned: make(map[string][]string), opened: make(map[string]string), calls: make(map[string]*call), roots: make(map[string]string),
+		warned: make(map[string][]string), opened: make(map[string]string), calls: make(map[string]*call), queued: make(map[string]uint64),
+		roots: make(map[string]string),
 	}
 }
 
@@ -148,9 +161,15 @@ func (r *Router) closed(err error) {
 func (r *Router) serve(ctx context.Context, in io.Reader) error {
 	events := make(chan message, maxEvents)
 	ended := make(chan error, 1)
+	r.lookups, r.leave = context.WithCancel(ctx)
+	defer r.leave()
 	// The reader may stay blocked in the client's pipe after Run returns. The
 	// process ends then.
-	go func() { ended <- r.read(ctx, bufio.NewReader(in), events) }()
+	go func() {
+		err := r.read(ctx, bufio.NewReader(in), events)
+		r.leave()
+		ended <- err
+	}()
 	tick := time.NewTicker(upkeep)
 	defer tick.Stop()
 	for {
@@ -176,7 +195,7 @@ func (r *Router) serve(ctx context.Context, in io.Reader) error {
 }
 
 func (r *Router) read(ctx context.Context, in *bufio.Reader, events chan<- message) error {
-	for {
+	for number := uint64(1); ; number++ {
 		raw, err := lspwire.Read(in)
 		if err != nil {
 			return err
@@ -194,6 +213,14 @@ func (r *Router) read(ctx context.Context, in *bufio.Reader, events chan<- messa
 				return err
 			}
 			continue
+		case "shutdown":
+			r.leave()
+		}
+		if len(m.ID) > 0 {
+			m.number = number
+			r.mu.Lock()
+			r.queued[string(m.ID)] = number
+			r.mu.Unlock()
 		}
 		select {
 		case events <- m:
@@ -215,12 +242,30 @@ func (r *Router) send(m message) error {
 	return err
 }
 
-func (r *Router) reply(id, result json.RawMessage) error {
-	return r.send(message{ID: id, Result: result})
+// claimLocked takes a request out of the queue. It returns false if the client
+// canceled the request, which has its answer then.
+func (r *Router) claimLocked(m message) bool {
+	id := string(m.ID)
+	if r.queued[id] != m.number {
+		return false
+	}
+	delete(r.queued, id)
+	return true
 }
 
-func (r *Router) refuse(id json.RawMessage, code int, text string) error {
-	return r.send(message{ID: id, Error: &wireError{Code: code, Message: text}})
+// reply answers a request that no session gets.
+func (r *Router) reply(m message, result json.RawMessage, failed *wireError) error {
+	r.mu.Lock()
+	claimed := r.claimLocked(m)
+	r.mu.Unlock()
+	if !claimed {
+		return nil
+	}
+	return r.send(message{ID: m.ID, Result: result, Error: failed})
+}
+
+func (r *Router) refuse(m message, code int, text string) error {
+	return r.reply(m, nil, &wireError{Code: code, Message: text})
 }
 
 // capabilities lists what an agent uses to read code and to see its errors.
@@ -240,19 +285,19 @@ func (r *Router) handle(ctx context.Context, m message) error {
 	case m.Method == "initialize" && len(m.ID) > 0 && !initialized:
 		var params map[string]json.RawMessage
 		if err := json.Unmarshal(m.Params, &params); err != nil || params == nil {
-			return r.refuse(m.ID, codeInvalidParams, "initialize needs parameters")
+			return r.refuse(m, codeInvalidParams, "initialize needs parameters")
 		}
 		r.mu.Lock()
 		r.client = params
 		r.mu.Unlock()
-		return r.reply(m.ID, json.RawMessage(capabilities))
+		return r.reply(m, json.RawMessage(capabilities), nil)
 	case !initialized:
 		if len(m.ID) == 0 {
 			return nil
 		}
-		return r.refuse(m.ID, codeNotInitialized, "initialize the language server first")
+		return r.refuse(m, codeNotInitialized, "initialize the language server first")
 	case m.Method == "shutdown":
-		return r.reply(m.ID, json.RawMessage("null"))
+		return r.reply(m, json.RawMessage("null"), nil)
 	case len(m.ID) > 0:
 		return r.request(ctx, m)
 	case strings.HasPrefix(m.Method, "textDocument/did"):
@@ -305,6 +350,9 @@ func (r *Router) document(ctx context.Context, m message) error {
 	r.mu.Unlock()
 	for {
 		s, root, err := r.sessionFor(ctx, filepath.Dir(path))
+		if r.lookups.Err() != nil {
+			return nil
+		}
 		if err != nil {
 			return r.warn(root, path, err)
 		}
@@ -317,7 +365,7 @@ func (r *Router) document(ctx context.Context, m message) error {
 func (r *Router) request(ctx context.Context, m message) error {
 	var params map[string]json.RawMessage
 	if len(m.Params) > 0 && json.Unmarshal(m.Params, &params) != nil {
-		return r.refuse(m.ID, codeInvalidParams, "the parameters are not an object")
+		return r.refuse(m, codeInvalidParams, "the parameters are not an object")
 	}
 	var target string
 	switch m.Method {
@@ -328,7 +376,7 @@ func (r *Router) request(ctx context.Context, m message) error {
 		target = "item"
 	case "workspace/symbol":
 	default:
-		return r.refuse(m.ID, codeMethodNotFound, "goplsd does not route "+m.Method+" between checkouts")
+		return r.refuse(m, codeMethodNotFound, "goplsd does not route "+m.Method+" between checkouts")
 	}
 	c := &call{key: string(m.ID), id: m.ID, method: m.Method, params: m.Params}
 	var s *session
@@ -336,24 +384,26 @@ func (r *Router) request(ctx context.Context, m message) error {
 	if target == "" {
 		s, err = r.latest(ctx)
 	} else {
-		var path string
-		path, err = rewriteURI(params, target)
+		c.path, err = rewriteURI(params, target)
 		if err != nil {
-			return r.refuse(m.ID, codeInvalidParams, err.Error())
+			return r.refuse(m, codeInvalidParams, err.Error())
 		}
 		if c.params, err = json.Marshal(params); err != nil {
 			return err
 		}
-		s, _, err = r.sessionFor(ctx, filepath.Dir(path))
+		s, _, err = r.sessionFor(ctx, filepath.Dir(c.path))
 	}
 	if err != nil {
-		return r.refuse(m.ID, codeInternal, explain(err))
+		return r.refuse(m, codeInternal, explain(err))
 	}
 	r.mu.Lock()
-	c.session = s
-	r.calls[c.key] = c
+	claimed := r.claimLocked(m)
+	if claimed {
+		c.session = s
+		r.calls[c.key] = c
+	}
 	r.mu.Unlock()
-	if !s.add(event{call: c}) {
+	if claimed && !s.add(event{call: c}) {
 		return r.finish(c, nil, &wireError{Code: codeInternal, Message: explain(errEnded)})
 	}
 	return nil
@@ -412,7 +462,7 @@ func (r *Router) sessionFor(ctx context.Context, dir string) (*session, string, 
 	root := r.roots[marker]
 	r.mu.Unlock()
 	if root == "" {
-		locate, cancel := context.WithTimeout(ctx, locateTime)
+		locate, cancel := context.WithTimeout(r.lookups, locateTime)
 		defer cancel()
 		var err error
 		if root, err = r.locate(locate, dir); err != nil {
@@ -570,7 +620,7 @@ func (r *Router) finish(c *call, result json.RawMessage, failed *wireError) erro
 	if len(result) == 0 {
 		result = json.RawMessage("null")
 	}
-	return r.reply(c.id, result)
+	return r.send(message{ID: c.id, Result: result})
 }
 
 func (r *Router) cancel(ctx context.Context, raw json.RawMessage) error {
@@ -580,20 +630,25 @@ func (r *Router) cancel(ctx context.Context, raw json.RawMessage) error {
 	if json.Unmarshal(raw, &params) != nil {
 		return nil
 	}
+	canceled := &wireError{Code: codeRequestCancelled, Message: "the client canceled the request"}
 	r.mu.Lock()
+	_, queued := r.queued[string(params.ID)]
+	delete(r.queued, string(params.ID))
 	c := r.calls[string(params.ID)]
 	var sent string
 	if c != nil {
 		sent = c.sent
 	}
 	r.mu.Unlock()
-	if c == nil {
+	switch {
+	case queued:
+		return r.send(message{ID: params.ID, Error: canceled})
+	case c == nil:
 		return nil
-	}
-	if sent != "" {
+	case sent != "":
 		c.session.cancelRequest(ctx, sent)
 	}
-	return r.finish(c, nil, &wireError{Code: codeRequestCancelled, Message: "the client canceled the request"})
+	return r.finish(c, nil, canceled)
 }
 
 const diagnosticSource = "goplsd"

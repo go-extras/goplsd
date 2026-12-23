@@ -94,8 +94,10 @@ because an agent can be talked into editing a file anywhere.
   or when a ninth project needs room. The next edit opens it again.
 - The client stays connected when the service restarts. The launcher waits for
   the service up to 20 seconds, opens the files again and repeats the requests
-  that had no answer. Edits made in the meantime are checked afterward. A
-  project that was not used for a minute waits for its next edit.
+  that had no answer. If the file changed after such a request, the answer is
+  the error `ContentModified` instead. Edits made in the meantime are checked
+  afterward. A project that was not used for a minute is loaded again when the
+  client uses it.
 - A project that cannot be checked shows a warning on the edited file, and a new
   edit tries it again after 10 seconds. The same happens if the service does not
   come back, or if the connection ends three times within a minute.

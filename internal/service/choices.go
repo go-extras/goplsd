@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	maxChoices = 1024
+	maxChoices = 1024 // that an answer can have
 	// Each lookup starts a few short Git and Go processes.
 	maxChoiceWorkers = 8
 )
@@ -45,17 +45,15 @@ func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, er
 	if err != nil {
 		return nil, err
 	}
-	found := make([]*bridge.Choice, len(targets))
+	found, failed := make([]*bridge.Choice, len(targets)), make([]error, len(targets))
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(maxChoiceWorkers)
 	for i, target := range targets {
 		group.Go(func() error {
 			resolved, err := s.resolver.Resolve(groupCtx, target.project, target.root, target.profile, s.identity())
 			if err != nil {
-				if ctx.Err() == nil && path != "" {
-					return err // It is the only answer, so the reason matters.
-				}
-				return ctx.Err()
+				failed[i] = err
+				return ctx.Err() // One broken profile must not hide the others.
 			}
 			found[i] = &bridge.Choice{ContextID: resolved.ID, ProjectID: target.project.ID, Root: resolved.Root, Profile: target.profile}
 			return s.remember(resolved)
@@ -65,7 +63,7 @@ func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, er
 		if _, ok := errors.AsType[*contract.Error](err); ok {
 			return nil, err
 		}
-		return nil, failure(contract.CodeCancelled, err)
+		return nil, interrupted(err)
 	}
 	choices := []bridge.Choice{}
 	for _, choice := range found {
@@ -73,10 +71,30 @@ func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, er
 			choices = append(choices, *choice)
 		}
 	}
+	if len(choices) > maxChoices {
+		return nil, failure(contract.CodeResourceExhausted, nil)
+	}
+	if path != "" && len(choices) == 0 {
+		// There is no other answer, so the reason matters.
+		for _, err := range failed {
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	slices.SortFunc(choices, func(a, b bridge.Choice) int {
 		return cmp.Or(strings.Compare(a.Root, b.Root), strings.Compare(a.Profile, b.Profile), strings.Compare(a.ContextID, b.ContextID))
 	})
 	return choices, nil
+}
+
+// interrupted tells an expired deadline, after which the client can repeat the
+// call, from a call that the client canceled.
+func interrupted(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return failure(contract.CodeTimeout, err)
+	}
+	return failure(contract.CodeCancelled, err)
 }
 
 // allTargets finds the project directory in every checkout.
@@ -94,7 +112,7 @@ func (s *Service) allTargets(ctx context.Context, projects []project.Project) ([
 		})
 	}
 	if err := group.Wait(); err != nil {
-		return nil, failure(contract.CodeCancelled, err)
+		return nil, interrupted(err)
 	}
 	var targets []choiceTarget
 	for i, p := range projects {
@@ -104,9 +122,6 @@ func (s *Service) allTargets(ctx context.Context, projects []project.Project) ([
 				continue
 			}
 			for profile := range p.Profiles {
-				if len(targets) == maxChoices {
-					return nil, failure(contract.CodeResourceExhausted, nil)
-				}
 				targets = append(targets, choiceTarget{p, root, profile})
 			}
 		}
@@ -158,18 +173,13 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 	for !isFile(filepath.Join(module, "go.mod")) && module != filepath.Dir(module) {
 		module = filepath.Dir(module)
 	}
-	owner, checkout, err := s.owner(ctx, projects, directory)
+	owner, checkout, root, err := s.owner(ctx, projects, directory)
 	if err != nil {
 		return nil, err
 	}
 	if owner == nil {
 		return nil, contract.NewContextPathError(true)
 	}
-	registered, err := s.resolver.DiscoverContaining(ctx, *owner, owner.ResolvedRoot)
-	if err != nil {
-		return nil, err
-	}
-	root := projectRoot(*owner, registered, *checkout)
 	inModule := workspace.Contains(checkout.Root, module)
 	if !workspace.Contains(root, directory) && !inModule {
 		return nil, contract.NewContextPathError(true)
@@ -190,8 +200,10 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 	return targets, nil
 }
 
-// owner returns the project with the innermost checkout around a directory.
-func (s *Service) owner(ctx context.Context, projects []project.Project, directory string) (*project.Project, *workspace.Checkout, error) {
+// owner returns the project with the innermost checkout around a directory, and
+// the project's directory in that checkout. If several projects share the
+// checkout, the directory must be in one of them.
+func (s *Service) owner(ctx context.Context, projects []project.Project, directory string) (owner *project.Project, checkout *workspace.Checkout, root string, err error) {
 	containing := make([][]workspace.Checkout, len(projects))
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(maxChoiceWorkers)
@@ -205,18 +217,52 @@ func (s *Service) owner(ctx context.Context, projects []project.Project, directo
 		})
 	}
 	if err := group.Wait(); err != nil {
-		return nil, nil, failure(contract.CodeCancelled, err)
+		return nil, nil, "", interrupted(err)
 	}
-	var owner *project.Project
-	var innermost *workspace.Checkout
+	var sharing []int // the projects with this checkout
 	for i := range projects {
+		innermost := -1
 		for j := range containing[i] {
-			if candidate := &containing[i][j]; innermost == nil || len(candidate.Root) > len(innermost.Root) {
-				owner, innermost = &projects[i], candidate
+			if innermost < 0 || len(containing[i][j].Root) > len(containing[i][innermost].Root) {
+				innermost = j
 			}
 		}
+		if innermost < 0 {
+			continue
+		}
+		candidate := &containing[i][innermost]
+		switch {
+		case checkout == nil || len(candidate.Root) > len(checkout.Root):
+			checkout, sharing = candidate, []int{i}
+		case candidate.Root == checkout.Root:
+			sharing = append(sharing, i)
+		}
 	}
-	return owner, innermost, nil
+	tie := false
+	for _, i := range sharing {
+		registered, err := s.resolver.DiscoverContaining(ctx, projects[i], projects[i].ResolvedRoot)
+		if ctx.Err() != nil {
+			return nil, nil, "", interrupted(ctx.Err())
+		}
+		if err != nil {
+			if len(sharing) == 1 {
+				return nil, nil, "", err
+			}
+			continue
+		}
+		candidate := projectRoot(projects[i], registered, *checkout)
+		switch {
+		case len(sharing) != 1 && !workspace.Contains(candidate, directory):
+		case owner == nil || len(candidate) > len(root):
+			owner, root, tie = &projects[i], candidate, false
+		case candidate == root:
+			tie = true
+		}
+	}
+	if tie || owner == nil && len(sharing) > 1 {
+		return nil, nil, "", failure(contract.CodeAmbiguousContext, nil)
+	}
+	return owner, checkout, root, nil
 }
 
 func isFile(path string) bool {

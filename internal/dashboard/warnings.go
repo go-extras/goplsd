@@ -61,6 +61,11 @@ func (v *View) addWarnings(s *status) {
 			Detail: fmt.Sprintf("Open checkouts without watches: %d. goplsd compares all their files for each request, so answers are slower.", slow),
 			Action: "Raise fs.inotify.max_user_watches and fs.fanotify.max_user_marks with sysctl, or close other programs of this user that watch many files."})
 	}
+	if s.Access != nil {
+		if reason, action, ok := s.Access.BlockedAccess(); ok {
+			v.warn(Warning{ID: "access", Severity: severityCritical, Title: "goplsd cannot read a Go cache", Detail: reason + ".", Action: sentence(action)})
+		}
+	}
 	if s.Index.ArtifactStoreUnavailable != "" {
 		v.warn(Warning{ID: "store", Severity: severityWarning, Title: "Saved index data is unavailable",
 			Detail: "The service works from memory only, so the index is rebuilt after a restart.",

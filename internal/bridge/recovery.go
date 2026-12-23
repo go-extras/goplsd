@@ -287,7 +287,8 @@ func patience(ctx context.Context) time.Duration {
 }
 
 // settle waits for the running load, if any. With a partial answer at hand, it
-// waits only during the first part of the load.
+// waits only during the first part of the load. After that part it also returns
+// if the load cannot end without the user.
 func (c *connection) settle(ctx context.Context, partial bool) error {
 	c.mu.Lock()
 	loading, started := c.loading, c.loadStarted
@@ -295,19 +296,56 @@ func (c *connection) settle(ctx context.Context, partial bool) error {
 	if loading == nil {
 		return nil
 	}
-	limit := patience(ctx)
-	if partial {
-		limit = min(limit, time.Until(started.Add(partialWait)))
+	end := time.Now().Add(patience(ctx))
+	finished, err := settled(ctx, loading, min(time.Until(end), time.Until(started.Add(partialWait))))
+	if finished || partial || err != nil {
+		return err
 	}
+	if err := c.blockedAccess(ctx); err != nil {
+		return err
+	}
+	_, err = settled(ctx, loading, time.Until(end))
+	return err
+}
+
+func settled(ctx context.Context, loading <-chan struct{}, limit time.Duration) (bool, error) {
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {
 	case <-loading:
+		return true, nil
 	case <-timer.C:
+		return false, nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return false, ctx.Err()
 	}
-	return nil
+}
+
+// AccessRouter explains a load that waits for the operating system. A Go
+// command that may not read a cache does not fail, it stops in open.
+type AccessRouter interface {
+	Access(context.Context, Selection) error
+}
+
+// blockedAccess returns an error if the service cannot read a directory of the
+// selected project. It asks only when a load is slow or ran out of time.
+func (c *connection) blockedAccess(ctx context.Context) error {
+	router, ok := c.router.(AccessRouter)
+	c.mu.Lock()
+	target, status := c.target, c.workspace
+	c.mu.Unlock()
+	slow := status.State == stateLoading || status.State == stateDegraded && status.Failure.Code == contract.CodeTimeout
+	if !ok || !slow || !target.selected() {
+		return nil
+	}
+	err := router.Access(ctx, target)
+	if err == nil {
+		return nil
+	}
+	if _, _, blocked := safeFailure(err).BlockedAccess(); !blocked {
+		return nil // The check did not finish, so it tells nothing about the load.
+	}
+	return err
 }
 
 // workspaceBinding returns the default workspace for a Go tool call. It waits
@@ -321,6 +359,14 @@ func (c *connection) workspaceBinding(ctx context.Context, partial bool) (Bindin
 	c.mu.Unlock()
 	if err := c.settle(ctx, partial); err != nil {
 		return nil, err
+	}
+	c.mu.Lock()
+	timedOut := c.workspace.State == stateDegraded && c.workspace.Failure.Code == contract.CodeTimeout
+	c.mu.Unlock()
+	if timedOut {
+		if err := c.blockedAccess(ctx); err != nil {
+			return nil, err
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -347,7 +393,7 @@ func isStale(err error) bool {
 // reattach replaces a workspace that the service has retired, for example
 // after a change of the project's configuration. The Go tools only read, so
 // the caller can repeat its call once.
-func (c *connection) reattach(ctx context.Context, stale Binding, params *mcp.CallToolParamsRaw) (Binding, *mcp.CallToolResult, error) {
+func (c *connection) reattach(ctx context.Context, stale Binding, params *mcp.CallToolParamsRaw, minimum uint64) (Binding, *mcp.CallToolResult, error) {
 	c.mu.Lock()
 	owner := c.binding == stale && !c.changed
 	if owner {
@@ -358,7 +404,7 @@ func (c *connection) reattach(ctx context.Context, stale Binding, params *mcp.Ca
 	if owner {
 		c.releaseTemporary(stale)
 	}
-	return c.workspaceOrSource(ctx, params)
+	return c.workspaceOrSource(ctx, params, minimum)
 }
 
 // catalogLocked lists the Go tools without asking the engine. The catalog
@@ -430,6 +476,11 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 		status.NextStep = "No default workspace. Use goplsd_contexts and goplsd_dispatch or launch with --root."
 	default:
 		status.Incomplete = Incomplete(binding)
+	}
+	if status.State == stateDegraded || status.ElapsedMillis > partialWait.Milliseconds() {
+		if err := c.blockedAccess(ctx); err != nil {
+			status.NextStep = safeFailure(err).Message
+		}
 	}
 	data, err := json.Marshal(status)
 	if err != nil {

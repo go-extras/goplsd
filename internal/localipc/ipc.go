@@ -75,7 +75,7 @@ func Dial(ctx context.Context, path string) (net.Conn, error) {
 	if !filepath.IsAbs(path) {
 		return nil, pathError(nil)
 	}
-	if err := verify(filepath.Dir(path)); err != nil {
+	if err := Verify(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	if err := checkSocket(path); err != nil {

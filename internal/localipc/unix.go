@@ -32,8 +32,8 @@ func trustedAncestor(info os.FileInfo) bool {
 // selected runtime itself must be owned by this user with exact mode 0700.
 func Prepare(dir string) error { return walk(dir, true) }
 
-// verify is Prepare for a directory that must exist already.
-func verify(dir string) error { return walk(dir, false) }
+// Verify is Prepare for a directory that must exist already.
+func Verify(dir string) error { return walk(dir, false) }
 
 func walk(dir string, create bool) error {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == string(filepath.Separator) {

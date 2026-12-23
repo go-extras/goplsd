@@ -208,6 +208,20 @@ func TestViewConnectsAgentsToEditorSessions(t *testing.T) {
 	c.Assert(contexts["VS Code"], qt.DeepEquals, []string{editorID})
 }
 
+func TestWarningNamesABlockedCache(t *testing.T) {
+	c := qt.New(t)
+	s := fixture(start)
+	s.Access = new(contract.NewAccessError(contract.AccessWaiting, "/Volumes/a. b", true).Data())
+	w := warning(view(c, s), "access")
+	c.Assert(w.Detail, qt.Equals, "goplsd cannot read a directory that it needs until the user allows it in macOS.")
+	v, err := buildView(encode(c, s), true)
+	c.Assert(err, qt.IsNil)
+	w = warning(v, "access")
+	c.Assert(w.Severity, qt.Equals, severityCritical)
+	c.Assert(w.Detail, qt.Equals, "goplsd cannot read /Volumes/a. b until the user allows it in macOS.")
+	c.Assert(w.Action, qt.Equals, "Answer the macOS dialog about goplsd, or allow the access in System Settings > Privacy & Security > Files and Folders.")
+}
+
 func TestOversizedProjectWarningNamesTheLargestDirectories(t *testing.T) {
 	c := qt.New(t)
 	for _, test := range []struct {

@@ -43,5 +43,15 @@ func TestSourceAnswerLoadsNothing(t *testing.T) {
 	c.Assert(codeIs(err, contract.CodeNotReady), qt.IsTrue)
 	c.Assert(factory.opens.Load(), qt.Equals, int32(0))
 	c.Assert(s.contexts, qt.HasLen, 0)
+
+	// The ID of a context stands for one build of the project.
+	known, err := s.resolve(t.Context(), bridge.Selection{Root: root})
+	c.Assert(err, qt.IsNil)
+	selected := bridge.Selection{ContextID: known.ID}
+	_, err = s.SourceAnswer(t.Context(), selected, "go_search", arguments)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/renamed\n\ngo 1.27\n"), 0o600), qt.IsNil)
+	_, err = s.SourceAnswer(t.Context(), selected, "go_search", arguments)
+	c.Assert(codeIs(err, contract.CodeStaleGeneration), qt.IsTrue, qt.Commentf("%v", err))
 	c.Assert(s.sourceSlots, qt.HasLen, 0)
 }

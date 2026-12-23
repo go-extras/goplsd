@@ -54,6 +54,9 @@ The launcher of such a session runs `internal/mcprelay`. It
 and repeats unanswered requests on the next connection. A tool that changes
 files must not be added to MCP without an exception there.
 The status tool and `doctor` share recovery advice keyed by public error code.
+`internal/access` finds a directory whose `open` does not return. The service
+checks the project root and the Go caches with it when a load is slow. Tests use
+a named pipe without a writer, which blocks a reader in the same way.
 `goplsd lsp --auto-project` runs `internal/lsprouter` in the launcher. It
 [serves several checkouts](editors.md#serve-several-checkouts-to-one-client)
 to one language client, with an ordinary editor connection for each. It connects

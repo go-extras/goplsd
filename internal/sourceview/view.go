@@ -8,15 +8,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
 	"go/build"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
+	"github.com/go-extras/goplsd/internal/safefs"
 	"github.com/go-extras/goplsd/internal/watch"
 )
 
@@ -82,12 +88,42 @@ func (v *View) Call(ctx context.Context, tool string, arguments json.RawMessage)
 	return ask(v, ctx, arguments)
 }
 
-func (v *View) files(ctx context.Context) (*watch.GoTree, error) {
+// sources are the Go files of the workspace during one call.
+type sources struct {
+	*watch.GoTree
+	unread atomic.Bool
+	large  map[string]bool // directories of packages above maxPackageBytes
+}
+
+// read returns false for a file that cannot be read. A file that disappears or
+// changes during the read is left out without a remark: the reader asked for
+// the current state, not for a snapshot.
+func (s *sources) read(ctx context.Context, file watch.GoFile) ([]byte, bool) {
+	content, err := file.Read(ctx)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, safefs.ErrChanged) {
+		s.unread.Store(true)
+	}
+	return content, err == nil
+}
+
+// canMiss completes the text for Answer.CanMiss.
+func (s *sources) canMiss(text string) string {
+	if s.unread.Load() {
+		text += ", and everything in files that goplsd cannot read or that are larger than 16 MiB"
+	}
+	if len(s.large) != 0 {
+		text += ", and packages with more than 64 MiB of source files"
+	}
+	return text
+}
+
+func (v *View) files(ctx context.Context) (*sources, error) {
 	options := watch.Options{FilterRoot: v.Root, Filters: v.Filters, ExcludedRoots: v.ExcludedRoots, MaxFiles: v.MaxFiles}
 	for _, module := range v.Modules {
 		options.Roots = append(options.Roots, module.Directory)
 	}
-	return watch.ListGoFiles(ctx, options)
+	tree, err := watch.ListGoFiles(ctx, options)
+	return &sources{GoTree: tree, large: make(map[string]bool)}, err
 }
 
 // importPath returns the path of the package in a directory of the workspace.
@@ -117,18 +153,25 @@ func (v *View) module(directory string) (Module, bool) {
 	return v.Modules[best], true
 }
 
-// selected reports whether the build constraints of a file select it, by name
-// and by content.
+// selected reports whether the build selects a file, by its name, its
+// constraints and its use of cgo.
 func (v *View) selected(file string, content []byte) bool {
 	target := v.Build
 	target.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(content)), nil }
 	match, err := target.MatchFile(filepath.Dir(file), filepath.Base(file))
-	return err == nil && match
+	return err == nil && match && (target.CgoEnabled || !importsC(file, content))
 }
 
-// each reads files in parallel. A file that disappears or changes during the
-// read is skipped: the reader asked for the current state, not for a snapshot.
-func each(ctx context.Context, files []watch.GoFile, visit func(watch.GoFile, []byte)) error {
+func importsC(file string, content []byte) bool {
+	if !bytes.Contains(content, []byte(`"C"`)) {
+		return false
+	}
+	syntax := parseSyntax(token.NewFileSet(), file, content, parser.ImportsOnly)
+	return syntax != nil && slices.ContainsFunc(syntax.Imports, func(spec *ast.ImportSpec) bool { return spec.Path.Value == `"C"` })
+}
+
+// each reads the files in parallel.
+func (s *sources) each(ctx context.Context, visit func(watch.GoFile, []byte)) error {
 	// The project is loading at the same time and needs the other half.
 	workers := min(max(1, runtime.GOMAXPROCS(0)/2), 8)
 	next := make(chan watch.GoFile)
@@ -136,13 +179,13 @@ func each(ctx context.Context, files []watch.GoFile, visit func(watch.GoFile, []
 	for range workers {
 		group.Go(func() {
 			for file := range next {
-				if content, err := file.Read(ctx); err == nil {
+				if content, ok := s.read(ctx, file); ok {
 					visit(file, content)
 				}
 			}
 		})
 	}
-	for _, file := range files {
+	for _, file := range s.Files {
 		select {
 		case next <- file:
 			continue

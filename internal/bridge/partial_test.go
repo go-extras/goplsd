@@ -31,7 +31,68 @@ func (r *sourceRouter) SourceAnswer(_ context.Context, selection Selection, tool
 	return SourceAnswer{Text: selection.Root + " " + tool + " " + string(arguments), CanMiss: "some things"}, nil
 }
 
-func partialClient(t *testing.T, router *sourceRouter) (*mcp.ClientSession, func()) {
+// blockedRouter cannot read a cache until the user allows it.
+type blockedRouter struct {
+	*sourceRouter
+	allowed atomic.Bool
+}
+
+func (r *blockedRouter) Access(context.Context, Selection) error {
+	if r.allowed.Load() {
+		return nil
+	}
+	return contract.NewAccessError(contract.AccessWaiting, "/Volumes/cache", true)
+}
+
+// Nothing fails while macOS waits for the user. The agent has to learn that
+// repeating the call does not help.
+func TestLoadThatWaitsForAccess(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &blockedRouter{sourceRouter: &sourceRouter{testRouter: &testRouter{}}}
+		router.onInitialize = func(ctx context.Context) error {
+			for !router.allowed.Load() {
+				if !wait(ctx, time.Second) {
+					return ctx.Err()
+				}
+			}
+			return nil
+		}
+		client, closeClient := partialClient(t, router)
+		start := time.Now()
+		const want = "goplsd cannot read /Volumes/cache until the user allows it in macOS. Ask the user to "
+		failure, text := callFailure(t, client, "go_rename_symbol")
+		c.Assert(time.Since(start), qt.Equals, partialWait)
+		c.Assert(failure.Code, qt.Equals, contract.CodeNotReady)
+		c.Assert(text, qt.Contains, want)
+		c.Assert(text, qt.Not(qt.Contains), "temporary")
+
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native"})
+		c.Assert(err, qt.IsNil)
+		details, texts := partialDetails(t, result)
+		c.Assert(texts[0], qt.Contains, "It can miss some things. "+want)
+		c.Assert(details.Failure.Message, qt.Contains, want)
+		time.Sleep(time.Second)
+		c.Assert(attachmentStatus(t, client, false).NextStep, qt.Contains, want)
+
+		// The reason stays the same after a load that ran out of time.
+		time.Sleep(20 * time.Minute)
+		status := attachmentStatus(t, client, false)
+		c.Assert(status.State, qt.Equals, stateDegraded)
+		c.Assert(status.NextStep, qt.Contains, want)
+		_, text = callFailure(t, client, "go_rename_symbol")
+		c.Assert(text, qt.Contains, want)
+
+		router.allowed.Store(true)
+		time.Sleep(retryInterval)
+		failure, _ = callFailure(t, client, "go_native")
+		c.Assert(failure.Code, qt.Equals, contract.Code(""))
+		closeClient()
+	})
+}
+
+func partialClient(t *testing.T, router Router) (*mcp.ClientSession, func()) {
 	t.Helper()
 	return connectClientTestWithLookup(t, router, Selection{Root: "/a", Multi: true, Resilient: true}, nil,
 		mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil), nil, 30*time.Second, 2*time.Minute)
@@ -131,6 +192,26 @@ func TestCallWaitsWithoutAPartialAnswer(t *testing.T) {
 		c.Assert(failure.Code, qt.Equals, contract.Code(""))
 		c.Assert(time.Since(start), qt.Equals, 15*time.Second)
 		c.Assert(router.asked.Load(), qt.Equals, int32(1))
+		closeClient()
+	})
+}
+
+// The source files do not tell which changes a client has seen.
+func TestCallWithAMinimumSequenceWaits(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := qt.New(t)
+		router := &sourceRouter{testRouter: &testRouter{onInitialize: func(context.Context) error {
+			time.Sleep(15 * time.Second)
+			return nil
+		}}}
+		client, closeClient := partialClient(t, router)
+		start := time.Now()
+		result, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "go_native", Meta: mcp.Meta{MinimumSequenceKey: 1}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.Meta[PartialMetadataKey], qt.IsNil)
+		c.Assert(time.Since(start), qt.Equals, 15*time.Second)
+		c.Assert(router.asked.Load(), qt.Equals, int32(0))
 		closeClient()
 	})
 }

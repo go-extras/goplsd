@@ -20,10 +20,27 @@ const (
 	// Longer answers do not fit into the context of an agent.
 	maxAnswerBytes = 1 << 20
 	moreOmitted    = "The rest is omitted, because the answer is too long.\n"
+	// maxPackageBytes bounds the memory for one package. A larger one waits for
+	// the loaded project.
+	maxPackageBytes = 64 << 20
 )
 
-func (v *View) workspace(context.Context, json.RawMessage) (Answer, error) {
-	if len(v.Modules) == 0 {
+// add appends a part of an answer if there is room for it.
+func add(text *strings.Builder, part string) bool {
+	if text.Len()+len(part) > maxAnswerBytes {
+		text.WriteString(moreOmitted)
+		return false
+	}
+	text.WriteString(part)
+	return true
+}
+
+func (v *View) workspace(_ context.Context, arguments json.RawMessage) (Answer, error) {
+	var params struct {
+		Dir string `json:"dir"`
+	}
+	if err := json.Unmarshal(arguments, &params); err != nil || len(v.Modules) == 0 ||
+		params.Dir != "" && filepath.Clean(watch.ArgumentPath(v.Root, params.Dir)) != v.Root {
 		return Answer{}, ErrNoAnswer
 	}
 	var text strings.Builder
@@ -47,14 +64,19 @@ type sourceFile struct {
 }
 
 // directory parses the selected files in one directory, with or without tests.
-func (v *View) directory(ctx context.Context, tree *watch.GoTree, directory string, tests bool) []*sourceFile {
+func (v *View) directory(ctx context.Context, tree *sources, directory string, tests bool) []*sourceFile {
 	var parsed []*sourceFile
+	var size int
 	for _, file := range tree.Files {
 		if filepath.Dir(file.Path) != directory || isTest(file.Path) && !tests {
 			continue
 		}
-		if source := v.parse(ctx, file); source != nil {
+		if source := v.parse(ctx, tree, file); source != nil {
 			parsed = append(parsed, source)
+			if size += len(source.content); size > maxPackageBytes {
+				tree.large[directory] = true
+				return nil
+			}
 		}
 	}
 	return parsed
@@ -62,7 +84,7 @@ func (v *View) directory(ctx context.Context, tree *watch.GoTree, directory stri
 
 // imported returns the files of the package that an import path names. If the
 // clauses of the files disagree, the most frequent name wins.
-func (v *View) imported(ctx context.Context, tree *watch.GoTree, importPath string) []*sourceFile {
+func (v *View) imported(ctx context.Context, tree *sources, importPath string) []*sourceFile {
 	directory, ok := v.packageDirectory(importPath)
 	if !ok {
 		return nil
@@ -81,9 +103,9 @@ func (v *View) imported(ctx context.Context, tree *watch.GoTree, importPath stri
 	return slices.DeleteFunc(files, func(file *sourceFile) bool { return file.syntax.Name.Name != name })
 }
 
-func (v *View) parse(ctx context.Context, file watch.GoFile) *sourceFile {
-	content, err := file.Read(ctx)
-	if err != nil || !v.selected(file.Path, content) {
+func (v *View) parse(ctx context.Context, tree *sources, file watch.GoFile) *sourceFile {
+	content, ok := tree.read(ctx, file)
+	if !ok || !v.selected(file.Path, content) {
 		return nil
 	}
 	return parse(file.Path, content)
@@ -134,20 +156,23 @@ func (v *View) packageAPI(ctx context.Context, arguments json.RawMessage) (Answe
 		return Answer{}, err
 	}
 	var text strings.Builder
-	var missing []string
+	var missing, large []string
+packages:
 	for _, importPath := range params.PackagePaths {
 		files := v.imported(ctx, tree, importPath)
+		if directory, ok := v.packageDirectory(importPath); ok && tree.large[directory] {
+			large = append(large, importPath)
+			continue
+		}
 		if len(files) == 0 {
 			missing = append(missing, importPath)
 			continue
 		}
 		fmt.Fprintf(&text, "%q (package %s)\n", importPath, files[0].syntax.Name.Name)
 		for _, file := range files {
-			fmt.Fprintf(&text, "%s:\n```go\n%s```\n\n", filepath.Base(file.path), file.exported())
-		}
-		if text.Len() > maxAnswerBytes {
-			text.WriteString(moreOmitted)
-			break
+			if !add(&text, fmt.Sprintf("%s:\n```go\n%s```\n\n", filepath.Base(file.path), file.exported())) {
+				break packages
+			}
 		}
 	}
 	if err := tree.Close(); err != nil {
@@ -162,7 +187,10 @@ func (v *View) packageAPI(ctx context.Context, arguments json.RawMessage) (Answe
 	if len(missing) != 0 {
 		fmt.Fprintf(&text, "Not found in the source files of the workspace: %s.\n", strings.Join(missing, ", "))
 	}
-	return Answer{Text: text.String(), CanMiss: "packages outside the workspace, such as dependencies and the standard library, and generated cgo files"}, nil
+	if len(large) != 0 {
+		fmt.Fprintf(&text, "Too large to show before the project is loaded: %s.\n", strings.Join(large, ", "))
+	}
+	return Answer{Text: text.String(), CanMiss: tree.canMiss("packages outside the workspace, such as dependencies and the standard library, and generated cgo files")}, nil
 }
 
 func (v *View) packageDirectory(importPath string) (string, bool) {
@@ -195,7 +223,7 @@ func (f *sourceFile) exported() string {
 		strings.Contains(strings.ToLower(comments[0].Text()), "copyright") {
 		start = comments[0].End()
 	}
-	return strings.TrimSpace(f.text(start, end)) + "\n\n" + f.declarations(ast.IsExported)
+	return strings.TrimSpace(f.text(start, end)) + "\n\n" + f.declarations(ast.IsExported, false)
 }
 
 func declarationStart(decl ast.Decl) token.Pos {
@@ -213,8 +241,9 @@ func declarationStart(decl ast.Decl) token.Pos {
 }
 
 // declarations prints the package-level declarations with a wanted name. A
-// method is printed if both its own name and the type are wanted.
-func (f *sourceFile) declarations(wanted func(string) bool) string {
+// method is printed if both its own name and the type are wanted. A group is
+// printed with its other members if whole is set.
+func (f *sourceFile) declarations(wanted func(string) bool, whole bool) string {
 	var text strings.Builder
 	for _, decl := range f.syntax.Decls {
 		switch decl := decl.(type) {
@@ -231,6 +260,10 @@ func (f *sourceFile) declarations(wanted func(string) bool) string {
 				}
 			}
 			if len(specs) == 0 {
+				continue
+			}
+			if whole {
+				text.WriteString(f.text(declarationStart(decl), decl.End()) + "\n\n")
 				continue
 			}
 			if decl.Doc != nil {
@@ -297,10 +330,10 @@ func (v *View) fileContext(ctx context.Context, arguments json.RawMessage) (Answ
 	if text == "" {
 		return Answer{}, ErrNoAnswer
 	}
-	return Answer{Text: text, CanMiss: "methods and fields that the file uses, and the declarations of dependencies and the standard library"}, nil
+	return Answer{Text: text, CanMiss: tree.canMiss("methods and fields that the file uses, and the declarations of dependencies and the standard library")}, nil
 }
 
-func (v *View) fileText(ctx context.Context, tree *watch.GoTree, name string) string {
+func (v *View) fileText(ctx context.Context, tree *sources, name string) string {
 	index := slices.IndexFunc(tree.Files, func(file watch.GoFile) bool { return file.Path == filepath.Clean(name) })
 	if index < 0 {
 		// The module can have another name on the way to the same directory.
@@ -315,7 +348,7 @@ func (v *View) fileText(ctx context.Context, tree *watch.GoTree, name string) st
 	}
 	directory := filepath.Dir(tree.Files[index].Path)
 	importPath, ok := v.importPath(directory)
-	file := v.parse(ctx, tree.Files[index])
+	file := v.parse(ctx, tree, tree.Files[index])
 	if !ok || file == nil {
 		return ""
 	}
@@ -325,8 +358,9 @@ func (v *View) fileText(ctx context.Context, tree *watch.GoTree, name string) st
 	used, qualified := references(file.syntax)
 	// The file can belong to an external test package of the same directory.
 	for _, other := range v.directory(ctx, tree, directory, isTest(file.path)) {
-		if other.path != file.path && other.syntax.Name.Name == file.syntax.Name.Name {
-			other.referenced(&text, importPath, used)
+		if other.path != file.path && other.syntax.Name.Name == file.syntax.Name.Name &&
+			!add(&text, other.referenced(importPath, func(name string) bool { return used[name] }, true)) {
+			return text.String()
 		}
 	}
 	var outside []string
@@ -341,28 +375,33 @@ func (v *View) fileText(ctx context.Context, tree *watch.GoTree, name string) st
 			local = spec.Name.Name
 		}
 		names := qualified[local]
+		wanted := func(name string) bool { return names[name] }
+		if local == "." {
+			wanted = func(name string) bool { return used[name] && ast.IsExported(name) }
+		}
 		for _, other := range files {
-			other.referenced(&text, imported, names)
+			if !add(&text, other.referenced(imported, wanted, false)) {
+				return text.String()
+			}
 		}
 		if len(files) == 0 && len(names) != 0 {
 			outside = append(outside, fmt.Sprintf("\t%q: %s\n", imported, strings.Join(sortedNames(names), ", ")))
 		}
-		if text.Len() > maxAnswerBytes {
-			text.WriteString(moreOmitted)
-			break
-		}
 	}
 	if len(outside) != 0 {
-		text.WriteString("Names used from packages outside the workspace:\n" + strings.Join(outside, ""))
+		add(&text, "Names used from packages outside the workspace:\n"+strings.Join(outside, ""))
 	}
 	return text.String()
 }
 
-func (f *sourceFile) referenced(text *strings.Builder, importPath string, names map[string]bool) {
-	declared := f.declarations(func(name string) bool { return names[name] })
-	if declared != "" {
-		fmt.Fprintf(text, "Referenced declarations from %s (package %q):\n```go\n%s```\n\n", f.path, importPath, declared)
+// referenced prints the wanted declarations under the name of the file. Like
+// the complete answer, it has whole groups only from the package of the reader.
+func (f *sourceFile) referenced(importPath string, wanted func(string) bool, whole bool) string {
+	declared := f.declarations(wanted, whole)
+	if declared == "" {
+		return ""
 	}
+	return fmt.Sprintf("Referenced declarations from %s (package %q):\n```go\n%s```\n\n", f.path, importPath, declared)
 }
 
 // references collects the plain names in a file and the names behind each

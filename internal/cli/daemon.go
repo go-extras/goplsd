@@ -9,6 +9,7 @@ import (
 	"io"
 	"path/filepath"
 
+	"github.com/go-extras/goplsd/internal/service"
 	"github.com/go-extras/goplsd/internal/userdaemon"
 )
 
@@ -143,6 +144,9 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if err != nil {
 		return fail(stderr, err, exitFailure)
 	}
+	if state.Ready {
+		state.Access = serviceAccess(ctx, state.RuntimeDir)
+	}
 	if asJSON {
 		if err := json.NewEncoder(stdout).Encode(state); err != nil {
 			return fail(stderr, err, exitFailure)
@@ -156,8 +160,29 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer) int
 			return code
 		}
 	}
-	if operation == "doctor" && (state.Recovery != "" || state.ManagerError != "") {
+	if state.Access != "" {
+		// The user is at the terminal now, and an agent cannot do this later.
+		if code := write(stderr, stderr, "goplsd: "+state.Access+"\n"); code != exitOK {
+			return code
+		}
+	}
+	if operation == "doctor" && (state.Recovery != "" || state.ManagerError != "" || state.Access != "") {
 		return exitFailure
 	}
 	return exitOK
+}
+
+// serviceAccess asks the service, because macOS decides for each program. The
+// terminal can have access to a cache that the service does not have.
+func serviceAccess(ctx context.Context, runtimeDir string) string {
+	reply, err := control(ctx, runtimeDir, service.Request{Version: service.ProtocolVersion, Operation: "access"})
+	if err != nil || reply.Error == nil {
+		return ""
+	}
+	// An earlier version does not know the operation and returns another error.
+	reason, action, blocked := reply.Error.BlockedAccess()
+	if !blocked {
+		return ""
+	}
+	return reason + ". Please " + action + "."
 }
