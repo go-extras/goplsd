@@ -715,7 +715,7 @@ func toolFailure(method string, err error) (mcp.Result, error) {
 		}
 	}
 	if failure, ok := errors.AsType[*contract.Error](err); ok && method == "tools/call" && failure.Data().Code != contract.CodeCancelled {
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: failure.Data().Message}}, Meta: mcp.Meta{contract.ErrorMetadataKey: failure.Data()}}, nil
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: failure.Data().ToolMessage()}}, Meta: mcp.Meta{contract.ErrorMetadataKey: failure.Data()}}, nil
 	}
 	return nil, rpcError(err)
 }

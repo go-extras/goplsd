@@ -302,6 +302,16 @@ func NewRuntimeDirectoryError(identity Identity, limit int) *Error {
 	return err
 }
 
+// ToolMessage is the text of a failed tool call. An agent that reads only "the
+// deadline expired" gives up, although the repeated call uses the work of the
+// first one.
+func (f Failure) ToolMessage() string {
+	if expired, _ := description(CodeTimeout); f.Code == CodeTimeout && f.Message == expired {
+		return "The call took too long and was stopped. Repeat it: goplsd keeps what it has loaded, so the next call is usually faster. If that does not help, ask about less, for example one package or one file."
+	}
+	return f.Message
+}
+
 // NewUntrustedRuntimeDirectoryError refuses a runtime directory that others can
 // reach. Waiting for the service does not repair it. The message never carries
 // the path.
@@ -466,7 +476,7 @@ func (e *Error) MCPToolError() *MCPToolResult {
 		return nil
 	}
 	return &MCPToolResult{
-		Content: []TextContent{{Type: "text", Text: e.failure.Message}},
+		Content: []TextContent{{Type: "text", Text: e.failure.ToolMessage()}},
 		IsError: true,
 		Meta:    map[string]Failure{ErrorMetadataKey: e.failure},
 	}
