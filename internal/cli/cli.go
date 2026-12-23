@@ -58,7 +58,7 @@ Common flags: --runtime-dir PATH --json
 MCP flags: --root PATH | --context ID | --editor-session HANDLE; --profile NAME; --multi | --indexed | --hybrid
 Use mcp --multi --resilient to connect before the project is loaded and to retry a failed load.
 Automatic MCP: mcp --auto-project [--multi] [--prepare-public --go PATH]
-LSP flags: --root PATH | --context ID; --profile NAME; --client-name NAME
+LSP flags: --auto-project | --root PATH | --context ID; --profile NAME; --client-name NAME
 serve uses the embedded gopls core and shares package analysis by default.
 --share-packages=false isolates analysis. --backend PATH --backend-manifest PATH
 selects the private backend explicitly. --go PATH and --config-dir PATH select
@@ -193,6 +193,12 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		request.Config = &config
 	}
+	if operation == "lsp" && opt.autoProject {
+		if err := runAutoLSP(ctx, opt, request, stdin, stdout); err != nil {
+			return fail(stderr, err, exitFailure)
+		}
+		return exitOK
+	}
 	if operation == "mcp" || operation == "lsp" {
 		if opt.autoProject && opt.resilient {
 			if err := attachAutoProject(ctx, opt, request, stdin, stdout, stderr); err != nil {
@@ -317,6 +323,9 @@ func parse(operation string, args []string) (options, error) {
 		fs.BoolVar(&opt.autoProject, "auto-project", false, "select and register the launch directory's Go project")
 		fs.BoolVar(&opt.preparePublic, "prepare-public", false, "cache missing checksum-pinned public modules before automatic selection")
 	}
+	if operation == "lsp" {
+		fs.BoolVar(&opt.autoProject, "auto-project", false, "select the project of each file and serve several checkouts")
+	}
 	fs.BoolVar(&opt.indexed, "indexed", false, "select saved-file semantic index tools")
 	fs.BoolVar(&opt.hybrid, "hybrid", false, "select saved-file index and native navigation tools")
 	fs.BoolVar(&opt.includePaths, "include-paths", false, "include project names and paths in a support export, or project folders in the dashboard")
@@ -389,8 +398,8 @@ func parse(operation string, args []string) (options, error) {
 	if opt.indexed && (operation != "mcp" || opt.multi) {
 		return opt, errors.New("--indexed requires single-context MCP")
 	}
-	if operation == "lsp" && (opt.multi || (opt.root == "" && opt.contextID == "")) {
-		return opt, errors.New("lsp requires one explicit --root or --context")
+	if operation == "lsp" && (opt.multi || (opt.root == "" && opt.contextID == "" && !opt.autoProject)) {
+		return opt, errors.New("lsp requires --auto-project or one explicit --root or --context")
 	}
 	if opt.clientName != "" && (operation != "lsp" || len(opt.clientName) > 128 || strings.ContainsAny(opt.clientName, "\r\n\x00")) {
 		return opt, errors.New("--client-name requires lsp and a single-line name of at most 128 bytes")
