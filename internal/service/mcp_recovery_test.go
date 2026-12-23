@@ -2,9 +2,9 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,18 +72,15 @@ func TestEngineMCPRecoversMissingWorkspaceChecksum(t *testing.T) {
 	c.Assert(status(true), qt.Contains, "go.work.sum")
 	_, err = os.Stat(work + ".sum")
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
-	var choices []bridge.Choice
-	c.Assert(json.Unmarshal([]byte(call("goplsd_contexts", map[string]any{})), &choices), qt.IsNil)
-	var healthy string
 	healthyRoot, err := project.CanonicalPath(f.root)
 	c.Assert(err, qt.IsNil)
-	for _, choice := range choices {
-		if choice.Root == healthyRoot {
-			healthy = choice.ContextID
-		}
-	}
-	c.Assert(healthy, qt.Not(qt.Equals), "", qt.Commentf("available choices: %+v", choices))
-	text := call("goplsd_dispatch", map[string]any{"contextId": healthy, "tool": "go_search", "arguments": map[string]any{"query": "DiskMarker"}})
+	list := call("goplsd_contexts", map[string]any{})
+	_, after, found := strings.Cut(list, "\n"+healthyRoot+": ")
+	c.Assert(found, qt.IsTrue, qt.Commentf("%s", list))
+	healthy, _, _ := strings.Cut(after, "\n")
+	text := call("go_search", map[string]any{"query": "DiskMarker", "dir": healthyRoot})
+	c.Assert(text, qt.Contains, "DiskMarker")
+	text = call("goplsd_dispatch", map[string]any{"contextId": healthy, "tool": "go_search", "arguments": map[string]any{"query": "DiskMarker"}})
 	c.Assert(text, qt.Contains, "DiskMarker")
 	c.Assert(status(false), qt.Contains, "degraded")
 	c.Assert(os.Rename(pinned, work+".sum"), qt.IsNil)

@@ -100,6 +100,8 @@ type session struct {
 	watchOptions   watch.Options
 	refreshInputs  *watch.Observation[watch.Snapshot]
 	changeSource   watch.ChangeSource
+	used           time.Time         // last message of the editor or call of an agent, guarded by mu
+	observed       time.Time         // last periodic observation, used only by poll
 	clientURIs     map[string]string // Windows native URI to client spelling, guarded by mu
 	editorRoot     string            // validated original spelling used by this LSP client
 	bindings       map[*Binding]struct{}
@@ -111,7 +113,7 @@ type session struct {
 
 func newSession(r *Registry, spec manager.Spec, handle, name string, conn net.Conn, ctx context.Context, cancel context.CancelFunc) *session {
 	epoch, stop := context.WithCancel(ctx)
-	return &session{registry: r, spec: spec, info: Info{Handle: handle, ContextID: spec.ContextID, ProjectID: spec.ProjectID, ShardKey: spec.ShardKey, Root: spec.Root, Client: name, ProfileKey: spec.ProfileKey, State: "initializing"}, ctx: ctx, cancel: cancel, down: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader), done: make(chan struct{}), ready: make(chan struct{}), errors: make(chan error, 4), queueReady: make(chan struct{}, 1), queueSpace: make(chan struct{}, 1), op: make(chan struct{}, 1), upWrite: make(chan struct{}, 1), downWrite: make(chan struct{}, 1), pending: make(map[string]requestState), queuedIDs: make(map[string]bool), callbacks: make(map[string]callbackState), internal: make(map[string]chan envelope), documents: make(map[string]editguard.Document), bindings: make(map[*Binding]struct{}), deliveryEpoch: epoch, deliveryCancel: stop}
+	return &session{registry: r, spec: spec, info: Info{Handle: handle, ContextID: spec.ContextID, ProjectID: spec.ProjectID, ShardKey: spec.ShardKey, Root: spec.Root, Client: name, ProfileKey: spec.ProfileKey, State: "initializing"}, ctx: ctx, cancel: cancel, down: conn, reader: bufio.NewReaderSize(conn, lspwire.MaxHeader), done: make(chan struct{}), ready: make(chan struct{}), errors: make(chan error, 4), queueReady: make(chan struct{}, 1), queueSpace: make(chan struct{}, 1), op: make(chan struct{}, 1), upWrite: make(chan struct{}, 1), downWrite: make(chan struct{}, 1), pending: make(map[string]requestState), queuedIDs: make(map[string]bool), callbacks: make(map[string]callbackState), internal: make(map[string]chan envelope), documents: make(map[string]editguard.Document), bindings: make(map[*Binding]struct{}), used: time.Now(), deliveryEpoch: epoch, deliveryCancel: stop}
 }
 func (s *session) identity() contract.Identity {
 	s.mu.Lock()
@@ -370,6 +372,9 @@ func (s *session) poll(ctx context.Context) error {
 					return err
 				}
 			case <-reconcile.C:
+				if s.resting(time.Now()) {
+					continue
+				}
 				if err := s.pollOnce(ctx, periodicRefresh); err != nil {
 					return err
 				}
@@ -387,11 +392,31 @@ func (s *session) pollInterval(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			if s.resting(time.Now()) {
+				continue
+			}
 			if err := s.pollOnce(ctx, periodicRefresh); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+// resting tells whether the periodic observation can wait because the editor
+// has been silent for a while. Otherwise it records that one starts now.
+func (s *session) resting(now time.Time) bool {
+	if s.buildInputs == nil {
+		return false // The requests to a separate gopls do not check the files.
+	}
+	interval := s.registry.limits.PollInterval
+	s.mu.Lock()
+	pause := watch.IdlePause(now.Sub(s.used), interval)
+	s.mu.Unlock()
+	if pause > interval && now.Sub(s.observed) < pause {
+		return true
+	}
+	s.observed = now
+	return false
 }
 
 func (s *session) pollOnce(ctx context.Context, trigger refreshTrigger) error {
@@ -647,6 +672,9 @@ func (s *session) readDown() error {
 		if !validClientKind(message) {
 			return s.protocolFailure(errors.New("LSP request/notification kind does not match method"))
 		}
+		s.mu.Lock()
+		s.used = time.Now()
+		s.mu.Unlock()
 		if message.Method == "" {
 			s.mu.Lock()
 			callback, ok := s.callbacks[message.key]

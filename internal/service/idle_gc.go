@@ -9,25 +9,44 @@ import (
 	"github.com/go-extras/goplsd/internal/engine"
 )
 
-// Sample only the generation counters. Idle decisions do not require
-// copying the full set of projects or refreshing their last-use times.
+// Clients stay connected for days. After this time without a request, the
+// projects that they hold count as idle, too.
+const silence = 5 * time.Minute
+
+// Sample only the generation counters and the time of the last request. Idle
+// decisions do not require copying the full set of projects or refreshing
+// their last-use times.
 type idleGeneration struct {
 	disk, editor uint64
+	used         time.Time // zero without contexts and editors
 }
 
-func (s *Service) idleGeneration() (idleGeneration, bool) {
+func (s *Service) idleGeneration(now time.Time) (idleGeneration, bool) {
 	s.mu.Lock()
 	busy := s.operations != 0 || s.upgrading || s.shutdownStarted
 	s.mu.Unlock()
 	if busy {
 		return idleGeneration{}, false
 	}
-	disk, idle := s.manager.IdleGeneration()
-	if !idle {
-		return idleGeneration{}, false
+	disk, noContexts := s.manager.IdleGeneration()
+	editors, noEditors := s.editors.IdleGeneration()
+	generation := idleGeneration{disk: disk, editor: editors}
+	for _, holder := range []struct {
+		empty   bool
+		lastUse func() (time.Time, bool)
+	}{{noContexts, s.manager.LastUse}, {noEditors, s.editors.LastUse}} {
+		if holder.empty {
+			continue
+		}
+		used, quiet := holder.lastUse()
+		if !quiet || now.Sub(used) < silence {
+			return idleGeneration{}, false
+		}
+		if used.After(generation.used) {
+			generation.used = used
+		}
 	}
-	editors, idle := s.editors.IdleGeneration()
-	return idleGeneration{disk, editors}, idle
+	return generation, true
 }
 
 // Wait for two matching idle samples so a reconnect or a burst of short

@@ -596,6 +596,9 @@ func TestIdleLRUCapacityAndTTLWithClock(t *testing.T) {
 	generation, idle := m.IdleGeneration()
 	c.Assert(idle, qt.IsFalse)
 	c.Assert(generation, qt.Equals, uint64(3))
+	last, quiet := m.LastUse()
+	c.Assert(quiet, qt.IsTrue)
+	c.Assert(last, qt.Equals, clock)
 	clock = clock.Add(time.Minute)
 	m.sweep()
 	for _, lease := range []*Lease{lb, ld} {
@@ -607,6 +610,8 @@ func TestIdleLRUCapacityAndTTLWithClock(t *testing.T) {
 	c.Assert(f.snapshot().opens, qt.Equals, 3)
 	c.Assert(f.snapshot().closes, qt.Equals, 3)
 	c.Assert(f.snapshot().drains, qt.Equals, 1)
+	_, quiet = m.LastUse()
+	c.Assert(quiet, qt.IsFalse)
 	after, idle := m.IdleGeneration()
 	c.Assert(idle, qt.IsTrue)
 	c.Assert(after, qt.Equals, generation)

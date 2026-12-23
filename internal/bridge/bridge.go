@@ -76,6 +76,11 @@ type Choice struct {
 	ProjectID string `json:"projectId"`
 	Root      string `json:"root"`
 	Profile   string `json:"profile"`
+	// Default marks the profile that the project uses without a selection.
+	Default bool `json:"-"`
+	// Failure says why the profile does not work. Only a lookup of one path
+	// returns such choices, and they have no context.
+	Failure error `json:"-"`
 }
 
 // SelectionError includes explicit choices without choosing an arbitrary root.
@@ -91,6 +96,7 @@ type Router interface {
 	Attach(context.Context, Selection, string) (Binding, error)
 	AttachInitialization(context.Context, Selection, string) (Binding, error)
 	// Choices lists all contexts, or only those of the project with a path.
+	// If a profile of that project works, those that fail are in the list, too.
 	Choices(ctx context.Context, path string) ([]Choice, error)
 }
 
@@ -129,10 +135,19 @@ type connection struct {
 	listed      bool        // the client has a catalog
 
 	// Report the first temporary lease cleanup timeout on shutdown.
-	leaseTimeout error
+	releaseErr error // of a lease that ended in the background
 
 	// The gaps that this client was told about in full, by context.
 	explained map[string]*contract.Incomplete
+
+	// Other projects that a call named by a path, and what is known about
+	// the project of a directory with a module or a checkout.
+	visits map[visitKey]*visit
+	places map[string]visitKey
+	// profile is the default profile of the connection's own project if the
+	// session did not select one. A lookup of another project sets it.
+	profile string
+	ending  sync.WaitGroup
 }
 
 // Run serves exactly one downstream MCP connection. The pinned backend exposes
@@ -368,13 +383,15 @@ func (c *connection) release() error {
 		c.mu.Lock()
 	}
 	binding := c.binding
-	timeout := c.leaseTimeout
 	c.binding = nil
 	c.mu.Unlock()
+	failure := c.releaseVisits()
 	if binding != nil {
-		return errors.Join(timeout, binding.Release())
+		failure = errors.Join(failure, binding.Release())
 	}
-	return timeout
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return errors.Join(c.releaseErr, failure)
 }
 
 // releaseTemporary only owns this call's lease. An unresponsive tool can
@@ -382,19 +399,26 @@ func (c *connection) release() error {
 // already returned a timeout. That client is detached even on timeout,
 // and the next request gets a new lease. Keep other failures terminal.
 func (c *connection) releaseTemporary(b Binding) {
-	err := b.Release()
-	if err == nil {
-		return
+	if err := b.Release(); err != nil {
+		c.leaseFailed(err)
 	}
+}
+
+func (c *connection) leaseFailed(err error) {
 	if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeTimeout {
-		c.mu.Lock()
-		if c.leaseTimeout == nil {
-			c.leaseTimeout = err
-		}
-		c.mu.Unlock()
+		c.reportAtRelease(err)
 		return
 	}
 	c.setFailure(err)
+}
+
+// reportAtRelease keeps the first failure for the end of the connection.
+func (c *connection) reportAtRelease(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.releaseErr == nil {
+		c.releaseErr = err
+	}
 }
 
 func (c *connection) setFailure(err error) {
@@ -422,9 +446,13 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 	var err error
 	var temporary Binding
 	forget := func() {}
+	var leave func() // ends the use of another project
 	defer func() {
 		if temporary != nil {
 			c.releaseTemporary(temporary)
+		}
+		if leave != nil {
+			leave()
 		}
 	}()
 	defer func() {
@@ -455,7 +483,7 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			return nil, rpcError(err)
 		}
 		if c.selection.Multi && listed.NextCursor == "" {
-			listed.Tools = append(listed.Tools, multiTools()...)
+			listed.Tools = append(listed.Tools, multiTools(c.selection.Resilient)...)
 			if _, ok := c.router.(SearchRouter); ok {
 				listed.Tools = append(listed.Tools, searchTool())
 			}
@@ -471,8 +499,13 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 		}
 		broker := c.selection.Multi && slices.Contains([]string{SearchTool, "goplsd_contexts", "goplsd_dispatch", workspaceStatusToolName}, params.Name)
 		var answer *mcp.CallToolResult
+		serving := c
+		asked := params
 		if c.selection.Resilient && !broker {
-			if binding, answer, err = c.workspaceOrSource(ctx, params, minimum); err != nil {
+			if serving, params, leave, err = c.projectOf(ctx, asked); err != nil {
+				return toolFailure(method, err)
+			}
+			if binding, answer, err = serving.workspaceOrSource(ctx, params, minimum); err != nil {
 				return toolFailure(method, err)
 			}
 		}
@@ -491,7 +524,9 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			call := &mcp.CallToolParams{Name: params.Name, Arguments: params.Arguments, Meta: c.callMeta(params.Meta), InputResponses: params.InputResponses, RequestState: params.RequestState}
 			result, meta, temporary, err = callNative(ctx, binding, call, minimum)
 			if c.selection.Resilient && isStale(err) {
-				binding, answer, err = c.reattach(ctx, binding, params, minimum)
+				if serving, leave, err = c.projectAgain(ctx, asked, serving, leave); err == nil {
+					binding, answer, err = serving.reattach(ctx, binding, params, minimum)
+				}
 				switch {
 				case answer != nil:
 					result, meta = answer, manager.Metadata{}
@@ -542,7 +577,8 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			err = pinErr
 			return toolFailure(method, err)
 		}
-		leased := temporary
+		// The writer needs the lease, so the visit goes on until then.
+		leased, left := temporary, leave
 		finish := func(sent bool) {
 			if !sent {
 				forget()
@@ -551,13 +587,16 @@ func (c *connection) tools(ctx context.Context, method string, request mcp.Reque
 			if leased != nil {
 				c.releaseTemporary(leased)
 			}
+			if left != nil {
+				left()
+			}
 		}
 		if err = c.wire.pin(request, deliveryCtx, finish); err != nil {
 			forget()
 			release()
 			return toolFailure(method, err)
 		}
-		temporary = nil
+		temporary, leave = nil, nil
 	}
 	return result, nil
 }
@@ -726,11 +765,16 @@ func opaqueID() string {
 	return hex.EncodeToString(data[:])
 }
 
-func multiTools() []*mcp.Tool {
-	return []*mcp.Tool{
+func multiTools(resilient bool) []*mcp.Tool {
+	tools := []*mcp.Tool{
 		{Name: "goplsd_contexts", Description: "List the registered Go projects and their worktrees with the context IDs for goplsd_dispatch, without starting backends. Set path to a file or directory to get only the project that contains it, which is faster.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string", "description": "absolute path of a file or directory in the project"}}, "additionalProperties": false}},
 		{Name: "goplsd_dispatch", Description: "Call a native gopls tool in an explicitly selected context.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"contextId": map[string]any{"type": "string"}, "tool": map[string]any{"type": "string"}, "arguments": map[string]any{"type": "object"}}, "required": []string{"contextId", "tool"}, "additionalProperties": false}},
 	}
+	if resilient {
+		tools[0].Description = "List the registered Go projects. The go_* tools answer for all of them and for their Git worktrees: pass the absolute path of a file there, or set dir. Set path to get the context ID of one project or worktree."
+		tools[1].Description = "Call a go_* tool with a context ID from goplsd_contexts. Only a project with several build profiles needs this. For another project or Git worktree, pass its path to the tool itself."
+	}
+	return tools
 }
 
 func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (mcp.Result, manager.Metadata, Binding, error) {
@@ -743,11 +787,15 @@ func (c *connection) multi(ctx context.Context, params *mcp.CallToolParamsRaw) (
 				return nil, manager.Metadata{}, nil, contract.NewError(contract.CodeInvalidConfiguration, contract.Identity{}, err)
 			}
 		}
+		if c.selection.Resilient {
+			result, err := c.projectList(ctx, arguments.Path)
+			return result, manager.Metadata{}, nil, err
+		}
 		choices, err := c.router.Choices(ctx, arguments.Path)
 		if err != nil {
 			return nil, manager.Metadata{}, nil, err
 		}
-		data, err := json.Marshal(choices)
+		data, err := json.Marshal(working(choices))
 		if err != nil {
 			return nil, manager.Metadata{}, nil, err
 		}

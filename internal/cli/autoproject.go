@@ -41,7 +41,11 @@ func autoProject(ctx context.Context, opt options, selection *bridge.Selection, 
 	}
 	if root == "" {
 		if selection.Multi {
-			_, err := fmt.Fprintln(stderr, "goplsd: no unambiguous Go project here; use goplsd_contexts or select a module explicitly")
+			hint := "use goplsd_contexts or select a module explicitly"
+			if selection.Resilient {
+				hint = "the go_* tools need an absolute path or dir, and goplsd_contexts lists the projects"
+			}
+			_, err := fmt.Fprintln(stderr, "goplsd: no unambiguous Go project here;", hint)
 			return err
 		}
 		return errors.New("no unambiguous Go project here; start in a module directory or use --multi")

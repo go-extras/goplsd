@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,7 +31,8 @@ type choiceTarget struct {
 }
 
 // Choices lists the contexts of all registered projects. With a path it lists
-// only the contexts of the project that contains it.
+// only those of the project that contains it, and also its profiles that fail,
+// so the caller does not take another build for the one that it wants.
 func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, error) {
 	projects, err := s.registry.List(ctx)
 	if err != nil {
@@ -55,7 +57,7 @@ func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, er
 				failed[i] = err
 				return ctx.Err() // One broken profile must not hide the others.
 			}
-			found[i] = &bridge.Choice{ContextID: resolved.ID, ProjectID: target.project.ID, Root: resolved.Root, Profile: target.profile}
+			found[i] = &bridge.Choice{ContextID: resolved.ID, ProjectID: target.project.ID, Root: resolved.Root, Profile: target.profile, Default: target.profile == target.project.DefaultProfile}
 			return s.remember(resolved)
 		})
 	}
@@ -74,12 +76,17 @@ func (s *Service) Choices(ctx context.Context, path string) ([]bridge.Choice, er
 	if len(choices) > maxChoices {
 		return nil, failure(contract.CodeResourceExhausted, nil)
 	}
-	if path != "" && len(choices) == 0 {
-		// There is no other answer, so the reason matters.
-		for _, err := range failed {
-			if err != nil {
-				return nil, err
+	if path != "" {
+		none := len(choices) == 0
+		for i, err := range failed {
+			if err == nil {
+				continue
 			}
+			if none {
+				return nil, err // There is no other answer, so the reason matters.
+			}
+			target := targets[i]
+			choices = append(choices, bridge.Choice{ProjectID: target.project.ID, Root: target.root, Profile: target.profile, Default: target.profile == target.project.DefaultProfile, Failure: err})
 		}
 	}
 	slices.SortFunc(choices, func(a, b bridge.Choice) int {
@@ -268,4 +275,51 @@ func (s *Service) owner(ctx context.Context, projects []project.Project, directo
 func isFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
+}
+
+// Projects lists the registered projects with the contexts of their own
+// directories. Worktrees are only counted, so this needs no Go process for
+// each of them.
+func (s *Service) Projects(ctx context.Context) ([]bridge.Project, error) {
+	registered, err := s.registry.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	projects := make([]bridge.Project, len(registered))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(maxChoiceWorkers)
+	for i, p := range registered {
+		group.Go(func() error {
+			projects[i].Root = p.ResolvedRoot
+			checkouts, err := s.resolver.Discover(groupCtx, p)
+			if err != nil {
+				return ctx.Err() // One broken project must not hide the others.
+			}
+			for _, checkout := range checkouts {
+				root := projectRoot(p, checkouts, checkout)
+				if checkout.Available && !checkout.Bare && root != p.ResolvedRoot && isDirectory(root) {
+					projects[i].Worktrees++
+				}
+			}
+			for _, profile := range slices.Sorted(maps.Keys(p.Profiles)) {
+				resolved, err := s.resolver.Resolve(groupCtx, p, p.ResolvedRoot, profile, s.identity())
+				if err != nil {
+					continue
+				}
+				if err := s.remember(resolved); err != nil {
+					return err
+				}
+				projects[i].Contexts = append(projects[i].Contexts, bridge.Choice{ContextID: resolved.ID, ProjectID: p.ID, Root: resolved.Root, Profile: profile, Default: profile == p.DefaultProfile})
+			}
+			return ctx.Err()
+		})
+	}
+	if err := group.Wait(); err != nil {
+		if _, ok := errors.AsType[*contract.Error](err); ok {
+			return nil, err
+		}
+		return nil, interrupted(err)
+	}
+	slices.SortFunc(projects, func(a, b bridge.Project) int { return strings.Compare(a.Root, b.Root) })
+	return projects, nil
 }

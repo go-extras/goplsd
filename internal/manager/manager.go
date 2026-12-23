@@ -59,6 +59,7 @@ type entry struct {
 	active           int
 	leases           map[*Lease]struct{}
 	lastUsed         time.Time
+	observed         time.Time // last background observation
 	instance         uint64
 	recoveryAttempts int
 	created          time.Time
@@ -939,6 +940,10 @@ func (m *Manager) sweep() {
 				continue
 			}
 		}
+		if m.restingLocked(e) {
+			continue
+		}
+		e.observed = m.now()
 		entries = append(entries, e)
 	}
 	m.mu.Unlock()
@@ -999,6 +1004,17 @@ func (m *Manager) sweep() {
 		m.releaseLane(e)
 	}
 	m.drainIdleShards()
+}
+
+// restingLocked tells whether the next background observation of an entry can
+// wait because no request has used it for a while. It requires m.mu.
+func (m *Manager) restingLocked(e *entry) bool {
+	if e.active > 0 {
+		return false
+	}
+	now := m.now()
+	pause := watch.IdlePause(now.Sub(e.lastUsed), m.options.PollInterval)
+	return pause > m.options.PollInterval && now.Sub(e.observed) < pause
 }
 
 func (m *Manager) drainIdleShards() {
@@ -1306,6 +1322,24 @@ func (m *Manager) IdleGeneration() (uint64, bool) {
 	defer m.mu.Unlock()
 	return m.nextGeneration, !m.closed && len(m.entries) == 0 && len(m.retiring) == 0 &&
 		m.pending == 0 && m.deliveries == 0 && len(m.draining) == 0 && len(m.shardUses) == 0
+}
+
+// LastUse returns when a request last used a context. It reports false while
+// a request, a load or a retirement runs, and without contexts.
+func (m *Manager) LastUse() (time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var last time.Time
+	for _, e := range m.entries {
+		if e.active > 0 || e.state == "creating" || e.state == "initializing" {
+			return time.Time{}, false
+		}
+		if e.lastUsed.After(last) {
+			last = e.lastUsed
+		}
+	}
+	quiet := !m.closed && len(m.retiring) == 0 && m.pending == 0 && m.deliveries == 0 && len(m.draining) == 0
+	return last, quiet && len(m.entries) != 0
 }
 
 func (m *Manager) Status() Status {

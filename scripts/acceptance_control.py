@@ -389,7 +389,7 @@ def main(argv):
     if args.engine:
         result["arm"] = acceptance_navigation.ENGINE_ARM
     try:
-        with tempfile.TemporaryDirectory(prefix="si-control-") as directory:
+        with tempfile.TemporaryDirectory(prefix="si-control-", ignore_cleanup_errors=True) as directory:
             record_load = args.calibrate or args.recovery_plan is not None or args.baseline is not None
             if record_load:
                 arm = "recovery calibration" if args.calibrate else "recovery candidate"

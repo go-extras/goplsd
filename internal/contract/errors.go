@@ -191,7 +191,7 @@ func (f Failure) blockedDirectory() (string, accessText, bool) {
 // default project.
 func NewWorkspaceInactive() *Error {
 	err := NewError(CodeUnavailableRoot, Identity{}, nil)
-	err.failure.Message = "This connection has no default Go project. Select one with goplsd_contexts and goplsd_dispatch, or start the client in a Go module."
+	err.failure.Message = "This session did not start in a Go project. Give the absolute path of a file, or set dir to a directory of a registered project. goplsd_contexts lists the projects."
 	return err
 }
 
@@ -281,7 +281,25 @@ func NewContextPathError(absolute bool) *Error {
 		return err
 	}
 	err := NewError(CodeUnknownContext, Identity{}, nil)
-	err.failure.Message = "no registered Go project contains this path. Start a session in that project, or register it with `goplsd project add --root DIRECTORY`"
+	err.failure.Message = "no registered Go project contains this path. Start a session in that project, or register it with `goplsd project add --root DIRECTORY`. For a dependency, use go_package_api"
+	return err
+}
+
+// NewNotGoFileError refuses a file argument that no load can turn into an
+// answer.
+func NewNotGoFileError(directory bool) *Error {
+	err := NewError(CodeInvalidConfiguration, Identity{}, nil)
+	err.failure.Message = "this tool needs a Go file, and the given file is not one"
+	if directory {
+		err.failure.Message = "this tool needs a Go file, and the given path is a directory. go_package_api describes a package"
+	}
+	return err
+}
+
+// NewSeveralProjectsError refuses a call with files of different projects.
+func NewSeveralProjectsError() *Error {
+	err := NewError(CodeInvalidConfiguration, Identity{}, nil)
+	err.failure.Message = "the paths in this call belong to different projects or Git worktrees. Make one call for each of them"
 	return err
 }
 

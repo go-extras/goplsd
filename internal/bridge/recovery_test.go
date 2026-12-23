@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -324,10 +325,9 @@ func TestResilientLauncherFindsNoProject(t *testing.T) {
 	for _, row := range []struct {
 		name, state, message string
 		answer               Lookup
-		goTools              bool
 	}{
 		{name: "none", state: stateInactive, message: "goplsd_contexts"},
-		{name: "failed", state: stateDegraded, message: "client's log", answer: Lookup{Failed: true}, goTools: true},
+		{name: "failed", state: stateDegraded, message: "client's log", answer: Lookup{Failed: true}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
@@ -339,10 +339,12 @@ func TestResilientLauncherFindsNoProject(t *testing.T) {
 				client, closeClient := resilientClient(t, router, lookup, Selection{CWD: "/a"}, nil)
 				names := toolNames(t, client)
 				c.Assert(names, qt.Contains, "goplsd_contexts")
-				if !row.goTools {
-					c.Assert(names, qt.Not(qt.Contains), "go_search")
-				}
 				synctest.Wait()
+				// A call can still name another project by a path.
+				names = toolNames(t, client)
+				c.Assert(names, qt.Contains, "go_search")
+				c.Assert(names, qt.Contains, "go_file_context")
+				c.Assert(slices.Contains(names, "go_workspace"), qt.Equals, row.state != stateInactive)
 				c.Assert(attachmentStatus(t, client, true).State, qt.Equals, row.state)
 				failure, text := callFailure(t, client, "go_search")
 				c.Assert(failure.Code, qt.Equals, contract.CodeUnavailableRoot)

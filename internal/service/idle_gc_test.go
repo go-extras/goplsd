@@ -60,7 +60,7 @@ func TestReclaimIdleMemory(t *testing.T) {
 			if index == len(samples) {
 				cancel()
 			}
-			return idleGeneration{s.disk, s.editor}, s.idle
+			return idleGeneration{disk: s.disk, editor: s.editor}, s.idle
 		}, func() { releases = append(releases, index) })
 		c.Assert(releases, qt.DeepEquals, []int{7, 11, 13})
 		c.Assert(time.Since(start), qt.Equals, time.Duration(len(samples))*idleSampleInterval)
@@ -84,17 +84,47 @@ func TestForgetPeriodically(t *testing.T) {
 	})
 }
 
+// Clients keep their projects for days. The time of the last request then
+// tells one idle period from the next.
+func TestSilentProjectsAreIdle(t *testing.T) {
+	c := qt.New(t)
+	m, err := manager.New(&closeErrorFactory{}, manager.DefaultOptions())
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(m.Close(context.Background()), qt.ErrorMatches, "(?s)private cleanup cause.*") })
+	s := &Service{manager: m, editors: &editor.Registry{}}
+	acquire := func(name string) *manager.Lease {
+		lease, err := m.Acquire(t.Context(), manager.Spec{Key: name, ContextID: name, ProjectID: name, Root: t.TempDir(), ShardKey: "shard"}, "client", 0)
+		c.Assert(err, qt.IsNil)
+		t.Cleanup(func() { c.Check(lease.Release(), qt.IsNil) })
+		return lease
+	}
+	acquire("a")
+	_, idle := s.idleGeneration(time.Now())
+	c.Assert(idle, qt.IsFalse)
+	first, idle := s.idleGeneration(time.Now().Add(silence))
+	c.Assert(idle, qt.IsTrue)
+	again, idle := s.idleGeneration(time.Now().Add(2 * silence))
+	c.Assert(idle, qt.IsTrue)
+	c.Assert(again, qt.Equals, first)
+	acquire("b")
+	_, idle = s.idleGeneration(time.Now())
+	c.Assert(idle, qt.IsFalse)
+	next, idle := s.idleGeneration(time.Now().Add(silence))
+	c.Assert(idle, qt.IsTrue)
+	c.Assert(next.used.After(first.used), qt.IsTrue)
+}
+
 func TestIdleGenerationWaitsForAdmission(t *testing.T) {
 	c := qt.New(t)
 	s := &Service{manager: &manager.Manager{}, editors: &editor.Registry{}}
 	done, err := s.admitOperation(t.Context())
 	c.Assert(err, qt.IsNil)
-	_, idle := s.idleGeneration()
+	_, idle := s.idleGeneration(time.Now())
 	c.Assert(idle, qt.IsFalse)
 	done()
-	_, idle = s.idleGeneration()
+	_, idle = s.idleGeneration(time.Now())
 	c.Assert(idle, qt.IsTrue)
 	s.shutdownStarted = true
-	_, idle = s.idleGeneration()
+	_, idle = s.idleGeneration(time.Now())
 	c.Assert(idle, qt.IsFalse)
 }
