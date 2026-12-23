@@ -46,7 +46,8 @@ const resilientInstructions = "goplsd loads the Go project in the background, an
 	"If a call answers that the project is still loading, repeat the call. " +
 	"An answer that begins with PARTIAL ANSWER comes from the source files only; repeat the call later if you need the complete one. " +
 	workspaceStatusToolName + " shows the progress and the reason of a failed load. " +
-	"Other registered projects are available through goplsd_contexts and goplsd_dispatch."
+	"The go_* tools also answer for other registered projects and for Git worktrees: pass the absolute path of a file there, or set dir. " +
+	"goplsd_contexts lists the projects."
 
 // Lookup is the launcher's answer to a connection that started before its
 // project was known. Only the local launcher resolves and registers projects.
@@ -65,6 +66,7 @@ type Lookup struct {
 // the last attachment, not a claim that the current generation is fresh.
 type workspaceAttachment struct {
 	State         string            `json:"state"`
+	Root          string            `json:"root,omitempty"`
 	Stage         string            `json:"stage,omitempty"`
 	ContextID     string            `json:"contextId,omitempty"`
 	Attempt       int               `json:"attempt,omitempty"`
@@ -78,7 +80,7 @@ type workspaceAttachment struct {
 func workspaceStatusTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name:        workspaceStatusToolName,
-		Description: "Show whether the selected Go workspace is loading, attached or failed, and why. After correcting the reported problem, set retry to true to load the same selection again. Other projects remain available through goplsd_dispatch.",
+		Description: "Show whether the selected Go workspace is loading, attached or failed, and why. After correcting the reported problem, set retry to true to load the same selection again. Other projects remain available by the path of a file there.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"retry": map[string]any{"type": "boolean"}}, "additionalProperties": false},
 	}
 }
@@ -434,7 +436,7 @@ func (c *connection) resilientTools(ctx context.Context) []*mcp.Tool {
 		// The launcher found no project, and the load is about to say so.
 		return nil
 	}
-	return c.catalogLocked()
+	return withDir(c.catalogLocked(), c.target.Root)
 }
 
 func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (*mcp.CallToolResult, error) {
@@ -462,6 +464,7 @@ func (c *connection) workspaceStatus(ctx context.Context, raw json.RawMessage) (
 	status := c.workspace
 	started := c.loadStarted
 	binding := c.binding
+	status.Root = c.target.Root
 	c.mu.Unlock()
 	switch status.State {
 	case stateLoading:

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -265,4 +266,51 @@ func (s *Service) owner(ctx context.Context, projects []project.Project, directo
 func isFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
+}
+
+// Projects lists the registered projects with the contexts of their own
+// directories. Worktrees are only counted, so this needs no Go process for
+// each of them.
+func (s *Service) Projects(ctx context.Context) ([]bridge.Project, error) {
+	registered, err := s.registry.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	projects := make([]bridge.Project, len(registered))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(maxChoiceWorkers)
+	for i, p := range registered {
+		group.Go(func() error {
+			projects[i].Root = p.ResolvedRoot
+			checkouts, err := s.resolver.Discover(groupCtx, p)
+			if err != nil {
+				return ctx.Err() // One broken project must not hide the others.
+			}
+			for _, checkout := range checkouts {
+				root := projectRoot(p, checkouts, checkout)
+				if checkout.Available && !checkout.Bare && root != p.ResolvedRoot && isDirectory(root) {
+					projects[i].Worktrees++
+				}
+			}
+			for _, profile := range slices.Sorted(maps.Keys(p.Profiles)) {
+				resolved, err := s.resolver.Resolve(groupCtx, p, p.ResolvedRoot, profile, s.identity())
+				if err != nil {
+					continue
+				}
+				if err := s.remember(resolved); err != nil {
+					return err
+				}
+				projects[i].Contexts = append(projects[i].Contexts, bridge.Choice{ContextID: resolved.ID, ProjectID: p.ID, Root: resolved.Root, Profile: profile})
+			}
+			return ctx.Err()
+		})
+	}
+	if err := group.Wait(); err != nil {
+		if _, ok := errors.AsType[*contract.Error](err); ok {
+			return nil, err
+		}
+		return nil, interrupted(err)
+	}
+	slices.SortFunc(projects, func(a, b bridge.Project) int { return strings.Compare(a.Root, b.Root) })
+	return projects, nil
 }
