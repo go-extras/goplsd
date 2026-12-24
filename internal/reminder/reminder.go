@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -221,7 +222,8 @@ func (l lookup) arguments(started string) string {
 	return string(data)
 }
 
-// moduleOf returns the closest directory with a go.mod, or "".
+// moduleOf returns the closest directory with a go.mod, or "". The path can
+// have a wildcard, or be one of a file.
 func moduleOf(dir string) string { return closest(dir, "go.mod") }
 
 // closest returns the directory itself or the first one above it with a file.
@@ -262,23 +264,30 @@ func mark(dir, session string, now time.Time) (bool, error) {
 	return due, errors.Join(err, root.Close())
 }
 
+// markIn uses one file for each period with the length of the pause. Several
+// calls of a session can run at the same time, and only one of them creates the
+// file. It never changes later, so its removal cannot take a new mark away.
 func markIn(root *os.Root, session string, now time.Time) (bool, error) {
 	sum := sha256.Sum256([]byte(session))
-	name := hex.EncodeToString(sum[:16])
-	switch info, err := root.Lstat(name); {
+	period := now.UnixNano() / int64(pause)
+	name := func(period int64) string { return hex.EncodeToString(sum[:16]) + "-" + strconv.FormatInt(period, 10) }
+	switch info, err := root.Lstat(name(period - 1)); {
 	case err == nil && now.Sub(info.ModTime()) < pause:
 		return false, nil
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return false, err
 	}
-	file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0o600)
+	file, err := root.OpenFile(name(period), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
 	if err := file.Close(); err != nil {
 		return false, err
 	}
-	if err := root.Chtimes(name, now, now); err != nil {
+	if err := root.Chtimes(name(period), now, now); err != nil {
 		return false, err
 	}
 	return true, removeOld(root, now)
