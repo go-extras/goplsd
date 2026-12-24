@@ -17,10 +17,10 @@ github.com/fsnotify/fsnotify v1.9.0 h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S
 github.com/fsnotify/fsnotify v1.9.0/go.mod h1:8jBTzvmWwFyi3Pb8djgCCO5IBqzKJ/Jwo8TRcHyHii0=
 github.com/fswatcher/fswatcher v0.1.0 h1:g1Y+SP6+I7Omc8ZiGkfd2WPB3RpaWqASYbK9NdfajTc=
 github.com/fswatcher/fswatcher v0.1.0/go.mod h1:uH4fRb/O2zZUuqbGVktogTQM5RD7mGEMArGyVU6DMxo=
-github.com/go-extras/golang-tools v0.53.1-goplsd.30 h1:VzBNVYsMW7nZq5PyPG+HF5G18fIfY8u+xNBhiewJyCk=
-github.com/go-extras/golang-tools v0.53.1-goplsd.30/go.mod h1:vg+Vrb7y5mTTtxZLTdbTK8G745wcaLcsCtgCWgQONCI=
-github.com/go-extras/golang-tools/gopls v0.25.0-goplsd.30 h1:sWmMvnPmEX2rtN25f8aVZ1zHcRTzlK/+pBilrNlFbf4=
-github.com/go-extras/golang-tools/gopls v0.25.0-goplsd.30/go.mod h1:u+jgh/rTJs1RUQ3krhH9aqkLaPI1+y5bsj15DDoRWPc=
+github.com/go-extras/golang-tools v0.53.1-goplsd.31 h1:Hc+b/BaDGMzldsacIvlx8JRN7eMdaryDtQSIvXIWlJY=
+github.com/go-extras/golang-tools v0.53.1-goplsd.31/go.mod h1:vg+Vrb7y5mTTtxZLTdbTK8G745wcaLcsCtgCWgQONCI=
+github.com/go-extras/golang-tools/gopls v0.25.0-goplsd.31 h1:9+s7qv674V/UZhEz4N0tvcyQ+3CSt3nwKj6PnEUzECg=
+github.com/go-extras/golang-tools/gopls v0.25.0-goplsd.31/go.mod h1:u+jgh/rTJs1RUQ3krhH9aqkLaPI1+y5bsj15DDoRWPc=
 github.com/go-quicktest/qt v1.102.0 h1:HSQxCeh5YZH3EL3W39ixjtyaEhcWSXQHtHnMBzSs474=
 github.com/go-quicktest/qt v1.102.0/go.mod h1:p4lGIVX+8Wa6ZPNDvqcxq36XpUDLh42FLetFU7odllI=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
