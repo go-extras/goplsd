@@ -83,9 +83,17 @@ In another terminal, register a repository:
 
 Registration and discovery create no gopls process. `--discovery git` is the
 default and reads `git worktree list --porcelain -z`; `--discovery none` registers
-one directory without Git discovery. Branches with identical module paths stay
+one directory without Git discovery. If a tool call names a path in another
+worktree of its repository, goplsd registers that worktree separately, also with
+`none`. Branches with identical module paths stay
 independent. Missing or temporarily unmounted registrations remain in the
-registry. Refreshing discovery never creates, moves, repairs or prunes a worktree.
+registry, with one exception: a worktree that goplsd registered on its own, for
+a session, an editor or a tool call, disappears from the list within a minute
+after the worktree is deleted. It stays if the repository is not available, if
+the worktree has a `git worktree lock`, if somebody changed its settings, or if
+somebody also added it with `goplsd project add`. Registrations that an older
+goplsd or launcher made stay, too. Remove them with `goplsd project remove`.
+Refreshing discovery never creates, moves, repairs or prunes a worktree.
 
 ```sh
 ./bin/goplsd project get --id PROJECT_ID --json
@@ -148,7 +156,13 @@ profile. If discovery cannot establish a linked worktree's owner, the
 launcher leaves it unregistered. With `--multi` the broker tools remain
 available. Check `project list` and Git discovery before reconnecting.
 The launcher preserves existing registrations and never takes
-registration paths from a tool call or the MCP roots list. With `--multi`
+registration paths from a tool call or the MCP roots list. The service adds a
+path from a tool call only if `git worktree list` of a registered repository
+contains its checkout. A repository inside that checkout does not count. The new
+registration copies the build profiles and directory filters, but no permitted
+edit roots. If several checkouts have a registration of the project, the main
+checkout decides. Without one there, the settings must agree, or the call
+returns `ambiguous_context`. With `--multi`
 and no clear choice, use `goplsd_contexts` and `goplsd_dispatch` to select
 an existing context. With [`--resilient`](#keep-the-connection-open-during-a-load-failure),
 call `goplsd_workspace_status` for the reason a selected project did not
@@ -822,8 +836,10 @@ All of this is found by name, without type information. A mention can be
 another symbol with the same name, and a call through an interface can be
 missing. For complete answers, add a profile with the other `goos` or build
 tags to the project. If the files cannot be read within five seconds, the
-answer comes without the addition. Connections without `--resilient` and
-`goplsd_dispatch` return the native answers unchanged.
+answer comes without the addition. If `go_symbol_references` asks about several
+symbols and at least one of them is complete by then, the answer keeps its
+notes and names the symbols that are missing. Connections without `--resilient`
+and `goplsd_dispatch` return the native answers unchanged.
 
 ## Profiles and dependency scope
 

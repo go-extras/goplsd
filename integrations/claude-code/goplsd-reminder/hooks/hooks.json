@@ -1,0 +1,17 @@
+{
+  "description": "Adds the goplsd call for a search in Go files, or the directory that a goplsd call lacks. It never blocks a command.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Grep|mcp__.*__go_(search|package_api|diagnostics|call_hierarchy|symbol_references|symbol_source))$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "goplsd remind 2>/dev/null || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

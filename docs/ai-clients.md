@@ -68,7 +68,8 @@ For the other two modes, register the intended checkout once with
 first to check existing profiles. For a directory without Git, add
 `--discovery none`. Use `--discovery git` on registration if
 one project should cover its linked Git worktrees. Automatic registrations
-cover only the selected physical tree. See [selection details](runtime.md#automatic-project-selection).
+cover only the selected physical tree, and each other worktree gets its own when
+a tool call names it. See [selection details](runtime.md#automatic-project-selection).
 
 The examples keep the service and launcher offline for analysis. To allow
 the launcher to fetch missing, checksum-pinned public modules on startup,
@@ -153,6 +154,33 @@ it did not touch, for example in the callers of a changed function.
 If a project cannot be checked, the edited file shows one warning with the
 reason. A missing warning means that the project is checked. The plugin works
 next to the MCP server and does not replace it.
+
+#### A reminder during long sessions
+
+An agent reads the instructions of the MCP server at the start. After some
+hours of work it often searches Go code with `grep` and `sed` again. The plugin
+`goplsd-reminder` looks at each shell command before it runs. If it recognizes
+the search for a Go declaration or for the uses of a name, the agent also gets
+one line with the goplsd call for it, such as
+`go_symbol_source {"symbols":["Lease.Release"]}`. It knows the usual forms of
+`grep`, `rg`, `git grep` and `sed -n`. Other searches, such as one for a text or
+for all functions of a directory, get no reminder.
+
+```sh
+claude plugin marketplace add go-extras/goplsd
+claude plugin install goplsd-reminder@goplsd
+```
+
+The plugin also looks at the calls of goplsd. They are about the directory in
+which the session started, unless they name another one. If the shell of the
+agent is in another worktree, the agent gets a line with the `dir` to add.
+
+The plugin runs `goplsd remind` from `PATH`. It does not change, block or
+approve a command, and the command runs also if the reminder fails. A session
+gets at most one reminder about a search in 10 minutes. The commands are not stored and not
+sent anywhere. The cache directory of goplsd only gets an empty file for each
+reminder, named by a hash of the session. The next reminder of any session
+removes the files that are older than a day.
 
 ### Clients with mcpServers
 
@@ -550,7 +578,10 @@ On a `--resilient` connection the Go tools take an absolute path for that:
   `go_call_hierarchy`, `go_package_api` and `go_diagnostics` also work without a file. They take `dir`, for example
   `{"query": "Handler", "dir": "/absolute/path/to/worktree"}`.
 
-A new worktree of a registered project needs no registration. For a project
+A new worktree of a registered project needs no registration, wherever it is.
+If the project was registered automatically, the first call with a path in the
+worktree registers this worktree with the same build profiles. The registration
+usually [ends with the worktree](runtime.md#build-and-run). For a project
 that goplsd does not know, start a session there or run
 `goplsd project add --root DIRECTORY`. The first call loads the other checkout
 like the session's own, with a partial answer if that takes long. The files of

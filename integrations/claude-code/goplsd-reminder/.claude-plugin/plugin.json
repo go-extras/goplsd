@@ -1,0 +1,11 @@
+{
+  "name": "goplsd-reminder",
+  "version": "0.1.0",
+  "description": "Reminds the agent of the goplsd call when it searches Go code with grep or sed. Needs goplsd in PATH and its MCP server.",
+  "author": {
+    "name": "go-extras",
+    "url": "https://github.com/go-extras"
+  },
+  "homepage": "https://github.com/go-extras/goplsd/blob/master/docs/ai-clients.md#a-reminder-during-long-sessions",
+  "repository": "https://github.com/go-extras/goplsd"
+}

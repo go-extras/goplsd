@@ -69,7 +69,11 @@ func Open(directory string) (*Registry, error) {
 }
 
 // Add is idempotent for equivalent resolved roots and settings.
-func (r *Registry) Add(ctx context.Context, config Config) (result Project, err error) {
+func (r *Registry) Add(ctx context.Context, config Config) (Project, error) {
+	return r.add(ctx, config, nil)
+}
+
+func (r *Registry) add(ctx context.Context, config Config, worktree *Worktree) (result Project, err error) {
 	config, err = Validate(config)
 	if err != nil {
 		return Project{}, err
@@ -87,6 +91,9 @@ func (r *Registry) Add(ctx context.Context, config Config) (result Project, err 
 					return false, conflict(existing, 0, "root_settings")
 				}
 				result = snapshot(existing)
+				if worktree == nil {
+					return false, r.dropNote(existing.ID) // Now somebody wants it.
+				}
 				return false, nil
 			}
 		}
@@ -95,6 +102,12 @@ func (r *Registry) Add(ctx context.Context, config Config) (result Project, err 
 		}
 		created := diskProject{Config: config, ID: "p-" + rand.Text(), ResolvedRoot: resolved, Revision: 1}
 		state.Projects = append(state.Projects, created)
+		if worktree != nil {
+			// A note without its registration does no harm, but not the reverse.
+			if err := r.note(state, created.ID, *worktree); err != nil {
+				return false, err
+			}
+		}
 		result = snapshot(created)
 		return true, nil
 	})

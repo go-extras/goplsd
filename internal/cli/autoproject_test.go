@@ -1,13 +1,20 @@
 package cli
 
 import (
+	"bufio"
+	"crypto/rand"
+	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"github.com/go-extras/goplsd/internal/localipc"
 	"github.com/go-extras/goplsd/internal/project"
+	"github.com/go-extras/goplsd/internal/service"
+	"github.com/go-extras/goplsd/internal/testdir"
 )
 
 func TestLaunchRoot(t *testing.T) {
@@ -236,4 +243,62 @@ func TestAutoProjectDiscoveryFailureStaysOffline(t *testing.T) {
 	selected, err = projects.registeredRoot(t.Context(), home)
 	c.Assert(err, qt.IsNil)
 	c.Check(selected.allowPreparation(), qt.IsTrue)
+}
+
+// The service later removes a registration of a deleted worktree only if the
+// launcher made it on its own.
+func TestLauncherMarksItsRegistrations(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	c.Assert(err, qt.IsNil)
+	for _, name := range []string{".git/HEAD", "a/go.mod", "b/go.mod"} {
+		c.Assert(os.MkdirAll(filepath.Dir(filepath.Join(base, name)), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(filepath.Join(base, name), nil, 0o600), qt.IsNil)
+	}
+	parent, err := filepath.EvalSymlinks(os.TempDir())
+	c.Assert(err, qt.IsNil)
+	runtimeDir := filepath.Join(parent, "gdc-"+rand.Text()[:12]) // short enough for a socket
+	c.Assert(localipc.Prepare(runtimeDir), qt.IsNil)
+	t.Cleanup(func() { c.Check(testdir.Remove(runtimeDir), qt.IsNil) })
+	listener, err := localipc.Listen(runtimeDir, service.SocketName)
+	c.Assert(err, qt.IsNil)
+
+	requests := make(chan service.Request, 8)
+	stopped := make(chan struct{})
+	answer := func(conn net.Conn) {
+		defer func() { c.Check(conn.Close(), qt.IsNil) }()
+		line, err := bufio.NewReader(conn).ReadBytes('\n')
+		c.Check(err, qt.IsNil)
+		var request service.Request
+		c.Check(json.Unmarshal(line, &request), qt.IsNil)
+		requests <- request
+		c.Check(json.NewEncoder(conn).Encode(service.Response{Version: service.ProtocolVersion, Result: []string{}}), qt.IsNil)
+	}
+	go func() {
+		defer close(stopped)
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			answer(conn)
+		}
+	}()
+	root := filepath.Join(base, "a")
+	_, err = launchRegistry{}.registerRoot(t.Context(), runtimeDir, root)
+	c.Check(err, qt.IsNil)
+	_, err = launchRegistry{}.addCheckout(t.Context(), runtimeDir, root, root)
+	c.Check(err, qt.IsNil)
+	c.Assert(listener.Close(), qt.IsNil)
+	<-stopped
+	close(requests)
+	var added []string
+	for request := range requests {
+		if request.Operation == "project.add" {
+			c.Check(request.Automatic, qt.IsTrue)
+			added = append(added, request.Config.Root)
+		}
+	}
+	c.Assert(added, qt.DeepEquals, []string{root, base})
 }

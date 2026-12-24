@@ -51,6 +51,7 @@ Commands:
   status      Inspect registry, contexts, limits and metrics
   dashboard   Show the same data as a live read-only web page
   doctor      Resolve and diagnose a workspace without activating it
+  remind      Name the goplsd call for a shell search in Go files (agent hook)
   support     Export a redacted JSON support bundle
   help        Show this help
   version     Show application and build identity
@@ -108,6 +109,9 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	}
 	if command == "daemon" {
 		return runDaemon(ctx, args[1:], stdout, stderr)
+	}
+	if command == "remind" {
+		return runRemind(ctx, args[1:], stdin, stdout, stderr)
 	}
 	operation := command
 	remaining := args[1:]

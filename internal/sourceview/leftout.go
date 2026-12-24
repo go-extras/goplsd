@@ -210,7 +210,7 @@ func (l *LeftOut) eachSymbol(ctx context.Context, read Read, tool string, params
 		params.Symbol = several[i]
 		supplement, err := l.otherBuilds(ctx, read, tool, nil, params, part)
 		if err != nil {
-			return Supplement{}, err
+			return all.upTo(i, several, err)
 		}
 		text, found := strings.CutPrefix(supplement.Text, leavesOut)
 		if found && !strings.HasPrefix(all.Text, leavesOut) {
@@ -226,7 +226,7 @@ func (l *LeftOut) eachSymbol(ctx context.Context, read Read, tool string, params
 		}
 		hint, err := l.hint(ctx, read, tool, params, part)
 		if err != nil {
-			return Supplement{}, err
+			return all.upTo(i, several, err)
 		}
 		if hint != "" {
 			all.Text += several[i] + ": " + hint
@@ -241,6 +241,16 @@ func (l *LeftOut) eachSymbol(ctx context.Context, read Read, tool string, params
 		all.Text += l.view.otherModules(ctx, wanted)
 	}
 	return all, nil
+}
+
+// upTo returns the notes about the first symbols if the time ends before the
+// others. An agent must not take the silence about these for an answer.
+func (s Supplement) upTo(done int, symbols []string, err error) (Supplement, error) {
+	if done == 0 {
+		return Supplement{}, err
+	}
+	s.Text += "INCOMPLETE: the files outside the build were not checked for " + strings.Join(symbols[done:], ", ") + ".\n"
+	return s, nil
 }
 
 func (l *LeftOut) otherBuilds(ctx context.Context, read Read, tool string, arguments json.RawMessage, params callArguments, outcome Outcome) (Supplement, error) {
