@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -70,7 +71,7 @@ the SDK and registry. --no-artifact-store disables persistent artifacts.
 --request-timeout sets the per-request budget (default 30s).
 dashboard --open shows the page in the default browser. --include-paths adds
 project folders to it. The command stops when no page has been open for 5 minutes.
-daemon --help describes optional login services.
+goplsd <command> --help lists the flags of a command.
 Documentation: https://github.com/go-extras/goplsd/tree/master/docs
 `
 
@@ -119,13 +120,19 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		if len(remaining) == 0 {
 			return fail(stderr, fmt.Errorf("%s requires a subcommand", command), exitUsage)
 		}
+		if slices.Contains([]string{"-h", "--help", "help"}, remaining[0]) {
+			return write(stdout, stderr, groupHelp(command))
+		}
 		operation += "." + remaining[0]
 		remaining = remaining[1:]
 	}
-	if !known(operation) {
+	if _, known := commandHelp[operation]; !known {
 		return fail(stderr, fmt.Errorf("unknown command %q; run goplsd --help", operation), exitUsage)
 	}
 	opt, err := parse(operation, remaining)
+	if help, ok := errors.AsType[helpError](err); ok {
+		return write(stdout, stderr, string(help))
+	}
 	if err != nil {
 		return fail(stderr, err, exitUsage)
 	}
@@ -259,15 +266,6 @@ func RunContext(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	return exitOK
 }
 
-func known(operation string) bool {
-	switch operation {
-	case "serve", "shutdown", "mcp", "lsp", "editor.list", "status", "dashboard", "doctor", "support", "project.add", "project.list", "project.get", "project.update", "project.remove", "project.refresh", "context.list", "context.close", "context.refresh", "backend.restart", "backend.upgrade":
-		return true
-	default:
-		return false
-	}
-}
-
 // Explicit flags distinguish a missing path from the default mode. Do not
 // select the embedded engine when one half of a backend pair is missing.
 func explicitFlags(flags *flag.FlagSet) map[string]bool {
@@ -354,7 +352,9 @@ func parse(operation string, args []string) (options, error) {
 	fs.DurationVar(&opt.pollInterval, "poll-interval", time.Second, "inventory reconciliation period")
 	fs.StringVar(&opt.artifactStore, "experimental-artifact-store", "", "existing private directory for persistent semantic artifacts")
 	fs.BoolVar(&opt.noArtifactStore, "no-artifact-store", false, "disable persistent semantic artifacts")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return opt, helpError(flagHelp(operation, fs))
+	} else if err != nil {
 		return opt, err
 	}
 	if fs.NArg() != 0 {

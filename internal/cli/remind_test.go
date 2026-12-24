@@ -145,7 +145,8 @@ func TestPluginServers(t *testing.T) {
 		c.Assert(s.Args[0], qt.Equals, command)
 		var out, problems strings.Builder
 		cli.RunContext(c.Context(), append(slices.Clone(s.Args), "--help"), strings.NewReader(""), &out, &problems, version.Info{})
-		c.Assert(problems.String(), qt.Contains, "help requested", qt.Commentf(command)) // It comes after all other flags.
+		c.Assert(problems.String(), qt.Equals, "", qt.Commentf(command)) // An unknown flag before --help is an error.
+		c.Assert(out.String(), qt.Contains, "Usage: goplsd "+command)
 	}
 
 	var marketplace struct {
