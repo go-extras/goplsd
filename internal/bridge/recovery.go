@@ -52,7 +52,7 @@ const resilientInstructions = "For Go code, use these tools instead of a text se
 	"- go_symbol_source: read the code of functions, methods and types by name, several at once. " +
 	"Use it instead of grep -A or reading a part of a file. With only a file or a package directory, it lists all declarations there.\n" +
 	"- go_symbol_references: what uses a function, type, method or field, also through interfaces? " +
-	"The name is enough, such as T.Method. Call it before you change or remove one.\n" +
+	"The name is enough, such as T.Method, or several: Open|T.Close. Call it before you change or remove one.\n" +
 	"- go_call_hierarchy: what calls a function, what does it call, and how does main reach it?\n" +
 	"- go_package_api: what does a package offer, also one of a dependency or the standard library?\n" +
 	"- go_diagnostics: does the code compile after an edit? It needs no build.\n" +

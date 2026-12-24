@@ -56,6 +56,25 @@ func (o Outcome) missing(name string) bool {
 	return slices.ContainsFunc(o.Texts, func(text string) bool { return strings.Contains(text, "no symbol "+name+" in the workspace") })
 }
 
+// split returns the answer for each symbol of a call. The engine puts the
+// symbol before its part. An error of the whole call belongs to all of them.
+func (o Outcome) split(symbols []string) []Outcome {
+	text := "\n" + strings.Join(o.Texts, "\n")
+	parts := make([]Outcome, len(symbols))
+	for i, symbol := range symbols {
+		_, part, found := strings.Cut(text, "\n"+symbol+": ")
+		if !found {
+			parts[i] = o
+			continue
+		}
+		if i+1 < len(symbols) {
+			part, _, _ = strings.Cut(part, "\n"+symbols[i+1]+": ")
+		}
+		parts[i] = Outcome{Texts: []string{part}, Failed: !strings.HasPrefix(part, "References: ") && !strings.HasPrefix(part, "The object has ")}
+	}
+	return parts
+}
+
 // notInSources begins the end of a partial answer that lacks some names.
 const notInSources = "Not found in the source files of the workspace: "
 

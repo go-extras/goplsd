@@ -507,7 +507,9 @@ gets shorter answers than other connections:
 - `go_symbol_references` groups the references by file, with one source line for
   each. If there are more than 100, some files have only line numbers. After
   600, they have only the number of references. For a method, it says that uses
-  through interfaces of the project are included.
+  through interfaces of the project are included. A call can name up to ten
+  symbols, as in `Open|Lease.Release`. They share these limits, and one that
+  goplsd does not find does not hide the others.
 - `go_file_context` names what the file uses from the standard library, without
   the declarations.
 - `go_package_api` shows what other packages can use. It leaves out imports that

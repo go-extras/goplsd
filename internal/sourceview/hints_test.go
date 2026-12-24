@@ -75,6 +75,20 @@ func TestSupplementExplainsAWrongCall(t *testing.T) {
 		name: "method without its type", tool: "go_symbol_references", arguments: symbol("encode"), outcome: refused,
 		want: "In the build for linux/amd64, the package \"example.com/app/store\" declares no symbol \"encode\".\nIt declares these symbols with a similar name. Paths are relative to " + filepath.ToSlash(root) + "\n\tSet.Encode (method) store/store.go:11\n",
 	}, {
+		name: "some of several symbols", tool: "go_symbol_references", arguments: symbol("encode|Elsewhere|Other|store.Open"),
+		outcome: sourceview.Outcome{Texts: []string{"encode: failed to resolve name \"encode\"\nElsewhere: References: 1 in 1 files\nOther: The object has 1 references.\nstore.Open: failed to resolve name \"store\"\n"}},
+		want: "encode: In the build for linux/amd64, the package \"example.com/app/store\" declares no symbol \"encode\".\nIt declares these symbols with a similar name. Paths are relative to " + filepath.ToSlash(root) + "\n\tSet.Encode (method) store/store.go:11\n" +
+			"store.Open: In its own package, the name of this symbol is \"Open\".\n",
+	}, {
+		name: "several symbols without an answer for each", tool: "go_symbol_references", arguments: symbol("Open|store.Open"), outcome: refused,
+		want: "store.Open: In its own package, the name of this symbol is \"Open\".\n",
+	}, {
+		name: "several symbols of a missing file", tool: "go_symbol_references", arguments: map[string]any{"file": "none.go", "symbol": "encode|Open"}, outcome: refused,
+		want: "`" + in("none.go") + "` does not exist.\n",
+	}, {
+		name: "several symbols of a dependency", tool: "go_symbol_references", arguments: map[string]any{"file": in("testdata/a.go"), "symbol": "encode|Open"},
+		outcome: sourceview.Outcome{Texts: []string{"encode: failed to resolve name \"encode\"\nOpen: References: 1 in 1 files\n"}},
+	}, {
 		name: "unknown symbol", tool: "go_rename_symbol", arguments: symbol("Close"), outcome: refused,
 		want: "In the build for linux/amd64, the package \"example.com/app/store\" declares no symbol \"Close\".\ngo_search finds the symbols of all packages.\n",
 	}, {

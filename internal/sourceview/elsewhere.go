@@ -133,7 +133,7 @@ func missingIn(tool string, params callArguments, answer Outcome) missing {
 			return !answer.missing(name) && !slices.Contains(absent, name)
 		})}
 	}
-	return missing{names: slices.DeleteFunc(plainNames([]string{params.Symbol, params.From}), func(name string) bool {
+	return missing{names: slices.DeleteFunc(plainNames(append([]string{params.Symbol, params.From}, params.Symbols...)), func(name string) bool {
 		return !says("no symbol "+name+" in the workspace") && !says("no function or method "+name+" in the workspace")
 	})}
 }
