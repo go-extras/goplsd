@@ -137,7 +137,7 @@ func (s *Service) served(ctx context.Context, modules []string) []string {
 	var served []string
 	for _, module := range modules {
 		owner, checkout, root, err := owner(ctx, projects, module, discover)
-		if err == nil && owner != nil && (workspace.Contains(root, module) || moduleAround(checkout, module) != "") {
+		if err == nil && owner != nil && (workspace.Contains(root, module) || moduleIn(checkout, module) != "") {
 			served = append(served, module)
 		}
 	}

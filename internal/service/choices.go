@@ -183,18 +183,20 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 	if owner == nil {
 		return nil, contract.NewContextPathError(true)
 	}
-	module := moduleAround(checkout, directory)
+	module := moduleIn(checkout, directory)
 	if module == "" && !workspace.Contains(root, directory) {
 		return nil, contract.NewContextPathError(true)
 	}
 	var targets []choiceTarget
 	for profile := range owner.Profiles {
 		target := choiceTarget{*owner, root, profile}
-		// The project directory serves its own module and those of its go.work.
+		// The project directory serves its own module, its go.work file and the
+		// modules in it.
 		// Another module of the repository needs a context of its own.
 		if module != root && module != "" {
 			resolved, err := s.resolver.Resolve(ctx, *owner, root, profile, s.identity())
-			if err != nil || !slices.ContainsFunc(resolved.Modules, func(used workspace.Module) bool { return used.Directory == module }) {
+			if err != nil || resolved.WorkspaceFile != filepath.Join(module, "go.work") &&
+				!slices.ContainsFunc(resolved.Modules, func(used workspace.Module) bool { return used.Directory == module }) {
 				target.root = module
 			}
 		}
@@ -203,18 +205,11 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 	return targets, nil
 }
 
-// moduleAround returns the innermost directory of a checkout around another one
-// that has a go.mod file, or "" if there is none.
-func moduleAround(checkout *workspace.Checkout, directory string) string {
-	for workspace.Contains(checkout.Root, directory) {
-		if isFile(filepath.Join(directory, "go.mod")) {
-			return directory
-		}
-		parent := filepath.Dir(directory)
-		if parent == directory {
-			break
-		}
-		directory = parent
+// moduleIn returns the module or workspace around a directory, or "" if the
+// checkout has none there.
+func moduleIn(checkout *workspace.Checkout, directory string) string {
+	if module := workspace.ModuleOf(directory); module != "" && workspace.Contains(checkout.Root, module) {
+		return module
 	}
 	return ""
 }
@@ -285,11 +280,6 @@ func owner(ctx context.Context, projects []project.Project, directory string, di
 		return nil, nil, "", failure(contract.CodeAmbiguousContext, nil)
 	}
 	return owner, checkout, root, nil
-}
-
-func isFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
 }
 
 // Projects lists the registered projects with the contexts of their own
