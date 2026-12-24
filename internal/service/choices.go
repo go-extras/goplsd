@@ -180,7 +180,7 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 	for !isFile(filepath.Join(module, "go.mod")) && module != filepath.Dir(module) {
 		module = filepath.Dir(module)
 	}
-	owner, checkout, root, err := s.owner(ctx, projects, directory)
+	owner, checkout, root, err := owner(ctx, projects, directory, s.resolver.DiscoverContaining)
 	if err != nil {
 		return nil, err
 	}
@@ -207,18 +207,21 @@ func (s *Service) targetsOf(ctx context.Context, projects []project.Project, pat
 	return targets, nil
 }
 
+// containing finds the checkouts of a project around a directory.
+type containing func(ctx context.Context, p project.Project, directory string) ([]workspace.Checkout, error)
+
 // owner returns the project with the innermost checkout around a directory, and
 // the project's directory in that checkout. If several projects share the
 // checkout, the directory must be in one of them.
-func (s *Service) owner(ctx context.Context, projects []project.Project, directory string) (owner *project.Project, checkout *workspace.Checkout, root string, err error) {
-	containing := make([][]workspace.Checkout, len(projects))
+func owner(ctx context.Context, projects []project.Project, directory string, discover containing) (owner *project.Project, checkout *workspace.Checkout, root string, err error) {
+	around := make([][]workspace.Checkout, len(projects))
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.SetLimit(maxChoiceWorkers)
 	for i, p := range projects {
 		group.Go(func() error {
-			checkouts, err := s.resolver.DiscoverContaining(groupCtx, p, directory)
+			checkouts, err := discover(groupCtx, p, directory)
 			if err == nil {
-				containing[i] = checkouts
+				around[i] = checkouts
 			}
 			return ctx.Err()
 		})
@@ -229,15 +232,15 @@ func (s *Service) owner(ctx context.Context, projects []project.Project, directo
 	var sharing []int // the projects with this checkout
 	for i := range projects {
 		innermost := -1
-		for j := range containing[i] {
-			if innermost < 0 || len(containing[i][j].Root) > len(containing[i][innermost].Root) {
+		for j := range around[i] {
+			if innermost < 0 || len(around[i][j].Root) > len(around[i][innermost].Root) {
 				innermost = j
 			}
 		}
 		if innermost < 0 {
 			continue
 		}
-		candidate := &containing[i][innermost]
+		candidate := &around[i][innermost]
 		switch {
 		case checkout == nil || len(candidate.Root) > len(checkout.Root):
 			checkout, sharing = candidate, []int{i}
@@ -247,7 +250,7 @@ func (s *Service) owner(ctx context.Context, projects []project.Project, directo
 	}
 	tie := false
 	for _, i := range sharing {
-		registered, err := s.resolver.DiscoverContaining(ctx, projects[i], projects[i].ResolvedRoot)
+		registered, err := discover(ctx, projects[i], projects[i].ResolvedRoot)
 		if ctx.Err() != nil {
 			return nil, nil, "", interrupted(ctx.Err())
 		}

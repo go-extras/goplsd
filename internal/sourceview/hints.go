@@ -68,11 +68,14 @@ func (v *View) otherModules(ctx context.Context) string {
 		case slices.ContainsFunc(v.ExcludedRoots, func(root string) bool { return watch.Within(root, directory) }):
 		case v.WorkspaceFile != "" && watch.Within(filepath.Dir(v.WorkspaceFile), directory):
 			unused = append(unused, directory)
-		case v.Serves != nil && !v.Serves(ctx, directory):
-			foreign = append(foreign, directory)
 		default:
 			others = append(others, directory)
 		}
+	}
+	if v.Served != nil && len(others) != 0 {
+		served := v.Served(ctx, others)
+		foreign = slices.DeleteFunc(slices.Clone(others), func(directory string) bool { return slices.Contains(served, directory) })
+		others = served
 	}
 	return list("The project does not include these modules of the checkout. Set dir to ask about one of them:", others) +
 		list("The go.work file does not use these modules of the checkout, so no answer covers them:", unused) +

@@ -81,9 +81,6 @@ func TestSourceAnswerNamesServedModules(t *testing.T) {
 	const served = "Set dir to ask about one of them:\n\t"
 	const foreign = "run `goplsd project add --root DIRECTORY` to ask about them:\n\t"
 	register(in("app"))
-	// The checkout of a context is served even if its registration is elsewhere,
-	// as for a linked worktree.
-	c.Check(s.serves(t.Context(), checkout, in("lib")), qt.IsTrue)
 	c.Check(search(), qt.Contains, foreign+in("lib")+"\n\t"+in("tool")+"\n")
 	c.Check(search(), qt.Not(qt.Contains), served)
 	register(in("tool"))

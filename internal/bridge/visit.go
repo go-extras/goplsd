@@ -224,20 +224,13 @@ func (c *connection) visitOf(ctx context.Context, path string, dir bool) (visitK
 			return visitKey{}, nil
 		}
 		if dir && workspace.ModuleOf(path) == "" {
-			modules, _ := workspace.Modules(ctx, path)
-			if len(modules) == 0 {
-				modules = modulesAround(ctx, path)
-			}
-			if failure, ok := errors.AsType[*contract.Error](err); ok && failure.Data().Code == contract.CodeUnknownContext {
-				modules = c.served(ctx, modules)
-			}
-			if len(modules) != 0 {
+			if modules := c.modulesInstead(ctx, own, path, err); len(modules) != 0 {
 				err = contract.NewNoModuleError(modules)
 			}
 		}
 		return visitKey{}, err
 	}
-	chosen := bestChoice(choices, own.ContextID, c.ownProfile(ctx, own, choices))
+	chosen := c.choose(ctx, own, choices)
 	if chosen.Failure != nil {
 		// Another profile would answer for the wrong build.
 		if inside && !dir {
@@ -256,6 +249,31 @@ func (c *connection) visitOf(ctx context.Context, path string, dir bool) (visitK
 	c.places[unit] = found
 	c.mu.Unlock()
 	return found, nil
+}
+
+// modulesInstead returns the modules that a call can select after it named a
+// directory without one. Any other failure needs its own reason.
+func (c *connection) modulesInstead(ctx context.Context, own Selection, path string, err error) []string {
+	failure, ok := errors.AsType[*contract.Error](err)
+	if !ok {
+		return nil
+	}
+	code := failure.Data().Code
+	if code != contract.CodeUnknownContext && code != contract.CodeAmbiguousContext && code != contract.CodeUnavailableRoot {
+		return nil
+	}
+	modules, _ := workspace.Modules(ctx, path)
+	if len(modules) == 0 {
+		modules = modulesAround(ctx, path)
+	}
+	if code != contract.CodeUnavailableRoot {
+		modules = c.served(ctx, own, modules)
+	}
+	return modules
+}
+
+func (c *connection) choose(ctx context.Context, own Selection, choices []Choice) Choice {
+	return bestChoice(choices, own.ContextID, c.ownProfile(ctx, own, choices))
 }
 
 // bestChoice returns the context of a path that is most like the connection's
@@ -339,14 +357,14 @@ func modulesAround(ctx context.Context, directory string) []string {
 
 // served returns those of the first modules that a call can select with dir. An
 // agent would only get another error for the rest.
-func (c *connection) served(ctx context.Context, modules []string) []string {
+func (c *connection) served(ctx context.Context, own Selection, modules []string) []string {
 	modules = modules[:min(len(modules), maxListedModules)]
 	known := make([]bool, len(modules))
 	var checks sync.WaitGroup
 	for i, module := range modules {
 		checks.Go(func() {
 			choices, err := c.router.Choices(ctx, module)
-			known[i] = err == nil && len(working(choices)) != 0
+			known[i] = err == nil && len(choices) != 0 && c.choose(ctx, own, choices).Failure == nil
 		})
 	}
 	checks.Wait()

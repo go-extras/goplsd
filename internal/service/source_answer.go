@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-extras/goplsd/internal/bridge"
 	"github.com/go-extras/goplsd/internal/contract"
@@ -91,23 +93,54 @@ func (s *Service) sourceView(resolved workspace.Context) (*sourceview.View, erro
 	target.ToolTags = append(target.ToolTags, project.ArchitectureTags(target.GOARCH, environment[project.ArchitectureFeatureKey(target.GOARCH)])...)
 	view := &sourceview.View{Root: resolved.Root, WorkspaceFile: resolved.WorkspaceFile, Build: target,
 		Filters: spec.Filters, ExcludedRoots: spec.ExcludedRoots, MaxFiles: s.config.Limits.MaxFiles}
-	view.Serves = func(ctx context.Context, directory string) bool {
-		return s.serves(ctx, resolved.Checkout.Root, directory)
-	}
+	view.Served = s.served
 	for _, module := range resolved.Modules {
 		view.Modules = append(view.Modules, sourceview.Module{Path: module.Path, Directory: filepath.Clean(module.Directory), GoMod: module.GoMod})
 	}
 	return view, nil
 }
 
-// serves reports whether a registration covers a directory next to a context.
-// The checkout of the context has one, also if it is a linked worktree.
-func (s *Service) serves(ctx context.Context, checkout, directory string) bool {
-	if workspace.Contains(checkout, directory) {
-		return true
-	}
+// served returns those of the modules of a checkout that a call can select with
+// dir. It follows the rules of targetsOf. All of them are in the same checkouts
+// of a Git project, so it asks Git only once for them.
+func (s *Service) served(ctx context.Context, modules []string) []string {
 	projects, err := s.registry.Registrations(ctx)
-	return err == nil && slices.ContainsFunc(projects, func(p project.Project) bool { return workspace.Contains(p.ResolvedRoot, directory) })
+	if err != nil {
+		return nil
+	}
+	type question struct{ project, directory string }
+	type answer struct {
+		checkouts []workspace.Checkout
+		err       error
+	}
+	var mu sync.Mutex
+	known := make(map[question]answer)
+	discover := func(ctx context.Context, p project.Project, directory string) ([]workspace.Checkout, error) {
+		if p.Discovery != "git" {
+			return s.resolver.DiscoverContaining(ctx, p, directory)
+		}
+		if directory != p.ResolvedRoot {
+			directory = cmp.Or(workspace.CheckoutOf(directory), directory)
+		}
+		asked := question{p.ID, directory}
+		mu.Lock()
+		found, ok := known[asked]
+		mu.Unlock()
+		if !ok {
+			found.checkouts, found.err = s.resolver.DiscoverContaining(ctx, p, directory)
+			mu.Lock()
+			known[asked] = found
+			mu.Unlock()
+		}
+		return slices.Clone(found.checkouts), found.err
+	}
+	var served []string
+	for _, module := range modules {
+		if owner, _, _, err := owner(ctx, projects, module, discover); err == nil && owner != nil {
+			served = append(served, module)
+		}
+	}
+	return served
 }
 
 // releaseTags lists go1.1 up to the language version of the Go command.

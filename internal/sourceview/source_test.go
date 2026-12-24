@@ -82,6 +82,38 @@ func TestSourceOfAnAmbiguousName(t *testing.T) {
 	c.Assert(source(map[string]any{"symbols": []string{"d.T"}, "file": "c/c.go"}), qt.Equals, codeAt("d/d.go:3", "type T struct{}\n")+"Methods in d.go: Close:5\n\n")
 }
 
+// A file can give a package a name of its own.
+func TestSourceOfAnImportWithAName(t *testing.T) {
+	c := qt.New(t)
+	view, root := newView(t, map[string]string{
+		"go.mod":               "module example.com/app\n",
+		"a/store/store.go":     "package store\n\nfunc New() {}\n",
+		"b/store/store.go":     "package store\n\nfunc New() {}\n",
+		"b/store/w_windows.go": "package store\n\nfunc Win() {}\n",
+		"cmd/main.go":          "package main\n\nimport (\n\t_ \"example.com/app/a/store\"\n\tkeep \"example.com/app/b/store\"\n)\n\nfunc main() { keep.New() }\n",
+	})
+	source := codeAt("b/store/store.go:3", "func New() {}\n") + "\n"
+	text, err := ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"keep.New"}, "file": "cmd/main.go"})
+	c.Assert(err, qt.IsNil)
+	_, text, _ = strings.Cut(text, "\n\n")
+	c.Check(text, qt.Equals, source)
+	// The name means nothing in other files.
+	for _, file := range []string{"", "a/store/store.go"} {
+		_, err = ask(t, view, "go_symbol_source", map[string]any{"symbols": []string{"keep.New"}, "file": file})
+		c.Check(err, qt.ErrorIs, sourceview.ErrNoAnswer)
+	}
+
+	tree := &savedTree{t: t}
+	tree.scan(root)
+	files, err := view.LeftOut(t.Context(), tree.digests, tree.read, nil)
+	c.Assert(err, qt.IsNil)
+	got, err := files.Supplement(t.Context(), tree.read, "go_symbol_source", json.RawMessage(`{"symbols":["keep.Win"],"file":"cmd/main.go"}`),
+		sourceview.Outcome{Failed: true, Texts: []string{"no symbol keep.Win in the workspace"}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Partial, qt.IsNotNil)
+	c.Check(got.Partial.Text, qt.Contains, codeAt("b/store/w_windows.go:3, selected with GOOS=windows", "func Win() {}\n"))
+}
+
 // The name of a package can differ from its directory, and can also be the
 // name of a type or of the tests beside it.
 func TestSourceOfAQualifiedName(t *testing.T) {

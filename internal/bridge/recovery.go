@@ -377,10 +377,10 @@ func (c *connection) workspaceBinding(ctx context.Context, tool string, partial 
 	}
 	c.mu.Lock()
 	timedOut := c.workspace.State == stateDegraded && c.workspace.Failure.Code == contract.CodeTimeout
-	inactive := c.workspace.State == stateInactive
+	inactive, own := c.workspace.State == stateInactive, c.target
 	c.mu.Unlock()
 	if inactive {
-		return nil, contract.NewWorkspaceInactive(c.served(ctx, modulesAround(ctx, c.selection.CWD)))
+		return nil, contract.NewWorkspaceInactive(c.served(ctx, own, modulesAround(ctx, c.selection.CWD)))
 	}
 	if timedOut {
 		if err := c.blockedAccess(ctx); err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -79,12 +80,14 @@ func TestAnswersNameOtherModules(t *testing.T) {
 	c.Check(text, qt.Contains, "Not found in the source files of the workspace: Lint.\n"+others)
 
 	// A call cannot select a module without a registration.
-	view.Serves = func(_ context.Context, directory string) bool { return directory != in("tools") }
+	view.Served = func(_ context.Context, modules []string) []string {
+		return slices.DeleteFunc(slices.Clone(modules), func(directory string) bool { return directory == in("tools") })
+	}
 	text, err = ask(t, view, "go_search", map[string]any{"query": "Lint"})
 	c.Assert(err, qt.IsNil)
 	c.Check(text, qt.Equals, "No symbols found.\n"+title+"\t"+in("app/examples")+"\n"+
 		"The checkout has other modules that goplsd does not know. Start a session there or run `goplsd project add --root DIRECTORY` to ask about them:\n\t"+in("tools")+"\n")
-	view.Serves = nil
+	view.Served = nil
 
 	// go.work decides which modules below it exist for the go command.
 	view.Root, view.WorkspaceFile = in("app"), in("app/go.work")

@@ -119,6 +119,20 @@ func TestChoicesOfProjectsInOneRepository(t *testing.T) {
 	_, err = s.Choices(ctx, filepath.Join(repository, "c", "pkg"))
 	c.Assert(failureData(err).Code, qt.Equals, contract.CodeAmbiguousContext)
 
+	// Only modules that a call can select are offered. With one registration,
+	// these are all of its checkouts.
+	for _, checkout := range []string{repository, linked} {
+		in := func(name string) string { return filepath.Join(checkout, name) }
+		c.Check(s.served(ctx, []string{in("a"), in("b"), in("c")}), qt.DeepEquals, []string{in("a"), in("b")})
+		single, _ := testService(t)
+		added := single.Control(ctx, Request{Version: 1, Operation: "project.add", Config: &project.Config{Root: filepath.Join(repository, "a"), Discovery: "git"}})
+		c.Assert(added.Error, qt.IsNil)
+		c.Check(single.served(ctx, []string{in("b"), in("c")}), qt.DeepEquals, []string{in("b"), in("c")})
+		choices, err := single.Choices(ctx, in("c"))
+		c.Assert(err, qt.IsNil)
+		c.Check(choices[0].Root, qt.Equals, in("c"))
+	}
+
 	// The short list names each project once. The contexts are those of its
 	// own directory, and a profile that does not work is left out.
 	projects, err := s.Projects(ctx)
