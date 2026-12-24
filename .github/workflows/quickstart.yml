@@ -1,0 +1,58 @@
+name: Quick start
+
+# Runs the commands of the README on clean machines. Start it with the run of a
+# qualification before the release is published, and without it afterwards.
+
+on:
+  workflow_dispatch:
+    inputs:
+      qualification-run:
+        description: Run ID of the qualification whose archives to use. Empty uses the published release.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  readme:
+    name: README on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: linux-amd64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+          - { os: macos-15, target: darwin-arm64 }
+          - { os: macos-15-intel, target: darwin-amd64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Download the archives of the qualification
+        if: inputs.qualification-run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: portable-candidate-${{ matrix.target }}
+          path: ${{ runner.temp }}/candidate
+          run-id: ${{ inputs.qualification-run }}
+          github-token: ${{ github.token }}
+      - name: Start the systemd user manager that a login session has
+        if: runner.os == 'Linux'
+        run: |
+          sudo -n systemctl start "user@$(id -u).service"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >>"$GITHUB_ENV"
+      - name: Follow the README
+        env:
+          CANDIDATE: ${{ inputs.qualification-run != '' && format('{0}/candidate', runner.temp) || '' }}
+        run: python3 scripts/quickstart_check.py ${CANDIDATE:+--archives "$CANDIDATE"}
